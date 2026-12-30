@@ -15,11 +15,8 @@ export interface MakingConfig {
 
 export class ConfigError extends Error {}
 
-/**
- * What Assetgrove's `checkSpeech` reserves for the longest line it checks: $0.000256 and $0.0000096
- * for each of 30 seconds. A lower most would refuse a long line's check, and so its whole play.
- */
-export const MIN_CHECK_MICROUSD = 544;
+// #3228 rounds up the January 2027 reservation for 300 three-byte characters and 30 seconds.
+export const MIN_CHECK_MICROUSD = 20_000;
 
 // Assetgrove readPicture uses the same Gemini forecast for the fact board and the painting.
 // UTF-8 prompt bytes (including its JSON instruction), one image and READ_TOKENS.
@@ -131,7 +128,7 @@ export function readMaking(text: string, setting = "making"): MakingConfig {
       );
     if (part === "check" && (maxMicrousd as number) < MIN_CHECK_MICROUSD)
       throw new ConfigError(
-        `${setting} check states maxMicrousd of at least ${MIN_CHECK_MICROUSD}: Assetgrove's line check reserves that much for a 30-second line`,
+        `${setting} check states maxMicrousd of at least ${MIN_CHECK_MICROUSD}: to cover Assetgrove's check of a 30-second line`,
       );
     return { maxCostMicrousd: maxMicrousd as number };
   };

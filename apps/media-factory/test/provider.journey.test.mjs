@@ -15,7 +15,7 @@ const making = {
   reader: { maxMicrousd: 30000 },
   sound: { model: "elevenlabs/eleven-text-to-sound-v3", maxMicrousd: 20000 },
   speech: { maxMicrousd: 5000 },
-  check: { maxMicrousd: 544 },
+  check: { maxMicrousd: 20000 },
 };
 const paid = { making, limitMicrousd: 360000 };
 const credit = {
@@ -125,7 +125,7 @@ test("the first line stays billed when the next line or its check is refused", a
         }),
       );
     vi.stubGlobal("fetch", send);
-    const account = budget(10000);
+    const account = budget(check ? 21000 : 10000);
     const desk = jobs(account);
     const spoken = await desk.speak(check ? [line] : [line, line], options);
     const result = check ? await desk.checkLine(spoken.value[0], options) : spoken;

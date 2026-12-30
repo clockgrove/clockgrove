@@ -18,8 +18,8 @@ const making = {
   painter: { model: defaultPainter, maxMicrousd: 300000 },
   reader: { maxMicrousd: 30000 },
   sound: { model: "elevenlabs/eleven-text-to-sound-v3", maxMicrousd: 20000 },
-  speech: { maxMicrousd: 5000 },
-  check: { maxMicrousd: 544 },
+  speech: { maxMicrousd: 120000 },
+  check: { maxMicrousd: 20000 },
 };
 
 /** @param {string} pack @param {string | undefined} place */

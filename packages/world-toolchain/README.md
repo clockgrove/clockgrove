@@ -76,7 +76,7 @@ npx clockgrove media check gallery.png
 npx clockgrove media check voice-memo.m4a
 npx clockgrove media paint "Chart gallery" --limit-microusd 360000
 npx clockgrove media scenes --limit-microusd 360000
-npx clockgrove media line "Welcome home." --limit-microusd 10000
+npx clockgrove media line "Welcome home." --limit-microusd 140000
 ```
 
 ![Chart gallery in ink, between the hall and lantern room](https://raw.githubusercontent.com/clockgrove/clockgrove/main/packages/world-toolchain/lighthouse.png)
@@ -85,7 +85,7 @@ The lighthouse example prints “You are in Chart gallery, in daylight.” Sound
 
 Scenes paints empty-handed newcomer views and playtest goldens under one limit. Use zero for an offline inventory, the world's `--media-file` or `WORLD_MEDIA` for its look and routes, and `--referee-script FILE` for recorded rulings. For ruled plays, commit the script as `playtest-rulings.json` at the pack root. Scenes, the deploy plan and deployment read it automatically. An explicit `--referee-script` overrides it for painting. Review pairs in `picture/scenes/`. Rerun to fill gaps or pass `--repaint "Chart gallery"` or `--repaint KEY` to replace one. Remove both files of an obsolete or damaged pair together.
 
-Paid scenes, paint and line require `AI_GATEWAY_API_KEY` and a limit each time ($0.36 and $0.01 above, a painting usually bills about $0.12). Review [route prices](https://github.com/clockgrove/clockgrove/blob/main/docs/protocols/settings.md) first.
+Paid scenes, paint and line require `AI_GATEWAY_API_KEY` and a limit each time ($0.36 and $0.14 above, a painting usually bills about $0.12). Review [route prices](https://github.com/clockgrove/clockgrove/blob/main/docs/protocols/settings.md) first.
 Keep the full limit reserved if spending is unknown. If the limit is too low, `paint` returns the same drawing shown above for `draw`.
 Check prints the open-world refusal or accepted words using your pack’s filters.
 It defaults to zero budget. To send M4A audio to providers, supply the same key and limit. Photos default to off. Also pass `--allow-unmatched-photos` and set `ANTHROPIC_API_KEY`, `AWS_REGION`,

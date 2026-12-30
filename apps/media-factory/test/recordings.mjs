@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import wavefile from "wavefile";
 import { localMixer as mixer, assetgroveMaker as real } from "../src/adapters/assetgrove.ts";
 import { art, file } from "./fixture.mjs";
@@ -82,9 +81,10 @@ export function assetgroveMaker(config) {
       : scenario === "skip"
         ? ["cave"]
         : ["board", scenario === "wrong" ? "caveMisread" : "cave", "cave"];
-  const checking = new AsyncLocalStorage();
+  const comparisons = JSON.parse(process.env.COMPARISONS ?? "[]");
+  const durations = JSON.parse(process.env.DURATIONS ?? "[]");
   const readings = process.env.READINGS && JSON.parse(process.env.READINGS);
-  const maker = real({
+  return real({
     ...config,
     provider: async (call) => {
       called(call.operation ?? call.kind);
@@ -96,23 +96,33 @@ export function assetgroveMaker(config) {
           costUsd: 0.002,
           text: readings ? (readings.shift() ?? "null") : art.readings[queue.shift()],
         };
-      if (call.kind === "transcribe")
+      if (call.kind === "transcribe") {
+        const script = JSON.parse(call.prompt.match(/<script>(.*)<\/script>/u)[1]);
+        const comparison = comparisons[script]?.shift();
+        if (process.env.COMPARISONS)
+          console.error(
+            "CHECK " +
+              JSON.stringify([
+                script,
+                call.references[0].mediaType,
+                call.references[0].bytes.length,
+              ]),
+          );
         return {
           requestId,
           costUsd: 0.0002,
-          text: JSON.stringify({
-            clear: true,
-            transcript: process.env.RECORDED_TRANSCRIPT ?? checking.getStore() ?? "Rock.",
-          }),
+          text: JSON.stringify(comparison ?? { heard: script, right: true, why: "" }),
         };
+      }
       if (call.kind === "speech" || (scenario === "lighthouse" && call.kind !== "image")) {
+        if (process.env.COMPARISONS) console.error("VOICE " + JSON.stringify(call.prompt));
         const wav = new wavefile.WaveFile();
         wav.fromScratch(
           1,
           24000,
           "32f",
           Float32Array.from(
-            { length: 24000 },
+            { length: 24000 * (durations.shift() ?? 1) },
             (_, i) => Math.sin(i / 10) * (0.5 + 0.4 * Math.sin(i / 900)),
           ),
         );
@@ -129,9 +139,4 @@ export function assetgroveMaker(config) {
       };
     },
   });
-  if (scenario !== "lighthouse") return maker;
-  return {
-    ...maker,
-    checkLine: (line, o) => checking.run(line.words, () => maker.checkLine(line, o)),
-  };
 }

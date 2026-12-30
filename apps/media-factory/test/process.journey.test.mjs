@@ -18,7 +18,7 @@ const making = {
   reader: { maxMicrousd: 30000 },
   sound: { model: "elevenlabs/eleven-text-to-sound-v3", maxMicrousd: 20000 },
   speech: { maxMicrousd: 5000 },
-  check: { maxMicrousd: 544 },
+  check: { maxMicrousd: 20000 },
 };
 const paid = { making, limitMicrousd: 360000 };
 const policy = {
