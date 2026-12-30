@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { decodeConversationSession, decodeTalkReceipt } from "@clockgrove/contracts";
+import { decodeConversationSession, decodeRunWalk, decodeTalkReceipt } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { advanceCommand } from "./world-fixture.js";
 import {
@@ -186,7 +186,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         (SELECT * FROM clockgrove.inspector_accesses ORDER BY access_id DESC LIMIT 3) recent`),
       ).toBe("deny,allow,allow");
 
-      const walk = async (shown: boolean) => {
+      const walk = async (shown: boolean, erased = false) => {
         const { body, status } = await owner.request("/v1/runtime/runs/inspect", {
           ...scope,
           runId,
@@ -195,6 +195,14 @@ it.skipIf(!isNativeWorldOwnerChild())(
         if (!shown) {
           expect(body).toMatchObject({ runs: [{ promptWithheldReason: "conversation_required" }] });
           expect(JSON.stringify(body)).not.toContain("fixture:breaker");
+        } else if (erased) {
+          const step = decodeRunWalk(body).runs[0]?.steps.find((s) => s.kind === "model_attempt");
+          expect(step).toMatchObject({
+            modelCallIds: [call.callId],
+            input: { text: null },
+            inputWithheldReason: "erased",
+            output: { text: expect.stringContaining("Good evening to you.") },
+          });
         } else expect(JSON.stringify(body)).toContain("fixture:breaker");
         expect(
           JSON.parse(
@@ -209,6 +217,11 @@ it.skipIf(!isNativeWorldOwnerChild())(
       await owner.sql(`UPDATE clockgrove.world_memberships SET privacy_ceiling =
         '{"version":1,"allowedCategories":["public_scene","conversation","operator_evidence"]}'`);
       await walk(true);
+      await owner.sql(`UPDATE clockgrove.artifact_references
+        SET inline_content = NULL, erased_at = statement_timestamp()
+        WHERE artifact_id = (SELECT prompt_artifact_id FROM clockgrove.agent_runs
+          WHERE input_message_id = 'first')`);
+      await walk(true, true);
       await owner.sql(`CREATE FUNCTION clockgrove.reject_settlement() RETURNS trigger
         LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'interrupted settlement'; END $$;
         CREATE TRIGGER reject_settlement BEFORE UPDATE OF evidence ON clockgrove.model_calls

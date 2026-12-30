@@ -168,13 +168,15 @@ export class InspectionOutcome {
         for (const run of (result as RunWalk).runs) {
           if (run.prompt?.text != null) this.conversation = true;
           for (const step of run.steps) {
-            if (step.input?.text != null || step.output?.text != null) this.conversation = true;
+            const shown = step.input?.text != null || step.output?.text != null;
+            this.conversation ||= shown;
             for (const callId of step.modelCallIds ?? []) {
-              const shown = step.input?.text != null;
               this.calls.push({
                 callId,
                 shown,
-                ...(!shown && { reason: step.inputWithheldReason ?? "unavailable" }),
+                ...(!shown && {
+                  reason: step.inputWithheldReason ?? step.outputWithheldReason ?? "unavailable",
+                }),
               });
             }
           }
