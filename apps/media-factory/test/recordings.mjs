@@ -97,7 +97,7 @@ export function assetgroveMaker(config) {
           text: readings ? (readings.shift() ?? "null") : art.readings[queue.shift()],
         };
       if (call.kind === "transcribe") {
-        const script = JSON.parse(call.prompt.match(/<script>(.*)<\/script>/u)[1]);
+        const script = JSON.parse(call.prompt.split("<script>")[1].split("</script>")[0]);
         const comparison = Object.hasOwn(comparisons, script)
           ? comparisons[script].shift()
           : undefined;
