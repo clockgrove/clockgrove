@@ -10,6 +10,8 @@ export interface GuestLedger {
   ): Promise<ReturnType<GuestActions["guestAction"]>>;
   retireActions(digests: string[]): Promise<void>;
   key: string;
+  /** Local saves invalidate private credentials independently of the town signing key. */
+  readonly privateGeneration?: string;
   homes(): Town[];
   ended(digest: string): Promise<boolean>;
   end(digest: string, expires: number): Promise<void>;

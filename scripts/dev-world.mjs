@@ -35,7 +35,7 @@ const usage = `Usage: ${standalone ? "clockgrove world dev (--pack <pack-directo
 
        ${standalone ? "clockgrove world" : "pnpm dev:world"} clear-private (--pack <pack-directory> | --example reference|fixture)
                      [--seed <text>] [--scenario <name>] [--grant-player-move-object]
-              Clear all private worlds in a stopped save and invalidate local guest tokens and passes.
+              Clear all private worlds in a stopped save and invalidate their guest tokens and passes.
 
   --pack      a world pack directory${standalone ? "" : " (default: worlds/fixture/reference, the fixture world)"}
   --example   reference runs the reference fixture world (the yard, fixture.keeper); fixture runs

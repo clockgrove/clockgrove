@@ -181,6 +181,9 @@ it("resumes private play at the last committed act", async ({ onTestFinished }) 
   const { pass } = await third.play("make_pass", { token });
   expect(pass).toBeTruthy();
   expect((await third.play("play_start")).token).toBeTruthy();
+  const visitor = await third.play("play_join");
+  const sharedPass = await third.play("make_pass", { token: visitor.token });
+  expect(sharedPass.pass).toBeTruthy();
   const before = await sessionDatabase();
   const shared = `SELECT t.created_at AS town, w.world_id, w.created_at FROM clockgrove.tenants t
     JOIN clockgrove.worlds w USING(tenant_id)
@@ -190,7 +193,7 @@ it("resumes private play at the last committed act", async ({ onTestFinished }) 
   expect(originalTown.rows).toHaveLength(1);
   expect(await third.stop()).toBe(0);
   const { stdout } = await clear();
-  expect(stdout).toContain("Clearing 2 private worlds and all local guest tokens and passes");
+  expect(stdout).toContain("Clearing 2 private worlds and their guest tokens and passes");
   expect(stdout).toContain(directory);
   const fourth = await launch();
   const after = await sessionDatabase();
@@ -202,6 +205,8 @@ it("resumes private play at the last committed act", async ({ onTestFinished }) 
   } finally {
     await after.end();
   }
+  expect((await fourth.play("play_look", { token: visitor.token })).look.place.id).toBe("cave.hut");
+  expect((await fourth.play("use_pass", { pass: sharedPass.pass })).token).toBeTruthy();
   for (const old of [token, friend.token])
     expect((await fourth.play("play_join", { token: old })).error).toBe("invalid-token");
   expect((await fourth.play("use_pass", { pass })).error).toBe("pass-refused");

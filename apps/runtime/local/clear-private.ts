@@ -16,7 +16,7 @@ export async function clearPrivate(pack: string, options: SaveOptions) {
         const sql = (query: string): Promise<string> => psqlQuery(tools, environment, query);
         const count = (await sql("SELECT count(*) FROM clockgrove_birth.kept_worlds")).trim();
         console.log(
-          `Clearing ${count} private worlds and all local guest tokens and passes in ${save.directory}. Keeping the shared world.`,
+          `Clearing ${count} private worlds and their guest tokens and passes in ${save.directory}. Keeping the shared world.`,
         );
         await sql(`BEGIN;
           SET LOCAL ROLE clockgrove_migrator;
@@ -33,17 +33,25 @@ export async function clearPrivate(pack: string, options: SaveOptions) {
           "SELECT DISTINCT digest FROM clockgrove_birth.expired_play WHERE expired_at IS NOT NULL",
         );
         const root = join(save.root, "guests");
+        const towns = new Set<string>();
         for await (const file of glob("visitors/*/visitors.sqlite", { cwd: root })) {
           using db = new DatabaseSync(join(root, file));
-          // The guest issuer creates a fresh signing key when it opens next.
-          db.exec("PRAGMA secure_delete=ON; BEGIN; DELETE FROM signing; DELETE FROM revoked");
+          for (const row of db.prepare("SELECT world FROM homes").all())
+            towns.add(String(row.world));
+          db.exec(
+            "PRAGMA secure_delete=ON; BEGIN; UPDATE private_generation SET generation=hex(randomblob(16))",
+          );
           const forget = db.prepare("DELETE FROM guest_actions WHERE owner GLOB ?");
           for (const digest of retired.split("\n")) if (digest) forget.run(digest + ":*");
           db.exec("COMMIT");
         }
         for await (const file of glob("*/games.sqlite", { cwd: root })) {
           using db = new DatabaseSync(join(root, file));
-          db.exec("PRAGMA secure_delete=ON; DELETE FROM guest_passes WHERE game_id IS NULL");
+          db.exec("PRAGMA secure_delete=ON");
+          db.prepare(`DELETE FROM guest_passes WHERE game_id IS NULL
+            AND json_extract(subject, '$.world.worldId') NOT IN (SELECT value FROM json_each(?))`).run(
+            JSON.stringify([...towns]),
+          );
         }
       },
       // Same bound as the database harness for one offline operation.

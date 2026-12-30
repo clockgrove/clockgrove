@@ -31,7 +31,14 @@ export function localGuests(
     },
   };
   const { query } = sql;
-  const ledger = guestLedger(query, openGuestActions(sql, now));
+  db.exec(`CREATE TABLE IF NOT EXISTS private_generation (
+    id INTEGER PRIMARY KEY CHECK(id=1), generation TEXT NOT NULL
+  );
+  INSERT OR IGNORE INTO private_generation VALUES (1, hex(randomblob(16)))`);
+  const ledger = {
+    ...guestLedger(query, openGuestActions(sql, now)),
+    privateGeneration: String(query("SELECT generation FROM private_generation")[0]!.generation),
+  };
   recordHome(query, { ...options.scope, spaceId: options.spaces[0]! });
   const authority = openGuestIssuer({
     ...options,

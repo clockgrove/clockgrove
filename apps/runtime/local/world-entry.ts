@@ -461,15 +461,7 @@ export default {
       syncWithdrawals(env),
       signalNews(env),
     ]);
-    for (const result of results)
-      if (result.status === "rejected") {
-        // Miniflare only returns the outcome of a scheduled event to the launcher.
-        console.error(
-          "Local scheduled work failed",
-          result.reason instanceof Error ? result.reason.stack : "unknown",
-        );
-        throw result.reason;
-      }
+    for (const result of results) if (result.status === "rejected") throw result.reason;
   },
   fetch: withGuestCitations(async (request: Request, env: LocalEnvironment): Promise<Response> => {
     const { pathname, searchParams } = new URL(request.url);

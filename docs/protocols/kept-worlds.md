@@ -97,5 +97,5 @@ call leaves the batch for the next sweep.
 
 For a stopped local save, run `clockgrove world clear-private --pack DIR` with the same seed and
 scenario options as `world dev`. It prints the save and private world count, removes those worlds
-and invalidates local guest tokens and passes. The shared world and pack remain. The command
+and invalidates their guest tokens and passes. The shared world and pack remain. The command
 takes the same exclusive lock as play. The Worker resumes queued cleanup when next started.
