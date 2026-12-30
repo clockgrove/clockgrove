@@ -1,7 +1,8 @@
 import { Buffer } from "node:buffer";
 
 export type Recordings = Map<string, string>;
-export type SoundCache = Map<string, Recordings>;
+// One cache per factory. Tenant and model select the towns whose cues can be reused.
+export type SoundCache = Map<string, Map<string, Recordings>>;
 export type MadeSound = { name: string; type: string; data: string };
 
 // Append after resolving deployed assets so a recording never replaces an author file.
@@ -56,19 +57,25 @@ type Query = (sql: string, values: readonly unknown[]) => Promise<readonly unkno
 export async function soundShelf(
   query: Query,
   cache: SoundCache,
-  scope: string,
+  tenant: string,
   dispatch: string,
   model: string,
 ) {
-  const recordings = cache.get(scope) ?? new Map<string, string>();
-  cache.set(scope, recordings);
+  const scope = JSON.stringify([tenant, model]);
+  const towns = cache.get(scope) ?? new Map<string, Recordings>();
+  cache.set(scope, towns);
+  const held = Object.fromEntries(Array.from(towns, ([town, cues]) => [town, [...cues.keys()]]));
   const rows = (await query("SELECT * FROM clockgrove.read_media_sounds($1,$2,$3,$4,$5)", [
     dispatch,
     model,
-    [...recordings.keys()],
-  ])) as { name: string; recording: Uint8Array }[];
+    JSON.stringify(held),
+  ])) as { town: string; name: string | null; recording: Uint8Array | null }[];
+  const town = rows[0]?.town;
+  if (!town) throw new Error("Missing sound reservation");
+  const recordings = towns.get(town) ?? new Map<string, string>();
+  towns.set(town, recordings);
   for (const { name, recording } of rows)
-    recordings.set(name, Buffer.from(recording).toString("base64"));
+    if (name && recording) recordings.set(name, Buffer.from(recording).toString("base64"));
   return {
     recordings,
     async keep(made: MadeSound[]) {

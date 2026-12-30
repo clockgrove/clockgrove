@@ -81,6 +81,7 @@ it("keeps a made sound once per town and model, independent of play delivery", a
       ["bob", scope],
       ["guest", privateWorld.scope],
     ] as const) {
+      if (holder === "guest") cache.clear();
       const next = await play(holder, target);
       expect(next.result.sent).toBe(true);
       expect(next.result.made).toBeUndefined();
@@ -105,6 +106,7 @@ it("keeps a made sound once per town and model, independent of play delivery", a
       "rain.wav": Buffer.from(tone(2, 300)).toString("base64"),
     };
     const author = await play("author");
+    expect(inputs.at(-1)!.kept[name]).toBeDefined();
     expect(author.result.sent).toBe(true);
     expect(author.soundCost).toBe(0);
     expect(author.result.made).toBeUndefined();

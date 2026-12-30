@@ -18,22 +18,24 @@ ALTER TABLE clockgrove.media_shelf
   );
 
 -- Only an admitted sound dispatch can use its budget town's recordings.
-CREATE FUNCTION clockgrove.read_media_sounds(t text,w text,job uuid,model text,held text[])
-RETURNS TABLE(name text,recording bytea)
+CREATE FUNCTION clockgrove.read_media_sounds(t text,w text,job uuid,model text,held jsonb)
+RETURNS TABLE(town text,name text,recording bytea)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 BEGIN
   IF clockgrove.runtime_can_access(t,'operator_evidence') IS NOT TRUE
      OR clockgrove.runtime_principal_id() IS DISTINCT FROM 'system:world:' || w THEN
     RAISE EXCEPTION 'sound shelf refused' USING ERRCODE='42501';
   END IF;
-  RETURN QUERY SELECT s.sound_name,s.frame
-    FROM clockgrove.world_media m JOIN clockgrove.media_shelf s
+  -- Always identify the town, even when the caller already holds every recording.
+  RETURN QUERY SELECT m.budget_world,s.sound_name,s.frame
+    FROM clockgrove.world_media m LEFT JOIN clockgrove.media_shelf s
       ON s.tenant_id=m.tenant_id AND s.world_id=m.budget_world
-    WHERE m.tenant_id=t AND m.world_id=w AND m.dispatch=job AND m.medium='sound' AND m.pending
-      AND s.kind='sound' AND s.sound_model=model AND s.sound_name<>ALL(held);
+      AND s.kind='sound' AND s.sound_model=model
+      AND NOT coalesce((held->m.budget_world) ? s.sound_name,false)
+    WHERE m.tenant_id=t AND m.world_id=w AND m.dispatch=job AND m.medium='sound' AND m.pending;
 END $$;
-REVOKE ALL ON FUNCTION clockgrove.read_media_sounds(text,text,uuid,text,text[]) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.read_media_sounds(text,text,uuid,text,text[]) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.read_media_sounds(text,text,uuid,text,jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.read_media_sounds(text,text,uuid,text,jsonb) TO clockgrove_runtime;
 
 CREATE FUNCTION clockgrove.keep_media_sounds(t text,w text,job uuid,model text,made jsonb)
 RETURNS TABLE(name text)

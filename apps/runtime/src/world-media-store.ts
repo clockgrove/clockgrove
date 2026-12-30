@@ -157,18 +157,12 @@ export function worldMediaStore(
     if (admission.status !== "reserved") return { status: admission.status };
 
     if (!dispatch) return { status: "refused" };
-    let bill: MediaBill;
+    // A shelf read precedes any spend. Only an interrupted command has unknown cost.
+    let bill: MediaBill = { spentMicrousd: 0 };
     try {
       const model = medium === "sound" && request.soundModel;
-      const cues = model
-        ? await soundShelf(
-            query,
-            sounds,
-            JSON.stringify([tenantId, worldId, model]),
-            dispatch,
-            model,
-          )
-        : undefined;
+      const cues = model ? await soundShelf(query, sounds, tenantId, dispatch, model) : undefined;
+      bill = { spentMicrousd: "unknown" };
       bill = await run(
         limitMicrousd,
         admission.qualified ? shelf?.readerModel : undefined,
@@ -176,7 +170,7 @@ export function worldMediaStore(
       );
       if (bill.made?.length) await cues?.keep(bill.made);
     } catch {
-      bill = { spentMicrousd: "unknown" };
+      bill = { spentMicrousd: bill.spentMicrousd };
     }
     const spent = bill.spentMicrousd;
     const cost =
