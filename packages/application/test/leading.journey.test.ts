@@ -77,14 +77,12 @@ it("a resident brings the animal only when holding the key", async () => {
 it("empty hands are checked separately for the resident and each player", async () => {
   const { world, handOver, walk, rooms } = await crossing(true);
   await world.join("bo");
-  expect(
-    (
-      await world.act("ada", "visitor.stand", {
-        instruction: { kind: "follow", personaId: PLAYERS.bo },
-      })
-    ).refusal,
-  ).toBeUndefined();
-  expect((await world.act("bo", "visitor.move", { exit: "north" })).refusal).toBeUndefined();
+  const follow = async () => {
+    const instruction = { kind: "follow", personaId: PLAYERS.bo };
+    expect((await world.act("ada", "visitor.stand", { instruction })).refusal).toBeUndefined();
+    expect((await world.act("bo", "visitor.move", { exit: "north" })).refusal).toBeUndefined();
+  };
+  await follow();
   expect([world.body("bo")?.spaceId, world.body("ada")?.spaceId, ...rooms(animal)]).toEqual([
     gallery,
     hall,
@@ -93,6 +91,9 @@ it("empty hands are checked separately for the resident and each player", async 
   await handOver();
   expect((await walk()).code).toBe("precondition-failed");
   expect(rooms(keeper, animal, lead)).toEqual([hall, hall, hall]);
+  expect((await world.act("bo", "visitor.move", { exit: "south" })).refusal).toBeUndefined();
+  await follow();
+  expect(world.body("ada")?.spaceId).toBe(gallery);
 });
 
 it("a requested resident or player can lead with a key but a follower cannot borrow it", async () => {
