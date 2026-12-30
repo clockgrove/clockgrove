@@ -65,7 +65,7 @@ export function applyPlayerCare(
   if (!map.playerNeeds || !here || !body || body.spaceId !== here || !needs || needs.diedBy)
     return { ok: false, code: "unreachable" } as const;
   if (action === "treat") {
-    const { illness, injury, ...rest } = needs;
+    const { illness, illnessSigns: _, injury, ...rest } = needs;
     if (!illness && (!injury || injury.lasting))
       return { ok: false, code: "nothing-to-treat" } as const;
     const cleared = { entered: false, at: state.simulationTime };
@@ -224,11 +224,22 @@ export function visiblePlayerFacts(
   if (canDiagnose(map, state, person)) {
     if (injury) {
       const kind = injury.lasting ? "lasting" : "treatable";
-      tell("diagnosis", kind, `The injury is ${kind}. Its cause is unclear.`);
+      const cause =
+        injury.sign === "impact"
+          ? "The wound is consistent with an impact."
+          : injury.sign === "immersion"
+            ? "There are signs of immersion in water."
+            : "Its cause is unclear.";
+      tell("diagnosis", kind, `The injury is ${kind}. ${cause}`);
     }
     if (illness) {
       const cause = injury?.cause === illness ? "the injury" : "a critical decline in health";
       tell("diagnosis", cause, `The illness appears to have followed ${cause}.`);
+      const causes = { hungry: "hunger", thirsty: "dehydration", wet: "prolonged wetness" };
+      for (const sign of needs.illnessSigns ?? []) {
+        const factor = causes[sign];
+        tell("diagnosis", factor, `Signs suggest ${factor} contributed.`);
+      }
     }
     if (diedBy) tell("diagnosis", "fatal", "Their health failed completely.");
     if (injury || illness)

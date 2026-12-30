@@ -11,7 +11,7 @@ thing matches take precedence. Cover screens a player even from someone who know
 reach, strength and height, and their directly held things by the names the observer sees. Contents
 and hidden identities stay out of sight. With player needs, sight also distinguishes worn
 things, wounds, illness, treatment and death. Diagnostic knowledge adds the kind of wound,
-the apparent cause of illness and whether symptoms remain. It never identifies an unseen attacker.
+signs of impact or immersion, contributing needs at illness onset and whether symptoms remain. It never identifies an unseen attacker.
 
 Sight in the light reaches every declared place fact. Touch reaches ground, grip, footing and water.
 Smell reaches weather. Hearing reaches weather, passages and sky. Only senses the observer has count.

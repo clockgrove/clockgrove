@@ -160,8 +160,8 @@ export function settlePlayerNeeds(
     const discomfort = thresholds.uncomfortable;
     if (!protectedFromCold && discomfort && discomfort.at > before.simulationTime)
       thresholds.cold = discomfort;
-    if (!needs.illness && (fatal || result.enteredCritical))
-      thresholds.ill = { entered: true, at: result.firstCritical ?? through };
+    const sick = !needs.illness && (fatal || result.enteredCritical);
+    if (sick) thresholds.ill = { entered: true, at: result.firstCritical?.at ?? through };
     return {
       ...body,
       needs: {
@@ -170,7 +170,9 @@ export function settlePlayerNeeds(
         integratedAt: through,
         ...(Object.keys(thresholds).length && { thresholds }),
         ...(exposureMs !== undefined && { exposureMs }),
-        ...((fatal || result.enteredCritical) && !needs.illness && { illness: cause }),
+        ...(sick && { illness: cause }),
+        ...(sick &&
+          result.firstCritical?.signs.length && { illnessSigns: result.firstCritical.signs }),
       },
     };
   });

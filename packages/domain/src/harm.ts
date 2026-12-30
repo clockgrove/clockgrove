@@ -34,7 +34,15 @@ function injured(
       ...needs,
       health,
       ...(health === 0 && { healthRemainder: 0n }),
-      ...(!needs.injury?.lasting && { injury: { cause, lasting: false } }),
+      ...(!needs.injury?.lasting && {
+        injury: {
+          cause,
+          lasting: false,
+          ...(change.kind !== "battle" && {
+            sign: change.kind === "deepWater" ? ("immersion" as const) : ("impact" as const),
+          }),
+        },
+      }),
       ...(critical && !needs.illness && { illness: cause }),
       ...((critical || fatal || !needs.injury) && {
         thresholds: {

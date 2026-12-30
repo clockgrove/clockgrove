@@ -147,18 +147,20 @@ it("cares for two players without models", async ({ onTestFinished }) => {
     code: "unavailable",
   });
   expect((await typed({ kind: "read", objectId: "beacon.desk" })).status).toBe("committed");
-  expect((await typed({ kind: "observe", personaId })).signs.causes).toEqual({
+  const observed = await typed({ kind: "observe", personaId });
+  expect(observed.signs.causes).toEqual({
     illness: expect.any(String),
   });
   const diagnosis = "The illness appears to have followed a critical decline in health.";
   expect(await examine()).toContain(diagnosis);
-  const observed = await typed({ kind: "observe", personaId });
+  expect(observed.text).toContain("Signs suggest dehydration contributed.");
   expect(observed.text).toContain(diagnosis);
   expect(observed.text).toContain("There is no sign of treatment.");
   expect((await friend("treat Ada")).status).toBe("committed");
-  expect((await send("play_look")).look.condition.ill).toBe(false);
+  const treated = (await send("play_look")).look.condition;
+  expect(treated.ill).toBe(false);
+  expect(treated.text).toContain("stopped being ill.");
   expect((await act({ kind: "injure", agree: ["harm"] })).look.condition.injured).toBe(true);
-  expect((await send("play_look")).look.condition.text).toContain("stopped being ill.");
   const hurt = await examine();
   expect(hurt).toContain("They look hurt.");
   expect(hurt).toContain("The injury is treatable. Its cause is unclear.");

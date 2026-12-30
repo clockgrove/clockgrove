@@ -1,5 +1,6 @@
 import type { SimTimeMs } from "@clockgrove/contracts";
 import {
+  deriveComfort,
   deriveEnvironmentState,
   type EnvironmentPolicy,
   type PlayerNeeds,
@@ -273,7 +274,9 @@ function wellbeingRun(config: WellbeingSystemConfig) {
     fatalAt?: bigint,
   ) {
     const thresholds = previous && { ...previous };
-    let firstCritical: SimTimeMs | undefined;
+    let firstCritical:
+      | { at: bigint; signs: ReturnType<typeof deriveComfort>["causes"] }
+      | undefined;
     let current = state;
     let at = from;
     while (at < to) {
@@ -323,7 +326,19 @@ function wellbeingRun(config: WellbeingSystemConfig) {
             after < line ? (value: number) => value < line : (value: number) => value >= line;
           if (crossed(before)) return;
           const time = first(view, (t) => crossed(valueAt(t)), end)!;
-          if (key === "critical" && after < line) firstCritical ??= time;
+          if (key === "critical" && after < line && !firstCritical) {
+            // Read the interval that caused the loss, before simultaneous changes or relief.
+            const prior = time - 1n;
+            const signs =
+              time === fatalAt
+                ? []
+                : deriveComfort(environment, wellbeing, {
+                    hunger: hungerAt(view, prior),
+                    thirst: thirstAt(view, prior),
+                    wetness: wetnessAt(view, prior),
+                  }).causes;
+            firstCritical = { at: time, signs };
+          }
           thresholds[key] = { entered: below ? after < line : after >= line, at: time };
         };
         track("hungry", view.needs.hunger, next.hunger, wellbeing.urgentHunger, (t) =>
