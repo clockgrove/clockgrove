@@ -20,7 +20,7 @@ import {
   seedGenesis,
 } from "../../simulator/src/index.js";
 import { sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
-import { lighthouseSource } from "../../simulator/test/fixtures/winnability.js";
+import { lighthouseSource, pinVisitorSeed } from "../../simulator/test/fixtures/winnability.js";
 import {
   buildWorldPack,
   decodeResource,
@@ -88,6 +88,7 @@ async function road(propulsion: string, softCrew?: number) {
     ["beacon.store", "ground", "sea"],
     ["beacon.tower", "ground", "road"],
   ].map(([subject, fact, value]) => ({ subject, fact, value, status: "confirmed" }));
+  await pinVisitorSeed(source);
   const built = await buildWorldPack(source, packPorts);
   if (!built.ok) throw new Error(JSON.stringify(built.error));
   const seeded = await seedGenesis({ artifact: built.value.artifact, source }, ports);

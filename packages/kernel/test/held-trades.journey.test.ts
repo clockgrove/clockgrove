@@ -14,7 +14,9 @@ import {
   OFFER_STANDS_MS,
   parseVisitorAmountFact,
   reduceWorldEvent,
+  splitIntoPlaces,
   type TradeSide,
+  validateTradingPolicy,
   visitorKey,
   type WorldState,
 } from "@clockgrove/domain";
@@ -813,3 +815,97 @@ it.each(["steady", "steady without carrying", "lift", "free"])(
     });
   },
 );
+
+it("uses the market's offer lifetime and quotas in each place independently", async () => {
+  const { state } = await roomOf(ADA, BEN);
+  const visitor = { personaId: "ada", spaceId: body.spaceId };
+  const swap = { kind: "trade-offer", to: "ben", give: "drum", want: "hat" } as const;
+  const trading = {
+    schemaVersion: 1 as const,
+    maxOpenOffers: 2,
+    maxPlayerOffers: 1,
+    offerDurationMs: 4500,
+  };
+  const market = { ...policy, trading };
+  const made = decideVisitorTrade(market, state, visitor, swap);
+  if (!made.ok) throw new Error(made.reason);
+  expect(made.state.trades![0]!.deadline).toBe(state.simulationTime + 4500n);
+  expect(applyVisitorTradeFact(state, made.fact)).toEqual(made.state);
+  expect(decideVisitorTrade(market, made.state, visitor, swap)).toMatchObject({
+    code: "offers-full",
+  });
+  const day = decideVisitorTrade(
+    { ...policy, environment: { ...policy.environment!, dayLengthMs: 32000n } },
+    state,
+    visitor,
+    swap,
+  );
+  expect(day.ok && day.state.trades![0]!.deadline).toBe(state.simulationTime + 32000n);
+  for (const limits of [{ maxOpenOffers: 16385 }, { maxPlayerOffers: 0 }, { offerDurationMs: 0 }])
+    expect(() => validateTradingPolicy({ ...trading, ...limits })).toThrow();
+  validateTradingPolicy({ ...trading, maxOpenOffers: 10000, maxPlayerOffers: 1000 });
+
+  const places = [
+    { placeId: "port", spaces: [body.spaceId] },
+    { placeId: "mine", spaces: ["shaft"] },
+  ];
+  const rules = { ...market, places, trading: { ...trading, maxOpenOffers: 1 } };
+  const frame = state.spatialFrames[0]!;
+  const second = { ...frame, frameId: "mine" as typeof frame.frameId };
+  const elsewhere = state.entities
+    .filter((e) => e.heldBy)
+    .map((e) => ({
+      ...e,
+      objectId: `mine-${e.objectId}`,
+      spaceId: "shaft",
+      pose: { ...e.pose, frameId: second.frameId },
+    }));
+  const whole = having(state, elsewhere, {
+    spatialFrames: [frame, second].sort((a, b) => a.frameId.localeCompare(b.frameId)),
+  });
+  const [port, mine] = splitIntoPlaces(rules, whole, [
+    { spaceId: body.spaceId, frameId: frame.frameId },
+    { spaceId: "shaft", frameId: second.frameId },
+  ]);
+  const first = decideVisitorTrade(rules, port!.state, visitor, swap);
+  if (!first.ok) throw new Error(first.reason);
+  expect(
+    decideVisitorTrade(
+      rules,
+      first.state,
+      { ...visitor, personaId: "ben" },
+      { ...swap, to: "ada", give: "hat", want: "drum" },
+    ),
+  ).toMatchObject({ code: "offers-full" });
+  expect(
+    decideVisitorTrade(
+      rules,
+      mine!.state,
+      { ...visitor, spaceId: "shaft" },
+      { ...swap, give: "mine-drum", want: "mine-hat" },
+    ),
+  ).toMatchObject({ ok: true });
+});
+
+it("asks for carried goods in a market without plots", async () => {
+  const { state } = await roomOf(ADA, BEN);
+  expect(
+    decideVisitorTrade(
+      policy,
+      state,
+      { personaId: "ada", spaceId: body.spaceId },
+      {
+        kind: "trade-offer",
+        to: "ben",
+        give: "food",
+        giveQuantity: 1,
+        want: "water",
+        wantQuantity: 1,
+      },
+    ),
+  ).toEqual({
+    ok: false,
+    code: "short",
+    reason: "You need to carry something that holds those goods.",
+  });
+});

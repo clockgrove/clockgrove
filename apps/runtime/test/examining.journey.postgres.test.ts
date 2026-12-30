@@ -19,7 +19,7 @@ const fact = (subject: string, name: string, value: unknown, secret?: true) => (
 const FACTS = [
   fact("beacon.axe-01", "condition", "newly ground"),
   fact("beacon.axe-01", "mass", 1800),
-  fact("beacon.axe-01", "material", "ash and iron"),
+  fact("beacon.axe-01", "material", "iron"),
   fact("beacon.axe-01", "script", "harbour hand"),
   fact("beacon.axe-01", "writing", "Property of the light"),
   fact("beacon.chair", "condition", "hollow", true),
@@ -34,6 +34,10 @@ const BOTH = ["sight", "touch"];
 const learned = (name: string, words: string, senses = BOTH) =>
   expect.objectContaining({ fact: name, senses, words });
 const HEFT = learned("mass", "It has some weight to it.", ["touch"]);
+const TOUCH = [
+  learned("wetness", "It feels dry.", ["touch"]),
+  learned("heat", "It feels cold.", ["touch"]),
+];
 const DESK = "A chart desk bolted to the floor. It is made of wood.";
 const UNKNOWN = {
   status: "refused",
@@ -125,21 +129,23 @@ it.concurrent("tells the same plain facts in a town and in a private world of it
   const axe = {
     targetId: "beacon.axe-01",
     name: "Axe",
-    text: "A sharp axe with a red head. It has some weight to it. It is made of ash and iron. It is newly ground. It reads: “Property of the light”",
+    text: "A sharp axe with a red head. It has some weight to it. It is made of iron. It is newly ground. It feels dry. It feels cold. It reads: “Property of the light”",
     facts: [
       HEFT,
-      learned("material", "It is made of ash and iron."),
+      learned("material", "It is made of iron."),
       learned("condition", "It is newly ground."),
+      ...TOUCH,
       learned("writing", "It reads: “Property of the light”", ["sight"]),
     ],
   };
   const marked = {
     targetId: "beacon.desk",
     name: "Desk",
-    text: `${DESK} It bears a deep mark.`,
+    text: `${DESK} It bears a deep mark. It feels dry. It feels cold.`,
     facts: [
       learned("material", "It is made of wood."),
       learned("condition", "It bears a deep mark."),
+      ...TOUCH,
     ],
   };
   expect(inTown).toEqual({
@@ -149,8 +155,8 @@ it.concurrent("tells the same plain facts in a town and in a private world of it
       {
         targetId: "beacon.chair",
         name: "Chair",
-        text: "A high-backed oak chair. It is made of wood. There is writing here you cannot read.",
-        facts: [learned("material", "It is made of wood.")],
+        text: "A high-backed oak chair. It is made of wood. It feels dry. It feels cold. There is writing here you cannot read.",
+        facts: [learned("material", "It is made of wood."), ...TOUCH],
       },
       // A thing with nothing but untold facts reads as one with none.
       {
@@ -162,10 +168,11 @@ it.concurrent("tells the same plain facts in a town and in a private world of it
       {
         targetId: "beacon.desk",
         name: "Desk",
-        text: `${DESK} It is freshly planed.`,
+        text: `${DESK} It is freshly planed. It feels dry. It feels cold.`,
         facts: [
           learned("material", "It is made of wood."),
           learned("condition", "It is freshly planed."),
+          ...TOUCH,
         ],
       },
     ],
@@ -174,11 +181,12 @@ it.concurrent("tells the same plain facts in a town and in a private world of it
     inHand: {
       targetId: "beacon.axe-01",
       name: "Axe",
-      text: "It has some weight to it. It is made of ash and iron. It is newly ground.",
+      text: "It has some weight to it. It is made of iron. It is newly ground. It feels dry. It feels cold.",
       facts: [
         HEFT,
-        learned("material", "It is made of ash and iron.", ["touch"]),
+        learned("material", "It is made of iron.", ["touch"]),
         learned("condition", "It is newly ground.", ["touch"]),
+        ...TOUCH,
       ],
     },
     // In the dark a thing that lies there is refused as one that is not there.
@@ -233,7 +241,7 @@ it.concurrent("is seen by whoever could see the player, characters included, and
   const { outcome } = (await call("shared_attempt", { token: looker.token, text: WORDS })).value;
   expect(outcome).toMatchObject({
     status: "committed",
-    text: `You look closely at Desk. ${DESK} It is freshly planed.`,
+    text: `You look closely at Desk. ${DESK} It is freshly planed. It feels dry. It feels cold.`,
   });
   // Only the first reading changes knowledge. Neither examination moves the clock.
   const afterReading = { partitionRevision: String(BigInt(String(partitionRevision)) + 1n) };

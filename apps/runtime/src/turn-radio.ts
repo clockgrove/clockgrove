@@ -40,6 +40,8 @@ export function turnSnapshot(result: Fields): GuestTurn | undefined {
       },
       inventory: look.carried ?? [],
       light: look.light,
+      ...(typeof look.lightWords === "string" && { lightWords: look.lightWords }),
+      ...(Array.isArray(look.visibleFacts) && { visibleFacts: look.visibleFacts }),
       people: [
         ...list(look.people).map(({ id, name, kind, proper, article }) => ({
           id,

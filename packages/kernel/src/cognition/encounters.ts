@@ -69,39 +69,6 @@ type Responses = Pick<DeedChoices, "guard" | "words" | "canTell"> & {
   readonly respondents?: readonly string[];
 };
 
-/** Trust is the respondent’s, never disclosed to the caller. */
-function willing(
-  input: DeedEncounterInput,
-  incoming: RelationshipRevisedPayload[],
-  accounts: BeliefRevisedPayload[],
-) {
-  const candidates = new Map<string, RelationshipRevisedPayload | undefined>(
-    incoming.map((edge) => [edge.fromActorId, edge]),
-  );
-  for (const id of input.away)
-    if (input.policy.initialTrust?.get(id)?.has(input.holderId) && !candidates.has(id))
-      candidates.set(id, undefined);
-  if (!candidates.size) return [];
-  const beliefs = Map.groupBy(accounts, (b) => b.provenance.ownerActorId);
-  const ranked = Array.from(candidates, ([holderId, edge]) => {
-    const { trust } = regardFor({
-      ...input,
-      holderId,
-      personId: input.holderId,
-      relationships: edge ? [edge] : [],
-      beliefs: beliefs.get(holderId) ?? [],
-    });
-    return { holderId, trust };
-  });
-  return ranked
-    .filter((r) => r.trust >= TRUSTED)
-    .sort(
-      (a, b) =>
-        b.trust - a.trust || (a.holderId < b.holderId ? -1 : a.holderId > b.holderId ? 1 : 0),
-    )
-    .map((r) => r.holderId);
-}
-
 export function encounterResponses(input: DeedEncounterInput, answeredAt?: bigint): Responses {
   const { holderId, listenerId, deeds, policy } = input;
   const choices = deeds.encounters;
@@ -109,16 +76,12 @@ export function encounterResponses(input: DeedEncounterInput, answeredAt?: bigin
 
   const byPerson = new Map<string, BeliefRevisedPayload[]>();
   const beliefs: BeliefRevisedPayload[] = [];
-  const accounts: BeliefRevisedPayload[] = [];
   let guard = false;
   let hasPlan = false;
   for (const belief of input.beliefs) {
-    if (belief.plan && belief.provenance.ownerActorId === holderId) hasPlan = true;
-    if (!holdsDeed(belief, holderId)) {
-      const owner = belief.provenance.ownerActorId;
-      if (input.away.has(owner) && holdsDeed(belief, owner)) accounts.push(belief);
-      continue;
-    }
+    if (belief.provenance.ownerActorId !== holderId) continue;
+    if (belief.plan) hasPlan = true;
+    if (!holdsDeed(belief, holderId)) continue;
     // Forgiving a person does not change what happened to the holder's property.
     if (harmedProperty(belief, holderId)) guard = true;
     beliefs.push(belief);
@@ -129,17 +92,7 @@ export function encounterResponses(input: DeedEncounterInput, answeredAt?: bigin
     byPerson.set(person, held);
   }
   const directed = new Map<string, RelationshipRevisedPayload[]>();
-  const incoming: RelationshipRevisedPayload[] = [];
   for (const edge of input.relationships) {
-    if (
-      edge.toActorId === holderId &&
-      edge.fromActorId !== holderId &&
-      edge.type === "trust" &&
-      input.away.has(edge.fromActorId) &&
-      relationshipsOn(policy, edge.fromActorId)
-    )
-      incoming.push(edge);
-
     if (edge.fromActorId !== holderId) continue;
     const pair = directed.get(edge.toActorId) ?? [];
     pair.push(edge);
@@ -148,7 +101,14 @@ export function encounterResponses(input: DeedEncounterInput, answeredAt?: bigin
   const warnings = new Set<string>();
   let frightened = false;
   let listenerTrust = startingTrust(policy, holderId, listenerId ?? "");
-  for (const personId of new Set([...byPerson.keys(), ...directed.keys()])) {
+  const people = new Set([...byPerson.keys(), ...directed.keys()]);
+  const authored = policy.initialTrust?.get(holderId);
+  const helpers: { personId: string; trust: number }[] = [];
+  const fetching = choices.includes("fetch") && input.away.size > 0;
+  if (fetching && authored) {
+    for (const id of authored.keys()) if (input.away.has(id)) people.add(id);
+  }
+  for (const personId of people) {
     const relationships = directed.get(personId) ?? [];
     const regard = regardFor({
       ...input,
@@ -157,6 +117,14 @@ export function encounterResponses(input: DeedEncounterInput, answeredAt?: bigin
       relationships,
     });
     if (personId === listenerId) listenerTrust = regard.trust;
+    if (
+      fetching &&
+      personId !== holderId &&
+      input.away.has(personId) &&
+      regard.trust >= TRUSTED &&
+      (authored?.has(personId) || relationships.some((edge) => edge.type === "trust"))
+    )
+      helpers.push({ personId, trust: regard.trust });
     if (!regard.wrongs.length) continue;
     if (
       regard.fear >= deeds.responses.avoidAtFear &&
@@ -170,6 +138,11 @@ export function encounterResponses(input: DeedEncounterInput, answeredAt?: bigin
       for (const wrong of regard.wrongs) warnings.add(wrong.beliefId);
   }
   const fetch = frightened && choices.includes("fetch");
+  if (fetch)
+    helpers.sort(
+      (a, b) =>
+        b.trust - a.trust || (a.personId < b.personId ? -1 : a.personId > b.personId ? 1 : 0),
+    );
 
   const tell = choices.includes("tell") && listenerTrust >= TRUSTED;
   const words: Array<DeedChoices["words"][number]> = [];
@@ -190,7 +163,7 @@ export function encounterResponses(input: DeedEncounterInput, answeredAt?: bigin
       listenerId !== undefined &&
       listenerId !== holderId && { canTell: true }),
     guard: choices.includes("guard") && guard,
-    ...(fetch && { respondents: willing(input, incoming, accounts) }),
+    ...(fetch && { respondents: helpers.map(({ personId }) => personId) }),
     words,
   };
 }

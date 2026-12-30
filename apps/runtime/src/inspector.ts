@@ -61,7 +61,14 @@ import {
   narrowTrustedExecutionContext,
   type TrustedExecutionContext,
 } from "@clockgrove/contracts/trusted";
-import { isBuiltInKind, type TradeMoves, type WorldEvent } from "@clockgrove/domain";
+import {
+  amountKind,
+  countInWords,
+  isBuiltInKind,
+  type TradeMoves,
+  type WorldBehaviorPolicy,
+  type WorldEvent,
+} from "@clockgrove/domain";
 import {
   type InspectorAccess,
   type OwnerPlacementRow,
@@ -92,7 +99,11 @@ import type { OwnerMailboxEntryKind, OwnerMailboxState } from "./mailbox.js";
 import { openingCauses } from "./opening-causes.js";
 import { ROUTE_NAME_PREFIX, ROUTE_VERSION } from "./routing.js";
 import type { RuntimeInitializationDisposition, RuntimeLocalState, RuntimeScope } from "./types.js";
-import { assertWorldCommandContext, worldAuthorization } from "./world-commands.js";
+import {
+  assertWorldCommandContext,
+  PostgreSqlCommandOwner,
+  worldAuthorization,
+} from "./world-commands.js";
 
 export type { RuntimeOperatorActionOutcome } from "@clockgrove/persistence";
 
@@ -719,6 +730,10 @@ export class PostgreSqlCausalInspector {
           linked,
           input.includeResourceCauses === true,
           operator,
+          async () =>
+            (
+              await new PostgreSqlCommandOwner(this.client).behavior(authorization, input.scope)
+            ).policy,
         )),
         entry,
       },
@@ -845,7 +860,23 @@ function access(
       };
 }
 
-function publicResourceCauses(view: CausalCommandView): readonly PublicResourceCause[] {
+/** A public look shows declared goods in the pack’s words without disclosing a private count. */
+export function publicAmount(kind: string, quantity: number, policy?: WorldBehaviorPolicy) {
+  if (isBuiltInKind(kind)) return { kind, quantity };
+  const declared = policy && amountKind(policy, kind);
+  return declared
+    ? {
+        kind,
+        quantity: countInWords(quantity),
+        unit: quantity === 1 ? declared.one : declared.many,
+      }
+    : null;
+}
+
+async function publicResourceCauses(
+  view: CausalCommandView,
+  readPolicy?: () => Promise<WorldBehaviorPolicy>,
+): Promise<readonly PublicResourceCause[]> {
   const events = (view.events ?? []).flatMap((event) => {
     if (
       event.privacyClass !== "public_scene" ||
@@ -874,6 +905,11 @@ function publicResourceCauses(view: CausalCommandView): readonly PublicResourceC
       payload: moved as Record<string, unknown>,
     }));
   });
+  const policy = events.some(
+    ({ payload }) => typeof payload.kind === "string" && !isBuiltInKind(payload.kind),
+  )
+    ? await readPolicy?.()
+    : undefined;
   return events.flatMap(({ type, event, kernel, payload }, index): PublicResourceCause[] => {
     let cause: PublicResourceCause["cause"];
     let kind: PublicResourceCause["kind"];
@@ -916,16 +952,16 @@ function publicResourceCauses(view: CausalCommandView): readonly PublicResourceC
       quantity = payload.quantity;
       objectId = payload.objectId;
     } else return [];
-    // The public Why explains food and water; a declared kind's numbers are for who could know them.
-    if (typeof kind === "string" && !isBuiltInKind(kind)) return [];
     if (quantity === 0 || quantity === undefined) return [];
     if (
       !Number.isSafeInteger(quantity) ||
       Number(quantity) < 1 ||
       typeof objectId !== "string" ||
-      (kind !== "food" && kind !== "water")
+      typeof kind !== "string"
     )
       throw new InspectionIntegrityError(view.receipt.commandId, "events");
+    const amount = publicAmount(kind, Number(quantity), policy);
+    if (!amount) return [];
     const prior = events[index - 1];
     const attribution = "attribution" in kernel ? kernel.attribution : undefined;
     const process =
@@ -944,8 +980,7 @@ function publicResourceCauses(view: CausalCommandView): readonly PublicResourceC
         eventId: event.eventId,
         simulationTime: event.simulationTime.toString(),
         cause,
-        kind,
-        quantity: Number(quantity),
+        ...amount,
         objectId: decodeOpaqueId(objectId, "ObjectId"),
         ...(cause === "transfer"
           ? { fromObjectId: decodeOpaqueId(payload.fromObjectId, "ObjectId") }
@@ -1014,6 +1049,7 @@ export async function publicRecordedWhy(
   includeResourceCauses = false,
   /** Whether the reader may follow the order the command gave. */
   includeOrderSteps = false,
+  readPolicy?: () => Promise<WorldBehaviorPolicy>,
 ): Promise<Extract<RecordedWhy, { privacyClass: "public_scene" }>> {
   const traces = recordedWhyTraces(input.commandId, view.decisionTraces);
   const useEvent = view.events.find(
@@ -1139,7 +1175,9 @@ export async function publicRecordedWhy(
     ...(visitorUse && { visitorUse }),
     ...(visitorReferee && { visitorReferee }),
     ...(orderSteps.length > 0 && { orderSteps }),
-    ...(includeResourceCauses ? { resourceCauses: publicResourceCauses(view) } : {}),
+    ...(includeResourceCauses
+      ? { resourceCauses: await publicResourceCauses(view, readPolicy) }
+      : {}),
     schedules,
     links,
     ...(perceivedCause && { perceivedCause }),

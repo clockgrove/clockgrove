@@ -137,18 +137,14 @@ export function seededPlayWorld(
     ({ value }) =>
       value && typeof value === "object" && "type" in value && value.type === VISITOR_POLICY_TYPE,
   )?.value;
-  if (
-    !behavior ||
-    !raw ||
-    (!script && (pack.openingRun || !pack.clockPolicy.time || pack.clockPolicy.time === "own"))
-  )
+  if (!behavior || !raw || (!script && (pack.openingRun || !pack.clockPolicy.time)))
     return {
       ok: false,
       error: {
         code: "UNSUPPORTED_WORLD",
         path: "manifest",
         message:
-          "Use a visitor world with behavior and play or either time, without an opening run.",
+          "Use a visitor world with behavior and an explicit clock mode, without an opening run.",
       },
     } as const;
   const parsed = parseVisitorPolicy(raw);

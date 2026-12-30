@@ -6,7 +6,6 @@ import {
   type ElementChange,
   type Elements,
   FACT_HEATS,
-  FACT_POURABLES,
   FACT_WETNESS,
   type MaterialExposure,
   needsMaterials,
@@ -16,6 +15,7 @@ import {
 } from "../elements.js";
 import { entitiesInside, findEntity, withEntities } from "../entity-list.js";
 import { declare } from "../events/declaration.js";
+import { pourRules, poursSchema } from "../matter.js";
 import type { WorldSection } from "../section.js";
 import { validateOwnedPart } from "../state-checks.js";
 import type { WorldEntity, WorldState } from "../world.js";
@@ -45,6 +45,7 @@ declare module "../world.js" {
 const id = z.string().min(1);
 const amount = z.int().positive();
 const schema = z.strictObject({
+  pours: poursSchema.optional(),
   ties: z.array(z.strictObject({ id, objectId: id, to: id, fastened: z.boolean() })).optional(),
   masses: z.array(z.tuple([id, z.int().nonnegative()])).optional(),
   waters: z
@@ -99,11 +100,11 @@ const schema = z.strictObject({
       by: id.optional(),
       was: z.enum(FACT_HEATS).optional(),
       ash: z.literal(true).optional(),
-      holds: z.enum(FACT_POURABLES).optional(),
+      holds: id.optional(),
       amount: amount.optional(),
     }),
   ),
-  spilled: z.array(z.strictObject({ spaceId: id, substance: z.enum(FACT_POURABLES), amount })),
+  spilled: z.array(z.strictObject({ spaceId: id, substance: id, amount })),
 });
 function validate(value: WorldElements) {
   if (!schema.safeParse(value).success)
@@ -119,6 +120,7 @@ function validate(value: WorldElements) {
     )
       throw new DomainValidationError("state.elements.waters", "inconsistent water");
   }
+  const pours = pourRules(value);
   const seen = new Set<string>();
   for (const fuel of value.fuels) {
     const thing = value.things[fuel.id];
@@ -127,6 +129,7 @@ function validate(value: WorldElements) {
       seen.has(fuel.id) ||
       (thing.heat === "burning" && (!value.fire || thing.ash)) ||
       (thing.ash && thing.heat !== "charred") ||
+      (thing.holds !== undefined && !Object.hasOwn(pours, thing.holds)) ||
       (thing.holds === undefined) !== (thing.amount === undefined) ||
       (thing.amount ?? 0) > (fuel.capacity ?? 0)
     )
@@ -135,6 +138,8 @@ function validate(value: WorldElements) {
   }
   if (seen.size !== Object.keys(value.things).length)
     throw new DomainValidationError("state.elements.things", "unexpected thing");
+  if (value.spilled.some(({ substance }) => !Object.hasOwn(pours, substance)))
+    throw new DomainValidationError("state.elements.spilled", "unknown substance");
   const spills = new Set(value.spilled.map((s) => JSON.stringify([s.spaceId, s.substance])));
   if (spills.size !== value.spilled.length)
     throw new DomainValidationError("state.elements.spilled", "duplicate spill");
@@ -183,7 +188,7 @@ export const elementsSection: WorldSection<"elements"> = {
           input,
           ["integratedAt", "intervalMs", "fire", "covered", "water", "fuels", "things", "spilled"],
           path,
-          ["waters", "masses", "ties", "fixedSkies"],
+          ["waters", "masses", "ties", "fixedSkies", "pours"],
         );
         return {
           ...record,

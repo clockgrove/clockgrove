@@ -12,6 +12,7 @@ import {
   FACT_SENSES,
   indexVisitorMap,
   observedPlace,
+  secretElementsOf,
   type VisitorMap,
   type VisitorObserver,
   visitorBodySenses,
@@ -101,45 +102,40 @@ function declaredThings({ resources }: InstalledWorldResources): Pick<
   return {};
 }
 
-export function secretElementsOf(facts?: readonly CarryingFact[]) {
-  return new Set(
-    facts?.flatMap(({ subject, fact, secret }) =>
-      secret && ["material", "capacity", "amount", "holds", "heat", "wetness"].includes(fact)
-        ? [subject]
-        : [],
-    ),
-  );
-}
+export { secretElementsOf };
 
 /** The installed pack's visitors; given its plain `facts`, a look knows what their bodies sense. */
 export function installedVisitors(
   installed: InstalledWorldResources,
   facts?: readonly CarryingFact[],
 ): InstalledVisitorPolicy {
-  for (const resource of installed.resources) {
-    if (resource.kind !== "policies") continue;
-    const declared = visitorPolicyOf([decodeResource(resource.content, resource.path)]);
-    if (declared) {
-      const bodySenses = facts ? visitorBodySenses({ facts }) : FACT_SENSES;
-      const secretElements = secretElementsOf(facts);
-      const policy = {
-        ...(secretElements.size && { secretElements }),
-        ...declared,
-        ...(declared.carrying && facts && { facts }),
-        ...declaredThings(installed),
-        ...(bodySenses.length < FACT_SENSES.length && { bodySenses }),
-      };
-      // The pack is indexed as it is loaded, so not even the first act on a kept world walks it.
-      indexVisitorMap(policy);
-      return {
-        contentHash: installed.contentHash,
-        playerNameSkeleton: skeleton,
-        ...(installed.shopQuoteSalt && { shopQuoteSalt: installed.shopQuoteSalt }),
-        policy,
-        ...(facts && { facts }),
-        spaceDefinitions: installedSpaces(installed),
-      };
-    }
+  const policies = installed.resources.flatMap(({ kind, content, path }) =>
+    kind === "policies" ? [decodeResource(content, path)] : [],
+  );
+  const declared = visitorPolicyOf(policies);
+  if (declared) {
+    const bodySenses = facts ? visitorBodySenses({ facts }) : FACT_SENSES;
+    const secretElements = secretElementsOf(facts);
+    const behavior = behaviorPolicyOf(policies);
+    const policy = {
+      ...(behavior?.ecology && { ecology: behavior.ecology }),
+      ...(behavior?.lifecycle && { lifecycle: behavior.lifecycle }),
+      ...(secretElements.size && { secretElements }),
+      ...declared,
+      ...(declared.carrying && facts && { facts }),
+      ...declaredThings(installed),
+      ...(bodySenses.length < FACT_SENSES.length && { bodySenses }),
+    };
+    // The pack is indexed as it is loaded, so not even the first act on a kept world walks it.
+    indexVisitorMap(policy);
+    return {
+      contentHash: installed.contentHash,
+      playerNameSkeleton: skeleton,
+      ...(installed.shopQuoteSalt && { shopQuoteSalt: installed.shopQuoteSalt }),
+      policy,
+      ...(facts && { facts }),
+      spaceDefinitions: installedSpaces(installed),
+    };
   }
   throw new AuthorizationRefusedError(VISITOR_DENIED);
 }

@@ -300,7 +300,6 @@ function settleDamage<P extends WorldPersonaId | undefined>(
         ecology.plants.some(tracks))
     )
       return refuse("ecology-bound", "That must stay in place for the world's ecology.");
-    affected.add(id);
     removed.push(id);
     revised.delete(id);
     state = withoutThing(state, id);
@@ -506,7 +505,6 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       to: "whole",
       by: stuff.objectId,
     } as const;
-    affected.add(objectId);
     const spent = alone ? undefined : remove(stuff.objectId);
     if (spent) return spent;
     if (!complete) {
@@ -602,7 +600,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     )
       return refuse("sealed", "That condition is final.");
     if (action.kind === "hit") {
-      const denied = strain(target, blowSteps(weight, struck), "blow", toolId);
+      const denied = strain(target, blowSteps(weight, struck, policy.amounts), "blow", toolId);
       if (denied) return denied;
     } else {
       const stuff = get(action.materialId)!;
@@ -626,10 +624,13 @@ function settleDamage<P extends WorldPersonaId | undefined>(
         material,
         weight,
         Array.isArray(knows) ? knows : [],
+        policy.amounts,
       );
       if (denied) return refuse(denied.code, denied.reason);
       const mass = itself ? struck.mass : struck.mass + material.mass;
       if (!Number.isSafeInteger(mass)) return refuse("too-much", "That would weigh too much.");
+      // Reassembly can replace the target itself. Only a separate piece is spent.
+      if (!itself) affected.add(stuff.objectId);
       if (sibling) {
         const refused = rejoin(target, stuff, mass);
         if (refused) return refused;
@@ -637,7 +638,6 @@ function settleDamage<P extends WorldPersonaId | undefined>(
         const group = isGroup(policy, target);
         if (group && crowded(0, true))
           return refuse("world-full", "There is no room to set one apart.");
-        affected.add(targetId);
         const blocked = remove(stuff.objectId);
         if (blocked) return blocked;
         const now = get(targetId)!;
@@ -679,7 +679,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     affected.add(tool.objectId);
     const worn = { ...tool, damage: { ...damageFrom(tool), uses } };
     replace(worn);
-    return strain(worn, wearSteps(weight, uses), "wear");
+    return strain(worn, wearSteps(weight, uses, policy.amounts), "wear");
   }
 
   if (act.kind === "settle") {
@@ -739,8 +739,8 @@ function settleDamage<P extends WorldPersonaId | undefined>(
           );
         const denied =
           act.kind === "drop"
-            ? strain(thing, fallSteps(matter), "fall")
-            : strain(thing, loadSteps(matter, load()), "load", act.objectId);
+            ? strain(thing, fallSteps(matter, policy.amounts), "fall")
+            : strain(thing, loadSteps(matter, load(), policy.amounts), "load", act.objectId);
         if (denied) return denied;
       }
     }
@@ -823,7 +823,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       const target = substance(policy, below);
       if (tool && target) {
         const blow = { ...tool, mass: loadOf(policy, state, falling) };
-        const denied = strain(below, blowSteps(blow, target), "blow", part.id);
+        const denied = strain(below, blowSteps(blow, target, policy.amounts), "blow", part.id);
         if (denied) return denied;
       }
     }

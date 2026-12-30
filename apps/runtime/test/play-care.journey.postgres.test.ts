@@ -154,6 +154,22 @@ it("cares for two players without models", async ({ onTestFinished }) => {
   const examine = async () =>
     (await call("shared_examine", { token: ben.token, target: personaId, sense: "look" })).value
       .outcome.examined.text;
+  const glance = (await call("play_look", { token: ben.token })).value.look.visibleFacts;
+  expect(glance).toContainEqual({
+    subject: personaId,
+    fact: "wears",
+    value: "Axe",
+    words: "They wear Axe.",
+    senses: ["sight"],
+  });
+  expect(glance).toContainEqual({
+    subject: personaId,
+    fact: "condition",
+    value: "ill",
+    words: "They look ill.",
+    senses: ["sight"],
+  });
+  expect(JSON.stringify(glance)).not.toContain("diagnosis");
   const visible = await examine();
   expect(visible).toContain("They wear Axe.");
   expect(visible).toContain("They look ill.");

@@ -133,7 +133,7 @@ export function observedPlace(
     name: title?.name ?? unseenName,
     ...(title?.proper && { proper: title.proper }),
     ...(title?.article !== undefined && { article: title.article }),
-    light: dark ? "dark" : room.dark ? "lantern" : "daylight",
+    light: dark ? "dark" : room.dark ? "illuminated" : "ambient",
     exits: [...exits.values()],
   };
 }

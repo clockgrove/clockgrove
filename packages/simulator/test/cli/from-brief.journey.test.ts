@@ -15,6 +15,7 @@ import {
   spawnExecutable,
   temporaryDirectory,
 } from "./helpers.js";
+import { search } from "./living-search.js";
 
 let scratch: Awaited<ReturnType<typeof temporaryDirectory>>;
 beforeAll(async () => {
@@ -336,4 +337,41 @@ it("generates side-on paths and collider anchors in the brief's own ground coord
     { kind: "box", size: [1, 1], at: [100, 0] },
     { kind: "box", size: [1, 1], at: [200, 0] },
   ]);
+});
+
+it("lets a visitor walk through joined places and return to finish the quest", async () => {
+  const file = join(scratch.path, "joined.yaml");
+  const out = join(scratch.path, "joined");
+  await writeFile(
+    file,
+    `format: world-brief/1
+name: Tide watch
+pitch: Check the river and report back.
+view: {dimension: 2d}
+player: {}
+places:
+  - {name: Quay, description: Boats rock in their berths.}
+  - {name: Steps, description: A rusted rail leads down.}
+  - {name: River, description: The tide has turned.}
+landmarks: [{id: bell}]
+quest: [{cues: [bell]}]
+`,
+  );
+  const generated = await generate(file, out);
+  expect(generated.exitCode, Buffer.from(generated.stdout).toString()).toBe(0);
+  const manifest = JSON.parse(await readFile(join(out, "manifest.json"), "utf8"));
+  expect(manifest.spaces.map(({ id }: { id: string }) => id)).toEqual([
+    "brief.map",
+    "brief.map-2",
+    "brief.map-3",
+  ]);
+  const steps = [
+    { player: 1, kind: "move", exit: "Steps" },
+    { player: 1, kind: "move", exit: "River" },
+    { player: 1, kind: "move", exit: "Steps" },
+    { player: 1, kind: "move", exit: "Quay" },
+    { player: 1, kind: "offer", act: { kind: "examine", target: "brief.landmark-1" } },
+  ];
+  const replay = await search(out, ["--game", "quest", "--steps", JSON.stringify(steps)]);
+  expect(replay).toMatchObject({ status: "ok", result: { ending: "complete" } });
 });

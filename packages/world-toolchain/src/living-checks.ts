@@ -1,6 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 import { AGREED, GAVE_UP, GUEST_PLAYER_ROLES } from "../../domain/src/index.js";
 import { ceilingOf } from "../../kernel/src/index.js";
+import { placeVocabulary } from "../../kernel/src/visitor/visible-place.js";
+import { thingVocabulary, visitorVocabulary } from "../../kernel/src/visitor/visible-things.js";
 import { type CommandSpec, type Options, optionValue } from "../../simulator/cli/args.js";
 import { make } from "../../simulator/cli/commands/make.js";
 import { failed, type Outcome, succeed, usage } from "../../simulator/cli/envelope.js";
@@ -18,6 +20,7 @@ import { playPositions } from "./play-positions.js";
 import { playerState, playReport } from "./play-report.js";
 import { seating } from "./play-starters.js";
 import { type Position, person, playWorld, seededPlayWorld } from "./play-world.js";
+import { visitorPack } from "./visitor-pack.js";
 import { changed, followed, readWin, saveWin, type Win, winName } from "./wins.js";
 
 // Preserve the CLI budget. The pending breadth-first layer still holds complete worlds.
@@ -756,11 +759,67 @@ async function walkthrough(options: Options, playSteps: PlaySteps): Promise<Outc
   );
 }
 
+/** Check the staged pack once at its opening, then search each game from that same seed. */
+async function checkText(options: Options): Promise<Outcome> {
+  const world = await playWorld(optionValue(options, "--pack"));
+  if (!world.ok) return failed(world.error);
+  const games = world.policy.games ?? [];
+  if (!games.length) {
+    const initial = {
+      ...world.initial,
+      seating: seating(world.policy, 1, { min: 1, max: 1 }, new PlayBranches()),
+    };
+    const joined = await world.act(initial, 1, "visitor.join", {});
+    if (!joined.position)
+      return failed({
+        code: "JOIN_FAILED",
+        path: "policy",
+        message: joined.refusal ?? joined.stopped,
+      });
+    const action = { kind: "listen" };
+    const heard = await world.act(joined.position, 1, "visitor.sense", { action });
+    if (!heard.position)
+      return failed({
+        code: "STEP_FAILED",
+        path: "policy",
+        message: heard.refusal ?? heard.stopped,
+      });
+    return succeed({
+      players: playerState(heard.position),
+      walkthrough: [{ player: 1, ...action }],
+    });
+  }
+  const reports = [];
+  for (const game of games) {
+    const outcome = await check({ ...options, "--game": game.id }, world);
+    if (games.length === 1) return outcome;
+    if (outcome.status !== "ok")
+      return { ...outcome, result: { game: game.id, report: outcome.result } };
+    reports.push({ game: game.id, report: outcome.result });
+  }
+  return succeed({ games: reports });
+}
+
 export function livingCommands(commands: Map<string, CommandSpec>, playSteps: PlaySteps) {
+  commands.set("pack visible", {
+    options: ["--pack"],
+    run: (options) =>
+      readingOption("--pack", async () => {
+        const { policy, state, environment } = await visitorPack(optionValue(options, "--pack"));
+        return succeed({
+          visitor: visitorVocabulary(policy),
+          things: thingVocabulary(policy, state),
+          places: placeVocabulary(policy, state, environment),
+        });
+      }),
+  });
   commands.set("pack make", makeCommand);
   const run = (options: Options) =>
     readingOption("--pack", () => check(options, undefined, playSteps));
-  commands.set("pack from-text", fromText(run));
+  commands.set(
+    "pack from-text",
+    fromText((options) => readingOption("--pack", () => checkText(options))),
+  );
   commands.set("pack winnability", {
     options: ["--pack"],
     optional: ["--max-positions", "--game", "--steps", "--search"],

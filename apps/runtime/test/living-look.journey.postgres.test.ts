@@ -21,7 +21,7 @@ const standingSounds = [
 it("remembers a touch find in darkness only for its finder and offers it again", async (ctx) => {
   const axe = "beacon.axe-01";
   const { ada, run, see, act } = await journey(ctx, {
-    facts: facts(axe, { material: "ash and iron" }),
+    facts: facts(axe, { material: "iron" }),
     policy: ({ spaces, entities }) => ({
       livingOnly: true,
       spaces: spaces.map((room) => (room.id === hall ? { ...room, dark: true } : room)),
@@ -53,10 +53,10 @@ it("remembers a touch find in darkness only for its finder and offers it again",
       id: expect.stringMatching(/^visitor-object-/),
       name: "Axe",
       article: "yon",
-      description: expect.stringContaining("It is made of ash and iron."),
+      description: expect.stringContaining("It is made of iron."),
     },
   ]);
-  expect(sceneText(again)).toContain("It is made of ash and iron.");
+  expect(sceneText(again)).toContain("It is made of iron.");
   expect(JSON.stringify(again.look)).not.toContain("red head");
   const thingId = axes(again)[0].id;
   const pickup = { kind: "carry", act: "pickup", thingId };
@@ -77,7 +77,11 @@ it("points to an offered examination and shows the carried light's actual readin
   const reading = JSON.stringify({
     light: "lantern",
     pieces: [
-      { kind: "place", words: "Chart gallery" },
+      {
+        kind: "place",
+        words: "Chart gallery",
+        states: ["The sky is open overhead."],
+      },
       { kind: "way", words: "Lighthouse hall" },
       { kind: "way", words: "up" },
       { kind: "person", words: "Pilot" },
@@ -125,6 +129,7 @@ it("points to an offered examination and shows the carried light's actual readin
   expect(sceneText(look)).toContain("Lantern: 3 of 8 left.");
   await painting;
   expect(results[0]).toMatchObject({ painted: true });
+  expect(results[0]?.alt).not.toContain("It is day.");
   if (inputs.length === 1) await run("play_look", ask);
   expect(inputs[1]?.layout).toBe("band");
   expect(inputs[1]?.answer.lightLeft).toEqual(gauge);

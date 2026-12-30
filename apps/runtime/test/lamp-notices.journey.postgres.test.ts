@@ -75,7 +75,7 @@ it("warns both rooms when the lamp burns inside an open chest", async (ctx) => {
   for (const { token } of [bo, cal])
     await act({ kind: "sleep", allowSkip: true }, undefined, token);
 
-  expect((await act(minute)).light).toBe("lantern");
+  expect((await act(minute)).light).toBe("illuminated");
   expect((await act(minute)).light).toBe("dark");
   expect(await heard(cal.token)).toEqual([low, out]);
   expect(await heard(bo.token)).toEqual(["The light grows dim.", "It is dark here now."]);

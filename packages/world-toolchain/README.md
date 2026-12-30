@@ -34,6 +34,7 @@ and choose fresh output paths to build your own world.
 - Find a winning route for a living [game](https://github.com/clockgrove/clockgrove/blob/main/docs/world-and-play.md#game) with `npx clockgrove pack winnability --pack pack`.
   Declare a living game with a winning ending in the visitor policy. If it declares several games, select one with `--game <id>`. Read `result.walkthrough` or `refusal.code`.
   Run `npx clockgrove pack winnability-worst-case --pack pack` to require a forced win.
+- List visible facts and possible values by thing and place with `npx clockgrove pack visible --pack pack`.
 - Compare scenarios across Node and workerd against committed goldens with `npx clockgrove pack check --pack pack`.
 
 ### Run a local world
