@@ -51,7 +51,7 @@ Speech recall searches the newest 512 heard lines by words and place, including 
 A [sound](visitor-anchors.md#sounds) aimed at a resident is answered the same way: the first line is
 the sound, and the turn gets the server's words for it.
 
-Over `/mcp` a player calls [`play_act`](mcp/guest-play.md) with the act `talk`, for a character the look lists in
+Over `/mcp` a player calls [`play_act`](mcp/play/play_act.md) with the act `talk`, for a character the look lists in
 `residents`. A `pending` answer carries the `talkId` to send again with the same words. Players read
 the answer as `speech` by an `inhabitant`; the [perception feed](perception-feed.md) gives a signed-in
 visitor a description that names the resident. A member's Talk stays

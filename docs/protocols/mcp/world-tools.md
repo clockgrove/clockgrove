@@ -9,6 +9,7 @@
 - `world_fork` opens a [copy](../timelines.md#opening-an-earlier-point) with the live scope, `version: 1`, `forkRequestId` and `journalPosition` from `world_journal`. Use the returned scope to play. `world_close_copy` takes the live scope, `version: 1` and `branchTimelineId`.
 - `world_journal` (audited, rate-limited), `runtime_state` (redacted, RLS) require `runtime:world-inspect` and `operator_evidence`.
 - `event_why` explains events/commands/schedules via public decision evidence.
+- `decision_counterfactual` tests an intervention in an authorized [preview](../scene-protocol.md).
 - `command_submit` accepts typed [world commands](../runtime-world-commands.md) with `runtime:world-command` or clock grants (clock controls).
 - `runtime_action` requires scoped `runtime:world-operate` for `repair-publication`, `replay-message`, `reconcile-publication`, `replace-owner`. Audit and operator limits apply.
 - `world_start`, `world_enter`, `world_invite` start, enter and share a [private world](../private-worlds.md).

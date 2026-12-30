@@ -1,6 +1,6 @@
 # Older guest tools
 
-These tools came before [the one way to play](guest-play.md). They still work and are removed with the old
+These tools came before [the one way to play](../mcp/guest-play.md). They still work and are removed with the old
 private-game engine. Use the tool on the right.
 
 | Older tool | Now |
@@ -16,9 +16,9 @@ private-game engine. Use the tool on the right.
 | `act` | `play_act` |
 | `shared_examine`, `shared_go`, `shared_carry`, `shared_use`, `shared_ask`, `shared_order`, `shared_say`, `shared_emote`, `shared_whisper`, `shared_talk`, `shared_wait`, `shared_sleep`, `shared_try`, `shared_bring`, `shared_play`, `shared_write`, `shared_tear`, `shared_reply`, `shared_stand` | `play_act`, with the name after `shared_` as `kind` |
 | `shared_attempt` | `play_act` with `words` |
-| `shared_commons` | `play_act`, with the same `kind`, but `play-piece` to `play` a private piece, and [`play_undo`](play/play_undo.md#taking-back-an-act) for `undo`, `undo-agree` and `undo-decline` |
+| `shared_commons` | `play_act`, with the same `kind`, but `play-piece` to `play` a private piece, and [`play_undo`](../mcp/play/play_undo.md#taking-back-an-act) for `undo`, `undo-agree` and `undo-decline` |
 | `shared_retry` | `play_act` with `retry` |
-| `wait_for_perceptions` | `play_look`, `play_act` with `wait`, or [visitor events](visitor-events.md) |
+| `wait_for_perceptions` | `play_look`, `play_act` with `wait`, or [visitor events](../mcp/visitor-events.md) |
 | `why`, `shared_open`, `shared_who_left` | `play_why` |
 | `recap` | `play_recap` |
 | `shared_notebook` | `play_notebook` |
@@ -28,13 +28,13 @@ private-game engine. Use the tool on the right.
 | `game_media`, `game_media_bring`, `shared_media`, `shared_media_bring` | `play_media` |
 | `game_media_send`, `shared_media_send` | `play_media_send` |
 | `game_media_delete`, `shared_media_delete` | `play_media_delete` |
-| `turn_media` | `play_look` and `play_act` with [`turnMedia`](guest-play.md#pictures-and-sound-of-a-turn), passed each time; `turn_media` sets a private game's [own](../private-games/media.md#turn-pictures-and-sound-in-mcp), which the game remembers |
+| `turn_media` | `play_look` and `play_act` with [`turnMedia`](../mcp/guest-play.md#pictures-and-sound-of-a-turn), passed each time; `turn_media` sets a private game's [own](media.md#turn-pictures-and-sound-in-mcp), which the game remembers |
 
 The private-game tools take `{gameId, token}` and answer as the
-[private games HTTP API](../private-games/hosted.md) does ([answers](../private-games/answers.md),
-[actions](../private-games/actions.md), [invitations](../private-games/play-together.md),
-[programs](../private-games/programs.md)). `game.perception {gameId, token}` pushes such a game's
-[perceptions](../private-games/perceptions.md) `{position, cause, perception}` from a decimal position, or
+[private games HTTP API](hosted.md) does ([answers](answers.md),
+[actions](actions.md), [invitations](play-together.md),
+[programs](programs.md)). `game.perception {gameId, token}` pushes such a game's
+[perceptions](perceptions.md) `{position, cause, perception}` from a decimal position, or
 live without one.
 
 ## Several acts in one call

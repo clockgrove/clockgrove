@@ -76,7 +76,7 @@ The plan and the deploy refuse an app, by its package's name, when:
 
 - the file is missing, or holds another package or version;
 - its `mcpApp` block is missing or wrong;
-- it names a tool the world has not. A world has guest tools only when it serves [private games](../private-games/deploy-files.md);
+- it names a tool the world has not. Check the guest endpoint’s `tools/list` for the tools this deployment offers;
 - another app is already linked from the same tool;
 - the page is missing or too large;
 - the page or anything `resources/list` shows holds a secret-shaped value or an address that opens something by itself.

@@ -13,7 +13,7 @@ node packages/simulator/cli/clockgrove.mjs pack validate --pack examples/world-p
 pnpm dev:world --pack examples/world-packs/bellwater
 ```
 
-Call [play_start](../../../docs/protocols/mcp/guest-play.md) over `/mcp`.
+Call [play_start](../../../docs/protocols/mcp/play/play_start.md) over `/mcp`.
 Keep your token. To play together, pass the [invitation](../../../docs/world-and-play.md#invitation)
 to one friend for `play_join`. Your world waits for you between acts.
 

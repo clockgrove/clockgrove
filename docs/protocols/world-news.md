@@ -2,8 +2,13 @@
 
 A [player](../world-and-play.md#player) can agree once that a [world](../world-and-play.md#world) may
 tell them when something happens there while they are away. It holds in any world, a town or a
-[private one](private-worlds.md), and is off until they turn it on. The fields and their limits are
-those of a [private game](private-games/news.md).
+[private one](private-worlds.md), and is off until they turn it on. In `change`, send only the fields to set (`private-game-news.ts`):
+
+- `on` enables news for the chosen `kinds` from `offered`. Turning it off keeps the choices.
+- `timeZone` is an IANA name or null. With a zone, set `quietHours` to
+  `{startMinute, endMinute}` from local midnight. Equal minutes or null disable the interval.
+- `limit` is 1–256 signals (default 14), at least `used`.
+- `handle` is null or an opaque string up to 256 bytes.
 
 Code: `apps/runtime/src/world-news.ts`, `world-news-kinds.ts`, `visitor-news.ts`, `news-signals.ts`,
 `db/schema/29_member_news.sql`, `30_news_signals.sql`.
