@@ -63,25 +63,31 @@ const runForeground = (command, args, cwd, capture = false) =>
         );
     });
   });
+const publishing = process.argv[2] === "publish";
+const createUsage =
+  "create-clockgrove --brief <file> [--look <file>] --dir <path> [--author <name>] [--harness <id>] [--github <owner>/<name>]";
+const publishUsage = "create-clockgrove publish --github <owner>/<name>";
+
 try {
-  const publishing = process.argv[2] === "publish";
   const { values } = parseArgs({
     args: process.argv.slice(publishing ? 3 : 2),
     options: {
-      brief: { type: "string" },
-      look: { type: "string" },
-      dir: { type: "string" },
-      author: { type: "string" },
+      ...(publishing
+        ? {}
+        : {
+            brief: { type: "string" },
+            look: { type: "string" },
+            dir: { type: "string" },
+            author: { type: "string" },
+            harness: { type: "string" },
+          }),
       github: { type: "string" },
-      harness: { type: "string" },
       help: { type: "boolean" },
     },
     strict: true,
   });
   if (values.help) {
-    console.log(
-      "create-clockgrove --brief <file> [--look <file>] --dir <path> [--author <name>] [--harness <id>] [--github <owner>/<name>]\ncreate-clockgrove publish --github <owner>/<name>",
-    );
+    console.log([createUsage, publishUsage].join("\n"));
   } else if (publishing) {
     const { publishingToken, publishWorld } = await import("./publish.mjs");
     console.log(
@@ -305,5 +311,7 @@ try {
   }
 } catch (error) {
   console.error(error.message);
+  if (error.code?.startsWith("ERR_PARSE_ARGS_"))
+    console.error("Usage:", publishing ? publishUsage : createUsage);
   process.exitCode = 1;
 }
