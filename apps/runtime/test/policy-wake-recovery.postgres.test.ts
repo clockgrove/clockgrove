@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 20
 // test-claim: A reconfigured policy wake replays a committed command or falls back to cognition
 //   when only its evaluation was sealed.
-
 import { encodeCanonicalNode, worldStateHash } from "@clockgrove/application";
 import { expect, it } from "vitest";
 import {

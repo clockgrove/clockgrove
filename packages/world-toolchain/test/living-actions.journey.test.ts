@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts an installed package
 // test-seconds: 16
 // test-claim: The installed living checker unlocks a sealed way and replays a handoff after a departure.
 import { spawnSync } from "node:child_process";

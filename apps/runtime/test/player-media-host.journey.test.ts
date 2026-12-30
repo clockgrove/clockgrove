@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a server
 // test-seconds: 5
 // test-claim: Only an upload starts the private checking host and the command receives data before EOF.
 import { randomUUID } from "node:crypto";

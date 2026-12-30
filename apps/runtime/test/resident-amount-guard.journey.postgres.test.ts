@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 5
 // test-claim: A watching owner stops a recipe and a loose stack joining a held one, but allows division.
-
 import { previewSeedProjection } from "@clockgrove/simulator";
 import { decodeResource, parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";

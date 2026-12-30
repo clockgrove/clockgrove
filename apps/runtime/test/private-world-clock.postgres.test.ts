@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 20
 // test-claim: A private world takes its town's running clock, and one nobody visited catches up to the very events and state of one that lived through the same time; only a private world's clock may rest, which it does in a sealed round but not in an ordered turn someone waits to be told of, and one that moves with play wakes itself for any time still to be lived through.
 import {

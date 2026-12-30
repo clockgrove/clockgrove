@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 2
 // test-claim: Marked strikes and destructive referee rulings require matching confirmation, appear
 //   in Why and replay without another model call.
-
 import { decodeCanonicalNode } from "@clockgrove/application";
 import { decodeRecordedWhy } from "@clockgrove/contracts";
 import { expect, it } from "vitest";

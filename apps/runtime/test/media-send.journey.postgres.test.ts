@@ -1,10 +1,10 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 25
 // test-claim: Only a signed-in player, member or guest, sends a photo into the shared world or a
 //   private game, over HTTP and /mcp: without a live credential, a yes, room or a kind the rules
 //   allow it is refused before a byte reaches the checker, a file over the limit is never read whole,
 //   and the player alone learns that it is checking, passed or refused in the world's words.
-
 import { randomBytes } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import { setImmediate } from "node:timers/promises";

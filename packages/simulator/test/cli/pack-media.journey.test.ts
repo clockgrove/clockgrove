@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 14
 // test-claim: A pack carries the file each photograph, recording or film names; a missing file or one of the wrong
 //  kind is refused when the pack is built, and the message names the thing and the file. The artifact, which a

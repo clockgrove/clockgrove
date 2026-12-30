@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 10
 // test-claim: A joined visitor gets the hall's current water mark and words, without the tower's dry reading.
 import { mkdtemp, rm } from "node:fs/promises";

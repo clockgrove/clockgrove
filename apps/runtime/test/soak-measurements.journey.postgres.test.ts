@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 10
 // test-claim: A native reference fixture day records scoped durable counters, actual schedule
 //   mutations, PostgreSQL storage growth and replay-backed ecology in a validated soak report
-
 import { type RuntimeMetricPoint, runConsolidationStep } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { consolidationJobId } from "@clockgrove/kernel";

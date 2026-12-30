@@ -1,6 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
 // test-seconds: 8
 // test-claim: A failed main journey traces through Git and Vitest to one Pendulum repair and closes only after automatic verification.
+// test-reason: Installs a small package and replays its tests at several commits.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,7 +14,7 @@ import { diagnose, failedTests, history, replay, trace } from "../../scripts/ci/
 it("traces recorded runs, alerts Pendulum, retries survivors and closes on green", () => {
   const root = mkdtempSync(path.join(tmpdir(), "recorded-main-"));
   const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
-  const file = "apps/runtime/test/lantern.test.mjs";
+  const file = "apps/runtime/test/lantern.postgres.test.ts";
   const name = "guest > sees lantern light";
   const vitest = path.resolve(import.meta.dirname, "../../node_modules/vitest");
   try {

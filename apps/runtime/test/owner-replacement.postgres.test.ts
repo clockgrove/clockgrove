@@ -1,9 +1,9 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 25
 // test-claim: An owner far from the database is reported and replaced by a nearer one: every act
 //   before, during and after the move is decided once, also when the old owner dies in the middle of
 //   it, and the old owner can never write again; a turn still being accepted keeps its actor
-
 import { decodeCanonicalNode, type WorldCommandResult } from "@clockgrove/application";
 import {
   CONNECTION_TICKET_ROUTE,

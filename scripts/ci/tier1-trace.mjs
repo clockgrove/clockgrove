@@ -27,9 +27,11 @@ export function replay(cwd, { file, name }) {
   const holder = tierListDirectory(absolute, cwd);
   if (!holder) return;
   const list = path.relative(cwd, holder);
-  const [[, command]] = tier1Commands(list === "apps/runtime" ? "runtime" : "tests", {
-    [list]: [file],
-  });
+  // Whichever Quality job names this file.
+  const command = ["runtime", "tests-toolchain"].flatMap((share) =>
+    tier1Commands(share, { [list]: [file] }),
+  )[0]?.[1];
+  if (!command) return;
   const directory = mkdtempSync(path.join(tmpdir(), "replay-"));
   const output = path.join(directory, "report.json");
   try {

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 5
 // test-claim: A hosted world's private-game character answers talk through the world's gateway,
 //   usage-admitted and settled as the world's system principal, never sending a fact only the

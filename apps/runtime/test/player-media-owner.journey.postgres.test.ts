@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 5
 // test-claim: Only the sender appeals a refusal over HTTP and MCP. A separate world credential reviews it and queues durable deletion.
-
 import { randomUUID } from "node:crypto";
 import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
 import { installAuthorization, type PostgreSqlClient } from "@clockgrove/persistence";

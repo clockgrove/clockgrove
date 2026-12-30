@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 15
 // test-claim: A living client sees skill stakes, a warning and a missing piece without confirming the act.
 import { expect, expectTypeOf, it } from "vitest";

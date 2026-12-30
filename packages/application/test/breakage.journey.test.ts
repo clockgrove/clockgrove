@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 3
 // test-claim: The private chair and gallery recordings play through live visitor commands.
 //   The journal reproduces every step, including the warning, falling supports and witnesses.

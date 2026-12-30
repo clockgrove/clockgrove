@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 14
 // test-claim: Painting asks share one town charge across holders, worlds and timelines, respecting privacy, erasure, grants, loss and explicit retries.
 import { randomUUID } from "node:crypto";

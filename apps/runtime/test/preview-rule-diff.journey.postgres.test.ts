@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 12
 // test-claim: The paired read exposes a public authored rule and its declared cadence only on the
 //   sibling where it is active.
-
 import {
   pairedPreviewFence,
   previewStepCommandId,
