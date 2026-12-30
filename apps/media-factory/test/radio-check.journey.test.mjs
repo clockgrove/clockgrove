@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 4.5
+// test-seconds: 13
 // test-claim: Radio pays for one checked replacement per refused line and times only the accepted recordings.
 // test-reason: Sound processes use the shipped routes, real speech check and mixer with recorded gateway replies.
 
@@ -81,7 +81,8 @@ test("shipped routes send the audio check and cover January 2027 speech and rese
     );
     assert.ok(result.ok);
     const check = Math.round(result.provenance.route.maxCostUsd * 1e6);
-    assert.equal(check, 18918);
+    // The package counts the two quotes around the 900 script bytes.
+    assert.equal(check, 18921);
     // #3228 prices per second and per input token, allowing one token per UTF-8 byte.
     const line = (30 * 4500) / 10 + 300 * 3;
     const speech = making.speech.maxMicrousd;

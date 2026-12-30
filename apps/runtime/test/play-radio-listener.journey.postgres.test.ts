@@ -20,6 +20,8 @@ it("sounds another player's door and lid with the next hearing", async ({ onTest
       acts: { unfasten: { [chest]: "wind" }, fasten: { [chest]: null } },
     },
   });
+  // Leave room for sixteen concurrent audio checks plus the recorded speech and effects.
+  factory.mediaFactory.paid.limitMicrousd = 360000;
   const { call, world } = await (await guestWorlds(onTestFinished))("listeners", true, undefined, {
     ...factory,
     time: "play",
