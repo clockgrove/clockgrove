@@ -1,6 +1,7 @@
 // test-tier: 0
 // test-seconds: 3
 // test-claim: Living games gate resolved acts and claims on the player's private pieces, tools, skills, free hands and agreed help without observable effects.
+import type { PrincipalId, WorldMembershipId } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { createSimulatorPackPorts } from "../../simulator/src/index.js";
 import { chairSource } from "../../simulator/test/damage-inputs.js";
@@ -586,8 +587,8 @@ it("requires living tools, lessons, empty hands and accepted help on resolved ac
   // A nonplayer sharing Bo's persona appears before the visitor who accepted.
   const other = {
     ...world.body("bo")!,
-    principalId: "other-player",
-    worldMembershipId: "other-member",
+    principalId: "other-player" as PrincipalId,
+    worldMembershipId: "other-member" as WorldMembershipId,
   };
   world.set((state) => ({ ...state, visitors: [other, ...state.visitors!] }));
   expect((await world.act("ada", "visitor.mobility", { action: pickup })).refusal).toBeUndefined();
