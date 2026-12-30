@@ -270,30 +270,26 @@ export function runChecks(selected = Object.keys(tasks)) {
     writeFileSync(config, JSON.stringify(configuration()));
     const env = environment();
     const force = ["push", "merge_group"].includes(env.GITHUB_EVENT_NAME);
-    // The input control temporarily edits package files while probing the package graph.
-    for (const batch of [
-      selected.filter((name) => name !== "inputs"),
-      selected.filter((name) => name === "inputs"),
-    ]) {
-      if (!batch.length) continue;
-      const result = spawnSync(
-        path.join(root, "node_modules/.bin/turbo"),
-        [
-          "run",
-          ...batch.map((name) => "repo:" + name),
-          "--root-turbo-json",
-          config,
-          "--cache-dir=.turbo/cache",
-          "--concurrency=2",
-          ...(force ? ["--force"] : []),
-        ],
-        { env, stdio: "inherit" },
+    const result = spawnSync(
+      path.join(root, "node_modules/.bin/turbo"),
+      [
+        "run",
+        ...selected.map((name) => "repo:" + name),
+        "--root-turbo-json",
+        config,
+        "--cache-dir=.turbo/cache",
+        "--continue=always",
+        "--log-order=grouped",
+        ...(force ? ["--force"] : []),
+      ],
+      { env, stdio: "inherit" },
+    );
+    if (result.error) throw result.error;
+    if (result.status !== 0) {
+      console.error(
+        "Fix the diagnostics above. Rerun a failed rule with pnpm repo:<name>, then run pnpm check:repo.",
       );
-      if (result.error) throw result.error;
-      if (result.status !== 0) {
-        process.exitCode = result.status ?? 1;
-        break;
-      }
+      process.exitCode = result.status ?? 1;
     }
   } finally {
     rmSync(directory, { recursive: true, force: true });

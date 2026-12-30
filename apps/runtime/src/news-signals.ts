@@ -107,9 +107,9 @@ const stoodFor = ({ told, decidedAt }: KeptSignal, claim: News): boolean =>
   (told.claim.eventId === claim.eventId || claim.happenedAt <= decidedAt);
 
 const listNews = (news: NewsByKind): News[] =>
-  Object.entries(news).map(([kind, { eventId, happenedAt, wait }]) => ({
+  Object.entries(news).map(([key, { eventId, happenedAt, wait, kind }]) => ({
     ...(wait && { wait }),
-    kind: kind as WorldNewsKind,
+    kind: kind ?? (key as WorldNewsKind),
     eventId,
     happenedAt: new Date(happenedAt),
   }));
@@ -235,42 +235,44 @@ async function tellMember(
     );
   }
   const present = now();
-  const latest = new Map<WorldNewsKind, News>();
+  const latest = new Map<string, News>();
   for (const one of found) {
     const { kind, happenedAt } = one;
+    const key = one.wait ?? kind;
     if (
       applies(one) &&
       news.agreement.kinds.includes(kind) &&
       happenedAt > actedAt &&
       present < staleAt(kind, happenedAt) &&
-      happenedAt >= (latest.get(kind)?.happenedAt ?? actedAt)
+      happenedAt >= (latest.get(key)?.happenedAt ?? actedAt)
     )
-      latest.set(kind, one);
+      latest.set(key, one);
   }
-  // Once told of a kind they hear no more of it until they act, or until what they were told is stale:
+  // Each personal wait has its own cooldown. Other activity shares a cooldown by kind:
   // what comes meanwhile waits. A claim tended or lapsed since keeps no other quiet.
   const telling = [...latest.values()].filter(
-    ({ kind }) =>
+    ({ kind, wait }) =>
       !signals.some((signal) => {
         const { status, decidedAt, told } = signal;
+        const previous = told[wait ?? kind];
         return (
           status === "approved" &&
           decidedAt > actedAt &&
-          told[kind] &&
-          present < staleAt(kind, new Date(told[kind].happenedAt)) &&
+          previous &&
+          present < staleAt(kind, new Date(previous.happenedAt)) &&
           (kind !== "claim" || claims.some((claim) => stoodFor(signal, claim)))
         );
       }),
   );
-  // One signal says it all, so the news that lasts longest stands for the rest, each kept by its kind in
+  // One signal says it all, so the news that lasts longest stands for the rest, each kept separately in
   // case they change what they agree to before it goes.
   const [lasting] = telling.sort(
     (a, b) => staleAt(b.kind, b.happenedAt) - staleAt(a.kind, a.happenedAt),
   );
   const waiting: NewsByKind = Object.fromEntries(
-    [...latest].map(([kind, { eventId, happenedAt, wait }]) => [
-      kind,
-      { eventId, happenedAt: happenedAt.toISOString(), ...(wait && { wait }) },
+    [...latest].map(([key, { kind, eventId, happenedAt, wait }]) => [
+      key,
+      { eventId, happenedAt: happenedAt.toISOString(), ...(wait && { wait, kind }) },
     ]),
   );
   let approved = false;
@@ -525,7 +527,11 @@ async function currentWaits(
     for (const { wait } of skipRequests(clock, { ...state, visitors }, reader)) waits.add(wait);
   }
   for (const { gameId, turn } of state.games?.open ?? []) {
-    if (!turn || (turn.deadline && BigInt(turn.deadline) <= BigInt(now()))) continue;
+    if (
+      !turn ||
+      (clock?.running !== false && turn.deadline && BigInt(turn.deadline) <= BigInt(now()))
+    )
+      continue;
     for (const present of [false, true])
       if (owesMove(state, gameId, turn, reader, present)) waits.add(turnKey(gameId, turn, present));
   }

@@ -15,6 +15,7 @@ import {
   withContents,
 } from "@clockgrove/domain";
 import { helperDenial } from "../together.js";
+import { isAsh } from "./ash.js";
 import { recordHolder } from "./bodies.js";
 import { busyWith, characterHere, mannerOf, promisedDenial } from "./characters.js";
 import {
@@ -43,7 +44,7 @@ export function applyHoldFact(state: WorldState, fact: ResidentHoldFact) {
 }
 
 function needsOthers(policy: InstalledMap, { state }: MobilityState, id: ObjectId) {
-  return !state.elements?.things[id]?.ash && (visitorFact(policy, id, "people") ?? 1) !== 1;
+  return !isAsh(state, id) && (visitorFact(policy, id, "people") ?? 1) !== 1;
 }
 
 function burden(

@@ -1,4 +1,5 @@
 import type { ObjectId } from "@clockgrove/contracts";
+import { burnedReason, isAsh } from "./ash.js";
 import type { MobilityState } from "./possessions.js";
 import { visitorInventory } from "./possessions.js";
 import { resolveVisitorTarget } from "./reach.js";
@@ -18,10 +19,9 @@ function mediaInReach(policy: Place[0], current: MobilityState, visitor: Place[2
       code: "not-media",
       reason: "Do this with a photo or a recording.",
     } as const;
-  if (
-    current.state.elements?.things[objectId]?.ash ||
-    current.state.entities.find((entity) => entity.objectId === objectId)?.useCondition?.broken
-  )
+  if (isAsh(current.state, objectId))
+    return { ok: false, code: "unplayable", reason: burnedReason } as const;
+  if (current.state.entities.find((entity) => entity.objectId === objectId)?.useCondition?.broken)
     return { ok: false, code: "unplayable", reason: "It is already torn up." } as const;
   // Only what a player brought names an item of the world.
   return { ok: true, objectId, mediaId: media.mediaId } as const;

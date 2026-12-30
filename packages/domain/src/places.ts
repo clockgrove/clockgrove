@@ -362,6 +362,9 @@ export function splitIntoPlaces(
           things: Object.fromEntries(
             here(Object.entries(elements.things), ([id]) => thing(id)),
           ) as WorldElements["things"],
+          ...(elements.fixedSkies && {
+            fixedSkies: here(elements.fixedSkies, ([id]) => inSpace(id)),
+          }),
           covered: here(elements.covered, inSpace),
           water: here(elements.water, ([id]) => inSpace(id)),
           spilled: here(elements.spilled, ({ spaceId }) => inSpace(spaceId)),

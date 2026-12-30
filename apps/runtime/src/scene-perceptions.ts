@@ -2990,7 +2990,10 @@ export async function readScenePerceptions(
       const { characterId, carrierId, word } = order;
       const tellerId = word === "letter" ? characterId : carrierId;
       const name = visitors.entities.find(({ id }) => id === tellerId)?.name ?? "Someone here";
-      const text = orderReport(visitors, order);
+      const text = orderReport(
+        commonsVisitorMap(visitors, at.commons, personaId, at.simulationTime, spaceId),
+        order,
+      );
       await emit(
         event.partitionSequence,
         event,
