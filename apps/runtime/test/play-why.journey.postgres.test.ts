@@ -2,12 +2,9 @@
 // test-seconds: 47.1
 // test-claim: Guest why distinguishes resident acts, tells who asked for one only to those who heard, protects cues and identifies the player's causes.
 // test-reason: Uses the guest MCP server, recorded events and PostgreSQL scene replay.
-import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
 import { guestWorlds, journalOf, visitor } from "./guest-shared-world.js";
 import { gallery, hall, hammer, keeper } from "./living-play.js";
-
-const citation = (id: string) => "perceived:" + createHash("sha256").update(id).digest("hex");
 
 // Leave the keeper free for rounds instead of seeking food.
 const still = {
@@ -63,6 +60,7 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
     },
   });
   const { call } = world;
+  const citation = world.fixture!.expectedCitation;
   const run = async (name: string, args: object = {}) => {
     const result = await call(name, { ...args });
     expect(result.error, result.value.reason).toBe(false);

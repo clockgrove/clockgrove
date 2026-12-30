@@ -4,14 +4,11 @@
 // test-claim: A shared guest rejoining after 76 background moves, words and joins gets each as an
 //   item citing its journal event, opens whisper words only for their recipient, and each guest's acts are
 //   attributed to it
-import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
 import { decodeWorldPerceptions } from "../../../packages/client/src/index.js";
 import { GUEST_JOIN_ROUTE, GUEST_PATH } from "../src/guest-shared.js";
 import { guestBackground } from "./guest-background.js";
 import { guestScope, guestWorlds, line, poster } from "./guest-shared-world.js";
-
-const citation = (id: string) => "perceived:" + createHash("sha256").update(id).digest("hex");
 
 it("gives a rejoining guest every item it missed, opens only those it may see and attributes each act", {
   timeout: 120_000,
@@ -19,6 +16,7 @@ it("gives a rejoining guest every item it missed, opens only those it may see an
   const launch = await guestWorlds(onTestFinished);
   const open = await launch("open", true);
   const { call, world } = open;
+  const citation = open.fixture!.expectedCitation;
   const post = poster(world.origin);
   const a = (await call("shared_join")).value;
   const b = (await call("shared_join")).value;

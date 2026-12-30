@@ -1,9 +1,21 @@
-import { sha256Hex } from "@clockgrove/kernel";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { createHmac } from "node:crypto";
+
+const signingKey = new AsyncLocalStorage<string | undefined>();
+
+export function withGuestCitations<E extends { readonly RUNTIME_SIGNING_SECRET?: string }>(
+  fetch: (request: Request, env: E) => Promise<Response>,
+) {
+  return (request: Request, env: E) =>
+    signingKey.run(env.RUNTIME_SIGNING_SECRET, () => fetch(request, env));
+}
 
 // Journal keys can encode rooms, actions and private hearing positions.
-const encoder = new TextEncoder();
 export function guestCitation(id: string) {
-  return "perceived:" + sha256Hex(encoder.encode(id));
+  const key = signingKey.getStore();
+  if (!key) throw new Error("Guest citations require a runtime signing key");
+  const mac = createHmac("sha256", key).update("clockgrove/guest-citation/v1:").update(id);
+  return "perceived:" + mac.digest("hex");
 }
 
 // Players can also cite the original id from their own action receipt.

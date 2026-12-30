@@ -5,15 +5,12 @@
 //   day's ranked public feed with names, hidden entities unnamed, and event ids that play_why and
 //   shared_open resolve for a guest joining later, identical twice, and an unfinished day is
 //   refused with its reason
-import { createHash } from "node:crypto";
 import { decodeWorldDayFeed } from "@clockgrove/contracts";
 import { withClientTransaction } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
 import type { GuestEdition } from "../src/gazette.js";
 import { guestWorlds, poster, type World } from "./guest-shared-world.js";
-
-const citation = (id: string) => "perceived:" + createHash("sha256").update(id).digest("hex");
 
 // A twenty-minute day: the local clock advance steps through every minute of it.
 const DAY_MS = 1_200_000;
@@ -134,7 +131,7 @@ it("prints a finished day's paper from its public feed to private and shared gue
       rank: index + 1,
       category: item.category,
       text: item.text,
-      eventIds: item.sourceEventIds.map(citation),
+      eventIds: item.sourceEventIds.map(shared.fixture!.expectedCitation),
     })),
   );
   for (const item of edition.items) {
@@ -224,7 +221,7 @@ it("prints a finished day's paper from its public feed to private and shared gue
     ownFeed.feed.slice(0, 10).map((item, index) => ({
       rank: index + 1,
       category: item.category,
-      eventIds: item.sourceEventIds.map(citation),
+      eventIds: item.sourceEventIds.map(alone.fixture!.expectedCitation),
     })),
   );
   const keeper = ownFeed.feed.slice(0, 10).filter(({ text }) => text.includes("beacon.master"));

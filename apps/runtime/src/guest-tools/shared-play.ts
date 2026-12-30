@@ -1305,8 +1305,15 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               presents,
             });
             const { [MADE]: made, ...said } = result as Fields & { [MADE]?: ShownFile[] };
-            for (const key of ["items", "latest"]) {
-              if (Array.isArray(said[key])) said[key] = citeItems(said[key]);
+            const citeAnswer = (fields: Fields) => {
+              for (const key of ["items", "latest"]) {
+                if (Array.isArray(fields[key])) fields[key] = citeItems(fields[key]);
+              }
+              return fields;
+            };
+            citeAnswer(said);
+            if (name === "shared_sequence" && Array.isArray(said.results)) {
+              said.results = said.results.map((step) => citeAnswer({ ...step }));
             }
             const answer = {
               ...said,

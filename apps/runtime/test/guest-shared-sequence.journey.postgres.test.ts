@@ -11,7 +11,16 @@ it("answers every act in order and stops at the first refusal", async ({ onTestF
   const { token } = (await call("shared_join")).value;
   const go = (exit: string) => ({ tool: "shared_go", exit, key: `walk-${exit}` });
   const sequence = (...acts: object[]) => call("shared_sequence", { token, acts });
+  const other = (await call("shared_join")).value;
+  await call("shared_say", { token: other.token, text: "Safe travels." });
   const there = await sequence(go("north"), go("up"));
+  expect(there.value).toEqual(there.structured);
+  const words = there.value.results[0].items.find((item: { text: string }) =>
+    item.text.includes("Safe travels."),
+  );
+  expect(words.eventIds).toEqual([expect.stringMatching(/^perceived:[a-f0-9]{64}$/u)]);
+  const opened = await call("shared_open", { token, eventIds: words.eventIds });
+  expect(opened.value.events).toMatchObject([{ eventId: words.eventIds[0], text: words.text }]);
   expect(there.structured).toMatchObject({
     results: [
       {
