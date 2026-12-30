@@ -378,7 +378,8 @@ export class PostgreSqlPerceptionStore {
    * revisions from the last one before `from` (or from revision 1), ascending. One statement, which
    * starts at the edge's current row and follows `previousRevisionId` back, each step one primary key
    * lookup, so it reads the revisions it answers and none before them. An edge a
-   * branch has not revised starts at the parent's revision at the fork cut, looked up there directly
+   * branch has not revised starts at its latest archived revision or, if none, the last revision
+   * before the archived suffix. Only the untouched parent prefix is safe for the indexed lookup
    * (`clockgrove.actor_relationship_revision_at`) however many the parent has added since. Each step
    * names its row by ID alone and filters after: given the world or actor too, the planner may walk
    * their whole stream.
@@ -420,12 +421,17 @@ export class PostgreSqlPerceptionStore {
                     OR (edge.actor_id, edge.relationship_id) IN (SELECT * FROM touched))
            ), own AS (
              SELECT * FROM current WHERE timeline_id = $3 AND NOT $9::boolean
+           ), parent_prefix AS (
+             SELECT head.actor_id, least(head.actor_sequence, min(archived.actor_sequence) - 1) AS through_sequence
+               FROM cognitive_heads AS head
+               LEFT JOIN archived USING (actor_id)
+              GROUP BY head.actor_id, head.actor_sequence
            ), inherited AS MATERIALIZED (
              SELECT edge.actor_id, edge.relationship_id,
                     clockgrove.actor_relationship_revision_at($1, $2, edge.timeline_id, edge.actor_id,
-                      edge.relationship_id, head.actor_sequence) AS event_id
+                      edge.relationship_id, prefix.through_sequence) AS event_id
                FROM current AS edge
-               JOIN cognitive_heads AS head ON head.actor_id = edge.actor_id
+               JOIN parent_prefix AS prefix ON prefix.actor_id = edge.actor_id
               WHERE edge.timeline_id <> $3
                 AND (edge.actor_id, edge.relationship_id) NOT IN (
                   SELECT actor_id, relationship_id FROM own)
