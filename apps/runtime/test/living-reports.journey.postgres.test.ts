@@ -338,12 +338,33 @@ it("reports entry, play and shared tools, appends once, and isolates watcher and
   ).toMatchObject({ ok: false });
   const post = poster(world.origin);
   const scope = { version: 1, ...world.scope };
-  const search = await post(
-    "/v1/runtime/model-calls/search",
-    { ...scope, clientReports: {}, limit: 10 },
-    world.owner.credential,
+  const inspect = () =>
+    post(
+      "/v1/runtime/model-calls/search",
+      { ...scope, clientReports: {}, limit: 10 },
+      world.owner.credential,
+    );
+  const limited = await (await inspect()).json();
+  expect(limited).toMatchObject({
+    clientReports: {
+      reports: [
+        { operation: "shared_look" },
+        {
+          modelCalls: [
+            { input: { privacyClass: "private_cognition", text: "redacted" } },
+            call,
+            { ...call, feature: "translate" },
+          ],
+        },
+        { operation: "play_join" },
+      ],
+    },
+  });
+  expect(JSON.stringify(limited)).not.toContain(initial.input.text);
+  await sql(
+    `UPDATE clockgrove.world_memberships SET privacy_ceiling='{"version":1,"allowedCategories":["public_scene","operator_evidence","conversation","private_cognition"]}' WHERE principal_id='${world.owner.principalId}'`,
   );
-  expect(await search.json()).toMatchObject({
+  expect(await (await inspect()).json()).toMatchObject({
     clientReports: {
       reports: [
         { ...shared, operation: "shared_look" },
@@ -393,8 +414,25 @@ it("reports entry, play and shared tools, appends once, and isolates watcher and
   });
   const refused = { ...report(), modelCalls: [{ ...call, costUsd: -1 }] };
   expect(
-    await play.act(token, { action: { kind: "go", exit: "north" }, report: refused }),
+    await play.act(token, { key: "north", action: { kind: "go", exit: "north" }, report: refused }),
   ).toMatchObject({ ok: true, value: { outcome: { status: "committed" } } });
+  const replay = { ...report(), modelCalls: [call] };
+  expect(
+    await play.act(token, { key: "north", action: { kind: "go", exit: "north" }, report: replay }),
+  ).toMatchObject({ value: { outcome: { status: "committed" } } });
+  expect(await (await inspect()).json()).toMatchObject({
+    clientReports: {
+      reports: expect.arrayContaining([
+        expect.objectContaining({
+          reportId: replay.reportId,
+          act: "go",
+          outcome: "done",
+          commandId: expect.any(String),
+          journalPosition: expect.any(String),
+        }),
+      ]),
+    },
+  });
   const passage = report();
   const moved = await play.act(token, { action: { kind: "go", exit: "up" }, report: passage });
   if (!moved.ok || !moved.value.token) throw new Error("Expected a passage token");
