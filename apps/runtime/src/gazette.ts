@@ -120,7 +120,7 @@ export async function readCitations(
       const event = published.get(id);
       if (!event) return [];
       const causes: PublishedEvent[] = [];
-      const seen = new Set([id]);
+      const seen = new Set<string>([id]);
       let cause = events.get(id)?.cause;
       while (cause && !seen.has(cause)) {
         const parent = published.get(cause);

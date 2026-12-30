@@ -4,7 +4,7 @@ import { MADE } from "./made.js";
 import { citations, paperDay } from "./paper.js";
 import { definePlayTool, refuse } from "./play.js";
 import { sharedRun } from "./played-acts.js";
-import { FILE_WORDS, list, text } from "./schema.js";
+import { FILE_WORDS, type Fields, list, text } from "./schema.js";
 
 definePlayTool({
   name: "play_why",
@@ -42,7 +42,7 @@ definePlayTool({
       );
       return refusal ? { refusal } : { refusal: null, unknown: true };
     }
-    const history = async (query: object) => {
+    const history = async (query: object): Promise<Fields> => {
       const { version: _version, ...answer } = await shared.observe(
         "/v1/runtime/visitors/notebook",
         token,
@@ -57,7 +57,9 @@ definePlayTool({
         !list(answer.changes).length &&
         !answer.shows &&
         !answer.earlier;
-      return { ...answer, ...(empty && !("why" in query) && { unknown: true }) };
+      const unknown =
+        "why" in query ? Array.isArray(answer.captions) && !answer.captions.length : empty;
+      return unknown ? { ...answer, unknown: true } : answer;
     };
     if (strip !== undefined && strip !== false) {
       const others = [eventIds, day, gameId, before, damage];

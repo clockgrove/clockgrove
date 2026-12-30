@@ -19,7 +19,8 @@ defineSharedTool<{ token: string; eventIds: string[]; day?: number }>({
       scope,
       { eventIds },
     );
-    if (day === undefined) return { events, ...(unknown && { unknown, unknownEventIndexes }) };
+    if (day === undefined)
+      return { events, ...(unknown === true && { unknown, unknownEventIndexes }) };
     // A guest that joined later perceived none of an earlier day: the paper's citations are public.
     const perceived = new Set(list(events).map(({ eventId }) => eventId));
     const rest = eventIds.filter((id) => !perceived.has(citationOf(id)));

@@ -1305,14 +1305,6 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               presents,
             });
             const { [MADE]: made, ...said } = result as Fields & { [MADE]?: ShownFile[] };
-            if (
-              Array.isArray(said.entries) &&
-              ["shared_notebook", "play_notebook", "play_why"].includes(name)
-            )
-              said.entries = list(said.entries).map((entry) => ({
-                ...entry,
-                eventId: guestCitation(String(entry.eventId)),
-              }));
             for (const key of ["items", "latest"]) {
               if (Array.isArray(said[key])) said[key] = citeItems(said[key]);
             }

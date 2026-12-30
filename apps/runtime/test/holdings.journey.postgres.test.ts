@@ -317,7 +317,10 @@ it("shows a hand and a role to their holder alone, and to the owner on record", 
           expect([name, response.status, found(answer)]).toEqual([name, status, []]);
         }
       };
-      const [shown] = heard.cal[0]!.eventIds as [string];
+      const [citation] = heard.cal[0]!.eventIds as [string];
+      const shown = await sql(`SELECT event_id FROM clockgrove.events
+        WHERE 'perceived:' || encode(sha256(convert_to(event_id, 'UTF8')), 'hex')='${citation}'`);
+      expect(shown).toMatch(/:event:\d+$/u);
       const page = { name: "visitor.place", cursor: null, maxEvents: 100 };
       await reads(cal.token, {
         "visitors/look": {},

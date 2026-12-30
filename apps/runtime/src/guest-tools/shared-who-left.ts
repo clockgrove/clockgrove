@@ -1,5 +1,4 @@
-import { guestCitation } from "../guest-citations.js";
-import { list, text } from "./schema.js";
+import { text } from "./schema.js";
 import { defineSharedTool } from "./shared-play.js";
 
 defineSharedTool({
@@ -16,10 +15,6 @@ defineSharedTool({
       target,
       ...(before !== undefined && { before }),
     });
-    const causes = list(left.causes).map((cause) => ({
-      ...cause,
-      eventId: guestCitation(String(cause.eventId)),
-    }));
-    return { ...left, causes, ...(!causes.length && { unknown: true }) };
+    return left;
   },
 });

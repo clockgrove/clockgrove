@@ -1,5 +1,6 @@
 import { ContractDecodeError } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
+import { guestCitation } from "../../guest-citations.js";
 import { type NotebookQuery, notebookPlace, type readNotebook } from "../../notebook.js";
 import type { RuntimeScope } from "../../types.js";
 import { whyComic } from "../../why-comic.js";
@@ -92,7 +93,12 @@ export const notebookRoutes: RouteGroup<"notebook"> = {
                   grant: () => server.mediaGrant(scope, context),
                 }),
               };
-            return { answer, ok: !("ok" in answer) };
+            if ("ok" in answer) return { answer, ok: false };
+            const entries = answer.entries.map((entry) => ({
+              ...entry,
+              eventId: guestCitation(entry.eventId),
+            }));
+            return { answer: { ...answer, entries }, ok: true };
           },
         }),
     }),
