@@ -19,6 +19,8 @@ import type { MediaRequest, Outcome, ShelfPrivacy, worldMediaStore } from "./wor
 /** Trusted settings only. Files are the relative assets referenced by the author's look and sound set. */
 export interface WorldMediaSettings {
   digest?: string;
+  shipped?: { digest: string; painter: string };
+  shippedOnly?: boolean;
   pictureLookDigest?: string;
   thingIds?: readonly string[];
   look?: object;
@@ -34,6 +36,7 @@ export interface PaidJob {
 }
 
 export interface WorldMedia {
+  assets?: { get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null> };
   dispatch?(job: PaidJob): Promise<{ result: Outcome; failure?: string }>;
   retain(job: Promise<unknown>): void;
   settings: WorldMediaSettings;
@@ -94,7 +97,7 @@ export function availableMedia(factory: WorldMedia | undefined, grant: Grant) {
     if (!gate(form, grant).allowed) return false;
     if (form === "sound") return look && "sounds" in look;
     if (form === "radio") return paid && look && "radio" in look;
-    return form === "pictures" || !!paid;
+    return form === "pictures" || (form === "painting" && !!factory.settings.shipped) || !!paid;
   });
 }
 
@@ -260,6 +263,38 @@ const freeCommandMs = 10_000;
 // Match the factory wire value. In-process answers can include absent fields set to undefined.
 const pictureAnswer = (value: object) => decodeAnswer(JSON.parse(JSON.stringify(value)));
 
+/** Author artwork is independent of shelf privacy. Never accept a link or a holder from the manifest. */
+export async function shippedPainting(factory: WorldMedia, answer: object, grant: Turn["grant"]) {
+  const { shipped, pictureLookDigest, thingIds } = factory.settings;
+  const assets = factory.assets;
+  if (!shipped || !pictureLookDigest || !assets || !gate("painting", await grant()).allowed) return;
+  const view = pictureAnswer(answer);
+  const scene = paintingScene(view, thingIds, "shipped");
+  if (!scene) return;
+  const key = await paintingKey(scene, pictureLookDigest, shipped.painter);
+  async function checked(digest: string, suffix = "") {
+    if (!/^[a-f0-9]{64}$/u.test(digest)) throw new Error("Invalid scene digest");
+    const file = await assets?.get("scenes/" + digest + suffix);
+    if (!file) throw new Error("Missing shipped scene asset");
+    const bytes = await file.arrayBuffer();
+    if (Buffer.from(await crypto.subtle.digest("SHA-256", bytes)).toString("hex") !== digest)
+      throw new Error("Wrong shipped scene digest");
+    return new Uint8Array(bytes);
+  }
+  const manifest = JSON.parse(new TextDecoder().decode(await checked(shipped.digest, ".json")));
+  const entry = manifest[key];
+  if (!entry) return;
+  const blocks = blocksFor(
+    { ...entry, painted: true },
+    await checked(entry.sha256),
+    false,
+    false,
+    true,
+  );
+  if (!blocks || !gate("painting", await grant()).allowed) return [text("Painting unavailable.")];
+  return [...blocks, text("Band description: " + bandText(view))];
+}
+
 async function render(
   factory: WorldMedia,
   turn: Turn,
@@ -276,6 +311,7 @@ async function render(
   if (!entitlement.allowed) return missing(MEDIA_REFUSAL_SENTENCES[entitlement.reason]);
   const { scope, holder, automatic, presents, answer } = turn;
   const { look, set, files, paid } = factory.settings;
+  if (factory.settings.shippedOnly) return missing();
   if (form === "radio" && (!look || !("radio" in look)))
     return missing("This world has radio off.");
   if (form === "sound" && (!look || !("sounds" in look)))

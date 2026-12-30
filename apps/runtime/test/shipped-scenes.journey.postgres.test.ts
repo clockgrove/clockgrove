@@ -1,0 +1,249 @@
+// test-tier: 1
+// test-seconds: 45
+// test-claim: A grant-checked turn serves the selected author image including a personal find, with no media writes.
+// test-reason: Run local and deployed manifest selections in workerd with PostgreSQL and replay the pack golden.
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { promisify } from "node:util";
+import { type PaintingScene, paintingKey } from "@clockgrove/contracts";
+import { expect, it } from "vitest";
+import { pictureSettings } from "../../../infra/media-factory.js";
+// @ts-expect-error -- installed command sources are JavaScript.
+import * as files from "../../../packages/world-toolchain/src/shipped-scenes.mjs";
+// @ts-expect-error -- deploy runs directly in Node.
+import * as deploy from "../../../scripts/ci/media-factory-deploy.mjs";
+import { type Body, lighthouseWorld } from "./lighthouse-world.js";
+import { recordedFactory } from "./recorded-factory.js";
+
+const root = resolve(import.meta.dirname, "../../..");
+const painter = "openai/gpt-image-2.6-sunburst";
+const { pictureLookDigest } = pictureSettings();
+const hall: PaintingScene = {
+  place: "Lighthouse hall",
+  light: "daylight",
+  ways: ["east", "north"],
+  things: [
+    { name: "Lamp", piece: "thing" },
+    { name: "Larder", piece: "thing" },
+  ],
+  people: [
+    { name: "Keeper", kind: "inhabitant" },
+    { name: "Pilot", kind: "inhabitant" },
+  ],
+};
+const found: PaintingScene = {
+  ...hall,
+  things: [{ name: "Cistern", piece: "thing" }, ...hall.things],
+};
+const original = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+  "base64",
+);
+const replacement = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  "base64",
+);
+
+async function save(
+  pack: string,
+  scene: PaintingScene,
+  bytes = original,
+  model = painter,
+  recipe = 1,
+) {
+  const key = await paintingKey(scene, pictureLookDigest, model, recipe);
+  await files.savePainting(
+    join(pack, "picture/scenes"),
+    key,
+    {
+      scene,
+      recipe,
+      pictureLookDigest,
+      painter: model,
+      reader: "reader",
+      spentMicrousd: 3000,
+      type: "image/png",
+      alt: "The lighthouse",
+    },
+    bytes,
+  );
+  return key;
+}
+
+it("checks local pairs and serves only matching scenes from the selected release", async () => {
+  const { factory, inputs } = recordedFactory();
+  const bucket = "lighthouse-scene-assets";
+  const objects = new Map<string, Buffer>();
+  const plans: Body[] = [];
+  for (const version of ["local", "new", "rollback"]) {
+    await lighthouseWorld(
+      "",
+      async ({ post, tool, sql, live }) => {
+        const { token } = await tool("play_join", {});
+        const ask = async (turnMedia = "painting") => {
+          const response = await post(
+            "/v1/runtime/visitors/turn",
+            { scope: { version: 1, ...live.scope }, turnMedia, presents: "pictures" },
+            token,
+          );
+          expect(response.status).toBe(200);
+          return (await response.json()) as Body;
+        };
+        const counts = () =>
+          sql(
+            "SELECT (SELECT count(*) FROM clockgrove.media_shelf),(SELECT count(*) FROM clockgrove.world_media),(SELECT count(*) FROM clockgrove.turn_choices),(SELECT coalesce(sum(charged_microusd),0) FROM clockgrove.rerun_budgets WHERE purpose='media')",
+          );
+        const image = (bytes: Buffer) => ({
+          type: "image",
+          mimeType: "image/png",
+          data: bytes.toString("base64"),
+        });
+        const before = await counts();
+        const first = await ask();
+        expect(first.content).toContainEqual(image(version === "new" ? replacement : original));
+        expect((await ask("pictures")).content).toEqual(first.content);
+        expect(await counts()).toBe(before);
+        const touched = await tool("play_act", { token, action: { kind: "touch" } });
+        expect(touched.look.things.map((thing: Body) => thing.name)).toContain("Cistern");
+        const prior = await counts();
+        if (version === "new") {
+          expect((await ask()).content).not.toContainEqual(
+            expect.objectContaining({ type: "image" }),
+          );
+        } else {
+          expect((await ask()).content).toContainEqual(image(replacement));
+          expect(await counts()).toBe(prior);
+        }
+        if (version === "local") {
+          expect(inputs).toHaveLength(0);
+          return;
+        }
+        await tool("play_join", { name: "Another" });
+        expect((await ask()).content).not.toContainEqual(
+          expect.objectContaining({ type: "image" }),
+        );
+      },
+      {
+        uploads: false,
+        ...(version === "local" && {
+          factory: { ...factory, mediaFactory: { paid: factory.mediaFactory.paid } },
+        }),
+        paintings: async (pack) => {
+          if (version === "local") {
+            const key = await save(pack, hall);
+            const findKey = await save(pack, found, replacement);
+            const file = join(pack, "picture/scenes", key + ".png");
+            await writeFile(file, "damaged");
+            const plan = () => deploy.planFactory({}, {}, {}, root, pack);
+            await expect(plan()).rejects.toThrow(key + ": image digest mismatch");
+            await expect(
+              promisify(execFile)(process.execPath, [
+                join(root, "scripts/dev-world.mjs"),
+                "--pack",
+                pack,
+                "--ephemeral",
+              ]),
+            ).rejects.toMatchObject({
+              stderr: expect.stringContaining(key + ": image digest mismatch"),
+            });
+            await writeFile(file, original);
+            const old = await save(pack, hall, original, "older");
+            const recipe = await save(pack, hall, original, painter, 2);
+            const gone = await Promise.all(
+              [
+                { ways: ["east"] },
+                { things: [] },
+                { light: "lantern" as const },
+                { people: [] },
+              ].map((change) => save(pack, { ...hall, ...change })),
+            );
+            const stale = await deploy.planFactory(
+              { mediaFactory: { look: { pieces: {}, style: "ink" } } },
+              {},
+              {},
+              root,
+              pack,
+            );
+            expect(stale.plan.reports).toContain("Lighthouse hall " + key + " out of date");
+            const local = await files.sceneAssets(await files.sceneInputs(pack));
+            const goldens = join(pack, "playtest-goldens");
+            await mkdir(goldens);
+            const text = "Count the tiles.";
+            await writeFile(
+              join(pack, "playtest-rulings.json"),
+              JSON.stringify({ [text]: { kind: "none" } }),
+            );
+            await writeFile(
+              join(goldens, "find.json"),
+              JSON.stringify({
+                steps: [
+                  {
+                    player: 1,
+                    seated: 1,
+                    town: true,
+                    action: { kind: "words", text },
+                    status: "refused",
+                    outcome: "no-effect",
+                    state: { place: hall.place, carried: [], score: null },
+                  },
+                  {
+                    player: 1,
+                    seated: 1,
+                    town: true,
+                    action: { kind: "touch" },
+                    outcome: "playing",
+                    state: { place: hall.place, carried: [], score: null },
+                  },
+                ],
+              }),
+            );
+            for (const bytes of [original, replacement]) {
+              if (bytes === replacement) {
+                await rm(goldens, { recursive: true });
+                gone.push(findKey);
+              }
+              await save(pack, hall, bytes);
+              const deployment = await plan();
+              expect(deployment.plan.reports.sort()).toEqual(
+                [
+                  ...[old, recipe].map((k) => "Lighthouse hall " + k + " out of date"),
+                  ...gone.map((k) => "Lighthouse hall " + k + " no longer in the pack's list"),
+                ].sort(),
+              );
+              const worker = {
+                migrations: [],
+                durable_objects: { bindings: [] },
+                vars: { WORLD_MEDIA: "" },
+              };
+              deploy.bindFactory(worker, deployment);
+              plans.push(JSON.parse(worker.vars.WORLD_MEDIA));
+              await deploy.publishFactoryAssets(
+                deployment,
+                async (_name: string, _bin: string, args: string[]) => {
+                  expect(args[3]!.startsWith(bucket + "/")).toBe(true);
+                  const name = args[3]!.slice(bucket.length + 1);
+                  const data = await readFile(args[5]!);
+                  expect(name.replace(/\.json$/u, "")).toBe(
+                    "scenes/" + createHash("sha256").update(data).digest("hex"),
+                  );
+                  objects.set(name, data);
+                },
+                "wrangler",
+                bucket,
+                pack,
+              );
+            }
+            expect(objects.size).toBe(4);
+            return local;
+          }
+          return {
+            settings: plans[version === "new" ? 1 : 0],
+            objects: Array.from(objects, ([key, bytes]) => ({ key, bytes })),
+          };
+        },
+      },
+    );
+  }
+});

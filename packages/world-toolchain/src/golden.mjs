@@ -1,5 +1,6 @@
+import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve as resolvePath } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -736,10 +737,10 @@ export async function replayGoldens(args) {
  * Starts a local world and plays `chosen` in it, a live golden `repeats` times.
  * @param {string} pack @param {{name: string, steps: Step[], live: boolean}[]} chosen
  * @param {number} repeats @param {string[]} args @param {NodeJS.ProcessEnv} env
- * @param {AbortController} interrupt @param {(result:any)=>Promise<void>} [capture]
+ * @param {AbortController} interrupt @param {(result:any)=>Promise<void>} [capture] @param {string} [launcher]
  * @returns {Promise<boolean>} whether every golden passed
  */
-async function replayIn(pack, chosen, repeats, args, env, interrupt, capture) {
+async function replayIn(pack, chosen, repeats, args, env, interrupt, capture, launcher) {
   /** @type {Awaited<ReturnType<typeof openWorld>> | undefined} */
   let world;
   /** @type {Client | undefined} */
@@ -751,7 +752,7 @@ async function replayIn(pack, chosen, repeats, args, env, interrupt, capture) {
     if (!client || (town && townUsed)) {
       await client?.close();
       await world?.close();
-      world = await openWorld(pack, interrupt.signal, { args, env });
+      world = await openWorld(pack, interrupt.signal, { args, env, ...(launcher && { launcher }) });
       client = new Client({ name: "clockgrove-playtest-replay", version: "1.0.0" });
       await client.connect(new StreamableHTTPClientTransport(new URL(world.ready.mcpUrl)));
       townUsed = false;
@@ -767,6 +768,7 @@ async function replayIn(pack, chosen, repeats, args, env, interrupt, capture) {
       for (let repeat = 0; repeat < (ruled ? repeats : 1); repeat++) results.push(await run(steps));
       const failed = results.find((result) => result.failure);
       if (failed) passed = false;
+      if (launcher) continue; // The deploy plan emits a single JSON document.
       if (!ruled) {
         console.log(
           `${name}: ${failed?.failure ? at(failed.failure) : `passed, ${steps.length} steps`}`,
@@ -843,10 +845,12 @@ async function readGoldens(pack) {
   return all;
 }
 
-/** @param {string} pack @param {(result:any)=>Promise<void>} capture @param {string} [script] */
-export async function replayLooks(pack, capture, script) {
+/** @param {string} pack @param {(result:any)=>Promise<void>} capture @param {string} [script] @param {string} [launcher] */
+export async function replayLooks(pack, capture, script, launcher) {
   const all = await readGoldens(pack);
   if (!all.length) return;
+  const rulings = resolvePath(pack, "playtest-rulings.json");
+  if (!script && existsSync(rulings)) script = rulings;
   const args = script ? ["--referee-script", script] : [];
   if (
     !(await replayIn(
@@ -857,6 +861,7 @@ export async function replayLooks(pack, capture, script) {
       { WORLD_MEDIA: "", AI_GATEWAY_API_KEY: "" },
       new AbortController(),
       capture,
+      launcher,
     ))
   )
     throw new Error(
