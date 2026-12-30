@@ -2,9 +2,11 @@
 
 import type { EventId, ObjectId } from "@clockgrove/contracts";
 import {
+  coldReading,
   createWorldState,
   DomainValidationError,
-  type PlayerNeeds,
+  playerWarmth,
+  recordColdCrossings,
   type VisitorBody,
   type VisitorIdentity,
   visitorKey,
@@ -18,7 +20,6 @@ import {
 } from "../systems/wellbeing/index.js";
 import { integrateNeedsWith } from "../world/continuous.js";
 import { heldAtBody, visitorsOf, withBody } from "./bodies.js";
-import { exposed } from "./light.js";
 import type { VisitorMap } from "./map.js";
 
 /** Decision: food whose `feeds` the pack leaves out takes a fifth of the longest hunger away. */
@@ -63,19 +64,6 @@ export function dressPlayer(
   return { ok: true, state: withBody(state, { ...body, needs: { ...needs, worn } }) } as const;
 }
 
-function warmth(state: WorldState) {
-  const fires = new Set<string>();
-  for (const thing of state.entities) {
-    if (!exposed(thing)) continue;
-    if (thing.burning || state.elements?.things[thing.objectId]?.heat === "burning")
-      fires.add(thing.spaceId);
-  }
-  return (body: VisitorBody) =>
-    !!body.spaceId &&
-    (fires.has(body.spaceId) ||
-      body.needs?.worn.some((id) => heldAtBody(state, body, id)) === true);
-}
-
 type Dangers = NonNullable<VisitorMap["playerNeeds"]>["dangers"];
 
 /** Private to this visitor. Compare adjacent placements or elapsed events, including entry at zero. */
@@ -113,7 +101,7 @@ export function settlePlayerNeeds(
   const record = before.environment;
   if (!environment || !wellbeing || !record || through < before.simulationTime)
     throw new DomainValidationError("state.visitors", "invalid player needs interval");
-  const warm = warmth(before);
+  const warm = playerWarmth(before);
   const bySpace = dangers && new Map(dangers.map((d) => [d.spaceId, d]));
   const visitors = after.visitors.map((body) => {
     const needs = body.needs;
@@ -176,13 +164,7 @@ export function settlePlayerNeeds(
       },
     };
   });
-  return createWorldState({ ...after, visitors });
-}
-
-// Movement, fire and clothing can change warmth without advancing the clock.
-function coldReading(needs: PlayerNeeds, cold: boolean, at: bigint) {
-  const previous = needs.thresholds?.cold;
-  return cold === (previous?.entered ?? false) ? previous : { entered: cold, at };
+  return createWorldState(recordColdCrossings({ ...after, visitors }));
 }
 
 export function playerCondition(
@@ -193,7 +175,7 @@ export function playerCondition(
   const body = visitorsOf(state).body(visitor);
   const needs = body?.needs;
   if (!body?.spaceId || !needs || !policy.wellbeing || !policy.environment) return undefined;
-  const warm = warmth(state)(body);
+  const warm = playerWarmth(state)(body);
   const cold = !warm && needs.wetness >= policy.environment.discomfortThreshold;
   const crossing = coldReading(needs, cold, state.simulationTime);
   return {
