@@ -150,13 +150,18 @@ states with no matching art.
   `person.inhabitant`. Use only ids the look can see.
 - For a place use `place:<id>` (for example `place:hill@sky=rain`), then
   `place@fact=value`, then `place.daylight` or `place.illuminated`.
-  `place.dark` and `place.near` remain separate. Sound beds use
+  In darkness always use `place.dark`, even for a remembered place with named art.
+  Use `place.near` for nearby places. Sound beds use
   `light.daylight`, `light.illuminated` and `light.dark`.
 
 Backdrops may use 8 MiB each. Other pieces have a 256 KiB limit.
 `"spots": {"box": [40, -20]}` fixes a room token 40 pixels right and 20 up
 from the place centre. Check all pack values with
 `clockgrove pack visible --pack pack --look picture/look.json`.
+
+For scenes without states or conditions, the painting key and request retain
+the original game lighting and reference labels. Look files and reader forms
+use `illuminated` for artificial light.
 
 A painting or comic panel must read back exactly the requested captions on
 each piece. A mismatch uses the drawing. The factory reports `overflow` and

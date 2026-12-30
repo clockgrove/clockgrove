@@ -84,7 +84,11 @@ export function factsOf(scene: PaintingScene): Facts {
       ...(states && { states }),
     })),
   ];
-  return { light: scene.light, ...(scene.lightWords && { lightWords: scene.lightWords }), pieces };
+  return {
+    light: scene.light === "lantern" ? "illuminated" : scene.light,
+    ...(scene.lightWords && { lightWords: scene.lightWords }),
+    pieces,
+  };
 }
 
 const KIND_WORDS: Record<PieceKind, string> = {
@@ -147,22 +151,25 @@ function piecesFor(scene: PaintingScene, look: Look): string[] {
 
 function instructions(scene: PaintingScene, facts: Facts) {
   // A visitor's portrait is filed under their id, which never reaches a model.
-  const portraits = new Map(
+  const referenceLabels = new Map<string, string>(
     scene.people.flatMap(({ name, kind, piece }) =>
       piece && kind === "visitor" ? [[piece, `portrait:${name}`] as const] : [],
     ),
   );
   const prompt = [
-    factsPrompt(facts),
+    factsPrompt({ ...facts, light: scene.light }),
     ...(scene.placePiece ? [`Draw "${scene.place}" with ${scene.placePiece}.`] : []),
     ...scene.things.map(({ name, piece }) => `Draw "${name}" with ${piece}.`),
     ...scene.people.map(({ name, kind, piece }) =>
       piece
-        ? `Draw "${name}" as a ${kind} with ${portraits.get(piece) ?? piece}.`
+        ? `Draw "${name}" as a ${kind} with ${referenceLabels.get(piece) ?? piece}.`
         : `Draw "${name}" as a ${kind}.`,
     ),
   ].join("\n");
-  return { portraits, prompt };
+  // Keep the stateless painter request stable even though the look uses a generic tile name.
+  if (!facts.pieces.some((piece) => piece.states))
+    referenceLabels.set("place.illuminated", "place.lantern");
+  return { referenceLabels, prompt };
 }
 
 // Assetgrove plans images with 8192 prompt bytes. Reserve half the reader's tokens
@@ -174,10 +181,10 @@ const FORM_BYTES = READ_TOKENS / 2;
 export function fitsPainting(scene: PaintingScene, look: Look | undefined, facts: Facts) {
   const keys = look ? piecesFor(scene, look) : [];
   if (keys.length > MAX_PIECES) return false;
-  const { prompt, portraits } = instructions(scene, facts);
+  const { prompt, referenceLabels } = instructions(scene, facts);
   const labels = [
     "the drawn picture of this moment",
-    ...keys.map((key) => portraits.get(key) ?? key),
+    ...keys.map((key) => referenceLabels.get(key) ?? key),
   ];
   const form = { light: lightCategory(facts.light), pieces: facts.pieces };
   return (
@@ -203,14 +210,14 @@ export async function paintRequest(
       type: "image/svg+xml",
     }),
   };
-  const { portraits, prompt } = instructions(scene, factsOf(scene));
+  const { referenceLabels, prompt } = instructions(scene, factsOf(scene));
   const pieces: MakeReference[] = [];
   for (const key of look === undefined ? [] : piecesFor(scene, look)) {
     const piece = look?.pieces.get(key);
     if (piece !== undefined)
       pieces.push({
         role: "piece",
-        label: portraits.get(key) ?? key,
+        label: referenceLabels.get(key) ?? key,
         mediaType: "image/png",
         bytes: await png(piece),
       });

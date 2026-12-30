@@ -13,7 +13,7 @@ export const LIGHT: Record<Light, string> = {
   ambient: "in ambient light",
   illuminated: "in the light",
   daylight: "in daylight",
-  lantern: "in the light",
+  lantern: "by lantern light",
   dark: "in the dark",
 };
 

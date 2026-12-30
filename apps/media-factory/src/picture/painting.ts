@@ -189,7 +189,7 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
       madeBy: "ai",
       type: media.mediaType,
       image: Buffer.from(media.bytes).toString("base64"),
-      alt: `${AI_LABEL} You are in ${scene.place}, ${scene.lightWords ?? LIGHT[scene.light]}. Ways out: ${scene.ways.join(", ") || "none"}. Here: ${things.join(", ") || "nothing"}. With you: ${people.join(", ") || "no one"}.${states.length ? ` ${states.join(" ")}` : ""}`,
+      alt: `${AI_LABEL} You are in ${scene.place}, ${view.lightWords ?? LIGHT[view.light]}. Ways out: ${scene.ways.join(", ") || "none"}. Here: ${things.join(", ") || "nothing"}. With you: ${people.join(", ") || "no one"}.${states.length ? ` ${states.join(" ")}` : ""}`,
       view,
     };
   }

@@ -48,7 +48,7 @@ test("only the scene reaches the painter, reader and board", async () => {
   expect(request.prompt).not.toMatch(/carried|gauge|band|Lantern"/u);
   expect(request.references.map((r) => r.label)).toEqual([
     "the drawn picture of this moment",
-    "place.illuminated",
+    "place.lantern",
     "place.near",
     "thing",
   ]);
@@ -66,7 +66,7 @@ test("only the scene reaches the painter, reader and board", async () => {
     ],
     [hall, { place: "Bat hall", ways: ["Long cave"], things: [rope] }],
   ]) {
-    const svg = sceneLayout({ ...room, light: "illuminated", people: [] }, look);
+    const svg = sceneLayout({ ...room, light: "lantern", people: [] }, look);
     const layout = await sharp(Buffer.from(svg)).png().toBuffer();
     expect(job.references[0].bytes).toEqual(new Uint8Array(layout));
   }
@@ -222,6 +222,12 @@ const namedFiles = {
 const load = (assets) => parseLook(style, async (path) => Buffer.from(assets[path], "base64"));
 const settings = pictureSettings(style, namedFiles);
 
+test("darkness hides a remembered named backdrop", async () => {
+  const { svg } = createPictures(await load(namedFiles)).picture({ ...hall, light: "dark" });
+  expect(svg).toContain(files[ink.pieces["place.dark"]]);
+  expect(svg).not.toContain(namedFiles["hall.svg"]);
+});
+
 test("named references replace the tile and portrait in the layout and painter request", async () => {
   const look = await load(namedFiles);
   const scene = paintingScene(hall, settings);
@@ -293,7 +299,12 @@ test("shipped pair goes out of date after either author file changes", async () 
   }
 });
 
-test("common key stays identical for the ink hall without states", async () => {
+test("common key stays identical for daylight and lantern turns without states", async () => {
+  const cave = paintingScene(answer);
+  expect(await key(cave)).toBe("6bccba392a7768bbcc0b10c11723d2a327fbbf5afa8962ec450dae9f18eabe85");
+  expect(hash(await bytes(cave))).toBe(
+    "a37a376b9f8847c28773781746fa0049338f44e46d809bc6268cd621a4c156af",
+  );
   expect(await paintingKey(paintingScene(ada[1], thingIds), pictureLookDigest, "painter")).toBe(
     "b79ce63632ab642d03030cbca8e3903770d242a37aafd9de496eb46a8d23577c",
   );

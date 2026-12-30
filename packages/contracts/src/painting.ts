@@ -53,7 +53,7 @@ export interface PaintingScene extends States {
   readonly lightWords?: string;
   readonly place: string;
   readonly placePiece?: string;
-  readonly light: Exclude<PictureLight, "dark" | "lantern">;
+  readonly light: Exclude<PictureLight, "dark">;
   readonly ways: readonly string[];
   readonly things: readonly SceneThing[];
   /** A visitor is named by a neutral label: a player's name never reaches a model. */
@@ -132,6 +132,7 @@ export function picturePiece(
   family?: string,
   light = "daylight",
 ): string {
+  if (kind === "place" && light === "dark") return "place.dark";
   const person = kind === "visitor" || kind === "inhabitant";
   const common = person ? `person.${kind}` : kind;
   const variants = states
@@ -217,10 +218,16 @@ export function paintingScene(
     ...things.flatMap(({ name, holder }) => [name, holder ?? name]),
     ...residents.map(({ name }) => name),
   ]);
+  // Stateless requests retain the exact light supplied by the game in their hashed scene.
+  const hasStates =
+    conditions.length ||
+    things.some((t) => t.states) ||
+    residents.some((p) => p.states) ||
+    visitors.some((p) => p.states);
   return {
     place,
     ...(tile !== `place.${category}` && { placePiece: tile }),
-    light: lighting,
+    light: hasStates ? lighting : light,
     ...pictureLighting(answer),
     ...captions(conditions),
     ways,
