@@ -2,8 +2,9 @@
 // test-seconds: 8.5
 // test-claim: After sealed orders only the player who lit the lamp hears why the hum stopped.
 // test-reason: Settlement by the alarm and subsequent reads of personal history need a served world.
+import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
-import { guestWorlds } from "./guest-shared-world.js";
+import { guestWorlds, journalOf } from "./guest-shared-world.js";
 import { roundsGame } from "./rounds-game.js";
 
 it("cites only the hearing across answers, reasons, notebook and recap after sealed orders", async ({
@@ -12,7 +13,7 @@ it("cites only the hearing across answers, reasons, notebook and recap after sea
   const start = await guestWorlds(onTestFinished);
   const target = "beacon.hammer";
   const game = roundsGame(target, { orders: { most: 1, kinds: ["light"] } });
-  const { call } = await start("hear", true, undefined, {
+  const world = await start("hear", true, undefined, {
     time: "play",
     policy: ({ entities }) => ({
       notebook: true,
@@ -31,6 +32,7 @@ it("cites only the hearing across answers, reasons, notebook and recap after sea
       ],
     }),
   });
+  const { call } = world;
   const join = async () => (await call("shared_join")).value.token as string;
   const actor = await join();
   const token = await join();
@@ -57,11 +59,19 @@ it("cites only the hearing across answers, reasons, notebook and recap after sea
     {
       category: "hearing",
       text,
-      eventIds: [expect.stringMatching(/^hearing:\d+$/)],
+      eventIds: [expect.stringMatching(/^perceived:[0-9a-f]{64}$/)],
       change: { kind: "sound-stopped", sound: "A low hum." },
     },
   ]);
   const { eventIds } = answer[0];
+  const hearings = await journalOf(world).read(
+    "SELECT partition_sequence FROM clockgrove.events WHERE event_type='visitor.hearing'",
+  );
+  expect(hearings.length).toBeGreaterThan(0);
+  for (const row of hearings) {
+    const digest = createHash("sha256").update(`hearing:${row.partition_sequence}`).digest("hex");
+    expect(eventIds).not.toContain(`perceived:${digest}`);
+  }
   const why = await call("play_why", { token, eventIds });
   expect(why.value.events).toEqual([
     {

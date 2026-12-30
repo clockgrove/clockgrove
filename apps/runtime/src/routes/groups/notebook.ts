@@ -1,5 +1,6 @@
 import { ContractDecodeError } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
+import { guestCitation } from "../../guest-citations.js";
 import { type NotebookQuery, notebookPlace, type readNotebook } from "../../notebook.js";
 import type { RuntimeScope } from "../../types.js";
 import { whyComic } from "../../why-comic.js";
@@ -83,16 +84,27 @@ export const notebookRoutes: RouteGroup<"notebook"> = {
               ...(damage && { damage: true as const }),
               ...(place && { before: place }),
             });
-            if (why !== undefined && !("ok" in answer))
+            if ("ok" in answer) return { answer, ok: false };
+            const changes = answer.changes?.map((step) =>
+              step.kind === "change" && step.cause
+                ? { ...step, cause: guestCitation(step.cause) }
+                : step,
+            );
+            const page = changes ? { ...answer, changes } : answer;
+            if (why !== undefined)
               return {
                 ok: true,
-                answer: await whyComic(answer, why, server.bindings.worldMedia, {
+                answer: await whyComic(page, why, server.bindings.worldMedia, {
                   scope,
                   holder: JSON.stringify([context.principalId, context.personaId]),
                   grant: () => server.mediaGrant(scope, context),
                 }),
               };
-            return { answer, ok: !("ok" in answer) };
+            const entries = answer.entries.map((entry) => ({
+              ...entry,
+              eventId: guestCitation(entry.eventId),
+            }));
+            return { answer: { ...page, entries }, ok: true };
           },
         }),
     }),

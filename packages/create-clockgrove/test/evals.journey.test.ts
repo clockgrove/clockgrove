@@ -66,7 +66,7 @@ it("validates every Claude case and rejects a near miss missing its zero ceiling
   let positives = 0;
   for (const name of await readdir(root)) {
     if (name === "results") continue;
-    if (name === "beacon") continue;
+    if (name === "beacon" || name === "living") continue;
     const data = parse(await readFile(path.join(root, name, "case.yaml"), "utf8"));
     expect(data.name).toBe(name);
     const {
@@ -94,6 +94,20 @@ it("validates every Claude case and rejects a near miss missing its zero ceiling
     "Write",
     "Edit",
   ]);
+  const living = taskCase
+    .extend({
+      name: z.literal("living"),
+      graders: z.tuple([
+        skill.extend({ arm: z.literal("with-only") }).strict(),
+        fileCheck,
+        fileCheck,
+        fileCheck,
+        fileCheck,
+        fileCheck,
+      ]),
+    })
+    .parse(parse(await readFile(path.join(root, "living/case.yaml"), "utf8")));
+  expect(living.execution.allowed_tools).toEqual(task.execution.allowed_tools);
   const [, title, actor, , replay] = task.graders;
   for (const [grader, path, pass, fail] of [
     [

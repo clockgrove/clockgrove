@@ -202,6 +202,7 @@ import {
 } from "./graph-extraction.js";
 import { PostgreSqlGraphInspector } from "./graph-inspector.js";
 import type { GuestActions, VisitorSql } from "./guest-actions.js";
+import { withGuestCitations } from "./guest-citations.js";
 import { handleGuestMcpRequest } from "./guest-mcp.js";
 import { readGuestPerceptions, readVisitorPage } from "./guest-perceptions.js";
 import { type GuestEnvironment, guestIssuerPort, isGuestRoute } from "./guest-shared.js";
@@ -5313,7 +5314,7 @@ const verifyTicketCaller =
     connectionTicketCaller(env.RUNTIME_SIGNING_SECRET ?? "", ticket);
 
 export default {
-  async fetch(request: Request, env: RuntimeEnvironment): Promise<Response> {
+  fetch: withGuestCitations(async (request: Request, env: RuntimeEnvironment) => {
     runsBesideDatabase();
     const url = new URL(request.url);
     const games = env.PRIVATE_GAME_DO;
@@ -5404,7 +5405,7 @@ export default {
           return runtimeFetch(new Request(guest, { headers }), env);
         }),
     );
-  },
+  }),
   async queue(batch: MessageBatch, env: RuntimeEnvironment): Promise<void> {
     const names = [
       env.WORLD_REACTIONS_QUEUE_NAME,

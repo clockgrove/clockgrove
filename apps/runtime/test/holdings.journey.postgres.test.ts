@@ -163,6 +163,7 @@ it("shows a hand and a role to their holder alone, and to the owner on record", 
     const serve = serving(fixture, workerScript, pack, path.join(directory, "g"), model.origin);
     const sql = truthOf(fixture);
     await serve("provision", async (world, call) => {
+      const cite = world.expectedCitation;
       const post = poster(world.origin);
       /** Everything each guest was ever answered, by their token. */
       const answers = new Map<string, unknown[]>();
@@ -317,7 +318,11 @@ it("shows a hand and a role to their holder alone, and to the owner on record", 
           expect([name, response.status, found(answer)]).toEqual([name, status, []]);
         }
       };
-      const [shown] = heard.cal[0]!.eventIds as [string];
+      const [citation] = heard.cal[0]!.eventIds as [string];
+      const shown = (await sql("SELECT event_id FROM clockgrove.events"))
+        .split("\n")
+        .find((id) => cite(id) === citation)!;
+      expect(shown).toMatch(/:event:\d+$/u);
       const page = { name: "visitor.place", cursor: null, maxEvents: 100 };
       await reads(cal.token, {
         "visitors/look": {},
