@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
-import { lstatSync, readFileSync, renameSync } from "node:fs";
-import { rm, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { linkSync, lstatSync, readFileSync, renameSync, unlinkSync } from "node:fs";
+import { open, realpath, rm } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import {
   buildWorldPack,
   encodeResource,
@@ -52,39 +52,88 @@ function recordedFiles(
   return { files: changed ? { ...files, manifest } : files, changed };
 }
 
-/**
- * Replaces the pack's `manifest.json` with `manifest`, all or nothing, and only while it still holds
- * the bytes the build read and is a file of its own. The replacement is first written to a temp
- * file beside it; then a synchronous re-read and byte compare and a synchronous rename commit it
- * with no `await` between them, so a failed write leaves the author's manifest as it was and an
- * edit saved during the build is refused, never overwritten. The temp file is always removed.
- * Returns why it refused, or null once the manifest is replaced.
- */
-async function replaceManifest(
+/** Stage every write before committing. Keep the old manifest until the last rename succeeds. */
+async function saveBuild(
   directory: string,
-  read: Uint8Array,
-  manifest: Uint8Array,
-): Promise<string | null> {
-  const path = join(directory, "manifest.json");
-  const staged = join(directory, `.manifest.json.${randomBytes(8).toString("hex")}.tmp`);
+  out: string,
+  artifact: Uint8Array,
+  original: Uint8Array,
+  manifest: Uint8Array | undefined,
+  opening: Uint8Array | undefined,
+) {
+  const target = join(directory, "manifest.json");
+  const record = join(directory, OPENING_FILE);
+  const nonce = randomBytes(16).toString("hex");
+  const staged = join(dirname(out), `.artifact.${nonce}.tmp`);
+  const next = join(directory, `.manifest.json.${nonce}.tmp`);
+  const previous = `${next}.previous`;
+  const run = join(directory, `.${OPENING_FILE}.${nonce}.tmp`);
+  const temporary = new Set<string>();
+  async function stage(path: string, bytes: Uint8Array, mode?: number) {
+    const file = await open(path, "wx", mode);
+    temporary.add(path);
+    try {
+      await file.writeFile(bytes);
+    } finally {
+      await file.close();
+    }
+  }
+  let reason: string | undefined;
   try {
-    await writeFile(staged, manifest, { flag: "wx" });
-    // From here to the rename nothing awaits: the check and the commit run with no gap in which
-    // this process yields, so an edit saved before the check is seen and refused.
-    if (lstatSync(path).isSymbolicLink()) return "the pack manifest is a symbolic link";
-    if (Buffer.compare(readFileSync(path), read) !== 0)
-      return "the pack manifest changed during the build";
-    renameSync(staged, path);
+    await stage(staged, artifact);
+    if (manifest) {
+      reason = "the pack manifest cannot be rewritten";
+      await stage(next, manifest);
+    }
+    if (opening) {
+      reason = "cannot save the opening record";
+      await stage(run, opening, 0o600);
+    }
+    // Do not yield between checking the author's bytes and committing the staged files.
+    if (manifest) {
+      reason = "the pack manifest cannot be rewritten";
+      if (lstatSync(target).isSymbolicLink())
+        return usage("PACK_UNWRITABLE", "--pack", "the pack manifest is a symbolic link");
+      if (Buffer.compare(readFileSync(target), original) !== 0)
+        return usage("PACK_UNWRITABLE", "--pack", "the pack manifest changed during the build");
+      if (opening) {
+        linkSync(target, previous);
+        temporary.add(previous);
+      }
+    }
+    // Link exclusively, even if another writer created the output during staging.
+    reason = undefined;
+    linkSync(staged, out);
+    try {
+      if (manifest) {
+        reason = "the pack manifest cannot be rewritten";
+        renameSync(next, target);
+        temporary.delete(next);
+      }
+      if (opening) {
+        reason = "cannot save the opening record";
+        renameSync(run, record);
+        temporary.delete(run);
+      }
+    } catch (error) {
+      unlinkSync(out);
+      if (manifest && opening && !temporary.has(next)) {
+        temporary.delete(previous);
+        renameSync(previous, target);
+      }
+      throw error;
+    }
     return null;
+  } catch (error) {
+    if (!isFileSystemError(error)) throw error;
+    return reason
+      ? usage("PACK_UNWRITABLE", "--pack", reason)
+      : usage("OUT_UNWRITABLE", "--out", "the output file cannot be created");
   } finally {
-    await rm(staged, { force: true });
+    await Promise.all(Array.from(temporary, (file) => rm(file, { force: true })));
   }
 }
 
-/**
- * `pack build` under `ports`. It writes the build's recorded material classes back into the pack's
- * `manifest.json`, so a later build of the directory makes no decision call and gives the same file.
- */
 /** `ports`, or how to make them when the command runs (the model the environment configures). */
 export function packBuildCommand(ports: WorldPackPorts | (() => WorldPackPorts)): CommandSpec {
   return {
@@ -111,69 +160,43 @@ export function packBuildCommand(ports: WorldPackPorts | (() => WorldPackPorts))
         const { files, changed } = recordedFiles(read, built.value);
         // The built pack's seed world passes every state check over the whole of it (#1964), so a
         // pack a world could not be born from is not written.
-        const { previewSeedProjection, seedGenesis } = await import("../../src/index.js");
+        const { seedGenesis } = await import("../../src/index.js");
         const source = sdkSource(files);
         const ports = {
           ...simulatorPorts,
           ...(resolved.limits === undefined ? {} : { packLimits: resolved.limits }),
         };
         let opening: Uint8Array | undefined;
-        const record = join(directory, OPENING_FILE);
+        const seeded = await seedGenesis({ source, artifact: built.value.artifact }, ports);
+        if (!seeded.ok) return failed(seeded.error);
         if (declaresOpening(source)) {
-          if (resolve(out) === resolve(record))
+          if (
+            basename(out) === OPENING_FILE &&
+            (await realpath(dirname(out)).catch(() => undefined)) === (await realpath(directory))
+          )
             return usage("OUT_UNWRITABLE", "--out", "output would overwrite the opening record");
-          const seeded = await seedGenesis({ source, artifact: built.value.artifact }, ports);
-          if (!seeded.ok) return failed(seeded.error);
           const recorded = await recordOpening(source, seeded.value, ports);
           if (!recorded.ok) return failed(recorded.error);
           opening = recorded.value;
-        } else {
-          const seeded = await previewSeedProjection(source, ports);
-          if (!seeded.ok) return failed(seeded.error);
         }
         const file = encodePackArtifact(
           built.value.artifact,
           opening ? { ...files, openingRunHash: await ports.sha256(opening) } : files,
         );
-        try {
-          await writeFile(out, file.bytes, { flag: "wx" });
-        } catch (error) {
-          if (isFileSystemError(error))
-            return usage("OUT_UNWRITABLE", "--out", "the output file cannot be created");
-          throw error;
-        }
-        if (changed) {
-          let refused: string | null;
-          try {
-            refused = await replaceManifest(directory, read.manifest, files.manifest);
-          } catch (error) {
-            if (!isFileSystemError(error)) throw error;
-            refused = "the pack manifest cannot be rewritten";
-          }
-          if (refused !== null) {
-            await rm(out, { force: true });
-            return usage("PACK_UNWRITABLE", "--pack", refused);
-          }
-        }
-        if (opening) {
-          const staged = join(directory, `.${OPENING_FILE}.${randomBytes(8).toString("hex")}.tmp`);
-          try {
-            await writeFile(staged, opening, { flag: "wx", mode: 0o600 });
-            // Never follow a link out of the pack or leave a partially written record.
-            renameSync(staged, record);
-          } catch (error) {
-            await rm(out, { force: true });
-            if (isFileSystemError(error))
-              return usage("PACK_UNWRITABLE", "--pack", "cannot save the opening record");
-            throw error;
-          } finally {
-            await rm(staged, { force: true });
-          }
-        }
-        const { artifact, unsortedMaterials } = built.value;
+        const refusal = await saveBuild(
+          directory,
+          out,
+          file.bytes,
+          read.manifest,
+          changed ? files.manifest : undefined,
+          opening,
+        );
+        if (refusal) return refusal;
+        const { artifact, unsortedMaterials, missingFacts } = built.value;
         return succeed({
           artifact,
           bundleHash: file.bundleHash,
+          ...(missingFacts && { missingFacts }),
           // Fire, water, heat and cold leave these alone until a class sorts them.
           ...(unsortedMaterials.length && { unsortedMaterials }),
         });

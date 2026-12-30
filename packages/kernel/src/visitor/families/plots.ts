@@ -1,4 +1,5 @@
 import type { ObjectId } from "@clockgrove/contracts";
+import { sentenceName } from "@clockgrove/contracts";
 import {
   type ContainmentPayload,
   claimOn,
@@ -437,6 +438,10 @@ export type VisitorPlotAction =
   | { readonly kind: "plot-fill"; readonly plotId: string; readonly sourceObjectId: string };
 
 export interface PlotVisitor {
+  /** Only equipment this visitor can identify. */
+  readonly equipment?: (
+    id: string,
+  ) => { readonly name: string; readonly article?: string } | undefined;
   readonly personaId: string;
   readonly spaceId: string;
   /**
@@ -610,12 +615,16 @@ function decide(
       if (!here) return notHere;
       if (action.kind === "plot-clear") return clear(policy, state, plot, cursor, personaId);
       if (action.kind === "plot-plant") return plant(policy, state, plot, cursor, personaId);
+      const vessel = action.kind !== "plot-harvest";
+      const item = visitor.equipment?.(vessel ? plot.waterObjectId! : plot.foodObjectId!);
+      const subject = item ? sentenceName(item, true) : vessel ? "The vessel" : "The container";
       if (action.kind === "plot-fill")
         return fill(
           policy,
           state,
           plot,
           personaId,
+          subject,
           visitor.sourceOf === undefined
             ? action.sourceObjectId
             : visitor.sourceOf(action.sourceObjectId),
@@ -624,8 +633,8 @@ function decide(
       if (!Number.isSafeInteger(quantity) || quantity <= 0)
         return refuse("invalid-quantity", "Give a whole number of at least one.");
       return action.kind === "plot-water"
-        ? water(policy, state, plot, personaId, quantity)
-        : harvest(state, plot, cursor, personaId, quantity);
+        ? water(policy, state, plot, personaId, quantity, subject)
+        : harvest(state, plot, cursor, personaId, quantity, subject);
     }
   }
 }
@@ -641,16 +650,14 @@ const USES = {
 
 /** A can or basket a visitor uses must still be in place: in the plant's space, outside every actor. */
 function misplaced(
+  subject: string,
   state: WorldState,
   plot: PlotDeclaration,
   key: "waterObjectId" | "foodObjectId",
 ) {
   return openPlotHolderInPlace(state, plot, key)
     ? undefined
-    : refuse(
-        "misplaced",
-        `The ${key === "waterObjectId" ? "watering can" : "basket"} of ${plot.name} is not where it grows.`,
-      );
+    : refuse("misplaced", `${subject} of ${plot.name} is not where it grows.`);
 }
 
 /** The plant's growth integrated to `state.simulationTime`, or null when already settled there. */
@@ -712,6 +719,7 @@ function fill(
   state: WorldState,
   plot: PlotDeclaration,
   personaId: string,
+  subject: string,
   sourceObjectId: string | undefined,
 ): VisitorPlotFact | Refusal {
   const declared = policy.plots?.water;
@@ -725,7 +733,7 @@ function fill(
     supply?.kind !== "water"
   )
     return refuse("not-source", "That is not a well or barrel you can draw from.");
-  const away = misplaced(state, plot, "waterObjectId");
+  const away = misplaced(subject, state, plot, "waterObjectId");
   if (away !== undefined) return away;
   const can = entityOf(state, plot.waterObjectId!);
   if (
@@ -733,12 +741,12 @@ function fill(
     isAsh(state, can.objectId) ||
     !declared.vessels.some((vessel) => vessel.objectId === can.objectId)
   )
-    return refuse("not-vessel", `The watering can at ${plot.name} cannot be filled.`);
+    return refuse("not-vessel", `${subject} at ${plot.name} cannot be filled.`);
   if (source.containment?.containerId !== undefined || source.spaceId !== can.spaceId)
     return refuse("too-far", "You are too far from that to draw from it.");
   if (supply.quantity === 0) return refuse("empty", "There is no water left in that.");
   const room = vesselCapacity(policy, can.objectId) - usableResource(state, can)!.quantity;
-  if (room <= 0) return refuse("full", `The watering can at ${plot.name} is already full.`);
+  if (room <= 0) return refuse("full", `${subject} at ${plot.name} is already full.`);
   return {
     action: "plot-fill",
     personaId,
@@ -763,12 +771,13 @@ function water(
   plot: PlotDeclaration,
   personaId: string,
   quantity: number,
+  subject: string,
 ): VisitorPlotFact | Refusal {
   const can = entityOf(state, plot.waterObjectId!);
-  const away = misplaced(state, plot, "waterObjectId");
+  const away = misplaced(subject, state, plot, "waterObjectId");
   if (away !== undefined) return away;
   if (!active(can) || waterAvailable(state, can) < quantity)
-    return refuse("short", `The watering can at ${plot.name} holds less than that.`);
+    return refuse("short", `${subject} at ${plot.name} holds less than that.`);
   const growth = settledGrowth(policy, state, plot.plantId);
   const before = state.ecology!.plants.find((entry) => entry.objectId === plot.plantId)!;
   return {
@@ -790,11 +799,12 @@ function harvest(
   cursor: PlotState,
   personaId: string,
   quantity: number,
+  subject: string,
 ): VisitorPlotFact | Refusal {
   if (cursor.fallow === true)
     return refuse("fallow", `${plot.name} is clear; there is nothing to harvest.`);
   const basket = entityOf(state, plot.foodObjectId!);
-  const away = misplaced(state, plot, "foodObjectId");
+  const away = misplaced(subject, state, plot, "foodObjectId");
   if (away !== undefined) return away;
   const source = entityOf(state, plot.plantId)!;
   const supply = usableResource(state, source);
@@ -812,7 +822,7 @@ function harvest(
     transferBatchPath(state, transfer) !== undefined ||
     transferAvailablePath(state, transfer) !== undefined
   )
-    return refuse("full", `The basket at ${plot.name} cannot take that now.`);
+    return refuse("full", `${subject} at ${plot.name} cannot take that now.`);
   const seeds = quantity * (plot.seedsPerFood ?? 0);
   if (!Number.isSafeInteger((cursor.seeds ?? 0) + seeds))
     return refuse("full", `${plot.name} cannot store that much seed.`);

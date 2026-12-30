@@ -9,6 +9,7 @@ import { type GamePerson } from "./games.js";
 export interface HoldingPiece {
   readonly id: string;
   readonly name: string;
+  readonly article?: string;
   readonly description?: string;
 }
 

@@ -1,3 +1,4 @@
+import { sentenceName } from "@clockgrove/contracts";
 // Who left a photo, recording or film a visitor has in reach, and when, from the world's own
 // recorded events (issue 1931): the one that last put it down and the one that brought it in. Then who
 // wrote on it or tore it up, and what it answers or is answered by (issue 1932).
@@ -165,8 +166,7 @@ export async function readVisitorLeft(
       error: "not-media",
       reason: "Ask this about a photo, a recording or a film.",
     } as const;
-  const { proper, article } = nameReading(item);
-  const thing = proper ? item.name : `${article ?? "the"} ${item.name}`;
+  const thing = sentenceName(item);
   const dayLength = behaviorPolicy(read.resources)?.environment?.dayLengthMs ?? DAY_MS;
   const { ids, placement } = await read.perceivedMedia(objectId);
   if (refusal && !ids.length && !placement) return refusal;
@@ -216,7 +216,12 @@ export async function readVisitorLeft(
       at,
       // The other thing, wherever it now is: its id, and what kind of thing it is.
       ...(linked && { thing: { id: visitorHandle(policy, linked), name: linked.name } }),
-      text: markSentence(thing, { act, who: by.name, when: at, other: linked?.name }),
+      text: markSentence(thing, {
+        act,
+        who: by.name,
+        when: at,
+        other: linked && sentenceName(linked),
+      }),
     } as const;
   });
   return {

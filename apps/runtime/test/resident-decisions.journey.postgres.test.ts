@@ -21,18 +21,24 @@ import {
   PostgreSqlWorldProvisioningStore,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { RUBRIC_PILOT_MODEL } from "../src/actor-model.js";
 import { utilityDriver } from "../src/decision-shadow.js";
+import { enableLocalModelLog } from "../src/local-model-log.js";
 import { readScenePerceptions } from "../src/scene-perceptions.js";
 import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import { testPlayerCaller } from "./trusted-context.js";
 import { putResource, settledReactions, visitorFixture } from "./visitor-fixture.js";
 import { type DatabaseFixture, withClient } from "./world-fixture.js";
 
-it("keeps a resident's reason private and replays the escape without inference", async () => {
+it("keeps a resident's reason private and replays the escape without inference", async ({
+  onTestFinished,
+}) => {
+  enableLocalModelLog();
+  const logs = vi.spyOn(console, "info");
+  onTestFinished(() => logs.mockRestore());
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     const action = { kind: "encounter", label: "Corner the keeper" };
     const point = {
@@ -241,5 +247,16 @@ it("keeps a resident's reason private and replays the escape without inference",
       expect(replay.mismatches).toEqual([]);
     });
     expect(calls).toHaveLength(2);
+    const lines = logs.mock.calls
+      .filter(([line]) => String(line).includes('"model-call"'))
+      .map(([line]) => JSON.parse(line));
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toEqual({
+      event: "model-call",
+      feature: "utility",
+      outcome: "completed",
+      costMicrousd: 0,
+      callIdSha256: expect.stringMatching(/^[0-9a-f]{64}$/u),
+    });
   });
 });

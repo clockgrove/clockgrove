@@ -4,6 +4,7 @@ import { hintSpoilerDecision } from "@clockgrove/model-gateway";
 import { claimHint, type HintClaim, type HintProgress, recordHint } from "@clockgrove/persistence";
 import { hintKnowledge, knownNames } from "./hint-knowledge.js";
 import { modelPlayers } from "./model-players.js";
+import { runRefereeCall } from "./referee-spend.js";
 import type { SightedRead } from "./visitor-looks/family.js";
 import type { WordsModel } from "./visitor-referee.js";
 
@@ -12,16 +13,13 @@ type Knowledge = NonNullable<ReturnType<typeof hintKnowledge>>;
 function planScreen(read: SightedRead, text: string, knowledge: Knowledge, words?: WordsModel) {
   const { authorization, visitor, sight } = read;
   if (!sight.anchor) return;
-  if (!words)
-    return {
-      charge: undefined,
-      judge: async () => (knownNames(text, knowledge) ? "known" : "unknown-name"),
-    };
+  if (!words) return { local: true };
   const { seen, unseen } = knowledge;
   const decision = hintSpoilerDecision({ text, seen, unseen });
+  const callId = crypto.randomUUID();
   const call = words.plan({
     action: text,
-    callId: crypto.randomUUID(),
+    callId,
     attribution: {
       tenantId: authorization.tenantId,
       worldId: visitor.worldId,
@@ -42,20 +40,32 @@ function planScreen(read: SightedRead, text: string, knowledge: Knowledge, words
   });
   if (!call) return;
   if ("code" in call) return { ruling: call.code };
+  const send = call.send;
   return {
-    charge: Math.max(1, Math.ceil(call.ceilingMicrousd)),
-    async judge() {
-      const answer = await call.send();
-      if (answer.status !== "completed") {
-        if (answer.code === "budget_exceeded" || answer.code === "spend-cap-reached")
-          return "referee-budget";
-        if (answer.code === "invalid_output" || answer.code === "refused") return "invalid";
-        return "failed";
-      }
-      const reveals = decision.reveals(answer.labels.spoiler ?? "");
-      return reveals === undefined ? "uncertain" : reveals ? "spoiler" : "cleared";
+    async judge(claim: HintClaim) {
+      const result = await runRefereeCall(
+        read,
+        "hint-check",
+        callId,
+        call,
+        words.usageSecret,
+        undefined,
+        claim,
+      );
+      if ("ruling" in result) return { ruling: result.ruling, ...(result.claimed && { claim }) };
+      return { claim, ruling: verdict(result.answer) };
     },
   };
+  function verdict(answer: Awaited<ReturnType<typeof send>>) {
+    if (answer.status !== "completed") {
+      if (answer.code === "budget_exceeded" || answer.code === "spend-cap-reached")
+        return "referee-budget";
+      if (answer.code === "invalid_output" || answer.code === "refused") return "invalid";
+      return "failed";
+    }
+    const reveals = decision.reveals(answer.labels.spoiler ?? "");
+    return reveals === undefined ? "uncertain" : reveals ? "spoiler" : "cleared";
+  }
 }
 
 async function checkWords(
@@ -79,9 +89,10 @@ async function checkWords(
   ];
   const screen = sha256Hex(new TextEncoder().encode(JSON.stringify(inputs)));
   const claim = { screen, ticket: crypto.randomUUID() };
-  const ruling = await claimHint(read, claim, plan.charge);
+  if ("judge" in plan) return plan.judge(claim);
+  const ruling = await claimHint(read, claim);
   if (ruling !== "claimed") return { ruling };
-  return { claim, ruling: await plan.judge().catch(() => "failed") };
+  return { claim, ruling: knownNames(text, knowledge) ? "known" : "unknown-name" };
 }
 
 async function screen(

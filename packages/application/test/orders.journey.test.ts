@@ -319,7 +319,7 @@ it("sends a character room by room to try a task, and tells the giver when they 
   const play = new Play();
   expect(await play.send("keeper", "mill", { kind: "take", objectId: "axe" })).toEqual([
     "sent",
-    "The keeper sets out for the mill.",
+    "keeper sets out for mill.",
   ]);
   await play.until(64);
   expect([play.where("keeper"), play.words()]).toEqual(["road", [null]]);
@@ -332,7 +332,7 @@ it("sends a character room by room to try a task, and tells the giver when they 
   await play.until(129);
   expect([play.where("axe"), play.words()]).toEqual(["road", [null]]);
   await play.until(130);
-  expect(play.words()).toEqual(["The keeper says: they brought the axe from the mill."]);
+  expect(play.words()).toEqual(["keeper says: they brought axe from mill."]);
   const axe = play.state.entities.find(({ objectId }) => objectId === "axe")!;
   expect([axe.spaceId, axe.containment?.containerId]).toEqual(["hall", undefined]);
   expect(play.told()).toEqual([
@@ -392,13 +392,13 @@ it("shared light lets a messenger find the coin only with the lamp box open or o
   expect(await report(true)).toEqual({
     dark: true,
     rooms: [[], []],
-    words: ["The keeper says: it was too dark to see in the cellar."],
+    words: ["keeper says: it was too dark to see in cellar."],
   });
   for (const shelf of [false, true])
     expect(await report(false, shelf)).toEqual({
       dark: false,
       rooms: [["cellar"], ["cellar"]],
-      words: ["The keeper says: the coin is in the cellar."],
+      words: ["keeper says: coin is in cellar."],
     });
 });
 
@@ -434,7 +434,7 @@ it("judges the task by how things are there, not by what the giver believed", as
     expect((await play.send("keeper", place, task))[0]).toBe("sent");
     await before(play);
     await play.until(200);
-    return play.words()[0]?.replace("The keeper says: ", "");
+    return play.words()[0]?.replace("keeper says: ", "");
   };
   const find = { kind: "find", objectId: "coin" };
   const lamp = { lamp: "keeper" };
@@ -461,16 +461,16 @@ it("judges the task by how things are there, not by what the giver believed", as
       ),
     ]),
   ).toEqual([
-    "it was too dark to see in the cellar.",
-    "it was too dark to see in the cellar.",
-    "the coin is in the cellar.",
-    "the coin was not to be found in the mill.",
-    "“unicorn” was not to be found in the mill.",
-    "the anvil could not be brought from the mill.",
-    "the millstone could not be brought from the mill.",
-    "they whispered to the miller in the mill.",
-    "the axe was not to be found in the mill.",
-    "the axe was not to be found in the mill.",
+    "it was too dark to see in cellar.",
+    "it was too dark to see in cellar.",
+    "coin is in cellar.",
+    "coin was not to be found in mill.",
+    "“unicorn” was not to be found in mill.",
+    "anvil could not be brought from mill.",
+    "millstone could not be brought from mill.",
+    "they whispered to miller in mill.",
+    "axe was not to be found in mill.",
+    "axe was not to be found in mill.",
   ]);
 });
 
@@ -523,7 +523,7 @@ it("lets a character fetch only what the giver's own hands could take up and car
     await play.until(200);
     return [play.where("axe"), ...play.words()];
   };
-  const refused = ["mill", "The keeper says: the axe could not be brought from the mill."];
+  const refused = ["mill", "keeper says: axe could not be brought from mill."];
   const { bindings } = policy.mobility;
   const [world] = bindings;
   const leave = { ...world, policyId: "leave", scopeType: "object", scopeId: "axe" };
@@ -544,12 +544,7 @@ it("lets a character fetch only what the giver's own hands could take up and car
       fetching({ facts: forThree }),
       fetching({ pack: packWith({ west: { bears: 5_000 } }), facts: heavy }),
     ]),
-  ).toEqual([
-    refused,
-    refused,
-    refused,
-    ["hall", "The keeper says: they brought the axe from the mill."],
-  ]);
+  ).toEqual([refused, refused, refused, ["hall", "keeper says: they brought axe from mill."]]);
 });
 
 it("counts fetching as the work it is, and sends nobody who is lifting something with others", async () => {
@@ -571,7 +566,7 @@ it("counts fetching as the work it is, and sends nobody who is lifting something
   } as never);
   await fetch(tired);
   await tired.until(130);
-  expect(tired.words()).toEqual(["The keeper says: the axe could not be brought from the mill."]);
+  expect(tired.words()).toEqual(["keeper says: axe could not be brought from mill."]);
 
   // It tires them all the same when it falls due while someone else walks.
   const { mobility } = policy;
@@ -594,10 +589,7 @@ it("counts fetching as the work it is, and sends nobody who is lifting something
   const bearers = ["cook", "keeper"].map((objectId) => ({ kind: "character", objectId }));
   const lift = { objectId: "lamp", people: 2, bearers, asked: [], up: true };
   lifting.state = createWorldState({ ...world, lifts: [lift] } as never);
-  expect(await fetch(lifting)).toEqual([
-    "declined",
-    "The keeper is lifting something with others.",
-  ]);
+  expect(await fetch(lifting)).toEqual(["declined", "keeper is lifting something with others."]);
 
   // Nor does anyone run with word who has agreed to a lift that still waits for another.
   const runner = async (more: object) => {
@@ -618,10 +610,7 @@ it("sends no runner through an exit their body cannot take", async () => {
   play.facts = [...facts, { subject: "boy-kind", fact: "hands", value: 0 }];
   await play.send("keeper", "mill", { kind: "find", objectId: "axe" }, "runner");
   await play.until(130);
-  expect([play.where("boy"), play.words()]).toEqual([
-    "mill",
-    ["The keeper says: the axe is in the mill."],
-  ]);
+  expect([play.where("boy"), play.words()]).toEqual(["mill", ["keeper says: axe is in mill."]]);
 });
 
 it("tells nobody of a hidden thing they have not found, by its name or its id", async () => {
@@ -631,7 +620,7 @@ it("tells nobody of a hidden thing they have not found, by its name or its id", 
   Object.assign(play, { pack, holds: { lamp: "keeper" }, burning: ["lamp"] });
   await play.send("keeper", "cellar", errand);
   await play.until(200);
-  expect(play.words()).toEqual(["The keeper says: “coin” was not to be found in the cellar."]);
+  expect(play.words()).toEqual(["keeper says: “coin” was not to be found in cellar."]);
   // Who has found it may ask after it, and whoever stops the carrier learns nothing of it.
   const knows = new Play();
   const found = [{ personaId: "ada", objectId: "coin" }];
@@ -640,10 +629,10 @@ it("tells nobody of a hidden thing they have not found, by its name or its id", 
   await knows.until(5);
   expect(await knows.command("visitor.question", { characterId: "keeper" }, "ben")).toEqual([
     "answered",
-    "The keeper says they were sent from the hall to see whether something is in the cellar.",
+    "keeper says they were sent from hall to see whether something is in cellar.",
   ]);
   await knows.until(200);
-  expect(knows.words()).toEqual(["The keeper says: the silver coin is in the cellar."]);
+  expect(knows.words()).toEqual(["keeper says: Silver Coin is in cellar."]);
 });
 
 it("sees by the light there is when they look, though it was brought while they were on the way", async () => {
@@ -653,8 +642,8 @@ it("sees by the light there is when they look, though it was brought while they 
   await play.send("keeper", "cellar", { kind: "find", objectId: "coin" });
   await play.until(200);
   expect(play.words()).toEqual([
-    "The cook says: the coin is in the cellar.",
-    "The keeper says: the coin is in the cellar.",
+    "cook says: coin is in cellar.",
+    "keeper says: coin is in cellar.",
   ]);
 });
 
@@ -662,18 +651,18 @@ it("refuses an order only for what the character, the way and the giver's words 
   const play = new Play();
   const find = { kind: "find", objectId: "axe" };
   // A shut room and one there is not are the same to ask about.
-  const lost = ["unknown-space", "The keeper knows no way there and back."];
+  const lost = ["unknown-space", "keeper knows no way there and back."];
   expect(await play.send("keeper", "vault", find)).toEqual(lost);
   expect(await play.send("keeper", "moon", find)).toEqual(lost);
   expect((await play.send("keeper", "hall", find))[0]).toBe("same-space");
   expect(await play.send("cook", "mill", { kind: "take", objectId: "axe" })).toEqual([
     "declined",
-    "The cook will not fetch things when asked.",
+    "cook will not fetch things when asked.",
   ]);
   expect((await play.send("keeper", "mill", find))[0]).toBe("sent");
   expect(await play.send("keeper", "mill", find)).toEqual([
     "declined",
-    "The keeper is on an errand for someone, and will do nothing else first.",
+    "keeper is on an errand for someone, and will do nothing else first.",
   ]);
 });
 
@@ -684,7 +673,7 @@ it("lets a talk with someone else finish before it sets out, and breaks one off 
   await play.command("visitor.say", says, "ben");
   expect(await play.send("keeper", "road", { kind: "find", objectId: "axe" })).toEqual([
     "sent",
-    "The keeper is talking with someone, and will set out after that, for the road.",
+    "keeper is talking with someone, and will set out after that, for road.",
   ]);
   await play.until(9);
   await play.command("visitor.say", says, "ben");
@@ -707,7 +696,7 @@ it("sends word by a runner, who knows only whether it was done, or by a letter",
   await runner.until(130);
   expect([runner.where("keeper"), runner.where("boy")]).toEqual(["mill", "hall"]);
   expect(runner.words()).toEqual([
-    "The boy brings word that the keeper did not do as you asked, and does not know why.",
+    "boy brings word that keeper did not do as you asked, and does not know why.",
   ]);
 
   const letter = new Play();
@@ -722,7 +711,7 @@ it("sends word by a runner, who knows only whether it was done, or by a letter",
   ]);
   letter.at.ada = "hall";
   expect(letter.words()).toEqual(["waiting"]);
-  const says = "The keeper writes: the axe is in the mill.";
+  const says = "keeper writes: axe is in mill.";
   expect(await letter.command("visitor.hear", {})).toEqual(["heard", says]);
   expect(letter.words()).toEqual([says]);
 
@@ -731,13 +720,13 @@ it("sends word by a runner, who knows only whether it was done, or by a letter",
   alone.holds = { coin: "boy" };
   await alone.send("cook", "mill", { kind: "find", objectId: "axe" }, "runner");
   await alone.until(130);
-  expect(alone.words()).toEqual(["The cook says: the axe is in the mill."]);
+  expect(alone.words()).toEqual(["cook says: axe is in mill."]);
 });
 
 it("confirms a whisper by letter or runner without repeating the message", async () => {
   for (const [word, report] of [
-    ["letter", "The keeper writes: they whispered to the miller in the mill."],
-    ["runner", "The boy brings word that the keeper did as you asked. Your message was whispered."],
+    ["letter", "keeper writes: they whispered to miller in mill."],
+    ["runner", "boy brings word that keeper did as you asked. Your message was whispered."],
   ] as const) {
     const play = new Play();
     await play.send(
@@ -756,15 +745,15 @@ it("lets others meet, question and delay a carrier, and lose the order with them
   const text = "The river is rising.";
   expect(await play.send("keeper", "mill", { kind: "tell", objectId: "miller", text })).toEqual([
     "sent",
-    "The keeper sets out for the mill to whisper your message.",
+    "keeper sets out for mill to whisper your message.",
   ]);
   expect(knownOrders(play.pack as never, play.state, "ada", "hall")).toMatchObject([
-    { asked: "The keeper is to whisper a message to the miller in the mill.", word: null },
+    { asked: "keeper is to whisper a message to miller in mill.", word: null },
   ]);
   expect(
     knownOrders({ ...play.pack, bodySenses: ["hearing"] } as never, play.state, "ada", "hall"),
   ).toMatchObject([
-    { asked: "The keeper is to whisper a message to the miller in another place.", word: null },
+    { asked: "keeper is to whisper a message to miller in another place.", word: null },
   ]);
   await play.until(5);
   // Ben is on the road as the keeper passes. What they are to say they keep back.
@@ -775,7 +764,7 @@ it("lets others meet, question and delay a carrier, and lose the order with them
   );
   expect([outcome, answer]).toEqual([
     "answered",
-    "The keeper says they were sent from the hall to say something to the miller in the mill.",
+    "keeper says they were sent from hall to say something to miller in mill.",
   ]);
   expect((await play.command("visitor.question", { characterId: "keeper" }))[0]).toBe(
     "target-unreachable",
@@ -788,7 +777,7 @@ it("lets others meet, question and delay a carrier, and lose the order with them
   // Let go, they are on their way again, late.
   play.at.ben = "cellar";
   await play.until(500);
-  expect(play.words()).toEqual(["The keeper says: they whispered to the miller in the mill."]);
+  expect(play.words()).toEqual(["keeper says: they whispered to miller in mill."]);
   // The miller is given the words themselves, before it counts as done.
   const said = play.steps.findIndex(({ type }) => type === "order.told");
   expect(play.steps[said]?.payload).toMatchObject({
@@ -810,7 +799,7 @@ it("lets others meet, question and delay a carrier, and lose the order with them
   await lost.until(5);
   await lost.command("visitor.detain", { characterId: "keeper" }, "ben");
   await lost.until(2 * 24 * 60);
-  expect(lost.words()).toEqual([null, "The cook says: the axe is in the mill."]);
+  expect(lost.words()).toEqual([null, "cook says: axe is in mill."]);
   const first = lost.steps.filter(({ payload }) => payload.orderId === "command-001");
   expect(first.some(({ type }) => type === "order.tried")).toBe(false);
   expect(first.at(-1)).toMatchObject({
@@ -827,7 +816,7 @@ it("loses the word, and puts down what was fetched, when its carrier is stopped 
   await play.command("visitor.detain", { characterId: "keeper" }, "ben");
   expect(await play.command("visitor.question", { characterId: "keeper" }, "ben")).toEqual([
     "answered",
-    "The keeper says they were sent from the hall to fetch the axe from the mill, and that it was done.",
+    "keeper says they were sent from hall to fetch axe from mill, and that it was done.",
   ]);
   await play.until(3 * 24 * 60);
   expect(play.words()).toEqual([null]);
@@ -841,7 +830,7 @@ it("loses the word, and puts down what was fetched, when its carrier is stopped 
   met.at.ada = "road";
   expect(await met.command("visitor.question", { characterId: "keeper" })).toEqual([
     "heard",
-    "The keeper says: the axe is in the mill.",
+    "keeper says: axe is in mill.",
   ]);
   await met.until(400);
   expect([met.where("keeper"), met.words().length]).toEqual(["road", 1]);
@@ -875,7 +864,7 @@ it("puts down what an order fetched once, and no more when its word is heard lat
   expect(play.where("axe")).toBe("road");
   expect(await play.command("visitor.hear", {})).toEqual([
     "heard",
-    "The keeper says: they brought the axe from the mill.",
+    "keeper says: they brought axe from mill.",
   ]);
   await play.until(400);
   expect(play.where("axe")).toBe("hall");

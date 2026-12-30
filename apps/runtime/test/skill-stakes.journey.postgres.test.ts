@@ -80,7 +80,7 @@ it("previews a warned strike with one result blocked by a private hand", async (
     thingId: "beacon.hammer",
     targetId: "beacon.desk",
     use: "strike",
-  };
+  } as const;
   const { head } = journalOf(world);
   const before = await head();
   expect(before).toBeDefined();

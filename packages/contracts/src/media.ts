@@ -1,3 +1,4 @@
+import { sentenceName } from "./names.js";
 import { array, ContractDecodeError, exactKeys, freeze, literal, record } from "./validation.js";
 
 /** The media kinds a world may allow and a game may grant a visitor. */
@@ -166,4 +167,29 @@ export function mediaProviderMessage(value: unknown) {
     case undefined:
       return undefined;
   }
+}
+
+export interface LightSource {
+  readonly name: string;
+  readonly article?: string;
+  readonly lit?: boolean;
+}
+
+/** Living worlds use the lantern category for any light a visitor can see by. */
+export function pictureLighting({
+  living,
+  light,
+  inventory,
+  look,
+}: {
+  readonly living?: true;
+  readonly light: "daylight" | "lantern" | "dark";
+  readonly inventory?: readonly LightSource[];
+  readonly look:
+    | { readonly ok: false }
+    | { readonly ok: true; readonly entities: readonly LightSource[] };
+}) {
+  if (!living || light !== "lantern" || !look.ok) return {};
+  const source = inventory?.find((item) => item.lit) ?? look.entities.find((item) => item.lit);
+  return { lightWords: source ? `by the light of ${sentenceName(source)}` : "in the light" };
 }

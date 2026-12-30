@@ -22,13 +22,13 @@ import { narratorOf } from "./visitors.js";
 // Use the kernel's original ids, before public handles or grouped placements obscure them.
 function shelfPrivacy(
   { policy, observer }: SightedRead["sight"],
-  { made, shown, inView, lighting }: LivingScene,
+  { made, shown, inView, lighting, carried }: LivingScene,
   people: readonly string[],
 ) {
   const persona = observer.personaId;
   const personas = people.filter((id) => id !== persona);
   const things = made.map(({ id }) => id);
-  let privateView = false;
+  let privateView = lighting.light === "lantern" && carried.some((item) => item.lit);
   const placed = new Set<string>();
   for (const id of shown.keys()) {
     const seen = inView.get(id)!;

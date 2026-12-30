@@ -70,11 +70,11 @@ it("explains missing help to the asker and lets the keeper take a steadied rope"
   const { world, request, steady } = await hall();
   expect((await request("wall")).refusal).toMatchObject({
     code: "declined",
-    reason: "The keeper needs a leg up to take wall.",
+    reason: "Keeper needs a leg up to take wall.",
   });
   expect((await request("rope")).refusal).toMatchObject({
     code: "declined",
-    reason: "The keeper needs someone to steady rope.",
+    reason: "Keeper needs someone to steady rope.",
   });
   expect(world.thing(keeper)?.spaceId).toBe("beacon.hall");
   await steady();
@@ -85,7 +85,7 @@ it("explains missing help to the asker and lets the keeper take a steadied rope"
 
 it("checks the keeper's own hands on request", async () => {
   const { world, request } = await hall();
-  const reason = "The keeper cannot take forge. Bring the hammer.";
+  const reason = "Keeper cannot take forge. Bring the hammer.";
   expect((await request("forge")).refusal).toMatchObject({ code: "declined", reason });
   const took = await world.act("ada", "visitor.ask", {
     characterId: keeper,
@@ -102,7 +102,7 @@ it("names the bearer missing the piece and moves both with help on the rope", as
     (await world.act("ada", "visitor.mobility", { action: { kind: "pickup", objectId: hammer } }))
       .code,
   ).toBeUndefined();
-  const reason = "The keeper cannot take forge. Bring the hammer.";
+  const reason = "Keeper cannot take forge. Bring the hammer.";
   const raised = await world.act("ada", "visitor.commons", {
     action: { kind: "lift", objectId: chest, personId: keeper },
   });

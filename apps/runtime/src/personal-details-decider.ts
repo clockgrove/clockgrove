@@ -28,6 +28,7 @@ export function personalDetailsDecider(
   attribution: { readonly principalId: string; readonly personaId?: string },
   connect: FeatureConnection,
   adapter?: DecisionAdapter,
+  defer?: (write: () => Promise<void>) => void,
 ): ShadowDecider | undefined {
   const choice = worldModelGateway(environment);
   if (!adapter && !choice.key) return undefined;
@@ -47,7 +48,7 @@ export function personalDetailsDecider(
       [alias.route.provider]: adapter ?? new AiSdkDecisionAdapter(choice.credentials),
     },
     budget: new InMemoryModelBudget(() => policy.maxCostMicrousd),
-    accounting: featureAccounting(connect, scope, "personal-details"),
+    accounting: featureAccounting(connect, scope, "personal-details", defer),
     safetyIdentifier: modelSafetyIdentifier(environment.RUNTIME_SIGNING_SECRET),
     now,
   });

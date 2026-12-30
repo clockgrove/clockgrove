@@ -431,5 +431,5 @@ it("hears the last card and the game ending only with hearing", async () => {
       "words" in entry ? [entry.words] : [],
     ),
   );
-  expect(words).toEqual([[], ["It is over.", `A visitor played the ${pieceId!.toUpperCase()}.`]]);
+  expect(words).toEqual([[], ["It is over.", `A visitor played ${pieceId!.toUpperCase()}.`]]);
 });

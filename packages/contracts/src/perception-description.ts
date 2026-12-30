@@ -1,4 +1,5 @@
 import type { PerceptionModality } from "./cognitive-events.js";
+import { sentenceName } from "./names.js";
 
 export interface PerceptionDescriptionInput {
   readonly type: string;
@@ -80,21 +81,20 @@ const plainly = ({ actorId, targetId }: PerceptionDescriptionInput) =>
       ? "Something happens to {target}."
       : "Something changes here.";
 
-/** A name as its author has it read in a sentence. */
-const reading = ({ name, article }: DescribedThing) =>
-  article === undefined ? name : `${article} ${name}`;
-
 /** Several people by name, each visitor the policy does not name as a visitor: "Ada, Jo and a visitor". */
 function together(policy: PerceptionDescriptionPolicy | undefined, ids: readonly string[]): string {
-  const names = ids.flatMap((one) => {
+  const names: string[] = [];
+  for (const one of ids) {
     const person = policy?.entities.find(({ id }) => id === one);
-    return person ? [reading(person)] : [];
-  });
+    if (person) names.push(sentenceName(person, names.length === 0));
+  }
   const visitors = ids.length - names.length;
-  if (visitors > 0) names.push(visitors === 1 ? "a visitor" : `${visitors} visitors`);
+  if (visitors > 0)
+    names.push(
+      visitors === 1 ? (names.length ? "a visitor" : "A visitor") : `${visitors} visitors`,
+    );
   const last = names.pop()!;
-  const said = names.length === 0 ? last : `${names.join(", ")} and ${last}`;
-  return said.charAt(0).toUpperCase() + said.slice(1);
+  return names.length === 0 ? last : `${names.join(", ")} and ${last}`;
 }
 
 /** Supply the final detail level after applying the reader's privacy ceiling. */
@@ -119,16 +119,10 @@ export function describePerception(
         ? playerPhrases[event.type]
         : plainly(event)
       : undefined);
-  const named = (thing: DescribedThing) => (authored === undefined ? reading(thing) : thing.name);
-  const subject = actor && named(actor);
+  const named = (thing: DescribedThing, initial = false) =>
+    authored === undefined ? sentenceName(thing, initial) : thing.name;
   const fields: Record<string, string> = {
-    actor:
-      several ??
-      (subject === undefined
-        ? "Someone"
-        : authored === undefined && actor?.article !== undefined
-          ? subject.charAt(0).toUpperCase() + subject.slice(1)
-          : subject),
+    actor: several ?? (actor ? named(actor, true) : "Someone"),
     target: target ? named(target) : "something",
     space: space ? named(space) : "somewhere",
     actorDescription: actor?.description ?? "Someone",

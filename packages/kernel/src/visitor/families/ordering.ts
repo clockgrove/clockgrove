@@ -5,6 +5,7 @@ import type {
   SpatialFrameId,
   WorldPersonaId,
 } from "@clockgrove/contracts";
+import { sentenceName } from "@clockgrove/contracts";
 import {
   isCharacter,
   MAX_ORDER_RUNNERS,
@@ -458,7 +459,7 @@ const placeName = (policy: VisitorMap, id: string) => {
   if (isSightless(policy)) return "another place";
   const place = policy.spaces.find((space) => space.id === id);
   if (!place) return "a place that is gone";
-  return place.proper ? place.name : `${place.article ?? "the"} ${place.name.toLowerCase()}`;
+  return sentenceName(place);
 };
 
 /**

@@ -29,7 +29,7 @@ it("plays, shows and passes private pieces and names carried and distant propert
           outside: "nothing",
           pieces: [
             { id: "token-one", name: "Silver Moon" },
-            { id: "token-two", name: "Morning Star" },
+            { id: "token-two", name: "Morning Star", article: "a" },
           ],
         },
       ],
@@ -81,7 +81,7 @@ it("plays, shows and passes private pieces and names carried and distant propert
   expect(publicActs).toEqual([
     { action: "show", to: other.personaId, spaceId: expect.any(String) },
     { action: "pass", to: other.personaId, spaceId: expect.any(String) },
-    { action: "play", says: "A visitor played the Morning Star.", spaceId: expect.any(String) },
+    { action: "play", says: "A visitor played a Morning Star.", spaceId: expect.any(String) },
   ]);
   expect(
     (await call("shared_commons", { token, kind: "own-claim", objectId })).value.outcome,

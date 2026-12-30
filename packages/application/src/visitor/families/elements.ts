@@ -1,3 +1,4 @@
+import { sentenceName } from "@clockgrove/contracts";
 import { heldToHeat, parseVisitorElementFact } from "@clockgrove/domain";
 import {
   applyVisitorElementFact,
@@ -59,18 +60,19 @@ export const elementsFamily: VisitorFamily<"elements"> = {
       const pour = reading?.amount;
       const hot = reading?.heat === "burning" || act.senses.burning.includes(source.objectId);
       if (!pour && !hot) continue;
-      if (pour) add({ kind: "pour", objectId }, `pour the ${source.name} onto the ground`);
+      const name = sentenceName(source.item);
+      if (pour) add({ kind: "pour", objectId }, `pour ${name} onto the ground`);
       for (const target of things) {
         if (target === source) continue;
         if (pour)
           add(
             { kind: "pour", objectId, into: target.id },
-            `pour the ${source.name} onto the ${target.name}`,
+            `pour ${name} onto ${sentenceName(target.item)}`,
           );
         if (hot && elements.things[target.objectId] && !isAsh(act.state, target.objectId))
           add(
             { kind: "hold", objectId, targetId: target.id },
-            `hold the ${source.name} to the ${target.name}`,
+            `hold ${name} to ${sentenceName(target.item)}`,
           );
       }
     }
