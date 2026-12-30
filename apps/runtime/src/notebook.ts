@@ -403,7 +403,7 @@ export async function readNotebook(
   if (since === undefined) return { version: 1, entries: [] };
   const { state } = stored.document;
   const facts = await reader.installedFacts(authorization, scope, installed);
-  const map = withBrought({ ...policy, facts }, await visitorBrought(client, caller, place, head));
+  const map = { ...withBrought(policy, await visitorBrought(client, caller, place, head)),facts };
   let account: Pick<NotebookPage, "changes" | "shows"> = {};
   if (thing !== undefined || damage) {
     const starter =

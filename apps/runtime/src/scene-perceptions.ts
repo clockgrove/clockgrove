@@ -245,7 +245,7 @@ export function describeRoom(
     spaceId,
     state,
     possessions,
-    visitor,
+    visitor ?? "public",
   );
   if (!room.ok) return;
   const surfaces = sceneSurfaces(behavior, state, [], new Set(room.entities.map((e) => e.id)));
@@ -1086,7 +1086,7 @@ export async function readScenePerceptions(
     if (!request.presence)
       return { frames: [], room: { spaceId, canSeeVisitors, inhabitants: [] } };
     const possessions = visitors ? await holdingsIn(state) : [];
-    const look = lookAsVisitor(map, spaceId, state, possessions, visitor);
+    const look = lookAsVisitor(map, spaceId, state, possessions, visitor ?? "public");
     if (!look.ok) return { frames: [] };
     const actors = new Map(
       state.entities

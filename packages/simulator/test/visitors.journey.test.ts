@@ -2,6 +2,7 @@ import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import { fixedPoint, validateWorldState, type WorldEntity } from "@clockgrove/domain";
 import {
   decideVisitorAction,
+  emptyVisitorSenses,
   decideVisitorMobility,
   decideVisitorUse,
   lookAsVisitor,
@@ -229,7 +230,7 @@ it("moves only accessible lighthouse objects under inherited limits and characte
     decideVisitorMobility(
       installed,
       current,
-      { personaId, spaceId, roles: ["visitor"], presentPersonas: [] },
+      { senses:emptyVisitorSenses,personaId, spaceId, roles: ["visitor"], presentPersonas: [] },
       action,
     );
   function apply(action: MobilityAction) {
@@ -498,7 +499,7 @@ it("settles reachable and carried tools from physics and replays the recorded co
   };
   const state = seeded.bundle.state;
   const current: MobilityState = { state, possessions: [] };
-  const visitor = { personaId, spaceId };
+  const visitor = { personaId, spaceId, senses:emptyVisitorSenses };
   function use(verb: string, world = current, target = targetId) {
     const result = decideVisitorUse(installed, world, visitor, {
       use: verb,
@@ -553,7 +554,7 @@ it("settles reachable and carried tools from physics and replays the recorded co
     decideVisitorUse(
       installed,
       pickup,
-      { spaceId, personaId: decodeOpaqueId("ann", "WorldPersonaId") },
+      { senses:emptyVisitorSenses,spaceId, personaId: decodeOpaqueId("ann", "WorldPersonaId") },
       action,
     ),
   ).toEqual({

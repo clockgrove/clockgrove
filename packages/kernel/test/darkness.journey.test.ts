@@ -534,12 +534,15 @@ it("reports neighbouring illumination only to listeners within the source radius
 
 it("requires the observer and distinguishes a shared flame from personal sight", async () => {
   const { state, visitor, act } = await visit();
+  const omitted = () => {
   // @ts-expect-error A light reading needs the observer's flames.
-  const missingLight: Parameters<typeof visitorDark> = [policy, zone, state];
+  visitorDark(policy,zone,state);
   // @ts-expect-error Room sight must carry the same evidence.
-  const missingSight: Parameters<typeof visitorRoomSight> = [policy, zone, state];
-  expect(visitorDark(...missingLight, visitor().senses)).toBe(true);
-  act({kind:"light", objectId:"lamp" as ObjectId});
-  expect(visitorRoomSight(...missingSight, visitor().senses).visible).toBe(true);
+  visitorRoomSight(policy,zone,state);
+  };
+  void omitted;
+  expect(visitorDark(policy,zone,state, visitor().senses)).toBe(true);
+  act({kind:"light", target:"lamp"});
+  expect(visitorRoomSight(policy,zone,state, visitor().senses).visible).toBe(true);
   expect(visitorRoomSight({...policy,bodySenses:["touch"]},zone,state,visitor().senses)).toMatchObject({dark:false,visible:false,unseenName:"Somewhere"});
 });

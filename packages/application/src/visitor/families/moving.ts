@@ -256,7 +256,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
         },
         anchor,
         { kind: "move", exit: matches[0]?.id ?? exit },
-        context && { ...context, personaId },
+        context ? { ...context, personaId } : "map-only",
       );
     };
   },
