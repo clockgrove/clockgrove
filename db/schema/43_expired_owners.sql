@@ -18,17 +18,17 @@ CREATE INDEX expired_owners_moved ON clockgrove_birth.expired_owners (digest) WH
 CREATE FUNCTION clockgrove.remember_owner_seat() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 BEGIN
-  IF NEW.kind <> 'private-game' AND NEW.seat IS NOT NULL AND
-      (TG_OP = 'INSERT' OR OLD.seat IS DISTINCT FROM NEW.seat) AND EXISTS (
-        SELECT FROM clockgrove_birth.kept_worlds WHERE (tenant_id, world_id) = (NEW.tenant_id, NEW.world_id)) THEN
+  IF OLD.kind <> 'private-game' AND OLD.seat IS NOT NULL AND
+      OLD.seat IS DISTINCT FROM NEW.seat AND EXISTS (
+        SELECT FROM clockgrove_birth.kept_worlds WHERE (tenant_id, world_id) = (OLD.tenant_id, OLD.world_id)) THEN
     INSERT INTO clockgrove_birth.expired_owners (tenant_id,digest,kind,route_ids,seat,ready)
-      VALUES (NEW.tenant_id, clockgrove.media_world_digest(NEW.tenant_id, NEW.world_id), NEW.kind,
-        array_remove(ARRAY[NEW.world_id, NEW.timeline_id, NEW.subject_id], NULL), NEW.seat, false);
+      VALUES (OLD.tenant_id, clockgrove.media_world_digest(OLD.tenant_id, OLD.world_id), OLD.kind,
+        array_remove(ARRAY[OLD.world_id, OLD.timeline_id, OLD.subject_id], NULL), OLD.seat, false);
   END IF;
   RETURN NULL;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.remember_owner_seat() FROM PUBLIC;
-CREATE TRIGGER remember_owner_seat AFTER INSERT OR UPDATE OF seat ON clockgrove.owner_placements
+CREATE TRIGGER remember_owner_seat AFTER UPDATE OF seat ON clockgrove.owner_placements
   FOR EACH ROW EXECUTE FUNCTION clockgrove.remember_owner_seat();
 
 CREATE FUNCTION clockgrove.queue_expired_owners(t text, doomed text[]) RETURNS void
@@ -36,20 +36,22 @@ LANGUAGE plpgsql SET search_path TO pg_catalog AS $$
 BEGIN
   UPDATE clockgrove_birth.expired_owners SET ready = true WHERE NOT ready
     AND digest IN (SELECT clockgrove.media_world_digest(t, w) FROM unnest(doomed) w);
-  INSERT INTO clockgrove_birth.expired_owners (tenant_id,digest,kind,route_ids)
-    SELECT t, clockgrove.media_world_digest(t, world_id), kind, array_remove(ARRAY[world_id,timeline_id,subject], NULL)
+  -- Current seats can predate the move trigger. Always include the original route too.
+  INSERT INTO clockgrove_birth.expired_owners (tenant_id,digest,kind,route_ids,seat)
+    SELECT t, clockgrove.media_world_digest(t, world_id), kind, array_remove(ARRAY[world_id,timeline_id,subject], NULL), seat
     FROM (
-      SELECT world_id,timeline_id,'world' AS kind,NULL::text AS subject FROM clockgrove.timelines
+      SELECT world_id,timeline_id,'world' AS kind,NULL::text AS subject,NULL::uuid AS seat FROM clockgrove.timelines
         WHERE tenant_id = t AND world_id = ANY (doomed)
-      UNION SELECT world_id,timeline_id,'space',space_id FROM clockgrove.timeline_partitions
+      UNION SELECT world_id,timeline_id,'space',space_id,NULL FROM clockgrove.timeline_partitions
         WHERE tenant_id = t AND world_id = ANY (doomed)
-      UNION SELECT world_id,timeline_id,'actor-agent',actor_id FROM clockgrove.actor_activation_policies
+      UNION SELECT world_id,timeline_id,'actor-agent',actor_id,NULL FROM clockgrove.actor_activation_policies
         WHERE tenant_id = t AND world_id = ANY (doomed)
-      UNION SELECT world_id,timeline_id,'actor-agent',actor_id FROM clockgrove.conversation_sessions
+      UNION SELECT world_id,timeline_id,'actor-agent',actor_id,NULL FROM clockgrove.conversation_sessions
         WHERE tenant_id = t AND world_id = ANY (doomed)
-      UNION SELECT world_id,timeline_id,'actor-agent',actor_id FROM clockgrove.actor_policy_bindings
+      UNION SELECT world_id,timeline_id,'actor-agent',actor_id,NULL FROM clockgrove.actor_policy_bindings
         WHERE tenant_id = t AND world_id = ANY (doomed)
-      UNION SELECT world_id,timeline_id,kind,subject_id FROM clockgrove.owner_placements
+      UNION SELECT world_id,timeline_id,kind,subject_id,destination.seat FROM clockgrove.owner_placements p
+        CROSS JOIN LATERAL (VALUES (NULL::uuid), (p.seat)) AS destination(seat)
         WHERE tenant_id = t AND world_id = ANY (doomed) AND kind <> 'private-game'
     ) routes;
 END $$;

@@ -138,13 +138,25 @@ it("starts afresh with friends' consent and gives the place back to the keeper",
       .get();
   const routes = await sql(`SELECT json_agg(ARRAY[tenant_id,world_id,timeline_id,space_id])
     FROM clockgrove.timeline_partitions WHERE world_id='${privateWorldId}'`);
-  const names = await Promise.all(
-    (JSON.parse(routes) as string[][]).map((ids) => stableRuntimeRouteName("space", ids)),
-  );
+  const spaces = JSON.parse(routes) as string[][];
+  const names = await Promise.all(spaces.map((ids) => stableRuntimeRouteName("space", ids)));
   const owners = () => Promise.all(names.map((name) => fixture!.spaceStorage(name)));
   expect((await owners()).some((owner) => owner.keys > 0)).toBe(true);
   expect(retained()).toEqual({ answers: 1, passes: 2 });
+  // A placement made before the upgrade has no corresponding seat history.
+  const seat = "00000000-0000-4000-8000-000000000001";
+  const [tenant, world, timeline, space] = spaces[0]!;
+  await sql(`INSERT INTO clockgrove.owner_placements
+    (tenant_id,world_id,timeline_id,kind,subject_id,route_name,seat,moved_at)
+    VALUES ('${tenant}','${world}','${timeline}','space','${space}','${names[0]}','${seat}',now())
+    ON CONFLICT (tenant_id,route_name) DO UPDATE SET seat=excluded.seat,moved_at=now();
+    DELETE FROM clockgrove_birth.expired_owners WHERE seat='${seat}'`);
   expect(await sql("SELECT clockgrove.expire_idle_worlds(20)")).toBe("1");
+  expect(
+    await sql(`SELECT count(*) FROM clockgrove_birth.expired_owners
+    WHERE ready AND seat='${seat}' AND kind='space' AND tenant_id='${tenant}'
+      AND route_ids=ARRAY['${world}','${timeline}','${space}']`),
+  ).toBe("1");
   const pending = () => sql("SELECT count(*) FROM clockgrove_birth.expired_owners WHERE ready");
   expect(Number(await pending())).toBeGreaterThanOrEqual(names.length);
   await fixture!.scheduled();
