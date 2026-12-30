@@ -19,6 +19,7 @@ import {
   type NotebookSubject,
   type NotebookTeller,
   type SceneSpaceDescription,
+  sentenceName,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { type Holder, isCharacter } from "@clockgrove/domain";
@@ -297,9 +298,14 @@ function answered(known: Known, { eventId, simulationTime, value, ruling }: OwnA
     readonly examined?: {
       readonly targetId: string;
       readonly name: string;
+      readonly article?: string;
       readonly text: string;
     };
-    readonly found?: readonly { readonly id: string; readonly name: string }[];
+    readonly found?: readonly {
+      readonly id: string;
+      readonly name: string;
+      readonly article?: string;
+    }[];
     readonly learned?: readonly string[];
     readonly sounds?: readonly string[];
     readonly visitorSpaceId?: string;
@@ -318,12 +324,17 @@ function answered(known: Known, { eventId, simulationTime, value, ruling }: OwnA
   const entries: NotebookEntry[] = [];
   if (examined) {
     const { targetId: id, name, text } = examined;
-    entries.push(perceived(`You look closely at ${name}. ${text}`, known.shown({ id, name })));
+    entries.push(
+      perceived(
+        `You look closely at ${sentenceName(examined)}. ${text}`,
+        known.shown({ id, name }),
+      ),
+    );
   }
   if (found?.length)
     entries.push(
       perceived(
-        `You find: ${found.map(({ name }) => name).join(", ")}.`,
+        `You find: ${found.map((one) => sentenceName(one)).join(", ")}.`,
         ...found.map((one) => known.shown(one)),
       ),
     );
@@ -512,7 +523,7 @@ export async function readNotebook(
                   kind: "perceived",
                   eventId: event.eventId,
                   at: event.simulationTime.toString(),
-                  text: `${verb} ${item.name}${other ? " with " + other.name : ""}.`,
+                  text: `${verb} ${sentenceName(item)}${other ? ` with ${sentenceName(other)}` : ""}.`,
                   about: subjects(known.shown(item), other && known.shown(other)),
                 },
               });
@@ -526,14 +537,14 @@ export async function readNotebook(
             if (sees) known.cameInto(room);
             const { name, description, entities, spaceId } = room;
             if (sees && name !== DARK) rooms.set(spaceId, name);
-            const here = entities.map((one) => one.name).join(", ");
+            const here = entities.map((one) => sentenceName(one)).join(", ");
             written.push({
               sequence: event.partitionSequence,
               entry: {
                 kind: "perceived",
                 eventId: event.eventId,
                 at: event.simulationTime.toString(),
-                text: `You come into ${name}. ${description}${here && ` ${sees ? "You see" : "Here with you"}: ${here}.`}`,
+                text: `You come into ${sentenceName(room)}. ${description}${here && ` ${sees ? "You see" : "Here with you"}: ${here}.`}`,
                 about: subjects(known.place(spaceId), ...entities.map((one) => known.shown(one))),
               },
             });
