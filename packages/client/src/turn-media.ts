@@ -1,4 +1,11 @@
-import { type ClientPresents, literalVersion, record, string } from "@clockgrove/contracts/client";
+import {
+  type ClientPresents,
+  ContractDecodeError,
+  integer,
+  literalVersion,
+  record,
+  string,
+} from "@clockgrove/contracts/client";
 import { choice, type Decode, fieldsAt, list } from "./decode.js";
 import { type BoardRequest, image } from "./media-pictures.js";
 import { clip, type HearingRequest } from "./media-radio.js";
@@ -31,7 +38,31 @@ const version = (value: unknown, path: string) => {
 };
 export type VisitorMediaRequest =
   | TurnMediaRequest
+  /** What the player chose to keep on (`keepTurnMedia`). */
+  | { readonly turnMedia: "preferred"; readonly presents?: ClientPresents }
   | ((BoardRequest | HearingRequest) & { readonly presents?: ClientPresents });
+
+const flag = (value: unknown, path: string) => {
+  if (typeof value !== "boolean") throw new ContractDecodeError(path, "expected a boolean");
+  return value;
+};
+export const decodeTurnMediaChoices = fields({ pictures: flag, sound: flag });
+export type TurnMediaChoices = ReturnType<typeof decodeTurnMediaChoices>;
+
+const found = fieldsAt("search");
+export const decodeMediaSearch = found(
+  { status: choice("ok", "unavailable"), message: string },
+  {
+    candidates: list(
+      found(
+        { objectId: string, spaceId: string, kind: choice("photograph", "recording") },
+        { time: found({ startMs: integer, endMs: integer }) },
+      ),
+    ),
+  },
+);
+/** What may match, best first, or `unavailable` with no candidates. */
+export type MediaSearchResult = ReturnType<typeof decodeMediaSearch>;
 
 export interface TurnMediaResult {
   readonly version: 1;
@@ -74,6 +105,11 @@ export function turnDecoder(
   request: VisitorMediaRequest,
   answer: Decode<PrivateGameAnswer>,
 ): (value: unknown) => TurnMediaResult {
+  if (request.turnMedia === "preferred") {
+    const preferred = fields({ content }, { version, answer });
+    // With nothing kept on, the world answers content alone.
+    return (value) => ({ version: 1, ...preferred(value) });
+  }
   if (request.turnMedia === "available") return fields({ version, available: list(form), content });
   if (
     request.turnMedia === "board" ||

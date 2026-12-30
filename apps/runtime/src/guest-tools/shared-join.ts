@@ -22,7 +22,6 @@ export async function join(
         scope: await shared.authorizedScope(existing ?? "town"),
         token: "town",
         town: await member.home(),
-        narrator: (await required("games", "/internal/guest-narrator")).narrator,
       }
     : existing === undefined
       ? await required("games", GUEST_PATH, undefined, {})
@@ -39,7 +38,14 @@ export async function join(
     ) {
       const look = await lookAt(token, scope);
       if (look.watching)
-        return { token, world: scope, as: "watch", look, ...(await perceptions(token, scope)) };
+        return {
+          token,
+          world: scope,
+          as: "watch",
+          narrator: look.narrator ?? null,
+          look,
+          ...(await perceptions(token, scope)),
+        };
     }
     await charge(token);
     const joined = await command(token, scope, "join", {
@@ -70,7 +76,7 @@ export async function join(
         clockChanges: joined.clockChanges,
       }),
       ...("steppedOutBy" in joined && { steppedOutBy: joined.steppedOutBy }),
-      narrator: identity.narrator ?? null,
+      narrator: look.narrator ?? null,
       howTo:
         "Look around to see the people, things and exits here. Wait to hear what happens next. You can also greet everyone, whisper to one person or take a listed exit." +
         (typeof question === "string" ? " " + question : ""),

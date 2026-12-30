@@ -27,6 +27,11 @@ for (const search of ["room", "world"]) {
           expect(result.error, name).toBe(false);
           return result.value;
         };
+        const own = async (name, args) => {
+          const answer = await guest.tool(name, args);
+          expect(answer.error, JSON.stringify(answer.value)).toBe(false);
+          return answer.value;
+        };
         const { notice } = await tool("shared_media");
         expect(notice.checkedBy.at(-1).service).toContain("GroveIndex");
         const sent = await tool("shared_media_send", {
@@ -61,6 +66,26 @@ for (const search of ["room", "world"]) {
         const first = await find();
         expect(requests).toContainEqual({ operation: "find", status: 200 });
         expect(first).toEqual(matched);
+        // A private world of the town finds its own things alone, and the town never finds them.
+        const { token: inside } = await own("play_start", {});
+        const seek = async () =>
+          (await own("play_media", { token: inside, find: "cat" })).candidates.map(
+            ({ objectId }) => objectId,
+          );
+        expect(await seek()).toEqual([]);
+        const { notice: privately } = await own("play_media", { token: inside });
+        expect(privately.checkedBy.at(-1).service).toContain("GroveIndex");
+        const memo = await own("play_media_send", {
+          token: inside,
+          kind: "sound",
+          agree: privately.version,
+          upload: Buffer.from(fixture("voice-memo.m4a")).toString("base64"),
+        });
+        const bring = { kind: "bring", item: memo.upload.item };
+        const carried = await own("play_act", { token: inside, action: bring });
+        await index.reconcile(withSqlClient);
+        expect(await seek()).toEqual([carried.outcome.thingId]);
+        expect(await find()).toEqual(matched);
         await tool("shared_go", { exit: "north" });
         expect(await find()).toEqual(
           search === "world"

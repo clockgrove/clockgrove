@@ -53,6 +53,16 @@ export interface AssetgroveMakerConfig {
   readonly now?: () => Date;
 }
 
+/** The pixels in their own format: a provider's metadata can hold the prompt. */
+async function withoutMetadata(bytes: Uint8Array): Promise<Uint8Array> {
+  const { default: sharp } = await import("sharp");
+  return sharp(bytes)
+    .autoOrient()
+    .jpeg({ quality: 95, force: false })
+    .webp({ quality: 95, force: false })
+    .toBuffer();
+}
+
 export class MakerSetupError extends Error {}
 
 function micro(cost: Cost): MakeCost {
@@ -161,7 +171,26 @@ export function assetgroveMaker(config: AssetgroveMakerConfig): Maker {
       if (!result.ok)
         return { ok: false, error: result.error, costMicrousd: micro(result.costUsd) };
       const { bytes, mediaType } = result.value;
-      return { ok: true, value: { bytes, mediaType }, costMicrousd: micro(result.costUsd) };
+      const costMicrousd = micro(result.costUsd);
+      // A sound loses its metadata when the mixer encodes it anew.
+      if (request.kind !== "image") return { ok: true, value: { bytes, mediaType }, costMicrousd };
+      try {
+        const media = { bytes: await withoutMetadata(bytes), mediaType };
+        // The library exports no way to mark a file, but marks whatever its provider returns.
+        const marked = await make(
+          { kind: "image", prompt: "mark", route: route(chosen.model, chosen.maxCostMicrousd) },
+          {
+            signal,
+            capUsd: chosen.maxCostMicrousd / 1e6,
+            now,
+            provider: async () => ({ requestId: "mark", costUsd: 0, media }),
+          },
+        );
+        if (marked.ok) return { ok: true, value: { ...marked.value }, costMicrousd };
+      } catch {
+        // Bytes that are no picture.
+      }
+      return { ok: false, error: "output", costMicrousd };
     },
     async read(request, { signal }) {
       const { maxCostMicrousd } = config.reader;

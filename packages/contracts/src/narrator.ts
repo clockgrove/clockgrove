@@ -57,7 +57,7 @@ export function decodeNarrator(value: unknown, path = "narrator"): Narrator {
 
 /** Resolve a player's local preference without changing the pack's default. */
 export function selectNarratorVoice(
-  narrator: Narrator | undefined,
+  narrator: Narrator | null | undefined,
   preferredId?: string,
 ): NarratorVoice | undefined {
   if (!narrator) return undefined;

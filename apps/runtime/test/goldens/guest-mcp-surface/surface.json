@@ -106,7 +106,8 @@
         "play_media_delete",
         "play_view_state",
         "play_view_act",
-        "play_view_perceptions"
+        "play_view_perceptions",
+        "play_hear"
       ],
       "resultType": "complete",
       "ttlMs": 0,
@@ -563,7 +564,8 @@
         "play_media_delete",
         "play_view_state",
         "play_view_act",
-        "play_view_perceptions"
+        "play_view_perceptions",
+        "play_hear"
       ]
     }
   }

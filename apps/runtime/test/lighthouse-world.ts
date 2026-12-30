@@ -49,6 +49,7 @@ async function lighthouse(
   darkTower: boolean,
   witnesses: boolean,
   games?: readonly object[],
+  places?: readonly object[],
 ): Promise<string> {
   const pack = await mkdtemp(path.join(tmpdir(), "media-open-"));
   onTestFinished(() => rm(pack, { recursive: true, force: true }));
@@ -156,6 +157,18 @@ async function lighthouse(
     await writeFile(file, bytes);
     lamp.sha256 = createHash("sha256").update(bytes).digest("hex");
   }
+  if (places) {
+    const at = "policies/behavior.json";
+    const behavior = decodeResource(await readFile(path.join(pack, "resources", at)), at) as Body;
+    behavior.policy.places = places;
+    const bytes = encodeResource(behavior);
+    await writeFile(path.join(pack, "resources", at), bytes);
+    manifest.policies.find((entry: { path: string }) => entry.path === at).sha256 = createHash(
+      "sha256",
+    )
+      .update(bytes)
+      .digest("hex");
+  }
   manifest.policies.find((entry: { path: string }) => entry.path === VISITORS).sha256 = createHash(
     "sha256",
   )
@@ -177,6 +190,7 @@ export async function lighthouseWorld(
     darkTower = false,
     witnesses = false,
     games: tables,
+    places,
     testOwner,
     factory,
     paintings,
@@ -193,6 +207,7 @@ export async function lighthouseWorld(
     darkTower?: boolean;
     witnesses?: boolean;
     games?: readonly object[];
+    places?: readonly object[];
     factory?: Pick<
       import("../local/world.js").LocalWorldOptions,
       "mediaFactory" | "mediaCommand" | "spendCapMicrousd"
@@ -202,7 +217,7 @@ export async function lighthouseWorld(
 ) {
   const checks = await standInMedia(() => words);
 
-  const pack = await lighthouse(hum, effects, hearing, art, darkTower, witnesses, tables);
+  const pack = await lighthouse(hum, effects, hearing, art, darkTower, witnesses, tables, places);
   const scenes = await paintings?.(pack);
   const logged: string[] = [];
   const games = await mkdtemp(path.join(tmpdir(), "lighthouse-games-"));
@@ -263,7 +278,7 @@ export async function lighthouseWorld(
   });
 }
 
-interface LighthouseWorld extends Awaited<ReturnType<typeof opened>> {
+export interface LighthouseWorld extends Awaited<ReturnType<typeof opened>> {
   readonly uploads: Awaited<ReturnType<typeof standInMedia>>;
   readonly sql: (statement: string) => Promise<string>;
   readonly catchUp: () => Promise<void>;

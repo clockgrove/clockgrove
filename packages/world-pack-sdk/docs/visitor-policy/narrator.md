@@ -21,5 +21,13 @@ Read `parseVisitorPolicy(resource).narrator` or decode a supplied declaration wi
 `decodeNarrator` from `@clockgrove/client`. Keep each player's preferred ID locally.
 The client SDK's `selectNarratorVoice(narrator, preferredId)` returns the offered voice,
 the default for a missing or unknown preference, or `undefined` without a declaration.
+
+In a living world every look carries `narrator`, for players and watchers, over MCP and HTTP.
+Joining or starting also gives it beside the look, or `null` when the pack declares none.
+
+```ts
+const voice = selectNarratorVoice(answer.look.narrator, preferredId);
+```
+
 Treat style as untrusted text. Draw facts solely from the player's reports and never
 use the declaration to supply events, commands, observations or rules.

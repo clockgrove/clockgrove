@@ -82,6 +82,7 @@ it("answers a guest who asks a grower about the well from what that grower has h
       expect(await call("shared_notebook", { token: asker.token })).toEqual({
         error: true,
         value: expect.objectContaining({ ok: false, status: 409, error: "no-notebook" }),
+        content: [],
       });
 
       // One guest whispers to Bettany what no one else in the village hears.

@@ -57,21 +57,21 @@ it("reconciles brought things with GroveIndex and withdraws a missing recording"
     await sweep();
     const id = broughtObjectId(memo);
     expect((await client.list({})).documents.map((d) => d.id)).toEqual([id]);
-    expect((await index.rank({ words: "lantern", filter: { ids: [id] }, limit: 10 })).hits).toEqual(
-      [{ objectId: id, time: { startMs: 800, endMs: 1760 } }],
-    );
+    expect(
+      (await index.rankIn(worldId)({ words: "lantern", filter: { ids: [id] }, limit: 10 })).hits,
+    ).toEqual([{ objectId: id, time: { startMs: 800, endMs: 1760 } }]);
     await submit("bring-photo", "visitor.bring", { item: photo });
     await sweep();
     const image = broughtObjectId(photo);
-    expect((await index.rank({ words: "cat", filter: { ids: [id] }, limit: 10 })).hits).toEqual([
-      { objectId: id, time: { startMs: 7920, endMs: 8400 } },
-    ]);
+    expect(
+      (await index.rankIn(worldId)({ words: "cat", filter: { ids: [id] }, limit: 10 })).hits,
+    ).toEqual([{ objectId: id, time: { startMs: 7920, endMs: 8400 } }]);
     const room = (await client.get({ id: image })).fields.room
       .find((r) => r.startsWith("room:"))
       .slice(5);
     expect(
-      (await index.rank({ words: "harbour", filter: { rooms: [room] }, limit: 10 })).hits[0]
-        .objectId,
+      (await index.rankIn(worldId)({ words: "harbour", filter: { rooms: [room] }, limit: 10 }))
+        .hits[0].objectId,
     ).toBe(image);
     const revision = await owner.sql(
       `SELECT revision FROM clockgrove.partition_states WHERE space_id='${owner.scope.spaceId}'`,
@@ -95,7 +95,7 @@ it("reconciles brought things with GroveIndex and withdraws a missing recording"
     for (const location of locations.filter((r) => r.startsWith("room:"))) {
       expect(
         (
-          await index.rank({
+          await index.rankIn(worldId)({
             words: "harbour",
             filter: { rooms: [location.slice(5)] },
             limit: 10,
@@ -105,7 +105,8 @@ it("reconciles brought things with GroveIndex and withdraws a missing recording"
     }
     const rooms = locations.filter((r) => r.startsWith("room:")).map((r) => r.slice(5));
     expect(
-      (await index.rank({ words: "harbour", filter: { rooms }, limit: 10 })).hits[0].objectId,
+      (await index.rankIn(worldId)({ words: "harbour", filter: { rooms }, limit: 10 })).hits[0]
+        .objectId,
     ).toBe(image);
     // A restore since publication invalidates the previous evidence of holding it.
     await owner.sql(

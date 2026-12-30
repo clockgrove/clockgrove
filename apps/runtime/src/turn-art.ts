@@ -27,6 +27,8 @@ export async function comicPlayers(
 
 // The checked comic maker letters three to six panels. Read only the player's latest page.
 const PANELS = 6;
+const LEAST = 3;
+
 export async function story(
   reads: VisitorReads,
   scope: RuntimeScope,
@@ -34,19 +36,19 @@ export async function story(
 ) {
   if (context.callerKind === "person" && context.personaId && context.worldMembershipId) {
     const page = await reads.guestPerceptions?.(scope, context, { latest: PANELS });
-    if (!page) return undefined;
-    return {
-      sourceEvents: page.items.flatMap((item) => item.eventIds),
-      moments: page.items.map((item) =>
-        "speech" in item
-          ? {
-              caption: item.speech.text,
-              speaker: item.speech.speaker.name,
-              kind: item.speech.speaker.kind,
-            }
-          : { caption: item.text },
-      ),
-    };
+    if (page && page.items.length >= LEAST)
+      return {
+        sourceEvents: page.items.flatMap((item) => item.eventIds),
+        moments: page.items.map((item) =>
+          "speech" in item
+            ? {
+                caption: item.speech.text,
+                speaker: item.speech.speaker.name,
+                kind: item.speech.speaker.kind,
+              }
+            : { caption: item.text },
+        ),
+      };
   }
   const page = await reads.notebook?.(scope, context, {});
   if (!page || !("entries" in page)) return undefined;

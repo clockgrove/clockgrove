@@ -291,6 +291,7 @@ export async function startWorld(
     const { text } = (result.content as { text: string }[])[0]!;
     return {
       error: result.isError === true,
+      content: (result.content as { text: string }[]).slice(1).map(({ text }) => text),
       text,
       value: JSON.parse(text),
       structured: result.structuredContent,

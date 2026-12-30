@@ -8,6 +8,7 @@ import {
   type WhyPanel,
   whyPanels,
 } from "@clockgrove/client";
+import { fitCaption, MAX_CAPTION } from "@clockgrove/contracts";
 import type { MakingJobs, PassHolder } from "../making.js";
 import type { MakeReference, MakeRequest, PaintingShelf, ReadRequest } from "../ports.js";
 import { castOf } from "../visitors.js";
@@ -15,9 +16,6 @@ import { AI_LABEL, createCheck, digestOf, oneAtATime, sha256, type Unmade } from
 import { base64, label, svg } from "./draw.js";
 import type { Look } from "./look.js";
 import { CANT_TELL, png, READ_TOKENS, tidy, type Verdict, words } from "./paint.js";
-
-/** Decision: a caption longer than this can't be lettered legibly in one of six panels. */
-export const MAX_CAPTION = 200;
 
 export type WhyStrip =
   | {
@@ -103,9 +101,15 @@ function anonymous({
     [...visitors, ...panels.flatMap(({ people }) => people).filter((name) => !residents.has(name))],
     [...residents, ...panels.flatMap(({ things }) => things)],
   );
+  // A label can be longer than its name. That never costs a caption that fits its panel.
+  const lettered = (caption: string) => {
+    const words = marked(caption);
+    if (flat(caption).length > MAX_CAPTION) return sent(words);
+    return sent(fitCaption(words, words.match(/[\ue000-\uf8fe]\uf8ff*/gu) ?? []));
+  };
   return panels.map((panel) => ({
     ...panel,
-    caption: panel.missed ? panel.caption : sent(marked(panel.caption)),
+    caption: panel.missed ? panel.caption : lettered(panel.caption),
     people: panel.people.map((name) => (residents.has(name) ? name : label(name))),
   }));
 }

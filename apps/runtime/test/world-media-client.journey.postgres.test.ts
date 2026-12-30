@@ -1,7 +1,8 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
 // test-seconds: 30
-// test-claim: The shared SDK discovers media and receives captions and files from the player's world alone.
+// test-claim: The shared SDK discovers media and receives captions and files from the player's world alone,
+//   and keeps the player's choice of pictures and sound.
 import { expect, it } from "vitest";
 import {
   decodeBrowserScope,
@@ -60,6 +61,21 @@ it("reads a visitor's picture and sound at their play origin", async () => {
         { type: "audio", mimeType: "audio/mpeg", data: expect.any(String) },
       ]);
       expect(inputs.map((job) => job.answer.guestId)).toEqual([personaId, personaId]);
+      const keep = (choices: { pictures?: boolean; sound?: boolean }) =>
+        client.keepTurnMedia(credential, scope, choices, signal);
+      const preferred = () =>
+        client.readTurnMedia(credential, scope, { turnMedia: "preferred" }, signal);
+      expect(await keep({})).toEqual({ pictures: false, sound: false });
+      expect(await preferred()).toEqual({ version: 1, content: [] });
+      await keep({ pictures: true });
+      expect(await keep({ sound: false })).toEqual({ pictures: true, sound: false });
+      const kept = await preferred();
+      expect(kept.answer?.guestId).toBe(personaId);
+      expect(kept.content.map(({ type }) => type)).toEqual(["text", "image"]);
+      expect(await client.searchMedia(credential, scope, "the sea", signal)).toEqual({
+        status: "unavailable",
+        message: expect.any(String),
+      });
       damage = true;
       const refused = await client.readTurnMedia(credential, scope, { turnMedia: "sound" }, signal);
       expect(refused.content).toEqual([

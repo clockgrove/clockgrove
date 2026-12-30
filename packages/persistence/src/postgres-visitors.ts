@@ -602,16 +602,15 @@ export async function admitVisitor(
  * was brought here, and whether it may be taken out.
  */
 export async function lockedGoneThing(client: PostgreSqlClient, scope: Route, payload: unknown) {
-  const { rows } = await client.query("SELECT clockgrove.world_withdraws($1,$2,$3) AS may", [
+  const { rows } = await client.query("SELECT clockgrove.world_withdraws($1,$2,$3) AS by", [
     scope.tenantId,
     scope.worldId,
     namedThing(payload),
   ]);
+  const { by } = rows[0] as { by: "bringer" | "owner" | "world" | null };
   return {
     brought: await readBrought(client, scope, undefined),
-    ...((rows[0] as { may: boolean }).may && {
-      withdrawal: { by: "world" as const, held: false },
-    }),
+    ...(by && { withdrawal: { by, held: false } }),
   };
 }
 

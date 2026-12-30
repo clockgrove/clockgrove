@@ -269,12 +269,26 @@ it("keeps the account shut through play and opens it only to the players on surr
         sounds: [{ effect: "clapping", distance: 0, at: 0, lengthMs: 1000 }],
       });
       expect(clip.content[1]?.type, JSON.stringify([clip.content[0], results[1]])).toBe("audio");
+      const window = { gameId, personId, from: at + 500, until: at + 1500 };
+      const heard = await call("play_hear", { token, ...window, presents: "sound" });
+      expect(heard.content.slice(1)).toEqual(clip.content);
+      const outsider = await call("play_hear", { token: c.token, ...window });
+      expect(outsider.value.reason).toContain("released no such sound");
       expect((await review(token, at + 500, at + 1500)).content).toEqual(clip.content);
       expect((await review(token, at, at + 2000)).content).toEqual([
         { type: "text", text: "Clip transcript: wick.bettany’s memory of clapping." },
         { type: "text", text: expect.stringContaining("used up its media budget") },
       ]);
       expect(inputs).toHaveLength(2);
+      const asked = { token, board: true, presents: "pictures" };
+      const plain = await call("play_notebook", asked);
+      expect(plain.content[2]).toMatchObject({ type: "image" });
+      expect(plain.content[1]?.text).not.toContain(hidden);
+      const page = await call("play_notebook", { ...asked, gameId });
+      expect(page.content[1]?.text).toContain(hidden);
+      expect(
+        (await call("play_notebook", { ...asked, token: c.token, gameId })).result.isError,
+      ).toBe(true);
     }
     const facts = actors.find((one: { actor: string }) => one.actor === personId).facts;
     const reply = facts.find((f: { said?: string }) => f.said === lie);

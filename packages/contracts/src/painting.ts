@@ -62,6 +62,32 @@ export function visitorLabels(count: number, taken: Iterable<string>): string[] 
   return labels;
 }
 
+/** Decision: a longer caption can't be lettered legibly in one of six panels. */
+export const MAX_CAPTION = 200;
+
+/** One caption a comic can letter, cut between words and never inside one of the `whole` words. */
+export function fitCaption(text: string, whole: Iterable<string> = []): string {
+  const spaced = (words: string) => clean(words).replace(/\s+/gu, " ");
+  const flat = spaced(text);
+  if (flat.length <= MAX_CAPTION) return flat;
+  const cut = flat.slice(0, MAX_CAPTION);
+  const space = cut.lastIndexOf(" ");
+  // One very long word, or a script without spaces, is cut between characters.
+  let end = space > MAX_CAPTION / 2 ? space : MAX_CAPTION - 1;
+  const names = [...whole].map(spaced).filter((name) => name !== "");
+  const divided = () =>
+    names
+      .map((name) => flat.lastIndexOf(name, end - 1))
+      .find((start, n) => start > 0 && start + names[n]!.length > end);
+  for (let start = divided(); start !== undefined; start = divided()) end = start;
+  return (
+    flat
+      .slice(0, end)
+      .replace(/[\uD800-\uDBFF]$/u, "")
+      .trimEnd() + "…"
+  );
+}
+
 /** Only what is visible and lettered, independent of handles except for selecting artwork. */
 export function paintingScene(
   { look, light, guestId, people }: PaintingAnswer,

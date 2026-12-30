@@ -2,6 +2,7 @@
 // test-reason: Makes a whole comic and radio play
 // test-seconds: 4
 // test-claim: No image or speech model is sent a player's name: comics and radio plays call players visitors, while captions and transcripts keep their names.
+import { fitCaption } from "@clockgrove/contracts";
 import { expect, test } from "vitest";
 import wavefile from "wavefile";
 import { assetgroveMaker, localMixer } from "../src/adapters/assetgrove.ts";
@@ -198,6 +199,32 @@ async function spoken(body) {
     asked: calls.map(({ prompt }) => prompt),
   };
 }
+
+test("still paints a caption that its visitors' labels make too long", async () => {
+  const long = "Bo waves. " + "Bo hums. ".repeat(20) + "Bo sits.";
+  expect(long.length).toBeLessThanOrEqual(200);
+  const moments = [{ caption: long }, { caption: "Two." }, { caption: "Three." }];
+  const lettered = "visitor waves. " + "visitor hums. ".repeat(13).trim() + "…";
+  expect(lettered.length).toBeLessThanOrEqual(200);
+  const { calls, factory } = recordedMakers([
+    { panels: board },
+    { panels: [seen(lettered), seen("Two."), seen("Three.")] },
+  ]);
+  const made = await createWhyStrips({ factory, look, shelf }).strip(
+    holder,
+    { world: "w", visitor: "v", moments, visitors: ["Bo"] },
+    signal,
+  );
+  expect(made).toMatchObject({ painted: true, captions: [long, "Two.", "Three."] });
+  expect(JSON.stringify(calls)).not.toMatch(/\bBo\b/u);
+});
+
+test("cuts a caption before a name it would divide", () => {
+  const words = "tide ".repeat(39);
+  expect(fitCaption(`${words}Ada Lovelace waves.`, ["Ada  Lovelace"])).toBe(words.trim() + "…");
+  expect(fitCaption(`${words}Ada Lovelace waves.`)).toBe(`${words}Ada…`);
+  expect(fitCaption("字".repeat(300))).toBe("字".repeat(199) + "…");
+});
 
 test("gives no voice a player's name, there or not, and keeps it in the transcript", async () => {
   const speaker = { name: "Ada", kind: "visitor" };

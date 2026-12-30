@@ -504,6 +504,10 @@ type OrdinaryAct =
       use: ObjectUse | "show" | "feed" | "lead" | "unlead" | "bind";
       confirmCommandId?: string;
     }
+  /** Brings a checked upload into the visitor's hands, by its media item id. */
+  | { kind: "bring"; item: string }
+  /** Plays a recording or shows a photograph or film, by the id or name a look gives it. */
+  | { kind: "play"; target: string }
   /** Writes on a brought photo or recording in hand; the server keeps the words apart. */
   | { kind: "write"; target: string; text: string }
   /** Tears one up for good: its file and words are erased. Warned of first, then confirmed. */

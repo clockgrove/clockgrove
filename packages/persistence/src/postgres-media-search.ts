@@ -11,6 +11,8 @@ export interface MediaSearchItem {
   readonly words: string | null;
   readonly times: readonly (readonly [number, number, number])[] | null;
   readonly kind: "photo" | "sound" | null;
+  /** The world the thing is in, which may be a private one of the town's. */
+  readonly home: string | null;
 }
 
 export function mediaSearchBatch(tenant: string, world: string) {
@@ -26,7 +28,7 @@ export function mediaSearchBatch(tenant: string, world: string) {
       const { rows } = await withClientTransaction(client, { authorization }, () =>
         client.query(
           `SELECT thing_id AS thing, rooms, moved, missing_once AS missing, last_restore AS restore,
- published_once AS published, words, times, media_kind AS kind FROM clockgrove.media_search_due($1,$2,$3,$4)`,
+ published_once AS published, words, times, media_kind AS kind, home FROM clockgrove.media_search_due($1,$2,$3,$4)`,
           [...key, limit],
         ),
       );

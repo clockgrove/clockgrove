@@ -1,4 +1,6 @@
+import { MEDIA_REFUSAL_SENTENCES } from "@clockgrove/contracts";
 import { GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
+import { MADE } from "./made.js";
 import { citations, paperDay } from "./paper.js";
 import { definePlayTool, refuse } from "./play.js";
 import { sharedRun } from "./played-acts.js";
@@ -7,7 +9,7 @@ import { FILE_WORDS, list, text } from "./schema.js";
 definePlayTool({
   name: "play_why",
   description:
-    "Why something happened. Pass an item's eventIds for those events and their recorded causes; with a gazette item's day, the ids the player did not perceive are read from that day's public feed. Pass gameId from play_games for your score changes, when and by which act. Pass thing for your perceived history of a thing by id or name. Pass damage: true alone for all damage you may read. For a photo, recording or film in reach, see who left it there, when, and what was done to it since (before, its `earlier`, for what came before those). Pass refusalId from play_act or play_recap to revisit a refusal. With none of these, the last thing the player perceived or their refusal if more recent. It takes no time and uses up nothing new." +
+    "Why something happened. Pass an item's eventIds for those events and their recorded causes; with a gazette item's day, the ids the player did not perceive are read from that day's public feed. Pass gameId from play_games for your score changes, when and by which act. Pass thing for your perceived history of a thing by id or name. Pass damage: true alone for all damage you may read. For a photo, recording or film in reach, see who left it there, when, and what was done to it since (before, its `earlier`, for what came before those). Pass refusalId from play_act or play_recap to revisit a refusal. For a comic of what happened to a thing, pass thing with strip true: `captions` tell it at once, with what the player missed left open, and `key` is there when it can be drawn. Then pass that key as strip, with `presents`, for the picture. With none of these, the last thing the player perceived or their refusal if more recent. It takes no time and uses up nothing new." +
     FILE_WORDS,
   properties: {
     token: text,
@@ -18,10 +20,16 @@ definePlayTool({
     thing: text,
     before: text,
     damage: { type: "boolean" },
+    strip: { type: ["boolean", "string"] },
   },
-  optional: ["refusalId", "eventIds", "day", "gameId", "thing", "before", "damage"],
+  makes: true,
+  optional: ["strip", "refusalId", "eventIds", "day", "gameId", "thing", "before", "damage"],
   readOnly: true,
-  async run(shared, { token, refusalId, eventIds, day, gameId, thing, before, damage }, context) {
+  async run(
+    shared,
+    { token, refusalId, eventIds, day, gameId, thing, before, damage, strip },
+    context,
+  ) {
     if (refusalId !== undefined) {
       if ([eventIds, day, gameId, thing, before, damage].some((v) => v !== undefined))
         throw refuse("Pass refusalId alone.");
@@ -46,6 +54,19 @@ definePlayTool({
       );
       return answer;
     };
+    if (strip !== undefined && strip !== false) {
+      const others = [eventIds, day, gameId, before, damage];
+      if (thing === undefined || others.some((value) => value !== undefined))
+        throw refuse("Pass strip with thing alone.");
+      if (strip === true) {
+        const { steps: _steps, ...told } = await history({ thing, why: true });
+        return told;
+      }
+      if (context.presents !== "pictures" && context.presents !== "both")
+        return { reason: MEDIA_REFUSAL_SENTENCES.client_cannot };
+      const { image, ...told } = await history({ thing, why: strip });
+      return { ...told, ...(image !== undefined && { [MADE]: list([image]) }) };
+    }
     if (damage) {
       if ([eventIds, day, gameId, thing, before].some((value) => value !== undefined))
         throw refuse("Pass damage alone.");

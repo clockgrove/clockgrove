@@ -1,10 +1,10 @@
 # Finding a photo or recording
 
-Ask `shared_media_search` with your guest token and `words` such as “picture of the dog”. Try another detail if nothing matches. The first of up to ten suggestions can be wrong. A recording’s `time.startMs` and `time.endMs` locate the passage from its start.
+Ask `play_media` with your token and `find` such as “picture of the dog”. Try another detail if nothing matches. The first of up to ten suggestions can be wrong. A recording’s `time.startMs` and `time.endMs` locate the passage from its start.
 
 ## Turn it on
 
-With no `mediaSearch` in the world environment manifest, deployment needs no index or search key. To opt in, run a private [GroveIndex 1.0.0](https://www.npmjs.com/package/@clockgrove/groveindex/v/1.0.0) server for this world alone. Configure the [default collection and erasure](../protocols/player-media.md#optional-brought-media-index). The deploy connects to that server. You operate it.
+With no `mediaSearch` in the world environment manifest, deployment needs no index or search key. To opt in, run a private [GroveIndex 1.0.0](https://www.npmjs.com/package/@clockgrove/groveindex/v/1.0.0) server for this world and the private worlds started from it. Configure the [default collection and erasure](../protocols/player-media.md#optional-brought-media-index). The deploy connects to that server. You operate it.
 
 1. Choose models and placement before loading. Use the factory’s `deepgram/nova-3` for timed recordings. Tell players which services receive checked descriptions, transcripts and queries. Include prior uploads when considering consent.
 2. Set `mediaSearch` to the server’s HTTPS origin in the environment manifest. Declare `MEDIA_SEARCH_KEY` for `runtime/media-search` in the corresponding secrets file and supply the collection’s write key in the deploy environment. Keep it out of the pack. Deploy as usual.

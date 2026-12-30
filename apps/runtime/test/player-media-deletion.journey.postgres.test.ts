@@ -1,9 +1,9 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
 // test-seconds: 12
-// test-claim: Only the sender learns the deletion reason and the distant holder learns the loss.
+// test-claim: Only the sender learns the deletion reason and the distant holder learns the loss, also when erased from another place.
 import { expect, it } from "vitest";
-import { type Body, lighthouseWorld } from "./lighthouse-world.js";
+import { type Body, type LighthouseWorld, lighthouseWorld } from "./lighthouse-world.js";
 
 it("delivers the reason and the loss privately across rooms", async () => {
   await lighthouseWorld("A boat.", async ({ tool, post, live, move }) => {
@@ -67,4 +67,39 @@ it("delivers the reason and the loss privately across rooms", async () => {
       await tool("shared_go", { token: holder, exit: "south" });
     }
   });
+});
+
+it("takes a thing out of its own place when it is erased from another", async () => {
+  const places = [
+    { placeId: "beacon.ground", spaces: ["beacon.hall", "beacon.store"] },
+    { placeId: "beacon.above", spaces: ["beacon.upper", "beacon.tower"] },
+  ];
+  const run = async ({ tool, post, live, move, sql }: LighthouseWorld) => {
+    const { token } = await tool("play_join", {});
+    const holder = (await tool("play_join", {})).token;
+    const agree = (await tool("play_media", { token })).notice.version;
+    for (const by of ["bringer", "owner"]) {
+      const { upload } = await tool("play_media_send", {
+        ...{ token, agree, kind: "photo", upload: btoa("boat") },
+      });
+      const { thingId } = (await tool("shared_bring", { token, item: upload.item })).outcome;
+      expect(await move(token, "drop", thingId)).toBe(200);
+      expect(await move(holder, "pickup", thingId)).toBe(200);
+      const erased = await post(
+        "/v1/runtime/media/erase",
+        { version: 1, ...live.scope, spaceId: "beacon.upper", item: upload.item },
+        by === "owner" ? live.owner.credential : token,
+      );
+      expect(await erased.json()).toEqual({ erased: true, thing: "elsewhere" });
+      expect(
+        await sql(`SELECT payload->>'by' FROM clockgrove.events
+          WHERE event_type='visitor.withdrawn' AND payload->>'objectId'='${thingId}'`),
+      ).toBe(by);
+      expect((await tool("play_look", { token: holder })).items).toContainEqual(
+        expect.objectContaining({ text: "Something you held is gone: it was deleted." }),
+      );
+    }
+    expect(await sql("SELECT count(*) FROM clockgrove.media_gone")).toBe("0");
+  };
+  await lighthouseWorld("A boat.", run, { places });
 });

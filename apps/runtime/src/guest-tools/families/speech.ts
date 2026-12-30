@@ -1,4 +1,5 @@
 import { validSpeechText } from "@clockgrove/application";
+import type { Narrator } from "@clockgrove/contracts";
 import { GUEST_TALK_ROUTE } from "../../guest-shared.js";
 import type { GuestFamily, GuestTalk } from "../family.js";
 import { type Fields, list, message } from "../schema.js";
@@ -13,6 +14,8 @@ declare module "../family.js" {
       readonly name: unknown;
       readonly silent?: true;
     }[];
+    /** The voices the pack offers whoever tells the story, and the usual one. */
+    readonly narrator?: Narrator;
   }
 }
 
@@ -82,6 +85,7 @@ export const speechGuestFamily: GuestFamily<"speech"> = {
   id: "speech",
   look: {
     fields: {
+      narrator: { order: 69, value: ({ narrator }) => narrator as Narrator | undefined },
       residents: {
         order: 70,
         value(seen) {
