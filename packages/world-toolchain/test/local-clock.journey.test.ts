@@ -13,7 +13,6 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
 import { expect, it, onTestFinished } from "vitest";
 import { roundsGame } from "../../../apps/runtime/test/rounds-game.js";
-import { controlClock } from "../../../apps/runtime/test/wickerfold-world.js";
 import { privateLighthouseSource } from "../../simulator/test/fixtures/private-lighthouse.js";
 import { editVisitorPolicy, writePack } from "../../simulator/test/fixtures/winnability.js";
 import { installRuntime } from "./installed-runtime.js";
@@ -107,7 +106,6 @@ it("delivers an away reminder to the player who still owes orders", async () => 
       });
     expect((await jump(minute, ready.player.credential)).status).toBe(403);
     expect((await jump(-1)).status).toBe(400);
-    expect((await controlClock(ready, ready.scope, "ResumeWorld")).ok).toBe(true);
     await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", ready.origin)));
     const call = async (name: string, args: Record<string, unknown> = {}) => {
       const result = await client.callTool({ name, arguments: args });
@@ -153,7 +151,7 @@ it("delivers an away reminder to the player who still owes orders", async () => 
     expect(await posts()).toBe("");
     const morning = await advance(15);
     expect(morning).toBeGreaterThanOrEqual(night + 15 * minute);
-    expect(JSON.parse(await posts())).toMatchObject({
+    expect(JSON.parse((await posts()) || "null"), errors).toMatchObject({
       name: "visitor.news",
       data: { handle: expect.stringMatching(/^sub_/u) },
     });
