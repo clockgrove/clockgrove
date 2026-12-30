@@ -48,7 +48,7 @@ import {
 } from "../mobility.js";
 import { exitDestinations, exitMatches } from "../names.js";
 
-import { offer } from "../offers.js";
+import { offer, offersFrom } from "../offers.js";
 import { actionOf, holdsOnly } from "../reading.js";
 import { decodeVisitorTransition, witnessedVisit } from "../transitions.js";
 
@@ -225,6 +225,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
           mapFor(installed, personaId, anchor, context),
           anchor,
           { kind: "join" },
+          "map-only",
         );
         return decision.ok && parsed.data !== undefined
           ? { ...decision, playerName: parsed.data }
@@ -235,7 +236,8 @@ export const movingFamily: VisitorFamily<"moving"> = {
       type === VISITOR_LEAVE &&
       (holdsOnly(payload) || (holdsOnly(payload, "permanent") && payload.permanent === true))
     )
-      return (anchor) => decideVisitorAction(installed.policy, anchor, { kind: "leave" });
+      return (anchor) =>
+        decideVisitorAction(installed.policy, anchor, { kind: "leave" }, "map-only");
     const { exit } = payload;
     if (type !== VISITOR_MOVE || !holdsOnly(payload, "exit") || typeof exit !== "string")
       return undefined;
@@ -257,13 +259,13 @@ export const movingFamily: VisitorFamily<"moving"> = {
         },
         anchor,
         { kind: "move", exit: matches[0]?.id ?? exit },
-        context && { ...context, personaId },
+        context ? { ...context, personaId } : "map-only",
       );
     };
   },
-  offers: ({ exits, policy, state, things, spaceId }) => {
+  offers: offersFrom(({ exits, policy, state, perceived, spaceId }) => {
     const ways = policy.spaces.find((room) => room.id === spaceId)?.exits;
-    const blocked = burnedExitRequirements(state, ways ?? [], things);
+    const blocked = burnedExitRequirements(state, ways ?? [], perceived);
     return [
       ...exits
         .filter(({ name }) => !blocked.has(name))
@@ -284,7 +286,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
         {},
       ),
     ];
-  },
+  }),
   reads({ type, payload }, place) {
     const { anchor, world, behavior } = place;
     if (type !== VISITOR_MOVE || anchor === undefined) return {};

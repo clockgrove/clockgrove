@@ -24,7 +24,7 @@ import { visitorItemById } from "./things.js";
 export interface Taker {
   readonly personaId: WorldPersonaId;
   readonly spaceId: SpaceId;
-  readonly senses?: VisitorSenses;
+  readonly senses: VisitorSenses;
   readonly asked?: { readonly by: WorldPersonaId };
   readonly resident?: boolean;
   /** All who do it together, when it is one act of several. */
@@ -67,7 +67,7 @@ function hidden(
   id: string,
 ): boolean {
   const personaId = asked?.by ?? self;
-  const seen = senses && { personaId, senses };
+  const seen = { personaId, senses };
   if (visitorTargetDenial(policy, state, spaceId, id as ObjectId, seen)) return true;
   const holderOf = (thingId: string) => {
     const at = state.entities.find(({ objectId }) => objectId === thingId)?.containment

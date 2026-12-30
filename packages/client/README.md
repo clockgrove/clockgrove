@@ -1,5 +1,11 @@
 # @clockgrove/client
 
+[![npm](https://img.shields.io/npm/v/@clockgrove/client)](https://www.npmjs.com/package/@clockgrove/client)
+[![Downloads](https://img.shields.io/npm/dm/@clockgrove/client)](https://www.npmjs.com/package/@clockgrove/client)
+[![Quality](https://github.com/clockgrove/clockgrove/actions/workflows/quality.yml/badge.svg)](https://github.com/clockgrove/clockgrove/actions/workflows/quality.yml)
+[![Node](https://img.shields.io/node/v/@clockgrove/client)](https://www.npmjs.com/package/@clockgrove/client)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/clockgrove/clockgrove/blob/main/LICENSE)
+
 This SDK handles scene sockets, snapshot and patch convergence, recovery, HTTP commands and reads, private living worlds and Talk turns. It re-exports its sole package dependency, `@clockgrove/contracts/client`. Browser and Node clients use platform `WebSocket` and `fetch` without DOM or framework types. See [settings](../../docs/protocols/settings.md), the [scene wire contract](../../docs/protocols/scene-protocol.md) and [realtime projection design](../../docs/protocols/realtime-projection.md).
 
 Requires Node.js 24 or newer.

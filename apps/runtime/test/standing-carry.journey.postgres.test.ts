@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 10
 // test-claim: A shared carry is a departure to whoever follows one of its bearers and an arrival to whoever
 //   waits where it goes, and the recorded journey replays to the same state.

@@ -12,6 +12,7 @@ const sidecar = z.strictObject({
   scene: z
     .strictObject({
       place: name,
+      placePiece: name.optional(),
       light: z.enum(["daylight", "lantern"]),
       ways: z.array(name),
       things: z.array(
@@ -23,7 +24,9 @@ const sidecar = z.strictObject({
           count: z.number().int().positive().optional(),
         }),
       ),
-      people: z.array(z.strictObject({ name, kind: z.enum(["visitor", "inhabitant"]) })),
+      people: z.array(
+        z.strictObject({ name, kind: z.enum(["visitor", "inhabitant"]), piece: name.optional() }),
+      ),
     })
     .transform(
       (scene) => /** @type {import("../../contracts/src/painting.ts").PaintingScene} */ (scene),
@@ -158,7 +161,7 @@ export async function sceneAssets({ folder, paintings, picture, painter }, scene
     const bytes = await readFile(join(folder, imageName(key, meta)));
     if (hash(bytes) !== sha256) throw new Error("Scene " + key + ": image digest mismatch");
     images.set(sha256, { key: "scenes/" + sha256, bytes, type });
-    entries.push([key, { sha256, type, alt }]);
+    entries.push([key, { sha256, type, alt, spentMicrousd: meta.spentMicrousd }]);
   }
   if (!entries.length) return;
   const bytes = Buffer.from(JSON.stringify(Object.fromEntries(entries)));

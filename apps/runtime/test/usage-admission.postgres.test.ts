@@ -1,9 +1,9 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 3
 // test-claim: Asks before a tool call once per call and records a refused one's cause on its step
 //   and event; asks again for a step's fallback routes and its reply's judge, with the calls before
 //   them counted
-
 import type { ConversationParticipant, TurnFiber } from "@clockgrove/application";
 import { decodeBrowserScope, decodeOpaqueId, type UsageBudget } from "@clockgrove/contracts";
 import {

@@ -60,6 +60,7 @@ async function visitorRead({
   };
   const heat = { heat: "hot", wetness: "soaked", holds: "oil", amount: 3 };
   const state = {
+    simulationTime: 0n,
     entities,
     ...(built && {
       commons: { objects: [{ spaceId: "hall", objectId: "pot", name: "pot", description: "pot" }] },

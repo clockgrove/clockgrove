@@ -20,6 +20,7 @@ INSERT INTO clockgrove.player_media_removals(tenant_id,digest,job)
   VALUES ('tenant-b',clockgrove.media_world_digest('tenant-b','world-b'),gen_random_uuid());
 INSERT INTO clockgrove.world_media(tenant_id,world_id,dispatch,holder,medium,moment,ceiling,budget_world)
   VALUES ('tenant-b', 'world-b', '00000000-0000-0000-0000-000000000001', 'viewer', 'picture', 'turn', 1, 'world-b');
+INSERT INTO clockgrove.media_counters VALUES ('tenant-b','world-b','painting','made','first',1,1);
 INSERT INTO clockgrove.media_shelf_withdrawals VALUES ('tenant-b', 'world-b', 'withdrawn');
 INSERT INTO clockgrove.media_shelf
   (tenant_id,world_id,kind,key,dispatch,origin_world,budget_world,state,ceiling,spent,frame,
@@ -479,6 +480,7 @@ INSERT INTO clockgrove.taken_back_rows (tenant_id, world_id, timeline_id, store,
   SELECT tenant_id, world_id, timeline_id, 'cognitive_events', '{}', 0 FROM clockgrove.undo_lines;
 
 
+INSERT INTO clockgrove_birth.expired_play (digest) VALUES (clockgrove.media_world_digest('tenant-a', 'gone'));
 INSERT INTO clockgrove_birth.expired_objects (tenant_id, storage_key) VALUES
   ('tenant-a', 'object-a'), ('tenant-b', 'object-b');
 

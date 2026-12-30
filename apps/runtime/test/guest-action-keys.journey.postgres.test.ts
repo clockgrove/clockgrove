@@ -1,11 +1,11 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 14.2
 // test-claim: A guest's keyed act and shared say and attempt repeated, concurrently or after a
 //   restart, answer as the first did with the world acting and the referee consulted once, and the
 //   key with another action is refused as reused; one shared keyed call runs at a time, a forced
 //   overlapping repeat waiting for its answer, a paused refusal kept, a lost holder taken over,
 //   and a move the world outran sent anew
-
 import { expect, it } from "vitest";
 import {
   gold,

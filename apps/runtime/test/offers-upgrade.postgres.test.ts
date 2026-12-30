@@ -1,9 +1,9 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 3
 // test-claim: the release that made offers lapse gives each open offer of a stored world a day from
 //   when it was made, on its own timeline or the one that was forked from, with the document, hashes
 //   and next deadline its own commands would write, and still wakes the world for its materials
-
 import { readdirSync, readFileSync } from "node:fs";
 import { encodePartitionState } from "@clockgrove/application";
 import { encodeCanonicalNode } from "@clockgrove/contracts";

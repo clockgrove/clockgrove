@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 18
 // test-claim: Town and private guests can send the listed light and use payloads unchanged and spent choices disappear.
 import { expect, it } from "vitest";

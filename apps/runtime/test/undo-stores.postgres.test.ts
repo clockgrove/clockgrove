@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 15
 // test-claim: Every table that holds something of a world declares its undo treatment in db/undo, those that go back are the ones the
 //  database restores, and no rule on them stands in an undo's way. An erasure ends undo from the moment it is due, and takes what
@@ -65,7 +66,9 @@ it("names what an undo does with every store of a world", async () => {
     expect(
       await names(`SELECT coalesce(string_agg(tgrelid::regclass || '.' || tgname, ' '), 'none') AS name FROM pg_trigger
         WHERE tgrelid IN (SELECT ('clockgrove.' || store)::regclass FROM clockgrove.undo_stores())
-          AND NOT tgisinternal AND tgtype & 28 <> 0 AND pg_get_triggerdef(oid) NOT LIKE '%NOT clockgrove.taking_back()%'`),
+          AND NOT tgisinternal AND tgtype & 28 <> 0 AND pg_get_triggerdef(oid) NOT LIKE '%NOT clockgrove.taking_back()%'
+          -- It takes a player's wording with the act an undo removes, and refuses nothing.
+          AND tgname <> 'forget_attempt_words'`),
     ).toEqual(["none"]);
 
     await database.applySqlFile(fixture.tools, fixture.environment, "tests/database/seed.sql");

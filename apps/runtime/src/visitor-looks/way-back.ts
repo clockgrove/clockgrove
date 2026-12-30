@@ -126,7 +126,7 @@ export async function withVisitorSnapshot<T>(
   read: SnapshotRead,
   exit: string,
   inspect: (...args: Parameters<typeof visitorMoveJudge>) => T,
-  previewReplies = false,
+  previewReplies?: "own" | "everyone",
 ) {
   const commands = await visitorCommands(read);
   return commands?.(exit, inspect, previewReplies);
@@ -165,7 +165,7 @@ async function visitorCommands({
   return async function inspectCommand<T>(
     exit: string,
     inspect: (...args: [...Parameters<typeof visitorMoveJudge>, WorldCommandStep?]) => T,
-    previewReplies = false,
+    previewReplies?: "own" | "everyone",
   ) {
     const commandId = decodeOpaqueId(crypto.randomUUID(), "CommandId");
     const command: CommandEnvelope<string, unknown> = {
@@ -194,7 +194,7 @@ async function visitorCommands({
       authorization,
       command,
       route: { partitionId, streamId, spaceId },
-      ...(previewReplies && { previewReplies: true as const }),
+      ...(previewReplies && { previewReplies }),
       commandBytes: worldCommandBytes({ scope, command, epochs }, principalId),
       authorityDecision: allowDecision({
         ...scope,

@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 14
 // test-claim: Acts that guests in earshot hear, and whose hearing ends a wait or comes before the
 //   clock event, have their reaction messages consumed from the real Queue; a death ends its work.
-
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

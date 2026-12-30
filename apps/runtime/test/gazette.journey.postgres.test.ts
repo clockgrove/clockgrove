@@ -1,10 +1,10 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 11
 // test-claim: Private and shared guests read a finished day's paper, pack-named or default, as that
 //   day's ranked public feed with names, hidden entities unnamed, and event ids that play_why and
 //   shared_open resolve for a guest joining later, identical twice, and an unfinished day is
 //   refused with its reason
-
 import { decodeWorldDayFeed } from "@clockgrove/contracts";
 import { withClientTransaction } from "@clockgrove/persistence";
 import { expect, it } from "vitest";

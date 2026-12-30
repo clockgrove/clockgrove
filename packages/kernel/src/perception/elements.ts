@@ -1,12 +1,8 @@
 import type { AudienceInclusionReason, ElementCue, WaterReading } from "@clockgrove/contracts";
-import {
-  type ElementChange,
-  findEntity,
-  observerCandidates,
-  type WorldState,
-} from "@clockgrove/domain";
+import { type ElementChange, findEntity, type WorldState } from "@clockgrove/domain";
 import type { WorldPerceptionPolicy } from "../cognition/perceptions.js";
-import { enclosures, type Lids } from "../visitor/light.js";
+import { sensesOf, visitorsOf } from "../visitor/bodies.js";
+import { burningSpaces, enclosures, type Lids } from "../visitor/light.js";
 import type { VisitorMap } from "../visitor/map.js";
 import type { FactSense } from "../visitor/plain-facts.js";
 import { openRooms } from "../visitor/routes.js";
@@ -136,13 +132,12 @@ export function elementImpressions(
   const rooms = listener?.map ? openRooms(openings(listener.map, state)) : undefined;
   const senses = policy && currentSenses(policy, state);
   const around = enclosures(state, listener?.map ?? policy?.liftMap);
-  const lit = new Set<string>();
-  if (!listener && senses?.darkRooms && (elements.water.length || elements.waters?.length))
-    for (const id of observerCandidates(state.entities, { burning: true })) {
-      const entity = findEntity(state.entities, id);
-      const place = entity && around(entity);
-      if (place?.open) lit.add(place.root.spaceId);
-    }
+  const lit =
+    !listener && senses?.darkRooms && (elements.water.length || elements.waters?.length)
+      ? new Set<string>(
+          burningSpaces(state, sensesOf(visitorsOf(state), undefined), policy?.liftMap),
+        )
+      : undefined;
   function sense(
     spaceId: string,
     subject: string | undefined,
@@ -151,8 +146,10 @@ export function elementImpressions(
     carriedByListener = false,
     open = true,
   ) {
-    if (signals === fire && open) lit.add(spaceId);
+    // A flame consumed by this event still lit the water at exposure.
+    if (signals === fire && open) lit?.add(spaceId);
     const dark =
+      lit &&
       senses?.darkRooms &&
       Object.hasOwn(senses.darkRooms, spaceId) &&
       !senses.darkRooms[spaceId]!.some((id) => lit.has(id));

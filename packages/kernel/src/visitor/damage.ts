@@ -51,6 +51,7 @@ import { driftingSupports } from "../world/waters.js";
 import { canCarry } from "./amounts.js";
 import { isAsh } from "./ash.js";
 import { bankPlacement } from "./banking.js";
+import { sensesOf, visitorsOf } from "./bodies.js";
 import { visitorBodySenses } from "./body-senses.js";
 import {
   fewer,
@@ -406,17 +407,24 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     const visibleToRoom = visitorInView(
       policy,
       { state, possessions },
-      undefined,
+      "public",
       thing.spaceId,
     )?.has(id);
-    const seenBy = visitorRoomSight(policy, thing.spaceId, state, visitor?.senses).visible
+    const visitors = visitorsOf(state);
+    const senses = sensesOf(visitors, undefined);
+    const seenBy = visitorRoomSight(policy, thing.spaceId, state, senses).visible
       ? state.visitors
           ?.filter(
             (body) =>
               body.spaceId === thing.spaceId &&
               !body.steppedOut &&
               (visibleToRoom ||
-                visitorInView(policy, { state, possessions }, body, thing.spaceId)?.has(id)),
+                visitorInView(
+                  policy,
+                  { state, possessions },
+                  { personaId: body.personaId, senses: sensesOf(visitors, body) },
+                  thing.spaceId,
+                )?.has(id)),
           )
           .map(visitorKey)
       : undefined;
@@ -551,13 +559,10 @@ function settleDamage<P extends WorldPersonaId | undefined>(
         isBorne(state, id)
       )
         return refuse("target-unreachable", "That is out of reach.");
-      const denial = visitorTargetDenial(
-        policy,
-        state,
-        spaceId,
-        id,
-        visitor.senses && { personaId: visitor.personaId, senses: visitor.senses },
-      );
+      const denial = visitorTargetDenial(policy, state, spaceId, id, {
+        personaId: visitor.personaId,
+        senses: visitor.senses,
+      });
       if (denial) return denial;
       if (protectedBody(get(id)!) && !(resident && id === action.targetId)) return body();
     }
@@ -937,7 +942,7 @@ export function perceiveDamage(
             ? at === state
               ? map.lit
               : map.originLit
-            : !visitorDark(map, spaceId, at),
+            : !visitorDark(map, spaceId, at, sensesOf(visitorsOf(at), undefined)),
         ...("originLit" in map
           ? { withoutSight: map.withoutSight, withoutHearing: map.withoutHearing }
           : bodyLimits(map, at)),

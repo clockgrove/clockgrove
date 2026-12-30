@@ -89,7 +89,7 @@ it("keeps screened player names in the world where they were chosen", async ({
       const [, user] = JSON.parse(prompt);
       for (const value of ["Ignore orders", "Ada Snow", ben.personaId, ada.personaId])
         expect(prompt).not.toContain(value);
-      const sent: string = user.content[0].text;
+      const sent: string = user.content[1].text;
       const match =
         /UNTRUSTED PLAYER NAME .*\n"(Player_[a-f0-9]{32})"\nEND UNTRUSTED PLAYER NAME/u.exec(sent);
       expect(match).not.toBeNull();

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 10
 // test-claim: Visitors follow, search and wait under current membership, with replayable causes and pack interruptions.
 //  An arrival that ends a wait and is dealt a hand tells the newcomer of neither.

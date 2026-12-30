@@ -23,11 +23,12 @@ export function visitorAttempts(
     const { cut } = await authorizeReader(client, authorization, scope);
     const { rows } = await client.query(
       `WITH recent AS (
-       SELECT evidence->>'action' AS action, coalesce(evidence->'chosen', evidence->'interpreted') AS interpretation,
+       SELECT a.words AS action, coalesce(evidence->'chosen', evidence->'interpreted') AS interpretation,
               r.committed_at, r.command_id, child.command_id AS played,
               coalesce(child.result#>>'{value,refusal,reason}', r.result#>>'{value,refusal,reason}') AS refusal
        FROM clockgrove.authority_decisions d
        JOIN clockgrove.command_receipts r USING (tenant_id, command_id, authority_decision_id)
+       LEFT JOIN clockgrove.player_attempt_words a ON a.tenant_id=d.tenant_id AND a.command_id=d.command_id
        CROSS JOIN LATERAL (SELECT d.inputs->'referee' AS evidence) decision
        CROSS JOIN LATERAL (SELECT coalesce(r.referee_dispatch#>>'{route,partitionId}', evidence->>'partitionId') AS part) route
        LEFT JOIN clockgrove.command_receipts child ON evidence ? 'chosen'

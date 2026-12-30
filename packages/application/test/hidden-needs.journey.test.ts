@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 3
 // test-claim: Living games gate resolved acts and claims on the player's private pieces, tools, skills, free hands and agreed help without observable effects.
 import type { PrincipalId, WorldMembershipId } from "@clockgrove/contracts";

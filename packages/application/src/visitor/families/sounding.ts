@@ -22,7 +22,13 @@ import { PartitionStateIntegrityError } from "../../partition-state.js";
 import { refusedAt, type VisitorAct, withPerceptions } from "../act.js";
 import { keepExchanges } from "../exchanges.js";
 import type { VisitorFamily } from "../family.js";
-import { offer, type VisitorOffer, type VisitorScene, visitorScene } from "../offers.js";
+import {
+  offer,
+  offersFrom,
+  type VisitorOffer,
+  type VisitorScene,
+  visitorScene,
+} from "../offers.js";
 import type { VisitorAsk } from "../operands.js";
 import { holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
@@ -226,7 +232,7 @@ export const soundingFamily: VisitorFamily<"sounding"> = {
     const sound = holdsOnly(payload, "action") ? decodeSound(payload.action) : undefined;
     return sound && joined({ sound });
   },
-  offers(scene) {
+  offers: offersFrom((scene) => {
     const of = aims(scene);
     return Object.entries(SAYS).map(
       ([kind, says]): VisitorOffer => ({
@@ -243,7 +249,7 @@ export const soundingFamily: VisitorFamily<"sounding"> = {
         everywhere: true,
       }),
     );
-  },
+  }),
   reads({ payload }, { policy, anchor, world }) {
     const { kind, at } = payload.action as Sound;
     const reach =

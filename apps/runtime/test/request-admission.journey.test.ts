@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 1
 // test-claim: A hosted Worker refuses plain HTTP on every host with 403 https_required, and keys
 //   each request's budget by token subject, else client IP, refusing an exhausted one with 429 and

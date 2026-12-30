@@ -1,7 +1,6 @@
 # Visitor senses
 
-Supply the persona and its timeline's `VisitorSenses` to `lookAsVisitor`, and include the
-visitor map in the final argument to `resolveAnchoredPerception`. A `dark` room blocks
+Supply the persona and its timeline’s `VisitorSenses` to `lookAsVisitor`. Use `"public"` for a look without a persona. It shares the world’s flames and no private discoveries. Pass the observer and map to `resolveAnchoredPerception`, or specify why the event needs no visitor light check. Reserve `"map-only"` in `decideVisitorAction` for routes without a world snapshot. A `dark` room blocks
 sight unless an exposed burning source is there or its room lists this neighbour in
 `lights`. A light in containers shines out while each of them stands open:
 by its declared lid, or without one by its archetype, as a shelf does.

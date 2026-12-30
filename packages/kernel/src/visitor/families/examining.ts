@@ -1,5 +1,5 @@
 import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
-import { guestLabel, type WorldState } from "@clockgrove/domain";
+import { guestLabel, type Holder, type WorldState } from "@clockgrove/domain";
 import { heardStandingSounds } from "../../standing-sounds.js";
 import { screenedByCover } from "../../world/pursuit.js";
 import { sensesReaching, visitorBodySenses } from "../body-senses.js";
@@ -11,6 +11,7 @@ import type { Examined } from "../lift-readings.js";
 import { burningSpaces, visitorDark, visitorRoomSight } from "../light.js";
 import { type CarryingMap, VISITOR_BODY_KIND } from "../loads.js";
 import type { FactSense } from "../plain-facts.js";
+import { visiblePlayerFacts } from "../player-care.js";
 import { type MobilityState, visitorInventory } from "../possessions.js";
 import { type Here, resolveVisitorTarget, unknown, visitorInView } from "../reach.js";
 import { visitorSpace } from "../rooms.js";
@@ -138,7 +139,7 @@ function localMarks(
 function surroundings(
   policy: CarryingMap,
   current: MobilityState,
-  visitor: Here,
+  visitor: Here & { readonly person?: Holder },
   target: string,
   sense?: ExaminationSense,
   heard?: (id: string) => void,
@@ -220,7 +221,21 @@ function surroundings(
   );
   if (!available.includes("sight"))
     return answer(target, body.playerName ?? guestLabel(target) ?? "A visitor", facts);
-  const heldHere = visitorInView(policy, current, body, spaceId);
+  facts.push(
+    ...visiblePlayerFacts(
+      current.state,
+      policy,
+      visitor,
+      visitor.person ?? { kind: "persona", personaId },
+      body,
+    ),
+  );
+  const heldHere = visitorInView(
+    policy,
+    current,
+    { personaId: body.personaId, senses: visitor.senses },
+    spaceId,
+  );
   const seen = new Set<string>();
   for (const id of visitorInventory(current.possessions, body.personaId)) {
     if (!heldHere?.get(id)?.held) continue;
@@ -246,7 +261,7 @@ function surroundings(
 export function examineThing(
   policy: CarryingMap,
   current: MobilityState,
-  visitor: Here & { readonly person?: import("@clockgrove/domain").Holder },
+  visitor: Here & { readonly person?: Holder },
   target: string,
   sense?: ExaminationSense,
   sensed?: { thing: (id: string) => void; sound: (id: string) => void },

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 10
 // test-claim: Private MCP turns carry only the player's chosen factory media, falling back to words.
 import { mkdtemp, rm } from "node:fs/promises";
@@ -7,7 +8,6 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-
 import { createPictures, readLook } from "@clockgrove/media-factory/picture/index.js";
 import sharp from "sharp";
 import { expect, it, onTestFinished } from "vitest";

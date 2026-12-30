@@ -96,6 +96,7 @@ export function hear(
         { eventId: event.eventId, commandId, kernelEvent: call },
         policy,
         anchor,
+        "sound-only",
       );
       if (sensed?.detailLevel === "full" && sensed.modality === "sound")
         remember(position, player, words, [call.payload.text]);

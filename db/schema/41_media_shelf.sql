@@ -3,7 +3,7 @@
 CREATE TABLE clockgrove.media_shelf (
   tenant_id text NOT NULL,
   world_id text NOT NULL,
-  kind text NOT NULL CHECK (kind IN ('painting','reader')),
+  kind text NOT NULL CHECK (kind IN ('painting','reader','sound')),
   key text NOT NULL,
   dispatch uuid,
   origin_world text NOT NULL,
@@ -22,9 +22,16 @@ CREATE TABLE clockgrove.media_shelf (
   place text,
   light text,
   scene jsonb,
+  sound_name text,
+  sound_model text,
+  sound_type text,
   CONSTRAINT media_shelf_shape CHECK (
     (kind='painting' AND state<>'qualified' AND dispatch IS NOT NULL AND ceiling IS NOT NULL
       AND place IS NOT NULL AND light IS NOT NULL AND scene IS NOT NULL)
+    OR (kind='sound' AND state='kept' AND dispatch IS NULL AND ceiling IS NULL AND spent=0
+      AND origin_world=world_id AND budget_world=world_id AND holder IS NULL
+      AND sound_name IS NOT NULL AND sound_model IS NOT NULL AND sound_type IS NOT NULL
+      AND place IS NULL AND light IS NULL AND scene IS NULL)
     OR (kind='reader' AND state='qualified' AND dispatch IS NULL AND ceiling IS NULL AND spent=0
       AND origin_world=world_id AND budget_world=world_id AND holder IS NULL
       AND place IS NULL AND light IS NULL AND scene IS NULL)
@@ -63,6 +70,7 @@ DECLARE
   shown text[] := ARRAY(SELECT jsonb_array_elements_text(details->'things'));
   visitors text[] := ARRAY(SELECT jsonb_array_elements_text(details->'personas'));
   prior clockgrove.media_shelf%ROWTYPE;
+  why text;
 BEGIN
   IF clockgrove.runtime_can_access(t,'operator_evidence') IS NOT TRUE
      OR clockgrove.runtime_principal_id() IS DISTINCT FROM 'system:world:' || w
@@ -107,15 +115,32 @@ BEGIN
     IF status='reserved' THEN
       -- Replacing a lost dispatch leaves its whole reserve charged. Its late
       -- response can no longer match a job, even on a retry of the same scene.
+      IF prior.state='making' THEN
+        PERFORM clockgrove.count_media(t,town,'painting','failed',prior.ceiling);
+      END IF;
       DELETE FROM clockgrove.media_shelf WHERE tenant_id=t AND dispatch=prior.dispatch;
+      IF personal THEN
+        why := 'private';
+      ELSE
+        SELECT CASE WHEN bool_or(scene=details->'scene') THEN 'look-changed'
+                    WHEN count(*)>0 THEN 'differs' ELSE 'first' END INTO why
+          FROM clockgrove.media_shelf
+          WHERE tenant_id=t AND world_id=town AND kind='painting' AND holder IS NULL AND state='kept'
+            AND place=details#>>'{scene,place}' AND light=details#>>'{scene,light}';
+      END IF;
       INSERT INTO clockgrove.media_shelf(tenant_id,world_id,kind,key,dispatch,origin_world,budget_world,
-        state,ceiling,holder,persona,personas,things,place,light,scene)
+        state,ceiling,holder,persona,personas,things,place,light,scene,make_reason)
       VALUES(t,shelf,'painting',m,job,w,town,'making',reserve,owner_id,
         CASE WHEN personal THEN details->>'persona' END,visitors,shown,
-        details#>>'{scene,place}',details#>>'{scene,light}',details->'scene');
+        details#>>'{scene,place}',details#>>'{scene,light}',details->'scene',why);
       qualified := EXISTS (SELECT FROM clockgrove.media_shelf
         WHERE tenant_id=t AND world_id=town AND kind='reader' AND key=details->>'readerKey');
     END IF;
+  END IF;
+  IF status IN ('kept','pending') THEN
+    UPDATE clockgrove.media_shelf SET asks=asks+1 WHERE tenant_id=t AND dispatch=prior.dispatch;
+    PERFORM clockgrove.count_media(t,town,'painting',
+      CASE WHEN status='kept' THEN 'shelf' ELSE 'joined' END,coalesce(prior.spent,0));
   END IF;
   -- Different things or visitors can have identical visible names and artwork.
   -- Retain every depicted id so erasing any of them removes this private frame.
@@ -134,7 +159,7 @@ GRANT EXECUTE ON FUNCTION clockgrove.begin_media_shelf(text,text,text,text,uuid,
 CREATE FUNCTION clockgrove.finish_media_shelf(t text,w text,job uuid,cost bigint,answer bytea,reason text,
   reader_key text,qualified boolean,refusal text)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
-DECLARE town text; refund bigint;
+DECLARE town text; refund bigint; bill bigint; joined bigint; why text;
 BEGIN
   IF clockgrove.runtime_can_access(t,'operator_evidence') IS NOT TRUE
      OR clockgrove.runtime_principal_id() IS DISTINCT FROM 'system:world:' || w THEN
@@ -156,7 +181,17 @@ BEGIN
           failure=CASE WHEN refusal IS NOT NULL AND answer IS NULL THEN 'provider'
                        WHEN answer IS NULL THEN coalesce(reason,'failed') END
       WHERE tenant_id=t AND origin_world=w AND dispatch=job AND state='making'
-      RETURNING ceiling-spent INTO refund;
+      RETURNING ceiling-spent,spent,asks-1,make_reason INTO refund,bill,joined,why;
+    IF FOUND THEN
+      IF answer IS NULL THEN
+        PERFORM clockgrove.count_media(t,town,'painting','failed',bill);
+      ELSE
+        PERFORM clockgrove.count_media(t,town,'painting','made',bill,coalesce(why,'first'));
+        IF joined>0 THEN
+          PERFORM clockgrove.count_media(t,town,'painting','joined',bill::numeric*joined,'',0);
+        END IF;
+      END IF;
+    END IF;
   END IF;
   IF refund IS NULL THEN RETURN false; END IF;
   IF qualified THEN
@@ -243,3 +278,44 @@ CREATE TRIGGER media_forgotten_forget_shelf AFTER INSERT ON clockgrove.media_for
   FOR EACH ROW EXECUTE FUNCTION clockgrove.forget_shelf_thing();
 CREATE TRIGGER media_withdrawn_forget_shelf AFTER INSERT ON clockgrove.journal_events
   FOR EACH ROW WHEN (NEW.event_type='visitor.withdrawn') EXECUTE FUNCTION clockgrove.forget_shelf_thing();
+
+-- Only an admitted sound dispatch can use its budget town's recordings.
+CREATE FUNCTION clockgrove.read_media_sounds(t text,w text,job uuid,model text,held jsonb)
+RETURNS TABLE(town text,name text,recording bytea)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+BEGIN
+  IF clockgrove.runtime_can_access(t,'operator_evidence') IS NOT TRUE
+     OR clockgrove.runtime_principal_id() IS DISTINCT FROM 'system:world:' || w THEN
+    RAISE EXCEPTION 'sound shelf refused' USING ERRCODE='42501';
+  END IF;
+  -- Always identify the town, even when the caller already holds every recording.
+  RETURN QUERY SELECT m.budget_world,s.sound_name,s.frame
+    FROM clockgrove.world_media m LEFT JOIN clockgrove.media_shelf s
+      ON s.tenant_id=m.tenant_id AND s.world_id=m.budget_world
+      AND s.kind='sound' AND s.sound_model=model
+      AND NOT coalesce((held->m.budget_world) ? s.sound_name,false)
+    WHERE m.tenant_id=t AND m.world_id=w AND m.dispatch=job AND m.medium='sound' AND m.pending;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.read_media_sounds(text,text,uuid,text,jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.read_media_sounds(text,text,uuid,text,jsonb) TO clockgrove_runtime;
+
+CREATE FUNCTION clockgrove.keep_media_sounds(t text,w text,job uuid,model text,made jsonb)
+RETURNS TABLE(name text)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+BEGIN
+  IF clockgrove.runtime_can_access(t,'operator_evidence') IS NOT TRUE
+     OR clockgrove.runtime_principal_id() IS DISTINCT FROM 'system:world:' || w THEN
+    RAISE EXCEPTION 'sound shelf refused' USING ERRCODE='42501';
+  END IF;
+  RETURN QUERY INSERT INTO clockgrove.media_shelf
+    (tenant_id,world_id,kind,key,origin_world,budget_world,state,spent,frame,personas,things,
+     sound_name,sound_model,sound_type)
+    SELECT t,m.budget_world,'sound',r->>'key',m.budget_world,m.budget_world,'kept',0,
+      decode(r->>'data','base64'),'{}','{}',r->>'name',model,r->>'type'
+    FROM clockgrove.world_media m CROSS JOIN jsonb_array_elements(made) r
+    WHERE m.tenant_id=t AND m.world_id=w AND m.dispatch=job AND m.medium='sound' AND m.pending
+    ORDER BY r->>'key'
+    ON CONFLICT (tenant_id,world_id,kind,key) DO NOTHING RETURNING sound_name;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.keep_media_sounds(text,text,uuid,text,jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.keep_media_sounds(text,text,uuid,text,jsonb) TO clockgrove_runtime;

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 20
 // test-claim: Directions avoid all six blocked crossings and quote a refused move when no detour works.
 import { expect, it } from "vitest";

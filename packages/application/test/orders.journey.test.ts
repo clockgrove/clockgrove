@@ -761,6 +761,11 @@ it("lets others meet, question and delay a carrier, and lose the order with them
   expect(knownOrders(play.pack as never, play.state, "ada", "hall")).toMatchObject([
     { asked: "The keeper is to whisper a message to the miller in the mill.", word: null },
   ]);
+  expect(
+    knownOrders({ ...play.pack, bodySenses: ["hearing"] } as never, play.state, "ada", "hall"),
+  ).toMatchObject([
+    { asked: "The keeper is to whisper a message to the miller in another place.", word: null },
+  ]);
   await play.until(5);
   // Ben is on the road as the keeper passes. What they are to say they keep back.
   const [outcome, answer] = await play.command(

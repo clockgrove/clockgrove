@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 17
 // test-claim: Every nonterminal cancellation and all three human-wait deadlines archive native
 //   branches and reconcile promotion atomically.
-
 import { expect, it } from "vitest";
 import { authoringPhysicalState } from "./world-owner/authoring.js";
 import {

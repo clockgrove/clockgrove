@@ -11,6 +11,8 @@ import {
   withClientTransaction,
 } from "@clockgrove/persistence";
 
+import { type MadeSound, type Recordings, type SoundCache, soundShelf } from "./sound-shelf.js";
+
 type Connection = <T>(run: (client: PostgreSqlClient) => Promise<T>) => Promise<T>;
 
 export interface ShelfPrivacy {
@@ -21,6 +23,7 @@ export interface ShelfPrivacy {
 }
 
 export interface MediaRequest {
+  readonly soundModel?: string;
   readonly sourceEvents?: readonly string[];
   readonly things?: readonly string[];
   readonly shelf?: ShelfPrivacy & { scene: PaintingScene; readerModel: string };
@@ -37,6 +40,7 @@ export interface MediaRequest {
 }
 
 interface MediaBill {
+  readonly made?: MadeSound[] | undefined;
   readonly providerRefusal?: MediaProviderRefusal | undefined;
   readonly reader?: unknown;
   readonly qualifiedReader?: unknown;
@@ -58,6 +62,7 @@ export function worldMediaStore(
   connect: Connection,
   world: { tenantId: string; worldId: string },
   allowanceMicrousd: number,
+  sounds: SoundCache = new Map(),
 ) {
   const { tenantId, worldId } = world;
   const authorization = {
@@ -66,19 +71,27 @@ export function worldMediaStore(
     privacyCeiling: { version: 1, allowedCategories: ["operator_evidence"] },
   } as const;
 
-  function transaction(sql: string, values: readonly unknown[]) {
+  function query(sql: string, values: readonly unknown[]) {
     return connect(async (client) => {
       if (joinsWorldCommandGroup(client)) throw new Error("Media requires an independent commit");
       const result = await withClientTransaction(client, { authorization }, () =>
         client.query(sql, [tenantId, worldId, ...values]),
       );
-      return result.rows[0];
+      return result.rows;
     });
+  }
+
+  async function transaction(sql: string, values: readonly unknown[]) {
+    return (await query(sql, values))[0];
   }
 
   async function requestMedia(
     request: MediaRequest,
-    run: (limitMicrousd: number, qualifiedReader?: string) => Promise<MediaBill>,
+    run: (
+      limitMicrousd: number,
+      qualifiedReader?: string,
+      recordings?: Recordings,
+    ) => Promise<MediaBill>,
   ): Promise<Outcome> {
     const { holder, medium, moment, limitMicrousd, automatic } = request;
     if (
@@ -144,11 +157,27 @@ export function worldMediaStore(
     if (admission.status !== "reserved") return { status: admission.status };
 
     if (!dispatch) return { status: "refused" };
-    let bill: MediaBill;
+    // A shelf read precedes any spend. Only an interrupted command has unknown cost.
+    let bill: MediaBill = { spentMicrousd: 0 };
     try {
-      bill = await run(limitMicrousd, admission.qualified ? shelf?.readerModel : undefined);
-    } catch {
+      const model = medium === "sound" && request.soundModel;
+      const cues = model ? await soundShelf(query, sounds, tenantId, dispatch, model) : undefined;
       bill = { spentMicrousd: "unknown" };
+      bill = await run(
+        limitMicrousd,
+        admission.qualified ? shelf?.readerModel : undefined,
+        cues?.recordings,
+      );
+      if (bill.made?.length) {
+        try {
+          await cues?.keep(bill.made);
+        } catch {
+          // Settlement still needs the finished play and its exact bill.
+          console.warn(JSON.stringify({ event: "sound-shelf-write-failed" }));
+        }
+      }
+    } catch {
+      bill = { spentMicrousd: bill.spentMicrousd };
     }
     const spent = bill.spentMicrousd;
     const cost =
@@ -212,6 +241,9 @@ export function worldMediaStore(
   }
 
   return Object.assign(requestMedia, {
+    async shipped(kind: "painting" | "sound", cost: number | null) {
+      await transaction("SELECT clockgrove.shipped_media($1,$2,$3,$4)", [kind, cost]);
+    },
     async tellFailure(job: string, holder: string) {
       const result = (await transaction(
         "SELECT clockgrove.tell_media_failure($1,$2,$3,$4) AS told",

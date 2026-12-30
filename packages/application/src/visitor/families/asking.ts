@@ -48,7 +48,14 @@ import {
   settlingWhoLeft,
 } from "../mobility.js";
 import { exitDestinations } from "../names.js";
-import { carriedFinds, movable, namedApart, offer, type VisitorOffer } from "../offers.js";
+import {
+  carriedFinds,
+  movable,
+  namedApart,
+  offer,
+  offersFrom,
+  type VisitorOffer,
+} from "../offers.js";
 import { holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 import { worked } from "../working.js";
 
@@ -208,7 +215,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
       joined({ asked: { characterId: decodeOpaqueId(payload.characterId, "ObjectId"), act } })
     );
   },
-  offers({ act, policy, things, people, exits }) {
+  offers: offersFrom(({ act, policy, things, people, exits }) => {
     if (!act.installed.spaceDefinitions) return [];
     const exposed = carriedFinds(act);
     const gifted = policy.mobility?.acceptsGifts ?? [];
@@ -313,7 +320,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
         ),
       ];
     });
-  },
+  }),
   reads({ payload }, place) {
     if (place.world.structure) return;
     const exit = isRecord(payload.action) && payload.action.exit;
@@ -385,6 +392,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
         deadline: decided.deadline,
         task: {
           kind: "go",
+          exit: decided.exit,
           spaceId: way!.spaceId,
           frameId: frameOf(installed, way!.spaceId),
           carried: decided.carried,

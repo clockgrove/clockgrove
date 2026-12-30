@@ -24,6 +24,7 @@ import { guestScope, poster } from "./guest-shared-world.js";
 import {
   type Call,
   controlClock,
+  growerContext,
   growersModel,
   HAWTHORN,
   HOUR,
@@ -176,10 +177,7 @@ async function gamesPack(directory: string) {
 const same = { status: "replayed", matchesLive: true };
 /** A model that words the race's ending from the memory that holds it. */
 function answer(_asked: string, prompt: string) {
-  const [, { content }] = JSON.parse(prompt) as [unknown, { content: { text: string }[] }];
-  const { untrusted } = JSON.parse(content[0]!.text.split("\n", 1)[0]!) as {
-    untrusted: { key?: string; text: string }[];
-  };
+  const { untrusted } = growerContext(prompt);
   const source = untrusted.find(({ key, text }) => key && text.includes(HILLTOP))?.key;
   return source === undefined
     ? { reply: [{ text: "What race?" }], command: null }
@@ -478,7 +476,7 @@ it.concurrent(
 
       // Lost: drawing from the well began a drought for whoever drew, and time alone ended it.
       const bed = { plotId: STILE };
-      const draw = { ...bed, sourceObjectId: "wick.well", quantity: 1 };
+      const draw = { ...bed, sourceObjectId: "wick.well" };
       expect([
         await act(a, "plot-claim", bed),
         await act(a, "plot-water", { ...bed, quantity: 1 }),

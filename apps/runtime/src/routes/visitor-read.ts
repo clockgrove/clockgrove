@@ -2,6 +2,7 @@ import { AuthorizationRefusedError } from "@clockgrove/application";
 import { decodeObservationRequest } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import { OBSERVE_GRANT } from "../inspector.js";
+import { deletionReads, deletionReceipt } from "../player-history.js";
 import type { RuntimeScope } from "../types.js";
 import { isWorldWatcher, WorldOwnerUnavailableError } from "../world-commands.js";
 import type { GrantRight, RouteServer } from "./group.js";
@@ -49,7 +50,7 @@ export async function visitorRead<Name extends keyof VisitorReads, Query = undef
     const { version: _version, ...scope } = decodeObservationRequest(body);
     const metadata = readMetadata(identified.correlationHeader);
     note.ids = { ...scope, ...metadata };
-    const context = await server.authenticator
+    const authorized = await server.authenticator
       .authorize(identified, metadata, right.grant, right.access)
       .catch(async (error: unknown) => {
         if (!right.watchers || !(error instanceof AuthorizationRefusedError)) throw error;
@@ -57,6 +58,9 @@ export async function visitorRead<Name extends keyof VisitorReads, Query = undef
         if (!isWorldWatcher(observer)) throw error;
         return observer;
       });
+    const context = deletionReads.has(request)
+      ? { ...authorized, [deletionReceipt]: true }
+      : authorized;
     note.authorization = "authorized";
     if (texts) {
       const refused = await server.sensitiveText(texts(query), scope, context, note);
@@ -72,6 +76,9 @@ export async function visitorRead<Name extends keyof VisitorReads, Query = undef
         scope.timelineId.startsWith("branch:") ? "conversation" : undefined,
       ),
     );
+    // Identity checks precede even media deletion. Only a request for the current revision is a look.
+    if (ok && !(deletionReceipt in context) && (name !== "visitorContext" || query === true))
+      await server.bindings.privateWorlds?.read?.(context);
     note.outcome = ok ? "read" : "refused";
     return jsonResponse(answer, ok ? 200 : 409);
   } catch (error) {

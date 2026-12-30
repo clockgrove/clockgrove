@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 12
 // test-claim: A keeper recalls witnessed tools in order after recovery, without lending sight to listeners.
 import { mkdtemp, rm } from "node:fs/promises";

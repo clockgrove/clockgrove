@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 5
 // test-claim: A world system principal retires expired physical branches atomically and preserves
 //   pinned live snapshots
-
 import { decodeForkRequest, executeWorldCommand } from "@clockgrove/application";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {

@@ -33,12 +33,13 @@ import {
   usableCondition,
   usableResource,
   type VisitorMap,
+  visiblePlayerFacts,
   visitorAudience,
-  visitorDark,
   visitorHandle,
   visitorInView,
   visitorInventory,
   visitorItemById,
+  visitorRoomSight,
   visitorsOf,
 } from "@clockgrove/kernel";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
@@ -51,7 +52,7 @@ import type { VisitorFamily } from "../family.js";
 import { isHarmChoice } from "../harm-choice.js";
 import { keptDenial } from "../holding-for.js";
 import { frameOf } from "../mobility.js";
-import { offer, type VisitorOffer, type VisitorScene } from "../offers.js";
+import { offer, offersFrom, type VisitorOffer, type VisitorScene } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, isStringArray, joined } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
 import { rememberPlacement } from "../transitions.js";
@@ -153,8 +154,10 @@ export function fatalScene(state: WorldState, player: VisitorIdentity, head: big
 
 function consequence(act: VisitorAct, setback?: Setback) {
   const { policy, state, spaceId } = act;
-  const lit = !visitorDark(policy, spaceId, state, act.senses);
-  const here = lit ? "in " + policy.spaces.find((room) => room.id === spaceId)!.name : "here";
+  const sight = visitorRoomSight(policy, spaceId, state, act.senses);
+  const here = sight.visible
+    ? "in " + policy.spaces.find((room) => room.id === spaceId)!.name
+    : "here";
   const history = policy.playerNeeds?.finalDeath
     ? "Everyone’s saved points will be erased. You cannot undo this death."
     : "No saved points will be erased.";
@@ -166,16 +169,18 @@ function consequence(act: VisitorAct, setback?: Setback) {
       history,
       ask,
     ].join(" ");
-  const room = policy.spaces.find(({ id }) => id === setback.wakeSpaceId)!;
+  const wake = visitorRoomSight(policy, setback.wakeSpaceId, state, act.senses).visible
+    ? " in " + policy.spaces.find(({ id }) => id === setback.wakeSpaceId)!.name
+    : "";
   const { dropped } = fallPossessions(state, visitorsOf(state).body(act)!, setback.drop);
   const visible = visitorInView(policy, act.current, act, spaceId);
   const names = [...dropped].sort().flatMap((id) => {
     const seen = visible?.get(id);
-    const known = seen && identifiableItem(policy, act, id, lit, seen.held, seen.entity);
+    const known = seen && identifiableItem(policy, act, id, !sight.dark, seen.held, seen.entity);
     return known ? [known.name] : [];
   });
   return [
-    "You will die and wake in " + room.name + " with " + (10000 - setback.healthCost) + " health.",
+    "You will die and wake" + wake + " with " + (10000 - setback.healthCost) + " health.",
     setback.drop === "all"
       ? "You will drop everything you carry " +
         here +
@@ -279,7 +284,7 @@ export const careFamily: VisitorFamily<"care"> = {
   commands: [CARE],
   events: [CARE],
   perceived: true,
-  offers: careOffers,
+  offers: offersFrom(careOffers),
   decode({ payload }) {
     const care = read(payload.action);
     if (
@@ -496,18 +501,26 @@ export const careFamily: VisitorFamily<"care"> = {
           confirmed.state,
           act.spaceId,
           recovery.setback.wakeSpaceId as SpaceId,
+          "from-body",
         );
       }
     }
     if (care.kind === "observe") {
       const target = localPlayer(state, act, care.personaId);
       const signs = target && observePlayer(state, policy, act, target);
-      if (!signs) return unavailable("unreachable");
+      if (!target || !signs) return unavailable("unreachable");
+      const observation = visiblePlayerFacts(state, policy, act, actingHolder(act), target)
+        .map(({ words }) => words)
+        .join(" ");
       const worn = signs.worn.flatMap((id) => {
         const item = visitorItemById(policy, id);
         return item ? [visitorHandle(policy, item)] : [];
       });
-      return act.append(CARE, { action: care }, { receipt: { signs: { ...signs, worn } } });
+      return act.append(
+        CARE,
+        { action: care },
+        { receipt: { signs: { ...signs, worn }, observation } },
+      );
     }
     if (care.kind === "condition") {
       return act.append(

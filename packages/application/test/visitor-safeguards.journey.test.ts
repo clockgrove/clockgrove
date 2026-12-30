@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 3
 // test-claim: Living acts reach only the thing or way named, warn before a move breaks something and spare protected things.
 import { expect, it } from "vitest";

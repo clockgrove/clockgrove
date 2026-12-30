@@ -106,7 +106,14 @@ it("shares a dropped object's local sight and one-exit reduced sound with charac
     spaceId: string,
     ceiling: "full" | "reduced" | "none" = "full",
     observerId = "persona:reader",
-  ) => resolveAnchoredPerception(folded.state, source, policy, { spaceId, observerId, ceiling });
+  ) =>
+    resolveAnchoredPerception(
+      folded.state,
+      source,
+      policy,
+      { spaceId, observerId, ceiling },
+      "no-visitor-map",
+    );
   const resolverVersion = "clockgrove-audience-resolver@3";
   const local = {
     modality: "sight",

@@ -210,6 +210,7 @@ export function decideAskedAct(
       return {
         ok: true,
         outcome: "later",
+        exit: exit.name,
         reason: `${who} is ${busy ?? "talking with someone"}, and will go after that.`,
         deadline: deadline as SimTimeMs,
         carried,

@@ -9,7 +9,7 @@ import {
 import type { ThingLookup } from "../live-world/world-rows.js";
 import { sightInLight } from "./body-senses.js";
 import { lidStates } from "./fastenings.js";
-import { emptyVisitorSenses, type VisitorSenses } from "./knowledge.js";
+import type { VisitorSenses } from "./knowledge.js";
 import type { VisitorMap, VisitorSpace } from "./map.js";
 import { containerOpen } from "./possessions.js";
 import { indexedSpaces, visitorSpace } from "./rooms.js";
@@ -57,7 +57,7 @@ export type Lids = Pick<VisitorMap, "fastenings" | "mobility">;
 
 /** For each thing, the outermost one around it, and whether all between stand open. */
 export function enclosures(state: WorldState | ThingLookup, policy: Lids | undefined) {
-  let mobility: VisitorMap["mobility"];
+  let lids: ReadonlyMap<string, boolean> | undefined;
   return (entity: WorldEntity) => {
     let root = entity;
     let open = true;
@@ -66,12 +66,8 @@ export function enclosures(state: WorldState | ThingLookup, policy: Lids | undef
       if (!id) return { root, open };
       const box = typeof state === "function" ? state(id) : findEntity(state.entities, id);
       if (!box) return;
-      if (policy?.mobility)
-        mobility ??= {
-          ...policy.mobility,
-          lids: Array.from(lidStates(policy, state), ([objectId, open]) => ({ objectId, open })),
-        };
-      open &&= containerOpen(mobility, box);
+      lids ??= policy ? lidStates(policy, state) : new Map();
+      open &&= lids.get(id) ?? containerOpen(policy?.mobility, box);
       root = box;
     }
     return undefined;
@@ -180,7 +176,7 @@ export function visitorDark(
   policy: VisitorMap,
   spaceId: string,
   state: WorldState | undefined,
-  senses: VisitorSenses = emptyVisitorSenses,
+  senses: VisitorSenses,
 ) {
   if (!state) return !!op(indexedSpaces(policy).get(spaceId))?.dark;
   return lighting(policy, state, senses).dark(spaceId);
@@ -192,7 +188,7 @@ export function visitorRoomSight(
   policy: VisitorMap,
   spaceId: string,
   state: WorldState,
-  senses?: VisitorSenses,
+  senses: VisitorSenses,
 ) {
   const dark = visitorDark(policy, spaceId, state, senses);
   const { sightless, visible } = sightInLight(policy, !dark);

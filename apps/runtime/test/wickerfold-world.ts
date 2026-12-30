@@ -72,6 +72,23 @@ export async function growersModel(
   return model;
 }
 
+/** The scene and policy precede the single-line context in the block after the catalog. */
+export function growerContext(prompt: string) {
+  const [, { content }] = JSON.parse(prompt) as [unknown, { content: { text: string }[] }];
+  const line = content[1]!.text
+    .split("\n")
+    .find(
+      (part) =>
+        part.startsWith("{") &&
+        part.includes('"promptVersion":') &&
+        part.includes('"manifestHash":'),
+    );
+  if (!line) throw new Error("Missing assembled Talk context");
+  return JSON.parse(line) as {
+    untrusted: { key?: string; recallKey?: string; text: string }[];
+  };
+}
+
 /** Serves `pack` on `fixture` for `play`, then stops it. */
 export function serving(
   fixture: LocalDatabaseFixture,
@@ -101,7 +118,8 @@ export function serving(
         refereeScript,
         reuseSessions: true,
         port: 0,
-        sessionMs: 5 * 60_000,
+        // The longest journey allows itself 15 minutes; the world stops when its session ends.
+        sessionMs: 15 * 60_000,
         ...(gatewayOrigin !== undefined && { gatewayOrigin, spendCapMicrousd: 100_000_000 }),
       },
       ready.resolve,

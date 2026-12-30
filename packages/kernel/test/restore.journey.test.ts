@@ -35,7 +35,13 @@ const hammer = id("hammer"),
   floor = id("floor"),
   box = id("box");
 const personaId = "ann" as WorldPersonaId;
-const visitor = { personaId, spaceId: "zone" as SpaceId, roles: [], presentPersonas: [personaId] };
+const visitor = {
+  personaId,
+  spaceId: "zone" as SpaceId,
+  roles: [],
+  senses: emptyVisitorSenses,
+  presentPersonas: [personaId],
+};
 const description = (id: string) => ({ id, name: id, description: id });
 const policy: InstalledMap = {
   entrySpaceId: "zone",
@@ -202,8 +208,7 @@ it("puts a bare prop back as it was before a use broke it", async () => {
   const current = { ...before, state: createWorldState(broke.state) };
   expect(findEntity(current.state.entities, post)?.useCondition?.broken).toBe(true);
   const who = { ...visitor, principalId: "ann", worldMembershipId: "ann" };
-  const senses = emptyVisitorSenses;
-  expect([...restoreTargets(map, current, { ...who, senses } as never, "zone").values()]).toEqual([
+  expect([...restoreTargets(map, current, who as never, "zone").values()]).toEqual([
     { id: post, name: "post" },
   ]);
   const back = restore(current, post);

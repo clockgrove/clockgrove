@@ -1,11 +1,11 @@
 import { ContractDecodeError, type SpaceId } from "@clockgrove/contracts";
 import { applyWorldCommonsFact, type CommonsFact, spaceOccupied } from "@clockgrove/domain";
-import { type CommonsAction, decideCommons } from "@clockgrove/kernel";
+import { type CommonsAction, decideCommons, visitorRoomSight } from "@clockgrove/kernel";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { roomMatches } from "../names.js";
-import { offer, type VisitorOffer } from "../offers.js";
+import { offer, offersFrom, type VisitorOffer } from "../offers.js";
 import { fieldsOf, holdsOnly, isRecord, isStringArray, joined, termed } from "../reading.js";
 
 declare module "../family.js" {
@@ -111,7 +111,7 @@ export const commonsFamily: VisitorFamily<"commons"> = {
   events: [VISITOR_COMMONS],
   decode: ({ payload }) =>
     holdsOnly(payload, "action") ? joined({ commons: decodeCommons(payload.action) }) : undefined,
-  offers({ act, policy, state, people, personaId, spaceId }) {
+  offers: offersFrom(({ act, policy, state, people, personaId, spaceId }) => {
     const rules = policy.commons;
     if (!rules) return [];
     const roles = act.request.authorityDecision.inputs.roles.map(String);
@@ -161,10 +161,12 @@ export const commonsFamily: VisitorFamily<"commons"> = {
     const admitted = (id: string) =>
       state.commons?.rooms.find((room) => room.spaceId === id)?.admitted ?? [];
     const others = people.filter(({ id }) => id !== personaId);
+    const placeName = (id: string) =>
+      visitorRoomSight(policy, id, state, act.senses).visible
+        ? (policy.spaces.find((space) => space.id === id)?.name ?? id)
+        : "this place";
     const owned = (state.commons?.owners ?? []).flatMap(({ spaceId: id, personaIds }) =>
-      personaIds.includes(personaId)
-        ? [{ id, name: policy.spaces.find((space) => space.id === id)?.name ?? id }]
-        : [],
+      personaIds.includes(personaId) ? [{ id, name: placeName(id) }] : [],
     );
     return [
       ...open({ kind: "claim" }, "claim this place as your own"),
@@ -277,7 +279,7 @@ export const commonsFamily: VisitorFamily<"commons"> = {
         ),
       ),
     ];
-  },
+  }),
   // A room given up is read whole from anywhere: one something lies in does not clear.
   reads({ payload }, place) {
     const { kind, spaceId } = payload.action as Readonly<Record<string, unknown>>;

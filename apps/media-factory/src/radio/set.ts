@@ -215,7 +215,10 @@ export interface SoundSource {
   ): Promise<SetSound | NoSound>;
 }
 
-const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+export const soundName = (key: string, kind: string) =>
+  createHash("sha256")
+    .update(JSON.stringify([key, kind]))
+    .digest("hex");
 
 export function soundSource(
   set: SoundSet,
@@ -228,7 +231,7 @@ export function soundSource(
       if (ready !== undefined) return ready;
       if (key === "footsteps.dark") return set.get("footsteps") ?? { bytes: wav(plainSteps()) };
       // Kept by key and kind: a sound heard from another side is the same sound.
-      const name = sha256(JSON.stringify([key, want.kind]));
+      const name = soundName(key, want.kind);
       const kept = await shelf.read(name).catch(() => undefined);
       if (kept !== undefined) return { bytes: kept.bytes, made: true };
       const made = await factory.make({ kind: want.kind, prompt: want.prompt }, { signal });

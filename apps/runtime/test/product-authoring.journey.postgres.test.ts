@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 10
 // test-claim: Public SDK authoring admits and applies a scoped preview through native PostgreSQL
 //   owners, preserves live state and exact retry identity, and refuses other roles and spaces.
-
 import { encodeCanonicalNode } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { expect, it } from "vitest";

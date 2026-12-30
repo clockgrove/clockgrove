@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 4
 // test-claim: A pack can seal a lay and a draw alongside tool uses and settle both cards in order.
-
 import { expect, it } from "vitest";
 import { createTimelineClockPolicy } from "../src/index.js";
 import { living, type Player } from "./living-lighthouse.js";

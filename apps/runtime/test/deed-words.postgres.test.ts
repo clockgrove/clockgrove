@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 2.7
 // test-claim: The database searches a belief about a deed by the same words the engine discloses and
 //   answers with
-
 import { type BelievedDeed, type DeedKind, memorySearchText } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { openJournalDatabase } from "./journal-request.js";

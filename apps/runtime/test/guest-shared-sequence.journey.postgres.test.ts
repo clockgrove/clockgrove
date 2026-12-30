@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 5
 // test-claim: One guest message moves through successive places in order and reports a refusal
 //   and the untouched tail, with ordinary per-act receipts on retry.
-
 import { expect, it } from "vitest";
 import { guestWorlds } from "./guest-shared-world.js";
 

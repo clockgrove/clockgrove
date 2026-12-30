@@ -90,11 +90,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        share: [1, 2, 3, 4, 5]
+        share: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]
     runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 20
     env:
       TURBO_FORCE: "true"
+      # The checkout has no origin/main to compare the database's upgrades with.
+      CONTRACT_BASE_COMMIT: ${{ inputs.commit || github.sha }}
       CLOCKGROVE_TEST_TIMINGS_LANE: share-${{ matrix.share }}
     steps:
       # The CPU model tells a slow host draw from a regression in `Run tier 1`'s time (issue 1191).
@@ -135,6 +137,12 @@ jobs:
       - name: Install the locked dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
 
+      - name: Install Chromium for browser files on this share
+        run: |
+          if node --input-type=module -e 'import {tier1Share} from "./scripts/test-tiers.mjs"; process.exitCode = Number(!tier1Share({index:${{ matrix.share }}, count:${{ strategy.job-total }}}).some(file=>file.name.startsWith("templates/game-target/")))'; then
+            pnpm --filter @clockgrove/game-target exec playwright-core install --only-shell chromium
+          fi
+
       - name: Run tier 1
         timeout-minutes: 10
         run: pnpm run test:tier1 --share=${{ matrix.share }}/${{ strategy.job-total }}
@@ -150,6 +158,46 @@ jobs:
           name: test-timings-tier1-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.share }}
           path: ${{ env.CLOCKGROVE_TEST_TIMINGS_DIR }}/timings.json
           if-no-files-found: error
+
+  node24:
+    if: ${{ github.event.schedule == '17 10 * * *' || (!inputs.hosted && inputs.only == 'tier1') }}
+    runs-on: ${{ vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
+    timeout-minutes: 45
+    steps:
+      - name: Check out the commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+          fetch-depth: ${{ inputs.commit && '0' || '1' }}
+          lfs: true
+          persist-credentials: false
+
+      - name: Verify the checked out commit belongs to main
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TARGET: ${{ inputs.commit || github.sha }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          [[ "$TARGET" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$TARGET" "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$TARGET"
+
+      - name: Set up pinned toolchain
+        uses: ./.github/actions/toolchain
+
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Include the database attacks on a pinned run (nightly runs the canonical database command)
+        if: github.event_name == 'workflow_dispatch'
+        run: pnpm run test:db --database-only
+      - name: Install Chromium for the starter's quest replay
+        run: pnpm --filter @clockgrove/game-target exec playwright-core install --with-deps --only-shell chromium
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Test the client and run a world with the installed packages
+        run: node scripts/ci/node24.mjs
 
   long-run-start:
     if: ${{ !cancelled() && (github.event.schedule == '17 10 * * *' || !inputs.hosted && (inputs.only == 'all' || inputs.only == 'long-run')) }}
@@ -1090,7 +1138,7 @@ jobs:
 
   # Other nightly failures retain the existing merge-blocking alert.
   report:
-    needs: [tier1, qualification, wave1-long-runs, fixture-soak, wave3-load-curves, visitor-crowd, wave7-local, wave8-local, game-target-replay, browser-host, media-factory-image]
+    needs: [tier1, node24, qualification, wave1-long-runs, fixture-soak, wave3-load-curves, visitor-crowd, wave7-local, wave8-local, game-target-replay, browser-host, media-factory-image]
     if: ${{ failure() && github.event.schedule == '17 10 * * *' && needs.tier1.result != 'failure' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5

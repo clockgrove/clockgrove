@@ -37,7 +37,13 @@ const id = (value: string) => value as ObjectId;
 const personaId = "ann" as WorldPersonaId;
 const holder = { kind: "persona", personaId } as const;
 const hammer = id("hammer");
-const visitor = { personaId, spaceId: "zone" as SpaceId, roles: [], presentPersonas: [personaId] };
+const visitor = {
+  personaId,
+  spaceId: "zone" as SpaceId,
+  roles: [],
+  senses: emptyVisitorSenses,
+  presentPersonas: [personaId],
+};
 const kind = (one: string, mass: number, material: string) => ({
   kind: one,
   one,

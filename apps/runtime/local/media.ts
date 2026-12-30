@@ -126,6 +126,7 @@ export function localMedia(
 export function localCheck(
   credentials: NodeJS.ProcessEnv,
   account?: { key: string; reserve(): ReturnType<ReturnType<typeof localSpend>["reserveMedia"]> },
+  executable?: string,
 ) {
   let busy = false;
   return async (request: Request): Promise<Response> => {
@@ -146,6 +147,7 @@ export function localCheck(
         input,
         { ...credentials, AI_GATEWAY_API_KEY: account?.key },
         signal,
+        executable,
       );
       const end = output.indexOf(10);
       if (settle && end > 0) settle(JSON.parse(output.toString("utf8", 0, end)).spentMicrousd);

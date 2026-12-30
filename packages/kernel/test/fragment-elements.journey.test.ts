@@ -21,7 +21,13 @@ import { elementScene, initialWorldElements } from "../src/world/elements.js";
 import { environmentWorld, GOLDEN_SPEC, runChain } from "./environment.scenario.js";
 
 const personaId = "ann" as WorldPersonaId;
-const visitor = { personaId, spaceId: "zone" as SpaceId, roles: [], presentPersonas: [personaId] };
+const visitor = {
+  personaId,
+  spaceId: "zone" as SpaceId,
+  roles: [],
+  senses: emptyVisitorSenses,
+  presentPersonas: [personaId],
+};
 const hammer = "hammer" as ObjectId;
 const jug = "jug" as ObjectId;
 const pieces = ["jug.piece-1", "jug.piece-2", "jug.heap"];

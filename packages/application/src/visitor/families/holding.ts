@@ -17,7 +17,7 @@ import { VISITOR_COMMONS, VISITOR_HOLDING } from "../events.js";
 import { commonsReceipt, recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { display } from "../handling.js";
-import { offer } from "../offers.js";
+import { offer, offersFrom } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, joined } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
 
@@ -86,7 +86,7 @@ export const holdingFamily: VisitorFamily<"holding"> = {
     );
     return commons && joined({ commons });
   },
-  offers({ words, act, policy, state, people, personaId }) {
+  offers: offersFrom(({ words, act, policy, state, people, personaId }) => {
     if (!words || !state.privateHoldings) return [];
     const hand = holdingView(policy.holdings, state.privateHoldings, visitorOf(act), []);
     const text = visitorNameKey(words);
@@ -118,7 +118,7 @@ export const holdingFamily: VisitorFamily<"holding"> = {
             ],
       ),
     ];
-  },
+  }),
   reads({ payload }) {
     const recipient = isRecord(payload.action) ? payload.action.personId : undefined;
     return typeof recipient === "string" ? { personas: [recipient] } : {};

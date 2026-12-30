@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 5
 // test-claim: The recovery cron cleans abandoned player objects from the world bucket without an upload service or a returning player.
-
 import type { PostgreSqlClient } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import { playerMediaStore } from "../src/player-media-store.js";

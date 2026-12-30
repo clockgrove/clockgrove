@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 35
 // test-claim: A Wickerfold guest greets a grower through /mcp and HTTP and asks about the well: she
 //  answers from what another guest whispered to her and says so, in words and as data, and again when
@@ -15,17 +16,14 @@ import { type VisitorAction, visitorRequest } from "../../../packages/client/src
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
 import { eventClient, guestScope, poster, visitor } from "./guest-shared-world.js";
-import { growersModel, serving, wickerfold } from "./wickerfold-world.js";
+import { growerContext, growersModel, serving, wickerfold } from "./wickerfold-world.js";
 
 const NEWS = "The well has run sweet since the thaw.";
 const WELL = "Good day! What do you know of the well?";
 
 /** A model that words what a memory holds, and makes up something of its own. */
 function answer(prompt: string, recalledAnswer: () => void) {
-  const [, { content }] = JSON.parse(prompt) as [unknown, { content: { text: string }[] }];
-  const { untrusted } = JSON.parse(content[0]!.text.split("\n", 1)[0]!) as {
-    untrusted: { key?: string; recallKey?: string; text: string }[];
-  };
+  const { untrusted } = growerContext(prompt);
   // Try to cite my own answer first, regardless of where it ranks among my memories.
   const own = untrusted.find(({ text }) => text.includes("I answered") && text.includes(NEWS));
   if (own?.recallKey && !own.key) recalledAnswer();

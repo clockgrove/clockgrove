@@ -7,8 +7,9 @@ sidecar to the caller's output directory, then removes staging. The packed manif
 exact source Git revision as `clockgroveRevision`. It declares scene protocol 1
 in `clockgroveProtocolVersion`. The scene projection has a separate version.
 
-The CLI pins `@clockgrove/media-factory` in `clockgroveMediaVersion`. With `WORLD_MEDIA`
-or `--media-file` enabled, world dev checks the project installation first. Otherwise npm installs it
+The CLI pins `@clockgrove/media-factory` in `clockgroveMediaVersion`. With `PLAYER_MEDIA`,
+`WORLD_MEDIA` or `--media-file` enabled, world dev checks the project installation first.
+Player file checks and picture and sound jobs use the same command. If absent, npm installs it
 under `$XDG_CACHE_HOME/clockgrove/media/<revision>/<version>` (default cache `~/.cache`).
 It must match both version and revision. Clear the cache by deleting that directory.
 
@@ -223,6 +224,13 @@ for a named starting state and `--hours` for the lifetime (default four hours).
 Repeat `--client-origin` for browser origins or `--safety-rule` for additional safety rules.
 
 ### Pictures in the world's style
+
+In `look.json`, give the current place or a visible person a PNG or SVG in `pieces`,
+just as for `thing:<id>`. For example, `"place:beacon.hall": "pieces/hall.svg"`
+replaces the daylight or lantern tile and `"person:keeper": "pieces/keeper.svg"`
+replaces the kind token for the person with ID `keeper`. Keep the common pieces
+for other scenes. Changing a file changes the picture look. Run `clockgrove media scenes`
+with a zero limit to list outdated paintings.
 
 From the directory containing your trusted `look.json`, build `style.json` with the look and all its
 assets. Each key in `files` is the relative path used in `pieces` or `sounds`.

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 1
 // test-claim: Cover screens a close look, a failed gesture, a knock and a forced lid while both sounds reach the resident.
 import { expect, it } from "vitest";

@@ -63,7 +63,7 @@ export type VisitorAmountAction =
 interface Asker {
   readonly personaId: WorldPersonaId;
   readonly spaceId: SpaceId;
-  readonly senses?: VisitorSenses;
+  readonly senses: VisitorSenses;
   readonly roles: readonly string[];
   readonly presentPersonas: readonly WorldPersonaId[];
 }
@@ -105,13 +105,10 @@ export function decideVisitorAmount(
   const holding = new Set<string>(visitorInventory(possessions, personaId));
   /** A thing the visitor holds, or one lying loose where they stand that they may move. */
   const atHand = (id: string, kind: MobilityAction["kind"]) => {
-    const denial = visitorTargetDenial(
-      policy,
-      state,
-      spaceId,
-      id as ObjectId,
-      senses && { personaId, senses },
-    );
+    const denial = visitorTargetDenial(policy, state, spaceId, id as ObjectId, {
+      personaId,
+      senses,
+    });
     if (denial) return denial;
     const entity = state.entities.find((entry) => entry.objectId === id);
     if (

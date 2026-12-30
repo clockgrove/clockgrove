@@ -4,6 +4,7 @@
 //   their own manner: a gift is kept or declined, a dog is fed, led and bandaged but climbs no
 //   ladder, and an act asked for is done, declined or promised for later; whoever crosses takes
 //   only what may cross, is settled under the shelter they leave, and replays to the same place;
+//   tracks point toward the promised exit when two ways lead to one room;
 //   brought photos and broken pieces follow pack limits on travel and pickup offers;
 //   a talk is finished before a character goes, or broken off and its player told why; and each act
 //   and the world's clock give the same on a live world, putting no whole state together
@@ -428,13 +429,13 @@ it("asks a character for an act it does, declines or does later, and is told whi
   );
 });
 
-it("lists for a player's words what a character may be asked or tended with, not what cannot be", () => {
+function characterScene(records: readonly object[] = facts) {
   const installed = {
     policy,
     contentHash: pack.contentHash,
     spaceDefinitions,
     // The glass is wanted, but more than the keeper could lift.
-    facts: [...facts, { subject: "glass", fact: "mass", value: 900_000 }],
+    facts: [...records, { subject: "glass", fact: "mass", value: 900_000 }],
   };
   const holder = { kind: "persona", personaId: "ada" };
   const act = {
@@ -455,7 +456,60 @@ it("lists for a player's words what a character may be asked or tended with, not
     personaId: visitor.personaId,
     eventId: "asked",
   } as never;
-  const scene = visitorScene(act, "", { people: [], residents: [], passed: [] })!;
+  return visitorScene(act, "", { people: [], residents: [], passed: [] })!;
+}
+
+it("offers tending only with public matter", () => {
+  const tools = ["ham", "rope", "rag"];
+  const mealsAndCare = (records: readonly object[]) =>
+    tendingFamily
+      .offers(characterScene(records))
+      .filter(({ act }) => act.targetId === "dog" && act.kind !== "show")
+      .map(({ says }) => says);
+  expect(mealsAndCare(facts)).toEqual([
+    "feed bread to dog",
+    "feed ham to dog",
+    "bind the wound of dog with rag",
+    "put dog on rope and lead them",
+  ]);
+  const hidden = tools.map((subject) => ({ subject, fact: "mass", value: 200, secret: true }));
+  expect(mealsAndCare([...facts, ...hidden])).toEqual(["feed bread to dog"]);
+  expect(
+    mealsAndCare(facts.map((f) => (tools.includes(f.subject) ? { ...f, secret: true } : f))),
+  ).toEqual(["feed bread to dog"]);
+  expect(
+    mealsAndCare([...facts, { subject: "dog", fact: "condition", value: "whole", secret: true }]),
+  ).toEqual([]);
+  expect(tendingFamily.offers(characterScene([...facts, ...hidden])).map((o) => o.says)).toContain(
+    "show ham to dog",
+  );
+});
+
+it("refuses a declined meal and a stale bandage offer when tried", async () => {
+  const offers = tendingFamily.offers(characterScene());
+  const meal = offers.find(({ says }) => says === "feed bread to dog")!;
+  expect(meal.payload).toMatchObject({ use: "feed", toolId: "bread", targetId: "dog" });
+  expect((await live(meal.type, meal.payload)).refusal).toEqual([
+    "declined",
+    "The dog does not eat bread.",
+  ]);
+  const bandage = offers.find(({ says }) => says === "bind the wound of dog with rag")!;
+  const healed = createWorldState({
+    ...world,
+    entities: world.entities.map((entity) => {
+      if (entity.objectId !== "dog") return entity;
+      const { useCondition: _wound, ...dog } = entity;
+      return dog;
+    }),
+  });
+  expect((await live(bandage.type, bandage.payload, healed)).refusal).toEqual([
+    "no-wound",
+    "The dog has no wound to bind.",
+  ]);
+});
+
+it("lists for a player's words what a character may be asked or tended with, not what cannot be", () => {
+  const scene = characterScene();
   const says = (family: typeof askingFamily | typeof tendingFamily) =>
     family.offers(scene).map((offered) => offered.says);
   expect(says(askingFamily)).toEqual([
@@ -619,6 +673,37 @@ const kept = async (state: WorldState, map: object = policy, holds = {}) => {
   const told = types.find((type) => type.startsWith("social."));
   return [told, ...["keeper", "rope", "dog", "stone"].map((id) => of(id)?.spaceId)];
 };
+
+it("tracks the promised exit when two ways lead to the yard", async () => {
+  const map = {
+    ...policy,
+    spaces: policy.spaces.map((room) =>
+      room.id === hall ? { ...room, exits: [...room.exits, { name: "east", to: "yard" }] } : room,
+    ),
+  };
+  const rules = { map, says: [...facts, { subject: hall, fact: "footing", value: "soft" }] };
+  const promised = await live(
+    "visitor.ask",
+    { characterId: "keeper", action: { kind: "go", exit: "east" } },
+    with_("keeper", { needs, selectedAction: { kind: "rest" } }),
+    [],
+    rules,
+  );
+  expect(promised.answer?.outcome).toBe("later");
+  expect(promised.of("keeper")?.spaceId).toBe(hall);
+  const walked = await live(
+    "world.advance",
+    { targetTime: 320_000n, maxInputs: 64, maxEvents: 256 },
+    promised.state,
+    [],
+    rules,
+  );
+  expect(walked.types).toContain("social.promise-kept");
+  expect(walked.of("keeper")?.spaceId).toBe("yard");
+  expect(walked.state.footprints).toMatchObject([
+    { spaceId: hall, direction: "toward", exit: "east" },
+  ]);
+});
 
 it("takes what is inside a character along, now or later, and a dog only while it is led", async () => {
   const inside = with_("stone", {

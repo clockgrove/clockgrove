@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 10
 // test-claim: Deployment caps private containers and a detached Worker job settles in the world before collection.
-
 import { randomUUID } from "node:crypto";
 import { paintingScene } from "@clockgrove/contracts";
 import { expect, it } from "vitest";

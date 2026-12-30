@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 20
 // test-claim: In a live Tallowmere a built room its owner stops tending warns them, lapses in sight of
 //  a guest inside, who walks out of the bare lot and builds there, and the journal replays to the head

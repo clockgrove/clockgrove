@@ -112,6 +112,7 @@ export const ${id}Family: VisitorFamily<"${id}"> = { id: "${id}", lengths: {} };
     "packages/application/src/visitor": `import { may${Name} } from "@clockgrove/kernel";
 import type { VisitorFamily } from "../family.js";
 import { refused } from "../act.js";
+import { offersFrom } from "../offers.js";
 import { holdsOnly, joined } from "../reading.js";
 
 ${declared("VisitorFamilies", "{ readonly times: number }")}
@@ -122,7 +123,7 @@ export const ${id}Family: VisitorFamily<"${id}"> = {
   perceivedEvents: ["${begun}"],
   decode: ({ payload }) =>
     holdsOnly(payload) && may${Name}(1) ? joined({ times: 1 }) : undefined,
-  offers: () => [],
+  offers: offersFrom(() => []),
   reads: () => ({}),
   run: (act) => refused({code: "entry", reason: act.policy.entrySpaceId}),
   replay: { "${done}": (state) => state },
