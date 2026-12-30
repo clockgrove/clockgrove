@@ -15,7 +15,9 @@ policy can also give phrases by environment phase name, for example
 `"phaseLightWords": {"night": "under the stars"}`. Space wording takes
 precedence. Neither setting changes what a visitor can see.
 
-A place with a `covered` sky keeps its own light. Elsewhere, absent a local
-`light` fact, the environment supplies the current light band. The sky follows
+A `dark` space or one with a `covered` sky keeps its own light. Even when a
+lamp restores sight, the space inherits neither the phase phrase nor the light
+band. Elsewhere, the environment supplies both unless a local `light` fact
+takes precedence. The sky follows
 rain unless fixed by the pack. A moving body of water supplies the current
 depth, even when it has drained.
