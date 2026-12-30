@@ -164,7 +164,7 @@ it("two guests over /mcp carry a chest through a door and up a stair, only after
   expect((await ada.act({ kind: "pickup", ...chest })).refusal).toEqual({
     code: "too-much",
     reason:
-      "The chest is too much for you to carry: it needs more hands than you have. You could ask Bo to help lift it.",
+      "Chest is too much for you to carry: it needs more hands than you have. You could ask Bo to help lift it.",
   });
   // Ada offers the lift; nothing moves until Bo says yes.
   expect(

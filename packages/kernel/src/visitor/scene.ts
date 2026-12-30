@@ -1,6 +1,5 @@
 // package-export: *
-
-import { decodeOpaqueId, type ObjectId, type SpaceId } from "@clockgrove/contracts";
+import { decodeOpaqueId, type ObjectId, type SpaceId, sentenceName } from "@clockgrove/contracts";
 import type { VisitedPlace, VisitorIdentity, WorldEntity, WorldState } from "@clockgrove/domain";
 import type { LiveWorld } from "../live-world/world-rows.js";
 import { describeAmount } from "./amounts.js";
@@ -233,12 +232,10 @@ function look(
           (!sightless || discovered(visitor, id) || visitor?.senses.felt?.some((one) => one === id))
     )
       local.set(id, seen.entity);
-  const named = (view: { name: string; article?: string }) =>
-    view.article ? `${view.article} ${view.name}` : view.name;
   const nameOf = (id: string) => {
     const item = visible?.has(id) && items.itemsOf(id)[0];
     const known = item && knownVisitorItem(policy, visitor, item);
-    return known ? named(known) : "something";
+    return known ? sentenceName(known) : "something";
   };
   const bars = new Map(state.fastenings?.bars?.map((b) => [b.targetId, b.objectId]));
   return {
@@ -317,7 +314,7 @@ function look(
             describeCondition(view.description + describeAmount(policy, entity), status) +
             describeHold(
               thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, item.id, state),
-              named(view),
+              sentenceName(view),
               nameOf,
             ) +
             (bars.has(item.id) ? ` It is barred by ${nameOf(bars.get(item.id)!)}.` : ""),

@@ -1,5 +1,6 @@
 // The one record a picture and its alt text are made from: what this visitor perceives now, and
 // what changed since their last look, taken only from the answers the game gave this visitor.
+import { pictureLighting } from "@clockgrove/contracts/client";
 import { idsShown, sameVisitor } from "./answer-history.js";
 import { decodePrivateGameAnswer, type PrivateGameAnswer } from "./private-games.js";
 
@@ -32,6 +33,7 @@ export interface Way {
 export interface View {
   readonly place: string;
   readonly light: Light;
+  readonly lightWords?: string;
   readonly ways: readonly Way[];
   readonly things: readonly SeenThing[];
   readonly carried: readonly SeenThing[];
@@ -44,6 +46,7 @@ export interface View {
     readonly from?: string;
     /** The light of the last look, when it changed. */
     readonly light?: Light;
+    readonly lightWords?: string;
     /** Lights seen or carried both then and now whose burning changed. */
     readonly relit: readonly {
       readonly id: string;
@@ -219,6 +222,7 @@ export function buildView(
   const view: View = {
     place: current.place,
     light: current.light,
+    ...pictureLighting(answer),
     ways: look.exits.map((exit) => ({
       exit: exit.name,
       ...(exit.destination === undefined ? {} : { to: exit.destination }),
@@ -274,7 +278,9 @@ export function buildView(
     since: {
       ...(moved ? { moved: true as const } : {}),
       ...(moved && last.light !== "dark" ? { from: last.place } : {}),
-      ...(last.light === current.light ? {} : { light: last.light }),
+      ...(last.light === current.light || !before
+        ? {}
+        : { light: last.light, ...pictureLighting(before) }),
       relit,
       taken: came.filter(reachable).map(named),
       dropped: once(current.things.filter(wentDown)),

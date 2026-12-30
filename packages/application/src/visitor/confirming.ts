@@ -1,4 +1,4 @@
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeOpaqueId, sentenceName } from "@clockgrove/contracts";
 import type { GameCondition } from "@clockgrove/domain";
 import {
   canonicalBytes,
@@ -163,9 +163,7 @@ export function confirming(
         return this.falls(notices);
       const prior = beforeFall(notices);
       const namedTarget = prior ? prior.shown.get(targetId) : target;
-      const name = namedTarget?.article
-        ? `${namedTarget.article} ${namedTarget.name}`
-        : (namedTarget?.name ?? (killed ? "the target" : "it"));
+      const name = namedTarget ? sentenceName(namedTarget) : killed ? "the target" : "it";
       const verb = effect?.broken ? "break" : effect?.consumed ? "consume" : "change";
       const reason = killed
         ? `This will end ${name}’s life.`
@@ -204,7 +202,7 @@ function shownName(act: VisitorAct, scene: LivingScene | undefined, id: string) 
   const known = scene?.shown.get(id);
   const item = known && visitorItemById(act.policy, id);
   if (!known || !item || known.id !== visitorHandle(act.policy, item)) return;
-  return known.article ? `${known.article} ${known.name}` : known.name;
+  return sentenceName(known);
 }
 
 /** A visible landing does not identify a load upstairs or an indistinguishable group member. */

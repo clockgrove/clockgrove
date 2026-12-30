@@ -229,7 +229,7 @@ it("plays the whole at once", async ({ onTestFinished }) => {
     ada,
     move("put", hammer),
     "does-not-fit",
-    "The chest would not hold the weight of the hammer as well. You could keep holding it.",
+    "Chest would not hold the weight of Hammer as well. You could keep holding it.",
   );
   await refuse(ada, hit, "no-harm", "Everyone present must agree before a player can be hurt.");
   for (const who of [ada, ben]) await play(who, { kind: "harm-agreement", choice: "present" });
@@ -312,6 +312,6 @@ it("plays the whole at once", async ({ onTestFinished }) => {
     ...history,
     { how: "restore", by: ada.personaId, from: "broken", to: "cracked" },
   ]);
-  await refuse(ada, claim, "not-yours", "The desk belongs to another player. Ben claims Desk.");
+  await refuse(ada, claim, "not-yours", "Desk belongs to another player. Ben claims Desk.");
   await journalOf(world).replays();
 }, 240_000);

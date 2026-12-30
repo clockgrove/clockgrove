@@ -181,7 +181,7 @@ test("recipe and three complete request byte digests move together", async () =>
   const scenes = [ada[0], ada[2], bo[1]].map((turn) => paintingScene(turn, thingIds));
   const digests = await Promise.all(scenes.map(async (scene) => hash(await bytes(scene))));
   expect([PAINTING_RECIPE, ...digests]).toEqual([
-    2,
+    3,
     "6de0e06868f9ae54cdb760f8685aeb06f4bdeda7722dd0f321bb5288a0afa0d9",
     "14d109aaff4e6b8d3a9b424ef6c4e0cd084c170f222515f6de846d0dc6083428",
     "3fdbf81eda20e26a4a99254242fa2ed89b86308eebced96416525bf8b4f42eb5",
@@ -295,7 +295,7 @@ test("shipped pair goes out of date after either author file changes", async () 
 
 test("common key stays identical for the original ink hall", async () => {
   expect(await paintingKey(paintingScene(hall, thingIds), pictureLookDigest, "painter")).toBe(
-    "42f5930f30e908bba838c892086a39df4612e3cedee01429c0445127175a0628",
+    "a9581effa3d1d8cce2348ad8836632e29805f89ca4ce6f4dcdc2203c39573291",
   );
 });
 

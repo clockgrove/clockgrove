@@ -11,7 +11,7 @@ import {
 import { isAsh } from "./ash.js";
 import { passageHeld } from "./fastenings.js";
 import type { VisitorSenses } from "./knowledge.js";
-import { bodyKind, bodyOf, type CarryingMap, capital, thingName, wayDenial } from "./loads.js";
+import { bodyKind, bodyOf, type CarryingMap, thingName, wayDenial } from "./loads.js";
 import type { VisitorMap } from "./map.js";
 import {
   ceilingOf,
@@ -28,7 +28,7 @@ type Exit = VisitorMap["spaces"][number]["exits"][number];
 
 /** The pack's name for someone, as it begins a sentence. */
 // package-export
-export const personName = (policy: VisitorMap, id: string) => capital(thingName(policy, id));
+export const personName = (policy: VisitorMap, id: string) => thingName(policy, id, true);
 
 /** What the pack says of how a character answers visitors. */
 // package-export

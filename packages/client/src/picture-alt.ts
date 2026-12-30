@@ -35,7 +35,7 @@ export function person(entry: SeenPerson): string {
 
 export function altText(view: View): string {
   const sentences = [
-    `You are in ${view.place}, ${LIGHT[view.light]}.`,
+    `You are in ${view.place}, ${view.lightWords ?? LIGHT[view.light]}.`,
     `Ways out: ${list(
       view.ways.map(({ exit, to }) => (to === undefined ? exit : `${exit} to ${to}`)),
       "none you can see",
@@ -50,11 +50,17 @@ export function altText(view: View): string {
 
 /** What changed since the last look, in words; the plain map prints the same line. */
 export function changes(view: View): string {
-  return view.since === undefined ? "" : list(changesIn(view.since, view.light), "nothing changed");
+  return view.since === undefined
+    ? ""
+    : list(changesIn(view.since, view.light, view.lightWords), "nothing changed");
 }
 
 /** Each change since the last look, in words; empty when nothing changed. */
-export function changesIn(since: NonNullable<View["since"]>, light: Light): string[] {
+export function changesIn(
+  since: NonNullable<View["since"]>,
+  light: Light,
+  lightWords?: string,
+): string[] {
   const things = (words: string, entries: readonly { readonly name: string }[]) =>
     entries.length === 0 ? [] : [`${words} ${entries.map(({ name }) => name).join(", ")}`];
   return [
@@ -63,7 +69,9 @@ export function changesIn(since: NonNullable<View["since"]>, light: Light): stri
       : [since.from === undefined ? "you moved" : `you came from ${since.from}`]),
     ...(since.light === undefined
       ? []
-      : [`the light changed from ${LIGHT[since.light]} to ${LIGHT[light]}`]),
+      : [
+          `the light changed from ${since.lightWords ?? LIGHT[since.light]} to ${lightWords ?? LIGHT[light]}`,
+        ]),
     ...since.relit.map(({ name, lit }) => `${name} is now ${lit ? "lit" : "out"}`),
     ...things("you took", since.taken),
     ...things("you now have", since.gained),
@@ -100,7 +108,7 @@ export function describeBand(
     });
   }
   const updates = [
-    ...(view.since ? changesIn(view.since, view.light) : []),
+    ...(view.since ? changesIn(view.since, view.light, view.lightWords) : []),
     ...(events ?? []).map((event) => event.text),
   ];
   if (view.since || updates.length)

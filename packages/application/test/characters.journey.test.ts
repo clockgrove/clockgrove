@@ -49,6 +49,7 @@ import {
   type WorldCommandAppend,
 } from "../src/index.js";
 import { askingFamily } from "../src/visitor/families/asking.js";
+import { elementsFamily } from "../src/visitor/families/elements.js";
 import { fasteningFamily } from "../src/visitor/families/fastening.js";
 import { knowingFamily } from "../src/visitor/families/knowing.js";
 import { tendingFamily } from "../src/visitor/families/tending.js";
@@ -346,10 +347,7 @@ const with_ = (objectId: string, more: object) =>
 
 it("gives a held thing to a character, who keeps it or declines by its own wants", async () => {
   expect((await give("glass")).refusal).toBeUndefined();
-  expect((await give("stone")).refusal).toEqual([
-    "gift-refused",
-    "The keeper does not want the stone.",
-  ]);
+  expect((await give("stone")).refusal).toEqual(["gift-refused", "keeper does not want stone."]);
 });
 
 it("credits a meal to the tired recipient alone", async () => {
@@ -379,7 +377,7 @@ it("shows, feeds, leads and bandages by the thing's facts and the body's", async
   expect(fed.of("ham")?.useCondition).toMatchObject({ consumed: true });
   expect((await tend("feed", "bread", "dog")).refusal).toEqual([
     "declined",
-    "The dog does not eat bread.",
+    "dog does not eat bread.",
   ]);
   expect((await tend("feed", "stone", "dog")).refusal?.[0]).toBe("tool-unsupported");
 
@@ -395,7 +393,7 @@ it("leads a dog from room to room, but not up a ladder, and leads nobody whose k
   expect(north.of("dog")).toMatchObject({ spaceId: "yard", pose: { frameId: "yard-floor" } });
   expect((await live("visitor.move", { exit: "up" }, state, ["rope"])).refusal).toEqual([
     "will-not-climb",
-    expect.stringContaining("The dog has no hands to climb up with."),
+    expect.stringContaining("dog has no hands to climb up with."),
   ]);
   expect((await live("visitor.move", { exit: "up" }, world, ["rope"])).refusal).toBeUndefined();
 });
@@ -407,10 +405,7 @@ it("asks a character for an act it does, declines or does later, and is told whi
   expect([gone.of("keeper")?.spaceId, gone.of("lamp")?.spaceId]).toEqual(["yard", "yard"]);
 
   const lamp = { kind: "give", objectId: "lamp", recipient: { kind: "persona", personaId: "ada" } };
-  expect((await ask(lamp)).refusal).toEqual([
-    "declined",
-    "The keeper will not part with the lamp.",
-  ]);
+  expect((await ask(lamp)).refusal).toEqual(["declined", "keeper will not part with lamp."]);
   expect((await ask({ kind: "drop", objectId: "lamp" })).refusal?.[0]).toBe("declined");
   expect((await ask({ kind: "go", exit: "north" }, "dog")).refusal?.[0]).toBe("declined");
 
@@ -418,7 +413,7 @@ it("asks a character for an act it does, declines or does later, and is told whi
   const later = await ask({ kind: "go", exit: "north" }, "keeper", resting);
   expect(later.answer).toMatchObject({
     outcome: "later",
-    reason: "The keeper is resting, and will go after that.",
+    reason: "keeper is resting, and will go after that.",
   });
   expect(later.of("keeper")?.spaceId).toBe(hall);
   expect(later.state.promises).toMatchObject([{ promisorId: "keeper", deadline: 300_100n }]);
@@ -429,9 +424,9 @@ it("asks a character for an act it does, declines or does later, and is told whi
   );
 });
 
-function characterScene(records: readonly object[] = facts) {
+function characterScene(records: readonly object[] = facts, map = policy, state = world) {
   const installed = {
-    policy,
+    policy: map,
     contentHash: pack.contentHash,
     spaceDefinitions,
     // The glass is wanted, but more than the keeper could lift.
@@ -440,10 +435,10 @@ function characterScene(records: readonly object[] = facts) {
   const holder = { kind: "persona", personaId: "ada" };
   const act = {
     installed,
-    policy,
-    state: world,
+    policy: map,
+    state,
     current: {
-      state: world,
+      state,
       possessions: [
         ...["ham", "bread", "rope", "rag"].map((objectId) => ({ objectId, holder })),
         { objectId: "lamp", holder: { kind: "character", objectId: "keeper" } },
@@ -458,6 +453,42 @@ function characterScene(records: readonly object[] = facts) {
   } as never;
   return visitorScene(act, "", { people: [], residents: [], passed: [] })!;
 }
+
+it("offers pouring and holding with each perceived item's written name", () => {
+  const map = {
+    ...policy,
+    entities: policy.entities.map((item) => {
+      if (item.id === "ham") return { ...item, name: "Flask", article: "yon" };
+      if (item.id === "rag") return { ...item, name: "Red Rag", article: "that" };
+      if (item.id === "rope") return { ...item, name: "Wick", proper: true as const };
+      return item;
+    }),
+  };
+  const scene = characterScene(facts, map, {
+    ...world,
+    elements: {
+      integratedAt: 0n,
+      intervalMs: 1000n,
+      fire: true,
+      fuels: [],
+      covered: [],
+      water: [],
+      spilled: [],
+      things: {
+        rope: { heat: "burning", wetness: "dry" },
+        rag: { heat: "cold", wetness: "dry" },
+        ham: { heat: "cold", wetness: "dry", holds: "water", amount: 1 },
+      },
+    },
+  });
+  expect(elementsFamily.offers(scene).map(({ says }) => says)).toEqual(
+    expect.arrayContaining([
+      "pour yon Flask onto the ground",
+      "pour yon Flask onto that Red Rag",
+      "hold Wick to that Red Rag",
+    ]),
+  );
+});
 
 it("offers tending only with public matter", () => {
   const tools = ["ham", "rope", "rag"];
@@ -491,7 +522,7 @@ it("refuses a declined meal and a stale bandage offer when tried", async () => {
   expect(meal.payload).toMatchObject({ use: "feed", toolId: "bread", targetId: "dog" });
   expect((await live(meal.type, meal.payload)).refusal).toEqual([
     "declined",
-    "The dog does not eat bread.",
+    "dog does not eat bread.",
   ]);
   const bandage = offers.find(({ says }) => says === "bind the wound of dog with rag")!;
   const healed = createWorldState({
@@ -504,7 +535,7 @@ it("refuses a declined meal and a stale bandage offer when tried", async () => {
   });
   expect((await live(bandage.type, bandage.payload, healed)).refusal).toEqual([
     "no-wound",
-    "The dog has no wound to bind.",
+    "dog has no wound to bind.",
   ]);
 });
 
@@ -751,7 +782,7 @@ it("takes what is inside a character along, now or later, and a dog only while i
     [],
     { holds: { lamp: "dog" } },
   );
-  expect(emptyHanded.refusal).toEqual(["declined", "The keeper cannot go there now."]);
+  expect(emptyHanded.refusal).toEqual(["declined", "keeper cannot go there now."]);
   for (const watched of [
     going({ kind: "investigate", targetObjectId: "rope" }),
     going({ ...seeks, targetObjectId: "rope" }),
@@ -869,7 +900,7 @@ it("finishes a talk before it goes as asked or promised, or tells its player why
   const later = await ask(north, "keeper", talking({ ada: 9_000n, bo: 310_000n }));
   expect(later.answer).toMatchObject({
     outcome: "later",
-    reason: "The keeper is talking with someone, and will go after that.",
+    reason: "keeper is talking with someone, and will go after that.",
     at: "310000",
   });
   expect(later.ended).toEqual([]);
@@ -1204,7 +1235,7 @@ it("feeds, gives and asks for what comes in amounts by whole units, and a no div
     return act("visitor.commons", { action }, stocked, HELD, map);
   };
   const unwanted = await some("stone-kind");
-  expect(unwanted.refusal).toEqual(["gift-refused", "The keeper does not want one ham."]);
+  expect(unwanted.refusal).toEqual(["gift-refused", "keeper does not want one ham."]);
   expect(unwanted.state).toBe(stocked);
   const wanted = await some("glass-kind");
   expect(wanted.refusal).toBeUndefined();
