@@ -230,9 +230,18 @@ export const forbidden = [
   {
     name: "persistence-points-inward",
     severity: "error",
-    comment: "Persistence adapters may not depend on runtime composition or other outward layers.",
+    comment:
+      "Persistence may import types from domain, never values. Runtime and other outward layers remain forbidden.",
     from: { path: persistenceBoundarySource },
-    to: { path: "^(?:apps|packages/(?!contracts|application|persistence)[^/]+)(?:/|$)" },
+    to: {
+      path: "^(?:apps|packages/(?!contracts|application|persistence|domain(?:/|$))[^/]+)(?:/|$)",
+    },
+  },
+  {
+    name: "persistence-domain-types-only",
+    severity: "error",
+    from: { path: persistenceBoundarySource },
+    to: { path: "^packages/domain(?:/|$)", dependencyTypesNot: ["type-only"] },
   },
   {
     name: "no-pendulum-dependencies",
@@ -253,6 +262,7 @@ export const forbidden = [
 export default {
   forbidden,
   options: {
+    tsPreCompilationDeps: true,
     doNotFollow: { path: "node_modules" },
     exclude: {
       path: "(?:^|/)node_modules/|^packages/(?:domain|kernel|world-pack-sdk)/test/negative-boundaries/|^packages/simulator/test/negative-boundaries/",
