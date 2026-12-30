@@ -6,14 +6,21 @@ import { living } from "./living-lighthouse.js";
 
 const objectId = "beacon.hammer";
 
-async function startTurn(end: "accept-gift" | "drop", route: readonly string[] = []) {
+async function startTurn(end: "accept-gift" | "drop", travel = false) {
+  const route = ["beacon.hall", "beacon.gallery", "beacon.tower", "beacon.store"];
   const world = await living((policy) => ({
     ...policy,
-    spaces: policy.spaces.map((room) => {
-      const index = route.indexOf(room.id);
-      if (index < 0) return room;
-      const to = route[index + 1];
-      return { ...room, exits: to ? [{ name: "forward", to }] : [] };
+    ...(travel && {
+      // Keep the gallery and tower indistinguishable to a resident carrying the hammer.
+      entities: policy.entities.map((item) =>
+        ["beacon.pilot", "beacon.lamp"].includes(item.id)
+          ? { ...item, discoverBy: "listen" }
+          : item,
+      ),
+      spaces: policy.spaces.map(({ denyEntry: _, ...room }) => {
+        const to = route[route.indexOf(room.id) + 1];
+        return { ...room, exits: to ? [{ name: "forward", to }] : [] };
+      }),
     }),
     games: [
       {
@@ -23,13 +30,13 @@ async function startTurn(end: "accept-gift" | "drop", route: readonly string[] =
         players: { min: 2, max: 2 },
         start: { on: "players" },
         turns: {
-          acts: ["take", "drop", "accept-gift", ...(route.length ? ["move"] : [])],
+          acts: ["take", "drop", "accept-gift", ...(travel ? ["move"] : [])],
           pieces: [objectId],
           leaveOnExit: false,
           characters: [
             {
               actorId: "beacon.master",
-              fallback: route.length ? ["take", "move", "drop"] : ["take", "drop"],
+              fallback: travel ? ["take", "move", "drop"] : ["take", "drop"],
             },
           ],
           phases: [{ id: "turn", rule: "ordered", end: { act: end } }],
@@ -150,12 +157,7 @@ it("draws twice from the same pile to prepare a legal meld", async () => {
 });
 
 it("prepares a drop by following same-named exits through distinct rooms", async () => {
-  const { world } = await startTurn("drop", [
-    "beacon.hall",
-    "beacon.gallery",
-    "beacon.tower",
-    "beacon.store",
-  ]);
+  const { world } = await startTurn("drop", true);
   expect(world.thing(objectId)?.spaceId).toBe("beacon.store");
   expect(world.thing(objectId)?.heldBy).toBeUndefined();
 });
