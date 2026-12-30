@@ -110,7 +110,7 @@ async function burn() {
       entities: policy.entities,
       fire: true,
       facts,
-      elementClasses: [{ material: "wood", class: "tinder" }],
+      amounts: { schemaVersion: 1, kinds: [], materials: [{ id: "wood", element: "tinder" }] },
     },
     0n,
     behavior.decisionIntervalMs,

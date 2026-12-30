@@ -324,20 +324,20 @@ it("shares one decision between concurrent builds with the same port", async () 
   expect(two.ok && two.value.artifact).toEqual(one.ok && one.value.artifact);
 });
 
-it("classes an actor's physics override from the record", async () => {
+it("keeps the table surface for an actor override despite a conflicting record", async () => {
   const pack = (record?: unknown) =>
     source(authored, undefined, {
       override: { ...authored, material: "oak" },
       materialClasses: record,
     });
-  const { asked, port } = scripted(10, () => ({ kind: "chosen", label: "wood" }));
+  const { asked, port } = scripted(10, () => ({ kind: "chosen", label: "ice" }));
   const built = await buildWorldPack(await pack(), { ...ports, materialDecision: port });
   expect(built.ok).toBe(true);
   expect(asked).toEqual(["granite", "oak"]);
   const record = built.ok ? built.value.materialClasses : [];
   expect(record).toEqual([
-    { material: "granite", class: "wood", classified: true },
-    { material: "oak", class: "wood", classified: true },
+    { material: "granite", class: "ice", classified: true },
+    { material: "oak", class: "ice", classified: true },
   ]);
   const validated = await validateWorldPack(await pack(record), ports);
   expect(validated.ok && validated.value.materialClasses).toEqual(record);
@@ -345,7 +345,7 @@ it("classes an actor's physics override from the record", async () => {
     {
       type: "clockgrove.physics",
       version: 1,
-      state: { ...authored, material: "oak", surface: "wood" },
+      state: { ...authored, material: "oak" },
     },
   ]);
 });

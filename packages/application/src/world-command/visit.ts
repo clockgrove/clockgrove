@@ -22,6 +22,7 @@ import {
   handlingAudience,
   hidesVisitorItems,
   type PlaceSeeds,
+  payForService,
   returnBody,
   roomAcoustics,
   sensesOf,
@@ -46,7 +47,7 @@ import { isHarmChoice } from "../visitor/harm-choice.js";
 import { keptDenial, spendsHeld } from "../visitor/holding-for.js";
 import { lostOffers } from "../visitor/lapsing.js";
 import { suggestLight } from "../visitor/lights.js";
-import { frameOf } from "../visitor/mobility.js";
+import { frameOf, handsMap } from "../visitor/mobility.js";
 import { namedAct } from "../visitor/names.js";
 import { missingForAct } from "../visitor/needs.js";
 import type { ListedInvitations } from "../visitor/offers.js";
@@ -61,7 +62,7 @@ import { type AdmittedVisitorAct, admitVisitorAct } from "../visitor-command.js"
 import type { WorldPerceptionPolicy } from "../world-perception.js";
 import { checks } from "./checks.list.js";
 import { WorldContinuationPendingError } from "./errors.js";
-import { withActEvidence } from "./game-evidence.js";
+import { jointEvidence, performedActs, withActEvidence } from "./game-evidence.js";
 import { playingGame, type SettlingRound } from "./game-turns.js";
 import { commandPerceptions } from "./perceive.js";
 import { rosterChoice, rosterSkip, takingTime, visitorActKind } from "./play-time.js";
@@ -143,6 +144,7 @@ export function visitorPlace(
       ? locked.live?.visitors.body(locked.departing ?? actingPlayer(request))?.places
       : undefined;
   const input = { policy, anchor, personaId, world, behavior, places };
+  if (behavior.shops?.playerOffers?.some((offer) => "when" in offer)) return undefined;
   const reads = family.reads?.({ type, payload: payload as VisitorPayload }, input);
   if (reads === undefined) return undefined;
   const named = new Set<string>(reads.named);
@@ -472,6 +474,14 @@ export function runVisit(
               policy.knowHow?.some(
                 (skill) => skill.workedOutBy && "soundId" in skill.workedOutBy,
               ) && { onHearing: soundPractice(act) }),
+            ...(performed &&
+              behavior.policy.shops?.playerOffers?.some((offer) => "when" in offer) && {
+                wages: (after, events) =>
+                  payForService(behavior.policy, handsMap(act.installed), state, after, act, [
+                    ...performedActs(act, timed, events),
+                    ...jointEvidence(events, [act], () => undefined),
+                  ]),
+              }),
             following(after) {
               const lapses = lostOffers({ commandId, attribution, behavior }, state, after);
               agreementChanged ||=

@@ -1571,7 +1571,7 @@ export class WorldClient {
     access: WorldAccess | undefined,
     fromObjectId: ObjectId,
     objectId: ObjectId,
-    resourceKind: "food" | "water",
+    resourceKind: string,
     expectedRevision: string,
     options?: TraceOptions,
   ): Traced<GiftReceipt | Refused> {

@@ -4,7 +4,6 @@ import {
   applyGameFact,
   currentHint,
   type EndedGame,
-  entityIsActive,
   GAME_ENDINGS_KEPT,
   type GameCondition,
   type GameDeclaration,
@@ -27,10 +26,9 @@ import {
   personOf,
   roundClosed,
   samePerson,
-  type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
-import { isAsh, usableCondition, usableResource } from "../ash.js";
+import { type ConditionWorld, inside, matchingActs, physicalCondition } from "../conditions.js";
 import {
   characterSeat,
   type GameMove,
@@ -84,28 +82,12 @@ const isOptionAction = (action: GameAction): action is GameOptionAction =>
   gameActs.some((act) => act.kind === action.kind);
 
 /** The world as a game's conditions read it. */
-export interface GameWorld {
+export interface GameWorld extends ConditionWorld {
   readonly commons?: WorldState["commons"];
-  readonly elements?: WorldState["elements"];
   /** Physical causes only. A scheduled act does not count as a player move. */
   readonly residentActs?: GameWorld["evidence"];
   readonly agreement?: EndedGame["source"];
   readonly eventSequence?: (eventId: string) => string | undefined;
-  readonly evidence?: readonly (GamePerson &
-    (
-      | { is: "sensed"; thing: string }
-      | { is: "sensed" | "sound-stopped" | "sound-returned"; sound: string }
-      | {
-          is: "acted";
-          act: string;
-          eventId?: string;
-          sequence?: string;
-          departure?: { eventId: string; sequence: string };
-          thing?: string;
-          container?: string;
-          space?: string;
-        }
-    ))[];
   readonly holdings?: PrivateHoldings;
   readonly moves?: readonly GameMove[];
   /** The moves are a settled round's orders: each is settled before the next, as if sent alone. */
@@ -114,12 +96,6 @@ export interface GameWorld {
   readonly departed?: (who: GamePerson, space: string) => boolean;
   readonly wallTime?: () => bigint;
   readonly earnRound?: (lengthMs: number) => void;
-  readonly time: bigint;
-  readonly thing: (id: string) => WorldEntity | undefined;
-  /** The visitors in the world, each where they stand. */
-  readonly visitors: readonly (GamePerson & { readonly spaceId: string })[];
-  /** Hands are a persona's, whoever uses it. */
-  readonly holds: (personaId: string, thing: string) => boolean;
   /** A committed restoration, reported by the journal writer. */
   readonly restored?: boolean;
   /** What the player's client claimed of the act that left the world so, when it claimed anything. */
@@ -163,18 +139,6 @@ type Playing = {
   readonly pieces: PiecesOf | undefined;
 };
 
-/** How deep a thing may lie in others and still count as inside; a decision of issue 2173. */
-const MAX_NESTING = 16;
-
-function inside(world: GameWorld, thing: string, container: string): boolean {
-  let at = world.thing(thing)?.containment?.containerId;
-  for (let depth = 0; at !== undefined && depth < MAX_NESTING; depth += 1) {
-    if (at === container) return true;
-    at = world.thing(at)?.containment?.containerId;
-  }
-  return false;
-}
-
 /** Whether the condition asks for a piece, which nobody can be asked for before they are dealt. */
 function asksForPiece(condition: GameCondition): boolean {
   if (condition.is === "all" || condition.is === "any") return condition.of.some(asksForPiece);
@@ -214,29 +178,8 @@ export function gameActRefusal(
   return undefined;
 }
 
-function matchingActs(
-  condition: Extract<GameCondition, { is: "acted" }>,
-  world: GameWorld,
-  player: GamePerson,
-) {
-  return (
-    world.evidence?.filter(
-      (fact) =>
-        fact.is === "acted" &&
-        samePerson(player, fact) &&
-        fact.act === condition.act &&
-        (condition.thing === undefined || condition.thing === fact.thing),
-    ) ?? []
-  );
-}
-
 function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing): boolean {
   const { player, game, pieces } = playing;
-  const present = (id: string) => {
-    if (isAsh(world, id)) return undefined;
-    const thing = world.thing(id);
-    return thing !== undefined && entityIsActive(thing) ? thing : undefined;
-  };
   switch (condition.is) {
     case "setting":
       return (
@@ -247,35 +190,6 @@ function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing):
       );
     case "account-held":
       return game.accountHeld === true;
-    case "thing-in":
-      return present(condition.thing)?.spaceId === condition.space;
-    case "thing-inside":
-      return (
-        present(condition.thing) !== undefined &&
-        inside(world, condition.thing, condition.container)
-      );
-    case "thing-state":
-      if (condition.state === "burning") return present(condition.thing)?.burning === true;
-      return condition.state === "gone"
-        ? present(condition.thing) === undefined
-        : usableCondition(world, present(condition.thing))?.[condition.state] === true;
-    case "amount": {
-      const held = usableResource(world, present(condition.thing))?.quantity ?? 0;
-      return held >= (condition.atLeast ?? 0) && held <= (condition.atMost ?? held);
-    }
-    case "player-in":
-      if (samePerson(player, characterSeat(player.personaId)))
-        return present(player.personaId)?.spaceId === condition.space;
-      return world.visitors.some(
-        (visitor) => samePerson(visitor, player) && visitor.spaceId === condition.space,
-      );
-    case "player-holds": {
-      const thing = present(condition.thing);
-      if (!thing) return false;
-      if (samePerson(player, characterSeat(player.personaId)))
-        return thing.heldBy?.kind === "character" && thing.heldBy.objectId === player.personaId;
-      return world.holds(player.personaId, condition.thing);
-    }
     case "move-is":
       return (
         playing.move?.length === condition.pieces.length &&
@@ -296,32 +210,8 @@ function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing):
       );
     case "player-holds-piece":
       return pieces?.(player, game)?.has(condition.piece) === true;
-    case "acted":
-      return matchingActs(condition, world, player).length > 0;
     case "earned":
       return player.awarded.includes(condition.point);
-    case "sensed":
-    case "sound-stopped":
-    case "sound-returned":
-    case "dropped":
-      return (
-        world.evidence?.some((fact) => {
-          if (!samePerson(player, fact)) return false;
-          if (condition.is === "dropped")
-            return (
-              fact.is === "acted" &&
-              fact.act === "drop" &&
-              fact.thing === condition.thing &&
-              (condition.space === undefined || condition.space === fact.space)
-            );
-          return (
-            fact.is === condition.is &&
-            ("sound" in condition
-              ? "sound" in fact && condition.sound === fact.sound
-              : "thing" in fact && condition.thing === fact.thing)
-          );
-        }) === true
-      );
     case "score":
       return player.score >= condition.atLeast;
     case "elapsed": {
@@ -357,6 +247,8 @@ function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing):
       return condition.of.some((one) => holdsFor(one, world, playing));
     case "not":
       return !holdsFor(condition.of, world, playing);
+    default:
+      return physicalCondition(condition, world, player);
   }
 }
 

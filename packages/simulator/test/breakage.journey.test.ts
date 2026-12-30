@@ -247,7 +247,7 @@ it("keeps masses whole and splits by material", async () => {
     id: "door",
     name: "Door",
     mass: 30001,
-    material: "oak planks",
+    material: "oak",
     size: "fixed" as const,
   };
   const pieces = piecesOf(door, 0);
@@ -268,7 +268,7 @@ it("keeps masses whole and splits by material", async () => {
       heap: true,
     }),
   ]);
-  const hammer = { mass: 3000, material: "ash and iron" };
+  const hammer = { mass: 3000, material: "iron" };
   expect(blowSteps(hammer, { mass: 30000, material: "oak" })).toBe(2);
   expect(blowSteps({ mass: 500, material: "willow" }, { mass: 30000, material: "oak" })).toBe(0);
   expect(blowSteps(hammer, { mass: 300, material: "glass" })).toBe(3);

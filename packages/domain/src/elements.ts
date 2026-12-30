@@ -1,11 +1,11 @@
 // package-export: *
 
 import { z } from "zod";
+import type { AmountsPolicy } from "./amounts.js";
 import type { WorldState } from "./world.js";
 
 export const FACT_WETNESS = ["dry", "damp", "soaked"] as const;
 export const FACT_HEATS = ["frozen", "cold", "warm", "hot", "burning", "charred"] as const;
-export const FACT_POURABLES = ["water", "oil", "grain"] as const;
 /** How a material takes water and fire, each class with what it means to whoever sorts one. */
 export const ELEMENT_CLASSES = [
   { name: "tinder", means: "Soaks through at once and burns away fast, like paper or straw." },
@@ -19,7 +19,7 @@ export type ElementClass = (typeof ELEMENT_CLASSES)[number]["name"];
 
 export type Wetness = (typeof FACT_WETNESS)[number];
 export type Heat = (typeof FACT_HEATS)[number];
-export type Pourable = (typeof FACT_POURABLES)[number];
+export type Pourable = string;
 
 export interface ThingElements {
   readonly wetness: Wetness;
@@ -57,7 +57,7 @@ export type MaterialExposure = {
 
 export type ElementChange =
   | { readonly kind: "caught"; readonly objectId: string }
-  | { readonly kind: "put-out"; readonly objectId: string; readonly by: "water" | "rain" }
+  | { readonly kind: "put-out"; readonly objectId: string; readonly by: string }
   | {
       readonly kind: "burned";
       /** Private link from a living support to the resulting falls. */
@@ -83,7 +83,7 @@ export type ElementChange =
       readonly spaceId: string;
       readonly substance: Pourable;
       readonly amount: number;
-      /** A liquid soaks in; grain lies where it fell. */
+      /** A liquid soaks in. Dry goods lie where they fell. */
       readonly soaked: boolean;
     };
 
@@ -117,6 +117,7 @@ export function withWaterBodies(
 
 /** Compiled at genesis and updated on material births, placements and removals. */
 export interface WorldElements extends Elements {
+  readonly pours?: AmountsPolicy["pours"];
   readonly waters?: readonly WaterBody[];
   readonly ties?: readonly {
     readonly id: string;

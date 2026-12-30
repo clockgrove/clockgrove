@@ -23,9 +23,13 @@ export async function editVisitorPolicy(
   manifest.policies.find((p: Json) => p.path === policyPath).sha256 = await sha256Hex(
     resources[policyPath],
   );
+  return pinVisitorSeed(source);
+}
+
+export async function pinVisitorSeed(source: FixtureSource) {
   const seed = await previewSeedProjection(source, { sha256: sha256Hex });
   if (!seed.ok) throw new Error(JSON.stringify(seed.error));
-  manifest.expectedSeedProjectionHash = seed.value.actual;
+  source.manifest.expectedSeedProjectionHash = seed.value.actual;
   return source;
 }
 
@@ -215,9 +219,12 @@ export async function writeLighthouseGame(
   layout: "cyclic" | "trap" | "forward" | "forward-with-desk-strikes",
   stateConditions?: ReturnType<typeof parseVisitorPolicy>["stateConditions"],
   opening?: string,
+  facts?: readonly object[],
 ) {
   const forward = layout === "forward" || layout === "forward-with-desk-strikes";
-  const source = await lighthouseSource((policy) => ({
+  const source = await buildVisitorWorldSource();
+  if (facts) source.manifest.facts = facts;
+  await editVisitorPolicy(source, (policy) => ({
     ...policy,
     game,
     ...(stateConditions && { stateConditions }),

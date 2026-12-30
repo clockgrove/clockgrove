@@ -42,13 +42,9 @@ it("asks before a flame sets unmarked wood alight", async () => {
   const objectId = "beacon.hammer",
     targetId = "beacon.desk";
   const source = await chairSource({ fire: true }, [
+    { subject: objectId, fact: "material", status: "confirmed", value: "pine" },
     { subject: objectId, fact: "heat", status: "confirmed", value: "burning" },
   ]);
-  source.manifest.elementClasses = ["ash and iron", "pine"].map((material) => ({
-    material,
-    class: "wood",
-    status: "confirmed",
-  }));
   const world = await living(await editVisitorPolicy(source, (policy) => policy));
   await world.join("ada");
   await world.play(["ada", chairInputs[0]]);
