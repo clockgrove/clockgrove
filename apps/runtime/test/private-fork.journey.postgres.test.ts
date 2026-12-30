@@ -98,11 +98,31 @@ it("undoes live before materialization and unwinds only the copy's acts", async 
     const { branchTimelineId } = await fork("copy");
     expect((await undo("undo-live", live)).value).toMatchObject({ undone: { acts: 1 } });
     const timelineId = await playCopy(fixture, world, branchTimelineId);
-    const drop = (key: string) =>
-      submit(key, { kind: "drop", objectId }, null, identity, undefined, timelineId);
+    const revision = async (line: string) =>
+      BigInt(
+        await sql(`SELECT revision FROM clockgrove.partition_states WHERE timeline_id='${line}'`),
+      );
+    const drop = async (key: string) =>
+      submit(
+        key,
+        { kind: "drop", objectId },
+        await revision(timelineId),
+        identity,
+        undefined,
+        timelineId,
+      );
     expect((await drop("branch-drop")).value).toMatchObject({ inventory: [] });
     expect(
-      (await submit("branch-walk", "north", null, identity, undefined, timelineId)).value,
+      (
+        await submit(
+          "branch-walk",
+          "north",
+          await revision(timelineId),
+          identity,
+          undefined,
+          timelineId,
+        )
+      ).value,
     ).toMatchObject({ visitorSpaceId: "beacon.gallery" });
     for (const key of ["undo-walk", "undo-drop"])
       expect((await undo(key, timelineId)).value).toMatchObject({ undone: { acts: 1 } });
@@ -113,7 +133,9 @@ it("undoes live before materialization and unwinds only the copy's acts", async 
       inventory: [],
       visitorSpaceId: "beacon.hall",
     });
-    expect((await submit("pick-again", { kind: "pickup", objectId })).value).toMatchObject({
+    expect(
+      (await submit("pick-again", { kind: "pickup", objectId }, await revision(live))).value,
+    ).toMatchObject({
       inventory: [objectId],
     });
   });
