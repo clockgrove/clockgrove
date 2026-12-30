@@ -27,7 +27,13 @@ it("seeds fuel and leaves authored ignition off unless declared", async () => {
     expect(state.elements).toMatchObject({
       fire,
       covered: [],
-      fuels: [{ id: rag, material: "cloth" }],
+      fuels: [
+        { id: rag, material: "cloth" },
+        { id: "beacon.chair", material: "wood" },
+        { id: "beacon.desk", material: "wood" },
+        { id: "beacon.glass", material: "hard" },
+        { id: "beacon.hammer", material: "hard" },
+      ],
       things: { [rag]: { heat: fire ? "burning" : "hot", wetness: "dry" } },
     });
   }

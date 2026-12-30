@@ -47,12 +47,20 @@ held by `receiveId`. That pile can start empty. Rent goes from player to till wi
 goods. These declarations schedule no transfers. The resident must have needs or a
 conversation mode. Keep the resident, till and any stock or receiving pile in one place.
 
-For work without a delivery, replace the wages offer's `receiveId` with a service
-and a placed target. Use the damaged object for `mend` or the plot's plant for
-`plot-water`. Declare only one wage per service and target.
+For wages earned by an ordinary act, replace `receiveId` with `when`.
 
 ```json
-{ "id": "desk", "purpose": "wages", "name": "Mend the desk", "actorId": "yard.cooper", "tillId": "yard.till", "service": "mend", "targetId": "yard.desk", "amount": 4 }
+{ "id": "desk", "purpose": "wages", "name": "Mend the desk", "actorId": "yard.cooper", "tillId": "yard.till", "when": { "is": "acted", "act": "mend", "thing": "yard.desk" }, "amount": 4 }
 ```
 
-Each completed act earns the stated amount, independent of the quantity poured.
+Use a declared visitor act and optionally its resolved subject. For example,
+`plot-water` names the plant and pays per pour. To pay for bringing a person
+out, use `{"is":"thing-in","thing":"yard.keeper","space":"yard.refuge"}`.
+The [game conditions](../../world-pack-sdk/docs/visitor-policy/games.md)
+`dropped`, `thing-inside`, `thing-state`, `amount`, `player-in` and `player-holds`
+also work. Combine them with `all`, `any` and `not` up to 64 nodes per offer.
+
+The first matching resident present after the act pays when the condition
+becomes true. A completed act supplies fresh evidence each time. A standing
+condition pays again only after it ceases to hold. Declare each condition
+once per resident.

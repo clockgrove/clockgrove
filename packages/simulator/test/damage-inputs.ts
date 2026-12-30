@@ -35,7 +35,7 @@ const CHAIR_FACTS: PlainFactRecord[] = [
   fact("beacon.glass", "mass", 200),
   fact("beacon.glass", "material", "glass"),
   fact("beacon.hammer", "mass", 3000),
-  fact("beacon.hammer", "material", "ash and iron"),
+  fact("beacon.hammer", "material", "iron"),
   fact("visitor", "mends", ["wood"]),
 ];
 
@@ -77,7 +77,7 @@ const FACTS: PlainFactRecord[] = [
     { subject: full(id), fact: "material", status: "confirmed", value: "oak" } as const,
   ]),
   { subject: "beacon.hammer", fact: "mass", status: "confirmed", value: 3000 },
-  { subject: "beacon.hammer", fact: "material", status: "confirmed", value: "ash and iron" },
+  { subject: "beacon.hammer", fact: "material", status: "confirmed", value: "iron" },
 ];
 
 export async function buildingSource(mode: "living" | "turn" = "living") {
@@ -108,6 +108,9 @@ export async function buildingSource(mode: "living" | "turn" = "living") {
     };
     manifest.actors.push({ id: full(id), ...(await write(`actors/${id}.json`, actor)) });
   }
+  manifest.facts = FACTS.sort((x, y) =>
+    `${x.subject} ${x.fact}` < `${y.subject} ${y.fact}` ? -1 : 1,
+  );
   await editVisitorPolicy(source, (policy) => ({
     ...policy,
     entities: [
@@ -129,9 +132,6 @@ export async function buildingSource(mode: "living" | "turn" = "living") {
       })),
     ),
   }));
-  manifest.facts = FACTS.sort((x, y) =>
-    `${x.subject} ${x.fact}` < `${y.subject} ${y.fact}` ? -1 : 1,
-  );
   return source;
 }
 
@@ -149,7 +149,14 @@ export async function chairSource(
   carrying = false,
   open: readonly string[] = [],
 ) {
-  const source = await lighthouseSource((policy) => ({
+  const source = await buildVisitorWorldSource();
+  const replaced = (entry: PlainFactRecord) =>
+    facts.some(({ subject, fact }) => subject === entry.subject && fact === entry.fact);
+  const key = ({ subject, fact }: PlainFactRecord) => `${subject}\u0000${fact}`;
+  source.manifest.facts = [...CHAIR_FACTS.filter((entry) => !replaced(entry)), ...facts]
+    .filter((entry) => entry.value !== undefined)
+    .sort((a, b) => (key(a) < key(b) ? -1 : 1));
+  await editVisitorPolicy(source, (policy) => ({
     ...policy,
     ...(carrying && { carrying: true as const }),
     entities: policy.entities.map(edit),
@@ -164,11 +171,5 @@ export async function chairSource(
       ],
     },
   }));
-  const replaced = (entry: PlainFactRecord) =>
-    facts.some(({ subject, fact }) => subject === entry.subject && fact === entry.fact);
-  const key = ({ subject, fact }: PlainFactRecord) => `${subject}\u0000${fact}`;
-  source.manifest.facts = [...CHAIR_FACTS.filter((entry) => !replaced(entry)), ...facts]
-    .filter((entry) => entry.value !== undefined)
-    .sort((a, b) => (key(a) < key(b) ? -1 : 1));
   return source;
 }

@@ -80,8 +80,8 @@ only with full sight of the transaction. Their story reports the quantity and un
 price. Each resident takes their latest story on departure, arrival or return.
 Rent and wages produce no sale story or sale episode.
 
-For a service wage, hold a purse and perform the ordinary `mend` or `plot-water`
-act. The resident and till must be present. The first eligible held purse in
+For a service wage, hold a purse and complete the [posted work](../../domain/docs/shops.md).
+The performer must finish in the resident's room with the till available. The first eligible held purse in
 object id order receives the wage. If none can receive it, the work is refused
-without spending materials. The work event records its payment for replay.
+without spending materials. A following commons event records payment for replay in the same commit.
 There is no separate `shop-work` claim for services.

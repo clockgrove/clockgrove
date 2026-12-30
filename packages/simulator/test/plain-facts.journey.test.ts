@@ -21,12 +21,12 @@ import {
 } from "../src/index.js";
 import { temporaryDirectory } from "./cli/helpers.js";
 import { sha256Hex } from "./fixtures/lamp-hall.js";
-import { lighthouseSource } from "./fixtures/winnability.js";
+import { lighthouseSource, pinVisitorSeed } from "./fixtures/winnability.js";
 
 const ports = { sha256: sha256Hex };
 const packPorts = createSimulatorPackPorts(ports);
-const SECRET = "PLANTED-SECRET-MATERIAL";
-const OTHER_ROOM = "PLANTED-OTHER-ROOM";
+const SECRET = "porcelain";
+const OTHER_ROOM = "terracotta";
 const text = (value: unknown) =>
   JSON.stringify(value, (_, v) => (typeof v === "bigint" ? `${v}n` : v));
 const hammer = decodeOpaqueId("beacon.hammer", "ObjectId");
@@ -38,7 +38,14 @@ function scripted() {
     propose: async (request) => {
       requests.push(request);
       if (request.subject !== "beacon.hammer") return { kind: "failed", code: "no-answer" };
-      const values = { mass: 3000, size: "hand", material: "ash and iron" };
+      const values = {
+        mass: 3000,
+        size: "hand",
+        material: "iron",
+        holds: "juice",
+        amount: 1,
+        capacity: 2,
+      };
       return { kind: "proposed", values: { ...values, condition: "chipped at the claw" } };
     },
   };
@@ -60,6 +67,7 @@ async function play(
   source: Awaited<ReturnType<typeof lighthouseSource>>,
   edit: (state: Seeded["bundle"]["state"]) => Seeded["bundle"]["state"] = (state) => state,
 ) {
+  await pinVisitorSeed(source);
   const { artifact } = await build(source);
   const seeded = await seedGenesis({ artifact, source }, ports);
   if (!seeded.ok) throw new Error(JSON.stringify(seeded.error));
@@ -96,9 +104,9 @@ it("proposes a hammer's facts once, then tells a visitor only what they could se
     kind: "thing",
     name: "Hammer",
     description: "A claw hammer with a worn ash handle.",
-    facts: ["mass", "size", "material", "condition", "heldBy", "restsOn", "bears", "moves"],
+    facts: ["mass", "size", "condition", "heldBy", "restsOn", "bears", "moves"],
   });
-  expect(built.facts).toHaveLength(112);
+  expect(built.facts).toHaveLength(101);
   expect(built.facts.filter(({ subject }) => subject === "beacon.hammer")).toEqual([
     { subject: "beacon.hammer", fact: "bears", status: "proposed" },
     {
@@ -109,12 +117,11 @@ it("proposes a hammer's facts once, then tells a visitor only what they could se
     },
     { subject: "beacon.hammer", fact: "heldBy", status: "proposed" },
     { subject: "beacon.hammer", fact: "mass", status: "proposed", value: 3000 },
-    { subject: "beacon.hammer", fact: "material", status: "proposed", value: "ash and iron" },
     { subject: "beacon.hammer", fact: "moves", status: "proposed" },
     { subject: "beacon.hammer", fact: "restsOn", status: "proposed" },
     { subject: "beacon.hammer", fact: "size", status: "proposed", value: "hand" },
   ]);
-  expect(built.facts.filter((entry) => entry.value !== undefined)).toHaveLength(4);
+  expect(built.facts.filter((entry) => entry.value !== undefined)).toHaveLength(3);
   for (const again of [port, scripted().port]) {
     expect((await build(built.source, again)).artifact).toEqual(built.artifact);
   }
@@ -125,7 +132,6 @@ it("proposes a hammer's facts once, then tells a visitor only what they could se
     "beacon.hammer mass": { status: "confirmed" },
     "beacon.hammer size": { status: "confirmed", value: "palm" },
     "beacon.hammer condition": { status: "sealed" },
-    "beacon.hammer material": { status: "confirmed", value: SECRET, secret: true },
     "beacon.hammer restsOn": { status: "confirmed", value: "the flagstones" },
     "beacon.hall light": { status: "confirmed", value: "bright" },
     "beacon.hall weather": { status: "confirmed", value: "dry and still" },
@@ -133,7 +139,20 @@ it("proposes a hammer's facts once, then tells a visitor only what they could se
     "beacon.gallery weather": { status: "confirmed", value: OTHER_ROOM },
   };
   recorded.manifest.facts = [
-    ...built.facts.map((entry) => ({ ...entry, ...edits[`${entry.subject} ${entry.fact}`] })),
+    ...built.facts.flatMap((entry) => [
+      { ...entry, ...edits[`${entry.subject} ${entry.fact}`] },
+      ...(entry.subject === "beacon.hammer" && entry.fact === "mass"
+        ? [
+            {
+              subject: entry.subject,
+              fact: "material",
+              status: "confirmed",
+              value: SECRET,
+              secret: true,
+            },
+          ]
+        : []),
+    ]),
     { subject: "visitor", fact: "senses", status: "sealed", value: ["sight", "touch", "hearing"] },
     { subject: "visitor", fact: "strength", status: "confirmed", value: "strong" },
   ];
@@ -338,7 +357,7 @@ it("names facts by the scene's handles, in the dark too, and a lift tells only w
   }));
   dark.manifest.facts = [
     confirmed("beacon.hammer", "mass", 3000),
-    confirmed("beacon.hammer", "material", "ash and iron"),
+    confirmed("beacon.hammer", "material", "iron"),
     confirmed("beacon.hammer", "size", "hand", true),
   ];
   const groping = (await play(dark)).session;
@@ -356,12 +375,12 @@ it("names facts by the scene's handles, in the dark too, and a lift tells only w
       subject: found.id,
       fact: "material",
       senses: ["touch", "smell"],
-      value: "ash and iron",
-      words: "It is made of ash and iron.",
+      value: "iron",
+      words: "It is made of iron.",
     },
   ]);
   expect(examineText(felt, found.id, "touch", groping.scene().things)).toBe(
-    "It has some weight to it. It is made of ash and iron.",
+    "It has some weight to it. It is made of iron.",
   );
   // Lifted by its public name, the secret is told under the handle the scene shows it by.
   const lifted = groping.act({ kind: "pickup", objectId: decodeOpaqueId("Hammer", "ObjectId") });

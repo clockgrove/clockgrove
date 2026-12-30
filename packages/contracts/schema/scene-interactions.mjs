@@ -107,7 +107,10 @@ export const interactionSchemas = {
   GiftRequest: z.strictObject({
     ...resourceIntent,
     fromObjectId: id,
-    resourceKind: z.enum(["food", "water"]),
+    resourceKind: z
+      .string()
+      .max(64)
+      .regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u),
   }),
   GiftReceipt: resourceReceipt({ fromObjectId: id, audience: target("gift") }),
   SayRequest: z.strictObject({
