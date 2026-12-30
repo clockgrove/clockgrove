@@ -40,7 +40,7 @@ in a private working directory outside the web demo.
     "actLengths": {"move": 1000},
     "fastenings": [{
       "id": "curtain", "kind": "lock", "on": {"spaceId": "stage.wings", "exit": "onstage"},
-      "word": "Gossamer", "withstands": 10
+      "word": "Gossamer", "withstands": 100
     }],
     "games": [{
       "id": "cue", "name": "The last cue", "about": "Raise the curtain and enter.",
@@ -79,7 +79,8 @@ in a private working directory outside the web demo.
 - The bell belongs to this game. Each move uses the whole one-second round.
   A together phase waits for everyone, here the single stagehand, then cycles.
   The play clock advances at settlement. Leaving the dock keeps the seat.
-- The lock covers the paired exits. Check that the win uses the word. A sealed lock would require a key instead.
+- The lock covers the paired exits. Choose 100 kg-force to resist even a strong
+  unaided push. Check that the win uses the word. A sealed lock would need a key.
   A spoken cue can be overheard. Never supply the word to another player
   just because it appears in the author's solution.
 - Tie the hint ladder to the point so help skips it once earned. Give a

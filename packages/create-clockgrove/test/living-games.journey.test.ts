@@ -26,7 +26,7 @@ const routes = [
   rescue,
 ];
 
-async function install() {
+it("builds every installed living declaration, wins each puzzle and checks the assistant's task responses", async () => {
   const cwd = await mkdtemp(join(process.env.TMPDIR ?? tmpdir(), "living-games-"));
   onTestFinished(() => rm(cwd, { recursive: true, force: true }));
   const { commands } = JSON.parse(
@@ -50,11 +50,6 @@ async function install() {
       },
     ),
   );
-  return { cwd, commands };
-}
-
-it("builds every installed living declaration, wins each puzzle and checks the assistant's task responses", async () => {
-  const { cwd, commands } = await install();
   function run(...args: string[]) {
     const result = spawnSync(commands.clockgrove[0], ["pack", ...args], { cwd, encoding: "utf8" });
     expect(result.status, result.stdout + result.stderr).toBe(0);
@@ -138,10 +133,10 @@ it("builds every installed living declaration, wins each puzzle and checks the a
     expect(stdout).toMatch(win);
     expect(stdout.replace('"status":"ok"', '"status":"failed"')).not.toMatch(win);
   }
+  await prepareRelease(cwd, commands.clockgrove[0]);
 });
 
-it("wins the theatre round and Bellwater duet and prepares a private release locally", async () => {
-  const { cwd, commands } = await install();
+async function prepareRelease(cwd: string, cli: string) {
   const guide = await readFile(
     join(cwd, ".agents/skills/make-a-world/references/curtain.md"),
     "utf8",
@@ -152,7 +147,7 @@ it("wins the theatre round and Bellwater duet and prepares a private release loc
   expect(game.turns.phases).toMatchObject([{ rule: "together", waitFor: "everyone" }]);
   expect(game.players.roles).toEqual(["world-guest"]);
   await writeFile(join(cwd, "curtain.json"), JSON.stringify(draft));
-  await symlink(commands.clockgrove[0], join(cwd, "clockgrove"));
+  await symlink(cli, join(cwd, "clockgrove"));
   const checkout = join(import.meta.dirname, "../../..");
   await symlink(join(checkout, "node_modules/wrangler"), join(cwd, "wrangler"), "dir");
   const options = {
@@ -163,6 +158,7 @@ it("wins the theatre round and Bellwater duet and prepares a private release loc
       checkout,
       HOME: cwd,
       NODE_PATH: cwd,
+      NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE,
       TMPDIR: cwd,
       GIT_CONFIG_NOSYSTEM: "1",
       GIT_AUTHOR_NAME: "Author",
@@ -209,4 +205,4 @@ it("wins the theatre round and Bellwater duet and prepares a private release loc
       ),
     ).result.ending,
   ).toBe("encore");
-});
+}
