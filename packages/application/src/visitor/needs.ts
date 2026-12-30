@@ -58,11 +58,12 @@ function helped(act: VisitorAct, open: OpenGame, person: Holder) {
   const here = act.locked.visitorAnchor ?? act.spaceId;
   const friend = (helper: Holder, player?: VisitorIdentity) => {
     if (helper.kind !== "persona" || sameHolder(helper, person)) return false;
-    const body = state.visitors?.find((one) => one.personaId === helper.personaId);
-    return (
-      body?.spaceId === here &&
-      (!player || samePerson(body, player)) &&
-      open.players.some((one) => one.status === "playing" && samePerson(one, body))
+    return state.visitors?.some(
+      (body) =>
+        body.personaId === helper.personaId &&
+        body.spaceId === here &&
+        (!player || samePerson(body, player)) &&
+        open.players.some((one) => one.status === "playing" && samePerson(one, body)),
     );
   };
   return (

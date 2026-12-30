@@ -583,6 +583,13 @@ it("requires living tools, lessons, empty hands and accepted help on resolved ac
   expect(
     (await world.act("bo", "visitor.commons", { action: { kind: "accept-hold", holdId } })).refusal,
   ).toBeUndefined();
+  // A nonplayer sharing Bo's persona appears before the visitor who accepted.
+  const other = {
+    ...world.body("bo")!,
+    principalId: "other-player",
+    worldMembershipId: "other-member",
+  };
+  world.set((state) => ({ ...state, visitors: [other, ...state.visitors!] }));
   expect((await world.act("ada", "visitor.mobility", { action: pickup })).refusal).toBeUndefined();
   expect(world.thing(pickup.objectId)?.heldBy).toEqual({ kind: "persona", personaId: PLAYERS.ada });
 });
