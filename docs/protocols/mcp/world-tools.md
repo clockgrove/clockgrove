@@ -5,6 +5,8 @@
 - `command_receipt` requires `runtime:world-inspect` and causal inspector privacy.
 - `model_call_search` audits [Talk/background searches](../runs.md#inspector-api).
 - `run_receipt`, `run_search` provide audited, rate-limited [run inspection](../runs.md#inspector-api) with participant-only payloads.
+- `world_copy_point` takes the live scope, `version: 1` and your own `commandId` to locate a public act without inspector access.
+- `world_fork` opens a [copy](../timelines.md#opening-an-earlier-point) with the live scope, `version: 1`, `forkRequestId` and `journalPosition` from `world_journal`. Use the returned scope to play. `world_close_copy` takes the live scope, `version: 1` and `branchTimelineId`.
 - `world_journal` (audited, rate-limited), `runtime_state` (redacted, RLS) require `runtime:world-inspect` and `operator_evidence`.
 - `event_why` explains events/commands/schedules via public decision evidence.
 - `command_submit` accepts typed [world commands](../runtime-world-commands.md) with `runtime:world-command` or clock grants (clock controls).
@@ -19,6 +21,7 @@ Only successful single-world reads include owner-only same-origin `debugger` pat
 `/worlds/{tenantId}/{worldId}/{timelineId}/{spaceId}`.
 
 - `world_status` `?debugger`.
+- `world_fork` opens a [copy](../timelines.md#opening-an-earlier-point) with the live scope, `version: 1`, `forkRequestId` and `journalPosition` from `world_journal`. Use the returned scope to play. `world_close_copy` takes the live scope, `version: 1` and `branchTimelineId`.
 - `world_journal`, `command_receipt`, `event_why` `?debugger=journal` plus `&event=<eventId>` for events.
 - `entity_inspect` `?debugger=actors&actor=<objectId>`.
 - `run_search`, `run_receipt`, `model_call_search` `?debugger=runs` plus `&run=<runId>`.
