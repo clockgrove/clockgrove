@@ -115,7 +115,7 @@ Set the shell variable `checkout` to the absolute path of that checkout.
 From your private workspace, copy, build and replay the shared solution.
 
 ```sh
-cp -R "$checkout/examples/world-packs/bellwater" bellwater-copy
+node -e 'require("node:fs").cpSync(process.argv[1], "bellwater-copy", {recursive:true, force:false, errorOnExist:true})' "$checkout/examples/world-packs/bellwater"
 clockgrove pack build --pack bellwater-copy --out bellwater.json
 clockgrove pack walkthrough --pack bellwater-copy --game bellwater --steps "$(cat bellwater-copy/walkthrough-two.json)"
 ```
@@ -128,7 +128,8 @@ only to the traveller unless they tell their partner what happened.
 ## Prepare the private release locally
 
 Return to the theatre workspace. Check the finished pack. In a clean local
-Git repository named `world` on main (use your scaffold for private publishing), keep the draft, pack and win under a private source directory,
+Git repository named `world` on main (use your scaffold for private publishing),
+keep the draft, pack and win under a private source directory,
 separate from the demo's pack and web output. Only give repository access to
 trusted authors. Anyone with the source or its history can read the cue.
 Keep reports, transcripts, feedback and credentials outside this checkout.
@@ -136,8 +137,7 @@ Review the files and history, including any existing remotes, before proceeding.
 
 ```sh
 clockgrove pack check --pack curtain-pack
-mkdir world/curtain
-cp -R curtain.json curtain-pack win.json world/curtain/
+node -e 'const fs = require("node:fs"); fs.mkdirSync("world/curtain"); for (const name of ["curtain.json","curtain-pack","win.json"]) fs.cpSync(name, "world/curtain/"+name, {recursive:true})'
 git -C world add -- curtain
 git -C world diff --cached --stat
 ```
@@ -150,8 +150,7 @@ Never copy the artifact, solution, policy, logs or source to a public directory.
 git -C world commit -m "Keep the checked theatre and its winning walk"
 git -C world status --porcelain
 git -C world remote
-mkdir invitation
-printf '%s\n' 'The last cue — Can you raise the curtain before your entrance?' > invitation/README.txt
+node -e 'const fs = require("node:fs"); fs.mkdirSync("invitation"); fs.writeFileSync("invitation/README.txt", "The last cue — Can you raise the curtain before your entrance?\n")'
 ```
 
 Stop here. Publishing needs separate approval for a named **private** repository.
