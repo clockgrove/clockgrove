@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { scoresOf, standing } from "./living-score.mjs";
 
-// Only structured play_act fields can cross from a private transcript to a golden.
+// Only structured play tool fields can cross from a private transcript to a golden.
 // The nested fields cover standing instructions and sealed visitor commands.
 const fields = new Set(
   `kind exit act use knowHow task word count until minutes allowSkip result
@@ -10,7 +10,7 @@ const fields = new Set(
   objectId containerId toolId targetId characterId target thingId toId personId personaId
   placeId place thing with into to withObjectId spaceId recipeId settingId optionId proposalId
   tradeId holdingId pileId pieceIds pieceId stockId tillId purseId receiveId plotId sourceObjectId
-  admit gameId confirm talkId retry materialId goodsId offerId stockTag quote undoId answer peer follow stepOut`.split(
+  admit gameId confirm talkId retry materialId goodsId offerId stockTag quote undoId answer point peer follow stepOut`.split(
     /\s+/u,
   ),
 );
@@ -55,10 +55,23 @@ export function remember(visitor, answer, step) {
   /** @param {any} node */
   function visit(node) {
     if (!node || typeof node !== "object") return;
+    if (typeof node.stockId === "string" && typeof node.stockTag === "string") {
+      const tags = visitor.stock.get(node.stockId) ?? [];
+      if (tags.at(-1) !== node.stockTag) tags.push(node.stockTag);
+      visitor.stock.set(node.stockId, tags);
+    }
     for (const [key, value] of Object.entries(node)) {
-      if (typeof value === "string" && (key === "id" || key.endsWith("Id")))
+      if (typeof value === "string" && (key === "id" || key.endsWith("Id") || entities.has(key)))
         visitor.seen.add(value);
-      else visit(value);
+      else if (
+        Array.isArray(value) &&
+        (key.endsWith("Ids") || key === "inventory" || entities.has(key))
+      ) {
+        for (const item of value) {
+          if (typeof item === "string") visitor.seen.add(item);
+          else visit(item);
+        }
+      } else visit(value);
     }
   }
   for (const game of [...(answer.playing ?? []), ...(answer.invitations ?? [])])
@@ -72,13 +85,10 @@ export function remember(visitor, answer, step) {
       [answer.hint.gameId, answer.hint.action.quote].join("\0"),
       answer.hint.level,
     );
-  visit(answer.plot);
-  visit(answer.look);
-  visit(answer.items);
-  visit(answer.outcome);
-  visit(answer.may);
-  visit(answer.playing);
-  visit(answer.invitations);
+  if (answer.roster) visitor.roster = true;
+  if (answer.may?.act) visitor.acts = answer.may.act;
+  visit(answer);
+  if (step && answer.outcome?.thingId) visitor.created.set(answer.outcome.thingId, step);
   if (step) visitor.receipts.set(step, answer.outcome);
 }
 
@@ -88,6 +98,11 @@ export function visitorOf(joined) {
     id: joined.personaId ?? joined.guestId ?? joined.look?.selfId,
     token: joined.token,
     crossing: false,
+    away: false,
+    roster: false,
+    acts: [],
+    stock: new Map(),
+    created: new Map(),
     here: new Set(),
     known: new Map(),
     games: new Map(),
@@ -138,13 +153,24 @@ function visible(field, visitor, visitors) {
 
 const dynamic = new Set(["tradeId", "proposalId", "pieceId", "pieceIds"]);
 
+// Some choices arrive only as complete acts, without a named game, offer or piece.
+/** @param {Data} visitor @param {string} kind @param {string} key */
+function offeredId(visitor, kind, key) {
+  const ids = new Set();
+  for (const act of visitor.acts) {
+    if (act.kind !== kind) continue;
+    for (const id of [act[key]].flat()) if (typeof id === "string") ids.add(id);
+  }
+  if (ids.size === 1) return ids.values().next().value;
+}
+
 /** @param {string} field @returns {never} */
 function unsupported(field) {
   throw new Error("cannot save field " + field);
 }
 
-/** @param {Data} input @param {Data} visitor @param {Data[]} visitors @param {number} step @param {boolean} refused */
-export function project(input, visitor, visitors, step, refused) {
+/** @param {Data} input @param {Data} visitor @param {Data[]} visitors @param {number} step @param {boolean} refused @param {Map<string,string>} [wording] */
+export function project(input, visitor, visitors, step, refused, wording = new Map()) {
   for (const key of Object.keys(input))
     if (
       ![
@@ -191,7 +217,8 @@ export function project(input, visitor, visitors, step, refused) {
             exit: "out-" + step,
             returnExit: "back-" + step,
           };
-          action[field] = labels[/** @type {keyof typeof labels} */ (field)];
+          action[field] =
+            wording.get(step + "." + field) ?? labels[/** @type {keyof typeof labels} */ (field)];
           continue;
         }
         if (!fields.has(field)) unsupported(field);
@@ -200,10 +227,16 @@ export function project(input, visitor, visitors, step, refused) {
       return action;
     }
     if (typeof value !== "string") return value;
-    if (handles.has(key)) {
+    if (key === "stockTag") {
+      const tags = visitor.stock.get(input.action.stockId) ?? [];
+      const index = tags.lastIndexOf(value);
+      if (index < 0) unsupported(key);
+      return { previous: tags.length - 1 - index };
+    }
+    if (handles.has(key) || key === "undoId") {
       for (const [step, receipt] of visitor.receipts)
         if (receipt?.[key] === value) return { receipt: step };
-      unsupported(key);
+      if (key !== "undoId") unsupported(key);
     }
     if (
       refused &&
@@ -211,21 +244,22 @@ export function project(input, visitor, visitors, step, refused) {
       (entities.has(key) || dynamic.has(key) || key === "gameId")
     )
       return value;
-    if (key === "gameId") {
-      const game = visitor.games.get(value);
-      if (!game) unsupported(key);
-      return { game };
-    }
-    if (key === "undoId") {
-      if (visitor.look.undo?.undoId !== value) unsupported(key);
-      return { pending: true };
-    }
-    if (dynamic.has(key)) {
-      const choices = visible(key, visitor, visitors);
-      const match = choices.find((entry) => entry.id === value)?.match;
-      if (!match || choices.filter((entry) => isDeepStrictEqual(entry.match, match)).length !== 1)
-        unsupported(key);
-      return { match };
+    if (key === "gameId" || dynamic.has(key) || key === "undoId") {
+      const game = key === "gameId" && visitor.games.get(value);
+      if (game) return { game };
+      if (key === "undoId" && visitor.look.undo?.undoId === value) return { pending: true };
+      if (dynamic.has(key)) {
+        const choices = visible(key, visitor, visitors);
+        const match = choices.find((entry) => entry.id === value)?.match;
+        if (match) {
+          if (choices.filter((entry) => isDeepStrictEqual(entry.match, match)).length !== 1)
+            unsupported(key);
+          return { match };
+        }
+      }
+      if (offeredId(visitor, input.action.kind, key) === value) return { offered: true };
+      if (key === "gameId" && visitor.seen.has(value)) return { game: true };
+      unsupported(key);
     }
     if (entities.has(key)) {
       if (value === visitor.id) return { self: true };
@@ -234,15 +268,20 @@ export function project(input, visitor, visitors, step, refused) {
         if (!visitor.seen.has(value)) unsupported(key);
         return { player: slot + 1 };
       }
+      const created = visitor.created.get(value);
+      if (created) return { created };
       const reference = visitor.known.get(value);
       if (reference) {
         const scope = key === "want" ? visitor.known.keys() : visitor.here;
         const matches = [...scope].filter((id) => same(visitor.known.get(id), reference));
+        if (!matches.length && visitor.seen.has(value)) return value;
         if (matches.length !== 1 || matches[0] !== value) unsupported(key);
         return { ...reference };
       }
       if ([...visitor.here].filter((id) => visitor.known.get(id)?.name === value).length > 1)
         unsupported(key);
+      // Some answers (including may.act) identify a pack operand without naming it.
+      if (visitor.seen.has(value)) return value;
       // Only amount trades may use a resource kind instead of an observed thing.
       if (["give", "want"].includes(key) && input.action[key + "Quantity"] !== undefined)
         return value;
@@ -287,6 +326,22 @@ export function bind(action, visitor, visitors, games, here) {
   function resolve(key, value) {
     if (Array.isArray(value)) return value.map((item) => resolve(key, item));
     if (!value || typeof value !== "object") return value;
+    if (value.offered) {
+      const id = offeredId(visitor, action.kind, key);
+      if (!id) throw new Error("expected one offered " + key);
+      return id;
+    }
+    if (value.created !== undefined) {
+      const id = visitor.receipts.get(value.created)?.thingId;
+      if (!id) throw new Error("missing thing from step " + value.created);
+      return id;
+    }
+    if (key === "stockTag" && value.previous !== undefined) {
+      const stock = resolve("stockId", action.stockId);
+      const tag = visitor.stock.get(stock)?.at(-1 - value.previous);
+      if (!tag) throw new Error("missing stock quote");
+      return tag;
+    }
     if (value.receipt !== undefined) {
       const handle = visitor.receipts.get(value.receipt)?.[key];
       if (!handle) throw new Error(`missing ${key} from step ${value.receipt}`);
@@ -333,8 +388,8 @@ export function bind(action, visitor, visitors, games, here) {
 }
 
 /** @param {any[]} calls @param {(look:any,known:Map<string,any>)=>any} lookAt
- * @param {(answer:any)=>any} observe @returns {any[]|null} */
-export function livingSteps(calls, lookAt, observe) {
+ * @param {(answer:any)=>any} observe @param {Map<string,string>} [wording] @returns {any[]|null} */
+export function livingSteps(calls, lookAt, observe, wording) {
   const { win } = standing(calls);
   if (!win) return null;
   const winningWorld = win.worldId ?? win.answer.world?.worldId;
@@ -346,6 +401,7 @@ export function livingSteps(calls, lookAt, observe) {
   // A renamed object can reappear in another player's inventory or room.
   // Replace the same authored label everywhere it recurs in the public observations.
   const labels = new Map();
+  const descriptions = new Map();
   // Two rooms may both have an exit called "back". Scope both directions to their source.
   const exits = new Map();
   const rooms = new Map();
@@ -409,7 +465,7 @@ export function livingSteps(calls, lookAt, observe) {
         }
         action = returning
           ? { kind: "play_join" }
-          : project(input, visitor, visitors, index, outcome?.status === "refused");
+          : project(input, visitor, visitors, index, outcome?.status === "refused", wording);
       } catch (error) {
         throw new Error(`Step ${index} (${kind}): ${error.message}`);
       }
@@ -436,14 +492,18 @@ export function livingSteps(calls, lookAt, observe) {
       } else if (way) {
         action.exit = way.exit;
         if (original.kind === "go" && way.back && look?.place && outcome.status === "committed") {
-          rooms.set(look.place.id, way.name);
+          if (!rooms.has(look.place.id)) rooms.set(look.place.id, way.name);
           exits.set(passage(look.place.id, way.back), { exit: way.returnExit });
         }
       }
-      if (["build", "describe", "name"].includes(original?.kind)) {
-        for (const field of ["name", "description"]) labels.set(original[field], action[field]);
-        if (original.kind === "describe" && outcome.status === "committed")
-          rooms.set(original.spaceId, action.name);
+      if (
+        ["build", "describe", "name"].includes(original?.kind) &&
+        outcome.status === "committed"
+      ) {
+        if (original.name !== undefined) labels.set(original.name, action.name);
+        if (original.description !== undefined)
+          descriptions.set(original.description, action.description);
+        if (original.kind === "describe") rooms.set(original.spaceId, action.name);
       }
       const after = look && lookAt(look, visitor.known);
       if (after) visitor.here = after.ids;
@@ -451,6 +511,7 @@ export function livingSteps(calls, lookAt, observe) {
         player,
         ...(town && index === 1 && { town: true }),
         seated: visitors.length,
+        ...(visitor.roster && { roster: true }),
         action,
         ...(original?.kind === "order" && original.words !== undefined && { wording: true }),
         ...(outcome?.ruling && { ruled: true }),
@@ -462,13 +523,18 @@ export function livingSteps(calls, lookAt, observe) {
           inventory: after?.answer.inventory,
         }),
       };
+      visitor.roster = false;
       steps.push(
         !labels.size
           ? step
           : JSON.parse(
-              JSON.stringify(step, (key, value) => {
+              JSON.stringify(step, function (key, value) {
+                // These labels are already public. Never translate an author's replacement twice.
+                if (this === action && (key === "name" || key === "description")) return value;
+                if (key === "place" && rooms.has(look?.place?.id)) return value;
+                if (key === "description") return descriptions.get(value) ?? value;
                 if (key === "carried" && Array.isArray(value)) return value.map(publicName).sort();
-                return ["name", "description", "place", "thing", "target", "with"].includes(key)
+                return ["name", "place", "thing", "target", "with"].includes(key)
                   ? publicName(value)
                   : value;
               }),

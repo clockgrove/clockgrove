@@ -81,7 +81,14 @@ since it can light a passage without the lamp. Omit `--search shortest` for full
 
 The breadth-first search tries moves and handling. It follows ending, point, act and exit
 conditions to select visitor offers, including tools, containers, light, discovery, giving,
-joint lifts and fastenings. Shared checks explore departures while another player remains, and rejoining.
+joint lifts, help at ways and fastenings. It tries authored wins and losses for
+giving up or agreeing to stop, including games whose only win is one of those outcomes.
+Players may ask a resident to handle identifiable possessions, shove, listen for standing
+sounds, pass pieces from their own hand, lay them in order or draw from a nonempty pile.
+For a shared account, playing members confirm the same list of first events. Each citation
+needs a witness among them. Each contributes only their own notebook entries.
+Explicit roles are tried independently at every seat.
+Shared checks explore departures while another player remains, and rejoining.
 Each mobility-bound persona and one representative of interchangeable guests can
 start. The check also tries signed-in players with eligible combinations of
 mobility roles, including roles outside the admission list. A guest keeps both
@@ -97,6 +104,9 @@ Its default play time matches a drop. Ordinary reachable objects keep their comm
 Irreversible acts include their matching confirmation. The check stops short of a proof
 if the visitor menu is unavailable or a required operand cannot be settled. A quantity
 choice explores at most the position limit, even when the count is hidden.
+For waits larger than the search budget allows, the checker tries a minute and the
+declared elapsed and process thresholds. `omitted` names unresolved acts and operand
+limits. The search keeps useful witnesses but withholds completion and unreachable goals.
 
 A saved step such as `{"player":1,"kind":"offer","act":{"kind":"unfasten","target":"north"}}`
 must match what that player can do there on replay. Search tries resident purchases
@@ -178,6 +188,12 @@ An unfinished position search omits both lists because unexplored paths could st
 `deadEnds` groups traps by starting place and act, with a witness walk, the resulting people
 and things, facts that can never be restored and goals lost on the act. These are author
 diagnostics. Players still choose from their own views.
+
+On completion, `playerTraps` gives the affected seat, friends who can still win, the
+step, walk and facts removed or added. It distinguishes losing a winning path from
+being confined to a space. A rescue must work without departures or arrivals.
+`holds` reports the milliseconds before work resumes, or the number of acts and
+elapsed milliseconds on a shortest walk that restores freedom of movement.
 
 To turn a search win into hints, run
 `pack walkthrough --pack . --game ID --steps JSON --hints fair` with the flat
@@ -590,6 +606,7 @@ usage error.
 
 A golden is `{pack: {id, version}, steps: [{action, outcome, ruled?, state: {place, carried, score}}]}`
 with one step per `play_act`, `play_undo`, `play_leave` or `act` call in the winning game.
+A temporary step-out by the visitor or a peer lets them act again from their last view.
 A returning visitor's `play_join` is a step that reuses their slot and replay token.
 The record's other worlds are left out. Living steps add `player` (one-based join order), `seated` (visitors
 entered), and the receipt's `status` when present. `afterJoin` counts arrivals through the score read. A score read adds the `observer` slot and game definition
@@ -608,14 +625,18 @@ entity on replay fails that step rather than picking one. A player target uses i
 Tokens, game instance ids, model, costs and the agent's own words stay out of the golden.
 Use repeatable `--wording STEP=TEXT` for attempts, speech, whispers, talk, emotes, writing and
 orders. Ruled attempts require it. Other omitted wording and player-created labels use fixed substitutes.
-Saving reports steps with substitute wording. Unsupported fields, personal uploads and ambiguous
+For build, describe and name, supply each label separately with `--wording STEP.name=TEXT`
+and `--wording STEP.description=TEXT`. Build also accepts `STEP.exit` and `STEP.returnExit`.
+Later references and expected observations follow these choices. Saving reports each substitute. Unsupported fields, personal uploads and ambiguous
 operands fail at save time with the step and field. Offers, votes and dealt pieces use the
-acting player's observations. A paid hint keeps its level and accepts a new quote during replay.
+acting player's observations. Any answer, including offered acts, can identify an operand.
+Unnamed pack ids remain literal. Split goods refer back to their receipt and purchases
+use the corresponding fresh stock tag at the recorded price. A paid hint keeps its level and accepts a new quote during replay.
 A refused guess at an unseen thing stays literal. A change in effect, including a change from
 a ruling that nothing happened, fails the check.
 
 `clockgrove world playtest replay --pack <directory>` starts one local world with no model key,
-so its referee is off, and plays every golden in a fresh game through the world's own `/mcp`. Before each step it
+so its referee is off, and plays every golden in a fresh game through the world's own `/mcp`. Before each step except re-entry or while stepped out it
 calls `play_look` and stops the golden at the first outcome or state difference. Each golden prints
 `<name>: passed, N steps` or `<name>: failed at step I (<kind>): <difference>`.
 

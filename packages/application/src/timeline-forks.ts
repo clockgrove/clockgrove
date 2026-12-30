@@ -428,6 +428,8 @@ export function forkManifestHash(manifest: ForkManifest): string {
 }
 
 export type ForkRefusalCode =
+  | "fork_player_joined"
+  | "fork_player_brought"
   | "fork_membership_changed"
   | "fork_barrier_timeout"
   | "branch_limit"
@@ -436,6 +438,8 @@ export type ForkRefusalCode =
   | "fork_request_conflict";
 
 const FORK_REFUSAL_CODES: readonly string[] = [
+  "fork_player_joined",
+  "fork_player_brought",
   "fork_membership_changed",
   "fork_barrier_timeout",
   "branch_limit",

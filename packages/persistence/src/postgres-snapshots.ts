@@ -31,6 +31,13 @@ const REF_COLUMNS = `tenant_id, world_id, timeline_id, partition_id, space_id, s
   covered_partition_sequence::text AS covered_partition_sequence, covered_sequence::text AS covered_sequence,
   state_hash, artifact_id, privacy_class, compatibility`;
 
+// Undo retains snapshots pinned by a branch. Only a manifest read may use a
+// retained base from a stretch that is no longer in play.
+const inPlay = `NOT EXISTS (SELECT FROM clockgrove.taken_back gone
+  WHERE (gone.tenant_id,gone.timeline_id,gone.partition_id) = ($1,$3,$4)
+    AND gone.after_sequence < snapshots.covered_partition_sequence
+    AND gone.through_sequence >= snapshots.covered_partition_sequence)`;
+
 function text(row: Row, key: string): string {
   const value = row[key];
   if (typeof value !== "string") throw new TypeError(`PostgreSQL returned a malformed ${key}`);
@@ -177,7 +184,10 @@ export function committedPartitionOf(
  * cognition record only by the transaction that appends its row.
  */
 export class PostgreSqlSnapshotStore implements PartitionSnapshotStore {
-  constructor(private readonly client: PostgreSqlClient) {}
+  constructor(
+    private readonly client: PostgreSqlClient,
+    private readonly purpose: "recovery" | "fork-base" = "recovery",
+  ) {}
 
   async readCommitted(
     authorization: RuntimeAuthorizationContext,
@@ -264,7 +274,7 @@ export class PostgreSqlSnapshotStore implements PartitionSnapshotStore {
       const result = await this.client.query(
         `SELECT ${REF_COLUMNS} FROM clockgrove.snapshots
           WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND partition_id = $4
-            AND ($5::bigint IS NULL OR covered_partition_sequence <= $5::bigint)
+            AND ${inPlay} AND ($5::bigint IS NULL OR covered_partition_sequence <= $5::bigint)
           ORDER BY snapshots.covered_partition_sequence`,
         [
           scope.tenantId,
@@ -293,7 +303,7 @@ export class PostgreSqlSnapshotStore implements PartitionSnapshotStore {
       const result = await this.client.query(
         `SELECT ${REF_COLUMNS} FROM clockgrove.snapshots
           WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 AND partition_id = $4
-            AND covered_partition_sequence BETWEEN $5::bigint AND $6::bigint
+            AND ${this.purpose === "fork-base" ? "true" : inPlay} AND covered_partition_sequence BETWEEN $5::bigint AND $6::bigint
           ORDER BY snapshots.covered_partition_sequence DESC
           LIMIT $7`,
         [

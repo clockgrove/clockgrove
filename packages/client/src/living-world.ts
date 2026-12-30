@@ -1,5 +1,7 @@
 import {
+  LIVING_APPEND_META,
   LIVING_REPORT_META,
+  type LivingCallBatch,
   type LivingInputs,
   type LivingReport,
   livingAnswers,
@@ -25,7 +27,8 @@ export type LivingResult<T> =
   | { ok: true; value: T }
   | { ok: false; code: string; reason: string; refusal: ReturnType<typeof livingRefusal> };
 
-type Options<K extends keyof LivingInputs> = Omit<LivingInputs[K], "token">;
+type Reporting = { report?: LivingReport };
+type Options<K extends keyof LivingInputs> = Omit<LivingInputs[K], "token"> & Reporting;
 type Act = Options<"play_act">;
 type ActOptions = Pick<Act, "key" | "ticket"> &
   (
@@ -45,21 +48,43 @@ function refusal(content: unknown): LivingResult<never> {
   return { ok: false, code: detail.error, reason: detail.reason, refusal: detail };
 }
 
+function receipt(value: unknown, path: string) {
+  return { reportId: string(record(value, path).reportId, path + ".reportId") };
+}
+
 /** Private living worlds on the guest MCP endpoint. No identity or observations are cached. */
 export class LivingWorldClient {
   constructor(private readonly connection: LivingConnection) {}
 
+  /** Raw MCP answer for any living tool, including shared and app-only tools. */
+  callTool(
+    name: `play_${string}` | `shared_${string}`,
+    args: Record<string, unknown>,
+    report?: LivingReport,
+  ) {
+    return this.connection.callTool({
+      name,
+      arguments: args,
+      ...(report && { _meta: { [LIVING_REPORT_META]: report } }),
+    });
+  }
+
+  /** Append calls once per batch ID to this player's original receipt. */
+  appendCalls(token: string, batch: LivingCallBatch) {
+    return this.call("play_act", { token }, receipt, { [LIVING_APPEND_META]: batch });
+  }
+
   private async call<K extends keyof LivingInputs, T>(
     name: K,
-    args: LivingInputs[K],
+    { report, ...args }: LivingInputs[K] & Reporting,
     decode: (value: unknown, path: string) => T,
-    report?: LivingReport,
+    metadata?: Record<string, unknown>,
   ): Promise<LivingResult<T>> {
     const reply = record(
       await this.connection.callTool({
         name,
         arguments: args,
-        ...(report && { _meta: { [LIVING_REPORT_META]: report } }),
+        ...(metadata || report ? { _meta: metadata ?? { [LIVING_REPORT_META]: report } } : {}),
       }),
       name,
     );
@@ -69,45 +94,51 @@ export class LivingWorldClient {
 
   /** Start from the pack. A repeatable start uses the same guest token and key. */
   start(
-    options: Omit<LivingInputs["play_start"], "operation" | "privateWorldId" | "confirmation"> = {},
+    options: Omit<LivingInputs["play_start"], "operation" | "privateWorldId" | "confirmation"> &
+      Reporting = {},
   ) {
     return this.call("play_start", options, livingStart);
   }
 
   /** Enter by invitation, return by token, or choose a listed world. */
-  join(options: LivingInputs["play_join"]) {
+  join(options: LivingInputs["play_join"] & Reporting) {
     return this.call("play_join", options, livingAnswers.play_join);
   }
 
-  list(token: string) {
-    return this.call("play_worlds", { token }, livingAnswers.play_worlds);
+  list(token: string, options: Reporting = {}) {
+    return this.call("play_worlds", { ...options, token }, livingAnswers.play_worlds);
   }
 
   invite(
     token: string,
     kind: LivingInputs["play_invite"]["kind"] = "play",
-    options: Pick<Options<"play_invite">, "singleUse" | "personId"> = {},
+    options: Pick<Options<"play_invite">, "singleUse" | "personId" | "report"> = {},
   ) {
     return this.call("play_invite", { token, kind, ...options }, livingInvitation);
   }
 
-  withdrawInvitation(token: string, kind: LivingInputs["play_invite"]["kind"] = "play") {
-    return this.call("play_invite", { token, kind, withdraw: true }, livingWithdrawal);
+  withdrawInvitation(
+    token: string,
+    kind: LivingInputs["play_invite"]["kind"] = "play",
+    options: Reporting = {},
+  ) {
+    return this.call("play_invite", { ...options, token, kind, withdraw: true }, livingWithdrawal);
   }
 
   leave(token: string, options: Options<"play_leave"> = {}) {
     return this.call("play_leave", { ...options, token }, livingAnswers.play_leave);
   }
 
-  remove(token: string, personId: string) {
-    return this.call("play_remove", { token, personId }, livingAnswers.play_remove);
+  remove(token: string, personId: string, options: Reporting = {}) {
+    return this.call("play_remove", { ...options, token, personId }, livingAnswers.play_remove);
   }
 
   /** Show each player their question before resubmitting with their confirmation. */
-  restart(token: string, privateWorldId: string, confirmation?: string) {
+  restart(token: string, privateWorldId: string, confirmation?: string, options: Reporting = {}) {
     return this.call(
       "play_start",
       {
+        ...options,
         token,
         privateWorldId,
         operation: "restart",
@@ -118,10 +149,11 @@ export class LivingWorldClient {
   }
 
   /** Only send a confirmation when the keeper has agreed to lose access. */
-  giveUp(token: string, privateWorldId: string, confirmation?: string) {
+  giveUp(token: string, privateWorldId: string, confirmation?: string, options: Reporting = {}) {
     return this.call(
       "play_start",
       {
+        ...options,
         token,
         privateWorldId,
         operation: "give-up",
@@ -131,28 +163,18 @@ export class LivingWorldClient {
     );
   }
 
-  look(
-    token: string,
-    { report, ...options }: Omit<Options<"play_look">, "clip"> & { report?: LivingReport } = {},
-  ) {
-    return this.call("play_look", { ...options, token }, livingAnswers.play_look, report);
+  look(token: string, options: Omit<Options<"play_look">, "clip"> = {}) {
+    return this.call("play_look", { ...options, token }, livingAnswers.play_look);
   }
 
   /** Inspect outcome.status even on success. A refused act carries its own code and reason. */
-  act(token: string, { report, ...options }: ActOptions & { report?: LivingReport }) {
-    return this.call("play_act", { ...options, token }, livingAnswers.play_act, report);
+  act(token: string, options: ActOptions & Reporting) {
+    return this.call("play_act", { ...options, token }, livingAnswers.play_act);
   }
 
   /** Record a failed interpretation without acting or advancing the perception cursor. */
   notUnderstood(token: string, report: LivingReport & { words: string }) {
-    return this.call(
-      "play_act",
-      { token },
-      (value, path) => ({
-        reportId: string(record(value, path).reportId, path + ".reportId"),
-      }),
-      report,
-    );
+    return this.call("play_act", { token, report }, receipt);
   }
 
   why(token: string, options: Options<"play_why"> = {}) {
@@ -164,8 +186,8 @@ export class LivingWorldClient {
   }
 
   /** Scores for current and finished games, as seen by this player. */
-  games(token: string) {
-    return this.call("play_games", { token }, livingAnswers.play_games);
+  games(token: string, options: Reporting = {}) {
+    return this.call("play_games", { ...options, token }, livingAnswers.play_games);
   }
 
   undo(token: string, options: Options<"play_undo"> = {}) {

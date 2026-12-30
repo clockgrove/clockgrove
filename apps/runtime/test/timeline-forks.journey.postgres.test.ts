@@ -280,6 +280,9 @@ fixtureIt(
         AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(payload->'participants') other(id)
           WHERE other.id <> 'fixture.keeper')`),
       );
+      await owner.sql(`INSERT INTO clockgrove.undo_lines(tenant_id, world_id, timeline_id)
+        SELECT DISTINCT tenant_id,world_id,timeline_id FROM clockgrove.cognitive_events
+        ON CONFLICT DO NOTHING`);
       const forked = await fork(owner, "inherit-cognition");
       const actorId = "fixture.keeper";
       const head = forked.manifest.cognitiveHeads.find((item) => item.actorId === actorId);
@@ -395,6 +398,15 @@ fixtureIt(
           await owner.sql(`SELECT count(*) FROM clockgrove.perception_cursors
           WHERE timeline_id = '${forked.branchTimelineId}'`),
         ).toBe("0");
+        // Reproduce the transfer performed by take_back without undoing the
+        // entire fixture. Neither the live stream nor its later rows can supply this head.
+        await owner.sql(`SET session_replication_role = replica;
+          WITH gone AS (DELETE FROM clockgrove.cognitive_events WHERE event_id='${head?.eventId}' RETURNING *)
+          INSERT INTO clockgrove.taken_back_rows(tenant_id,world_id,timeline_id,store,held,line)
+            SELECT tenant_id,world_id,timeline_id,'cognitive_events',to_jsonb(gone),0 FROM gone`);
+        expect(await journal.readActor(authorization, branch, actorId, { limit: 2000 })).toEqual(
+          inherited,
+        );
         expect(
           await journal.readActor(
             {

@@ -102,6 +102,10 @@ export function readdressBranchState(
   });
   return {
     ...physicalWorldState(state),
+    // Each player chooses the risks of this timeline for themselves.
+    ...(state.visitors && {
+      visitors: state.visitors.map(({ harmAgreement: _, ...body }) => body),
+    }),
     timelineId: branchTimelineId,
     ...(spatialRegions === undefined ? {} : { spatialRegions }),
   };

@@ -248,7 +248,7 @@ export class PostgreSqlPerceptionStore {
                SELECT revision.payload->>'beliefId', revision.timeline_id, revision.payload, 1
                  FROM cognitive_cut cut
                  JOIN cognitive_heads head ON head.actor_id = ANY ($4::text[])
-                 JOIN clockgrove.cognitive_events revision
+                 JOIN cut_events revision
                    ON revision.timeline_id = cut.parent_timeline_id
                   AND revision.actor_id = head.actor_id
                 WHERE revision.tenant_id = $1 AND revision.world_id = $2
@@ -285,7 +285,7 @@ export class PostgreSqlPerceptionStore {
                    (SELECT revision.timeline_id, revision.payload, 1 AS priority
                       FROM cognitive_cut cut
                       JOIN cognitive_heads head ON head.actor_id = belief.actor_id
-                      JOIN clockgrove.cognitive_events revision
+                      JOIN cut_events revision
                         ON revision.timeline_id = cut.parent_timeline_id
                      WHERE revision.tenant_id = $1 AND revision.world_id = $2
                        AND revision.actor_id = belief.actor_id
@@ -378,7 +378,8 @@ export class PostgreSqlPerceptionStore {
    * revisions from the last one before `from` (or from revision 1), ascending. One statement, which
    * starts at the edge's current row and follows `previousRevisionId` back, each step one primary key
    * lookup, so it reads the revisions it answers and none before them. An edge a
-   * branch has not revised starts at the parent's revision at the fork cut, looked up there directly
+   * branch has not revised starts at its latest archived revision or, if none, the last revision
+   * before the archived suffix. Only the untouched parent prefix is safe for the indexed lookup
    * (`clockgrove.actor_relationship_revision_at`) however many the parent has added since. Each step
    * names its row by ID alone and filters after: given the world or actor too, the planner may walk
    * their whole stream.
@@ -420,29 +421,45 @@ export class PostgreSqlPerceptionStore {
                     OR (edge.actor_id, edge.relationship_id) IN (SELECT * FROM touched))
            ), own AS (
              SELECT * FROM current WHERE timeline_id = $3 AND NOT $9::boolean
+           ), parent_prefix AS (
+             SELECT head.actor_id, least(head.actor_sequence, min(archived.actor_sequence) - 1) AS through_sequence
+               FROM cognitive_heads AS head
+               LEFT JOIN archived USING (actor_id)
+              GROUP BY head.actor_id, head.actor_sequence
            ), inherited AS MATERIALIZED (
              SELECT edge.actor_id, edge.relationship_id,
                     clockgrove.actor_relationship_revision_at($1, $2, edge.timeline_id, edge.actor_id,
-                      edge.relationship_id, head.actor_sequence) AS event_id
+                      edge.relationship_id, prefix.through_sequence) AS event_id
                FROM current AS edge
-               JOIN cognitive_heads AS head ON head.actor_id = edge.actor_id
+               JOIN parent_prefix AS prefix ON prefix.actor_id = edge.actor_id
               WHERE edge.timeline_id <> $3
                 AND (edge.actor_id, edge.relationship_id) NOT IN (
                   SELECT actor_id, relationship_id FROM own)
+           ), pinned_edges AS (
+             SELECT DISTINCT ON (actor_id,payload->>'relationshipId')
+                    timeline_id, actor_id, payload->>'relationshipId' AS relationship_id, payload
+               FROM archived
+              WHERE event_type = 'RelationshipRevised' AND schema_version = 1
+                AND (actor_id = ANY ($4::text[]) OR (actor_id,payload->>'relationshipId') IN (SELECT * FROM touched))
+                AND (actor_id,payload->>'relationshipId') NOT IN (SELECT actor_id,relationship_id FROM own)
+              ORDER BY actor_id,payload->>'relationshipId',actor_sequence DESC
            ), known AS (
+             SELECT * FROM pinned_edges
+             UNION ALL
              SELECT timeline_id, actor_id, relationship_id, payload FROM own
              UNION ALL
              SELECT at.timeline_id, inherited.actor_id, inherited.relationship_id, at.payload
                FROM inherited
               CROSS JOIN LATERAL (
-                SELECT event.timeline_id, event.payload FROM clockgrove.cognitive_events AS event
+                SELECT event.timeline_id, event.payload FROM cut_events AS event
                  WHERE event.tenant_id = $1 AND event.event_id = inherited.event_id LIMIT 1
               ) AS at
+              WHERE (inherited.actor_id,inherited.relationship_id) NOT IN (SELECT actor_id,relationship_id FROM pinned_edges)
              UNION ALL
              SELECT at.timeline_id, at.actor_id, at.payload->>'relationshipId', at.payload
                FROM clockgrove.due_relationships($1,$2,$3,$11::bigint) AS due(id)
               CROSS JOIN LATERAL (
-                SELECT event.timeline_id, event.actor_id, event.payload FROM clockgrove.cognitive_events AS event
+                SELECT event.timeline_id, event.actor_id, event.payload FROM cut_events AS event
                  WHERE event.tenant_id = $1 AND event.event_id = due.id LIMIT 1
               ) AS at
               WHERE NOT (at.actor_id = ANY ($4::text[]))
@@ -466,7 +483,7 @@ export class PostgreSqlPerceptionStore {
               CROSS JOIN LATERAL (
                 SELECT event.timeline_id, event.payload, event.simulation_time,
                        event.payload->>'previousRevisionId' AS previous_id
-                  FROM clockgrove.cognitive_events AS event
+                  FROM cut_events AS event
                  WHERE event.tenant_id = $1 AND event.event_id = later.previous_id LIMIT 1
               ) AS at
               WHERE later.simulation_time >= $7::bigint
@@ -844,6 +861,9 @@ export class PostgreSqlPerceptionStore {
         // The ID offered, and those of the actor's episodes of the source event, whatever each is.
         `WITH ${namedCognitiveEventsCte(`ARRAY(
            SELECT $4::text
+           UNION ALL
+           SELECT event_id FROM archived WHERE actor_id=$5 AND event_type='EpisodeRecorded'
+             AND payload->>'sourceEventId'=$6
            UNION ALL
            SELECT clockgrove.actor_episodes_of($1, $2, stream.timeline_id, $5, $6)
              FROM (SELECT $3::text UNION ALL SELECT parent_timeline_id FROM cognitive_cut)

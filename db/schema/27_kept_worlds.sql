@@ -442,12 +442,16 @@ BEGIN
      ORDER BY k.played_at LIMIT greatest(p_limit, 0) FOR UPDATE OF k SKIP LOCKED
   LOOP
     -- An act in flight holds its partition: wait for it, then look for play since the last known: an act
-    -- by anyone but the world itself, birth and media deletion aside.
+    -- on live by anyone but the world itself, birth, inspection and media deletion aside.
     PERFORM 1 FROM clockgrove.timeline_partitions p WHERE (p.tenant_id, p.world_id) = (due.t, due.w)
       ORDER BY p.timeline_id, p.partition_id FOR UPDATE;
     IF NOT due.surrendered THEN
       SELECT max(d.decided_at) INTO played FROM clockgrove.authority_decisions d
        WHERE d.tenant_id = due.t AND d.world_id = due.w AND d.outcome = 'allow'
+         AND EXISTS (SELECT FROM clockgrove.timelines l
+           WHERE (l.tenant_id, l.timeline_id) = (d.tenant_id, d.timeline_id) AND l.kind = 'live')
+         AND NOT EXISTS (SELECT FROM clockgrove.fork_manifests f
+           WHERE (f.tenant_id, f.command_id) = (d.tenant_id, d.command_id))
          AND d.inputs ->> 'principalId' IS DISTINCT FROM 'system:world:' || due.w
          AND NOT EXISTS (SELECT FROM clockgrove.journal_events e WHERE (e.tenant_id, e.command_id) = (d.tenant_id, d.command_id)
            AND e.event_type IN ('WorldGenesisCreated', 'visitor.withdrawn'));
