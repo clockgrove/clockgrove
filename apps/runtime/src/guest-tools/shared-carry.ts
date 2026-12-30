@@ -5,6 +5,7 @@ import { after, defineSharedTool } from "./shared-play.js";
 
 defineSharedTool({
   name: "shared_carry",
+  destructive: true,
   commands: ["visitor.mobility"],
   keyed: true,
   description: `Pick up or drop a thing, or offer it to \`toId\`, who may decline. For a player gift, use its id from gifts as thingId to accept, decline or withdraw. At the entry, recall a shared thing another holds or a departed player left behind. Ids are those a look listed.${after}`,

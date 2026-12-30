@@ -87,3 +87,39 @@ Before 1.0, APIs can change between minor releases.
 [SDK documentation](https://github.com/clockgrove/clockgrove/tree/main/packages/client#readme) ·
 [clockgrove](https://www.npmjs.com/package/clockgrove) ·
 [create-clockgrove](https://www.npmjs.com/package/create-clockgrove)
+
+## Check and trace an act
+
+For a trusted world, install `ajv` and import `{ Ajv }` from it. Import
+`livingActionChecker` from `@clockgrove/client`. Prepare the checker once per
+connection with `const check = await livingActionChecker(client, new Ajv({ allErrors: true }))`.
+Use default non-mutating validation. `check(candidate)` runs locally against the
+world's advertised action schemas. Success gives `{ ok: true, value }` for
+`play.act(token, { action: value, traceparent })`. Failure gives
+`{ ok: false, field, reason }`, with a JSON Pointer such as `/exit`. The world
+still decides whether the player can do it.
+
+Pass an optional W3C `traceparent` with a living call. Read `result.traceId`
+even on refusal. A connector that drops response metadata leaves it undefined.
+For raw `play.callTool(name, args, report, { traceparent })`, use `.withTrace()`.
+
+## Run a turn
+
+Import `runLivingTurn` from `@clockgrove/client`. Give it the player's own look
+and words. Wrap each model attempt in the supplied `call`, returning its value
+and optional provider usage. For example, with your own `choose` and `describe` functions,
+
+```ts
+const turn = await runLivingTurn(play, {
+  token, look, words, app, version, tool: "storyteller", traceparent,
+  decide: ({ look, words, call }) =>
+    call({ feature: "decide", requestedModel }, () => choose(look, words)),
+  answer: ({ result, words, call }) =>
+    call({ feature: "answer", requestedModel }, () => describe(result, words)),
+});
+```
+
+A decision returns an action or null for misunderstood words. The answer returns
+text. Each provider callback returns `{ value, usage? }`. The helper measures each
+attempt and the whole turn. It reports failed attempts even when a fallback
+succeeds. A thrown decision or answer error propagates after reporting.

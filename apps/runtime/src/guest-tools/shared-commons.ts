@@ -45,6 +45,7 @@ export const COMMONS = toldOf(played);
 
 defineSharedTool<Args>({
   name: "shared_commons",
+  destructive: true,
   commands: ["visitor.commons"],
   description: `${toldOf(families)}${after}${FILE_WORDS}`,
   properties: {

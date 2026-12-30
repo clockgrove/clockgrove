@@ -96,10 +96,30 @@ it("separates storyteller receipts and protects misunderstood words", async ({
     answerBytes: 321,
     modelCalls: [call, { ...call, feature: "describe", costUsd: 0.0000095 }],
   };
-  expect(await play.act(token, { action: { kind: "go", exit: "north" }, report })).toMatchObject({
+  const traceId = "fedcba98765432100123456789abcdef";
+  const traceparent = `00-${traceId}-1234567890abcdef-01`;
+  const act = await play.act(token, { action: { kind: "go", exit: "north" }, report, traceparent });
+  expect(act.traceId).toBe(traceId);
+  expect(act).toMatchObject({
     ok: true,
     value: { outcome: { status: "committed" } },
   });
+  const spans = () =>
+    bodies
+      .flatMap((body) => JSON.parse(body).resourceSpans?.[0].scopeSpans[0].spans ?? [])
+      .filter((span) => span.traceId === traceId);
+  await expect
+    .poll(() => spans().map((span) => span.name))
+    .toEqual(expect.arrayContaining(["clockgrove.request", "clockgrove.command"]));
+  const request = spans().find((span) => span.name === "clockgrove.request");
+  expect(request.parentSpanId).toBe("1234567890abcdef");
+  expect(spans().find((span) => span.name === "clockgrove.command").parentSpanId).toBe(
+    request.spanId,
+  );
+  const invalid = await play.look("invalid", { traceparent: "bad" });
+  expect(invalid.ok).toBe(false);
+  expect(invalid.traceId).toMatch(/^[0-9a-f]{32}$/u);
+  expect(invalid.traceId).not.toBe(traceId);
   const state = () =>
     sql(
       "SELECT model_calls_admitted,(SELECT count(*) FROM clockgrove.journal_events) FROM clockgrove.timelines",

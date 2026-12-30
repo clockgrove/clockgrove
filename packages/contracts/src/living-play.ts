@@ -35,6 +35,7 @@ export interface LivingReport extends AnswerMeasurements {
     /** The provider's USD amount, or null when it gave none. */
     costUsd: number | null;
     latencyMs: number;
+    failed?: boolean;
     firstTextMs: number | null;
     input?: { privacyClass: "conversation" | "private_cognition"; text: string };
   }[];

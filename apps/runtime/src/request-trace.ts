@@ -26,7 +26,15 @@ export async function withRequestTrace(
 ): Promise<Response> {
   // Hosted MCP dispatches an internal Worker request under the outer HTTP trace.
   if (currentTrace()) return work();
-  const { traceId, flags, parentSpanId } = readParent(request.headers.get("traceparent"));
+  return withParentTrace(request.headers.get("traceparent"), work, host);
+}
+
+export async function withParentTrace(
+  parent: string | null,
+  work: () => Promise<Response>,
+  host?: EngineHost,
+) {
+  const { traceId, flags, parentSpanId } = readParent(parent);
   const spanId = freshTraceId().slice(-16);
   const startMs = now();
   let response: Response | undefined;
