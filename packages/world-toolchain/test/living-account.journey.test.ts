@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { PACK_COMMANDS } from "../../simulator/cli/commands/pack.js";
 import { packPorts, ports } from "../../simulator/cli/ports.js";
-import { seedGenesis } from "../../simulator/src/index.js";
+import { seedGenesis } from "../../simulator/src/genesis.js";
 import { privateLighthouseSource } from "../../simulator/test/fixtures/private-lighthouse.js";
 import { editVisitorPolicy, writePack } from "../../simulator/test/fixtures/winnability.js";
 import { buildWorldPack } from "../../world-pack-sdk/src/index.js";

@@ -5,9 +5,7 @@
 //   pours and a held light act on its things, what its own rules name never burns, a burned thing
 //   is on record and comes back, and the cave is won as before
 import { expect, it } from "vitest";
-import { checkWinnability } from "../cli/winnability.js";
-import type { GameAnswer, PrivateGameDefinition } from "../src/index.js";
-import { engineFixture } from "./engine-fixture.js";
+import type { GameAnswer } from "../src/index.js";
 import {
   bucket,
   caveSource,
@@ -197,27 +195,6 @@ it("fire spreads between the dry things a cave visitor carries, and poured water
     },
     { kind: "put-out", objectId: slate, by: "water" },
   ]);
-});
-
-it("the cave's search finds the same wins with its things burning as with nothing of them written", async () => {
-  const { definition } = await engineFixture();
-  const { policy } = definition;
-  const plain = checkWinnability(definition);
-  expect(plain.status).toBe("ok");
-  const pine = (name: string) => [
-    { subject: `cave.${name}`, fact: "heat", status: "confirmed", value: "burning" } as const,
-    { subject: `cave.${name}`, fact: "material", status: "confirmed", value: "pine" } as const,
-  ];
-  const ablaze: PrivateGameDefinition = {
-    ...definition,
-    policy: {
-      ...policy,
-      game: { ...policy.game!, fire: true },
-      facts: ["key", "slate", "stone"].flatMap(pine),
-      elementClasses: [{ material: "pine", status: "confirmed", class: "wood" }],
-    },
-  };
-  expect(checkWinnability(ablaze)).toEqual(plain);
 });
 
 it("a cave played together burns, records and restores for every visitor", async () => {

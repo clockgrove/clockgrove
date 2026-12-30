@@ -13,7 +13,7 @@ import {
 } from "../../simulator/cli/make-world.js";
 import { readableSdkSource, readPackDirectory } from "../../simulator/cli/pack-source.js";
 import { packPorts, ports } from "../../simulator/cli/ports.js";
-import { seedGenesis } from "../../simulator/src/index.js";
+import { seedGenesis } from "../../simulator/src/genesis.js";
 import { sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
 import {
   buildWorldPack,

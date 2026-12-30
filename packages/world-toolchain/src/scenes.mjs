@@ -10,11 +10,10 @@ import {
   paintingScene,
 } from "../../contracts/src/painting.ts";
 import { newcomerTurns } from "../../kernel/src/visitor/living-turn.ts";
-import { privateGameCommand } from "../../simulator/cli/commands/winnability.ts";
-import { succeed } from "../../simulator/cli/envelope.ts";
 import { replayLooks } from "./golden.mjs";
 import { resolveMediaFactory } from "./media-factory.mjs";
 import { readPaintings, reportPaintings, savePainting } from "./shipped-scenes.mjs";
+import { visitorPack } from "./visitor-pack.ts";
 
 /** @typedef {import("../../contracts/src/painting.ts").PaintingScene} Scene */
 /** @typedef {{answer:ReturnType<typeof decodeAnswer>,scene:Scene,spaceId?:string}} Candidate */
@@ -35,15 +34,11 @@ export async function collectScenes(pack, settings, painter, script, launcher, l
     if (!scenes.has(key)) scenes.set(key, { scene, answer, ...(spaceId && { spaceId }) });
     return key;
   }
-  // The command wrapper only validates and seeds the pack. No private game is started.
-  const loaded = await privateGameCommand(async ({ state, policy }) => {
-    for (const turn of newcomerTurns(state, policy)) {
-      if (turn.ok) await add(turn.answer, turn.spaceId);
-      else log(turn.spaceId, turn.reason);
-    }
-    return succeed(null);
-  }).run({ "--pack": pack });
-  if (loaded.refusal) throw new Error(loaded.refusal.message);
+  const { state, policy } = await visitorPack(pack);
+  for (const turn of newcomerTurns(state, policy)) {
+    if (turn.ok) await add(turn.answer, turn.spaceId);
+    else log(turn.spaceId, turn.reason);
+  }
   const recorded = new Set();
   await replayLooks(
     pack,

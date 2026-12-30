@@ -36,10 +36,6 @@ genesis scenario that checks the opening clock and saves it with its matching go
 reference for `pack check`. The command runs the check on the staged files, returns
 its result and saves the directory only on success. Supply a fresh output path for each edit.
 
-For a pack with a visitor policy declaring a win, expedition or cave game, `clockgrove pack winnability --pack <directory>`
-[checks the private game](../../simulator/docs/private-game.md#check-winnability) from visitor
-entry, including whether a win remains possible after detours.
-
 `clockgrove pack check --pack <directory>` runs the simulator's
 [external pack checks](../../simulator/docs/conformance.md#installed-conformance) on one source pack.
 Staging bundles the worker with esbuild. Running it requires the optional peer `wrangler@4.171.0`
@@ -98,7 +94,8 @@ The other player can carry the light without learning that handle.
 
 ## Checking a living game
 
-Run `clockgrove pack winnability --pack . --game race` for a game in a visitor pack
+Both winnability commands select the only declared game when you omit `--game`.
+For example, run `clockgrove pack winnability --pack . --game race` for a game in a visitor pack
 with behavior and a play or either clock, without an opening run. The check seats the required
 players as guests with both `world-member` and `world-guest` and explores optional arrivals,
 invitations and joins. For [games reserved for signed-in players](../../world-pack-sdk/docs/visitor-policy/games.md)

@@ -5,7 +5,7 @@ import {
   type WorldPackArtifactRef,
   WorldPackError,
 } from "@clockgrove/world-pack-sdk";
-import { seedGenesis } from "../../src/index.js";
+import { seedGenesis } from "../../src/genesis.js";
 import { isRecord, type Rec } from "../../src/scenario/support.js";
 import { type CommandSpec, type Options, optionValue } from "../args.js";
 import { packArtifactDocument, readPackArtifact } from "../artifact.js";

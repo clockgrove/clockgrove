@@ -1,6 +1,8 @@
 import { buildWorldPack, decodeResource, WorldPackError } from "@clockgrove/world-pack-sdk";
-import { runScenario, seedGenesis, verifyGenesisBundle } from "../../src/index.js";
+import { seedGenesis } from "../../src/genesis.js";
 import { declaresOpening, recordOpening } from "../../src/opening-run.js";
+import { runScenario } from "../../src/scenario/index.js";
+import { verifyGenesisBundle } from "../../src/verify.js";
 import { ARTIFACT_REF_FIELDS, type PackArtifact } from "../artifact.js";
 import type { Refusal } from "../envelope.js";
 import { type SdkSource, sdkSource } from "../pack-source.js";
