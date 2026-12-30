@@ -86,15 +86,15 @@ it("withdraws the deleted item alone, immediately or on recovery", async () => {
       expect((await erase(mediaOwner)).status).toBe(202);
       expect(await standing(photo)).toEqual(["erased:false", false]);
       const system = `system:world:${worldId}`;
-      expect(await withdrawn()).toEqual([[photo, "world", system]]);
+      expect(await withdrawn()).toEqual([[photo, "owner", system]]);
       expect(
         await playerMediaStore(owner.withSqlClient, { tenantId, worldId }, 0).queue(sound),
       ).toBe(true);
       await owner.reconcileDispatches();
       expect(await standing(sound)).toEqual(["erased:false", false]);
       expect(await withdrawn()).toEqual([
-        [photo, "world", system],
-        [sound, "world", system],
+        [photo, "owner", system],
+        [sound, "owner", system],
       ]);
       expect(await standing(spare)).toEqual(["kept:true", false]);
       expect(await sql("SELECT count(*) FROM clockgrove.media_gone")).toBe("0");
