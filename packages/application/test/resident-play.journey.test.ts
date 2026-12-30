@@ -64,6 +64,16 @@ it("shows the elected course, offers only legal lays from the resident's hand in
       games: [
         {
           ...base,
+          score: {
+            name: "Navigation",
+            points: [
+              {
+                id: "orbit",
+                worth: 2,
+                when: { is: "all", of: [{ is: "setting", settingId: "course", optionId: "luna" }] },
+              },
+            ],
+          },
           actRules: [
             { id: "locked", act: "lay", pile: "blocked", when: { is: "elapsed", ms: 500000 } },
           ],
@@ -128,6 +138,7 @@ it("shows the elected course, offers only legal lays from the resident's hand in
   const [other, mine] = deck.hands;
   expect(mine?.personaId).toBe(actorId);
   await world.act("ada", "visitor.commons", { action: { kind: "game-pass", gameId } });
+  expect(world.state().games!.open[0]!.players.map((p) => p.score)).toEqual([2, 2]);
   expect(prompts).toHaveLength(3);
   expect(JSON.parse(JSON.parse(prompts[0]!).state).memory[0]).toEqual({
     setting: "Ship’s course",

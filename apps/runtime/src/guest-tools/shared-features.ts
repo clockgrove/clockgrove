@@ -9,6 +9,14 @@ export function sharedFeatures(
   privatePlay: boolean,
 ) {
   const { commons } = policy;
+  let high = false;
+  let steady = false;
+  for (const space of policy.spaces) {
+    for (const { way } of space.exits) {
+      if (way?.high) high = true;
+      if (way?.steady) steady = true;
+    }
+  }
   return [
     ...(commons?.claimable.length ? ["claim", "keep", "release", "share"] : []),
     ...(commons?.lots.length ? ["build", "describe", "access"] : []),
@@ -20,7 +28,12 @@ export function sharedFeatures(
     ...(behavior?.amounts ? ["amounts"] : []),
     ...(behavior?.shops ? ["shops"] : []),
     ...(policy.knowHow?.length ? ["knowing"] : []),
-    ...(policy.mobility ? ["lifting"] : []),
+    ...(policy.mobility
+      ? ["lift", "hold-for", "ask-hold", "accept-hold", "decline-hold", "end-hold"]
+      : []),
+    ...(high ? ["leg-up"] : []),
+    ...(steady ? ["steady", "hold-open"] : []),
+    ...(policy.mobility || high || steady ? ["accept", "decline", "let-go"] : []),
     ...(policy.holdings?.length ? ["holding"] : []),
     ...(policy.games?.length ? ["games"] : []),
     ...(policy.games?.some((game) => game.question) ? ["game-account"] : []),

@@ -43,13 +43,17 @@ const toldOf = (told: typeof families) =>
 const played = families.filter(({ playTool }) => playTool === undefined);
 export const COMMONS = toldOf(played);
 
+export function listedHelp(features: ReadonlySet<string>) {
+  return kind(...["lift", "leg-up", "steady", "hold-open"].filter((name) => features.has(name)));
+}
+
 function listed(features: ReadonlySet<string>, source: typeof families) {
   const names = new Set<string>();
   const parts = [];
   for (const family of source) {
     const all = Object.keys(family.actions);
     const supported =
-      family.id === "commons"
+      family.id === "commons" || family.id === "lifting"
         ? all.filter((name) => features.has(name))
         : features.has(family.id)
           ? all
@@ -104,7 +108,10 @@ defineSharedTool<Args>({
       properties: Object.fromEntries(
         Object.entries(properties)
           .filter(([field]) => !schemas.has(field) || used.has(field))
-          .map(([field, schema]) => [field, field === "kind" ? kind(...scoped.names) : schema]),
+          .map(([field, schema]) => {
+            if (field === "help") return [field, listedHelp(features)];
+            return [field, field === "kind" ? kind(...scoped.names) : schema];
+          }),
       ),
     };
   },

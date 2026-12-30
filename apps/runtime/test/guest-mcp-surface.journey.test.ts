@@ -42,7 +42,18 @@ async function surface(
     "owning",
     "amounts",
     "knowing",
-    "lifting",
+    "lift",
+    "hold-for",
+    "leg-up",
+    "steady",
+    "hold-open",
+    "accept",
+    "decline",
+    "let-go",
+    "ask-hold",
+    "accept-hold",
+    "decline-hold",
+    "end-hold",
     "holding",
     "games",
     "game-account",
@@ -185,20 +196,37 @@ it("lists only this world's shared acts on both play tools", async () => {
   };
   const cases = [
     [crew, ["propose", "vote"]],
+    [undefined, ["leg-up", "accept", "decline", "let-go"], { high: true }],
+    [undefined, ["steady", "hold-open", "accept", "decline", "let-go"], { steady: true }],
     [{ residentRoles: ["scribe"] }, []],
     [
       { claimable: [bridge.id], lots: ["crew.lot"] },
       ["claim", "keep", "release", "build", "describe", "share", "access"],
     ],
   ] as const;
-  for (const [commons, expected] of cases) {
+  for (const [commons, expected, way] of cases) {
     const policy = parseVisitorPolicy({
       type: "clockgrove.visitor-policy",
       schemaVersion: 1,
       entrySpaceId: bridge.id,
-      spaces: [bridge, { ...bridge, id: "crew.lot", denyEntry: "Vacant." }],
+      spaces: [
+        {
+          ...bridge,
+          exits: way
+            ? [
+                { name: "up", to: "crew.lot", way },
+                { name: "stairs", to: "crew.lot" },
+              ]
+            : [],
+        },
+        {
+          ...bridge,
+          id: "crew.lot",
+          ...(way ? { exits: [{ name: "down", to: bridge.id }] } : { denyEntry: "Vacant." }),
+        },
+      ],
       entities: [],
-      commons,
+      ...(commons && { commons }),
     });
     const raw = await surface("2026-07-28", sharedFeatures(policy, null, false, false));
     const { tools } = raw["tools/list"] as {
@@ -208,7 +236,10 @@ it("lists only this world's shared acts on both play tools", async () => {
         inputSchema: {
           properties: Record<
             string,
-            { enum?: string[]; oneOf?: { properties: { kind: { const: string } } }[] }
+            {
+              enum?: string[];
+              oneOf?: { properties: { kind: { const: string }; help?: unknown } }[];
+            }
           >;
         };
       }[];
@@ -219,6 +250,17 @@ it("lists only this world's shared acts on both play tools", async () => {
     const kinds = play.inputSchema.properties.action!.oneOf!.map(
       ({ properties }) => properties.kind.const,
     );
+    if (way) {
+      const help =
+        "high" in way
+          ? { type: "string", const: "leg-up" }
+          : { type: "string", enum: ["steady", "hold-open"] };
+      expect(shared?.inputSchema.properties.help).toEqual(help);
+      for (const { properties } of play.inputSchema.properties.action!.oneOf!) {
+        if (["accept", "decline"].includes(properties.kind.const))
+          expect(properties.help).toEqual(help);
+      }
+    }
     const all = [
       "claim",
       "keep",
@@ -239,6 +281,14 @@ it("lists only this world's shared acts on both play tools", async () => {
       "game-writing",
       "amount-clash",
       "lift",
+      "leg-up",
+      "steady",
+      "hold-open",
+      "accept",
+      "decline",
+      "let-go",
+      "hold-for",
+      "ask-hold",
       "teach",
       "own-claim",
       "encounter",

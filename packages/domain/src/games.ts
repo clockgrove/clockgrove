@@ -278,6 +278,7 @@ export type GameFact =
 const awardCondition: z.ZodType = z.lazy(() =>
   z.union([
     z.strictObject({ is: z.literal("account-held") }),
+    z.strictObject({ is: z.literal("setting"), settingId: id, optionId: id }),
     z.strictObject({ is: z.literal("thing-in"), thing: id, space: id }),
     z.strictObject({ is: z.literal("thing-inside"), thing: id, container: id }),
     z.strictObject({
