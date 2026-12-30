@@ -2441,7 +2441,12 @@ CREATE TRIGGER fork_manifests_immutable_rows BEFORE DELETE OR UPDATE ON clockgro
 
 CREATE TRIGGER fork_manifests_no_truncate BEFORE TRUNCATE ON clockgrove.fork_manifests FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
-CREATE TRIGGER inspector_accesses_immutable_rows BEFORE UPDATE ON clockgrove.inspector_accesses FOR EACH ROW EXECUTE FUNCTION clockgrove.reject_journal_mutation();
+-- Allow only the deletion deadline to be set once. Evidence stays immutable.
+CREATE TRIGGER inspector_accesses_immutable_rows BEFORE UPDATE ON clockgrove.inspector_accesses
+FOR EACH ROW WHEN (OLD.expires_at IS NOT NULL
+  OR NEW.expires_at IS DISTINCT FROM statement_timestamp() + interval '90 days'
+  OR (to_jsonb(OLD) - 'expires_at') IS DISTINCT FROM (to_jsonb(NEW) - 'expires_at'))
+EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 
 CREATE TRIGGER inspector_accesses_immutable_truncate BEFORE TRUNCATE ON clockgrove.inspector_accesses FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 

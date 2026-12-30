@@ -1,5 +1,4 @@
--- Operator evidence, independent of the inspected world's lifetime. The admission
--- log still belongs to its world and still enforces the inspector rate limit.
+-- Operator evidence carries no world content and survives its target.
 CREATE TABLE clockgrove.inspection_outcomes (
   tenant_id text,
   outcome_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -15,11 +14,11 @@ CREATE TABLE clockgrove.inspection_outcomes (
   listed_world_ids text[] NOT NULL,
   copy_timeline_id text,
   conversation_shown boolean NOT NULL,
-  calls jsonb NOT NULL
+  calls jsonb NOT NULL,
+  expires_at timestamptz
 );
 ALTER TABLE clockgrove.inspection_outcomes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.inspection_outcomes FORCE ROW LEVEL SECURITY;
-CREATE INDEX inspection_outcomes_age ON clockgrove.inspection_outcomes (accessed_at);
 
 -- Even a missing credential needs a record. Never echo or persist unchecked
 -- scope strings on a refusal. The caller gets no indication of scope existence.
@@ -41,14 +40,62 @@ BEGIN
     LEFT JOIN clockgrove.worlds target ON (target.tenant_id,target.world_id)=(t,w)
     LEFT JOIN clockgrove.timelines branch ON (branch.tenant_id,branch.world_id,branch.timeline_id)=
       (target.tenant_id,target.world_id,tl);
-
-  -- Same horizon and cleanup batch as record_inspector_access, including anonymous traffic.
-  DELETE FROM clockgrove.inspection_outcomes WHERE outcome_id IN (
-    SELECT outcome_id FROM clockgrove.inspection_outcomes
-     WHERE accessed_at < statement_timestamp() - interval '90 days'
-     ORDER BY accessed_at LIMIT 100
-  );
 END;
 $$;
 REVOKE ALL ON FUNCTION clockgrove.record_inspection_outcome(text,text,text,text,text,text,integer,jsonb,text[],text,boolean,jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.record_inspection_outcome(text,text,text,text,text,text,integer,jsonb,text[],text,boolean,jsonb) TO clockgrove_runtime;
+
+-- The deletion sweep locks worlds FOR UPDATE. Either it sees this insert or
+-- we see a missing world, including a response completed after deletion.
+CREATE FUNCTION clockgrove.set_inspection_expiry() RETURNS trigger
+LANGUAGE plpgsql SET search_path TO pg_catalog AS $$
+BEGIN
+  PERFORM FROM clockgrove.worlds
+    WHERE (tenant_id,world_id) = (NEW.tenant_id,NEW.world_id) FOR KEY SHARE;
+  IF NOT FOUND THEN
+    NEW.expires_at := NEW.accessed_at + interval '90 days';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION clockgrove.set_inspection_expiry() FROM PUBLIC;
+CREATE TRIGGER inspection_outcome_expiry BEFORE INSERT ON clockgrove.inspection_outcomes
+  FOR EACH ROW EXECUTE FUNCTION clockgrove.set_inspection_expiry();
+CREATE TRIGGER inspector_access_expiry BEFORE INSERT ON clockgrove.inspector_accesses
+  FOR EACH ROW EXECUTE FUNCTION clockgrove.set_inspection_expiry();
+
+CREATE INDEX inspection_outcomes_live ON clockgrove.inspection_outcomes (tenant_id,world_id) WHERE expires_at IS NULL;
+CREATE INDEX inspector_accesses_live ON clockgrove.inspector_accesses (tenant_id,world_id) WHERE expires_at IS NULL;
+CREATE INDEX inspection_outcomes_due ON clockgrove.inspection_outcomes (expires_at) WHERE expires_at IS NOT NULL;
+CREATE INDEX inspector_accesses_due ON clockgrove.inspector_accesses (expires_at) WHERE expires_at IS NOT NULL;
+
+CREATE FUNCTION clockgrove.retire_world_inspections() RETURNS trigger
+LANGUAGE plpgsql SET search_path TO pg_catalog AS $$
+DECLARE deadline timestamptz := statement_timestamp() + interval '90 days';
+BEGIN
+  UPDATE clockgrove.inspection_outcomes SET expires_at = deadline
+    WHERE (tenant_id,world_id) = (OLD.tenant_id,OLD.world_id) AND expires_at IS NULL;
+  UPDATE clockgrove.inspector_accesses SET expires_at = deadline
+    WHERE (tenant_id,world_id) = (OLD.tenant_id,OLD.world_id) AND expires_at IS NULL;
+  RETURN OLD;
+END;
+$$;
+REVOKE ALL ON FUNCTION clockgrove.retire_world_inspections() FROM PUBLIC;
+CREATE TRIGGER retire_world_inspections AFTER DELETE ON clockgrove.worlds
+  FOR EACH ROW EXECUTE FUNCTION clockgrove.retire_world_inspections();
+
+-- Scheduled only. Lock and delete the same tuples in one statement, so a
+-- large live history needs neither a scan nor a join to the worlds table.
+CREATE FUNCTION clockgrove.expire_inspections() RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  DELETE FROM clockgrove.inspection_outcomes WHERE ctid = ANY(ARRAY(
+    SELECT ctid FROM clockgrove.inspection_outcomes WHERE expires_at <= statement_timestamp()
+      ORDER BY expires_at LIMIT 100 FOR UPDATE SKIP LOCKED
+  ));
+  DELETE FROM clockgrove.inspector_accesses WHERE ctid = ANY(ARRAY(
+    SELECT ctid FROM clockgrove.inspector_accesses WHERE expires_at <= statement_timestamp()
+      ORDER BY expires_at LIMIT 100 FOR UPDATE SKIP LOCKED
+  ));
+$$;
+REVOKE ALL ON FUNCTION clockgrove.expire_inspections() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.expire_inspections() TO clockgrove_runtime;

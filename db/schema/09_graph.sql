@@ -795,7 +795,7 @@ DECLARE
   child_table text;
   fk text;
   physical regclass[] := ARRAY[
-    'clockgrove.event_dispatches','clockgrove.inspector_accesses','clockgrove.runtime_operator_actions',
+    'clockgrove.event_dispatches','clockgrove.runtime_operator_actions',
     'clockgrove.rule_firings','clockgrove.rule_pass_cursors','clockgrove.graph_evidence','clockgrove.graph_edges',
     'clockgrove.graph_nodes','clockgrove.journal_events','clockgrove.fork_manifests','clockgrove.authority_decisions',
     'clockgrove.command_receipts','clockgrove.clock_admissions','clockgrove.partition_schedules','clockgrove.snapshots',
@@ -819,7 +819,6 @@ BEGIN
      AND NOT EXISTS (SELECT 1 FROM clockgrove.usage_events WHERE (tenant_id,world_id,timeline_id)=(p_tenant,p_world,p_branch)) THEN
     BEGIN
       DELETE FROM clockgrove.event_dispatches WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
-      DELETE FROM clockgrove.inspector_accesses WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
       DELETE FROM clockgrove.runtime_operator_actions WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
       DELETE FROM clockgrove.rule_firings WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;
       DELETE FROM clockgrove.rule_pass_cursors WHERE tenant_id=p_tenant AND world_id=p_world AND timeline_id=p_branch;

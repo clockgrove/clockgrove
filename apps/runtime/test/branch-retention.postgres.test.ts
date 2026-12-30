@@ -205,6 +205,9 @@ it("retires one expired physical branch as its system principal and keeps shared
       await expect(timelines.retireNextArchived()).rejects.toMatchObject({ code: "ZR007" });
       expect(await journal(branch)).toBe(branchBefore);
       await truth("DROP TRIGGER fixture_retention_fault ON clockgrove.partition_states");
+      await truth(`INSERT INTO clockgrove.inspector_accesses
+        (tenant_id,principal_id,world_id,timeline_id,space_id,decision,reason_code,subject)
+        VALUES ('${target.tenantId}','viewer','${target.worldId}','${branch}','${route.spaceId}','allow','served','journal')`);
       const retired = await Promise.all([
         timelines.retireNextArchived(),
         withClient(fixture.environment, (other) =>
@@ -216,6 +219,10 @@ it("retires one expired physical branch as its system principal and keeps shared
       ]);
       expect(retired.toSorted()).toEqual([false, true]);
       expect(await timelines.retireNextArchived()).toBe(false);
+      expect(
+        await truth(`SELECT decision FROM clockgrove.inspector_accesses
+        WHERE timeline_id='${branch}' AND principal_id='viewer' AND expires_at IS NULL`),
+      ).toBe("allow");
       expect(JSON.parse(await journal(branch))).toEqual({
         edges: null,
         events: null,
