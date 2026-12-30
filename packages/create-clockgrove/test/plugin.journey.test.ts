@@ -206,6 +206,7 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       "brief check",
       "pack check",
       "pack from-text",
+      "pack walkthrough",
       "pack winnability",
       "world dev",
     ]);
