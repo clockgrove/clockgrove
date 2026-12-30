@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { scoresOf, standing } from "./living-score.mjs";
 
-// Only structured play_act fields can cross from a private transcript to a golden.
+// Only structured play tool fields can cross from a private transcript to a golden.
 // The nested fields cover standing instructions and sealed visitor commands.
 const fields = new Set(
   `kind exit act use knowHow task word count until minutes allowSkip result
@@ -10,7 +10,7 @@ const fields = new Set(
   objectId containerId toolId targetId characterId target thingId toId personId personaId
   placeId place thing with into to withObjectId spaceId recipeId settingId optionId proposalId
   tradeId holdingId pileId pieceIds pieceId stockId tillId purseId receiveId plotId sourceObjectId
-  admit gameId confirm talkId retry materialId goodsId offerId stockTag quote undoId answer peer follow stepOut`.split(
+  admit gameId confirm talkId retry materialId goodsId offerId stockTag quote undoId answer point peer follow stepOut`.split(
     /\s+/u,
   ),
 );
@@ -233,10 +233,10 @@ export function project(input, visitor, visitors, step, refused, wording = new M
       if (index < 0) unsupported(key);
       return { previous: tags.length - 1 - index };
     }
-    if (handles.has(key)) {
+    if (handles.has(key) || key === "undoId") {
       for (const [step, receipt] of visitor.receipts)
         if (receipt?.[key] === value) return { receipt: step };
-      unsupported(key);
+      if (key !== "undoId") unsupported(key);
     }
     if (
       refused &&
