@@ -1,6 +1,20 @@
+// Guests in a world's shared space (issue 1761): a world whose pack sets `sharedGuests` lets a caller
+// with no account play beside its signed-in visitors. The guest's identity is a token of the world's
+// own living guest issuer. Joining admits that (issuer, subject) as a distinct visitor of the live
+// timeline. The token is never logged.
+
+import {
+  AuthenticationRefusedError,
+  type IdentityLinkPort,
+  type RuntimeAuthorizationResult,
+  type RuntimeLogOutcome,
+  TokenRefusedError,
+  type VerifiedToken,
+} from "@clockgrove/application";
 import { sha256Hex } from "@clockgrove/kernel";
 import { base64url, SignJWT } from "jose";
 import { type GuestLedger, type Town, tokenDigest } from "./living-guests.js";
+import type { TrustedRuntimeRequestAuthenticator } from "./trusted-composition.js";
 
 export {
   DIGEST_HEADER,
@@ -16,26 +30,10 @@ import {
   composeIssuerPorts,
   type IdentityLinkResolver,
   type IssuedToken,
+  type TrustedIssuerPort,
   type TrustedIssuerSetting,
   TrustedIssuers,
 } from "./trusted-issuers.js";
-
-// Guests in a world's shared space (issue 1761): a world whose pack sets `sharedGuests` lets a caller
-// with no account play beside its signed-in visitors. The guest's identity is a token of the world's
-// own living guest issuer; joining admits
-// that (issuer, subject) as a distinct visitor of the live timeline. The token is never logged.
-
-import {
-  AuthenticationRefusedError,
-  type IdentityLinkPort,
-  type RuntimeAuthorizationResult,
-  type RuntimeLogOutcome,
-  TokenRefusedError,
-  type VerifiedToken,
-} from "@clockgrove/application";
-
-import type { TrustedRuntimeRequestAuthenticator } from "./trusted-composition.js";
-import type { TrustedIssuerPort } from "./trusted-issuers.js";
 
 export const GUEST_JOIN_ROUTE = "/v1/runtime/guests/join";
 export const GUEST_PATH = "/v1/private-games/guest";
@@ -47,12 +45,7 @@ export function isGuestPrincipal(principalId: string) {
   return principalId.startsWith("guest:");
 }
 
-type GuestScope = {
-  readonly tenantId: string;
-  readonly worldId: string;
-  readonly timelineId: string;
-  readonly spaceId: string;
-};
+type GuestScope = Readonly<Town>;
 
 /** The shared-space scope each token verified by a guest issuer was issued for. */
 const guestScopes = new WeakMap<VerifiedToken, GuestScope>();
@@ -218,6 +211,7 @@ export async function guestJoin(
 
 const json = (value: unknown, status = 200) =>
   Response.json(value, { status, headers: { "cache-control": "no-store" } });
+// The longest request names only two objects. Leave room for long public handles.
 export const MAX_BODY = 8 * 1024;
 const fingerprint = (text: string) => sha256Hex(new TextEncoder().encode(text));
 export async function body(request: Request, limit = MAX_BODY) {

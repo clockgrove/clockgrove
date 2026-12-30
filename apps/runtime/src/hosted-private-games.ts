@@ -31,7 +31,7 @@ import type { TrustedIssuerSetting } from "./trusted-issuers.js";
 export interface PrivateGameEnvironment
   extends EngineEnvironment,
     GuestEnvironment,
-    GameMediaSettings {}
+    Omit<GameMediaSettings, "ASSETS_BUCKET"> {}
 const json = (value: unknown, status: number) =>
   Response.json(value, { status, headers: { "cache-control": "no-store" } });
 
@@ -43,9 +43,8 @@ type Served = {
 };
 
 /**
- * One published definition's games, named by its digest. Its guest issuer is the world's origin and
- * signs with the store's own key, which never leaves its Durable Object's storage
- * (`PrivateGameDO` in cloudflare-entry.ts).
+ * One published definition's games, named by its digest. The installation supplies
+ * the same guest credentials to each definition.
  */
 export class PrivateGameHost {
   private served: Promise<Served | Response> | undefined;
@@ -218,7 +217,7 @@ export class PrivateGameHost {
     }
     if (served.digest !== digest)
       return unserved(json({ error: "private-game-definition-mismatch" }, 503));
-    // A guest's token is verified only here, so its request budget is spent here too.
+    // Charge game traffic against the verified caller.
     const refused = await admitDeferred(request, this.environment, served.verify);
     if (refused !== undefined) return refused;
     const response = await served.fetch(request);

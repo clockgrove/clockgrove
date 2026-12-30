@@ -1049,10 +1049,8 @@ export async function runLocalWorld(
                   "clockgrove_guest_admission",
                 ),
                 MCP_SECRET_DATABASE_URL: mcpSecretConnection(fixture.environment, port),
-                TRUSTED_ISSUERS: JSON.stringify(games?.issuers ?? issuers),
-                ...(games || testOwner
-                  ? { TRUSTED_ISSUER_KEYS: JSON.stringify(games?.keys ?? keys) }
-                  : {}),
+                TRUSTED_ISSUERS: JSON.stringify(issuers),
+                ...(testOwner ? { TRUSTED_ISSUER_KEYS: JSON.stringify(keys) } : {}),
                 CLIENT_ORIGINS: JSON.stringify(options.clientOrigins ?? []),
                 SAFETY_RULES: JSON.stringify(options.safetyRules ?? []),
                 ...(mediaSettings && {

@@ -219,8 +219,6 @@ const rules = new Map(
   }),
 );
 
-// The longest request names only two objects. Leave room for long public handles.
-
 export const ACTION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const ITEM_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u;
 // Reserve room for multiple 8 KiB gateway decisions, JSON escaping and receipt metadata.
@@ -867,7 +865,7 @@ export function openPrivateGames(options: {
   telemetry: EngineEnvironment;
   store: GameStore;
   ledger?: GuestLedger;
-  /** The issuer of guest tokens, signed with the store's key. */
+  /** The installation's guest issuer and audience. */
   guest: { issuer: string; audience: string };
   issuers: readonly TrustedIssuerSetting[];
   keys: Readonly<Record<string, string>>;

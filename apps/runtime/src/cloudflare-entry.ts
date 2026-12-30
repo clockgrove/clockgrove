@@ -203,16 +203,12 @@ import {
 import { PostgreSqlGraphInspector } from "./graph-inspector.js";
 import { handleGuestMcpRequest } from "./guest-mcp.js";
 import { readGuestPerceptions, readVisitorPage } from "./guest-perceptions.js";
-import { guestIssuerPort, isGuestRoute } from "./guest-shared.js";
+import { type GuestEnvironment, guestIssuerPort, isGuestRoute } from "./guest-shared.js";
 import { readPlainLine } from "./guest-talk.js";
 import { heldWordsId } from "./held-words.js";
 import { GUEST_OWNER, hostedGuests, isVisitorRoute, serveVisitors } from "./hosted-guests.js";
 import { createHostedMcpNetwork, isHostedMcpNetwork } from "./hosted-mcp.js";
-import {
-  type PrivateGameBucket,
-  type PrivateGameEnvironment,
-  PrivateGameHost,
-} from "./hosted-private-games.js";
+import { type PrivateGameBucket, PrivateGameHost } from "./hosted-private-games.js";
 import {
   HyperdrivePostgreSqlClient,
   withHyperdrivePostgreSqlClient,
@@ -857,7 +853,7 @@ function internalGames(env: RuntimeEnvironment, member = false, definition?: str
     ? (inner: Request) =>
         (isGuestRoute(new URL(inner.url).pathname) ? living : local)?.fetch(inner) ??
         Promise.resolve(new Response(null, { status: 404 }))
-    : games && (definition || (env as PrivateGameEnvironment).PRIVATE_GAME_DEFINITION)
+    : games && (definition || (env as GuestEnvironment).PRIVATE_GAME_DEFINITION)
       ? (inner: Request) => {
           const headers = new Headers(inner.headers);
           headers.set(ADMITTED_HEADER, "1");
@@ -2946,8 +2942,7 @@ function guestIssuer(env: RuntimeEnvironment): TrustedIssuerPort | undefined {
     return guestIssuerPort("urn:clockgrove:private-games", (r) => local.fetch(r), "https://local");
   const games = env.PRIVATE_GAME_DO;
   const origin = env.RUNTIME_ORIGIN;
-  if (!games || !origin || !(env as PrivateGameEnvironment).PRIVATE_GAME_DEFINITION)
-    return undefined;
+  if (!games || !origin || !(env as GuestEnvironment).PRIVATE_GAME_DEFINITION) return undefined;
   return guestIssuerPort(
     `${origin}/private-games`,
     (request) => {
@@ -3356,7 +3351,7 @@ const GAME_COPY_MS = 10_000;
 const GAME_HAND_OVER_RETRY_MS = 5_000;
 
 /**
- * One published private-game definition's games (`hosted-private-games.ts`), named by its digest. Its
+ * The namespace hosts a fixed living issuer and one game object per definition digest. Game
  * SQLite storage is the games' only record, so a replaced owner copies it to the new one first
  * (`storage-copy.ts`); `owner_placements` decides who the owner is, as for the world's others.
  */
@@ -5291,7 +5286,7 @@ export default {
       !request.headers.has("authorization");
     // A world with no private games (no visitor policy) still refuses guest shared play plainly.
     const guestGames =
-      games !== undefined && Boolean((env as PrivateGameEnvironment).PRIVATE_GAME_DEFINITION);
+      games !== undefined && Boolean((env as GuestEnvironment).PRIVATE_GAME_DEFINITION);
     // Defer the guest budget to the object that verifies the credential.
     if (isVisitorRoute(url.pathname)) {
       return (async () => {

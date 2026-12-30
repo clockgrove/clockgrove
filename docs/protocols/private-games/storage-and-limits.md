@@ -28,6 +28,6 @@ Locally, each world has a directory under `$XDG_STATE_HOME/clockgrove/private-ga
 resolved pack path, content hash and seed option. Restart with the same
 pack and seed to resume. The shared world's temporary database is independent.
 
-Keep the world's private `games.sqlite` directory secure. It contains the guest signing key
-and private conversation records alongside the journals used to resume play after the server stops. To retire all games and their
-credentials together, stop the server and remove that world's private directory.
+Keep both SQLite databases private. `games.sqlite` holds conversation records and journals for a
+definition. `visitors.sqlite` holds the installation’s guest signing key, ended tokens and town scopes.
+Removing a game directory leaves guest credentials usable in the installation’s living worlds.

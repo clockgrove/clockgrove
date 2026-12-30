@@ -25,10 +25,10 @@ export async function playerHome({ shared, member }: Player) {
 }
 
 export async function playerWorlds(context: Player, token: string, home?: Fields) {
-  const town = home ?? (await playerHome(context));
   const { shared } = context;
   await shared.charge(token);
-  const { homes } = await shared.required("games", "/internal/guest-scope");
+  const { scope, homes } = await shared.required("games", "/internal/guest-scope");
+  const town = home ?? sharedScope(scope);
   const towns = [
     town,
     ...list(homes)

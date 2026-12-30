@@ -1141,9 +1141,7 @@ export function openGameStore(db: GameSql, now: () => number) {
     digestEnded(digest: string) {
       return !!ended(digest);
     },
-    async tokenEnded(credential: string): Promise<boolean> {
-      return !!ended(await tokenDigest(credential));
-    },
+
     /** The members of game `id` in join order, the starter first; empty for an unknown game. */
     members(id: string): { viewer: string; name: string | null }[] {
       return access(() =>
