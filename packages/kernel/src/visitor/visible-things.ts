@@ -12,6 +12,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import { CONDITION_STEPS } from "../breakage.js";
+import { worldContinuousAt } from "../world/continuous.js";
 import { visitorCondition } from "./condition.js";
 import { useConditions } from "./effects.js";
 import { conditionWords, thingFasteningHold } from "./fastenings.js";
@@ -25,7 +26,9 @@ import { ALTERED } from "./thing-readings.js";
 import { type Item, visitorHandle, visitorItemById } from "./things.js";
 
 type Policy = CarryingMap &
-  Pick<WorldBehaviorPolicy, "ecology" | "environment" | "lifecycle" | "plots">;
+  Pick<WorldBehaviorPolicy, "ecology" | "lifecycle" | "plots"> & {
+    growthPolicy?: WorldBehaviorPolicy;
+  };
 type Reading = {
   subject: string;
   fact: string;
@@ -144,12 +147,18 @@ function states(
   const plant = policy.ecology?.plants.find((p) => p.objectId === id);
   const growth = plant && state.ecology?.plants.find((p) => p.objectId === id);
   if (plant && !secret("wetness") && !secret("growth")) {
-    const soil =
-      growth && policy.environment
-        ? growth.wetness >= policy.environment.wetThreshold
+    const { growthPolicy } = policy;
+    let soil: string | undefined;
+    if (view && growth && growthPolicy?.environment) {
+      const settled =
+        growth.integratedAt < state.simulationTime
+          ? worldContinuousAt(state, growthPolicy, state.simulationTime, new Set([id])).plants[0]
+          : undefined;
+      soil =
+        (settled?.wetness ?? growth.wetness) >= growthPolicy.environment.wetThreshold
           ? "wet"
-          : "dry"
-        : undefined;
+          : "dry";
+    }
     tell("soil", ["dry", "wet"], soil, `The soil is ${soil}.`);
   }
   const resource = thing.resource;

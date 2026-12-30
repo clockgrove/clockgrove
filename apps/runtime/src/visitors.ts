@@ -120,7 +120,7 @@ export function installedVisitors(
     const policy = {
       ...(behavior?.ecology && {
         ecology: behavior.ecology,
-        ...(behavior.environment && { environment: behavior.environment }),
+        growthPolicy: behavior,
       }),
       ...(behavior?.plots && { plots: behavior.plots }),
       ...(behavior?.lifecycle && { lifecycle: behavior.lifecycle }),

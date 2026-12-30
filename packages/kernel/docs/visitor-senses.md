@@ -164,7 +164,7 @@ light as perceived. Carrying worlds give the actual mass borne in `loadGrams`.
 
 ## Plants and stores in sight
 
-A revealed plant shows `soil` as dry or wet at the environment's growth threshold.
+A revealed plant shows `soil` as dry or wet at the environment's growth threshold, with wetness integrated to the time of the look.
 After its first yield, an empty plant also shows `harvest=bare` until it holds food again.
 Both are public signs, separate from `growth`.
 

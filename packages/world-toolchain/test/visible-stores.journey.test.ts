@@ -162,6 +162,16 @@ it("shows soil, bare plants and stores only in sight and reports their changes",
   expect(buildView(ripe, after)?.since?.states).toContain(
     "no longer visible at Bean vine: It is picked bare.",
   );
+  // A lazy advance moves the clock while the plant still holds its last wet reading.
+  const dried = look({
+    state: {
+      ...picked,
+      simulationTime: (picked.simulationTime + 60_000n) as WorldState["simulationTime"],
+    },
+    policy,
+  });
+  expect(dried.visibleFacts).toContainEqual(reading(crop, "soil", "dry", "The soil is dry."));
+  expect(buildView(dried, after)?.since?.states).toContain("Bean vine: The soil is dry.");
   const bounded = ["empty", "partly full", "full"];
   expect(await vocabulary(ship)).toMatchObject({
     things: {
