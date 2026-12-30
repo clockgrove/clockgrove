@@ -130,6 +130,18 @@ it("shows soil, bare plants and stores only in sight and reports their changes",
     words,
     senses: ["sight"],
   });
+  const {
+    wetThreshold: _wet,
+    discomfortThreshold: _discomfort,
+    ...environment
+  } = policy.growthPolicy!.environment!;
+  const defaults = { ...policy, growthPolicy: { ...policy.growthPolicy!, environment } };
+  expect(look({ state: snapshot(0, 2999, 0, 0), policy: defaults }).visibleFacts).toContainEqual(
+    reading(crop, "soil", "dry", "The soil is dry."),
+  );
+  expect(look({ state: snapshot(0, 3000, 0, 0), policy: defaults }).visibleFacts).toContainEqual(
+    reading(crop, "soil", "wet", "The soil is wet."),
+  );
   const young = look({ state: snapshot(0, 4199, 0, 0), policy });
   expect(young.visibleFacts).toContainEqual(reading(crop, "soil", "dry", "The soil is dry."));
   expect(young.visibleFacts).toContainEqual(reading(tank, "store", "empty", "Its store is empty."));
