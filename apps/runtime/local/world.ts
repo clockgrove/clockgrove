@@ -206,7 +206,7 @@ export interface LocalWorldOptions {
   readonly paintings?: {
     settings: Pick<
       import("../src/world-media.js").WorldMediaSettings,
-      "shipped" | "pictureLookDigest" | "thingIds"
+      "shipped" | "pictureLookDigest" | "thingIds" | "namedPieces"
     >;
     objects: readonly { key: string; bytes: Uint8Array }[];
   };
@@ -217,6 +217,7 @@ export interface LocalWorldOptions {
   readonly playerMedia?:
     | {
         settings: import("../src/player-media-intake.js").PlayerMediaSettings;
+        executable?: string;
         slot?: { fetch(request: Request): Promise<Response> };
         bucket?: R2BucketLike & R2ObjectEraser;
         asset?: (id: string) => Promise<Response>;
@@ -481,6 +482,7 @@ export async function runLocalWorld(
                 reserve: () => spend?.reserveMedia(files.settings.limitMicrousd),
               }
             : undefined,
+          files.executable,
         ),
       });
     const assets = files && !files.asset ? await packMediaFiles(pack) : [];
@@ -759,6 +761,7 @@ export async function runLocalWorld(
             const settings = mediaSettings!;
             // Node can use the runtime login directly, without the Worker loopback bridge.
             const url = adminConnection(fixture.environment);
+            const soundCache: import("../src/sound-shelf.js").SoundCache = new Map();
             privateMedia = {
               settings,
               service: { fetch: (input, init) => media(new Request(input, init)) },
@@ -767,6 +770,7 @@ export async function runLocalWorld(
                   (run) => withHyperdrivePostgreSqlClient(url, run),
                   target,
                   settings.paid?.allowanceMicrousd ?? 0,
+                  soundCache,
                 ),
               retain(job) {
                 settling.add(job);

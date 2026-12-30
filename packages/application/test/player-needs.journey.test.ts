@@ -74,6 +74,7 @@ function session(
   {
     battle,
     hazard,
+    secretKeyMass,
     tired = false,
     tool = false,
     harmSteps,
@@ -83,6 +84,7 @@ function session(
   }: {
     battle?: "instant" | "timed";
     hazard?: "rise" | "enter" | "burn" | "inventory";
+    secretKeyMass?: boolean;
     unattended?: boolean;
     tired?: boolean;
     tool?: boolean;
@@ -484,6 +486,9 @@ function session(
         ...(visiting && {
           visitors: {
             policy: installed,
+            ...(secretKeyMass && {
+              facts: [{ subject: "key", fact: "mass", value: 20, secret: true }],
+            }),
             spaceDefinitions: [
               { id: "zone", version: 1 },
               ...(inventory || hazard === "enter"
@@ -658,6 +663,16 @@ it("records personal crossings and consumes only held matching supplies on repla
   });
   await advance(2666n);
   expect((await run("pat", drink)).status).toBe("refused");
+});
+
+it("hides the gate when the walker sees the key burn despite its secret mass", async () => {
+  const { advance, menu } = session(true, false, false, {
+    hazard: "inventory",
+    secretKeyMass: true,
+  });
+  expect(await menu("pat", "visitor.move")).toHaveLength(1);
+  await advance(pack.policy.decisionIntervalMs * 2n);
+  expect(await menu("pat", "visitor.move")).toEqual([]);
 });
 
 it("keeps burned keys, meals and clothing out of living acts and offers", async () => {

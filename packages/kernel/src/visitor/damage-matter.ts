@@ -114,7 +114,7 @@ export function canOfferMatter(policy: CarryingMap, thing: WorldEntity) {
   const { objectId, partOf } = thing;
   return (
     !policy.secretElements?.has(objectId) &&
-    !facts.some((fact) => visitorFactRecord(policy, objectId, fact)?.secret) &&
+    !offerFacts.some((fact) => visitorFactRecord(policy, objectId, fact)?.secret) &&
     !(partOf && visitorFactRecord(policy, partOf, "material")?.secret)
   );
 }
@@ -161,6 +161,7 @@ export function sealed(policy: CarryingMap, id: string, fact: string) {
 }
 
 const facts = ["size", "mass", "material", "condition"] as const;
+const offerFacts = [...facts, "food", "feeds", "serves"] as const;
 
 /** The pieces `thing` breaks into; `holder` is the group it was one of, or itself. */
 export function fragments(

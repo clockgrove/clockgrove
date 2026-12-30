@@ -68,19 +68,28 @@ export const deployedFactory = factorySettings.safeExtend({
 const sha256 = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
 const byKey = ([a]: [string, unknown], [b]: [string, unknown]) => (a < b ? -1 : 1);
 
+export function picturePieces(keys: Iterable<string>) {
+  const thingIds: string[] = [];
+  const namedPieces: string[] = [];
+  for (const key of keys) {
+    if (key.startsWith("thing:")) thingIds.push(key.slice("thing:".length));
+    if (key.startsWith("place:") || key.startsWith("person:")) namedPieces.push(key);
+  }
+  return { thingIds, ...(namedPieces.length && { namedPieces }) };
+}
+
 /** Identify the picture inputs before deployment strips the look and files from world settings. */
 export function pictureSettings(look?: Record<string, unknown>, files?: Record<string, string>) {
-  const thingIds: string[] = [];
-  if (!look) return { pictureLookDigest: pictureDigest(undefined, []), thingIds };
+  if (!look) return { pictureLookDigest: pictureDigest(undefined, []), ...picturePieces([]) };
   const paths = z.record(z.string(), z.string()).parse(look.pieces);
-  const pieces = Object.entries(paths).sort(byKey).map(([key, file]) => {
-    const path = posix.normalize(file);
+  const keys = Object.keys(paths).sort();
+  const pieces = keys.map((key) => {
+    const path = posix.normalize(paths[key]!);
     const data = files?.[path];
     if (typeof data !== "string") throw new Error(`Missing picture file: ${path}`);
-    if (key.startsWith("thing:")) thingIds.push(key.slice("thing:".length));
     return [key, sha256(Buffer.from(data, "base64"))];
   });
-  return { pictureLookDigest: pictureDigest(look, pieces), thingIds };
+  return { pictureLookDigest: pictureDigest(look, pieces), ...picturePieces(keys) };
 }
 
 /** Raw settings and the factory's resolved look must identify the same painting inputs. */

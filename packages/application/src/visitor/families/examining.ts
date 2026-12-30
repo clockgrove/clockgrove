@@ -19,7 +19,7 @@ import type { WorldCommandAppend } from "../../world-command/types.js";
 import { refused, withPerceptions } from "../act.js";
 import { causedEvents, followed } from "../causing.js";
 import type { VisitorFamily } from "../family.js";
-import { offer } from "../offers.js";
+import { offer, offersFrom } from "../offers.js";
 import { holdsOnly, isRecord, isStringArray, joined, textsIn } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
 import { witnessIds } from "../transitions.js";
@@ -98,52 +98,59 @@ export const examiningFamily: VisitorFamily<"examining"> = {
       ? joined({ examine: { target, sense } })
       : undefined;
   },
-  offers({ things, people, personaId, place, policy, state, spaceId, act }) {
-    const visible = visitorRoomSight(policy, spaceId, state, act.senses).visible;
-    const targets = [
-      ...things,
-      { id: "here", name: place.name },
-      ...(visible ? people.filter((person) => person.id !== personaId) : []),
-    ];
-    const map = { ...policy, ...(act.installed.facts && { facts: act.installed.facts }) };
-    const choices = targets.flatMap(({ id: target, name }) => {
-      const result = examineThing(map, act.current, { ...act, person: actingHolder(act) }, target);
-      if (!result.ok) return [];
-      return result.choices.map((sense) => {
-        const verb = sense === "look" ? "look at" : sense === "listen" ? "listen to" : sense;
-        return offer({ kind: "examine", target, sense }, `${verb} ${name}`, VISITOR_EXAMINE, {
+  offers: offersFrom(
+    ({ perceived: things, people, personaId, place, policy, state, spaceId, act }) => {
+      const visible = visitorRoomSight(policy, spaceId, state, act.senses).visible;
+      const targets = [
+        ...things,
+        { id: "here", name: place.name },
+        ...(visible ? people.filter((person) => person.id !== personaId) : []),
+      ];
+      const map = { ...policy, ...(act.installed.facts && { facts: act.installed.facts }) };
+      const choices = targets.flatMap(({ id: target, name }) => {
+        const result = examineThing(
+          map,
+          act.current,
+          { ...act, person: actingHolder(act) },
           target,
-          sense,
+        );
+        if (!result.ok) return [];
+        return result.choices.map((sense) => {
+          const verb = sense === "look" ? "look at" : sense === "listen" ? "listen to" : sense;
+          return offer({ kind: "examine", target, sense }, `${verb} ${name}`, VISITOR_EXAMINE, {
+            target,
+            sense,
+          });
         });
       });
-    });
-    return [
-      {
-        ...offer(
-          { kind: "examine" },
-          "look closely",
-          VISITOR_EXAMINE,
-          {},
-          {
-            target: {
-              kind: "one",
-              needed: true,
-              says: "the place, person or thing they look closely at",
-              of: targets.map(({ id, name }) => ({
-                value: id,
-                says: name,
-                tells: `at ${name}`,
-                gives: { target: id },
-              })),
+      return [
+        {
+          ...offer(
+            { kind: "examine" },
+            "look closely",
+            VISITOR_EXAMINE,
+            {},
+            {
+              target: {
+                kind: "one",
+                needed: true,
+                says: "the place, person or thing they look closely at",
+                of: targets.map(({ id, name }) => ({
+                  value: id,
+                  says: name,
+                  tells: `at ${name}`,
+                  gives: { target: id },
+                })),
+              },
             },
-          },
-        ),
-        hint: "to inspect or read something nearby",
-        everywhere: true,
-      },
-      ...choices,
-    ];
-  },
+          ),
+          hint: "to inspect or read something nearby",
+          everywhere: true,
+        },
+        ...choices,
+      ];
+    },
+  ),
   reads({ payload }) {
     const named = [...textsIn(payload)];
     return { named, personas: named };

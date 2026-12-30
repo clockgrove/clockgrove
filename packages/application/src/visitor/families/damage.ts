@@ -2,7 +2,6 @@ import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import { createWorldState, isCharacter } from "@clockgrove/domain";
 import {
   actingHolder,
-  canOfferMatter,
   type DamageAct,
   decideDamage,
   isAsh,
@@ -29,7 +28,7 @@ import type { PerceiveRecorded, VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
 import { witnessedWork, work } from "../handling.js";
 import { damageContact, handsMap, settlingGone } from "../mobility.js";
-import { offer } from "../offers.js";
+import { offer, offersFrom } from "../offers.js";
 import { decodeAction, holdsOnly, joined } from "../reading.js";
 import { applyRestoration, restore } from "../restore.js";
 import { completedService, replayWage } from "../service.js";
@@ -99,11 +98,10 @@ export const damageFamily: VisitorFamily<"damage"> = {
     if (damage?.kind === "strike" && !installed.policy.playerNeeds?.harmSteps?.blow) return;
     return damage && joined({ damage, ...confirmationOf(payload) });
   },
-  offers({ things, act, people }) {
+  offers: offersFrom(({ things, act, people }) => {
     const map = handsMap(act.installed);
     const solid = things.filter(
-      ({ objectId, entity }) =>
-        !isAsh(act.state, objectId) && canOfferMatter(map, entity) && substance(map, entity),
+      ({ objectId, entity }) => !isAsh(act.state, objectId) && substance(map, entity),
     );
     const visitor = damageVisitor(act);
     const tired = tooTired(act, actingHolder(act));
@@ -179,7 +177,7 @@ export const damageFamily: VisitorFamily<"damage"> = {
           }),
         ),
     ];
-  },
+  }),
   run(act, input) {
     if ("restore" in input) return restore(act, input.restore, input.confirmCommandId);
     const { damage, confirmCommandId } = input;

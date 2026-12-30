@@ -9,7 +9,7 @@ import {
 import type { VisitorAct } from "../act.js";
 import { refused } from "../act.js";
 import type { VisitorFamily } from "../family.js";
-import { offer } from "../offers.js";
+import { offer, offersFrom } from "../offers.js";
 import { HELD_WORDS_ID, holdsOnly, joined, textsIn } from "../reading.js";
 
 export { type MediaMarks, validWriting, WRITING_LENGTH, WRITINGS_MOST } from "@clockgrove/kernel";
@@ -81,7 +81,7 @@ export const markingFamily: VisitorFamily<"marking"> = {
       ? joined({ reply: { target, with: own } })
       : undefined;
   },
-  offers({ act, things }) {
+  offers: offersFrom(({ act, things }) => {
     const held = things.filter((thing) => thing.held);
     return [
       // Only where the attempt's own words are kept out of its record: a writing's never go in one.
@@ -123,7 +123,7 @@ export const markingFamily: VisitorFamily<"marking"> = {
         ),
       ),
     ];
-  },
+  }),
   reads: ({ payload }) => ({ named: textsIn(payload) }),
   run(act, decided) {
     const { policy, current, personaId, spaceId } = act;

@@ -19,6 +19,7 @@ import { refused } from "../act.js";
 import { visitorOf } from "../bodies.js";
 import type { VisitorFamily } from "../family.js";
 import { installedMap } from "../mobility.js";
+import { offersFrom } from "../offers.js";
 import { holdsOnly, isRecord, joined } from "../reading.js";
 
 declare module "../family.js" {
@@ -52,7 +53,7 @@ export const standingFamily: VisitorFamily<"standing"> = {
     const parsed = standingInstruction.safeParse(payload.instruction);
     return parsed.success ? joined({ instruction: parsed.data }) : undefined;
   },
-  offers: () => [],
+  offers: offersFrom(() => []),
   run(act, decision) {
     if ("departure" in decision) {
       const { players, clockPolicy } = act.locked;
