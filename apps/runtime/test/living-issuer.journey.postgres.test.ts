@@ -47,10 +47,21 @@ it("claim 3 finds and reopens a player's world after a pack version change", asy
     const mine = await first.call("play_start");
     expect(mine.error, mine.value.error).toBe(false);
     const { token, world, worldName, personaId } = mine.value;
+    const started = await program(first.world.origin, first.world.owner.credential, "play_start", {
+      guest: "Sam",
+    });
+    expect(started.personaId).toBeTruthy();
     await first.close();
     const next = await launch("9.0.0");
     try {
       expect(next.world.scope.tenantId).not.toBe(first.world.scope.tenantId);
+      const resumed = await program(next.world.origin, next.world.owner.credential, "play_join", {
+        guest: "Sam",
+        worldName: started.worldName,
+      });
+      expect(resumed.personaId).toBe(started.personaId);
+      expect(resumed.world).toEqual(started.world);
+      expect((await next.call("play_look", { token })).error).toBe(false);
       const found = await next.call("play_worlds", { token });
       expect(found.error, found.value.error).toBe(false);
       expect(found.value.worlds).toContainEqual(
@@ -79,6 +90,9 @@ it("claim 4 refuses untrusted programs with and without a guest name", async ({
   }
   const mine = await program(world.origin, world.owner.credential, "play_start", { guest: "Ada" });
   expect(mine.worldName).toBeTruthy();
+  expect(
+    await program(world.origin, "untrusted", "play_look", { token: mine.token }),
+  ).toMatchObject({ status: 401, error: "untrusted-host" });
   const back = await program(world.origin, world.owner.credential, "play_join", {
     guest: "Ada",
     worldName: mine.worldName,

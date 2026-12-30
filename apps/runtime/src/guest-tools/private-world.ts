@@ -113,8 +113,10 @@ export async function enterWorld(
   context: GuestToolContext,
   selected?: Fields,
 ): Promise<Fields> {
-  const { token, town: currentTown } = await townGuest(context, resume);
-  const town = selected ? sharedScope(selected.home) : currentTown;
+  const { token, town } =
+    selected && resume
+      ? { token: resume, town: sharedScope(selected.home) }
+      : await townGuest(context, resume);
   return carrying(token, async () => {
     const entered = await shared.required("runtime", "/v1/runtime/private-worlds/enter", token, {
       version: 1,

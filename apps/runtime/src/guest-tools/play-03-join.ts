@@ -44,34 +44,26 @@ definePlayTool({
       const town = await playerHome(context);
       // An unlisted private ID may still admit a new player. Only names and the
       // town ID require a listing before admission.
-      {
-        const choices = (await playerWorlds(context, resumed, town)).filter((world) =>
-          worldName === undefined
-            ? world.worldId === way.worldId
-            : world.name === worldName.trim().toLowerCase(),
+      const choices = (await playerWorlds(context, resumed, town)).filter((world) =>
+        worldName === undefined
+          ? world.worldId === way.worldId
+          : world.name === worldName.trim().toLowerCase(),
+      );
+      if (choices.length !== 1 && (worldName !== undefined || way.worldId === town.worldId))
+        throw refuse(
+          "Choose one world from play_worlds. For duplicate names use the listed worldId.",
         );
-        if (choices.length !== 1 && (worldName !== undefined || way.worldId === town.worldId))
-          throw refuse(
-            "Choose one world from play_worlds. For duplicate names use the listed worldId.",
-          );
-        selected = choices[0];
-        if (selected) way.worldId = String(selected.worldId);
-        if (selected && way.worldId === message(selected.home)?.worldId) {
-          const world = sharedScope(selected);
-          const bound = await inWorld(context, resumed, { world });
-          return {
-            world,
-            worldName: selected.name,
-            as: "play",
-            ...(await join(
-              shared,
-              bound,
-              way.allowSkip,
-              chosenName(way.name).name,
-              context.member,
-            )),
-          };
-        }
+      selected = choices[0];
+      if (selected) way.worldId = String(selected.worldId);
+      if (selected && way.worldId === message(selected.home)?.worldId) {
+        const world = sharedScope(selected);
+        const bound = await inWorld(context, resumed, { world });
+        return {
+          world,
+          worldName: selected.name,
+          as: "play",
+          ...(await join(shared, bound, way.allowSkip, chosenName(way.name).name, context.member)),
+        };
       }
     }
     if (way.invitation === undefined && way.worldId === undefined)

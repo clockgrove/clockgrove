@@ -1,7 +1,8 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { type GuestSql, guestLedger, openGuestIssuer, recordHome } from "../src/guest-shared.js";
+import { openGuestIssuer } from "../src/guest-shared.js";
+import { type GuestSql, guestLedger, recordHome } from "../src/living-guests.js";
 
 export function localGuests(
   directory: string,

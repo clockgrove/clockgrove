@@ -206,15 +206,12 @@ import { readGuestPerceptions, readVisitorPage } from "./guest-perceptions.js";
 import { guestIssuerPort, isGuestRoute } from "./guest-shared.js";
 import { readPlainLine } from "./guest-talk.js";
 import { heldWordsId } from "./held-words.js";
+import { GUEST_OWNER, hostedGuests, isVisitorRoute, serveVisitors } from "./hosted-guests.js";
 import { createHostedMcpNetwork, isHostedMcpNetwork } from "./hosted-mcp.js";
 import {
-  GUEST_OWNER,
-  hostedGuests,
-  isPrivateGamesRoute,
   type PrivateGameBucket,
   type PrivateGameEnvironment,
   PrivateGameHost,
-  servePrivateGames,
 } from "./hosted-private-games.js";
 import {
   HyperdrivePostgreSqlClient,
@@ -864,7 +861,7 @@ function internalGames(env: RuntimeEnvironment, member = false, definition?: str
       ? (inner: Request) => {
           const headers = new Headers(inner.headers);
           headers.set(ADMITTED_HEADER, "1");
-          return servePrivateGames(
+          return serveVisitors(
             new Request(inner, { headers }),
             definition ? { ...env, PRIVATE_GAME_DEFINITION: definition } : env,
             (digest) => ownerObject(env, games, digest),
@@ -2956,7 +2953,7 @@ function guestIssuer(env: RuntimeEnvironment): TrustedIssuerPort | undefined {
     (request) => {
       const headers = new Headers(request.headers);
       headers.set(ADMITTED_HEADER, "1");
-      return servePrivateGames(new Request(request, { headers }), env, (digest) =>
+      return serveVisitors(new Request(request, { headers }), env, (digest) =>
         ownerObject(env, games, digest),
       );
     },
@@ -5295,20 +5292,14 @@ export default {
     // A world with no private games (no visitor policy) still refuses guest shared play plainly.
     const guestGames =
       games !== undefined && Boolean((env as PrivateGameEnvironment).PRIVATE_GAME_DEFINITION);
-    // Guest play needs neither PostgreSQL nor the runtime's own authentication, but is still held
-    // to HTTPS and the caller's request budget; a guest's is spent in its game's Durable Object,
-    // which alone holds the guest issuer's key.
-    if (isPrivateGamesRoute(url.pathname)) {
+    // Defer the guest budget to the object that verifies the credential.
+    if (isVisitorRoute(url.pathname)) {
       return (async () => {
         const refused = refusePlainHttp(request, env);
         if (refused !== undefined) return refused;
         const admitted = await admitPrivateGameRequest(request, env, verifyCaller(env));
         if (admitted instanceof Response) return admitted;
-        return servePrivateGames(
-          admitted,
-          env,
-          games && ((digest) => ownerObject(env, games, digest)),
-        );
+        return serveVisitors(admitted, env, games && ((digest) => ownerObject(env, games, digest)));
       })();
     }
     return withRequestTrace(
@@ -5357,7 +5348,7 @@ export default {
             games: (inner) => {
               const headers = new Headers(inner.headers);
               headers.set(ADMITTED_HEADER, "1");
-              return servePrivateGames(new Request(inner, { headers }), env, (digest) =>
+              return serveVisitors(new Request(inner, { headers }), env, (digest) =>
                 ownerObject(env, games, digest),
               );
             },

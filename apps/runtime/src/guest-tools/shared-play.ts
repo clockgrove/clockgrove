@@ -1174,6 +1174,10 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               throw new SharedRefusal({ ok: false, status: 400, error: "invalid_tool_input" });
             // What the app shows decides no action, so a repeat may say it differently.
             const { presents, turnMedia, ...given } = args as Record<string, unknown>;
+            // A supplied program must authenticate even when the caller keeps a token
+            // or asks to play anonymously. Named guests are verified at issuance.
+            if (context.program && given.guest === undefined)
+              await accepted(await context.program.guest());
             if (context.member && given.token === undefined) given.token = "town";
             // A fresh invitation can restore membership. Other tools can answer
             // locally or replay a saved answer without otherwise checking it.

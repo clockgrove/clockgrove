@@ -3,10 +3,12 @@ import { base64url, SignJWT } from "jose";
 import { type GuestLedger, type Town, tokenDigest } from "./living-guests.js";
 
 export {
+  DIGEST_HEADER,
+  type GuestEnvironment,
   type GuestLedger,
-  type GuestSql,
-  guestLedger,
-  recordHome,
+  type PrivateGameBucket,
+  privateGameDefinitionKey,
+  readGuestDefinition,
   tokenDigest,
 } from "./living-guests.js";
 
@@ -281,7 +283,7 @@ export const notShared = () =>
 
 export const isGuestRoute = (path: string) =>
   [
-    "/v1/private-games/guest",
+    GUEST_PATH,
     "/internal/program-guests",
     "/internal/guest-scope",
     "/internal/guest-narrator",
@@ -380,7 +382,6 @@ export function openGuestIssuer(options: {
    */
   async function programGuest(request: Request, verifier: TrustedIssuers): Promise<Response> {
     if (request.method !== "POST") return json({ error: "method-not-allowed" }, 405);
-    if (!sharedGuests && !privateGuests) return notShared();
     const bearer = /^Bearer (\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
     const caller = bearer && (await verifier.verifyToken(bearer).catch(() => undefined));
     if (!caller || caller.callerKind === "service" || caller.issuer === guest.issuer)
@@ -391,6 +392,7 @@ export function openGuestIssuer(options: {
     const fields = await fieldsOf(request);
     if (fields instanceof Response) return fields;
     const { name } = fields;
+    if (!sharedGuests && !privateGuests) return notShared();
     if (name === undefined) return json({});
     if (typeof name !== "string" || name === "") return json({ error: "invalid-body" }, 400);
     const subject = `program:${fingerprint(JSON.stringify([await viewerId(caller), name]))}`;

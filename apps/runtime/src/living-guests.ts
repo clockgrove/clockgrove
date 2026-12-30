@@ -1,5 +1,7 @@
+import { decodeCanonicalNode } from "@clockgrove/contracts";
 import { base64url } from "jose";
 import { now } from "./clock.js";
+import type { RequestAdmissionEnvironment } from "./request-admission.js";
 export type Town = { tenantId: string; worldId: string; timelineId: string; spaceId: string };
 export interface GuestLedger {
   key: string;
@@ -42,4 +44,47 @@ export function recordHome(query: GuestSql, scope: Town) {
 export async function tokenDigest(token: string) {
   const bytes = new TextEncoder().encode(token.slice(0, token.lastIndexOf(".")));
   return base64url.encode(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
+}
+
+/**
+ * Where `scripts/ci/deploy.mjs` publishes a definition in `ASSETS_BUCKET`: by its sha256, so each
+ * Worker version reads the one its own `PRIVATE_GAME_DEFINITION` names, and a rollback to an earlier
+ * version restores that version's game with it.
+ */
+export const privateGameDefinitionKey = (digest: string) => `private-games/${digest}.json`;
+export const DIGEST_HEADER = "clockgrove-private-game-digest";
+
+export interface PrivateGameBucket {
+  get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
+}
+
+export interface GuestEnvironment extends RequestAdmissionEnvironment {
+  readonly RUNTIME_ORIGIN?: string;
+  readonly ASSETS_BUCKET?: PrivateGameBucket;
+  /** The digest of the definition this Worker version serves; unset, it serves none. */
+  readonly PRIVATE_GAME_DEFINITION?: string;
+  readonly TRUSTED_ISSUERS?: string;
+  readonly TRUSTED_ISSUER_KEYS?: string;
+  readonly PROVIDER_ENVIRONMENT?: string;
+  readonly CLIENT_ORIGINS?: string;
+}
+
+const json = (value: unknown, status: number) =>
+  Response.json(value, { status, headers: { "cache-control": "no-store" } });
+
+async function sha256Hex(bytes: ArrayBuffer) {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export async function readGuestDefinition<Definition>(env: GuestEnvironment, digest: string) {
+  const origin = env.RUNTIME_ORIGIN;
+  const object = await env.ASSETS_BUCKET?.get(privateGameDefinitionKey(digest));
+  if (!origin || !object) return json({ error: "private-games-not-served" }, 404);
+  const bytes = await object.arrayBuffer();
+  if ((await sha256Hex(bytes)) !== digest)
+    return json({ error: "private-game-definition-mismatch" }, 503);
+  const definition = decodeCanonicalNode(JSON.parse(new TextDecoder().decode(bytes))) as Definition;
+
+  return definition;
 }
