@@ -47,7 +47,7 @@ import { gestatingCount } from "./things.js";
 /** The actors with needs, which `world.actor-bound@1` keeps within `LIFECYCLE_MAX_ENTRIES`. */
 function actorCount(state: WorldState) {
   let actors = 0;
-  for (const entity of state.entities) if (entity.needs !== undefined) actors++;
+  for (const entity of state.entities) if (entity.actor !== undefined) actors++;
   return actors;
 }
 
@@ -331,7 +331,7 @@ export function registerWorldChecks(
       check: ({ state, command, payload, input }) => {
         const definitions = input.branchAuthoringDefinitions;
         if (!definitions) return undefined;
-        let created: { readonly needs?: unknown } | undefined;
+        let created: { readonly actor?: unknown } | undefined;
         try {
           if (command.type === "world.entity.create")
             created = authoredEntity(state, payload, definitions);
@@ -342,7 +342,7 @@ export function registerWorldChecks(
         } catch {
           return undefined; // The command refuses a malformed payload itself.
         }
-        if (created?.needs === undefined) return undefined;
+        if (created?.actor === undefined) return undefined;
         // A pending birth adds a lifecycle entry, one per actor, so it keeps its slot here too.
         return actorCount(state) + gestatingCount(state) >= LIFECYCLE_MAX_ENTRIES
           ? "state.entities"
@@ -389,11 +389,12 @@ export function registerWorldChecks(
         const interval = input.pack.pack.policy.decisionIntervalMs;
         const index = state.entities.findIndex(
           (entity) =>
-            entity.needs !== undefined &&
-            (entity.needs.hungerRemainder >= interval ||
-              entity.needs.wetnessRemainder >= interval * WETNESS_SCALE),
+            entity.actor !== undefined &&
+            entity.actor.meters.some(
+              (m) => m.remainder >= interval * (m.rain ? WETNESS_SCALE : 1n),
+            ),
         );
-        return index < 0 ? undefined : `state.entities[${index}].needs`;
+        return index < 0 ? undefined : `state.entities[${index}].actor`;
       },
     }),
     invariants.register({
@@ -432,13 +433,12 @@ export function registerWorldChecks(
       check: ({ state }) => {
         const index = state.entities.findIndex(
           (entity) =>
-            entity.needs !== undefined &&
-            (entity.needs.integratedAt > state.simulationTime ||
-              (executing.actless && entity.needs.integratedAt < state.simulationTime) ||
-              entity.needs.hungerRemainder < 0n ||
-              entity.needs.wetnessRemainder < 0n),
+            entity.actor !== undefined &&
+            (entity.actor.integratedAt > state.simulationTime ||
+              (executing.actless && entity.actor.integratedAt < state.simulationTime) ||
+              entity.actor.meters.some((m) => m.remainder < 0n)),
         );
-        return index < 0 ? undefined : `state.entities[${index}].needs`;
+        return index < 0 ? undefined : `state.entities[${index}].actor`;
       },
     }),
   ];

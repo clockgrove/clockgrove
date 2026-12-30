@@ -27,7 +27,7 @@ export function goneTo(entity: WorldEntity, spaceId: SpaceId, pose: SemanticPose
     answeredCall: _call,
     ...body
   } = entity;
-  if (!body.needs && !body.conversationMode) return { ...body, spaceId, pose };
+  if (!body.actor && !body.conversationMode) return { ...body, spaceId, pose };
   const { selectedAction: _choice, settledDwells: _dwells, ...actor } = body;
   return { ...actor, spaceId, pose };
 }

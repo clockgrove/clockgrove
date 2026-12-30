@@ -42,8 +42,6 @@ export function playClocks(policy: VisitorPolicy, behavior: WorldBehaviorPolicy)
     "hungerPerInterval",
     "wetnessPerInterval",
     "dryingPerInterval",
-    "hungerWeight",
-    "shelterWeight",
   ]);
   for (const process of behavior.processes ?? []) reasons.add(`process ${process.id}`);
   unknownParts(reasons, policy, [

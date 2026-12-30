@@ -122,7 +122,7 @@ it("lists the journaled moments of a surface's zones newest first, bounded, read
     const { entities } = world.birth.state;
     const cedar = entities.find((entity) => entity.objectId === "fixture.cedar")!;
     const actors = entities
-      .filter((entity) => entity.needs !== undefined && entity.spaceId === cedar.spaceId)
+      .filter((entity) => entity.actor !== undefined && entity.spaceId === cedar.spaceId)
       .map((entity) => entity.objectId);
     expect(actors.length).toBeGreaterThan(0);
     await withClient(fixture.environment, async (client) => {

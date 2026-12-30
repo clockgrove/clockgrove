@@ -68,7 +68,7 @@ export const surfacesSection: WorldSection<"surfaces"> = {
       const { environment, surfaces } = policy;
       const lightBands = unread.has("environment")
         ? undefined
-        : new Set(environment?.phases.map((phase) => phase.lightBand));
+        : new Set(environment?.phases?.map((phase) => phase.lightBand));
       together<void>((attempt) => {
         const bad = (path: string, message: string) =>
           note(attempt, new EnvironmentValidationError(path, message));

@@ -48,18 +48,18 @@ function failure(action: () => unknown, code: string, path: string) {
 describe("canonical component codecs", () => {
   it("fixes the canonical bytes of a production component", () => {
     const needs = createInitialComponentCatalog().find(
-      (entry) => entry.type === "clockgrove.needs",
+      (entry) => entry.type === "clockgrove.actor",
     )!;
     const value = {
-      hunger: 10_000,
-      wetness: 0,
       integratedAt: 99n,
-      hungerRemainder: 1n,
-      wetnessRemainder: 2n,
+      meters: [
+        { name: "hunger", value: 10000, remainder: 1n, perInterval: 12 },
+        { name: "wetness", value: 0, remainder: 2n, perInterval: 35 },
+      ],
     } as NeedsState;
     const canonical = needs.canonicalCodec.encode(value as never);
     expect(canonical).toBe(
-      '{"type":"clockgrove.needs","version":1,"state":{"hunger":10000,"wetness":0,"integratedAt":"99","hungerRemainder":"1","wetnessRemainder":"2"}}',
+      '{"type":"clockgrove.actor","version":1,"state":{"integratedAt":"99","meters":[{"name":"hunger","value":10000,"remainder":"1","perInterval":12},{"name":"wetness","value":0,"remainder":"2","perInterval":35}]}}',
     );
     for (const replacement of ['"099"', '"+99"', '"9.9e1"', "99", '"-0"', '" 99"'])
       expect(() => needs.canonicalCodec.decode(canonical.replace('"99"', replacement))).toThrow();

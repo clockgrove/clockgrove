@@ -60,7 +60,7 @@ async function household(kind?: string) {
   const state = createWorldState({
     ...world.state,
     entities: world.state.entities.map((entity) =>
-      entity.needs === undefined
+      entity.actor === undefined
         ? entity
         : {
             ...entity,
@@ -644,7 +644,7 @@ async function familyWorld(distance = 3000n, rain = 0) {
       ),
     },
     entities: world.state.entities.map((entity) => {
-      if (entity.needs === undefined) return entity;
+      if (entity.actor === undefined) return entity;
       const { locationId: _location, ...unlocated } = entity;
       return {
         ...unlocated,
@@ -712,7 +712,7 @@ it("reunites canonical dependents and parents at one refuge with exact replay an
   );
   expect(
     run(broadRefuge, 1024, 1000n)
-      .state.entities.filter((entity) => entity.needs !== undefined)
+      .state.entities.filter((entity) => entity.actor !== undefined)
       .map((entity) => [entity.objectId, entity.pose.coordinates]),
   ).toEqual([
     ["left", [2000n, 0n]],
@@ -729,7 +729,7 @@ it("reunites canonical dependents and parents at one refuge with exact replay an
   ).toEqual({ kind: "return-den", targetObjectId: "den-b" });
   expect(
     slowArrival.state.entities
-      .filter((entity) => entity.needs !== undefined)
+      .filter((entity) => entity.actor !== undefined)
       .map((entity) => [entity.objectId, entity.pose.coordinates]),
   ).toEqual([
     ["left", [2000n, 0n]],
@@ -776,8 +776,12 @@ it("sends exposed dependents and living parents to refuge during authored rain a
   const sheltered = run(overlap, 1024, 3000n);
   expect(
     sheltered.state.entities
-      .filter((entity) => entity.needs !== undefined)
-      .map((entity) => [entity.objectId, entity.locationId, entity.needs!.wetness]),
+      .filter((entity) => entity.actor !== undefined)
+      .map((entity) => [
+        entity.objectId,
+        entity.locationId,
+        entity.actor!.meters.find((m) => m.name === "wetness")!.value,
+      ]),
   ).toEqual([
     ["left", "den-b", 0],
     ["right", "den-b", 0],

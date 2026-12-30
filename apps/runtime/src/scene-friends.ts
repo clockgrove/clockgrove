@@ -432,7 +432,7 @@ export function residentHolding(state: WorldState, objectId: string) {
   const holder = thing?.heldBy;
   if (holder) return holder.kind === "character" ? holder.objectId : undefined;
   const on = thing?.containment?.containerId;
-  return on && findEntity(state.entities, on)?.needs ? on : undefined;
+  return on && findEntity(state.entities, on)?.actor ? on : undefined;
 }
 
 /**

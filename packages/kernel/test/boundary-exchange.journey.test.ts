@@ -67,7 +67,7 @@ async function boundaryWorld(
       ...more.map((entity) => ({
         ...{ archetypeId: actor.archetypeId, spaceId: actor.spaceId, pose: actor.pose },
         ...(entity as { objectId: ObjectId }),
-        ...("needs" in entity && { needs: actor.needs!, containment: OPEN_HANDS }),
+        ...("needs" in entity && { actor: actor.actor!, containment: OPEN_HANDS }),
       })),
     ],
   });

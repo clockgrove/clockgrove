@@ -14,7 +14,7 @@ export function utilityPlanDisagreement(
   if (policy?.utility === undefined) return undefined;
   for (const [index, entity] of state.entities.entries()) {
     const movement = entity.movement;
-    if (entity.needs === undefined || movement === undefined || movement.status !== "active")
+    if (entity.actor === undefined || movement === undefined || movement.status !== "active")
       continue;
     const action = entity.selectedAction;
     const target =

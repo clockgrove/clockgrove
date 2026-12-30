@@ -59,6 +59,6 @@ export async function charactersSource() {
     { subject: "beacon.pilot-kind", fact: "led", value: "comes" },
   ].map((fact) => ({ ...fact, status: "confirmed" }));
   manifest.expectedSeedProjectionHash =
-    "d0e27c56f62b8167e02a2810304dbecba55c538059c7708f67869a1d7e435eca";
+    "0c44482333f242f47a070e74cca3702da6b10b59b7a69f6604928d5ccd32011f";
   return source;
 }

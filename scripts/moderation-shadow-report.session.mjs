@@ -57,7 +57,7 @@ it("measures labelled messages through the native actor runtime", async () => {
   }
   await withNativeWorldOwner(async (owner) => {
     const actor = owner.world.birth.state.entities.find(
-      (entity) => entity.spaceId === owner.scope.spaceId && entity.needs !== undefined,
+      (entity) => entity.spaceId === owner.scope.spaceId && entity.actor !== undefined,
     );
     if (!actor) throw new Error("The selected pack needs a needs-bearing actor in its first space");
     for (let model = 0; model < policies.length; model++) {

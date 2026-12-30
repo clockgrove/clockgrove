@@ -126,7 +126,7 @@ export function withAmounts(
 export function useTakes(
   policy: Pick<VisitorMap, "amounts">,
   use: ObjectUse,
-  { resource, individual, needs }: WorldEntity,
+  { resource, individual, actor: needs }: WorldEntity,
 ): AmountLoss | undefined {
   const kind = amountKind(policy, resource?.kind);
   if (use === "open" || kind === undefined) return undefined;

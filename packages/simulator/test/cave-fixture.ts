@@ -39,8 +39,6 @@ export async function caveFixture() {
         hungerPerInterval: 100,
         wetnessPerInterval: 100,
         dryingPerInterval: 100,
-        hungerWeight: 5000,
-        shelterWeight: 5000,
       },
     }),
   });

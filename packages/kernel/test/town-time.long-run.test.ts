@@ -122,7 +122,15 @@ it("wakes a hungry resident at the exact threshold before the next queued decisi
   const state = createWorldState({
     ...sample.state,
     entities: [
-      { ...resident, needs: { ...resident.needs!, hunger: 9999 } },
+      {
+        ...resident,
+        actor: {
+          ...resident.actor!,
+          meters: resident.actor!.meters.map((m) =>
+            m.name === "hunger" ? { ...m, value: 9999 } : m,
+          ),
+        },
+      },
       ...sample.state.entities.slice(1),
     ],
   });

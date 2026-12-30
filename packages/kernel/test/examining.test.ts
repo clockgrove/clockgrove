@@ -35,9 +35,9 @@ const state = {
     mover("chest", [0n, 0n]),
     mover("bar", [0n, 0n], { containment: { containerId: "chest" as ObjectId } } as never),
     mover("desk", [0n, 0n], { useCondition: { mark: 3 } }),
-    mover("needy", [0n, 0n], { needs: {} } as never),
+    mover("needy", [0n, 0n], { actor: {} } as never),
     mover("talker", [0n, 0n], { conversationMode: "cognitive" } as never),
-    mover("dead", [0n, 0n], { needs: {}, lifecycle: { status: "dead" } } as never),
+    mover("dead", [0n, 0n], { actor: {}, lifecycle: { status: "dead" } } as never),
   ],
 } as never;
 const map = (dark: boolean, ...own: object[]) =>
@@ -123,7 +123,7 @@ it("counts what is held only by a sense that reaches it", () => {
     objectId,
     holder: { kind: "persona", personaId: me },
   }));
-  const flock = logs("flock", 5, { needs: {} } as never);
+  const flock = logs("flock", 5, { actor: {} } as never);
   const current = { state: { entities: [logs("pile", 17), flock] }, possessions } as {
     state: never;
     possessions: never;

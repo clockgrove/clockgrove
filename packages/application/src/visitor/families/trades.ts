@@ -180,7 +180,7 @@ export const tradesFamily: VisitorFamily<"trades"> = {
         ? [{ objectId, name, kind, quantity: limit(thing) ?? Number.MAX_SAFE_INTEGER }]
         : [];
     });
-    const partners = [...things.filter(({ entity }) => entity.needs), ...people];
+    const partners = [...things.filter(({ entity }) => entity.actor), ...people];
     return [
       ...partners.flatMap(({ id, name }) =>
         goodsOf(personaId).flatMap((give) => {

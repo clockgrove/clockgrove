@@ -179,8 +179,10 @@ describe("retired shelters and objects without needs (item 5)", () => {
     expect(unintegrated!.world.state.entities).toEqual(eager!.world.state.entities);
     // On open ground the rain wets the actor from the retirement on.
     const after = both(eager!.world, 2500n);
-    expect(objectOf(after, ACTOR).needs!.wetness).toBeGreaterThan(
-      objectOf(eager!, ACTOR).needs!.wetness,
+    expect(
+      objectOf(after, ACTOR).actor!.meters.find((m) => m.name === "wetness")!.value,
+    ).toBeGreaterThan(
+      objectOf(eager!, ACTOR).actor!.meters.find((m) => m.name === "wetness")!.value,
     );
   });
 

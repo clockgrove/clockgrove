@@ -560,10 +560,21 @@ it("knows a character by the deeds a visitor asks of it, in the light and in the
 });
 
 it("knows a visitor who feeds or bandages someone by the kindness, even with what it took from them", async () => {
-  const zero = { wetness: 0, hungerRemainder: 0n, wetnessRemainder: 0n };
-  const needs = { ...zero, hunger: 5000, integratedAt: 100n };
+  const actor = {
+    integratedAt: 100n,
+    meters: [
+      {
+        name: "hunger",
+        value: 5000,
+        perInterval: 0,
+        remainder: 0n,
+        relief: "food",
+        reliefPerUnit: 3000,
+      },
+    ],
+  };
   const entities = birth.entities.map((entity) =>
-    entity.objectId === "smith" ? { ...entity, needs, useCondition: { mark: 2 } } : entity,
+    entity.objectId === "smith" ? { ...entity, actor, useCondition: { mark: 2 } } : entity,
   );
   const start = createWorldState({ ...birth, entities } as never);
   const facts = [

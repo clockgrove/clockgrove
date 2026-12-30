@@ -173,7 +173,7 @@ function interactionsOf(
   return state.entities
     .filter((entity) => projected.has(entity.objectId))
     .map((entity) => {
-      const actor = entity.needs !== undefined;
+      const actor = entity.actor !== undefined;
       const actions: InteractionAction[] = [enabled("inspect"), enabled("history")];
       if (actor || entity.conversationMode === "canonical") actions.push(enabled("why"));
       if (

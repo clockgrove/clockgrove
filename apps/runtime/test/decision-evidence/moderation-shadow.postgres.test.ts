@@ -112,7 +112,7 @@ it("records private reversible shadow judgements and reports independent accurac
   }
   await withNativeWorldOwner(async (owner) => {
     const actor = owner.world.birth.state.entities.find(
-      (entity) => entity.spaceId === owner.scope.spaceId && entity.needs !== undefined,
+      (entity) => entity.spaceId === owner.scope.spaceId && entity.actor !== undefined,
     );
     if (!actor) throw new Error("Generated fixture actor missing");
     const post = (route: string, fields: object, credential = MEMBER) =>

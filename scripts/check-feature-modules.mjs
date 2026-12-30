@@ -39,13 +39,13 @@ const places = [
       ],
       WorldEntity: [
         "thing",
-        "authoredComponentIds objectId spaceId archetypeId pose blockingRadius containment resource lifecycle needs personality physics shelter weatherProtection locationId selectedAction movement settledDwells portal conversationMode scriptedConversationLines".split(
+        "authoredComponentIds objectId spaceId archetypeId pose blockingRadius containment resource lifecycle actor personality physics shelter weatherProtection locationId selectedAction movement settledDwells portal conversationMode scriptedConversationLines".split(
           " ",
         ),
       ],
       WorldBehaviorPolicy: [
         "policy",
-        "schemaVersion version decisionIntervalMs hungerPerInterval wetnessPerInterval dryingPerInterval hungerWeight shelterWeight".split(
+        "schemaVersion version decisionIntervalMs hungerPerInterval wetnessPerInterval dryingPerInterval".split(
           " ",
         ),
       ],

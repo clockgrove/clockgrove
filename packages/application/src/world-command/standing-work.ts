@@ -71,8 +71,10 @@ export function pressing(body: VisitorBody, { policy }: WorldBehaviorPack) {
   if (!needs || !policy.wellbeing) return;
   if (needs.health === 0 || needs.health < policy.wellbeing.criticalHealth)
     return "Your health needs urgent attention.";
-  if (needs.thirst >= policy.wellbeing.urgentThirst) return "You are too thirsty to keep working.";
-  if (needs.hunger >= policy.wellbeing.urgentHunger) return "You are too hungry to keep working.";
+  if (needs.thirst >= (policy.wellbeing.urgentThirst ?? Infinity))
+    return "You are too thirsty to keep working.";
+  if (needs.hunger >= (policy.wellbeing.urgentHunger ?? Infinity))
+    return "You are too hungry to keep working.";
   return;
 }
 

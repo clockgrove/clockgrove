@@ -177,13 +177,13 @@ export function authoredEntity(
   return {
     ...entity,
     ...(entity.resource ? { resource: { ...entity.resource, quantity: 0 } } : {}),
-    ...(entity.needs ? { needs: { ...entity.needs, integratedAt: state.simulationTime } } : {}),
+    ...(entity.actor ? { actor: { ...entity.actor, integratedAt: state.simulationTime } } : {}),
   };
 }
 
 /** A type edit changes installed capabilities while retaining the object's accumulated physical state. */
 function retypeEntity(previous: WorldEntity, next: WorldEntity): WorldEntity {
-  if (Boolean(previous.needs) !== Boolean(next.needs))
+  if (Boolean(previous.actor) !== Boolean(next.actor))
     return fail(
       "payload.archetypeId",
       "an entity update must preserve the existing actor lifecycle",
@@ -205,7 +205,7 @@ function retypeEntity(previous: WorldEntity, next: WorldEntity): WorldEntity {
         previous[key] !== undefined && kept?.(next) ? [[key, previous[key]]] : [],
       ),
     ),
-    ...(previous.needs ? { needs: previous.needs } : {}),
+    ...(previous.actor ? { actor: previous.actor } : {}),
     ...(previous.lifecycle ? { lifecycle: previous.lifecycle } : {}),
     ...(previous.selectedAction ? { selectedAction: previous.selectedAction } : {}),
     ...(previous.movement ? { movement: previous.movement } : {}),

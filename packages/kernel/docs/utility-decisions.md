@@ -7,12 +7,11 @@ Optional `policy.utility` requires `wellbeing` ([domain contract](../../domain/d
 | Field | Value |
 | --- | --- |
 | `schemaVersion`, `scorer`, `scorerVersion` | `1`, `"clockgrove.routine-utility"`, `1` |
-| `thirstWeight`, `expectationWeight`, `travelWeight` | 0–10000 basis points |
+| `expectationWeight`, `travelWeight` | 0–10000 basis points |
 | `scaleExpectationByNeed` | optional boolean, default false |
 | `unitsPerSecond` | positive fixed-point bigint |
 | `perceptionRange` | non-negative fixed-point bigint |
 | `biteQuantity` | positive safe integer |
-| `hungerReliefPerUnit`, `thirstReliefPerUnit` | 1–10000 |
 | `wants` | optional; see [wants](belief-acts.md#the-wants) |
 | `ambiguity` | optional; see [Planning requests](#planning-requests) |
 | `work` | optional; see [Work](#work) |
@@ -22,7 +21,7 @@ Optional `policy.utility` requires `wellbeing` ([domain contract](../../domain/d
 
 **Scripted.** Optional `state.scriptedCognition` requires `utility`: `{schemaVersion: 1,
 source: "scripted", entries}`, at most 64 entries sorted by unique `ref` (prefix `scripted:`).
-Fields: `kind` (`belief`/`memory`), `actorId` (needs actor), `targetObjectId` (active food/water
+Fields: `kind` (`belief`/`memory`), `actorId` (actor), `targetObjectId` (active food/water
 holder or shelter), `value` (0..10000), `effectiveAt`.
 
 **Learned.** Optional `WorldKernelInput.learnedCognition` is `{schemaVersion: 1, source:
@@ -35,15 +34,17 @@ settled before calling. Neither state nor hashed, its entries use scripted field
 **Effective entries.** For each actor at `decisionTime`, keep the highest 64 effective
 (`effectiveAt <= decisionTime`) scripted/learned entries by `value`, then lower `ref`.
 
-**Attribution.** Only scripted beliefs may name another needs actor as `attributedTo`;
+**Attribution.** Only scripted beliefs may name another actor as `attributedTo`;
 self-attribution/non-ids refuse. Evidence counts unless that actor died before `effectiveAt`
 (equality counts); without lifecycle nobody dies.
 
 ## Candidates, features and score
 
 `utility` replaces `chooseRoutine` with registry candidates (`stay@1`, `seek-food@1`,
-`seek-water@1`, `seek-shelter@1`; scorer `clockgrove.routine-utility@1`): `stay`, then active
-food, water and shelter targets in ObjectId order.
+`seek-water@1`, `seek-shelter@1`; scorer `clockgrove.routine-utility@1`): `stay`, then rest for positive rest demand, then active
+food, water and shelter targets in ObjectId order for relief types the actor declares.
+An empty meter list leaves non-need actions available, including work and trade.
+A comfortable actor with authored rest uses the repertoire for that action.
 Optional [`resourceModalities`](../../world-pack-sdk/docs/source-and-compatibility.md) extend food
 and water detection for this decision only. One local sense must provide full detail
 under the audience policy, regardless of subscriptions.
@@ -78,7 +79,7 @@ Features (bigints):
 
 | Feature | Value |
 | --- | --- |
-| `hunger`, `thirst`, `wetness`, `rain`, `health` | the actor's current values |
+| `hunger`, `thirst`, `wetness`, `rain`, `health` | peak food, water and shelter meter levels (zero if absent), rain intensity and health |
 | `uncomfortable` | 10000 or 0 |
 | `U` | 10000 when comfortable, else `20000 - health` |
 | `travelMs` (targeted action) | planned travel time |
@@ -93,17 +94,15 @@ milliseconds stay unbanded.
 
 Score (floor division): `stay` is 0. A seek scores
 `need*U/10000 + expectation*expectationWeight + personalityPreference - personalityAversion - travelMs*travelWeight*10000/decisionIntervalMs`,
-where `need` is:
+where `need` sums meter levels times their weights (default 10000) for the matching relief.
+Rain-responsive shelter meters add rain to their level before weighting. Food scales the sum
+by freshness and shelter by protection, each divided by 10000. Rest scores `need*U/10000`
+in place and records the greatest rest level as `taskNeed`.
 
-- food: `hunger*hungerWeight*freshness/10000`;
-- water: `thirst*thirstWeight`;
-- shelter: `(wetness+rain)*protection*shelterWeight/10000`.
+With `scaleExpectationByNeed`, the expectation term becomes
+`floor(expectation*expectationWeight*needBps/10000)`. Use the greatest matching level,
+including applicable rain and capped at 10000, for `needBps`.
 
-With `scaleExpectationByNeed`, only the expectation term changes:
-`floor(expectation*expectationWeight*needBps/10000)`. Raw `needBps` is `hunger` (food),
-`thirst` (water) or `min(10000,wetness+rain)` (shelter). Recorded features stay unchanged.
-
-Base policy supplies `hungerWeight` and `shelterWeight`.
 Personality traces `preferences`/`aversions`: matching target IDs contribute 10000, otherwise 0.
 Without Personality, omit both inputs; they contribute 0.
 
@@ -204,7 +203,7 @@ Arrival effects, in order:
    open ground. An immediate arrival of an actor not walking enters only a sought shelter. Emits
    `location.changed` unless already there.
 2. Food or water: `q = min(biteQuantity, holder quantity)`. Emits `resource.consumed {objectId:
-   holder, kind, quantity, consumerId: actor}`, then `needs.relieved` with `value = max(0, current -
+   holder, kind, quantity, consumerId: actor}`, then `needs.relieved` per matching meter with `value = max(0, current -
    q*reliefPerUnit)`. Neither when `q` is 0.
 
 Arrival events name the decision plan (`plan:<objectId>@<time>`), or the movement id when
@@ -292,7 +291,7 @@ Frozen, returned, never thrown.
 
 | Code | Path | Check |
 | --- | --- | --- |
-| `invalid-input` | `pack.pack.policy.utility` or below (wrong type, missing or extra field, unknown `schemaVersion`, `scorer` or `scorerVersion`, no `wellbeing`, weight outside 0 to 10000, non-positive `unitsPerSecond` or `biteQuantity`, negative `perceptionRange`, relief outside 1 to 10000) | - |
+| `invalid-input` | `pack.pack.policy.utility` or below (wrong type, missing or extra field, unknown `schemaVersion`, `scorer` or `scorerVersion`, no `wellbeing`, weight outside 0 to 10000, non-positive `unitsPerSecond` or `biteQuantity`, negative `perceptionRange`) | - |
 | `invalid-input` | `pack.pack.policy.utility.ambiguity` or below (not an object; missing or extra field; a `schemaVersion` other than 2; `conditions` empty, too long or sparse; at `conditions[i].kind` an unknown, out-of-order or repeated kind; `conditions[i].maxMarginBp` not an integer 0 to 10000; an extra condition field at its name) | - |
 | `invalid-input` | `partition.state.scriptedCognition` or below (wrong shape, unknown `schemaVersion`, `source` not `scripted`, more than 64 entries, bad or unordered `ref`, unsupported `kind`, value outside 0 to 10000, negative `effectiveAt`, no `utility` policy, `actorId` unknown, without needs or retired, `targetObjectId` not an active holder or shelter). A dead actor's entry is kept, not refused. | - |
 | `invalid-input` | `learnedCognition` (wrong shape, unknown `schemaVersion`, `source` not `learned`, `ref` without `learned:`, longer than 512, unordered or duplicated, unsupported `kind`, value outside 0 to 10000, `effectiveAt` not a non-negative signed 64-bit value, more than 64 entries for one actor) | - |
@@ -309,7 +308,7 @@ arithmetic; [lifecycle](lifecycle.md) covers health death.
 ## Counterfactual scoring
 
 `replayUtilityCounterfactual` verifies captured scoring and any `utilityAnswer` against the
-original menu, then replaces one hunger/thirst level (0..10000) using fixed scoring.
+original menu, then replaces one declared meter level (0..10000) using fixed scoring.
 Labelled actual/hypothetical traces exclude outcome links. Identical selections count as
 unchanged. Typed refusals, including baseline mismatches, reveal neither trace.
 Live commands atomically retain scoring state, manifest, named substream and learned inputs per

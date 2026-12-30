@@ -37,12 +37,12 @@ export function teachingRewrites(epoch = teachingEpoch): FixtureVariant["rewrite
       const trait = resource as {
         components: Record<string, { state: Record<string, unknown> }>;
       };
-      const needs = trait.components["clockgrove.needs"]!;
+      const needs = trait.components["clockgrove.actor"]!;
       return {
         ...trait,
         components: {
           ...trait.components,
-          "clockgrove.needs": {
+          "clockgrove.actor": {
             ...needs,
             state: { ...needs.state, integratedAt: epoch },
           },
@@ -66,7 +66,7 @@ export function teachingRewrites(epoch = teachingEpoch): FixtureVariant["rewrite
 export const northStarMinimumChoices = 3;
 export const showcaseVariant: FixtureVariant = {
   base: "fixture/reference",
-  expectedSeedProjectionHash: "f64618d2dd1d5d1358a4b511449d169d380462e4ed54222c6e09e706ebab1747",
+  expectedSeedProjectionHash: "86de76b0d998c9c7854b6f037dd87347ca00a02371d8e89de879ed05906c4035",
   capturedWeatherPolicy: true,
   northStarConsolidation: true,
   rewrites: {

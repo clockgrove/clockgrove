@@ -76,7 +76,7 @@ export const owningFamily: VisitorFamily<"owning"> = {
     const others = [
       ...people.filter(({ id }) => id !== personaId).map(({ id, name }) => ({ id, name, who: id })),
       ...things
-        .filter(({ entity }) => entity.needs || entity.conversationMode)
+        .filter(({ entity }) => entity.actor || entity.conversationMode)
         .map(({ id, name, objectId }) => ({ id, name, who: objectId as string })),
     ];
     const local = things.flatMap(({ id, name, objectId }) => {

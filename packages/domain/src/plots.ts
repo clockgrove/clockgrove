@@ -436,7 +436,7 @@ export function openPlotHolderInPlace(
   // Neither the holder nor any enclosing container may be an actor or in someone’s hands.
   const seen = new Set<string>();
   for (let at: typeof holder | undefined = holder; at !== undefined && !seen.has(at.objectId); ) {
-    if (at.needs !== undefined || at.heldBy !== undefined) return false;
+    if (at.actor !== undefined || at.heldBy !== undefined) return false;
     seen.add(at.objectId);
     at = entity(at.containment?.containerId);
   }
@@ -455,7 +455,7 @@ export function plotOwnerDisagreement(
     const at = `policy.plots.entries[${index}]`;
     if (plot.ownerActorId !== undefined) {
       const owner = findEntity(state.entities, plot.ownerActorId);
-      if (owner?.needs === undefined) return `${at}.ownerActorId`;
+      if (owner?.actor === undefined) return `${at}.ownerActorId`;
       continue;
     }
     for (const key of ["waterObjectId", "foodObjectId"] as const)
@@ -464,7 +464,7 @@ export function plotOwnerDisagreement(
   const water = policy.plots?.water;
   const holdsWater = (id: string) => {
     const entity = findEntity(state.entities, id);
-    return entity?.resource?.kind === "water" && entity.needs === undefined;
+    return entity?.resource?.kind === "water" && entity.actor === undefined;
   };
   for (const [index, id] of (water?.sources ?? []).entries())
     if (!holdsWater(id)) return `policy.plots.water.sources[${index}]`;

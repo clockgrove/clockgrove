@@ -33,6 +33,7 @@ export function composeComponentFixture(
   reverse = false,
   /** The resident's own coat, declared as `clockgrove.weather-exposure`. */
   coat?: number,
+  urgentHunger?: number,
 ) {
   const components = createInitialComponentRegistry();
   const dimensions = name === "weather" ? 2 : 3;
@@ -96,12 +97,33 @@ export function composeComponentFixture(
       ...needsPin,
       traits: [],
       components: map(
-        snapshot("clockgrove.needs", {
-          hunger: 3000,
-          wetness: 0,
+        snapshot("clockgrove.actor", {
           integratedAt: zero,
-          hungerRemainder: 0n,
-          wetnessRemainder: 0n,
+          meters: [
+            {
+              ...(urgentHunger === undefined ? {} : { urgent: urgentHunger, harm: urgentHunger }),
+              name: "hunger",
+              value: 3000,
+              remainder: 0n,
+              perInterval: 400,
+              weight: 1000,
+              relief: "food",
+              reliefPerUnit: 1,
+            },
+            ...(urgentHunger === undefined
+              ? []
+              : [{ name: "thirst", value: 0, perInterval: 1, remainder: 0n }]),
+            {
+              name: "wetness",
+              value: 0,
+              remainder: 0n,
+              perInterval: 1200,
+              weight: 2500,
+              relief: "shelter",
+              rain: true,
+              dryingPerInterval: 600,
+            },
+          ],
         }),
       ),
     },
@@ -201,8 +223,6 @@ export function composeComponentFixture(
         hungerPerInterval: 400,
         wetnessPerInterval: 1200,
         dryingPerInterval: 600,
-        hungerWeight: 1000,
-        shelterWeight: 2500,
       },
     },
   };

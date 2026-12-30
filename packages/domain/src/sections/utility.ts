@@ -108,14 +108,11 @@ function utilityPolicy(input: unknown, path: string): UtilityPolicy {
       "schemaVersion",
       "scorer",
       "scorerVersion",
-      "thirstWeight",
       "expectationWeight",
       "travelWeight",
       "unitsPerSecond",
       "perceptionRange",
       "biteQuantity",
-      "hungerReliefPerUnit",
-      "thirstReliefPerUnit",
     ],
     path,
     [
@@ -137,7 +134,6 @@ function utilityPolicy(input: unknown, path: string): UtilityPolicy {
     schemaVersion: 1,
     scorer: "clockgrove.routine-utility",
     scorerVersion: 1,
-    thirstWeight: integer(raw.thirstWeight, `${path}.thirstWeight`),
     expectationWeight: integer(raw.expectationWeight, `${path}.expectationWeight`),
     ...(raw.scaleExpectationByNeed === undefined
       ? {}
@@ -146,8 +142,6 @@ function utilityPolicy(input: unknown, path: string): UtilityPolicy {
     unitsPerSecond: decimal(raw.unitsPerSecond, `${path}.unitsPerSecond`),
     perceptionRange: decimal(raw.perceptionRange, `${path}.perceptionRange`),
     biteQuantity: integer(raw.biteQuantity, `${path}.biteQuantity`),
-    hungerReliefPerUnit: integer(raw.hungerReliefPerUnit, `${path}.hungerReliefPerUnit`),
-    thirstReliefPerUnit: integer(raw.thirstReliefPerUnit, `${path}.thirstReliefPerUnit`),
     ...(raw.familySafety === undefined
       ? {}
       : { familySafety: familySafety(raw.familySafety, `${path}.familySafety`) }),

@@ -91,7 +91,7 @@ export interface DoneDeed {
 
 /** Whether an entity is someone: it has needs of its own, or can be talked with. */
 export const isSomeone = (entity: WorldEntity | undefined): boolean =>
-  entity?.needs !== undefined || entity?.conversationMode !== undefined;
+  entity?.actor !== undefined || entity?.conversationMode !== undefined;
 
 const entityOf = (state: WorldState, id: string | undefined): WorldEntity | undefined =>
   id === undefined ? undefined : findEntity(state.entities, id);

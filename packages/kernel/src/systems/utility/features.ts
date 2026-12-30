@@ -23,9 +23,9 @@ const share = (level: UtilityFeatureLevel, meaning: string): UtilityFeatureScale
 export const UTILITY_FEATURE_SCALES: Readonly<Record<string, UtilityFeatureScale>> = Object.freeze({
   personalityPreference: share("candidate", "the target is a declared favourite place"),
   personalityAversion: share("candidate", "the target is a declared aversion"),
-  hunger: share("actor", "the actor's hunger; 0 is not hungry"),
-  thirst: share("actor", "the actor's thirst; 0 is not thirsty"),
-  wetness: share("actor", "how wet the actor is; 0 is dry"),
+  hunger: share("actor", "greatest demand for food"),
+  thirst: share("actor", "greatest demand for water"),
+  wetness: share("actor", "greatest demand for shelter before rain"),
   rain: share("actor", "rain intensity where the actor is; 0 is no rain"),
   health: share("actor", "the actor's health; 10000 is full health"),
   uncomfortable: Object.freeze({

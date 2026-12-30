@@ -164,7 +164,7 @@ function begin(
         (entity) =>
           !local(entity) ||
           entity.containment?.kind !== "object" ||
-          entity.needs ||
+          entity.actor ||
           entity.conversationMode,
       )
     )

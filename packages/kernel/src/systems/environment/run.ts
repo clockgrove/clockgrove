@@ -44,7 +44,7 @@ import {
   WELLBEING_DEATH,
   WELLBEING_HEALTH_ENTERED,
   WELLBEING_HEALTH_LEFT,
-  WELLBEING_HUNGER,
+  WELLBEING_NEED,
   WELLBEING_SYSTEM_VERSION,
   WELLBEING_UNCOMFORTABLE,
   wellbeingSystemKind,
@@ -80,7 +80,7 @@ export interface EnvironmentGroup {
   readonly water: readonly string[];
   /** Plants that reach a new stage here, in object id code-unit order. */
   readonly stages: readonly EcologyStageChange[];
-  /** Need crossings (hunger before thirst, then object id order). */
+  /** Need crossings in meter name, then object id order. */
   readonly needs: readonly { readonly objectId: string; readonly need: WellbeingNeed }[];
   /** Actors whose comfort changes here, in object id code-unit order. */
   readonly comforts: readonly { readonly objectId: string; readonly comfort: Comfort }[];
@@ -102,10 +102,8 @@ export interface EnvironmentActor {
   /** Needs already integrated to the run's start position. */
   readonly needs: WorldNeeds;
   readonly protection: number;
-  /** Thirst and health already integrated to the run's start; present exactly with `wellbeing`. */
+  /** Health already integrated to the run's start; present exactly with `wellbeing`. */
   readonly wellbeing?: {
-    readonly thirst: number;
-    readonly thirstRemainder: bigint;
     readonly health: number;
     readonly healthRemainder: bigint;
   };
@@ -206,6 +204,7 @@ export function createEnvironmentSystems(
     createWeatherSystem(options.policy),
     ...options.actors.map((actor) =>
       createExposureSystem({
+        meters: actor.needs.meters,
         objectId: actor.objectId,
         policy: options.policy,
         integrate: options.integrate,
@@ -216,7 +215,7 @@ export function createEnvironmentSystems(
       : createEcologySystems({
           policy: options.ecology.policy,
           environment: options.policy,
-          integrate: options.integrate,
+          integrate: options.ecology.integrate,
         })),
   ]);
 }
@@ -270,17 +269,17 @@ export function createDecisionRegistry(systems: readonly ContinuousSystem[]): Ca
 export function createEnvironmentRun(options: EnvironmentRunOptions): EnvironmentRun {
   const environment = options.policy;
   const wellbeing = options.wellbeing;
-  const wellbeingActors = wellbeing === undefined ? [] : options.actors;
   const systems: readonly ContinuousSystem[] = Object.freeze([
     ...(environment === undefined
       ? []
       : createEnvironmentSystems({ ...options, policy: environment, actors: options.actors })),
-    ...(environment === undefined || wellbeing === undefined
+    ...(wellbeing === undefined
       ? []
-      : wellbeingActors.map((actor) =>
+      : options.actors.map((actor) =>
           createWellbeingSystem({
             objectId: actor.objectId,
             environment,
+            meters: actor.needs.meters,
             wellbeing: wellbeing.policy,
             decisionIntervalMs: wellbeing.decisionIntervalMs,
             integrate: options.integrate,
@@ -299,12 +298,12 @@ export function createEnvironmentRun(options: EnvironmentRunOptions): Environmen
           actor.objectId,
         ]),
   );
-  const wellbeingObjects = new Map<string, string>(
+  const wellbeingObjects = new Map<string, EnvironmentActor>(
     wellbeing === undefined
       ? []
       : options.actors.map((actor) => [
           continuousSystemId(wellbeingSystemKind(actor.objectId), WELLBEING_SYSTEM_VERSION),
-          actor.objectId,
+          actor,
         ]),
   );
   /** Ecology system id to its kind of change and object. */
@@ -404,7 +403,7 @@ export function createEnvironmentRun(options: EnvironmentRunOptions): Environmen
           })),
         ]),
     ...ecologyStates,
-    ...(environment === undefined || wellbeing === undefined
+    ...(wellbeing === undefined
       ? []
       : options.actors.map((actor) => {
           const extra = actor.wellbeing;
@@ -416,10 +415,7 @@ export function createEnvironmentRun(options: EnvironmentRunOptions): Environmen
             ),
             at: position,
             state: wellbeingSystemState({
-              hunger: actor.needs.hunger,
-              hungerRemainder: actor.needs.hungerRemainder,
-              wetness: actor.needs.wetness,
-              wetnessRemainder: actor.needs.wetnessRemainder,
+              meters: actor.needs.meters,
               ...extra,
               protection: actor.protection,
               rain: options.rainIntensity,
@@ -439,7 +435,7 @@ export function createEnvironmentRun(options: EnvironmentRunOptions): Environmen
         objectId:
           objects.get(record.systemId) ??
           ecologyObjects.get(record.systemId)?.objectId ??
-          wellbeingObjects.get(record.systemId) ??
+          wellbeingObjects.get(record.systemId)?.objectId ??
           moverObjects.get(record.systemId),
         rank: moverObjects.has(record.systemId)
           ? RANK_MOVEMENT
@@ -519,11 +515,11 @@ export function createEnvironmentRun(options: EnvironmentRunOptions): Environmen
           else if (label === WELLBEING_HEALTH_LEFT)
             group.health.push({ objectId: objectId as string, direction: "left" });
           else if (label === WELLBEING_DEATH) group.deaths.push(objectId as string);
-          else
-            group.needs.push({
-              objectId: objectId as string,
-              need: label === WELLBEING_HUNGER ? "hunger" : "thirst",
-            });
+          else {
+            const actor = wellbeingObjects.get(record.systemId)!;
+            const index = Number(label.slice(WELLBEING_NEED.length));
+            group.needs.push({ objectId: actor.objectId, need: actor.needs.meters[index]!.name });
+          }
         }
       else
         for (const label of record.name.split("+")) {
@@ -535,9 +531,7 @@ export function createEnvironmentRun(options: EnvironmentRunOptions): Environmen
       left === right ? 0 : left < right ? -1 : 1;
     for (const entry of groups) {
       entry.needs.sort(
-        (left, right) =>
-          (left.need === right.need ? 0 : left.need === "hunger" ? -1 : 1) ||
-          byId(left.objectId, right.objectId),
+        (left, right) => byId(left.need, right.need) || byId(left.objectId, right.objectId),
       );
       entry.comforts.sort((left, right) => byId(left.objectId, right.objectId));
       entry.health.sort((left, right) => byId(left.objectId, right.objectId));
@@ -635,10 +629,7 @@ export function createEnvironmentRun(options: EnvironmentRunOptions): Environmen
               systemId: state.systemId,
               at: position,
               state: wellbeingSystemState({
-                hunger: actor.needs.hunger,
-                hungerRemainder: actor.needs.hungerRemainder,
-                wetness: actor.needs.wetness,
-                wetnessRemainder: actor.needs.wetnessRemainder,
+                meters: actor.needs.meters,
                 ...extra,
                 protection: actor.protection,
                 rain: reseed.rainIntensity,

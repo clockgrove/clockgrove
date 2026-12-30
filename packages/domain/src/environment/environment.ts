@@ -10,24 +10,27 @@ export interface EnvironmentPhase {
   /** Offset within the day in simulation milliseconds; the first phase starts at 0. */
   readonly startMs: bigint;
   readonly lightBand: string;
+  readonly drying?: boolean;
+  readonly morning?: boolean;
 }
 
 export interface EnvironmentWeatherSegment {
   readonly durationMs: bigint;
   /** Basis points, 0..10000. */
-  readonly rainIntensity: number;
+  readonly rainIntensity?: number;
   readonly temperatureBand: string;
+  readonly chills?: "cold" | "freezing";
 }
 
 export interface EnvironmentPolicy {
   readonly schemaVersion: 1;
-  readonly dayLengthMs: bigint;
-  readonly phases: readonly EnvironmentPhase[];
-  readonly weatherSegments: readonly EnvironmentWeatherSegment[];
+  readonly dayLengthMs?: bigint;
+  readonly phases?: readonly EnvironmentPhase[];
+  readonly weatherSegments?: readonly EnvironmentWeatherSegment[];
   /** Basis points 1..10000: wetness at or above this value is `wet`. */
-  readonly wetThreshold: number;
+  readonly wetThreshold?: number;
   /** Basis points 1..10000: wetness at or above this value is `uncomfortable`. */
-  readonly discomfortThreshold: number;
+  readonly discomfortThreshold?: number;
   /**
    * Basis points 1..10000: wetness at or above this value forces a routine actor to seek shelter
    * before anything else. Absent means 9000; 10000 fires only at full saturation.
@@ -175,31 +178,44 @@ export function validateEnvironmentPolicy(
   together<void>((attempt) => checkPolicy(value, path, attempt));
 }
 
+export const ENVIRONMENT_OPTIONS = [
+  "dayLengthMs",
+  "phases",
+  "weatherSegments",
+  "wetThreshold",
+  "discomfortThreshold",
+  "shelterReflexThreshold",
+] as const;
+
 function checkPolicy(value: unknown, path: string, attempt: Attempt): void {
-  const root = exactObject(
-    value,
-    [
-      "schemaVersion",
-      "dayLengthMs",
-      "phases",
-      "weatherSegments",
-      "wetThreshold",
-      "discomfortThreshold",
-    ],
-    path,
-    ["shelterReflexThreshold"],
-    attempt,
-  );
+  const root = exactObject(value, ["schemaVersion"], path, ENVIRONMENT_OPTIONS, attempt);
   if (root.schemaVersion !== ENVIRONMENT_POLICY_VERSION)
     attempt(() => fail(`${path}.schemaVersion`, "unsupported environment schema version"));
-  const dayLength = attempt(() => duration(root.dayLengthMs, `${path}.dayLengthMs`));
-  const phases = attempt(() => entries(root.phases, `${path}.phases`)) ?? [];
+  const hasDay = root.dayLengthMs !== undefined || root.phases !== undefined;
+  const dayLength = !hasDay
+    ? undefined
+    : attempt(() => duration(root.dayLengthMs, `${path}.dayLengthMs`));
+  const phases = !hasDay ? [] : (attempt(() => entries(root.phases, `${path}.phases`)) ?? []);
   const names = new Set<string>();
+  let morning = false;
   let previous = -1n;
   for (const [index, entry] of phases.entries())
     attempt(() => {
       const at = `${path}.phases[${index}]`;
-      const phase = exactObject(entry, ["name", "startMs", "lightBand"], at, [], attempt);
+      const phase = exactObject(
+        entry,
+        ["name", "startMs", "lightBand"],
+        at,
+        ["drying", "morning"],
+        attempt,
+      );
+      for (const key of ["drying", "morning"])
+        if (phase[key] !== undefined && typeof phase[key] !== "boolean")
+          attempt(() => fail(`${at}.${key}`, "expected a boolean"));
+      if (phase.morning === true) {
+        if (morning) attempt(() => fail(`${at}.morning`, "only one phase may mark morning"));
+        morning = true;
+      }
       const phaseName = attempt(() => name(phase.name, `${at}.name`));
       if (phaseName !== undefined && names.has(phaseName))
         attempt(() => fail(`${at}.name`, "phase names must be unique"));
@@ -217,20 +233,44 @@ function checkPolicy(value: unknown, path: string, attempt: Attempt): void {
       if (index === 0 && start !== 0n) fail(`${at}.startMs`, "the first phase must start at 0");
       if (start <= before) fail(`${at}.startMs`, "phase starts must strictly increase");
     });
-  const segments = attempt(() => entries(root.weatherSegments, `${path}.weatherSegments`)) ?? [];
+  const segments =
+    root.weatherSegments === undefined
+      ? []
+      : (attempt(() => entries(root.weatherSegments, `${path}.weatherSegments`)) ?? []);
   for (const [index, entry] of segments.entries())
     attempt(() => {
       const at = `${path}.weatherSegments[${index}]`;
-      const fields = ["durationMs", "rainIntensity", "temperatureBand"];
-      const segment = exactObject(entry, fields, at, [], attempt);
+      const fields = ["durationMs", "temperatureBand"];
+      const segment = exactObject(entry, fields, at, ["rainIntensity", "chills"], attempt);
+      if (
+        segment.chills !== undefined &&
+        segment.chills !== "cold" &&
+        segment.chills !== "freezing"
+      )
+        attempt(() => fail(`${at}.chills`, "expected cold or freezing"));
       attempt(() => duration(segment.durationMs, `${at}.durationMs`));
-      attempt(() => basisPoints(segment.rainIntensity, `${at}.rainIntensity`, 0));
+      if (Object.hasOwn(segment, "rainIntensity"))
+        attempt(() => basisPoints(segment.rainIntensity, `${at}.rainIntensity`, 0));
       attempt(() => name(segment.temperatureBand, `${at}.temperatureBand`));
     });
   const threshold = (key: string) => attempt(() => basisPoints(root[key], `${path}.${key}`, 1));
-  threshold("wetThreshold");
-  threshold("discomfortThreshold");
+  if (Object.hasOwn(root, "wetThreshold") || Object.hasOwn(root, "discomfortThreshold")) {
+    threshold("wetThreshold");
+    threshold("discomfortThreshold");
+  }
   if (Object.hasOwn(root, "shelterReflexThreshold")) threshold("shelterReflexThreshold");
+}
+
+/** Wetness in basis points at which growth and exposure count an object as wet. */
+export function wetThreshold(environment: Pick<EnvironmentPolicy, "wetThreshold">): number {
+  return environment.wetThreshold ?? 3000;
+}
+
+/** Wetness in basis points at which exposure causes discomfort. */
+export function discomfortThreshold(
+  environment: Pick<EnvironmentPolicy, "discomfortThreshold">,
+): number {
+  return environment.discomfortThreshold ?? 6000;
 }
 
 const LEGACY_SHELTER_REFLEX_THRESHOLD = 9000n;
@@ -277,41 +317,41 @@ export function validateEnvironmentState(
     fail(`${path}.segmentIndex`, "expected a segment index from 0 through 63");
 }
 
-function mod(value: bigint, modulus: bigint): bigint {
-  return value % modulus;
-}
+// Missing cycles keep the state shape but never reach a boundary within simulation time.
+const INACTIVE_BOUNDARY = MAX_BOUNDARY as SimTimeMs;
 
 /** The record the policy derives at simulation time `time` (both cycles anchored at 0). */
 export function deriveEnvironmentState(policy: EnvironmentPolicy, time: bigint): EnvironmentState {
-  const offset = mod(time, policy.dayLengthMs);
-  const dayStart = time - offset;
-  let phaseIndex = 0;
-  for (const [index, phase] of policy.phases.entries())
-    if (phase.startMs <= offset) phaseIndex = index;
-  const phase = policy.phases[phaseIndex]!;
-  const following = policy.phases[phaseIndex + 1];
-  const nextPhaseBoundary =
-    dayStart + (following === undefined ? policy.dayLengthMs : following.startMs);
-  const cycle = policy.weatherSegments.reduce((total, segment) => total + segment.durationMs, 0n);
-  const cycleOffset = mod(time, cycle);
-  const cycleStart = time - cycleOffset;
-  let segmentIndex = 0;
-  let segmentStart = 0n;
-  for (const [index, segment] of policy.weatherSegments.entries()) {
-    if (cycleOffset < segmentStart + segment.durationMs) {
-      segmentIndex = index;
-      break;
-    }
-    segmentStart += segment.durationMs;
+  const { phases, dayLengthMs, weatherSegments } = policy;
+  let phase: EnvironmentPhase | undefined;
+  let nextPhaseBoundary = INACTIVE_BOUNDARY;
+  if (phases && dayLengthMs) {
+    const offset = time % dayLengthMs;
+    const next = phases.findIndex((entry) => entry.startMs > offset);
+    phase = phases[(next < 0 ? phases.length : next) - 1];
+    nextPhaseBoundary = (time - offset + (phases[next]?.startMs ?? dayLengthMs)) as SimTimeMs;
   }
-  const segment = policy.weatherSegments[segmentIndex]!;
+  let segmentIndex = 0;
+  let nextWeatherBoundary = INACTIVE_BOUNDARY;
+  if (weatherSegments) {
+    const cycle = weatherSegments.reduce((total, segment) => total + segment.durationMs, 0n);
+    let end = time - (time % cycle);
+    for (const [index, segment] of weatherSegments.entries()) {
+      end += segment.durationMs;
+      if (time < end) {
+        segmentIndex = index;
+        nextWeatherBoundary = end as SimTimeMs;
+        break;
+      }
+    }
+  }
   return Object.freeze({
-    phase: phase.name,
-    lightBand: phase.lightBand,
-    nextPhaseBoundary: nextPhaseBoundary as SimTimeMs,
+    phase: phase?.name ?? "none",
+    lightBand: phase?.lightBand ?? "none",
+    nextPhaseBoundary,
     segmentIndex,
-    temperatureBand: segment.temperatureBand,
-    nextWeatherBoundary: (cycleStart + segmentStart + segment.durationMs) as SimTimeMs,
+    temperatureBand: weatherSegments?.[segmentIndex]?.temperatureBand ?? "none",
+    nextWeatherBoundary,
   });
 }
 

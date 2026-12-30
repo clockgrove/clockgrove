@@ -80,7 +80,7 @@ export function runPromise(context: WorldContext): HandlerOutput<WorldState, Wor
   const actor = state.entities.find(
     (entity) => entity.objectId === input.attribution.effectiveActorId,
   );
-  if (actor?.needs === undefined || !entityIsActive(actor))
+  if (actor?.actor === undefined || !entityIsActive(actor))
     throw new RefusalSignal(refusal("precondition-failed", "input.attribution"));
   const fields = context.payload as {
     recipientId?: string;
@@ -91,7 +91,7 @@ export function runPromise(context: WorldContext): HandlerOutput<WorldState, Wor
   let promise: WorldPromise;
   if (command.type === "social.promise") {
     const recipient = state.entities.find((entity) => entity.objectId === fields.recipientId);
-    if (recipient?.needs === undefined || !entityIsActive(recipient) || recipient === actor)
+    if (recipient?.actor === undefined || !entityIsActive(recipient) || recipient === actor)
       throw new RefusalSignal(refusal("precondition-failed", "payload.recipientId"));
     if (fields.deadline! <= state.simulationTime)
       throw new RefusalSignal(refusal("precondition-failed", "payload.deadline"));
@@ -166,7 +166,7 @@ export function runWait(context: WorldContext): HandlerOutput<WorldState, WorldH
   const actor = context.state.entities.find(
     (entity) => entity.objectId === context.input.attribution.effectiveActorId,
   );
-  if (actor?.needs === undefined || !entityIsActive(actor))
+  if (actor?.actor === undefined || !entityIsActive(actor))
     throw new RefusalSignal(refusal("precondition-failed", "input.attribution"));
   if (actor.movement?.status === "active")
     throw new RefusalSignal(refusal("precondition-failed", "actor.movement"));
@@ -183,10 +183,10 @@ export function runLead(context: WorldContext): HandlerOutput<WorldState, WorldH
   const offer = "recipientId" in fields;
   const partnerId = offer ? fields.recipientId : fields.guideId;
   const partner = state.entities.find((entity) => entity.objectId === partnerId);
-  if (actor?.needs === undefined || !entityIsActive(actor))
+  if (actor?.actor === undefined || !entityIsActive(actor))
     throw new RefusalSignal(refusal("precondition-failed", "input.attribution"));
   if (
-    partner?.needs === undefined ||
+    partner?.actor === undefined ||
     !entityIsActive(partner) ||
     partner === actor ||
     actor.spaceId !== partner.spaceId ||
@@ -342,10 +342,10 @@ export function runDemonstrate(
   const performer = state.entities.find(
     (entity) => entity.objectId === input.attribution.effectiveActorId,
   );
-  if (performer?.needs === undefined || !entityIsActive(performer))
+  if (performer?.actor === undefined || !entityIsActive(performer))
     throw new RefusalSignal(refusal("precondition-failed", "input.attribution"));
   const recipient = state.entities.find((entity) => entity.objectId === recipientId);
-  if (recipient?.needs === undefined || !entityIsActive(recipient) || recipient === performer)
+  if (recipient?.actor === undefined || !entityIsActive(recipient) || recipient === performer)
     throw new RefusalSignal(refusal("precondition-failed", "payload.recipientId"));
 
   const holder = state.entities.find((entity) => entity.objectId === objectId);

@@ -8,17 +8,13 @@ import { gallery, hall, hammer, keeper } from "./living-play.js";
 
 // Leave the keeper free for rounds instead of seeking food.
 const still = {
-  hungerWeight: 0,
   utility: {
     schemaVersion: 1,
     scorer: "clockgrove.routine-utility",
     scorerVersion: 1,
     biteQuantity: 1,
     expectationWeight: 0,
-    hungerReliefPerUnit: 1000,
     perceptionRange: 5000n,
-    thirstReliefPerUnit: 1000,
-    thirstWeight: 0,
     travelWeight: 2000,
     unitsPerSecond: 1000n,
   },
@@ -32,6 +28,7 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
     modelsOff: true,
     bell: true,
     decisionAndTideIntervalMs: 600000n,
+    ignoreFoodAndWater: true,
     behavior: still,
     policy: {
       livingOnly: true,
@@ -158,6 +155,7 @@ it("tells who asked a resident only to those who heard, and a seated one's own m
   const axe = "beacon.axe-01";
   const { call } = await (await guestWorlds(ctx.onTestFinished))("asked", true, undefined, {
     time: "play",
+    ignoreFoodAndWater: true,
     behavior: still,
     modelsOff: true,
     policy: ({ entities, spaces }) => ({

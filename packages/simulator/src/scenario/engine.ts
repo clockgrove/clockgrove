@@ -542,12 +542,12 @@ export function createPlanExecution(
       : new RoutineDiversity(scenario.routineDiversity);
   scenario.routineDiversity?.actorIds.forEach((actorId, index) => {
     if (
-      !seed.state.entities.some((actor) => actor.objectId === actorId && actor.needs !== undefined)
+      !seed.state.entities.some((actor) => actor.objectId === actorId && actor.actor !== undefined)
     )
       refuse(
         "MALFORMED_INPUT",
         `scenario.routineDiversity.actorIds[${index}]`,
-        "must name a seeded actor with needs",
+        "must name a seeded resident",
       );
   });
   const summarised = scenario.recording === "summarised";

@@ -24,19 +24,16 @@ async function game(
     // Keep the keeper available for both steps instead of seeking food mid-round.
     ...(mode === "guard" && { decisionAndTideIntervalMs: 600000n }),
     tellDeeds: mode === "resident",
+    ...(mode === "guard" && { ignoreFoodAndWater: true }),
     behavior: {
       ...(mode === "guard" && {
-        hungerWeight: 0,
         utility: {
           schemaVersion: 1,
           scorer: "clockgrove.routine-utility",
           scorerVersion: 1,
           biteQuantity: 1,
           expectationWeight: 0,
-          hungerReliefPerUnit: 1000,
           perceptionRange: 5000n,
-          thirstReliefPerUnit: 1000,
-          thirstWeight: 0,
           travelWeight: 2000,
           unitsPerSecond: 1000n,
         },

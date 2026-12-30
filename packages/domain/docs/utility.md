@@ -1,16 +1,18 @@
 # Utility policy and scripted cognition
 
+Actors may declare zero or more named meters. Each meter supplies its own weight (default 10000)
+and relief settings. Utility reads health from wellbeing and can run without an environment.
+
 `WorldBehaviorPolicy.utility`: optional `UtilityPolicy` (`schemaVersion: 1`), requiring `wellbeing`:
 
 | Field | Contract |
 | --- | --- |
 | `scorer`, `scorerVersion` | `"clockgrove.routine-utility"`, `1` |
-| `thirstWeight`, `expectationWeight`, `travelWeight` | integer basis points, 0–10000 |
+| `expectationWeight`, `travelWeight` | integer basis points, 0–10000 |
 | `scaleExpectationByNeed` (optional) | boolean, default false |
 | `unitsPerSecond` | positive fixed-point bigint |
 | `perceptionRange` | nonnegative fixed-point bigint |
 | `biteQuantity` | positive safe integer |
-| `hungerReliefPerUnit`, `thirstReliefPerUnit` | integers, 1 to 10000 |
 | `ambiguity` (optional) | [Ambiguity declaration](#ambiguity-declaration) |
 | `repertoire`, `familySafety` (optional) | [Routine repertoire](#routine-repertoire) |
 | `wants` (optional) | [Wants](../../kernel/docs/belief-acts.md#the-wants) |

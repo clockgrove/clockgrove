@@ -1,8 +1,11 @@
 import type { SimTimeMs } from "@clockgrove/contracts";
 import {
   deriveEnvironmentState,
+  discomfortThreshold,
   type EnvironmentPolicy,
+  type PhysicalNeeds,
   type WorldNeeds,
+  wetThreshold,
 } from "@clockgrove/domain";
 import type {
   ContinuousState,
@@ -19,6 +22,12 @@ export const EXPOSURE_HORIZON = "horizon";
  * The needs integrator the exposure system consumes. It is the world's single wetness
  * arithmetic (`integrateNeedsWith` in `world/continuous.ts`); the system never re-states the formula.
  */
+export type PhysicalIntegrator = (
+  needs: PhysicalNeeds,
+  protection: number,
+  rainIntensity: number,
+  through: SimTimeMs,
+) => PhysicalNeeds;
 export type NeedsIntegrator = (
   needs: WorldNeeds,
   protection: number,
@@ -73,13 +82,11 @@ export function exposureSystemState(
   rainUntil: SimTimeMs,
 ): ContinuousState {
   return Object.freeze({
-    hunger: needs.hunger,
-    hungerRemainder: needs.hungerRemainder,
+    wetness: needs.meters.find((m) => m.rain)?.value ?? 0,
+    wetnessRemainder: needs.meters.find((m) => m.rain)?.remainder ?? 0n,
     protection,
     rain: rainIntensity,
     rainUntil,
-    wetness: needs.wetness,
-    wetnessRemainder: needs.wetnessRemainder,
   });
 }
 
@@ -95,16 +102,6 @@ function big(state: ContinuousState, key: string): bigint {
   return value;
 }
 
-function needsAt(state: ContinuousState, at: SimTimeMs): WorldNeeds {
-  return Object.freeze({
-    hunger: quantity(state, "hunger"),
-    wetness: quantity(state, "wetness"),
-    integratedAt: at,
-    hungerRemainder: big(state, "hungerRemainder"),
-    wetnessRemainder: big(state, "wetnessRemainder"),
-  });
-}
-
 /**
  * Per-actor wetness threshold detector. Wetness at a later time is always read from the injected
  * needs integrator, so the first millisecond at which the existing arithmetic reaches or leaves a
@@ -115,11 +112,25 @@ export function createExposureSystem(options: {
   readonly objectId: string;
   readonly policy: EnvironmentPolicy;
   readonly integrate: NeedsIntegrator;
+  readonly meters: WorldNeeds["meters"];
 }): ContinuousSystem {
   const { policy, integrate } = options;
+  const rainMeter = options.meters.find((m) => m.rain);
+  const needsAt = (state: ContinuousState, at: SimTimeMs): WorldNeeds => ({
+    integratedAt: at,
+    meters: rainMeter
+      ? [
+          {
+            ...rainMeter,
+            value: quantity(state, "wetness"),
+            remainder: big(state, "wetnessRemainder"),
+          },
+        ]
+      : [],
+  });
   const thresholds = [
-    ["wet", policy.wetThreshold],
-    ["uncomfortable", policy.discomfortThreshold],
+    ["wet", wetThreshold(policy)],
+    ["uncomfortable", discomfortThreshold(policy)],
   ] as const;
 
   /** Rain in force from `at`: the held override until its boundary, then the authored segment. */
@@ -128,7 +139,7 @@ export function createExposureSystem(options: {
     if (at < until) return { rain: quantity(state, "rain"), until };
     const derived = deriveEnvironmentState(policy, at);
     return {
-      rain: policy.weatherSegments[derived.segmentIndex]!.rainIntensity,
+      rain: policy.weatherSegments?.[derived.segmentIndex]?.rainIntensity ?? 0,
       until: derived.nextWeatherBoundary,
     };
   }
@@ -158,12 +169,12 @@ export function createExposureSystem(options: {
       const needs = needsAt(state, at);
       const protection = quantity(state, "protection");
       const wetnessAt = (time: bigint): number =>
-        integrate(needs, protection, rain, time as SimTimeMs).wetness;
+        integrate(needs, protection, rain, time as SimTimeMs).meters[0]?.value ?? 0;
       const wetnessAtLimit = wetnessAt(limit);
       let earliest: bigint | undefined;
       const found: { label: string; time: bigint }[] = [];
       for (const [threshold, level] of thresholds) {
-        const rising = needs.wetness < level;
+        const rising = (needs.meters[0]?.value ?? 0) < level;
         const holds = (time: bigint): boolean =>
           rising ? wetnessAt(time) >= level : wetnessAt(time) < level;
         const reached = rising ? wetnessAtLimit >= level : wetnessAtLimit < level;

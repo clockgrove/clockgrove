@@ -127,7 +127,7 @@ function residents(count: number) {
 
 it("a full town refuses another actor by name and leaves room for objects only below capacity", async () => {
   const template = await residents(12_800);
-  expect(template.partition.state.entities.filter((e) => e.needs !== undefined)).toHaveLength(
+  expect(template.partition.state.entities.filter((e) => e.actor !== undefined)).toHaveLength(
     12_800,
   );
   const actor = executeWorldKernel(authored(template, entityCreate("weather.resident@1")));
@@ -164,7 +164,7 @@ it("a portal host that would be the 12,801st actor is refused by name, and the s
   });
   const below = await create(LIFECYCLE_MAX_ENTRIES - 1);
   if (!below.ok) throw new Error(JSON.stringify(below.error));
-  const made = below.result.state.entities.filter((e) => e.needs !== undefined);
+  const made = below.result.state.entities.filter((e) => e.actor !== undefined);
   expect(made.length).toBe(LIFECYCLE_MAX_ENTRIES);
   expect(made.find((e) => e.objectId === "door")?.portal).toBeDefined();
 });
@@ -201,7 +201,7 @@ it("a pending birth keeps its lifecycle slot, so a world of 12,799 actors refuse
     }),
   };
   const create = (world: typeof start) => {
-    expect(world.state.entities.filter((e) => e.needs !== undefined)).toHaveLength(
+    expect(world.state.entities.filter((e) => e.actor !== undefined)).toHaveLength(
       LIFECYCLE_MAX_ENTRIES - 1,
     );
     const template = {

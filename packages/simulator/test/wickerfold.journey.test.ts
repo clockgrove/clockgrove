@@ -108,7 +108,7 @@ it("builds 24 owned plots and 4 open plots on the green of seeded crops beside a
   const plants = policy.ecology!.plants;
   expect(plants.length).toBe(28);
   expect(plants.every((plant) => plant.stages[0]!.name === "seed")).toBe(true);
-  expect(policy.environment!.weatherSegments.map((segment) => segment.rainIntensity)).toEqual([
+  expect(policy.environment!.weatherSegments!.map((segment) => segment.rainIntensity)).toEqual([
     0, 10000,
   ]);
   const run = await execute([until("tick", 200_000n)]);

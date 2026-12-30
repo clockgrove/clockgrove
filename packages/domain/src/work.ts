@@ -77,7 +77,7 @@ const residentSchema = z.strictObject({
 });
 const policySchema = z.strictObject({
   schemaVersion: z.literal(1),
-  /** Weighs a task's need as `hungerWeight` weighs hunger. */
+  /** Weighs a task's need as a meter weight weighs its need. */
   weight: basisPoints.min(1),
   /** The working day, as times of day. */
   hours: window,
@@ -120,7 +120,8 @@ export function validateWorkPolicy(
     const work = value as WorkPolicy;
     if (policy.plots === undefined) fail("", "work needs plots");
     if (!refused("hours")) {
-      const day = unread.has("environment") ? undefined : policy.environment!.dayLengthMs;
+      const day = unread.has("environment") ? undefined : policy.environment?.dayLengthMs;
+      if (!unread.has("environment") && day === undefined) fail("hours", "work needs a day cycle");
       if (day !== undefined && work.hours.endMs > day) fail("hours.endMs", "beyond the day");
     }
     if (work.market !== undefined && !refused("market")) {
@@ -165,12 +166,12 @@ export function workDisagreement(
   const entity = (id: string | undefined) => state.entities.find((entry) => entry.objectId === id);
   for (const [index, resident] of (policy.utility?.work?.residents ?? []).entries()) {
     const at = `policy.utility.work.residents[${index}]`;
-    if (entity(resident.actorId)?.needs === undefined) return `${at}.actorId`;
+    if (entity(resident.actorId)?.actor === undefined) return `${at}.actorId`;
     if (resident.storeObjectId === undefined) continue;
     const store = entity(resident.storeObjectId);
     if (
       store?.resource?.kind !== "food" ||
-      store.needs !== undefined ||
+      store.actor !== undefined ||
       state.ecology?.plants.some((plant) => plant.objectId === store.objectId) === true
     )
       return `${at}.storeObjectId`;
@@ -180,7 +181,7 @@ export function workDisagreement(
 
 /** The time of day at `time`. */
 export function timeOfDayAt(policy: WorldBehaviorPolicy, time: bigint): bigint {
-  return time % policy.environment!.dayLengthMs;
+  return time % policy.environment!.dayLengthMs!;
 }
 
 export interface WorkAction {

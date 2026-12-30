@@ -91,14 +91,14 @@ it("reads a resident elsewhere with their shelter, never with what else is under
   const { entities } = base.partition.state;
   const den = entities.find((entity) => entity.objectId === "den-mouth")!;
   const {
-    needs: _needs,
+    actor: _needs,
     selectedAction: _action,
     ...plain
-  } = entities.find((entity) => entity.needs !== undefined)!;
+  } = entities.find((entity) => entity.actor !== undefined)!;
   const start = createWorldState({
     ...base.partition.state,
     entities: entities.map((entity) =>
-      entity.needs === undefined ? entity : { ...entity, pose: den.pose, locationId: den.objectId },
+      entity.actor === undefined ? entity : { ...entity, pose: den.pose, locationId: den.objectId },
     ),
   });
   const set = executeWorldKernel(
@@ -135,17 +135,17 @@ it("reads a resident elsewhere with their shelter, never with what else is under
 });
 
 it("replays a promise to someone elsewhere, and a choice of food there, without reading their room", async () => {
-  const needs = {
-    hunger: 0,
-    wetness: 0,
+  const actor = {
     integratedAt: 0n as SimTimeMs,
-    hungerRemainder: 0n,
-    wetnessRemainder: 0n,
+    meters: [
+      { name: "hunger", value: 0, remainder: 0n, perInterval: 0 },
+      { name: "wetness", value: 0, remainder: 0n, perInterval: 0 },
+    ],
   };
   const far = { spaceId: "far" as SpaceId };
   const base = await spatialFixture([
-    mover("elder", [0n, 0n], { needs }),
-    mover("young", [0n, 0n], { needs, ...far }),
+    mover("elder", [0n, 0n], { actor }),
+    mover("young", [0n, 0n], { actor, ...far }),
     mover("dish", [0n, 0n], { resource: { kind: "food", quantity: 2 }, ...far }),
   ]);
   const start = base.partition.state;

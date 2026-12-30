@@ -168,12 +168,12 @@ it("shows a walk's stop and start to whoever is near by then, not to who has wal
 });
 
 it("shows a walk cut short by a thing carried away only to whoever is near where it stops", async () => {
-  const needs = {
-    hunger: 0,
-    wetness: 0,
+  const actor = {
     integratedAt: 0n,
-    hungerRemainder: 0n,
-    wetnessRemainder: 0n,
+    meters: [
+      { name: "hunger", value: 0, remainder: 0n, perInterval: 0 },
+      { name: "wetness", value: 0, remainder: 0n, perInterval: 0 },
+    ],
   };
   const chasing = { kind: "investigate", targetObjectId: "bag" };
   const base = await spatialFixture([
@@ -211,7 +211,7 @@ it("shows a walk cut short by a thing carried away only to whoever is near where
     ...walking,
     simulationTime: (simulationTime + 1000n) as SimTimeMs,
     entities: walking.entities.map((entity) =>
-      entity.objectId === "seeker" ? { ...entity, needs, selectedAction: chasing } : entity,
+      entity.objectId === "seeker" ? { ...entity, actor, selectedAction: chasing } : entity,
     ),
   } as never);
   if (base.input.kind !== "command") throw new Error("command fixture required");

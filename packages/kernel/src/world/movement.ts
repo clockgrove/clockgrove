@@ -327,7 +327,7 @@ export function registerMovementChecks(
           if (
             objectId !== mover &&
             !born.has(objectId as string) &&
-            initialById.get(objectId as string)?.needs === undefined
+            initialById.get(objectId as string)?.actor === undefined
           )
             return "events";
         const weather = events.some((event) => event.type === "weather.transitioned");

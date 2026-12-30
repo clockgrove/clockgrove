@@ -43,7 +43,7 @@ async function burningSource() {
   // Time moves in a world of births and deaths only with a stream to draw them from.
   manifest.randomStreams.push({ ...manifest.randomStreams[0], name: "lifecycle" });
   manifest.expectedSeedProjectionHash =
-    "d7eb456d33ef10b80fdf1d6a62b2b32f567759416ee59e822874e5aaf9c32ce0";
+    "18b5f3ef730c62f0bb7e0e1a719a5840dc48626d61786a744b15995a2cacabca";
   return source;
 }
 

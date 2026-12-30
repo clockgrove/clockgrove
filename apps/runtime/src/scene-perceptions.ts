@@ -1116,7 +1116,7 @@ export async function readScenePerceptions(
           (entry) =>
             entry.conversationMode ||
             (policy && declaredActors(policy).has(entry.objectId)) ||
-            (entry.needs !== undefined &&
+            (entry.actor !== undefined &&
               (state.lifecycle === undefined || entry.lifecycle?.status !== "dead")),
         )
         .map((entry) => {

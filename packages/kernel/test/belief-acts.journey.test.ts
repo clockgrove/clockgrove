@@ -459,7 +459,7 @@ describe("acting on a belief", () => {
       return [payload.outcome, after.containment!.containerId, after.resource?.quantity];
     };
     const logs = { resource: { kind: "log", quantity: 20 } };
-    const { needs } = (await village({ want: "take" })).state.entities.find(
+    const { actor: needs } = (await village({ want: "take" })).state.entities.find(
       ({ objectId }) => objectId === teller,
     )!;
     expect(await outcome(logs)).toEqual(["taken", seeker, 20]);
@@ -468,7 +468,7 @@ describe("acting on a belief", () => {
       "shed",
       20,
     ]);
-    expect(await outcome({ ...logs, needs: needs! })).toEqual(["refused", "shed", 20]);
+    expect(await outcome({ ...logs, actor: needs! })).toEqual(["refused", "shed", 20]);
   });
 
   it("puts what it took where it is wanted, and leaves it there", async () => {

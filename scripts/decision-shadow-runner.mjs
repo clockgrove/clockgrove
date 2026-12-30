@@ -281,7 +281,13 @@ export function referenceSituations(subjects) {
           ? {
               ...entity,
               movement: undefined,
-              needs: { ...entity.needs, hunger: 0, wetness: entry.wetness },
+              actor: {
+                ...entity.actor,
+                meters: entity.actor.meters.map((m) => ({
+                  ...m,
+                  value: m.rain ? entry.wetness : 0,
+                })),
+              },
             }
           : { ...entity, shelter: { rainProtection: entry.protection } },
       );
@@ -289,10 +295,6 @@ export function referenceSituations(subjects) {
       ...subject.fixtureState,
       entities,
       weather: { rainIntensity: entry.rain },
-      wellbeing: {
-        ...subject.fixtureState.wellbeing,
-        entries: subject.fixtureState.wellbeing.entries.map((item) => ({ ...item, thirst: 0 })),
-      },
     };
     const actor = entities.find((entity) => entity.objectId === subject.trace.objectId);
     const casePolicy =

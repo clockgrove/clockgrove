@@ -130,7 +130,7 @@ function ruleStrike(
   const { toolId, targetId } = limit.transition;
   const target = current.state.entities.find((e) => e.objectId === targetId);
   const previous = usableCondition(current.state, target);
-  if (destructive === "destroy" && (!limit.transition.condition?.broken || target?.needs))
+  if (destructive === "destroy" && (!limit.transition.condition?.broken || target?.actor))
     return unchanged("The tool cannot break this object.");
   // A blow at a group takes some of it; only one alone is killed.
   if (destructive === "kill" && limit.transition.lost) return unchanged("They are too many.");
@@ -138,7 +138,7 @@ function ruleStrike(
     const rule = visitorItemById(policy, targetId);
     if (
       !(rule?.irreversible || rule?.irreversibleUses?.includes("strike")) ||
-      !target?.needs ||
+      !target?.actor ||
       !lifecycle ||
       !lifecycleForKind(lifecycle, target.archetypeId) ||
       (target.lifecycle !== undefined && target.lifecycle.status !== "active") ||

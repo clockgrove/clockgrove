@@ -73,8 +73,6 @@ async function validated(declared: object, command: object = upkeep.command) {
         hungerPerInterval: 100,
         wetnessPerInterval: 100,
         dryingPerInterval: 100,
-        hungerWeight: 5000,
-        shelterWeight: 5000,
         amounts: declared,
         processes: [{ ...upkeep, command }],
       },

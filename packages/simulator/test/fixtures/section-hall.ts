@@ -43,8 +43,6 @@ const behavior = (): Json => ({
     hungerPerInterval: 100,
     wetnessPerInterval: 100,
     dryingPerInterval: 100,
-    hungerWeight: 5000,
-    shelterWeight: 5000,
     environment: {
       schemaVersion: 1,
       dayLengthMs: 86400000n,
@@ -86,14 +84,11 @@ const behavior = (): Json => ({
       schemaVersion: 1,
       scorer: "clockgrove.routine-utility",
       scorerVersion: 1,
-      thirstWeight: 5000,
       expectationWeight: 3000,
       travelWeight: 2000,
       unitsPerSecond: 1000n,
       perceptionRange: 5000n,
       biteQuantity: 1,
-      hungerReliefPerUnit: 1000,
-      thirstReliefPerUnit: 1000,
     },
     lifecycle: {
       schemaVersion: 2,
@@ -145,12 +140,8 @@ export async function buildSectionHallSource(options: SectionHallOptions = {}): 
         version: 1,
         traits: [],
         components: {
-          "clockgrove.needs": component("clockgrove.needs", {
-            hunger: 3000,
-            wetness: 0,
-            integratedAt: 0n,
-            hungerRemainder: 0n,
-            wetnessRemainder: 0n,
+          "clockgrove.actor": component("clockgrove.actor", {
+            integratedAt:0n,meters:[{name:"hunger",value:3000,remainder:0n,perInterval:100,weight:5000,relief:"food",reliefPerUnit:1000,urgent:7000,harm:7000},{name:"wetness",value:0,remainder:0n,perInterval:100,rain:true,dryingPerInterval:100,weight:5000,relief:"shelter",harm:6000},{name:"thirst",value:0,remainder:0n,perInterval:50,weight:5000,relief:"water",reliefPerUnit:1000,urgent:7000,harm:7000}],
           }),
         },
       },
@@ -244,7 +235,7 @@ export async function buildSectionHallSource(options: SectionHallOptions = {}): 
       engineCompatibility: ">=1.0.0 <2.0.0",
       dependencies: [],
       components: [
-        { type: "clockgrove.needs", version: 1 },
+        { type: "clockgrove.actor", version: 1 },
         { type: "clockgrove.resource", version: 1 },
         { type: "clockgrove.shelter", version: 1 },
       ],

@@ -137,8 +137,6 @@ export interface UtilityPolicy {
   readonly scorer: "clockgrove.routine-utility";
   readonly scorerVersion: 1;
   /** 0..10000. */
-  readonly thirstWeight: number;
-  /** 0..10000. */
   readonly expectationWeight: number;
   readonly scaleExpectationByNeed?: boolean;
   /** 0..10000. */
@@ -149,10 +147,6 @@ export interface UtilityPolicy {
   readonly perceptionRange: bigint;
   /** Positive safe integer: material units taken at one arrival. */
   readonly biteQuantity: number;
-  /** 1..10000 basis points of hunger relieved per consumed unit. */
-  readonly hungerReliefPerUnit: number;
-  /** 1..10000 basis points of thirst relieved per consumed unit. */
-  readonly thirstReliefPerUnit: number;
   /** Optional: absent keeps the canonical encoding and emits no planning request. */
   readonly ambiguity?: AmbiguityDeclaration;
   /** Optional, requires `ambiguity`: absent keeps the canonical encoding and runs no shadow tier. */
@@ -173,7 +167,7 @@ export interface UtilityPolicy {
 
 export type ScriptedKind = "belief" | "memory";
 
-/** A scripted (never production) belief or memory about one target of one needs actor. */
+/** A scripted (never production) belief or memory about one target of one resident. */
 export interface ScriptedEntry {
   /** Always begins `scripted:`. */
   readonly ref: string;
@@ -184,7 +178,7 @@ export interface ScriptedEntry {
   readonly value: number;
   readonly effectiveAt: SimTimeMs;
   /**
-   * Optional: the needs actor this evidence came from. Only for kind `belief`, never the entry's own
+   * Optional: the resident this evidence came from. Only for kind `belief`, never the entry's own
    * actor. It is never effective when `effectiveAt` is after that actor's death.
    */
   readonly attributedTo?: ObjectId;
@@ -199,7 +193,7 @@ export interface ScriptedCognitionState {
 }
 
 /**
- * A learned belief or memory of one needs actor about one target, settled outside the kernel.
+ * A learned belief or memory of one resident about one target, settled outside the kernel.
  * Refs are `learned:belief:<id>@<revision>` or `learned:episode:<id>`.
  */
 export interface LearnedEntry {
@@ -251,7 +245,8 @@ export interface LearnedCognition {
   readonly whereabouts?: readonly LearnedWhereabouts[];
 }
 
-export type UtilityNeed = "hunger" | "thirst";
+/** Name of a meter declared on the consuming actor. */
+export type UtilityNeed = string;
 
 export type UtilityEventData =
   | Readonly<{
@@ -358,14 +353,11 @@ function checkUtilityPolicy(
       "schemaVersion",
       "scorer",
       "scorerVersion",
-      "thirstWeight",
       "expectationWeight",
       "travelWeight",
       "unitsPerSecond",
       "perceptionRange",
       "biteQuantity",
-      "hungerReliefPerUnit",
-      "thirstReliefPerUnit",
       ...(hasScaling ? ["scaleExpectationByNeed"] : []),
       ...(hasAmbiguity ? ["ambiguity"] : []),
       ...(hasPoints ? ["decisionPoints"] : []),
@@ -384,7 +376,7 @@ function checkUtilityPolicy(
   if (root.scorerVersion !== UTILITY_SCORER_VERSION)
     attempt(() => fail(`${path}.scorerVersion`, "unsupported utility scorer version"));
   if (wellbeing === undefined) attempt(() => fail(path, "utility requires a wellbeing record"));
-  for (const key of ["thirstWeight", "expectationWeight", "travelWeight"] as const)
+  for (const key of ["expectationWeight", "travelWeight"] as const)
     attempt(() => basisPoints(root[key], `${path}.${key}`, 0));
   if (hasScaling && typeof root.scaleExpectationByNeed !== "boolean")
     attempt(() => fail(`${path}.scaleExpectationByNeed`, "expected a boolean"));
@@ -397,8 +389,6 @@ function checkUtilityPolicy(
   const bite = root.biteQuantity;
   if (typeof bite !== "number" || !Number.isSafeInteger(bite) || bite < 1)
     attempt(() => fail(`${path}.biteQuantity`, "expected a positive safe integer"));
-  for (const key of ["hungerReliefPerUnit", "thirstReliefPerUnit"] as const)
-    attempt(() => basisPoints(root[key], `${path}.${key}`, 1));
   if (hasRepertoire)
     attempt(() => validateRoutineRepertoire(root.repertoire, `${path}.repertoire`));
   if (hasFamilySafety) {
@@ -998,7 +988,7 @@ export function isUtilityTarget(entity: WorldEntity): boolean {
 /**
  * Returns the offending canonical path when the scripted record and the policy or entities
  * disagree, or `undefined` when they agree. A record needs a `utility` policy; every entry names a
- * needs actor and an active utility target or its own pricing input. An entry whose actor has died no
+ * resident and an active utility target or its own pricing input. An entry whose actor has died no
  * longer applies and never disagrees.
  */
 export function scriptedCognitionDisagreement(
@@ -1020,7 +1010,7 @@ export function scriptedCognitionDisagreement(
           findEntity(state.entities, entry.attributedTo) === undefined))
     )
       continue;
-    if (actor === undefined || actor.needs === undefined) return `${at}.actorId`;
+    if (actor === undefined || actor.actor === undefined) return `${at}.actorId`;
     // A dead actor never decides again, so its entries no longer apply and are not checked further.
     if (actor.lifecycle?.status === "dead") continue;
     if (!entityActive(actor)) return `${at}.actorId`;
@@ -1043,7 +1033,7 @@ export function scriptedCognitionDisagreement(
       return `${at}.targetObjectId`;
     if (entry.attributedTo !== undefined) {
       const source = findEntity(state.entities, entry.attributedTo);
-      if (source === undefined || source.needs === undefined) return `${at}.attributedTo`;
+      if (source === undefined || source.actor === undefined) return `${at}.attributedTo`;
     }
   }
   return undefined;

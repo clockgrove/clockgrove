@@ -49,12 +49,12 @@ const claim: TellPayload & Pick<TeachPayload, "relation"> = {
   subjectId: "porch",
   relation: "shelters",
 };
-const needs = {
-  hunger: 0,
-  wetness: 0,
+const actor = {
   integratedAt: 0n as SimTimeMs,
-  hungerRemainder: 0n,
-  wetnessRemainder: 0n,
+  meters: [
+    { name: "hunger", value: 0, remainder: 0n, perInterval: 0 },
+    { name: "wetness", value: 0, remainder: 0n, perInterval: 0 },
+  ],
 };
 const perception: WorldPerceptionPolicy = {
   policyVersion: "test.perception@1",
@@ -77,10 +77,10 @@ async function fixture(
   holder: { x?: bigint; spaceId?: SpaceId; seeker?: boolean } = {},
 ) {
   const input = await spatialFixture([
-    mover(speaker, [0n, 0n], { needs }),
-    mover(learner, [0n, 0n], { needs, ...(near ? {} : { spaceId: "elsewhere" as SpaceId }) }),
+    mover(speaker, [0n, 0n], { actor }),
+    mover(learner, [0n, 0n], { actor, ...(near ? {} : { spaceId: "elsewhere" as SpaceId }) }),
     mover(peer, [0n, 0n], {
-      needs,
+      actor,
       ...(holder.seeker
         ? { selectedAction: { kind: "seek-food" as const, targetObjectId: "dish" as ObjectId } }
         : {}),

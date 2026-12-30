@@ -122,7 +122,9 @@ it("settles the mover and a returning shelter under the cover effective at each 
   const sheltered = lazyAdvance(same.world, 1500n, "sheltered");
   const left = settle(sheltered.world, actor, "500", "leave");
   const wet = (w: EnvironmentWorld) =>
-    w.state.entities.find((e) => e.objectId === actor)!.needs!.wetness;
+    w.state.entities
+      .find((e) => e.objectId === actor)!
+      .actor!.meters.find((m) => m.name === "wetness")!.value;
   expect(changes(left.events)).toEqual([[1500n, actor, null]]);
   expect(wet(left.world)).toBe(850);
   const outside = lazyAdvance(left.world, 2500n, "outside");
@@ -165,7 +167,9 @@ it("integrates occupants under old protection when a shelter leaves and locates 
   const returned = move(fast.world, "den", 0n, "return");
   expect(changes(returned.events)).toEqual([[3000n, actor, "den"]]);
   expect(
-    returned.world.state.entities.find((entity) => entity.objectId === actor)!.needs!.wetness,
+    returned.world.state.entities
+      .find((entity) => entity.objectId === actor)!
+      .actor!.meters.find((m) => m.name === "wetness")!.value,
   ).toBe(1075);
   expect(runs[0]!.events.map((event) => event.type)).toEqual([
     "needs.changed",
@@ -204,7 +208,9 @@ it("creates a shelter at an occupant's pose after integrating its previous expos
   expect(changes(created.events)).toEqual([[1500n, actor, "new-den"]]);
   expect(created.events.map((event) => event.type)).toContain("needs.changed");
   expect(
-    created.world.state.entities.find((entity) => entity.objectId === actor)!.needs!.wetness,
+    created.world.state.entities
+      .find((entity) => entity.objectId === actor)!
+      .actor!.meters.find((m) => m.name === "wetness")!.value,
   ).toBe(1225);
   expect(created.events.map((event) => event.type)).toEqual([
     "object.created",
@@ -214,7 +220,9 @@ it("creates a shelter at an occupant's pose after integrating its previous expos
   ]);
   const after = runChain(created.world, "create-after", 2500n);
   expect(
-    after.world.state.entities.find((entity) => entity.objectId === actor)!.needs!.wetness,
+    after.world.state.entities
+      .find((entity) => entity.objectId === actor)!
+      .actor!.meters.find((m) => m.name === "wetness")!.value,
   ).toBe(1125);
   expect(replayWorldEvents(settled.state, created.events)).toEqual(created.world.state);
   const crate = execute(
@@ -360,7 +368,9 @@ it("rebuilds exposure when a routine shelter moves after its occupant decided", 
   expect(bounded.world.state.entities).toEqual(fast.world.state.entities);
   expect(bounded.world.state.wellbeing).toEqual(fast.world.state.wellbeing);
   expect(
-    fast.world.state.entities.find((entity) => entity.objectId === "a-occupant")!.needs!.wetness,
+    fast.world.state.entities
+      .find((entity) => entity.objectId === "a-occupant")!
+      .actor!.meters.find((m) => m.name === "wetness")!.value,
   ).toBe(3749);
   expect(changes(fast.events)).toContainEqual([0n, "a-occupant", null]);
   const arrived = runChain(world, "arrival-fast", 1500n);
@@ -508,7 +518,9 @@ it("treats a coat as the wearer's own protection and a shelter's cover radius as
     },
   };
   const wet = (w: EnvironmentWorld, id: string) =>
-    w.state.entities.find((entity) => entity.objectId === id)!.needs!.wetness;
+    w.state.entities
+      .find((entity) => entity.objectId === id)!
+      .actor!.meters.find((m) => m.name === "wetness")!.value;
   const settled = runChain(world, "coat", 1500n);
   expect([wet(settled.world, "a-bare"), wet(settled.world, "b-dog")]).toEqual([1225, 1037]);
   const targets = tracesOf(settled)
@@ -574,7 +586,10 @@ it("keeps a walker under a shelter's cover until its walk crosses the cover's bo
   const wetness = (events: readonly WorldEvent[]) =>
     events
       .filter((event) => event.type === "needs.changed")
-      .map((event) => [event.simulationTime, event.payload.wetness]);
+      .map((event) => [
+        event.simulationTime,
+        event.payload.meters.find((m) => m.name === "wetness")!.value,
+      ]);
   const walk = (x: bigint, id: string) => {
     const started = move(world, actor, x, id);
     const finished = runChain(started.world, `${id}-after`, 3000n);
@@ -801,6 +816,6 @@ it("seeks a shelter whose declared cover already covers it where it stands, with
   const after = run.world.state.entities.find((entity) => entity.objectId === actor)!;
   expect(after.pose.coordinates).toEqual([300n, 0n]);
   expect(after.locationId).toBe("den");
-  expect(after.needs!.wetness).toBeLessThan(5000);
+  expect(after.actor!.meters.find((m) => m.name === "wetness")!.value).toBeLessThan(5000);
   expect(replayWorldEvents(world.state, run.events)).toEqual(run.world.state);
 });

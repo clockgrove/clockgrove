@@ -34,18 +34,15 @@ it("names the resident on rounds", async (ctx) => {
     bell: true,
     decisionAndTideIntervalMs: 600000n,
     // Leave the keeper free for rounds instead of seeking food.
+    ignoreFoodAndWater: true,
     behavior: {
-      hungerWeight: 0,
       utility: {
         schemaVersion: 1,
         scorer: "clockgrove.routine-utility",
         scorerVersion: 1,
         biteQuantity: 1,
         expectationWeight: 0,
-        hungerReliefPerUnit: 1000,
         perceptionRange: 5000n,
-        thirstReliefPerUnit: 1000,
-        thirstWeight: 0,
         travelWeight: 2000,
         unitsPerSecond: 1000n,
       },

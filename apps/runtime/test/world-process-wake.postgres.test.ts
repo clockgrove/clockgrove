@@ -40,7 +40,9 @@ it("recovers declared process deadlines from PostgreSQL without actors and ahead
           delete policy.lifecycle;
           delete policy.utility;
           delete policy.wellbeing;
-          (docs["traits/needs.json"] as Json).components["clockgrove.needs"].state.hunger = 0;
+          (docs["traits/needs.json"] as Json).components["clockgrove.actor"].state.meters.find(
+            (meter: Json) => meter.name === "hunger",
+          ).value = 0;
           (docs["archetypes/crate.json"] as Json).components["clockgrove.resource"].state = {
             kind: "water",
             quantity: 0,

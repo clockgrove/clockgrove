@@ -3,8 +3,8 @@ import {
   createWorldState,
   decodeWorldScenario,
   deriveEnvironmentState,
+  type PhysicalNeeds,
   type WorldBehaviorPolicy,
-  type WorldNeeds,
   type WorldState,
 } from "@clockgrove/domain";
 import { canonicalSerialize } from "../src/canonical.js";
@@ -13,10 +13,10 @@ import { drawNamedRandomStream, initializeNamedRandomStreams } from "../src/rand
 import { createCatchUpRegistry } from "../src/scheduler/catch-up.js";
 import { createSpoilageSystem, holderSystemState } from "../src/systems/ecology/index.js";
 import { catchUpEnvironment } from "../src/systems/environment/index.js";
+import { integratePhysical } from "../src/world/continuous.js";
 import {
   checkWorldInvariants,
   executeWorldKernel,
-  integrateNeedsWith,
   type WorldKernelInput,
   type WorldKernelOutcome,
   type WorldSemanticEvent,
@@ -527,7 +527,7 @@ export function growthOracle(
   changes: { time: bigint; stageIndex: number; stageName: string }[];
   wetMs: number;
 } {
-  let needs: WorldNeeds = {
+  let needs: PhysicalNeeds = {
     hunger: 0,
     wetness: 0,
     integratedAt: 0n as SimTimeMs,
@@ -552,7 +552,7 @@ export function growthOracle(
         stageName: plant.stages[stage]![0],
       });
     }
-    needs = integrateNeedsWith(
+    needs = integratePhysical(
       needs,
       plant.protection ?? 0,
       rainAt(spec, time),

@@ -147,7 +147,7 @@ export function boundaryExchangeDisagreement(
     if (
       entry.actorIds.some(
         (id) =>
-          !state.entities.some((entity) => entity.objectId === id && entity.needs !== undefined),
+          !state.entities.some((entity) => entity.objectId === id && entity.actor !== undefined),
       )
     )
       return `policy.boundaryExchanges[${index}].actorIds`;

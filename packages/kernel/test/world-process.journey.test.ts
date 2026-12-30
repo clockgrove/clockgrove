@@ -470,9 +470,17 @@ it("does not retain speculative decision deadlines past a shelter arrival in agg
     state: createWorldState({
       ...world.state,
       entities: world.state.entities.map((entity) =>
-        entity.needs === undefined
+        entity.actor === undefined
           ? entity
-          : { ...entity, needs: { ...entity.needs, wetness: 3000 } },
+          : {
+              ...entity,
+              actor: {
+                ...entity.actor,
+                meters: entity.actor.meters.map((m) =>
+                  m.name === "wetness" ? { ...m, value: 3000 } : m,
+                ),
+              },
+            },
       ),
     }),
   };

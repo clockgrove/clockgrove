@@ -362,7 +362,15 @@ it("does its work before what it wants with a thing it was told of, and that whe
       // With no roof to seek, being wet leaves her nothing to seek at all.
       .filter((item) => item.shelter === undefined || item.objectId === LARDER)
       .map((item) =>
-        item.objectId === BETTANY ? { ...item, needs: { ...item.needs!, wetness } } : item,
+        item.objectId === BETTANY
+          ? {
+              ...item,
+              actor: {
+                ...item.actor!,
+                meters: item.actor!.meters.map((m) => (m.rain ? { ...m, value: wetness } : m)),
+              },
+            }
+          : item,
       );
     const state = { ...dawn, entities } as WorldState;
     const actor = entities.find((item) => item.objectId === BETTANY)!;

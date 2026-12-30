@@ -355,7 +355,7 @@ export function givingDenial(
   const action = { kind: "give", objectId, recipient };
   const { denial } = resolve(policy, giver, action as MobilityAction, things);
   if (denial !== null) return denial;
-  if (things.some((entity) => entity.needs || entity.conversationMode))
+  if (things.some((entity) => entity.actor || entity.conversationMode))
     return "That object is unavailable here.";
   const kept = consentDenial(withFastenings(policy, state), state, giver, ids, recipient);
   if (kept) return kept.reason;

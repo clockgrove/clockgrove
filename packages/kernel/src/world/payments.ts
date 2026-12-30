@@ -64,7 +64,7 @@ function payment(
         !pile ||
         !availableForExchange(pile) ||
         pile.spaceId !== payer?.spaceId ||
-        pile.needs ||
+        pile.actor ||
         state.ecology?.plants.some((row) => row.objectId === id)
       )
         return undefined;

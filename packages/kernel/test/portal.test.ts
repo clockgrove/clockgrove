@@ -572,12 +572,12 @@ describe("movement scope and uniqueness", () => {
       mover("mover", [0n, 0n]),
       mover("other", [1n, 2n], { resource: { kind: "food", quantity: 2 } } as never),
       mover("walker", [2n, 1n], {
-        needs: {
-          hunger: 0,
-          wetness: 0,
+        actor: {
           integratedAt: 0n,
-          hungerRemainder: 0n,
-          wetnessRemainder: 0n,
+          meters: [
+            { name: "hunger", value: 0, remainder: 0n, perInterval: 0 },
+            { name: "wetness", value: 0, remainder: 0n, perInterval: 0 },
+          ],
         },
       } as never),
     ]);

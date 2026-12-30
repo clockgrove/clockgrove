@@ -67,7 +67,7 @@ describe("runScenario refusals", () => {
         const needs = docs["traits/needs.json"] as {
           components: Record<string, { state: Record<string, unknown> }>;
         };
-        needs.components["clockgrove.needs"]!.state.integratedAt = SECTION_EPOCH;
+        needs.components["clockgrove.actor"]!.state.integratedAt = SECTION_EPOCH;
       },
     });
     expect(await refusalOf({ artifact, source, scenario: scenario() })).toEqual({

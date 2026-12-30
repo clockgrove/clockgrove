@@ -40,7 +40,7 @@ export function localPlayer(state: WorldState, actor: VisitorIdentity, personaId
 /** The declaration at the time of the act. Replay reads it from the accepted fact. */
 export interface Serving {
   readonly relief: number;
-  readonly urgent: number;
+  readonly urgent?: number;
 }
 
 export function decideBodyAction(
@@ -101,7 +101,8 @@ export function decideBodyAction(
         if (denied) return denied;
       }
       const value = Math.max(0, needs[key] - serving.relief);
-      const left = needs[key] >= serving.urgent && value < serving.urgent;
+      const left =
+        serving.urgent !== undefined && needs[key] >= serving.urgent && value < serving.urgent;
       const entities = state.entities.map((entity) =>
         entity === thing
           ? {

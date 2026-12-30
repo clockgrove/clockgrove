@@ -60,7 +60,7 @@ function counted(
 function spare(entity: WorldEntity): number {
   if (entity.useCondition?.consumed) return 0;
   const count = entity.resource?.quantity ?? 0;
-  const acts = entity.needs !== undefined && !isBuiltInKind(entity.resource?.kind ?? "food");
+  const acts = entity.actor !== undefined && !isBuiltInKind(entity.resource?.kind ?? "food");
   return acts ? Math.max(0, count - 1) : count;
 }
 
@@ -173,7 +173,7 @@ export function joinAmounts(
     return refuse("payload.fromObjectId", "There is no amount there to add.");
   if (to === undefined || fromObjectId === toObjectId || to.kind !== from.kind)
     return refuse("payload.toObjectId", "Only an amount of the same kind can take it.");
-  if (from.entity.needs !== undefined || children(state, fromObjectId).length > 0)
+  if (from.entity.actor !== undefined || children(state, fromObjectId).length > 0)
     return refuse("payload.fromObjectId", "That cannot be put in with others.");
   if (from.entity.useCondition?.broken || from.entity.useCondition?.consumed || flawed(from.entity))
     return refuse("payload.fromObjectId", "It is not whole enough to go with the others.");

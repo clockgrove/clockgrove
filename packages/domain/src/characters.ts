@@ -118,7 +118,7 @@ export function validateExchanges(value: unknown): void {
 
 /** Whether an entity is a character, alive or dead: it has needs or can be talked with. */
 export function hasCharacter(entity: WorldEntity): boolean {
-  return entity.needs !== undefined || entity.conversationMode !== undefined;
+  return entity.actor !== undefined || entity.conversationMode !== undefined;
 }
 
 /** Whoever can act of its own accord: a living character. */

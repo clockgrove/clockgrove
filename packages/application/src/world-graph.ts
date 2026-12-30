@@ -136,7 +136,7 @@ const isRecord = (value: unknown): value is Rec =>
 
 /** An entity is an actor when it has needs; anything else placed in the world is an object. */
 function entityKind(entity: Rec): GraphNodeKind {
-  return entity.needs === undefined ? "object" : "actor";
+  return entity.actor === undefined ? "object" : "actor";
 }
 
 function remember(entities: WorldGraphEntities, entity: Rec): void {

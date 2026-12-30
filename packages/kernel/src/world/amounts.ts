@@ -22,7 +22,7 @@ import { active, heldBy } from "./things.js";
 /** One who makes something: an actor awake in the world, acting for itself. */
 function maker(state: WorldState, actorId: string) {
   const actor = state.entities.find((entry) => entry.objectId === actorId);
-  return actor?.needs !== undefined && active(actor) && actor.movement?.status !== "active"
+  return actor?.actor !== undefined && active(actor) && actor.movement?.status !== "active"
     ? actor
     : undefined;
 }
@@ -175,7 +175,7 @@ export const amountActs: WorldActs = {
               const p = payload as ContainmentPayload<"resource.consume">;
               const holder = state.entities.find((each) => each.objectId === p.objectId);
               // A group that acts keeps one to act; its last is lost by dying, not by being used up.
-              return holder?.needs !== undefined &&
+              return holder?.actor !== undefined &&
                 policy.amounts?.kinds.some(({ kind }) => kind === p.kind) &&
                 holder.resource?.quantity === p.quantity
                 ? "payload.quantity"

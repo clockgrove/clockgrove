@@ -4,16 +4,14 @@
     "schemaVersion": 1,
     "packId": "clockgrove.conformance.rain-shelter",
     "packVersion": "0.1.0",
-    "archetypes": ["garden.gardener@1", "garden.cover@1"],
+    "archetypes": [
+      "garden.gardener@1",
+      "garden.cover@1"
+    ],
     "policy": {
       "schemaVersion": 1,
       "version": "rain-shelter@1",
-      "decisionIntervalMs": "60000",
-      "hungerPerInterval": 400,
-      "wetnessPerInterval": 1200,
-      "dryingPerInterval": 600,
-      "hungerWeight": 1000,
-      "shelterWeight": 2500
+      "decisionIntervalMs": "60000"
     }
   },
   "initialState": {
@@ -52,10 +50,18 @@
             }
           ]
         },
-        "origin": ["100", "-200", "0"],
+        "origin": [
+          "100",
+          "-200",
+          "0"
+        ],
         "gravity": {
           "kind": "constant-vector",
-          "vector": ["0", "0", "-981"]
+          "vector": [
+            "0",
+            "0",
+            "-981"
+          ]
         }
       }
     ],
@@ -66,16 +72,37 @@
         "pose": {
           "frameId": "garden-volume",
           "frameVersion": 1,
-          "coordinates": ["0", "0", "0"]
+          "coordinates": [
+            "0",
+            "0",
+            "0"
+          ]
         },
-        "needs": {
-          "hunger": 3000,
-          "wetness": 0,
+        "spaceId": "garden",
+        "actor": {
           "integratedAt": "0",
-          "hungerRemainder": "0",
-          "wetnessRemainder": "0"
-        },
-        "spaceId": "garden"
+          "meters": [
+            {
+              "name": "hunger",
+              "value": 3000,
+              "remainder": "0",
+              "perInterval": 400,
+              "weight": 1000,
+              "relief": "food",
+              "reliefPerUnit": 1
+            },
+            {
+              "name": "wetness",
+              "value": 0,
+              "remainder": "0",
+              "perInterval": 1200,
+              "weight": 2500,
+              "relief": "shelter",
+              "rain": true,
+              "dryingPerInterval": 600
+            }
+          ]
+        }
       },
       {
         "objectId": "potting-bench",
@@ -83,7 +110,11 @@
         "pose": {
           "frameId": "garden-volume",
           "frameVersion": 1,
-          "coordinates": ["0", "0", "0"]
+          "coordinates": [
+            "0",
+            "0",
+            "0"
+          ]
         },
         "shelter": {
           "rainProtection": 10000
@@ -96,7 +127,11 @@
         "pose": {
           "frameId": "garden-volume",
           "frameVersion": 1,
-          "coordinates": ["0", "0", "0"]
+          "coordinates": [
+            "0",
+            "0",
+            "0"
+          ]
         },
         "shelter": {
           "rainProtection": 7500

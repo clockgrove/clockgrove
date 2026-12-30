@@ -51,18 +51,18 @@ async function meals(
   consumer = KEEPER,
 ): Promise<{ state: WorldState; events: PerceptionSourceEvent[] }> {
   const seeking = { kind: "seek-food", targetObjectId: "dish" as ObjectId } as const;
-  const needs = {
-    hunger: 5000,
-    wetness: 0,
+  const actor = {
     integratedAt: 0n,
-    hungerRemainder: 0n,
-    wetnessRemainder: 0n,
+    meters: [
+      { name: "hunger", value: 5000, remainder: 0n, perInterval: 0 },
+      { name: "wetness", value: 0, remainder: 0n, perInterval: 0 },
+    ],
   };
   const input = await spatialFixture([
     mover(
       KEEPER,
       [4000n, 0n],
-      consumer === KEEPER ? {} : ({ needs, selectedAction: seeking } as never),
+      consumer === KEEPER ? {} : ({ actor, selectedAction: seeking } as never),
     ),
     ...(consumer === KEEPER ? [] : [mover(consumer, [4050n, 0n])]),
     mover("dish", [4100n, 0n], { resource: { kind: "food", quantity: 2 } }),
@@ -239,12 +239,12 @@ describe("foldWorldCognition", () => {
 
   // Issue 540: a visit that finds the sought dish empty contradicts the belief that sent the keeper.
   it("contradicts the keeper's belief in the dish when it arrives to find the dish empty", async () => {
-    const needs = {
-      hunger: 5000,
-      wetness: 0,
+    const actor = {
       integratedAt: 0n,
-      hungerRemainder: 0n,
-      wetnessRemainder: 0n,
+      meters: [
+        { name: "hunger", value: 5000, remainder: 0n, perInterval: 0 },
+        { name: "wetness", value: 0, remainder: 0n, perInterval: 0 },
+      ],
     };
     const seeking = { kind: "seek-food", targetObjectId: "dish" as ObjectId } as const;
     const base = await spatialFixture([
@@ -278,7 +278,7 @@ describe("foldWorldCognition", () => {
     const state = {
       ...base.partition.state,
       entities: base.partition.state.entities.map((entity) =>
-        entity.objectId === KEEPER ? { ...entity, needs, selectedAction: seeking } : entity,
+        entity.objectId === KEEPER ? { ...entity, actor, selectedAction: seeking } : entity,
       ),
     } as WorldState;
     const folded = foldWorldCognition(

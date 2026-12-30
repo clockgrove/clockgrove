@@ -51,7 +51,7 @@ it("replays personal discoveries and hearing evidence after shared light changes
         entry.sha256 = await sha256Hex(resource);
       }
       source.manifest.expectedSeedProjectionHash =
-        "f5980efde0e7c8a50814953de66abca4a4ea65cdbe516c4d7c7ec1227f8a2857";
+        "70fda66ff5425f83da9f0ac1a581a4c88b480e5e1388de4307ce533f093a5248";
       await writePack(pack, source);
       await runNativeWorldOwnerProcess("apps/runtime/test/darkness.journey.postgres.test.ts", pack);
     } finally {

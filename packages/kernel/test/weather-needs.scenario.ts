@@ -32,7 +32,7 @@ export const scenarios = { weather: weatherScenario, garden };
 export function fractionalScenario() {
   const sample = structuredClone(weatherScenario);
   sample.pack.policy.decisionIntervalMs = "7";
-  const first = sample.initialState.entities.find((entity) => entity.needs !== undefined);
+  const first = sample.initialState.entities.find((entity) => entity.actor !== undefined);
   if (first === undefined) throw new Error("sample actor required");
   sample.initialState.entities.push({ ...structuredClone(first), objectId: "second-resident" });
   return sample;
@@ -198,7 +198,7 @@ export async function runScenario(
 }
 
 export function actor(state: WorldState) {
-  return state.entities.find((entity) => entity.needs !== undefined);
+  return state.entities.find((entity) => entity.actor !== undefined);
 }
 export async function wetnessCarryEvidence() {
   let input = await scenarioInput(weatherScenario);
@@ -237,8 +237,8 @@ export async function wetnessCarryEvidence() {
     previous = outcome.result;
   }
   return {
-    stepped: actor(previous.state)?.needs,
-    aggregate: actor((await runScenario(weatherScenario, 10000, 32, {}, 32, 50n)).state)?.needs,
+    stepped: actor(previous.state)?.actor,
+    aggregate: actor((await runScenario(weatherScenario, 10000, 32, {}, 32, 50n)).state)?.actor,
   };
 }
 export async function runComponentScenario(name: "weather" | "garden", override = false) {

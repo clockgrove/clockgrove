@@ -190,7 +190,7 @@ export function projectEffectiveWorldEntities(
       refuse(`${path}.state.spaceId`, "component and timeline physical space must match");
     if (identity.owner !== object.definition.owner)
       refuse(`${path}.definition.owner`, "definition and Identity ownership must match");
-    const needs = snapshots["clockgrove.needs"];
+    const needs = snapshots["clockgrove.actor"];
     const weather = snapshots["clockgrove.weather-exposure"];
     const shelter = snapshots["clockgrove.shelter"];
     const obstacle = snapshots["clockgrove.obstacle"];
@@ -217,7 +217,7 @@ export function projectEffectiveWorldEntities(
       ...(snapshots["clockgrove.physics"] === undefined
         ? {}
         : { physics: physicsSchema.parse(snapshots["clockgrove.physics"].state) }),
-      ...(needs === undefined ? {} : { needs: needsSchema.parse(needs.state) }),
+      ...(needs === undefined ? {} : { actor: needsSchema.parse(needs.state) }),
       ...(shelter === undefined ? {} : { shelter: shelterOf(shelterSchema.parse(shelter.state)) }),
       ...(obstacle === undefined ? {} : obstacleSchema.parse(obstacle.state)),
       ...(weather === undefined

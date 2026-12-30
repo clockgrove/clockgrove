@@ -34,7 +34,7 @@ it("reproduces captured utility evidence before one need replacement, without ef
       ],
     }),
   );
-  const actor = world.state.entities.find((entity) => entity.needs !== undefined)!;
+  const actor = world.state.entities.find((entity) => entity.actor !== undefined)!;
   const target = world.state.entities.find((entity) => entity.objectId === "bin")!;
   const captured: CapturedUtilityDecision = {
     schemaVersion: 1,

@@ -42,7 +42,7 @@ export interface CapturedUtilityDecision {
 /** One replacement, on the recorded decision's actor only. */
 export interface UtilityNeedIntervention {
   readonly kind: "need";
-  readonly need: "hunger" | "thirst";
+  readonly need: string;
   readonly value: number;
 }
 
@@ -90,7 +90,7 @@ function interventionOf(value: unknown): UtilityNeedIntervention | undefined {
   const item = value as Record<string, unknown>;
   if (
     item.kind !== "need" ||
-    (item.need !== "hunger" && item.need !== "thirst") ||
+    typeof item.need !== "string" ||
     typeof item.value !== "number" ||
     !Number.isInteger(item.value) ||
     item.value < 0 ||
@@ -182,32 +182,27 @@ export function replayUtilityCounterfactual(
       Array.isArray(interventions) && interventions.length === 1
         ? interventionOf(interventions[0])
         : undefined;
-    if (intervention === undefined)
+    if (
+      intervention === undefined ||
+      actor.actor === undefined ||
+      !actor.actor.meters.some((meter) => meter.name === intervention.need)
+    )
       return Object.freeze({ status: "unsupported", reason: "intervention" });
-    const state: WorldState =
-      intervention.need === "hunger"
-        ? {
-            ...captured.state,
-            entities: captured.state.entities.map((entity) =>
-              entity.objectId === captured.actorId && entity.needs !== undefined
-                ? { ...entity, needs: { ...entity.needs, hunger: intervention.value } }
-                : entity,
-            ),
-          }
-        : {
-            ...captured.state,
-            wellbeing: {
-              ...captured.state.wellbeing!,
-              entries: captured.state.wellbeing!.entries.map((entry) =>
-                entry.objectId === captured.actorId
-                  ? { ...entry, thirst: intervention.value }
-                  : entry,
-              ),
-            },
-          };
-    const hypotheticalActor = state.entities.find(
-      (entity) => entity.objectId === captured.actorId,
-    )!;
+    const hypotheticalActor = {
+      ...actor,
+      actor: {
+        ...actor.actor,
+        meters: actor.actor.meters.map((meter) =>
+          meter.name === intervention.need ? { ...meter, value: intervention.value } : meter,
+        ),
+      },
+    };
+    const state: WorldState = {
+      ...captured.state,
+      entities: captured.state.entities.map((entity) =>
+        entity === actor ? hypotheticalActor : entity,
+      ),
+    };
     const hypothetical = scoringTrace(
       scoreUtility(
         state,

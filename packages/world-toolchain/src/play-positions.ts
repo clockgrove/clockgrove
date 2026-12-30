@@ -38,9 +38,9 @@ function positionParts(
           .sort((a, b) => (a.personaId < b.personaId ? -1 : a.personaId > b.personaId ? 1 : 0)),
       },
     }),
-    entities: entities.map(({ needs, ownership, ...entity }) => ({
+    entities: entities.map(({ actor: needs, ownership, ...entity }) => ({
       ...entity,
-      ...(needs && { needs: { ...needs, integratedAt: needs.integratedAt - simulationTime } }),
+      ...(needs && { actor: { ...needs, integratedAt: needs.integratedAt - simulationTime } }),
       // Title dates are attribution. Claim deadlines live in separate, clock-sensitive state.
       ...(ownership && { ownership: { ...ownership, since: 0n } }),
     })),

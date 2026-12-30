@@ -5,6 +5,7 @@ import {
   coldReading,
   createWorldState,
   DomainValidationError,
+  discomfortThreshold,
   playerWarmth,
   recordColdCrossings,
   type VisitorBody,
@@ -12,13 +13,14 @@ import {
   visitorKey,
   type WorldBehaviorPolicy,
   type WorldState,
+  wetThreshold,
 } from "@clockgrove/domain";
 import {
   integrateWellbeingWithCrossings,
-  wellbeingSnapshotOf,
-  wellbeingSystemState,
+  playerWellbeingSnapshotOf,
+  playerWellbeingSystemState,
 } from "../systems/wellbeing/index.js";
-import { integrateNeedsWith } from "../world/continuous.js";
+import { integratePhysical } from "../world/continuous.js";
 import { isAsh } from "./ash.js";
 import { heldAtBody, visitorsOf, withBody } from "./bodies.js";
 import type { VisitorMap } from "./map.js";
@@ -116,7 +118,7 @@ export function settlePlayerNeeds(
     const protectedFromCold = warm(body);
     const initialCold = coldReading(
       needs,
-      !protectedFromCold && needs.wetness >= environment.discomfortThreshold,
+      !protectedFromCold && needs.wetness >= discomfortThreshold(environment),
       before.simulationTime,
     );
     const result = integrateWellbeingWithCrossings(
@@ -126,9 +128,9 @@ export function settlePlayerNeeds(
         wellbeing,
         decisionIntervalMs,
         integrate: (current, protection, rain, to) =>
-          integrateNeedsWith(current, protection, rain, to, policy),
+          integratePhysical(current, protection, rain, to, policy),
       },
-      wellbeingSystemState({
+      playerWellbeingSystemState({
         ...needs,
         protection: protectedFromCold ? 10000 : 0,
         rain: before.weather.rainIntensity,
@@ -156,7 +158,7 @@ export function settlePlayerNeeds(
       ...body,
       needs: {
         ...needs,
-        ...wellbeingSnapshotOf(result.state),
+        ...playerWellbeingSnapshotOf(result.state),
         integratedAt: through,
         ...(Object.keys(thresholds).length && { thresholds }),
         ...(exposureMs !== undefined && { exposureMs }),
@@ -178,7 +180,7 @@ export function playerCondition(
   const needs = body?.needs;
   if (!body?.spaceId || !needs || !policy.wellbeing || !policy.environment) return undefined;
   const warm = playerWarmth(state)(body);
-  const cold = !warm && needs.wetness >= policy.environment.discomfortThreshold;
+  const cold = !warm && needs.wetness >= discomfortThreshold(policy.environment);
   const crossing = coldReading(needs, cold, state.simulationTime);
   return {
     hunger: needs.hunger,
@@ -186,9 +188,9 @@ export function playerCondition(
     health: needs.health,
     wetness: needs.wetness,
     worn: needs.worn.filter((id) => !isAsh(state, id)),
-    hungry: needs.hunger >= policy.wellbeing.urgentHunger,
-    thirsty: needs.thirst >= policy.wellbeing.urgentThirst,
-    wet: needs.wetness >= policy.environment.wetThreshold,
+    hungry: needs.hunger >= (policy.wellbeing.urgentHunger ?? Infinity),
+    thirsty: needs.thirst >= (policy.wellbeing.urgentThirst ?? Infinity),
+    wet: needs.wetness >= wetThreshold(policy.environment),
     critical: needs.health < policy.wellbeing.criticalHealth,
     ill: !!needs.illness,
     injured: !!needs.injury,
@@ -200,8 +202,8 @@ export function playerCondition(
     cold,
     tired:
       (body.tiredUntil ?? 0n) > state.simulationTime ||
-      needs.hunger >= policy.wellbeing.urgentHunger ||
-      needs.thirst >= policy.wellbeing.urgentThirst,
+      needs.hunger >= (policy.wellbeing.urgentHunger ?? Infinity) ||
+      needs.thirst >= (policy.wellbeing.urgentThirst ?? Infinity),
     fatal: needs.health === 0 && !needs.diedBy,
   };
 }

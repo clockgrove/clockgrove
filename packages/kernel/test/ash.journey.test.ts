@@ -117,7 +117,7 @@ async function burn() {
     undefined,
     [tie],
   )!;
-  const entities = base.state.entities.map(({ needs, ...thing }) => ({
+  const entities = base.state.entities.map(({ actor: needs, ...thing }) => ({
     ...thing,
     physics: {
       movable: true,

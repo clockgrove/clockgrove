@@ -407,13 +407,16 @@ it("restores a worn thing to its wearer when a recall is turned away", async () 
 });
 
 it("takes back whoever was turned away, however full it is, and lets no more in", async () => {
-  const needs = {
-    ...{ hunger: 3000, wetness: 0, integratedAt: 0n as SimTimeMs },
-    ...{ hungerRemainder: 0n, wetnessRemainder: 0n },
+  const actor = {
+    integratedAt: 0n as SimTimeMs,
+    meters: [
+      { name: "hunger", value: 3000, remainder: 0n, perInterval: 0 },
+      { name: "wetness", value: 0, remainder: 0n, perInterval: 0 },
+    ],
   };
-  const base = await spatialFixture([mover(GOER, [0n, 0n], { needs })]);
+  const base = await spatialFixture([mover(GOER, [0n, 0n], { actor })]);
   const others = Array.from({ length: LIFECYCLE_MAX_ENTRIES }, (_, index) =>
-    mover(`actor-${index}`, [0n, 0n], { needs }),
+    mover(`actor-${index}`, [0n, 0n], { actor }),
   );
   const step = (state: WorldState, type: string, payload: object, extra: object) =>
     stepOn(base)(state, type, payload, {

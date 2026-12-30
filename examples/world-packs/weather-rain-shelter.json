@@ -4,16 +4,14 @@
     "schemaVersion": 1,
     "packId": "clockgrove.reference.rain-shelter",
     "packVersion": "0.1.0",
-    "archetypes": ["reference.weather@1", "reference.shelter@1"],
+    "archetypes": [
+      "reference.weather@1",
+      "reference.shelter@1"
+    ],
     "policy": {
       "schemaVersion": 1,
       "version": "rain-shelter@1",
-      "decisionIntervalMs": "60000",
-      "hungerPerInterval": 400,
-      "wetnessPerInterval": 1200,
-      "dryingPerInterval": 600,
-      "hungerWeight": 1000,
-      "shelterWeight": 2500
+      "decisionIntervalMs": "60000"
     }
   },
   "initialState": {
@@ -48,10 +46,16 @@
             }
           ]
         },
-        "origin": ["0", "0"],
+        "origin": [
+          "0",
+          "0"
+        ],
         "gravity": {
           "kind": "constant-vector",
-          "vector": ["0", "0"]
+          "vector": [
+            "0",
+            "0"
+          ]
         }
       }
     ],
@@ -62,16 +66,36 @@
         "pose": {
           "frameId": "zone-ground",
           "frameVersion": 1,
-          "coordinates": ["0", "0"]
+          "coordinates": [
+            "0",
+            "0"
+          ]
         },
-        "needs": {
-          "hunger": 3000,
-          "wetness": 0,
+        "spaceId": "zone",
+        "actor": {
           "integratedAt": "0",
-          "hungerRemainder": "0",
-          "wetnessRemainder": "0"
-        },
-        "spaceId": "zone"
+          "meters": [
+            {
+              "name": "hunger",
+              "value": 3000,
+              "remainder": "0",
+              "perInterval": 400,
+              "weight": 1000,
+              "relief": "food",
+              "reliefPerUnit": 1
+            },
+            {
+              "name": "wetness",
+              "value": 0,
+              "remainder": "0",
+              "perInterval": 1200,
+              "weight": 2500,
+              "relief": "shelter",
+              "rain": true,
+              "dryingPerInterval": 600
+            }
+          ]
+        }
       },
       {
         "objectId": "den-mouth",
@@ -79,7 +103,10 @@
         "pose": {
           "frameId": "zone-ground",
           "frameVersion": 1,
-          "coordinates": ["0", "0"]
+          "coordinates": [
+            "0",
+            "0"
+          ]
         },
         "shelter": {
           "rainProtection": 10000
@@ -92,7 +119,10 @@
         "pose": {
           "frameId": "zone-ground",
           "frameVersion": 1,
-          "coordinates": ["0", "0"]
+          "coordinates": [
+            "0",
+            "0"
+          ]
         },
         "shelter": {
           "rainProtection": 7500

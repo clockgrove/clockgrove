@@ -31,7 +31,7 @@ export function boundaryExchangeRefusal(
   const actor = state.entities.find((entry) => entry.objectId === payload.actorId);
   if (
     actor === undefined ||
-    actor.needs === undefined ||
+    actor.actor === undefined ||
     !active(actor) ||
     actor.containment?.containerId !== undefined ||
     !source.actorIds.includes(payload.actorId) ||

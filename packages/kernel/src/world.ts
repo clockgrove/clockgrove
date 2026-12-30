@@ -635,7 +635,7 @@ export function executeWorldKernel(
       if (widened > 3) return "whole";
       const rooms = placeBefore.entities
         .filter(
-          ({ needs, movement }) =>
+          ({ actor: needs, movement }) =>
             needs !== undefined && (widened > 1 || movement?.status === "active"),
         )
         .map((actor) => actor.spaceId);

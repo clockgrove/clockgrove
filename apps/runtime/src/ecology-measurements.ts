@@ -203,18 +203,14 @@ export async function readEcologyCut(
     state.lifecycle?.entries.filter((entry) => entry.death !== null).map((entry) => entry.objectId),
   );
   const actors = state.entities.filter(
-    (entity) => entity.needs !== undefined && !dead.has(entity.objectId),
+    (entity) => entity.actor !== undefined && !dead.has(entity.objectId),
   );
-  const thirst = new Map(state.wellbeing?.entries.map((entry) => [entry.objectId, entry.thirst]));
   let unmet = 0n;
   let needCount = 0n;
   let sheltered = 0n;
   for (const actor of actors) {
-    unmet += BigInt(actor.needs!.hunger + actor.needs!.wetness);
-    needCount += 2n;
-    const value = thirst.get(actor.objectId);
-    if (value !== undefined) {
-      unmet += BigInt(value);
+    for (const meter of actor.actor!.meters) {
+      unmet += BigInt(meter.value);
       needCount += 1n;
     }
     if (state.entities.some((shelter) => shelterMatches(actor, shelter))) sheltered += 1n;

@@ -5,6 +5,7 @@ import {
   containmentSchema,
   conversationModeSchema,
   lifecycleSchema,
+  needsWireSchema,
   personalitySchema,
   physicsSchema,
   resourceSchema,
@@ -51,29 +52,24 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
   version(rawPack, "pack");
   const rawPolicy = object(
     rawPack.policy,
-    [
-      "schemaVersion",
-      "version",
-      "decisionIntervalMs",
-      "hungerPerInterval",
-      "wetnessPerInterval",
-      "dryingPerInterval",
-      "hungerWeight",
-      "shelterWeight",
-    ],
+    ["schemaVersion", "version", "decisionIntervalMs"],
     "policy",
-    decodable(POLICY_FIELDS),
+    [...decodable(POLICY_FIELDS), "hungerPerInterval", "wetnessPerInterval", "dryingPerInterval"],
   );
   version(rawPolicy, "policy");
   const policy: WorldBehaviorPolicy = {
     schemaVersion: 1,
     version: text(rawPolicy.version, "policy.version"),
     decisionIntervalMs: decimal(rawPolicy.decisionIntervalMs, "policy.decisionIntervalMs"),
-    hungerPerInterval: integer(rawPolicy.hungerPerInterval, "policy.hungerPerInterval"),
-    wetnessPerInterval: integer(rawPolicy.wetnessPerInterval, "policy.wetnessPerInterval"),
-    dryingPerInterval: integer(rawPolicy.dryingPerInterval, "policy.dryingPerInterval"),
-    hungerWeight: integer(rawPolicy.hungerWeight, "policy.hungerWeight"),
-    shelterWeight: integer(rawPolicy.shelterWeight, "policy.shelterWeight"),
+    ...(rawPolicy.hungerPerInterval !== undefined && {
+      hungerPerInterval: integer(rawPolicy.hungerPerInterval, "policy.hungerPerInterval"),
+    }),
+    ...(rawPolicy.wetnessPerInterval !== undefined && {
+      wetnessPerInterval: integer(rawPolicy.wetnessPerInterval, "policy.wetnessPerInterval"),
+    }),
+    ...(rawPolicy.dryingPerInterval !== undefined && {
+      dryingPerInterval: integer(rawPolicy.dryingPerInterval, "policy.dryingPerInterval"),
+    }),
     ...decodeFields<Partial<WorldBehaviorPolicy>>(POLICY_FIELDS, rawPolicy, "policy"),
   };
   const pack: WorldBehaviorPack = {
@@ -94,15 +90,18 @@ export function decodeWorldScenario(input: unknown, contentHash: string): WorldS
       "partitionId",
       "revision",
       "simulationTime",
-      "weather",
       "spatialFrames",
       "entities",
     ],
     "initialState",
-    decodable(STATE_FIELDS),
+    [...decodable(STATE_FIELDS), "weather"],
   );
   version(raw, "initialState");
-  const weather = object(raw.weather, ["rainIntensity"], "initialState.weather");
+  const weather = object(
+    raw.weather === undefined ? { rainIntensity: 0 } : raw.weather,
+    ["rainIntensity"],
+    "initialState.weather",
+  );
   const initialState: WorldState = {
     schemaVersion: 1,
     tenantId: decodeOpaqueId(raw.tenantId, "TenantId"),
@@ -170,7 +169,7 @@ function frame(input: unknown, path: string): SpatialFrame {
 function entity(input: unknown, path: string): WorldEntity {
   const raw = object(input, ["objectId", "spaceId", "archetypeId", "pose"], path, [
     "blockingRadius",
-    "needs",
+    "actor",
     "shelter",
     "weatherProtection",
     "personality",
@@ -225,7 +224,7 @@ function entity(input: unknown, path: string): WorldEntity {
       : { personality: personalitySchema.parse(raw.personality) }),
     ...(raw.physics === undefined ? {} : { physics: physicsSchema.parse(raw.physics) }),
     ...(raw.lifecycle === undefined ? {} : { lifecycle: lifecycleSchema.parse(raw.lifecycle) }),
-    ...(raw.needs === undefined ? {} : { needs: needs(raw.needs, `${path}.needs`) }),
+    ...(raw.actor === undefined ? {} : { actor: needsWireSchema.parse(raw.actor) }),
     ...(raw.shelter === undefined ? {} : { shelter: shelter(raw.shelter, `${path}.shelter`) }),
     ...(raw.weatherProtection === undefined
       ? {}
@@ -235,21 +234,6 @@ function entity(input: unknown, path: string): WorldEntity {
     ...decodeFields<Partial<WorldEntity>>(THING_FIELDS, raw, path),
   };
   return result;
-}
-
-function needs(input: unknown, path: string): NonNullable<WorldEntity["needs"]> {
-  const raw = object(
-    input,
-    ["hunger", "wetness", "integratedAt", "hungerRemainder", "wetnessRemainder"],
-    path,
-  );
-  return {
-    hunger: integer(raw.hunger, `${path}.hunger`),
-    wetness: integer(raw.wetness, `${path}.wetness`),
-    integratedAt: decimal(raw.integratedAt, `${path}.integratedAt`) as SimTimeMs,
-    hungerRemainder: decimal(raw.hungerRemainder, `${path}.hungerRemainder`),
-    wetnessRemainder: decimal(raw.wetnessRemainder, `${path}.wetnessRemainder`),
-  };
 }
 
 function shelter(input: unknown, path: string): NonNullable<WorldEntity["shelter"]> {

@@ -96,8 +96,6 @@ const behavior = (): Json => ({
     hungerPerInterval: 100,
     wetnessPerInterval: 100,
     dryingPerInterval: 100,
-    hungerWeight: 5000,
-    shelterWeight: 5000,
   },
 });
 
@@ -130,15 +128,35 @@ async function build(edit: (context: Context) => void = () => undefined) {
       version: 1,
       traits: [],
       components: {
-        "clockgrove.needs": {
-          type: "clockgrove.needs",
+        "clockgrove.actor": {
+          type: "clockgrove.actor",
           version: 1,
           state: {
-            hunger: 3000,
-            wetness: 0,
             integratedAt: 0n,
-            hungerRemainder: 0n,
-            wetnessRemainder: 0n,
+            meters: [
+              {
+                name: "hunger",
+                value: 3000,
+                remainder: 0n,
+                perInterval: 100,
+                weight: 5000,
+                relief: "food",
+                reliefPerUnit: 1000,
+                urgent: 7000,
+                harm: 7000,
+              },
+              {
+                name: "wetness",
+                value: 0,
+                remainder: 0n,
+                perInterval: 100,
+                rain: true,
+                dryingPerInterval: 100,
+                weight: 5000,
+                relief: "shelter",
+                harm: 6000,
+              },
+            ],
           },
         },
       },
@@ -187,7 +205,7 @@ async function build(edit: (context: Context) => void = () => undefined) {
     version: "1.0.0",
     engineCompatibility: ">=1.0.0 <2.0.0",
     dependencies: [],
-    components: [{ type: "clockgrove.needs", version: 1 }],
+    components: [{ type: "clockgrove.actor", version: 1 }],
     archetypes: [{ id: "unit.resident", version: 1, path: "archetypes/resident.json" }],
     traits: [{ id: "unit.needs", version: 1, path: "traits/needs.json" }],
     spaces: [{ id: "unit.hall", version: 1, path: "spaces/hall.json" }],

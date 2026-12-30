@@ -100,7 +100,7 @@ export function bodyLimits(map: CarryingMap, state: WorldState): BodyLimits {
   const withoutSight: string[] = [],
     withoutHearing: string[] = [];
   for (const actor of state.entities) {
-    if (!actor.conversationMode && !actor.needs) continue;
+    if (!actor.conversationMode && !actor.actor) continue;
     if (!residentUses(map, actor, "sight")) withoutSight.push(actor.objectId);
     if (!residentUses(map, actor, "hearing")) withoutHearing.push(actor.objectId);
   }
@@ -187,7 +187,7 @@ export function handlingAudience(
       actor.spaceId !== spaceId ||
       (!actor.conversationMode &&
         !(
-          actor.needs &&
+          actor.actor &&
           (targetId || map.residentDecisions?.some((point) => point.actorId === id))
         )) ||
       (actor.lifecycle && actor.lifecycle.status !== "active") ||

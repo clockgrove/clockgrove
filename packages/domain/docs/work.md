@@ -10,7 +10,7 @@ plot, draws water, stores food, helps a visitor and trades. The choice is part o
 | Field | Contract |
 | --- | --- |
 | `schemaVersion` | `1` |
-| `weight` | basis points, 1 to 10000: weighs a task's need as `hungerWeight` weighs hunger |
+| `weight` | basis points, 1 to 10000: weighs a task's need as a meter weight weighs its need |
 | `hours` | `{startMs, endMs}`, the working day as times of day, within the day |
 | `turnMs`, `restMs` | how long one act takes; how far apart, from the start of work, the times are when a resident with nothing to do looks again |
 | `reach` | positive spatial units: how near it works a thing. Drawing also keeps `plots.water.reach` |

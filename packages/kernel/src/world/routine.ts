@@ -9,6 +9,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import { canonicalSerialize } from "../canonical.js";
+import { reliefDemand } from "../systems/utility/demand.js";
 
 export function chooseRoutine(
   state: WorldState,
@@ -16,26 +17,38 @@ export function chooseRoutine(
   time: SimTimeMs,
   policy: WorldBehaviorPolicy,
 ): DecisionTrace {
-  if (actor.needs === undefined) throw new RangeError("routine actor has no needs");
-  const hunger = BigInt(actor.needs.hunger);
-  const wetness = BigInt(actor.needs.wetness);
+  if (actor.actor === undefined) throw new RangeError("routine actor has no needs");
   const rain = BigInt(state.weather.rainIntensity);
+  const { food, shelter: cover, rest } = reliefDemand(actor.actor, rain);
+  const hunger = food.level;
+  const wetness = cover.level;
   const candidates: RoutineCandidate[] = [
     Object.freeze({
       action: Object.freeze({ kind: "stay" as const }),
       features: Object.freeze({ hunger, wetness, rain }),
       score: 0n,
     }),
-    Object.freeze({
-      action: Object.freeze({ kind: "seek-food" as const }),
-      features: Object.freeze({ hunger }),
-      score: hunger * BigInt(policy.hungerWeight),
-    }),
   ];
+  if (rest.weighted > 0n)
+    candidates.push(
+      Object.freeze({
+        action: Object.freeze({ kind: "rest" as const }),
+        features: Object.freeze({ taskNeed: rest.level }),
+        score: rest.weighted,
+      }),
+    );
+  if (food.present)
+    candidates.push(
+      Object.freeze({
+        action: Object.freeze({ kind: "seek-food" as const }),
+        features: Object.freeze({ hunger }),
+        score: food.weighted,
+      }),
+    );
   // A retired shelter is no candidate, as in `scoreUtility`: `impossibleSelections` calls it gone,
   // so selecting it again would bring the decision straight back.
   for (const shelter of state.entities.filter(
-    (entity) => entity.shelter !== undefined && entityIsActive(entity),
+    (entity) => cover.present && entity.shelter !== undefined && entityIsActive(entity),
   )) {
     const compatible =
       shelter.spaceId === actor.spaceId &&
@@ -46,7 +59,7 @@ export function chooseRoutine(
       Object.freeze({
         action: Object.freeze({ kind: "seek-shelter" as const, targetObjectId: shelter.objectId }),
         features: Object.freeze({ wetness, rain, protection }),
-        score: ((wetness + rain) * protection * BigInt(policy.shelterWeight)) / 10000n,
+        score: (cover.weighted * protection) / 10000n,
         ...(!compatible
           ? { excludedReason: "outside-current-space-or-frame" }
           : protection === 0n
