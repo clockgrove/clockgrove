@@ -202,7 +202,7 @@ export function visiblePlayerFacts(
   state: WorldState,
   map: VisitorMap,
   observer: VisitorObserver,
-  person: Holder,
+  person: Holder | undefined,
   body: VisitorBody,
 ): ExaminedFact[] {
   const needs = body.needs;
@@ -222,7 +222,7 @@ export function visiblePlayerFacts(
   if (illness) tell("condition", "ill", "They look ill.");
   if (!diedBy && !injury && !illness) tell("condition", "well", "They look well and unhurt.");
   if (treatedBy) tell("condition", "treated", "They show signs of treatment.");
-  if (canDiagnose(map, state, person)) {
+  if (person && canDiagnose(map, state, person)) {
     if (injury) {
       const kind = injury.lasting ? "lasting" : "treatable";
       const cause =

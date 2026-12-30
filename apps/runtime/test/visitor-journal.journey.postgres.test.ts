@@ -753,7 +753,7 @@ it("settles private hearings with the act and replays each listener at the reque
             {
               name: "Chart gallery",
               spaceId: "beacon.gallery",
-              light: "daylight",
+              light: "ambient",
               exits: [
                 { name: "south", to: "beacon.hall" },
                 { name: "up", to: "beacon.tower" },

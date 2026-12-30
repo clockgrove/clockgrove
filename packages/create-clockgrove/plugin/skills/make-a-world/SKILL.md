@@ -7,12 +7,14 @@ description: 'Use when someone wants to make, change or play a Clockgrove world,
 
 ## Reach version 0
 
-Start with what the person can try. Suggest a name, a place and one small goal in their
-words. Use an overhead view of one place because they can play it quickly. Make obvious
+Start with what the person can try. Suggest a name, a place and a first action in their
+words. Use the look named in their brief. If they leave the view open, suggest an
+overhead view of one place because they can play it quickly. Make obvious
 choices for them and invite changes. When a choice matters, suggest an answer and say why.
 Keep engine details to yourself. For an existing world, [resume](#resume-or-change-a-world)
 instead. For play through words, follow [text authoring](references/text.md) first because
-it changes look consent. Build a scored living game and use `play_start` for private play. Skip the browser handoff.
+it changes look consent. Choose how time passes and whether the world has any games.
+Use `play_start` for private play. Skip the browser handoff.
 For shops, trades, lessons, hidden hands, resident decisions, seeds, playtests or saved wins, read
 [shops, lessons, secrets and checks](references/craft.md).
 
@@ -23,18 +25,26 @@ For shops, trades, lessons, hidden hands, resident decisions, seeds, playtests o
    skill installation because `clockgrove` is private to the package.
 2. **Write the brief.** [Plan the play](#plan-runtime-capabilities) before writing
    `world-brief.yaml` from [the template](references/brief.yaml). Replace the name, pitch,
-   player, actors, landmarks and quest. Keep coordinates within `view.size`. Use unique IDs, with `wakes`
+   player, actors, landmarks, look and quest. For connected places, list their names and
+   descriptions in walking order under `places`. Use `quest: []` for open exploration. Keep coordinates within `view.size`. Use unique IDs, with `wakes`
    naming actors and `cues` and `path.reaches` naming landmarks. Repair field errors from
    `clockgrove brief check --brief <file>`.
 3. **Choose a look.** Adapt [look.json](references/look.json) with a palette, perspective,
-   texture, light and shapes in your own words. For a picture, follow
+   texture, light and shapes from the brief. A paper garden might use flat lemon petals,
+   mint leaves and crisp cut edges in daylight. A noir city might use angular black roofs,
+   streaks of red neon and reflections in wet asphalt. For a picture, follow
    [private pictures](references/session.md#look-and-private-pictures) and measure colours
    locally with `assetgrove look sample --image <file>#use=local --segment none --json`.
-   Copy its `look.tokens`. Validate with
-   `assetgrove bible preview --look <file> --style-preset cozy-storybook --json`.
+   Copy its `look.tokens`. Preview with the preset named in `look.preset`. If the brief
+   gives only a description, choose the closest preset and record it in the brief, such as
+   `flat-cartoon-kids` for the paper garden or `dark-gritty-isometric` for the city.
+   Use `assetgrove bible preview --look <file> --style-preset <preset> --json`.
+   Put the defining details in the look file because the scaffold uses that file
+   in preference to the brief’s preset.
 4. **Build locally.** Check Node 24+, npm, Git, Git LFS and Chromium. Run
    `create-clockgrove --brief <file> --look <file> --dir <world-name> --author <name> --harness <claude-code|codex|copilot-cli>`
-   with the installer’s ID for Claude Code, Codex or Copilot respectively. Use their Git identity or suggest their display
+   If the author chose a preset alone, omit `--look <file>` so the scaffold uses that
+   preset directly. Use the installer’s ID for Claude Code, Codex or Copilot respectively. Use their Git identity or suggest their display
    name for the local placeholder email. Leave out `--github` so the world stays private.
    The scaffold checks readiness offline, builds and replays the quest before committing.
    Address only `ready.now` blockers or actual failures because first play needs no account,
@@ -42,7 +52,7 @@ For shops, trades, lessons, hidden hands, resident decisions, seeds, playtests o
 5. **Save the start.** In the new Git root run `node <skill>/scripts/session.mjs start`.
    If a picture informed the look, immediately run
    `node <skill>/scripts/session.mjs use pictures` so it won’t be offered again. Persist its local
-   marks before any further image command. Keep the authored `look.json` and commit it with
+   marks before any further image command. When supplied, keep the authored `look.json` and commit it with
    the record. For every edit, review the staged diff and commit only intended world files.
    Leave a clean tracked tree. Keep secrets, settings, personal terminal history and reference
    images out of Git because a backup may later share its history.

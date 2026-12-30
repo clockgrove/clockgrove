@@ -17,7 +17,11 @@ it("paints the visitor's look and only their recent perceptions through the budg
     JSON.stringify({
       light: "daylight",
       pieces: [
-        { kind: "place", words: "Lighthouse hall" },
+        {
+          kind: "place",
+          words: "Lighthouse hall",
+          states: ["It is day. The light is bright.", "The sky is open overhead."],
+        },
         { kind: "way", words: "north" },
         { kind: "way", words: "east" },
         person("Keeper"),

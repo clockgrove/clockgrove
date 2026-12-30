@@ -30,7 +30,10 @@ export interface Way {
   readonly to?: string;
 }
 
+type VisibleFacts = NonNullable<PrivateGameAnswer["visibleFacts"]>;
+
 export interface View {
+  readonly visibleFacts?: VisibleFacts;
   readonly place: string;
   readonly light: Light;
   readonly lightWords?: string;
@@ -47,6 +50,7 @@ export interface View {
     /** The light of the last look, when it changed. */
     readonly light?: Light;
     readonly lightWords?: string;
+    readonly states?: readonly string[];
     /** Lights seen or carried both then and now whose burning changed. */
     readonly relit: readonly {
       readonly id: string;
@@ -114,6 +118,7 @@ function thing(entry: Entry, isNew: (entry: { id: string }) => boolean): SeenThi
 }
 
 interface Now {
+  visibleFacts: VisibleFacts;
   place: string;
   light: Light;
   moves: number | undefined;
@@ -126,14 +131,59 @@ function now(answer: PrivateGameAnswer): Now | undefined {
   const { look } = answer;
   if (!look.ok) return undefined;
   const self = new Set([answer.guestId, ...(look.selfId === undefined ? [] : [look.selfId])]);
+  const people = answer.people.filter((person) => !self.has(person.id));
+  const subjects = new Set([
+    "here",
+    ...[...look.entities, ...answer.inventory, ...people].map(({ id }) => id),
+  ]);
   return {
+    visibleFacts:
+      answer.light === "dark"
+        ? []
+        : (answer.visibleFacts ?? []).filter(({ subject }) => subjects.has(subject)),
     place: look.name,
     light: answer.light,
     moves: answer.moves,
     things: [...look.entities],
     carried: [...answer.inventory],
-    people: answer.people.filter((person) => !self.has(person.id)),
+    people,
   };
+}
+
+function subjectNames(view: Pick<View, "things" | "carried" | "people" | "place">) {
+  const names = new Map(
+    [...view.things, ...view.carried, ...view.people].map(({ id, name }) => [id, name]),
+  );
+  names.set("here", view.place);
+  return names;
+}
+
+/** Name each public subject beside the words its observer received. */
+export function visibleLines(view: View): string[] {
+  const names = subjectNames(view);
+  return (view.visibleFacts ?? []).map(({ subject, words }) => `${names.get(subject)}: ${words}`);
+}
+
+function changedStates(last: Now, current: Now) {
+  if (current.light === "dark" || last.light === "dark") return [];
+  const names = subjectNames(current);
+  const key = ({ subject, fact, value }: VisibleFacts[number]) =>
+    JSON.stringify([subject, fact, value]);
+  const prior = new Map(last.visibleFacts.map((entry) => [key(entry), entry]));
+  const changes = [];
+  const changed = new Set<string>();
+  for (const entry of current.visibleFacts) {
+    const previous = prior.get(key(entry));
+    prior.delete(key(entry));
+    if (!previous || previous.words !== entry.words) {
+      changes.push(`${names.get(entry.subject)}: ${entry.words}`);
+      changed.add(JSON.stringify([entry.subject, entry.fact]));
+    }
+  }
+  for (const { subject, fact, words } of prior.values())
+    if (names.has(subject) && !changed.has(JSON.stringify([subject, fact])))
+      changes.push(`no longer visible at ${names.get(subject)}: ${words}`);
+  return changes;
 }
 
 interface Named {
@@ -223,6 +273,7 @@ export function buildView(
     place: current.place,
     light: current.light,
     ...pictureLighting(answer),
+    ...(current.visibleFacts.length && { visibleFacts: current.visibleFacts }),
     ways: look.exits.map((exit) => ({
       exit: exit.name,
       ...(exit.destination === undefined ? {} : { to: exit.destination }),
@@ -273,14 +324,17 @@ export function buildView(
     ...last.things.filter(not(shownNow)),
     ...fewer.filter(not(same([...current.things, ...more]))),
   ];
+  const states = moved ? [] : changedStates(last, current);
+  const priorLighting = before && pictureLighting(before);
   return {
     ...view,
     since: {
       ...(moved ? { moved: true as const } : {}),
       ...(moved && last.light !== "dark" ? { from: last.place } : {}),
-      ...(last.light === current.light || !before
+      ...(last.light === current.light && priorLighting?.lightWords === view.lightWords
         ? {}
-        : { light: last.light, ...pictureLighting(before) }),
+        : { light: last.light, ...priorLighting }),
+      ...(states.length && { states }),
       relit,
       taken: came.filter(reachable).map(named),
       dropped: once(current.things.filter(wentDown)),

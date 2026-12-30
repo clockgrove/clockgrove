@@ -5,7 +5,7 @@
 //   act the shared tools send has a length
 
 import { visitorActKind } from "@clockgrove/application";
-import { VISITOR_ACT_KINDS } from "@clockgrove/kernel";
+import { TENDING_USES, VISITOR_ACT_KINDS } from "@clockgrove/kernel";
 import { parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
@@ -167,7 +167,9 @@ it("gives every act the shared tools send a length where time moves with play", 
       { action: { kind: "touch" } },
       ...["light", "extinguish"].map((kind) => ({ action: { kind, target: "lamp" } })),
     ],
-    "visitor.use": choices("shared_use", "use").map((use) => ({ use })),
+    "visitor.use": ["strike", "open", "pry", "consume", ...TENDING_USES, "pack-use"].map((use) => ({
+      use,
+    })),
     "visitor.ask": choices("shared_ask", "act").map((kind) => ({ action: { kind } })),
   };
   // A wait's length is what its player asks for, and a try's is that of the act it carries.

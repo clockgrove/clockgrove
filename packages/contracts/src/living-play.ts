@@ -302,6 +302,7 @@ const committedFields = {
   elementOutcomes: maybe(list(string)),
   fastening: maybe(string),
   lost: maybe(loss),
+  after: maybe(string),
   crossing: maybe(fields({ spaceId: string })),
   skill: maybe(fields({ ...skillResult, happens: flag, words: string, source: maybe(string) })),
   answer: maybe(
@@ -416,7 +417,7 @@ const look = fields({
   people: list(
     fields({ ...nameFields, kind: choice("visitor", "inhabitant"), carrying: maybe(list(person)) }),
   ),
-  light: maybe(choice("dark", "lantern", "daylight")),
+  light: maybe(choice("dark", "illuminated", "ambient")),
   lightLeft: maybe(fields({ ...nameFields, left: integer, capacity: integer })),
   burning: maybe(list(string)),
   heard: maybe(
@@ -509,6 +510,7 @@ const look = fields({
     }),
   ),
   holdChoices: maybe(list(offered)),
+  useChoices: maybe(list(offered)),
   holdsFor: maybe(
     list(
       fields({
@@ -594,6 +596,18 @@ const look = fields({
   fireCues: maybe(list(cue)),
   waterCues: maybe(list(cue)),
   waterLevels: maybe(list(fields({ level: integer, description: string }))),
+  lightWords: maybe(string),
+  visibleFacts: maybe(
+    list(
+      fields({
+        subject: string,
+        fact: string,
+        value: string,
+        words: string,
+        senses: list(choice("sight")),
+      }),
+    ),
+  ),
   elementFacts: maybe(
     list(
       fields({

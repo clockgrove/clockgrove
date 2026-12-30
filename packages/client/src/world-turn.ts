@@ -15,8 +15,8 @@ import { choice, type Decode, type Fields, fieldsAt, list, yes } from "./decode.
 import {
   decodeHeardSound,
   decodeMixDistance,
-  decodePrivateGameLight,
   decodePrivateGamePerson,
+  decodeVisibleFacts,
 } from "./perceived.js";
 import {
   decodeOutcome,
@@ -99,7 +99,9 @@ const look = lenient(
     narrator: decodeNarrator,
     moves: integer,
     made: list(lenient({ id: string, name: string, description: string })),
-    light: decodePrivateGameLight,
+    light: choice("ambient", "illuminated", "dark"),
+    lightWords: string,
+    visibleFacts: decodeVisibleFacts,
     lightLeft: fields({ id: string, name: string, left: integer, capacity: integer }, reading),
     /** Public handles of visible flames, including lights in hand. */
     burning: list(string),

@@ -345,6 +345,7 @@ export const option: GameOption = {
               policy.ways?.has(subject)
             )
               return { is, act, thing: subject };
+            if (policy.uses?.get(act)?.spaceId === subject) return { is, act, thing: subject };
             if (act === "examine" && policy.spaces.has(subject)) return { is, act, thing: subject };
             if (
               ["write", "play", "examine", "tear"].includes(act) &&

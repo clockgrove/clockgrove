@@ -22,7 +22,7 @@ Required root fields are `format`, `name`, `pitch`, `view`, `player` and `quest`
 and a scene need not have a quest. Names and pitches must be nonempty strings. Objects are closed;
 an unknown field is an error, so a misspelled answer is caught before later steps.
 
-All other fields are optional, including every field inside actor, landmark and quest objects.
+All other root fields are optional, as is every field inside actor, landmark and quest objects.
 Unless a row says otherwise, a text value is a string; `""` means no instruction supplied. Defaults
 apply only to omitted values, never to an explicit `null`.
 
@@ -37,6 +37,9 @@ reads every field.
 | `format` | Literal `world-brief/1` | Required | Every reader selects this contract |
 | `name` | Nonempty string | Required | Pack metadata and game target |
 | `pitch` | Nonempty string | Required | Pack authoring and art direction |
+| `places` | Nonempty array in walking order | One place from `name` and `pitch` | Pack spaces and visitor exits |
+| `places[].name` | Distinct name with visible text | Required per place | Place and exit labels |
+| `places[].description` | String with non-whitespace text | Required per place | What visitors see on arrival |
 | `view` | Object | Required | Map checks and game target |
 | `view.dimension` | `2d` or `3d` | Required | Map checks, game target and art |
 | `view.camera` | `auto`, `overhead`, `angled`, `isometric` or `side-on` | `auto` | Game target and art |
@@ -177,7 +180,7 @@ and the same built artifact hash, independent of the output directory.
 The generated `brief.json` preserves normalized input. Authoring sidecars `map.json`,
 `presentation.json` and `dialogue.json` hold the layout, graybox bindings and scripted lines;
 `scenarios/quest.json` holds the executable quest. These sidecars are separate from the built
-artifact. The pack contains one map, the player, the declared actors and landmark objects. The map retains
+artifact. The first place holds the player, declared actors and landmark objects. Its map retains
 landmark coordinates, roles and the declared path. It includes initial states, colliders and silent
 sound-emitter placeholders; graybox presentation bindings can be replaced by a later art step.
 Landmark objects begin in the `idle` state with a one-unit box collider per map axis. These are
@@ -207,9 +210,28 @@ Map reachability, collision clearance and emitter coverage checks remain a separ
 
 ### The generated world
 
-The pack is also a [living world](../../../docs/world-and-play.md#game) that guests enter: its
-[visitor policy](../../world-pack-sdk/docs/visitors.md) has the map as its one place, named and
-described by the brief's `name` and `pitch`, and the actors and landmarks as its things. A thing is
+Guests enter a [living world](../../../docs/world-and-play.md#game). By default the brief's
+`name` and `pitch` describe its single place. To make a walk, list the places in order.
+
+```yaml
+places:
+  - name: Quay
+    description: Boats rock in their berths.
+  - name: Steps
+    description: A rusted rail leads down.
+  - name: River
+    description: The tide has turned.
+```
+
+Each place gets its own physical space and coordinate frame. The
+[visitor policy](../../world-pack-sdk/docs/visitors.md) joins each pair of neighbors in both
+directions. Each exit takes the destination's name. From Quay, go to Steps, then River.
+Return via Steps. Use distinct names under the visitor spelling rules. For example, `River`
+and `the river` together produce `BRIEF_PLACE_NAME` at the second name.
+
+The first place is the entry (`brief.map`). The graybox map, path, scripted quest movement
+and confrontations stay there. Further spaces (`brief.map-2`, `brief.map-3`, …) start empty.
+Visitors see actors and landmarks as things. A thing is
 named from the last part of its ID (`beacon.tide-table` is "Tide table"), from the whole ID where
 that name is taken, and with a number where both are. Its `sentence` describes it.
 

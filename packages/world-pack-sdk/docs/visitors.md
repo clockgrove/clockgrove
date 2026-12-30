@@ -49,6 +49,7 @@ Use these fields alongside `entrySpaceId`, `spaces` and `entities`. A path with
 | `knowHow`, `tiredness` | [Lessons](visitor-policy/people.md#know-how) and [rest after work](visitor-policy/people.md#tiredness) |
 | `mobility`, `carrying` | [Who can move things](visitor-policy/mobility.md) and [what they can carry](visitor-policy/carrying.md) |
 | `waters` | [Water levels and crossings](waters.md) |
+| `uses` | [Named uses in living play](visitor-policy/uses.md#named-uses-in-living-play) |
 | `stateConditions` | [Conditions for changing state](visitor-policy/conditions.md) |
 | `fastenings`, `structure` | [Locks and attachments](visitor-policy/objects.md#fastenings) and [building supports](visitor-policy/objects.md#structures) |
 | `fire`, `harm` | [Fire and bodily harm](visitor-policy/objects.md#fire-and-harm) |
@@ -64,6 +65,7 @@ Use these fields alongside `entrySpaceId`, `spaces` and `entities`. A path with
 | `entities[].toolUses`, `entities[].targetUses`, `entities[].visitorUses`, `entities[].heldToolUses` | [Allowed uses and required tools](visitor-policy/uses.md) |
 | `entities[].irreversible`, `entities[].irreversibleUses` | [Uses that need confirmation](visitor-policy/uses.md) |
 | `entities[].protected` | [Protection from damage](visitor-policy/games.md#protecting-a-delivery) |
+| `phaseLightWords`, `spaces[].lightWords` | [Wording for local light and time of day](visitor-policy/darkness.md) |
 | `entities[].light`, `spaces[].dark`, `spaces[].lights`, `spaces[].exits[].lit` | [Light sources and travel in darkness](visitor-policy/darkness.md) |
 | `spaces[].exits[].showsDestination`, `spaces[].exits[].destinationLesson` | Whether the exit shows its destination and which [lesson](visitor-policy/people.md#know-how) reveals it |
 | `spaces[].exits[].requires` | [Conditions for passage](visitor-policy/conditions.md) |

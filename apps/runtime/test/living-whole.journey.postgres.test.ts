@@ -216,7 +216,21 @@ it("plays the whole at once", async ({ onTestFinished }) => {
   await refuse(ada, { ...hit, toolId: mallet }, "needs-piece", "Only the iron one will do.");
   await play(ada, drop(mallet));
   await play(ada, take(hammer));
-  await play(ada, hit);
+  const cracked = await play(ada, hit);
+  expect(cracked.visibleFacts).toContainEqual({
+    subject: desk,
+    fact: "damage",
+    value: "cracked",
+    words: "It is cracked.",
+    senses: ["sight"],
+  });
+  expect(cracked.visibleFacts).toContainEqual({
+    subject: desk,
+    fact: "owner",
+    value: "another",
+    words: "It belongs to another player.",
+    senses: ["sight"],
+  });
   const mend = { ...hit, kind: "mend", materialId: mallet };
   await play(ada, mend, "This will permanently consume Hammer.");
   await play(ada, hit);
@@ -251,7 +265,7 @@ it("plays the whole at once", async ({ onTestFinished }) => {
     ]),
   );
   await play(ben, take(chest));
-  expect((await play(ben, north)).light).toBe("lantern");
+  expect((await play(ben, north)).light).toBe("illuminated");
   await play(ben, drop(chest));
   await play(ada, move("put", lamp));
   // The lid covers the lamp, and the word that opened it shuts it again.
@@ -259,7 +273,7 @@ it("plays the whole at once", async ({ onTestFinished }) => {
   const letters = "Letters are cut around it, as if it waits for a word.";
   await refuse(ben, shut, "fastened", letters);
   expect((await play(ben, { ...shut, word: "Silver morning" })).light).toBe("dark");
-  expect((await play(ben, speak)).light).toBe("lantern");
+  expect((await play(ben, speak)).light).toBe("illuminated");
   await play(ada, move("take-out", lamp));
   await play(ben, move("take-out", flask));
   while ((await minute()).light !== "dark");

@@ -269,7 +269,7 @@ it.each([
   },
 );
 
-it("brings the free resident who trusts the caller most and keeps them until forgiveness", async () => {
+it("brings the free resident the caller trusts most and keeps them until forgiveness", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     const { submit, sql, target, route, provisioned, visitors, identity, authorization } =
       await visitorFixture(fixture, "sight", undefined, true, configure("rank"));
@@ -301,11 +301,11 @@ it("brings the free resident who trusts the caller most and keeps them until for
     ).toBe(porter);
     await play("back", "south");
     await play("take", take);
-    // The keeper prefers the mate. The porter is already holding the visitor's axe.
-    await friendship(sql, target, keeper, mate, 9000);
-    await friendship(sql, target, mate, keeper, 6000);
-    await friendship(sql, target, pilot, keeper, 8000);
-    await friendship(sql, target, porter, keeper, 9500);
+    // The mate trusts the keeper most. The porter is already holding the visitor's axe.
+    await friendship(sql, target, mate, keeper, 9000);
+    await friendship(sql, target, keeper, mate, 6000);
+    await friendship(sql, target, keeper, pilot, 8000);
+    await friendship(sql, target, keeper, porter, 9500);
     await play("chair", { kind: "pickup", objectId: "beacon.chair" });
     const events = async (type: string) => {
       const rows: unknown[] = JSON.parse(

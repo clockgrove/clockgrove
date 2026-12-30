@@ -1032,6 +1032,8 @@ export async function publicRecordedWhy(
       event.type === "visitor.use" &&
       event.privacyClass === "public_scene" &&
       "use" in (event.payload as object) &&
+      // Pack phrases and operands stay on the visitor receipt, outside public Why.
+      !("after" in (event.payload as object)) &&
       !("notice" in (event.payload as object)) &&
       !("damage" in (event.payload as object)) &&
       !("restoration" in (event.payload as object)),
