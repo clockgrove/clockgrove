@@ -222,7 +222,13 @@ it("pays the visitor who brings the keeper out, once on reaching safety", async 
   await world.join("ada");
   const balances = () =>
     ["shop.till", "beacon.larder"].map((id) => world.thing(id)?.resource?.quantity);
-  await world.play(["ada", { kind: "pickup", objectId: "beacon.larder" }]);
+  expect(
+    (
+      await world.act("ada", "visitor.commons", {
+        action: { kind: "pickup", objectId: "beacon.larder" },
+      })
+    ).refusal,
+  ).toBeUndefined();
   expect(
     (
       await world.act("ada", "visitor.commons", {
