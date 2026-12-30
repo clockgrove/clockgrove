@@ -884,19 +884,29 @@ async function drainExpiredOwners(env: RuntimeEnvironment, client: PostgreSqlCli
   };
   await withClientTransaction(client, {}, async () => {
     const { rows } = await client.query("SELECT * FROM clockgrove.take_expired_owners(20)");
-    for (const { kind, ids, seat } of rows as {
+    const destinations = rows as {
       kind: keyof typeof namespaces;
       ids: string[];
       seat: string | null;
-    }[]) {
-      const route = await stableRuntimeRouteName(kind, ids);
-      const owner = durableObject<{ retireExpiredWorld?(): Promise<void> }>(
-        env,
-        namespaces[kind],
-        ownerObjectName(route, seat),
-      );
-      if (!owner.retireExpiredWorld) throw new Error("World owner cleanup unavailable");
-      await owner.retireExpiredWorld();
+    }[];
+    const results = await Promise.allSettled(
+      destinations.map(async ({ kind, ids, seat }) => {
+        const route = await stableRuntimeRouteName(kind, ids);
+        const owner = durableObject<{ retireExpiredWorld?(): Promise<void> }>(
+          env,
+          namespaces[kind],
+          ownerObjectName(route, seat),
+        );
+        if (!owner.retireExpiredWorld) throw new Error("World owner cleanup unavailable");
+        await owner.retireExpiredWorld();
+      }),
+    );
+    for (const [index, result] of results.entries()) {
+      if (result.status === "rejected") {
+        throw new Error("Failed to clear expired " + destinations[index]!.kind, {
+          cause: result.reason,
+        });
+      }
     }
   });
 }

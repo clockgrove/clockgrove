@@ -461,7 +461,15 @@ export default {
       syncWithdrawals(env),
       signalNews(env),
     ]);
-    for (const result of results) if (result.status === "rejected") throw result.reason;
+    for (const result of results)
+      if (result.status === "rejected") {
+        if (
+          result.reason instanceof Error &&
+          result.reason.message.startsWith("Failed to clear expired")
+        )
+          console.error(result.reason.message, result.reason.cause);
+        throw result.reason;
+      }
   },
   fetch: withGuestCitations(async (request: Request, env: LocalEnvironment): Promise<Response> => {
     const { pathname, searchParams } = new URL(request.url);
