@@ -22,11 +22,13 @@ import { recreatedNotice } from "../database/migrate.mjs";
 import { ownedSubprocess } from "../lib/subprocess.mjs";
 import { withProviderIpc } from "../provider-ipc.mjs";
 import { readWorld, readWorldEnvironment } from "../world/repository.mjs";
+import { databaseConnections, prepareDatabase, withReleaseLock } from "./database-release.mjs";
 import {
   assertNoUnrecordedDuplicates,
   assertWorkersDevSubdomain,
   awaitNeonOperations,
   deployScope,
+  hasAlternate,
   hostedTofuEnv,
   ownedInventory,
   priorDatabaseCredentials,
@@ -37,6 +39,8 @@ import {
   retainMediaResources,
   roleConnections,
   scopeVars,
+  servingWorker,
+  slotConfig,
   stateSecrets,
   stateStoreFor,
   stateWorkspace,
@@ -843,7 +847,7 @@ export async function assertProvisionableWorld(directory) {
   }
 }
 
-async function checkProvisioningCase({ connectionString, pack, target, config }) {
+export async function checkProvisioningCase({ connectionString, pack, target, config }) {
   const { artifact, world } = pack;
   const client = new Client({ connectionString });
   client.on("error", () => {});
@@ -861,17 +865,14 @@ async function checkProvisioningCase({ connectionString, pack, target, config })
       [unclaimedBaseline],
     );
     if (!schema.present) return;
-    if (target === "staging" || config.disposableData === true) {
-      if (!schema.unclaimed && schema.stamp !== (await schemaBaseline()).stamp) return;
-    } else {
-      // An unknown release may lack the provisioning table entirely.
-      const recorded = await recordedUpgrades(
-        async (sql) => (await client.query(sql)).rows[0].value,
-      );
-      const { refusal } = await resolveSchemaRelease(schema.stamp, recorded);
-      if (refusal) assert.fail(migrationFailure(`Error: ${refusal}`));
-    }
-
+    const disposable = target === "staging" || config.disposableData === true;
+    const matches = schema.stamp === (await schemaBaseline()).stamp;
+    if (disposable && !matches && !schema.unclaimed) return "recreate";
+    // A data-only upgrade also needs a separate candidate, even with a matching stamp.
+    const recorded = await recordedUpgrades(async (sql) => (await client.query(sql)).rows[0].value);
+    const release = await resolveSchemaRelease(schema.stamp, recorded);
+    if (release.refusal && !(disposable && matches))
+      assert.fail(migrationFailure(`Error: ${release.refusal}`));
     const {
       rows: [stored],
     } = await client.query(
@@ -889,6 +890,8 @@ async function checkProvisioningCase({ connectionString, pack, target, config })
         `Pack ${artifact.packId} version ${artifact.version} differs from the recorded provisioning case. Bump the pack version or recreate the environment's data only if marked disposable.`,
       );
     }
+    if (!release.refusal && (release.numbered.length || release.named.length || !matches))
+      return "upgrade";
   } finally {
     await client.end().catch(() => {});
   }
@@ -1016,6 +1019,17 @@ export async function deployDatabase({
   }
   return outcome;
 }
+// Wrangler may have switched traffic even when its process exits unsuccessfully.
+// Recovery has its own bounded call, including when the forward budget expired.
+export async function activateRelease(previous, publish, restore) {
+  try {
+    await publish();
+  } catch (error) {
+    if (previous) await restore(previous.version);
+    throw error;
+  }
+}
+
 /** Deploys DEPLOY_WORLD's DEPLOY_ENVIRONMENT; returns the deployment record and the environment. */
 export async function runDeployment() {
   const target = required("DEPLOY_ENVIRONMENT");
@@ -1166,166 +1180,212 @@ export async function runDeployment() {
         env.CLOUDFLARE_API_TOKEN,
         inventory,
       );
-      const apply = async (stage, options = {}) => {
-        await applyStage(stage, {
-          work,
-          phase,
-          planArgs: [
-            ...scopeVars(scope),
-            `-var=activation_stage=${stage}`,
-            `-var=preserve_bindings=${preserveBindings}`,
-            `-var=preserve_public_activation=${preservePublic}`,
-            ...retainedZoneRulesetArgs(inventory, stage),
-            ...retainMediaResources(inventory, stage),
-          ],
-          review: (proposed) => verifyPlan(proposed, config, stage, preservePublic),
-          ...options,
-        });
-        // Only a passed apply is backed up.
-        const backup = await backupState(store, scope, `${stage}-${candidate.slice(0, 12)}`);
-        output.log(`state backup: ${store.bucket}/${backup}`);
-      };
-      const existingDatabase = inventory.some(({ address }) => address === "neon_database.world[0]")
-        ? {
-            connectionString: roleConnections(priorCredentials, config, { migrationsOnly: true })
-              .MIGRATION_DATABASE_URL,
+      const baseOwner = inventory.some(({ address }) => address === "neon_database.world[0]")
+        ? roleConnections(priorCredentials, config, { migrationsOnly: true }).MIGRATION_DATABASE_URL
+        : undefined;
+      assert(!preservePublic || baseOwner, "serving database missing from owned state");
+      const release = async (lock) => {
+        const previous = preservePublic
+          ? await servingWorker(config, env.CLOUDFLARE_API_TOKEN, inventory)
+          : undefined;
+        const live = previous?.slot ?? "world";
+        const source = slotConfig(config, scope, live).resources.database.database;
+        const change =
+          baseOwner &&
+          (await checkProvisioningCase({
+            connectionString: databaseConnections({ owner: baseOwner }, source).owner,
             pack,
             target,
             config,
-          }
-        : undefined;
-      await apply("provision", {
-        ...provisionOptions(store, scope, readInventory),
-        existingDatabase,
-      });
-      const credentials = JSON.parse(
-        await phase("owned generated role credentials", "tofu", [
-          "output",
-          "-json",
-          "database_credentials",
-        ]),
-      );
-      connections = roleConnections(credentials, config);
-      const rolePasswords = restrictedRolePasswords(credentials, config);
-      await awaitNeonOperations(credentials.project_id, env.NEON_API_KEY, { since: started });
-      const migrator = new URL(connections.MIGRATION_DATABASE_URL);
-      const migrationEnv = {
-        ...env,
-        PGHOST: migrator.hostname,
-        PGPORT: migrator.port || "5432",
-        PGDATABASE: decodeURIComponent(migrator.pathname.slice(1)),
-        PGUSER: decodeURIComponent(migrator.username),
-        PGPASSWORD: decodeURIComponent(migrator.password),
-        PGSSLMODE: "verify-full",
-        // libpq's verify-full otherwise looks for ~/.postgresql/root.crt, which a hosted runner
-        // lacks, so psql never connects. "system" (libpq 16+) trusts the OS certificate store,
-        // as node-postgres already does for the deploy's other database checks.
-        PGSSLROOTCERT: "system",
-      };
-      const outcome = await deployDatabase({
-        phase,
-        log: (line) => output.log(line),
-        config,
-        target,
-        world,
-        fixture,
-        connections,
-        rolePasswords,
-        migrationEnv,
-      });
-      output.log(`world: ${outcome}`);
-      await apply("bindings");
-      const hyperdrive = JSON.parse(
-        await phase("Hyperdrive identity", "tofu", ["output", "-json", "hyperdrive_id"]),
-      );
-      wrangler.main = path.join(evidenceDirectory, "build/worker/cloudflare-entry.js");
-      wrangler.hyperdrive = [{ binding: "HYPERDRIVE", id: hyperdrive }];
-      wrangler.ratelimits = [requestLimitBinding(config, scope)];
-      wrangler.vars = {
-        ...workerVariables(config, wrangler.vars, wrangler.keep_vars === true),
-        ...gateway.vars,
-        ...search.vars,
-      };
-      assert.equal(
-        config.authentication.providerEnvironment,
-        target,
-        "provider environment mismatch",
-      );
-      wrangler.account_id = config.safeIds.cloudflareAccountId;
-      const wranglerBin = path.join(root, "node_modules/.bin/wrangler");
-      bindFactory(wrangler, factory);
-      bindPlayerMedia(wrangler, player);
-      await publishFactoryAssets(
-        factory,
-        phase,
-        wranglerBin,
-        config.resources.buckets.assets,
-        work,
-        pack.media,
-      );
-      const definition = await publishPrivateGameDefinition(
-        phase,
-        wranglerBin,
-        world.directory,
-        config.resources.buckets.assets,
-        work,
-        wrangler,
-      );
-      if (definition) output.log(`private game definition: ${definition}`);
-      await publishMcpApps(
-        phase,
-        wranglerBin,
-        config.resources.buckets.assets,
-        work,
-        apps,
-        (stdout, stderr) => wranglerDiagnostics(`${stdout ?? ""}\n${stderr ?? ""}`),
-      );
-      for (const app of mcpAppsReport(apps)) output.log(`mcp app: ${JSON.stringify(app)}`);
-      wrangler.vars = {
-        ...privateGameVariables(wrangler.vars, definition),
-        ...mcpAppVariables(apps),
-      };
-      const wranglerFile = path.join(work, "wrangler.json");
-      await writeFile(wranglerFile, JSON.stringify(wrangler));
-      if (fixture) {
-        const file = path.join(work, "wrangler-mcp.json");
-        await writeFile(file, JSON.stringify(fixture));
-        await phase(
-          "Wrangler MCP fixture publication",
+          }));
+        const switchDatabase = previous && change;
+        const slot = switchDatabase ? (live === "world" ? "alternate" : "world") : live;
+        const candidateConfig = slotConfig(config, scope, slot);
+        const destination = candidateConfig.resources.database.database;
+        const alternate = hasAlternate(inventory) || slot === "alternate";
+        const apply = async (stage, options = {}) => {
+          await applyStage(stage, {
+            work,
+            phase,
+            planArgs: [
+              ...scopeVars(scope),
+              `-var=alternate_database=${alternate}`,
+              `-var=preserve_alternate_binding=${inventory.some(({ address }) => address === "cloudflare_hyperdrive_config.alternate[0]")}`,
+              `-var=activation_stage=${stage}`,
+              `-var=preserve_bindings=${preserveBindings}`,
+              `-var=preserve_public_activation=${preservePublic}`,
+              ...retainedZoneRulesetArgs(inventory, stage),
+              ...retainMediaResources(inventory, stage),
+            ],
+            review: (proposed) => verifyPlan(proposed, config, stage, preservePublic),
+            ...options,
+          });
+          // Only a passed apply is backed up.
+          const backup = await backupState(store, scope, `${stage}-${candidate.slice(0, 12)}`);
+          output.log(`state backup: ${store.bucket}/${backup}`);
+        };
+        await apply("provision", provisionOptions(store, scope, readInventory));
+        const credentials = JSON.parse(
+          await phase("owned generated role credentials", "tofu", [
+            "output",
+            "-json",
+            "database_credentials",
+          ]),
+        );
+        connections = databaseConnections(roleConnections(credentials, config), destination);
+        const rolePasswords = restrictedRolePasswords(credentials, config);
+        await awaitNeonOperations(credentials.project_id, env.NEON_API_KEY, { since: started });
+        const migrator = new URL(connections.MIGRATION_DATABASE_URL);
+        const migrationEnv = {
+          ...env,
+          PGHOST: migrator.hostname,
+          PGPORT: migrator.port || "5432",
+          PGDATABASE: decodeURIComponent(migrator.pathname.slice(1)),
+          PGUSER: decodeURIComponent(migrator.username),
+          PGPASSWORD: decodeURIComponent(migrator.password),
+          PGSSLMODE: "verify-full",
+          // libpq's verify-full otherwise looks for ~/.postgresql/root.crt, which a hosted runner
+          // lacks, so psql never connects. "system" (libpq 16+) trusts the OS certificate store,
+          // as node-postgres already does for the deploy's other database checks.
+          PGSSLROOTCERT: "system",
+        };
+        if (switchDatabase) {
+          if (change === "upgrade") await lock.freeze();
+          await prepareDatabase({ source, destination, change, phase, work, migrationEnv });
+        }
+        const outcome = await deployDatabase({
+          phase,
+          log: (line) => output.log(line),
+          config: candidateConfig,
+          target,
+          world,
+          fixture,
+          connections,
+          rolePasswords,
+          migrationEnv,
+        });
+        output.log(`world: ${outcome}`);
+        await apply("bindings");
+        const hyperdrive = JSON.parse(
+          await phase("Hyperdrive identity", "tofu", [
+            "output",
+            "-json",
+            slot === "world" ? "hyperdrive_id" : "alternate_hyperdrive_id",
+          ]),
+        );
+        wrangler.main = path.join(evidenceDirectory, "build/worker/cloudflare-entry.js");
+        wrangler.hyperdrive = [{ binding: "HYPERDRIVE", id: hyperdrive }];
+        wrangler.ratelimits = [requestLimitBinding(config, scope)];
+        wrangler.vars = {
+          ...workerVariables(config, wrangler.vars, wrangler.keep_vars === true),
+          ...gateway.vars,
+          ...search.vars,
+        };
+        assert.equal(
+          config.authentication.providerEnvironment,
+          target,
+          "provider environment mismatch",
+        );
+        wrangler.account_id = config.safeIds.cloudflareAccountId;
+        const wranglerBin = path.join(root, "node_modules/.bin/wrangler");
+        bindFactory(wrangler, factory);
+        bindPlayerMedia(wrangler, player);
+        await publishFactoryAssets(
+          factory,
+          phase,
           wranglerBin,
-          ["deploy", "--config", file, "--no-bundle"],
-          {
-            explain: (stdout, stderr) => wranglerDiagnostics(`${stdout ?? ""}\n${stderr ?? ""}`),
+          config.resources.buckets.assets,
+          work,
+          pack.media,
+        );
+        const definition = await publishPrivateGameDefinition(
+          phase,
+          wranglerBin,
+          world.directory,
+          config.resources.buckets.assets,
+          work,
+          wrangler,
+        );
+        if (definition) output.log(`private game definition: ${definition}`);
+        await publishMcpApps(
+          phase,
+          wranglerBin,
+          config.resources.buckets.assets,
+          work,
+          apps,
+          (stdout, stderr) => wranglerDiagnostics(`${stdout ?? ""}\n${stderr ?? ""}`),
+        );
+        for (const app of mcpAppsReport(apps)) output.log(`mcp app: ${JSON.stringify(app)}`);
+        wrangler.vars = {
+          ...privateGameVariables(wrangler.vars, definition),
+          ...mcpAppVariables(apps),
+        };
+        const wranglerFile = path.join(work, "wrangler.json");
+        await writeFile(wranglerFile, JSON.stringify(wrangler));
+        if (fixture) {
+          const file = path.join(work, "wrangler-mcp.json");
+          await writeFile(file, JSON.stringify(fixture));
+          await phase(
+            "Wrangler MCP fixture publication",
+            wranglerBin,
+            ["deploy", "--config", file, "--no-bundle"],
+            {
+              explain: (stdout, stderr) => wranglerDiagnostics(`${stdout ?? ""}\n${stderr ?? ""}`),
+            },
+          );
+        }
+        await lock?.verify();
+        await activateRelease(
+          previous,
+          async () => {
+            await publishWorker(phase, wranglerBin, wranglerFile, {
+              ...workerSecrets(
+                env.RUNTIME_SIGNING_SECRET,
+                connections,
+                issuerKeys,
+                keyring,
+                Boolean(fixture),
+                demoGatewayKey(config, env),
+              ),
+              ...gateway.secrets,
+              ...factory?.secrets,
+              ...search.secrets,
+              ...player?.secrets,
+              ...telemetry,
+            });
+            if (retiring) {
+              const { removed, left } = await retireMediaService(
+                config,
+                world.slug,
+                target,
+                env.CLOUDFLARE_API_TOKEN,
+              );
+              for (const part of removed) output.log(`retired: ${part}`);
+              for (const other of left) output.log(`left unrelated ${other}`);
+            }
+            await apply("routing");
+          },
+          async (version) => {
+            const restored = await stoppable(
+              wranglerBin,
+              ["versions", "deploy", `${version}@100%`, "--yes", "--config", wranglerFile],
+              {
+                cwd: work,
+                env: { ...env, ...cloudflareAccountEnv(config) },
+                timeoutMs: tofuLimits.callSeconds * 1000,
+              },
+            );
+            assert(
+              restored.status === 0,
+              `Worker rollback failed; verify serving version ${version}`,
+            );
+            output.log(`restored Worker version ${version}`);
           },
         );
-      }
-      await publishWorker(phase, wranglerBin, wranglerFile, {
-        ...workerSecrets(
-          env.RUNTIME_SIGNING_SECRET,
-          connections,
-          issuerKeys,
-          keyring,
-          Boolean(fixture),
-          demoGatewayKey(config, env),
-        ),
-        ...gateway.secrets,
-        ...factory?.secrets,
-        ...search.secrets,
-        ...player?.secrets,
-        ...telemetry,
-      });
-      if (retiring) {
-        const { removed, left } = await retireMediaService(
-          config,
-          world.slug,
-          target,
-          env.CLOUDFLARE_API_TOKEN,
-        );
-        for (const part of removed) output.log(`retired: ${part}`);
-        for (const other of left) output.log(`left unrelated ${other}`);
-      }
-      await apply("routing");
-      result.status = "passed";
+        result.status = "passed";
+      };
+      if (baseOwner) await withReleaseLock(baseOwner, release);
+      else await release();
     });
   } catch (error) {
     // A lock still held after a failed OpenTofu phase, or one stopped at its time limit, is named,

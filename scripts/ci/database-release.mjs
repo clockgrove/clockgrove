@@ -1,0 +1,81 @@
+import assert from "node:assert/strict";
+import { rm } from "node:fs/promises";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { dropClockgroveSchemas } from "../database/lib.mjs";
+import { root } from "./evidence.mjs";
+
+const { Client } = createRequire(path.join(root, "apps/runtime/package.json"))("pg");
+
+export function databaseConnections(connections, database) {
+  return Object.fromEntries(
+    Object.entries(connections).map(([key, value]) => {
+      const url = new URL(value);
+      url.pathname = database;
+      return [key, url.toString()];
+    }),
+  );
+}
+
+// Hold writes across the copy and cutover. A reader can keep playing back the old
+// history, and a failed candidate never requires a restore over the serving DB.
+export async function prepareDatabase({ source, destination, change, phase, work, migrationEnv }) {
+  assert(source !== destination, "refusing to rebuild the serving database");
+  assert.equal(migrationEnv.PGDATABASE, destination);
+  const dump = path.join(work, "release.sql");
+  try {
+    const args = [
+      "--no-psqlrc",
+      "--set=ON_ERROR_STOP=1",
+      "--single-transaction",
+      "--command=CREATE EXTENSION IF NOT EXISTS vector",
+      `--command=${dropClockgroveSchemas}`,
+    ];
+    if (change === "upgrade") {
+      await phase(
+        "database snapshot",
+        "pg_dump",
+        ["--schema=clockgrove", "--schema=clockgrove_*", "--file", dump],
+        { env: { ...migrationEnv, PGDATABASE: source } },
+      );
+      args.push("--file", dump);
+    } else assert.equal(change, "recreate");
+    await phase("inactive database preparation", "psql", args, { env: migrationEnv });
+  } finally {
+    await rm(dump, { force: true });
+  }
+}
+
+export async function withReleaseLock(connectionString, operation) {
+  const client = new Client({ connectionString });
+  let lost = false;
+  client.on("error", () => {
+    lost = true;
+  });
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    const result = await client.query(
+      "SELECT pg_try_advisory_xact_lock(hashtext('clockgrove.deploy')) AS acquired",
+    );
+    assert(result.rows[0].acquired, "another release holds the database");
+    return await operation({
+      async freeze() {
+        await client.query(`DO $freeze$
+          DECLARE item record;
+          BEGIN
+            FOR item IN SELECT schemaname, tablename FROM pg_tables
+                WHERE schemaname ~ '^clockgrove(_.*)?$' ORDER BY schemaname, tablename LOOP
+              EXECUTE format('LOCK TABLE %I.%I IN SHARE MODE NOWAIT',item.schemaname,item.tablename);
+            END LOOP;
+          END $freeze$`);
+      },
+      async verify() {
+        assert(!lost, "database release lock lost");
+        await client.query("SELECT 1");
+      },
+    });
+  } finally {
+    await client.end().catch(() => {});
+  }
+}

@@ -746,7 +746,7 @@ export async function applyMigrations(tools, environment, options = {}) {
 // it holds: tables, functions, policies and the grants on them. Roles, the `vector` extension and
 // the database itself stay. Run as `clockgrove_migrator`, which owns them; a schema it does not own
 // stops the transaction.
-const dropClockgroveSchemas = `DO $$
+export const dropClockgroveSchemas = `DO $$
 DECLARE stale text;
 BEGIN
   FOR stale IN SELECT nspname FROM pg_namespace WHERE nspname ~ '^clockgrove(_.*)?$' LOOP

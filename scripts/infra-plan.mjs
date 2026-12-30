@@ -18,10 +18,13 @@ import { maskedOutput } from "./check-secrets.mjs";
 import {
   assertNoUnrecordedDuplicates,
   deployScope,
+  hasAlternate,
   hostedTofuEnv,
   ownedInventory,
   roleConnections,
   scopeVars,
+  servingWorker,
+  slotConfig,
   stateStoreFor,
   stateWorkspace,
   verifyPlan,
@@ -236,6 +239,7 @@ async function hostedPlans(scope, config, operation) {
             "-no-color",
             ...scopeVars(scope),
             ...completedDeployVars,
+            `-var=alternate_database=${hasAlternate(inventory)}`,
             `-out=${plan}`,
           ],
           options,
@@ -275,7 +279,12 @@ export async function withEnvironmentDatabase(target, operation, world) {
       const credentials = JSON.parse(
         await tofu(["output", "-json", "database_credentials"], options, true),
       );
-      return operation(roleConnections(credentials, config).MIGRATION_DATABASE_URL);
+      const inventory = ownedInventory(JSON.parse(await tofu(["show", "-json"], options, true)));
+      const { slot } = await servingWorker(config, env.CLOUDFLARE_API_TOKEN, inventory);
+      const active = slotConfig(config, deployScope(world, target), slot);
+      const owner = new URL(roleConnections(credentials, config).MIGRATION_DATABASE_URL);
+      owner.pathname = active.resources.database.database;
+      return operation(owner.toString());
     });
   } finally {
     await rm(temporary, { recursive: true, force: true });

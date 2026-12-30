@@ -1,7 +1,9 @@
+import { spawnSync } from "node:child_process";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, expect, it } from "vitest";
+import { checkInfrastructure } from "../../infra/check-configuration.mjs";
 import { root } from "../../scripts/ci/evidence.mjs";
 import { worldCloudCheck } from "../../scripts/world/cloud-check.mjs";
 import { readWorld } from "../../scripts/world/repository.mjs";
@@ -75,6 +77,41 @@ it("passes a world environment that binds no private games, and reports none ser
     files.wrangler.migrations.pop();
   });
   expect((await worldCloudCheck(world, "staging")).privateGames).toEqual({ binding: null });
+});
+
+it("names every missing binding and migration for a guest pack in configuration and deploy --plan", async () => {
+  const { directory } = await changedWorld("guests", (files) => {
+    unbound(files);
+    const { wrangler } = files;
+    wrangler.durable_objects.bindings.shift();
+    wrangler.workflows.shift();
+    wrangler.r2_buckets = wrangler.r2_buckets.filter(({ binding }) => binding !== "ASSETS_BUCKET");
+    wrangler.migrations[0].new_sqlite_classes.shift();
+    wrangler.migrations.pop();
+  });
+  for (const file of ["manifest.json", "resources"])
+    await cp(path.join(fixture.directory, file), path.join(directory, file), { recursive: true });
+  const development = path.join(directory, "deploy/wrangler/development.json");
+  const wrangler = JSON.parse(await readFile(development, "utf8"));
+  unbound({ wrangler });
+  wrangler.migrations.pop();
+  await writeFile(development, JSON.stringify(wrangler));
+
+  const staging =
+    "deploy/wrangler/staging.json: missing binding WORLD_DO (WorldDO), binding PRIVATE_GAME_DO (PrivateGameDO), binding WORLD_PROVISIONING_WORKFLOW (WorldProvisioningWorkflow), binding ASSETS_BUCKET, Durable Object migrations v1 new_sqlite_classes [WorldDO], Durable Object migrations v3 new_sqlite_classes [PrivateGameDO]";
+  const failure = await checkInfrastructure(root, directory).catch((error) => error);
+  expect(failure.message).toContain(
+    "deploy/wrangler/development.json: missing binding PRIVATE_GAME_DO (PrivateGameDO), Durable Object migrations v2 new_sqlite_classes [PrivateGameDO]",
+  );
+  expect(failure.message).toContain(staging);
+  const plan = spawnSync(
+    process.execPath,
+    ["scripts/world-deploy.mjs", "--world", directory, "--environment", "staging", "--plan"],
+    { cwd: root, encoding: "utf8" },
+  );
+  expect(plan.stderr.trim()).toBe(`world:deploy: ${path.relative(root, directory)}/${staging}`);
+  expect(plan.status).toBe(1);
+  expect(plan.stdout).toBe("");
 });
 
 it.each([
