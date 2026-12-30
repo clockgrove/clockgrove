@@ -163,10 +163,11 @@ it("settles priced calls, releases refusals and retains the ceiling after a part
         { kind: "stall", chunks: ['{"proposal":'] },
       ],
     });
+    let gatewayLimit = 1000;
     const gateway = createModelGateway({
       aliases: [alias],
       adapters: { scripted },
-      budget: new InMemoryModelBudget(() => 1000),
+      budget: new InMemoryModelBudget(() => gatewayLimit),
       accounting: "settle-with-turn",
     });
     const usageSecret = "deployment";
@@ -221,11 +222,11 @@ it("settles priced calls, releases refusals and retains the ceiling after a part
           period: "total",
           limit,
         });
-      // PostgreSQL sequences survive rollback. Lose the first insert and both later pairs.
+      // PostgreSQL sequences survive rollback. Only the retried read and partial response succeed.
       await sql(`CREATE SEQUENCE writes;
         CREATE FUNCTION fail_cost() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
         BEGIN
-          IF nextval('public.writes') <> 2 THEN RAISE EXCEPTION 'unavailable'; END IF;
+          IF nextval('public.writes') NOT IN (2,5) THEN RAISE EXCEPTION 'unavailable'; END IF;
           RETURN NEW;
         END $$;
         CREATE TRIGGER fail_cost BEFORE INSERT ON clockgrove.feature_model_calls
@@ -266,6 +267,14 @@ it("settles priced calls, releases refusals and retains the ceiling after a part
       await usage.registerHook(operator, scope, null, "disabled");
       expect(scripted.calls).toHaveLength(1);
       expect(await spent()).toBe("40");
+      gatewayLimit = 0;
+      expect(await dispatch("unsent")).toMatchObject({
+        ok: true,
+        reply: { status: "failed", record: { attempts: [], costMicrousd: 0 } },
+      });
+      expect(await spent()).toBe("40");
+      expect(scripted.calls).toHaveLength(1);
+      gatewayLimit = 1000;
       expect(await dispatch("partial")).toMatchObject({
         ok: true,
         reply: { status: "failed", record: { costMicrousd: null } },
@@ -277,6 +286,11 @@ it("settles priced calls, releases refusals and retains the ceiling after a part
           "SELECT evidence->>'costMicrousd' FROM clockgrove.feature_model_calls WHERE call_id='read'",
         ),
       ).toBe("40");
+      expect(
+        await sql(
+          "SELECT evidence->'costMicrousd' FROM clockgrove.feature_model_calls WHERE call_id='partial'",
+        ),
+      ).toBe("null");
       const judge = personalDetailsDecider(
         {},
         moderationShadowPolicy(JSON.stringify({ modelAlias: "judge", model: "test/judge" }))!,
@@ -304,9 +318,9 @@ it("settles priced calls, releases refusals and retains the ceiling after a part
           options: { safe: "safe", unsafe: "unsafe" },
         }),
       ).toMatchObject({ status: "completed" });
-      expect(await sql("SELECT last_value FROM writes")).toBe("6");
+      expect(await sql("SELECT last_value FROM writes")).toBe("7");
       expect(errors.mock.calls.map(([line]) => JSON.parse(line))).toEqual([
-        { event: "visitor-referee-accounting-failed", callId: "partial" },
+        { event: "visitor-referee-accounting-failed", callId: "unsent" },
         { event: "personal-details-accounting-failed", callId: "screen" },
       ]);
     });

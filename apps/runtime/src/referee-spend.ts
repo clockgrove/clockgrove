@@ -14,6 +14,7 @@ import {
 import { NO_CALL, talkUsage } from "./character-talk.js";
 import { logModelCall } from "./local-model-log.js";
 import { featureAccounting, recordModelCost } from "./model-accounting.js";
+import { featureCallId, modelTrace } from "./traced-model-gateway.js";
 import { admitSpaceSpend, spaceAdmission } from "./usage-admission.js";
 
 type RecordOfCall = ModelCallRecord | DecisionCallRecord;
@@ -25,12 +26,12 @@ export interface Visit {
 type Feature = "visitor-words" | "visitor-referee" | "hint-check";
 
 /** Only the primary route is allowed. A timeout before the first byte can still be billable. */
-function billed(record: RecordOfCall, ceiling: number) {
+function billed(record: RecordOfCall) {
   if ("providerCalled" in record) {
     const { providerCalled, inputTokens, outputTokens, costMicrousd, outcome } = record;
     return {
       usage: providerCalled ? { calls: 1, inputTokens, outputTokens } : NO_CALL,
-      cost: providerCalled ? (costMicrousd ?? ceiling) : 0,
+      cost: providerCalled ? costMicrousd : 0,
       outcome,
     };
   }
@@ -45,7 +46,7 @@ function billed(record: RecordOfCall, ceiling: number) {
     return { usage: NO_CALL, cost: 0, outcome };
   const free =
     attempt.httpStatus !== null && httpFailureBilling(attempt.httpStatus).kind === "none";
-  return { usage: talkUsage(record), cost: free ? 0 : (attempt.costMicrousd ?? ceiling), outcome };
+  return { usage: talkUsage(record), cost: free ? 0 : attempt.costMicrousd, outcome };
 }
 
 /** Commit both holds (and any hint claim) before asking the hook. Never hold locks across the network. */
@@ -91,7 +92,7 @@ export async function runRefereeCall<T extends { record: RecordOfCall }>(
   if (row.decision === "skipped") return { ruling: String(row.cause), claimed: false };
   if (row.decision !== "admitted") return { ruling: "referee-budget", claimed: false };
 
-  const settle = (usage: typeof NO_CALL, cost: number) =>
+  const settle = (usage: typeof NO_CALL, cost: number | null) =>
     recordModelCost(feature, callId, "settlement", () =>
       withClientTransaction(client, { authorization }, () =>
         client.query("SELECT clockgrove.settle_referee_usage($1,$2,$3,$4,$5,$6,$7,$8,$9)", [
@@ -124,16 +125,18 @@ export async function runRefereeCall<T extends { record: RecordOfCall }>(
     return { ruling: "failed", claimed: true };
   }
   const { record } = answer;
-  const { usage, cost, outcome } = billed(record, ceiling);
+  const { usage, cost, outcome } = billed(record);
+  // A null cost leaves the whole ceiling spent but stays unknown in operator totals.
   await settle(usage, cost);
-  logModelCall(feature, record.callId, outcome, cost);
+  const id = featureCallId(record.callId);
+  logModelCall(feature, id, outcome, cost);
   const sink = featureAccounting(
-    (operation) => recordModelCost(feature, record.callId, "accounting", () => operation(client)),
+    (operation) => recordModelCost(feature, id, "accounting", () => operation(client)),
     scope,
     feature,
   );
-  const amounts = { costMicrousd: cost, reservedMicrousd: ceiling };
-  if ("attempts" in record) await sink.record({ ...record, ...amounts });
-  else await sink.recordDecision?.({ ...record, ...amounts });
+  const amounts = { callId: id, costMicrousd: cost, reservedMicrousd: ceiling };
+  if ("attempts" in record) await sink.record({ ...record, ...amounts }, modelTrace());
+  else await sink.recordDecision?.({ ...record, ...amounts }, modelTrace());
   return { answer };
 }

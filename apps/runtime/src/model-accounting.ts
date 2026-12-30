@@ -22,7 +22,9 @@ export async function recordModelCost(
   write: () => Promise<unknown>,
 ) {
   try {
-    await write().catch(write);
+    await Promise.resolve()
+      .then(write)
+      .catch(() => write());
   } catch {
     console.error(JSON.stringify({ event: `${feature}-${kind}-failed`, callId }));
   }
