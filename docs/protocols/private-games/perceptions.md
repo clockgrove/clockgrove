@@ -19,5 +19,3 @@ An inspecting owner without conversation access reads the player's own words as 
 text of a `say` perception and action, a `talk` topic and a `referee` action's description
 (a refused one's journaled cancellation kept), in this feed, the journal, the recap,
 event explanations and a copy of the game, as on the calls route.
-
-[word-budget]: # (258)

@@ -14,5 +14,3 @@ games, using the server's completion time for windows and UTC dates. The runtime
 and private ledgers are read in sequence, so a concurrent completion may be newer
 than the runtime snapshot. Inspection is audited in `read_audit` under `costs` and
 does not extend a game's lifetime.
-
-[word-budget]: # (144)

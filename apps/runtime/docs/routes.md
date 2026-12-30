@@ -3,8 +3,6 @@
 What the server answers over HTTP is a file per group of routes, so features that each add some merge
 side by side.
 
-[word-budget]: # (27)
-
 ## Where things are
 
 In `apps/runtime/src/routes/`:
@@ -21,8 +19,6 @@ In `apps/runtime/src/routes/`:
 `worker.ts` keeps what every route goes through: its one log record, audited reads, world commands,
 the screens on a player's words, and the answers to failures.
 
-[word-budget]: # (118)
-
 ## Adding a group
 
 1. Write its file. It adds its id to `RouteGroups` and exports `<id>Routes`. `news.ts` is a short one
@@ -35,12 +31,8 @@ the screens on a player's words, and the answers to failures.
 
 Two routes with one method and path stop the server from starting, so the list's order decides nothing.
 
-[word-budget]: # (113)
-
 ## What the check refuses
 
 `scripts/check-route-groups.mjs`, part of `pnpm check`, names the file when the list and directory
 differ, a group reads another or the worker's code, or a path, handler, port or read of one group is
 in a shared file.
-
-[word-budget]: # (42)

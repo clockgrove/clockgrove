@@ -81,5 +81,3 @@ code. A refusal names its `rule`. An action that wins by matching a direct event
 an action's decimal position gives its string `commandId`, and `points` lists awarded ids.
 Neither inspection nor call completion refreshes the game. Call records and their read
 audit expire with it.
-
-[word-budget]: # (826)

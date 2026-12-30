@@ -15,8 +15,6 @@ Tokens never persist. Issuers can halt issuance. Exchanges check issuer availabi
 principal, membership and link revocation. Browsers require runtime origin or
 `CLIENT_ORIGINS` membership. Native clients without `Origin` authenticate by token.
 
-[word-budget]: # (103)
-
 ## Real path and attacks
 
 Worker tests (`apps/runtime/test/`)
@@ -30,5 +28,3 @@ Worker tests (`apps/runtime/test/`)
   poll/stream delivery, citations, limits, impersonation and opt-in refusals.
 
 `tests/database/authorization.sql` covers RLS and privilege attacks including principal budgets.
-
-[word-budget]: # (68)

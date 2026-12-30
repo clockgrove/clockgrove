@@ -14,8 +14,6 @@ Players see each side’s latest departure and its effect. With members remainin
 `hold` closes the side, `invite` lets a player invite a replacement visitor (human or AI),
 and `dissolve` closes the side and releases its title.
 
-[word-budget]: # (152)
-
 ## What a side can see
 
 In `play_act`, start and invite take an optional `sideId`. In `play_games` and the
@@ -26,5 +24,3 @@ holdings until they join. Giving up removes access immediately.
 
 Ordinary sight still reveals visible objects. A look describes a side owner generically
 and checks the looking player's identity for permission to use the object.
-
-[word-budget]: # (94)

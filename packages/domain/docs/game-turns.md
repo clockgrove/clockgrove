@@ -33,8 +33,6 @@ world keeps its deadline until play resumes.
 Only the sole game starting with the world in a pack with `time` set to `play`
 can declare `advance` true.
 
-[word-budget]: # (232)
-
 ## Playing
 
 A player can use a declared act on a piece or address the game directly.
@@ -49,8 +47,6 @@ seat finishes in joining order. Together, acts spend their declared lengths
 inside the round. An act must fit. Only closure can earn the whole interval.
 Phases cycle. Journal facts replace current progress at each change.
 
-[word-budget]: # (145)
-
 ## Ordered seats
 
 `first` counts from one in joining order, up to the minimum player count.
@@ -63,8 +59,6 @@ Without a timer the game can wait indefinitely.
 Players read `turn.player` and, for timed turns, `turn.deadline` (Unix milliseconds as text).
 The new player gets a personal game entry in perceptions and, where enabled, the notebook.
 An ordered wait keeps the game and world alive even when everyone steps out.
-
-[word-budget]: # (135)
 
 ## Character seats
 
@@ -95,5 +89,3 @@ Remembered words are quoted as data.
 Otherwise the first legal move wins. Passing is last. Agreement requires
 `game-agree` in `acts`. The journal keeps the chosen acts for replay.
 Play ends in abandonment if only characters remain above the minimum.
-
-[word-budget]: # (185)

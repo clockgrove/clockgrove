@@ -32,5 +32,3 @@ finished game can still be carried on, to read it. The client calls are
 `PrivateGameClient.pass(gameId, token)`, with `undefined` for the shared space, and
 `PrivateGameClient.carryOn(pass, {endOld?})`, which answers either shape: `answer` marks a game's,
 `scope` the shared space's.
-
-[word-budget]: # (390)

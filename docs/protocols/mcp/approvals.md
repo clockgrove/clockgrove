@@ -21,8 +21,6 @@ keeps its expiry; a changed binding conflicts. Expiry uses the database clock af
 A stored approval is not a grant; the trusted caller must authenticate the person. Proofs: `apps/runtime/test/effect-approvals.postgres.test.ts`
 and `tests/database/effect-approvals.sql`.
 
-[word-budget]: # (187)
-
 ## Atomic approved-effect reservation
 
 `PostgreSqlApprovedEffects` consumes the exact approval and reserves the effect and outbox in one
@@ -35,5 +33,3 @@ An identical retry returns the existing outcome; it never consumes another appro
 outcome or adds a dispatch. Callers
 of the in-transaction entry point must propagate every error and roll back; `reserve` does this
 itself. Proof: `apps/runtime/test/approved-effects.postgres.test.ts`.
-
-[word-budget]: # (97)
