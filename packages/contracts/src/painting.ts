@@ -1,4 +1,4 @@
-import { type LightSource, pictureLighting } from "./media.js";
+import { type LightSource, type PictureLight, pictureLighting } from "./media.js";
 
 /**
  * The reader unless the owner sets another. From Assetgrove's 25-board test: it read lettering
@@ -16,7 +16,9 @@ interface PaintingAnswer {
   readonly living?: true;
   readonly inventory?: readonly LightSource[];
   readonly guestId: string;
-  readonly light: "daylight" | "lantern" | "dark";
+  readonly light: PictureLight;
+  readonly lightWords?: string;
+  readonly visibleFacts?: readonly { readonly subject: string; readonly words: string }[];
   readonly look:
     | { readonly ok: false }
     | {
@@ -30,7 +32,11 @@ interface PaintingAnswer {
   readonly people: readonly (Named & { kind: "visitor" | "inhabitant" })[];
 }
 
-interface SceneThing {
+interface States {
+  readonly states?: readonly string[];
+}
+
+interface SceneThing extends States {
   readonly name: string;
   readonly lit?: boolean;
   readonly holder?: string;
@@ -38,15 +44,19 @@ interface SceneThing {
   readonly count?: number;
 }
 
-export interface PaintingScene {
+export interface PaintingScene extends States {
   readonly lightWords?: string;
   readonly place: string;
   readonly placePiece?: string;
-  readonly light: "daylight" | "lantern";
+  readonly light: Exclude<PictureLight, "dark">;
   readonly ways: readonly string[];
   readonly things: readonly SceneThing[];
   /** A visitor is named by a neutral label: a player's name never reaches a model. */
-  readonly people: readonly { name: string; kind: "visitor" | "inhabitant"; piece?: string }[];
+  readonly people: readonly (States & {
+    name: string;
+    kind: "visitor" | "inhabitant";
+    piece?: string;
+  })[];
 }
 
 const clean = (name: string) => name.normalize("NFC").trim();
@@ -105,10 +115,21 @@ export function paintingScene(
   const own = new Set(thingIds);
   const named = new Set(namedPieces);
   const tile = look.spaceId && `place:${look.spaceId}`;
+  const visible = new Map<string, string[]>();
+  for (const { subject, words } of answer.visibleFacts ?? []) {
+    const states = visible.get(subject) ?? [];
+    states.push(clean(words));
+    visible.set(subject, states);
+  }
+  const statesOf = (id: string) => {
+    const states = visible.get(id);
+    return states ? { states: states.sort() } : {};
+  };
   const groups = new Map<string, SceneThing>();
   for (const { id, name, lit, container } of look.entities) {
     const thing = {
       name: clean(name),
+      ...statesOf(id),
       ...(lit !== undefined && { lit }),
       ...(container && { holder: clean(container.name) }),
       piece: own.has(id) ? `thing:${id}` : lit ? "thing.lit" : "thing",
@@ -130,11 +151,11 @@ export function paintingScene(
   };
   const residents = others
     .filter((p) => p.kind === "inhabitant")
-    .map((p) => ({ name: clean(p.name), kind: p.kind, ...pieceOf(p) }));
+    .map((p) => ({ name: clean(p.name), kind: p.kind, ...pieceOf(p), ...statesOf(p.id) }));
   // In piece order, so that the same portraits get the same labels whoever is listed first.
   const visitors = others
     .filter((p) => p.kind === "visitor")
-    .map(pieceOf)
+    .map((p) => ({ ...pieceOf(p), ...statesOf(p.id) }))
     .sort(compare);
   const labels = visitorLabels(visitors.length, [
     place,
@@ -147,6 +168,7 @@ export function paintingScene(
     ...(tile && named.has(tile) && { placePiece: tile }),
     light,
     ...pictureLighting(answer),
+    ...statesOf("here"),
     ways,
     things,
     people: [

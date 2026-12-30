@@ -6,9 +6,25 @@
         "name": "hut",
         "description": "A dry hut shelters the trailhead."
       },
-      "light": "daylight",
+      "light": "ambient",
       "moves": 0,
       "burning": ["cave.lantern"],
+      "visibleFacts": [
+        {
+          "subject": "cave.lantern",
+          "fact": "burning",
+          "value": "burning",
+          "words": "It is burning.",
+          "senses": ["sight"]
+        },
+        {
+          "subject": "cave.lantern",
+          "fact": "material",
+          "value": "wood",
+          "words": "It is made of wood.",
+          "senses": ["sight"]
+        }
+      ],
       "heard": [
         {
           "distanceM": 2,
@@ -85,9 +101,25 @@
         "name": "hut",
         "description": "A dry hut shelters the trailhead."
       },
-      "light": "daylight",
+      "light": "ambient",
       "moves": 0,
       "burning": ["cave.lantern"],
+      "visibleFacts": [
+        {
+          "subject": "cave.lantern",
+          "fact": "burning",
+          "value": "burning",
+          "words": "It is burning.",
+          "senses": ["sight"]
+        },
+        {
+          "subject": "cave.lantern",
+          "fact": "material",
+          "value": "wood",
+          "words": "It is made of wood.",
+          "senses": ["sight"]
+        }
+      ],
       "heard": [
         {
           "distanceM": 2,
@@ -164,9 +196,25 @@
         "name": "hut",
         "description": "A dry hut shelters the trailhead."
       },
-      "light": "daylight",
+      "light": "ambient",
       "moves": 0,
       "burning": ["cave.lantern"],
+      "visibleFacts": [
+        {
+          "subject": "cave.lantern",
+          "fact": "burning",
+          "value": "burning",
+          "words": "It is burning.",
+          "senses": ["sight"]
+        },
+        {
+          "subject": "cave.lantern",
+          "fact": "material",
+          "value": "wood",
+          "words": "It is made of wood.",
+          "senses": ["sight"]
+        }
+      ],
       "heard": [
         {
           "distanceM": 2,
@@ -246,7 +294,7 @@
         "name": "mouth",
         "description": "A cool draft slips through the cave mouth."
       },
-      "light": "daylight",
+      "light": "ambient",
       "moves": 1,
       "heard": [
         {
@@ -321,7 +369,7 @@
         "name": "mouth",
         "description": "A cool draft slips through the cave mouth."
       },
-      "light": "daylight",
+      "light": "ambient",
       "moves": 1,
       "heard": [
         {
@@ -394,9 +442,25 @@
         "name": "hut",
         "description": "A dry hut shelters the trailhead."
       },
-      "light": "daylight",
+      "light": "ambient",
       "moves": 2,
       "burning": ["cave.lantern"],
+      "visibleFacts": [
+        {
+          "subject": "cave.lantern",
+          "fact": "burning",
+          "value": "burning",
+          "words": "It is burning.",
+          "senses": ["sight"]
+        },
+        {
+          "subject": "cave.lantern",
+          "fact": "material",
+          "value": "wood",
+          "words": "It is made of wood.",
+          "senses": ["sight"]
+        }
+      ],
       "heard": [
         {
           "sound": "A low hum.",
@@ -481,9 +545,25 @@
         "name": "hut",
         "description": "A dry hut shelters the trailhead."
       },
-      "light": "daylight",
+      "light": "ambient",
       "moves": 2,
       "burning": ["cave.lantern"],
+      "visibleFacts": [
+        {
+          "subject": "cave.lantern",
+          "fact": "burning",
+          "value": "burning",
+          "words": "It is burning.",
+          "senses": ["sight"]
+        },
+        {
+          "subject": "cave.lantern",
+          "fact": "material",
+          "value": "wood",
+          "words": "It is made of wood.",
+          "senses": ["sight"]
+        }
+      ],
       "heard": [
         {
           "sound": "A low hum.",

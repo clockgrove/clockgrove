@@ -184,12 +184,17 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
     const people = scene.people.map(({ name, kind }) =>
       kind === "visitor" ? name : `${name} (${kind})`,
     );
+    const states = [scene, ...scene.things, ...scene.people].flatMap((entry) =>
+      (entry.states ?? []).map(
+        (words) => `${"place" in entry ? entry.place : entry.name}: ${words}`,
+      ),
+    );
     return {
       painted: true,
       madeBy: "ai",
       type: media.mediaType,
       image: Buffer.from(media.bytes).toString("base64"),
-      alt: `${AI_LABEL} You are in ${scene.place}, ${scene.lightWords ?? LIGHT[scene.light]}. Ways out: ${scene.ways.join(", ") || "none"}. Here: ${things.join(", ") || "nothing"}. With you: ${people.join(", ") || "no one"}.`,
+      alt: `${AI_LABEL} You are in ${scene.place}, ${scene.lightWords ?? LIGHT[scene.light]}. Ways out: ${scene.ways.join(", ") || "none"}. Here: ${things.join(", ") || "nothing"}. With you: ${people.join(", ") || "no one"}.${states.length ? ` ${states.join(" ")}` : ""}`,
       view,
     };
   }

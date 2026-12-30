@@ -39,7 +39,7 @@ it("previews Chart gallery and a text world with drawing, sound and capped paint
     if (!key) expect(guide.split("\n")).toContain(command);
     return promisify(execFile)("npx", ["clockgrove", "media", ...args], {
       cwd,
-      env: { PATH: process.env.PATH, HOME: cwd, ...registry, AI_GATEWAY_API_KEY: key },
+      env: { PATH: process.env.PATH, HOME: cwd, TMPDIR: cwd, ...registry, AI_GATEWAY_API_KEY: key },
       encoding: "utf8",
     });
   }
@@ -51,7 +51,7 @@ it("previews Chart gallery and a text world with drawing, sound and capped paint
   await promisify(execFile)(
     "npx",
     ["clockgrove", "pack", "from-text", "--brief", "draft.json", "--out", "text-pack"],
-    { cwd, env: { PATH: process.env.PATH, HOME: cwd, ...registry } },
+    { cwd, env: { PATH: process.env.PATH, HOME: cwd, TMPDIR: cwd, ...registry } },
   );
   const textPack = ["--pack", "text-pack", "--out"];
   const draw = await run(["draw", "Brass roller", ...textPack, "roller.png"], "unused");
@@ -67,7 +67,7 @@ it("previews Chart gallery and a text world with drawing, sound and capped paint
   expect(await readFile(join(cwd, "painted.png"))).toEqual(await readFile(join(cwd, "roller.png")));
 
   const place = "Chart gallery";
-  const here = "You are in Chart gallery, in daylight.";
+  const here = "You are in Chart gallery, in ambient light.";
   expect
     .soft(guide)
     .toContain(
@@ -75,7 +75,7 @@ it("previews Chart gallery and a text world with drawing, sound and capped paint
     );
   expect((await run(["draw", place, "--out", "gallery.png"])).stdout).toBe(
     here +
-      " Ways out: south, up. Here: nothing you can see. You carry: nothing. With you: no one.\nSaved gallery.png\n",
+      " Ways out: south, up. Here: nothing you can see. You carry: nothing. With you: no one. Chart gallery: It is day. The light is bright. Chart gallery: The sky is open overhead.\nSaved gallery.png\n",
   );
   const picture = await readFile(join(cwd, "gallery.png"));
   expect(picture.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
