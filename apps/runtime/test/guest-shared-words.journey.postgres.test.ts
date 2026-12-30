@@ -1,9 +1,9 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 20
 // test-claim: With the model stubbed to pick each family's act in turn, a guest's own words in a
 //   shared world become that one named act and nothing more, recorded and replayed with no model;
 //   words that fit none are refused with what they could try, at no cost in time.
-
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { VisitorPolicy } from "@clockgrove/world-pack-sdk";

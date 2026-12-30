@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 8
 // test-claim: World policy guides the check and only the sender can appeal a refused recording.
 import { expect, it } from "vitest";

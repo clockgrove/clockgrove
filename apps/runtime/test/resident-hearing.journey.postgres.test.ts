@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 12
 // test-claim: A standing sound reaches only the pilot, in order with another sound, live and after
 //   recovery. Talk recalls the change without the cause and undo removes it.

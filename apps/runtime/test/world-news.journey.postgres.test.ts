@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 20
 // test-claim: A guest agrees over /mcp to be told of news in a town or a private world, under the engine's
 //   delivery policy; their zone and handle stay out of the journal and others' answers, and go with

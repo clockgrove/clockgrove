@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 15
 // test-claim: Each player gets the author's opening before the first look in each world and again only on recap. Their identity and game goals return with them.
 import { mkdtemp, rm } from "node:fs/promises";

@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 4
 // test-claim: Scoped commands replay phase and seat progress, leaving and open rounds. Only whole play worlds earn time.
-
 import { gamesView } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import { type Json, sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";

@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 7.1
 // test-claim: Records belief judgments through the native owner and preserves saved beliefs and
 //   state across shadow and replay
-
 import { type BeliefCheckShadowRecord, beliefCheckShadowReport } from "@clockgrove/application";
 import { ScriptedDecider, type ScriptedDecisionStep } from "@clockgrove/model-gateway";
 import { expect, it, vi } from "vitest";

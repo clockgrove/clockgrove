@@ -1,10 +1,10 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 9.6
 // test-claim: Shared guests see each other in the hall, say, whisper privately and emote heard once
 //   by poll, push and bystander feeds, only the whisper marked private to its listener, are
 //   refused by the runtime's own limits and as another token, and a signed member hears them on
 //   its own feed
-
 import { encodeCanonicalNode } from "@clockgrove/contracts";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { EVENTS_POLL_METHOD } from "@modelcontextprotocol/client/ext/events";

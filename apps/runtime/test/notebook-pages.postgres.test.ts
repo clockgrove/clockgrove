@@ -1,11 +1,11 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 15
 // test-claim: A player's notebook read page by page has each entry once: a dark place keeps the name they saw
 //   it by in an earlier window, more declines at one event than a page holds are all reached with what came before
 //   them, also when only a later page can replay that, and a page whose record is too long to replay says so and
 //   still leads on to the rest; a character asked again how they know still names the line that made the claim,
 //   past the lines looked through for its words, and every line that made it when it was split between two
-
 import { decodeOpaqueId, type NotebookPage } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { PostgreSqlWorldOwnerReader, residentLinesBefore } from "@clockgrove/persistence";

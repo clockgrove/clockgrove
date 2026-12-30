@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 6
 // test-claim: Audits access to encrypted wake and moderation decisions at three ceilings and
 //   retires them with the session
-
 import { createHash } from "node:crypto";
 import {
   encodeCanonicalNode,

@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 8
 // test-claim: Retained creator intent exposes catalog, schema, pack and current command-permission
 //   incompatibilities as cancellation-only promotion questions.
-
 import { storedPreviewChangeset } from "@clockgrove/domain";
 import { worldRuleCommandEffects } from "@clockgrove/kernel";
 import {

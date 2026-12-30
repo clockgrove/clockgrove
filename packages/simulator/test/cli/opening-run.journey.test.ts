@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 2
 // test-claim: Pack build records scheduled work and private evidence, and both pack checks reject changed history.
-
 import { cp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { canonicalBytes } from "@clockgrove/kernel";

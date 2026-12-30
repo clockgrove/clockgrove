@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 3
 // test-claim: What one player's fire, water or weather does to a thing another claimed waits for
 //   that player's yes; what burned is on record and comes back; a broken holder spills, pieces

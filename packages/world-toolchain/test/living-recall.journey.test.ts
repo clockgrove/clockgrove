@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts an installed package
 // test-seconds: 18
 // test-claim: A shared player can call a perceived thing back from another room, even after a departure.
 import { spawnSync } from "node:child_process";

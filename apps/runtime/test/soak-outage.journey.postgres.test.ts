@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 6.1
 // test-claim: A native reference fixture day records scripted provider failure and recovery while
 //   physical routines continue in a schema-valid soak report
-
 import { decodeCanonicalNode, type RuntimeMetricPoint } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { expect, it } from "vitest";

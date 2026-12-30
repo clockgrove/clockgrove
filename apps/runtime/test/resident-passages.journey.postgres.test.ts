@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 12
 // test-claim: A departure survives delayed perception, restart and replay. Only sight identifies
 //   the visitor, each witness knows the local way and a screened resident remembers neither.

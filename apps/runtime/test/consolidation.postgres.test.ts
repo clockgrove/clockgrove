@@ -1,10 +1,10 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 2.6
 // test-claim: A consolidation job freezes its manifest, commits byte-identical replayable proposals
 //   once across crashes, and once more after an undo, fails a downed model route without writing cognition and opens only when
 //   due, in budget and on; adopts bounded cited summary versions only through the world system
 //   document writer; reads shared evidence newest first, checking no more events than it needs
-
 import { readFileSync, writeFileSync } from "node:fs";
 
 import {

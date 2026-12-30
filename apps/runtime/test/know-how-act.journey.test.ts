@@ -1,9 +1,9 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 0.3
 // test-claim: The private engine replays who taught whom and what a character promised through
 //   the act route. Its hosted answers preserve the cause of each skill, turn-based rest,
 //   and the engine’s shove and hush actions.
-
 import { createPrivateGameWorld } from "@clockgrove/simulator";
 import { expect, it } from "vitest";
 import {

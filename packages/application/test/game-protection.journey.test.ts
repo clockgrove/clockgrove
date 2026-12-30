@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 2
 // test-claim: A delivery prize, a needed lamp and an authored prop survive weather, fire and blows unless opted out.
 import { expect, it } from "vitest";

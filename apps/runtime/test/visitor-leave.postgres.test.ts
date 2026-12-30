@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 10
 // test-claim: A visitor leaves the world from any place, what they held lies there for another to take, they are nowhere until they join again at the entry, and a world with a player limit refuses a join while it is full, counting people who share a persona apart and leaving each what they hold elsewhere, alike on today's journal and on a place's memory
 import { isPlaced, type WorldCommandResult } from "@clockgrove/application";

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 1
 // test-claim: Examining here and removing a support reveal no unseen room or load.
 import { lookAsVisitor } from "@clockgrove/kernel";

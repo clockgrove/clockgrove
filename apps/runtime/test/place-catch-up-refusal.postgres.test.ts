@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 6
 // test-claim: An act a place's memory finds too far behind is refused only once the due steps the
 //   refusal stands on are written, and is decided on committed rows when another writer had already

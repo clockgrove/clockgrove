@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 4
 // test-claim: A resident answers from the light at each visitor act, even after the light changes.
-
 import { visitorsOf } from "@clockgrove/kernel";
 import {
   type PostgreSqlClient,

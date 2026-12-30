@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 3
 // test-claim: In a talk aloud, a character answers only for the claims in the lines that were
 //   journaled, and a refused command stays refused when its owner is lost before the reply commits
-
 import type { ConversationParticipant, ConversationResponse } from "@clockgrove/application";
 import { decodeBrowserScope, decodeOpaqueId, type ReplySource } from "@clockgrove/contracts";
 import {

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts an installed package
 // test-seconds: 1
 // test-claim: Perception checks name unseen things and know a private guest as itself, and goal scoring credits a pending action only at the retry that settles it.
 import { expect, it } from "vitest";
