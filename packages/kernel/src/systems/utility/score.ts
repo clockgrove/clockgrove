@@ -438,8 +438,20 @@ export function scoreUtility(
   learned?: LearnedCognition,
   randomState?: NamedRandomState,
   explore?: WorldKernelInput["exploreOutcome"],
+  /** Whether the actor never steps from its spot: whatever it would have to walk to is unreachable. */
+  keepsSpot = false,
 ): UtilityScoring {
-  return scoreTicket(state, actor, time, policy, commandId, learned, randomState, explore);
+  return scoreTicket(
+    state,
+    actor,
+    time,
+    policy,
+    commandId,
+    learned,
+    randomState,
+    explore,
+    keepsSpot,
+  );
 }
 
 // An alternative ticket must pass through the same target and movement planning.
@@ -453,6 +465,7 @@ function scoreTicket(
   learned: LearnedCognition | undefined,
   randomState: NamedRandomState | undefined,
   explore: WorldKernelInput["exploreOutcome"],
+  keepsSpot: boolean,
   ticketOverride?: bigint,
 ): UtilityScoring {
   const utility = policy.utility;
@@ -485,6 +498,7 @@ function scoreTicket(
   const perceptionRefs = new Map<ObjectId, string>();
   const plans = new Map<ObjectId, MovementRecord | undefined>();
   const movementPlan = (target: WorldEntity): MovementRecord | undefined => {
+    if (keepsSpot) return undefined;
     if (!plans.has(target.objectId))
       plans.set(
         target.objectId,
@@ -888,6 +902,7 @@ function scoreTicket(
             learned,
             randomState,
             explore,
+            keepsSpot,
             alternative,
           );
       }

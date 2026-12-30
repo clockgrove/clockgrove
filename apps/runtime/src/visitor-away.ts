@@ -20,8 +20,8 @@ import { behaviorPolicy, readVisitorPlot } from "./visitor-plot.js";
 
 /** Decision: as many lines as a plot's report answers. */
 const MAX_LINES = 64;
-/** Decision: the events read back for a player's last act, and those read of what is theirs, in one place. */
-const MAX_EVENTS = 4096;
+/** Decision: the events of what is theirs that one query reads; the next page follows until none is left. */
+const PAGE_EVENTS = 4096;
 
 /** What a returning player is told of what is theirs. */
 export interface AwayAccount {
@@ -45,15 +45,19 @@ const inPlace = ({ scope, head }: Place) => [
   head.toString(),
 ];
 
-/** The last event of the player's own before they came back; none for one who is new here. */
+/**
+ * The last event of the player's own before they came back, however much happened since; none for one
+ * who is new here. It looks no further back than their first coming to this place.
+ */
 async function lastAct({ client, authorization }: SightedRead, place: Place) {
   const { worldMembershipId, personaId } = place.scope;
   const { rows } = await withClientTransaction(client, { authorization }, () =>
     client.query(
-      `SELECT simulation_time::text AS at, partition_sequence::text AS sequence FROM (
-         SELECT * FROM clockgrove.events WHERE ${scoped}
-           ORDER BY partition_sequence DESC LIMIT ${MAX_EVENTS}) recent
-       WHERE principal_id=$6 AND attribution->>'worldMembershipId'=$7
+      `SELECT simulation_time::text AS at, partition_sequence::text AS sequence
+         FROM clockgrove.events WHERE ${scoped}
+         AND partition_sequence>=coalesce((SELECT min(partition_sequence) FROM clockgrove.events
+           WHERE ${scoped} AND principal_id=$6 AND event_type='${VISITOR_TRANSITION}'),0)
+         AND principal_id=$6 AND attribution->>'worldMembershipId'=$7
          AND attribution->>'personaId'=$8 AND NOT payload ? 'kernelEvent'
          AND NOT (event_type='${VISITOR_TRANSITION}' AND payload->>'kind'='joined')
        ORDER BY partition_sequence DESC LIMIT 1`,
@@ -65,6 +69,7 @@ async function lastAct({ client, authorization }: SightedRead, place: Place) {
 }
 
 interface Row {
+  readonly sequence: string;
   readonly event_type: string;
   readonly at: string;
   readonly persona: string | null;
@@ -124,26 +129,41 @@ async function happened(
     const owner = thing.ownership?.owner;
     if (owner?.kind === "persona" && owner.personaId === personaId) mine.add(source);
   }
-  const events = async (types: readonly string[], ids: readonly string[], acts: boolean) => {
+  async function* events(types: readonly string[], ids: readonly string[], acts: boolean) {
+    let after = String(since.sequence ?? -1n);
+    for (;;) {
+      const page = await eventsAfter(after, types, ids, acts);
+      for (const row of page)
+        yield {
+          row,
+          kernel: row.payload.kernelEvent
+            ? (plainValue(decodeCanonicalNode(row.payload.kernelEvent)) as WorldEvent)
+            : undefined,
+        };
+      if (page.length < PAGE_EVENTS) return;
+      after = page.at(-1)!.sequence;
+    }
+  }
+  const eventsAfter = async (
+    after: string,
+    types: readonly string[],
+    ids: readonly string[],
+    acts: boolean,
+  ) => {
     const { rows } = await withClientTransaction(client, { authorization }, () =>
       client.query(
-        `SELECT event_type, simulation_time::text AS at, payload,
+        `SELECT event_type, partition_sequence::text AS sequence, simulation_time::text AS at, payload,
                 attribution->>'personaId' AS persona FROM clockgrove.events
           WHERE ${scoped} AND simulation_time>=$6::bigint AND partition_sequence>$7::bigint
             AND (event_type=ANY($8::text[]) AND payload ? 'kernelEvent'
               OR $9 AND (payload ?| ARRAY['damage','condition'] OR event_type='${VISITOR_REFEREE}'))
             AND EXISTS (SELECT 1 FROM unnest($10::text[]) AS id
                   WHERE position(to_json(id)::text IN payload::text)>0)
-          ORDER BY partition_sequence DESC LIMIT ${MAX_EVENTS}`,
-        [...inPlace(place), String(since.at), String(since.sequence ?? -1n), types, acts, ids],
+          ORDER BY partition_sequence LIMIT ${PAGE_EVENTS}`,
+        [...inPlace(place), String(since.at), after, types, acts, ids],
       ),
     );
-    return (rows as Row[]).reverse().map((row) => ({
-      row,
-      kernel: row.payload.kernelEvent
-        ? (plainValue(decodeCanonicalNode(row.payload.kernelEvent)) as WorldEvent)
-        : undefined,
-    }));
+    return rows as Row[];
   };
   const nameOf = (id: string) => {
     const item = visitorItemById(sight.policy, id);
@@ -154,7 +174,7 @@ async function happened(
   const lines: Line[] = [];
   // Once a claim lapsed, what happens to the thing is no longer theirs to know.
   const lost = new Map<string, bigint>();
-  for (const { row, kernel } of await events(["claim.lapsed"], [personaId], false)) {
+  for await (const { row, kernel } of events(["claim.lapsed"], [personaId], false)) {
     const lapsed = kernel?.payload as ClaimLapsedPayload;
     if (!lapsed.holders.includes(personaId)) continue;
     if (lapsed.place === "thing") {
@@ -175,13 +195,13 @@ async function happened(
   const theirs = (id: string, at: bigint) => mine.has(id) && at <= (lost.get(id) ?? at);
   const used = new Map<string, { at: bigint; amount: number; kind: string }>();
   const touching = mine.size
-    ? await events(
+    ? events(
         ["elements.changed", "structure.damaged", "lifecycle.died", "resource.consumed"],
         [...mine],
         true,
       )
     : [];
-  for (const { row, kernel } of touching) {
+  for await (const { row, kernel } of touching) {
     const at = BigInt(row.at);
     if (kernel?.type === "resource.consumed" && theirs(kernel.payload.objectId, at)) {
       const { objectId, quantity, kind } = kernel.payload;

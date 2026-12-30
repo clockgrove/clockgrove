@@ -2823,6 +2823,7 @@ export function runWorld(
           decisionRandom,
           answer,
           input.exploreOutcome,
+          input.keepsSpot?.(viewActor),
         );
         selection = trial;
         routineRandom = trial.randomState;
@@ -2938,6 +2939,7 @@ export function runWorld(
           decisionRandom,
           answer,
           input.exploreOutcome,
+          input.keepsSpot?.(currentActor),
         );
         selection = scoring;
         routineRandom = scoring.randomState;
@@ -2991,6 +2993,7 @@ export function runWorld(
             ? { utilityAnswer: selection.live.record.choice }
             : {}),
           ...(input.learnedCognition ? { learnedCognition: input.learnedCognition } : {}),
+          ...(input.keepsSpot?.(actor) && { keepsSpot: true as const }),
         });
       }
       if (routineRandom !== undefined) {

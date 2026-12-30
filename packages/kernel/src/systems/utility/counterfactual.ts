@@ -33,6 +33,8 @@ export interface CapturedUtilityDecision {
   readonly randomState: NamedRandomState;
   /** Absence means the original decision read no learned cognition. */
   readonly learnedCognition?: LearnedCognition;
+  /** The pack kept the actor on its spot, so no walk was open to it. */
+  readonly keepsSpot?: true;
   /** Only a validated choice from the original menu, never the raw host response. */
   readonly utilityAnswer?: string;
 }
@@ -159,6 +161,8 @@ export function replayUtilityCounterfactual(
       captured.learnedCognition,
       captured.randomState,
       captured.utilityAnswer,
+      undefined,
+      captured.keepsSpot,
     );
     if (captured.utilityAnswer !== undefined && selection.live?.record.status !== "picked")
       return Object.freeze({ status: "baseline_mismatch" });
@@ -213,6 +217,8 @@ export function replayUtilityCounterfactual(
         captured.commandId,
         captured.learnedCognition,
         captured.randomState,
+        undefined,
+        captured.keepsSpot,
       ).trace,
     );
     return Object.freeze({

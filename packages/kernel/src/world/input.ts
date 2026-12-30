@@ -27,6 +27,7 @@ import type {
   WorldBehaviorPack,
   WorldBehaviorPolicy,
   WorldCommandType,
+  WorldEntity,
   WorldEvent,
   WorldState,
 } from "@clockgrove/domain";
@@ -127,6 +128,8 @@ export interface WorldKernelInput
     ordinary?: number,
     key?: string,
   ) => number;
+  /** Whether the pack keeps a character on the spot where it stands, so its routine never walks. */
+  readonly keepsSpot?: (actor: WorldEntity) => boolean;
   /** Verified against the durable run evaluation by the command transaction. */
   readonly policyProposalAuthorized?: boolean;
   /** An original full perception read by the owner for this recipient and invitation. */

@@ -267,6 +267,14 @@ export function exceedsMobilityCeiling(
   return false;
 }
 
+/**
+ * Whether a character never steps from where it stands: the pack lists its kind as `anchored`. One of a
+ * kind the pack does not list walks about its own room, whether or not it can hold things.
+ */
+export const keepsSpot = (policy: InstalledVisitorPolicy["policy"], character: WorldEntity) =>
+  visitorItemById(policy, character.objectId) !== undefined &&
+  ceilingOf(policy, character.archetypeId, null) === "anchored";
+
 function exceedsCeiling(
   entity: WorldEntity,
   updated: WorldEntity,
@@ -276,13 +284,15 @@ function exceedsCeiling(
   if (ceiling === null) return false;
   if (updated.containment?.kind !== entity.containment?.kind) return true;
   if (entity.spaceId !== updated.spaceId) return ceiling !== "world";
+  if (ceiling !== "anchored" || (hasCharacter(entity) && !keepsSpot(policy, entity))) return false;
+  const { movement } = updated;
   return (
-    ceiling === "anchored" &&
-    // A resident who can hold things still walks about their own room.
-    !hasCharacter(entity) &&
-    (updated.containment?.containerId !== entity.containment?.containerId ||
-      updated.pose.frameId !== entity.pose.frameId ||
-      updated.pose.frameVersion !== entity.pose.frameVersion ||
+    // A walk is refused as it sets out: refused where it ends, it would stop the world's time for good.
+    (movement !== undefined && movement.movementId !== entity.movement?.movementId) ||
+    updated.containment?.containerId !== entity.containment?.containerId ||
+    updated.pose.frameId !== entity.pose.frameId ||
+    updated.pose.frameVersion !== entity.pose.frameVersion ||
+    (entity.movement?.status !== "active" &&
       entity.pose.coordinates.some(
         (coordinate, index) => updated.pose.coordinates[index] !== coordinate,
       ))

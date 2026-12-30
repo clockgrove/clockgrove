@@ -3,38 +3,44 @@
 // test-claim: A returning player reads their own acts, refusals and map, and what befell what is theirs while a resident lived on.
 // test-reason: Two real guests cross the Worker, PostgreSQL and a world whose resident eats and drinks.
 import { expect, it, onTestFinished } from "vitest";
-import { guestWorlds } from "./guest-shared-world.js";
+import { guestScope, guestWorlds, poster } from "./guest-shared-world.js";
 import { facts } from "./living-play.js";
+import { truthOf } from "./world-fixture.js";
 
 it("tells the visit and the absence", async () => {
   const [chair, glass, hammer] = ["beacon.chair", "beacon.glass", "beacon.hammer"];
-  const { call } = await (await guestWorlds(onTestFinished))("return", true, undefined, {
-    time: "play",
-    behavior: {
-      ownership: {
-        schemaVersion: 1,
-        claims: {
-          standing: "stays",
-          lapse: { afterMs: 1_200_000, warnMs: 600_000, tending: ["keep"] },
+  const { call, fixture, world } = await (await guestWorlds(onTestFinished))(
+    "return",
+    true,
+    undefined,
+    {
+      time: "play",
+      behavior: {
+        ownership: {
+          schemaVersion: 1,
+          claims: {
+            standing: "stays",
+            lapse: { afterMs: 1_200_000, warnMs: 600_000, tending: ["keep"] },
+          },
+        },
+        // The Keeper can hold things and walks to eat and drink, so time must pass a resident's steps.
+        wellbeing: {
+          schemaVersion: 1,
+          criticalHealth: 2000,
+          healthLossPerInterval: 100,
+          healthRecoveryPerInterval: 0,
+          thirstPerInterval: 50,
+          urgentHunger: 7000,
+          urgentThirst: 7000,
         },
       },
-      // The Keeper can hold things and walks to eat and drink, so time must pass a resident's steps.
-      wellbeing: {
-        schemaVersion: 1,
-        criticalHealth: 2000,
-        healthLossPerInterval: 100,
-        healthRecoveryPerInterval: 0,
-        thirstPerInterval: 50,
-        urgentHunger: 7000,
-        urgentThirst: 7000,
-      },
+      facts: [
+        ...facts(chair, { mass: 4000, material: "wood" }),
+        ...facts(hammer, { mass: 500, material: "steel" }),
+      ],
+      policy: () => ({ livingOnly: true, notebook: true }),
     },
-    facts: [
-      ...facts(chair, { mass: 4000, material: "wood" }),
-      ...facts(hammer, { mass: 500, material: "steel" }),
-    ],
-    policy: () => ({ livingOnly: true, notebook: true }),
-  });
+  );
   const play = async (tool: string, args: Record<string, unknown>) => {
     const { value, error, text } = await call(tool, args);
     expect(error, text).toBe(false);
@@ -90,4 +96,32 @@ it("tells the visit and the absence", async () => {
     "Day 1 00:21 Your claim on Chair lapsed. It was last tended on Day 1 00:01.",
     "Day 1 00:23 Your claim on Glass lapsed. It was last tended on Day 1 00:03.",
   ]);
+  const sql = truthOf(fixture as never);
+  const partitionId = await sql(`SELECT partition_id FROM clockgrove.journal_events
+    WHERE event_type='VisitorTransition' ORDER BY journal_position DESC LIMIT 1`);
+  // However much goes by after what they last did, the account still starts there.
+  await sql(`BEGIN;
+    SET LOCAL session_replication_role=replica;
+    INSERT INTO clockgrove.journal_events OVERRIDING SYSTEM VALUE
+      SELECT (jsonb_populate_record(last, jsonb_build_object('event_id', 'gone-' || n,
+          'command_id', 'gone-' || n, 'event_type', 'growth.integrated', 'principal_id', NULL,
+          'attribution', '{}'::jsonb, 'payload', '{}'::jsonb,
+          'stream_sequence', last.stream_sequence + n, 'partition_sequence', last.partition_sequence + n,
+          'journal_position', nextval(pg_get_serial_sequence('clockgrove.journal_events', 'journal_position'))))).*
+        FROM clockgrove.journal_events AS last, generate_series(1, 4100) AS n
+        WHERE last.partition_id='${partitionId}' AND last.partition_sequence=(SELECT head_sequence
+          FROM clockgrove.timeline_partitions WHERE partition_id='${partitionId}');
+    UPDATE clockgrove.streams SET current_sequence=current_sequence+4100 WHERE partition_id='${partitionId}';
+    UPDATE clockgrove.timeline_partitions SET head_sequence=head_sequence+4100
+      WHERE partition_id='${partitionId}';
+    UPDATE clockgrove.partition_states SET covered_head_sequence=covered_head_sequence+4100
+      WHERE partition_id='${partitionId}';
+    COMMIT`);
+  const scope = await guestScope(world.origin, back.token);
+  const late = await poster(world.origin)(
+    "/v1/runtime/visitors/away",
+    { version: 1, ...scope },
+    back.token,
+  );
+  expect(await late.json()).toMatchObject({ away: back.away });
 });
