@@ -17,7 +17,7 @@ import { growersModel, serving } from "./wickerfold-world.js";
 const root = join(import.meta.dirname, "../../..");
 const lives = { kind: "inhabitant" };
 const hermit = { ...lives, name: "hermit", article: "the" };
-const went = "Where did you receive the tuning fork?";
+const went = "Where did you receive the lantern?";
 
 it.each([
   {
@@ -104,15 +104,10 @@ it.each([
         const { act, ask } = acting(call);
         expect(await ask(first, greeting)).toBe(plain);
         if (world !== "bellwater") return;
-        const thingId = "bellwater.fork";
-        const walk = async (...exits: string[]) => {
-          for (const exit of exits) await act(first, { kind: "go", exit });
-        };
-        await walk("mouth", "seep", "choir");
+        const thingId = "bellwater.lantern";
         await act(first, { kind: "carry", act: "pickup", thingId });
-        await walk("seep", "mouth", "hut");
         await act(first, { kind: "carry", act: "give", thingId, toId: id });
-        const received = "I received the tuning fork in the Sounding hut.";
+        const received = "I received the lantern in the Sounding hut.";
         expect(await ask(first, went)).toContain(received);
         expect(await ask(second, went)).toBe(plain);
       });
