@@ -3,8 +3,8 @@ import type { DeliveryDecision, RunView } from "@clockgrove/contracts";
 import type { GameAnswer, GameEvent, GameRows, GameStanding } from "@clockgrove/simulator";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
 import { base64url } from "jose";
-
 import { type CostRow, costTotals } from "./cost-totals.js";
+import { openGuestActions, tokenDigest } from "./guest-shared.js";
 import { type callRecord, completion } from "./private-game-calls.js";
 
 import { openGameMediaStore } from "./private-game-media-store.js";
@@ -149,42 +149,8 @@ const spokenWords = (pass: string) =>
  * A token's digest without its signature: the signature covers these exact bytes, so no other
  * spelling of the same token passes for another one.
  */
-const tokenDigest = (token: string) => secretDigest(token.slice(0, token.lastIndexOf(".")));
 
 export type SqlValue = string | number | null;
-
-/**
- * How long a pending shared command's `retry` stays valid: five minutes for a client to recover a
- * timed-out answer.
- */
-export const GUEST_RETRY_MS = 5 * 60 * 1000;
-
-/**
- * The longest a guest request may work under a keyed shared action's claim: the `shared_retry`
- * window. The store enforces it: past it, the holder's bytes step and its check before observing
- * are refused, so the holder neither submits nor reads perceptions again.
- */
-export const GUEST_ACTION_REQUEST_MS = GUEST_RETRY_MS;
-/**
- * A claim outlasts its holder's request by this margin, so a holder whose last check passed has
- * finished that step before another call can take the key over.
- */
-export const GUEST_ACTION_MARGIN_MS = 60 * 1000;
-/** How long a keyed shared action's claim lasts: its request lifetime and the margin. */
-export const GUEST_ACTION_CLAIM_MS = GUEST_ACTION_REQUEST_MS + GUEST_ACTION_MARGIN_MS;
-
-/** One step of a keyed shared-play action; see `guestAction`. */
-export type GuestActionStep =
-  | Record<string, never>
-  | { claim: string }
-  | { holder: string; bytes: string; listener?: string; replaces?: string }
-  | { check: string }
-  | { answer: string }
-  | { release: string; held?: boolean };
-export type GuestActionState =
-  | { state: "reused" | "running" | "free" }
-  | { state: "answer"; answer: string }
-  | { state: "run"; createdAt?: number; bytes?: string; listener?: string };
 
 const bodies = new WeakMap<Response, string>();
 
@@ -267,12 +233,6 @@ export function openGameStore(db: GameSql, now: () => number) {
       collection TEXT NOT NULL, row_key TEXT NOT NULL, value TEXT NOT NULL,
       PRIMARY KEY (game_id, collection, row_key)
     ) STRICT, WITHOUT ROWID;
-    CREATE TABLE IF NOT EXISTS guest_actions (
-      owner TEXT NOT NULL, key TEXT NOT NULL, request TEXT NOT NULL, bytes TEXT,
-      listener TEXT, answer TEXT, holder TEXT, claimed_until INTEGER, created_at INTEGER NOT NULL,
-      PRIMARY KEY (owner, key)
-    ) STRICT;
-    CREATE INDEX IF NOT EXISTS guest_actions_created ON guest_actions(created_at);
     CREATE INDEX IF NOT EXISTS games_owner ON games(owner);
     CREATE TABLE IF NOT EXISTS game_members (
       game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
@@ -481,31 +441,6 @@ export function openGameStore(db: GameSql, now: () => number) {
     }
     return response;
   }
-  const forgetGuestActions = statement("DELETE FROM guest_actions WHERE created_at < ?");
-  const claimGuestAction = statement(`
-    INSERT INTO guest_actions VALUES (?, ?, ?, NULL, NULL, NULL, ?, ?, ?)
-    ON CONFLICT (owner, key) DO UPDATE SET holder = excluded.holder,
-      claimed_until = excluded.claimed_until
-  `);
-  const keepGuestBytes = statement(
-    // Bytes are kept once; a withheld marker ('') gives way to the bytes once their text is cleared, and
-    // bytes the world refused for its state having moved give way to those sent anew.
-    "UPDATE guest_actions SET bytes = ?, listener = ? WHERE owner = ? AND key = ? AND (bytes IS NULL OR bytes = '' OR bytes = ?)",
-  );
-  const answerGuestAction = statement(`
-    INSERT INTO guest_actions VALUES (?, ?, ?, NULL, NULL, ?, NULL, NULL, ?)
-    ON CONFLICT (owner, key) DO UPDATE SET answer = excluded.answer, holder = NULL,
-      claimed_until = NULL
-  `);
-  const releaseHeldAction = statement(
-    "UPDATE guest_actions SET bytes = NULL, listener = NULL, holder = NULL, claimed_until = NULL WHERE owner = ? AND key = ? AND holder = ?",
-  );
-  const releaseGuestAction = statement(
-    "UPDATE guest_actions SET holder = NULL, claimed_until = NULL WHERE owner = ? AND key = ? AND holder = ?",
-  );
-  const guestAction = first(
-    "SELECT request, bytes, listener, answer, holder, claimed_until, created_at FROM guest_actions WHERE owner = ? AND key = ?",
-  );
   const putRow = statement(`
     INSERT INTO game_rows VALUES (?, ?, ?, ?)
     ON CONFLICT (game_id, collection, row_key) DO UPDATE SET value = excluded.value
@@ -639,7 +574,11 @@ export function openGameStore(db: GameSql, now: () => number) {
     };
   };
   const callAudit = statement("INSERT INTO game_call_audit VALUES (?, ?, ?, ?, ?, ?)");
+  let actions: ReturnType<typeof openGuestActions> | undefined;
   return {
+    get actions() {
+      return (actions ??= openGuestActions(db, now));
+    },
     key,
     /** What the games keep of brought photos and recordings, and pending file deletions. */
     media,
@@ -686,12 +625,9 @@ export function openGameStore(db: GameSql, now: () => number) {
         JSON.stringify(position),
       );
     },
-    /** Living keys start with their world digest. A living pass already names its destination. */
-    retireWorlds(digests: string[], belongs: (subject: string) => boolean) {
+    /** A living pass already names its destination. */
+    retirePasses(belongs: (subject: string) => boolean) {
       passAccess(() => {
-        for (const digest of digests) {
-          db.query("DELETE FROM guest_actions WHERE owner GLOB ?", digest + ":*");
-        }
         // The only candidates are unused living passes from the last ten minutes.
         for (const row of db.query(
           "SELECT subject, digest FROM guest_passes WHERE game_id IS NULL",
@@ -785,64 +721,6 @@ export function openGameStore(db: GameSql, now: () => number) {
         if (!row) return undefined;
         load(time, id, owner);
         return { request: String(row.request), status: Number(row.status), body: String(row.body) };
-      });
-    },
-    /**
-     * One step of the shared-play action the owner keys `key` (pendulum issue 1876), in one
-     * transaction: only one call with a key runs at a time. `request` is the action's identity (a
-     * digest, never its text). A key bound to another request is `reused`; a kept answer is
-     * `answer`, whatever the step. `claim` makes `holder` the one call that runs it for
-     * `GUEST_ACTION_CLAIM_MS` (`run`, with the command bytes kept so far), unless another holds an
-     * unexpired claim (`running`). The holder's own steps pass only within its request lifetime,
-     * `GUEST_ACTION_REQUEST_MS`: `bytes` keeps its command bytes unless some other than those it
-     * `replaces` are kept, and answers the kept ones, and `check` answers `run` while it may still
-     * observe; past that, or once another call took the claim over, either answers the key's state
-     * instead. `answer` keeps the first answer and ends the claim; `release` ends the holder's claim
-     * with none. With no step, the key is `running` while claimed, else `free`.
-     */
-    guestAction(owner: string, key: string, request: string, step: GuestActionStep = {}) {
-      return db.transaction((): GuestActionState => {
-        const time = now();
-        // A key binds for the guest token's whole 365-day lifetime, so it never acts twice.
-        forgetGuestActions(time - 365 * DAY_MS);
-        const row = guestAction(owner, key);
-        if (row && String(row.request) !== request) return { state: "reused" };
-        if (row && row.answer !== null) return { state: "answer", answer: String(row.answer) };
-        if ("answer" in step) {
-          // Expiry can remove a claim while its caller is away.
-          if (!row) return { state: "free" };
-          answerGuestAction(owner, key, request, step.answer, time);
-          return { state: "answer", answer: step.answer };
-        }
-        const holder = row?.holder === null ? undefined : row?.holder;
-        const running = holder !== undefined && Number(row?.claimed_until) > time;
-        const kept = () => {
-          const latest = guestAction(owner, key);
-          return {
-            ...(latest?.bytes != null && { bytes: String(latest.bytes) }),
-            ...(latest?.listener != null && { listener: String(latest.listener) }),
-          };
-        };
-        if ("claim" in step) {
-          if (running) return { state: "running" };
-          claimGuestAction(owner, key, request, step.claim, time + GUEST_ACTION_CLAIM_MS, time);
-          return { state: "run", createdAt: Number(row?.created_at ?? time), ...kept() };
-        }
-        // The holder works only within its request lifetime, a margin before its claim expires.
-        const mine = (holding: string) =>
-          holder === holding && Number(row?.claimed_until) - GUEST_ACTION_MARGIN_MS > time;
-        if ("bytes" in step) {
-          if (!mine(step.holder)) return { state: running ? "running" : "free" };
-          keepGuestBytes(step.bytes, step.listener ?? null, owner, key, step.replaces ?? null);
-          return { state: "run", ...kept() };
-        }
-        if ("check" in step)
-          return mine(step.check) ? { state: "run" } : { state: running ? "running" : "free" };
-        if ("release" in step && holder === step.release) {
-          (step.held ? releaseHeldAction : releaseGuestAction)(owner, key, step.release);
-          return { state: "free" };
-        }
-        return { state: running ? "running" : "free" };
       });
     },
     /** Whether the game already committed an action under `viewer`'s action ID. */
@@ -1105,7 +983,14 @@ export function openGameStore(db: GameSql, now: () => number) {
       pass: string,
       endOld: boolean,
       run: (saved?: RecordState) => { response: Response; call: Call },
-    ): Promise<{ response: Response; endAfterReceipt?: () => void } | undefined> {
+    ): Promise<
+      | {
+          response: Response;
+          revoked?: { digest: string; expires: number };
+          endAfterReceipt?: () => void;
+        }
+      | undefined
+    > {
       const digest = await secretDigest(spokenWords(pass));
       return passAccess((time) => {
         const row = passOf(digest);
@@ -1116,18 +1001,26 @@ export function openGameStore(db: GameSql, now: () => number) {
         if (id !== undefined && typeof player?.state !== "string") return undefined;
         const { response, call } = run(player && visitorView(parsed(String(player.state)), viewer));
         forgetPass(digest);
+        const revoked = endOld
+          ? { revoked: { digest: String(row.token), expires: Number(row.token_expires_at) } }
+          : {};
         const end = () => endToken(row.token!, row.token_expires_at!);
         if (id === undefined || !player) {
-          return { response, ...(endOld && { endAfterReceipt: () => passAccess(end) }) };
+          return {
+            response,
+            ...revoked,
+            ...(endOld && { endAfterReceipt: () => passAccess(end) }),
+          };
         }
         if (endOld) end();
-        return { response: log(id, viewer, call, response) };
+        return { ...revoked, response: log(id, viewer, call, response) };
       });
     },
     /** Whether its visitor ended this guest token as they carried on in another app. */
-    async tokenEnded(credential: string): Promise<boolean> {
-      return !!ended(await tokenDigest(credential));
+    digestEnded(digest: string) {
+      return !!ended(digest);
     },
+
     /** The members of game `id` in join order, the starter first; empty for an unknown game. */
     members(id: string): { viewer: string; name: string | null }[] {
       return access(() =>

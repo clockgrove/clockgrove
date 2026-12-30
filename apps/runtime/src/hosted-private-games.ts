@@ -1,12 +1,20 @@
+export { type PrivateGameBucket, privateGameDefinitionKey } from "./guest-shared.js";
+
 // A deployed world's private games (issue 1691): the definition the deploy publishes to the world's
 // assets bucket, played in one SQLite-backed Durable Object per definition digest. Guests need no
 // PostgreSQL to play; the world's own trusted issuers still verify its players' tokens, and the
 // personal-details judge's usage admission is asked of the world's PostgreSQL (issue 1939).
-import { decodeCanonicalNode } from "@clockgrove/contracts";
+
 import type { PrivateGameDefinition } from "@clockgrove/simulator";
 import { fromPlatform, now, toPlatform } from "./clock.js";
-import { clientOrigins, withCors } from "./cors.js";
+
 import type { EngineEnvironment } from "./engine-telemetry.js";
+import {
+  DIGEST_HEADER,
+  type GuestEnvironment,
+  type GuestLedger,
+  readGuestDefinition,
+} from "./guest-shared.js";
 import type { PersonalDetailsPort } from "./personal-details.js";
 import { type Intake, playerMediaAccess } from "./player-media-intake.js";
 import {
@@ -17,82 +25,15 @@ import {
 } from "./private-game-media.js";
 import { durableObjectGameSql, type GameStore, openGameStore } from "./private-game-store.js";
 import { openPrivateGames, type RefereePort, type TalkPort } from "./private-games.js";
-import {
-  admitDeferred,
-  type CallerVerifier,
-  type RequestAdmissionEnvironment,
-} from "./request-admission.js";
+import { admitDeferred, type CallerVerifier } from "./request-admission.js";
 import type { TrustedIssuerSetting } from "./trusted-issuers.js";
-
-/**
- * Where `scripts/ci/deploy.mjs` publishes a definition in `ASSETS_BUCKET`: by its sha256, so each
- * Worker version reads the one its own `PRIVATE_GAME_DEFINITION` names, and a rollback to an earlier
- * version restores that version's game with it.
- */
-export const privateGameDefinitionKey = (digest: string) => `private-games/${digest}.json`;
-const DIGEST_HEADER = "clockgrove-private-game-digest";
-const DIGEST = /^[0-9a-f]{64}$/u;
-
-export interface PrivateGameBucket {
-  get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
-}
-
-/** The Durable Object that plays one published definition's games, by its digest. */
-export type PrivateGameStub = (digest: string) => { fetch(request: Request): Promise<Response> };
 
 export interface PrivateGameEnvironment
   extends EngineEnvironment,
-    RequestAdmissionEnvironment,
-    GameMediaSettings {
-  readonly RUNTIME_ORIGIN?: string;
-  readonly ASSETS_BUCKET?: PrivateGameBucket;
-  /** The digest of the definition this Worker version serves; unset, it serves none. */
-  readonly PRIVATE_GAME_DEFINITION?: string;
-  readonly TRUSTED_ISSUERS?: string;
-  readonly TRUSTED_ISSUER_KEYS?: string;
-  readonly PROVIDER_ENVIRONMENT?: string;
-  readonly CLIENT_ORIGINS?: string;
-}
-
+    GuestEnvironment,
+    Omit<GameMediaSettings, "ASSETS_BUCKET"> {}
 const json = (value: unknown, status: number) =>
   Response.json(value, { status, headers: { "cache-control": "no-store" } });
-
-async function sha256Hex(bytes: ArrayBuffer) {
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-export const isPrivateGamesRoute = (pathname: string) =>
-  /^\/v1\/private-games(?:\/|$)/u.test(pathname);
-
-async function forward(
-  request: Request,
-  env: PrivateGameEnvironment,
-  stub: PrivateGameStub | undefined,
-) {
-  const { RUNTIME_ORIGIN: origin, ASSETS_BUCKET: bucket, PRIVATE_GAME_DEFINITION: digest } = env;
-  if (!stub || !origin || !bucket || !digest || !DIGEST.test(digest))
-    return (await admitDeferred(request, env)) ?? json({ error: "private-games-not-served" }, 404);
-  const headers = new Headers(request.headers);
-  headers.set(DIGEST_HEADER, digest);
-  return stub(digest).fetch(new Request(request, { headers }));
-}
-
-/** `/v1/private-games*` on a deployed world, with the CORS the local world's entry gives it. */
-export async function servePrivateGames(
-  request: Request,
-  env: PrivateGameEnvironment,
-  stub: PrivateGameStub | undefined,
-) {
-  const response = await withCors(request, clientOrigins(env.CLIENT_ORIGINS), () =>
-    forward(request, env, stub),
-  );
-  if (response.headers.has("access-control-allow-headers"))
-    response.headers.append("access-control-allow-headers", "clockgrove-call");
-  if (response.headers.has("access-control-expose-headers"))
-    response.headers.append("access-control-expose-headers", "clockgrove-call-sequence");
-  return response;
-}
 
 type Served = {
   readonly digest: string;
@@ -102,9 +43,8 @@ type Served = {
 };
 
 /**
- * One published definition's games, named by its digest. Its guest issuer is the world's origin and
- * signs with the store's own key, which never leaves its Durable Object's storage
- * (`PrivateGameDO` in cloudflare-entry.ts).
+ * One published definition's games, named by its digest. The installation supplies
+ * the same guest credentials to each definition.
  */
 export class PrivateGameHost {
   private served: Promise<Served | Response> | undefined;
@@ -144,6 +84,7 @@ export class PrivateGameHost {
     private readonly mediaConnect?: Intake["connect"],
     checkSlot?: Intake["slot"],
     private readonly playerStay?: Parameters<typeof openPrivateGames>[0]["playerStay"],
+    private readonly credentials?: () => Promise<GuestLedger>,
   ) {
     this.uploads = privateGameMedia(
       environment,
@@ -205,14 +146,9 @@ export class PrivateGameHost {
   private async open(digest: string): Promise<Served | Response> {
     const env = this.environment;
     const origin = env.RUNTIME_ORIGIN;
-    const object = await env.ASSETS_BUCKET?.get(privateGameDefinitionKey(digest));
-    if (!origin || !object) return json({ error: "private-games-not-served" }, 404);
-    const bytes = await object.arrayBuffer();
-    if ((await sha256Hex(bytes)) !== digest)
-      return json({ error: "private-game-definition-mismatch" }, 503);
-    const definition = decodeCanonicalNode(
-      JSON.parse(new TextDecoder().decode(bytes)),
-    ) as PrivateGameDefinition;
+    const definition = await readGuestDefinition<PrivateGameDefinition>(env, digest);
+    if (definition instanceof Response) return definition;
+    if (!origin) return json({ error: "private-games-not-served" }, 404);
     // The definition's genesis state names the world this game is played in.
     const { tenantId, worldId, timelineId } = definition.state;
     this.world = { tenantId, worldId, timelineId };
@@ -223,6 +159,7 @@ export class PrivateGameHost {
       worldId,
       telemetry: env,
       store: this.store,
+      ...(this.credentials && { ledger: await this.credentials() }),
       guest: { issuer: `${origin}/private-games`, audience: origin },
       issuers: env.TRUSTED_ISSUERS
         ? (JSON.parse(env.TRUSTED_ISSUERS) as TrustedIssuerSetting[])
@@ -232,10 +169,10 @@ export class PrivateGameHost {
         : {},
       environment: env.PROVIDER_ENVIRONMENT ?? "",
       playerMedia: this.uploads,
-      registerPlay: async (destination) => {
+      registerPlay: async (destination, tenant = tenantId) => {
         await this.mediaConnect?.((client) =>
           client.query("SELECT clockgrove.register_world_play($1,$2,$3)", [
-            tenantId,
+            tenant,
             destination,
             digest,
           ]),
@@ -280,7 +217,7 @@ export class PrivateGameHost {
     }
     if (served.digest !== digest)
       return unserved(json({ error: "private-game-definition-mismatch" }, 503));
-    // A guest's token is verified only here, so its request budget is spent here too.
+    // Charge game traffic against the verified caller.
     const refused = await admitDeferred(request, this.environment, served.verify);
     if (refused !== undefined) return refused;
     const response = await served.fetch(request);

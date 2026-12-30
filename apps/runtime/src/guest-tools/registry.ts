@@ -19,7 +19,7 @@ export interface GuestToolContext extends PrivateAnswers {
         readonly start: (body: string) => Promise<Response>;
         readonly resume: (gameId: string) => Promise<Response>;
         /** A token of the guest this program calls `name`, the same guest every time. */
-        readonly guest: (name: string) => Promise<Response>;
+        readonly guest: (name?: string) => Promise<Response>;
       }
     | undefined;
   /** Only member play can select another destination without exchanging a guest credential. */
