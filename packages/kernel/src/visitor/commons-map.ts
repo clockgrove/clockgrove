@@ -5,6 +5,13 @@ import type { VisitorMap } from "./map.js";
 // exits and entry rules, never another person's permissions.
 const sources = new WeakMap<VisitorMap["spaces"], VisitorMap["spaces"]>();
 
+/** Commons actions may still refer to a built-on plot by its lot name. */
+// package-export
+export function commonsLotNames(policy: VisitorMap, eligible: ReadonlySet<string>) {
+  const lots = sources.get(policy.spaces) ?? policy.spaces;
+  return lots.filter(({ id }) => eligible.has(id)).map(({ id, name }) => ({ id, name }));
+}
+
 type Setting = CommonsPolicy["settings"][number];
 
 export const empty: CommonsState = {

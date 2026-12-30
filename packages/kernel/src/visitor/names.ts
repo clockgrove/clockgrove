@@ -63,7 +63,7 @@ export function visitorNames<P extends VisitorMap>(
   // A visible room also participates in examination. Its name can coincide
   // with a thing's handle even when the pack gave every thing a distinct id.
   const room = lit && visitorSpace(policy, spaceId);
-  if (room) remember(visitorNameKey(room.name), spaceId);
+  if (room && typeof room.name === "string") remember(visitorNameKey(room.name), spaceId);
   const items = visitorItemsOf(policy, local?.keys() ?? []).flatMap((item) => {
     const { entity, held, loose } = local!.get(item.id)!;
     const parent = entity.containment?.containerId;

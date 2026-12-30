@@ -1,6 +1,7 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { amountKind, isBuiltInKind, isCharacter } from "@clockgrove/domain";
 import {
+  commonsLotNames,
   commonsVisitorMap,
   lookAsVisitor,
   visitorItemById,
@@ -106,7 +107,7 @@ export function roomMatches(
   );
   if (anchor) mine.add(anchor);
   const aliases = [
-    ...policy.spaces.filter(({ id }) => mine.has(id)).map(({ id, name }) => ({ id, name })),
+    ...commonsLotNames(policy, mine),
     ...(world.commons?.rooms ?? [])
       .filter(({ spaceId }) => mine.has(spaceId))
       .map(({ spaceId: id, name }) => ({ id, name })),
