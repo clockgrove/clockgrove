@@ -72,16 +72,12 @@ try {
   const { values } = parseArgs({
     args: process.argv.slice(publishing ? 3 : 2),
     options: {
-      ...(publishing
-        ? {}
-        : {
-            brief: { type: "string" },
-            look: { type: "string" },
-            dir: { type: "string" },
-            author: { type: "string" },
-            harness: { type: "string" },
-          }),
+      brief: { type: "string" },
+      look: { type: "string" },
+      dir: { type: "string" },
+      author: { type: "string" },
       github: { type: "string" },
+      harness: { type: "string" },
       help: { type: "boolean" },
     },
     strict: true,
