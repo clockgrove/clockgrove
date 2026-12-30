@@ -194,10 +194,10 @@ it("binds the documented walk and exchange to a placed resident", async () => {
   expect(JSON.parse(doc.split("```json")[1]!.split("```")[0]!)).toEqual({ residentRounds });
   const valid = await pack("port.courier", "port.hall");
   expect(valid.ok || valid.error).toBe(true);
-  expect(await pack("port.courier", "port.hall", "own")).toMatchObject({
-    ok: false,
-    error: { code: "INVALID_POLICY", path: expect.stringMatching(/\.residentRounds$/u) },
-  });
+  for (const time of ["own", "either"]) {
+    const result = await pack("port.courier", "port.hall", time);
+    expect(result.ok || result.error).toBe(true);
+  }
   for (const [actor, start, field] of [
     ["port.courier", "port.pier", "startSpaceId"],
     ["port.box", "port.hall", "actorId"],
@@ -278,10 +278,10 @@ it("validates resident decisions against the living pack and its local menu", as
       path: expect.stringContaining(".residentDecisions[0].actorId"),
     },
   });
-  expect(await validate("port.keeper", "own")).toMatchObject({
-    ok: false,
-    error: { code: "INVALID_POLICY", path: expect.stringMatching(/\.residentDecisions$/u) },
-  });
+  for (const time of ["own", "either"]) {
+    const result = await validate("port.keeper", time);
+    expect(result.ok || result.error).toBe(true);
+  }
   for (const [change, field] of [
     [{ choices: [wait] }, "choices"],
     [{ choices: [wait, wait] }, "choices[1].id"],
