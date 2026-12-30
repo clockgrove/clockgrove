@@ -4457,6 +4457,8 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
   const worker = new RuntimeWorker(
     new TrustedRuntimeRequestAuthenticator(dependencies.authentication),
     {
+      recordInspection: (inspection, status) =>
+        withHyperdrivePostgreSqlClient(connection, (client) => inspection.record(client, status)),
       mcp: dependencies.mcp,
       mcpStrictlyPublic,
       identityLinking: dependencies.identityLinking,

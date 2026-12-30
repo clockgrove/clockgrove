@@ -452,6 +452,8 @@ async function verifyBirthSchema(tools, environment, worldsEmpty) {
           WHERE a.attrelid = k.conrelid AND a.attnum = ANY (k.conkey) AND NOT a.attnotnull))
      SELECT string_agg(oid::regclass::text, ', ' ORDER BY 1) FROM bound
       WHERE oid <> 'clockgrove_birth.kept_worlds'::regclass
+        -- Content-free inspection evidence must survive its target (issue 2794).
+        AND oid <> 'clockgrove.inspection_outcomes'::regclass
         AND strpos(pg_get_functiondef('clockgrove.delete_kept_worlds'::regproc),
               'DELETE FROM ' || oid::regclass || ' ') = 0`,
   );

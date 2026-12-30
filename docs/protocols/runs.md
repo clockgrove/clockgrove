@@ -109,7 +109,11 @@ Both searches return newest first, `limit` 1–100 (default 100).
 
 Set `feature` to `decision` for bounded decisions. Opaque receipt IDs break ties.
 Results include `requestSha256`, `privacyClass` and `text`. Reading text requires session participation
-(where applicable), `conversation` and, for private context, `private_cognition`. Others see `"redacted"`.
+(where applicable), `conversation` and, for private context, `private_cognition`. Others see `"redacted"`. A withheld decision or reported input has `withheldReason`.
+Reports use `wordsWithheldReason` for withheld player words. Run walks give
+`promptWithheldReason` on the run and `inputWithheldReason` or `outputWithheldReason`
+on the step, with `modelCallIds` for recorded calls. Reasons identify the missing
+participant, owner or privacy right, or erased material.
 `text.request` contains hashed UTF-8 JSON (alias, policy version, state, question, optional named
 questions and versioned prompt name). `text.answer` is null on failure. Named answers appear in
 `text.answers`. Encrypted decisions retire with sessions like Talk prompts. Sessionless belief and

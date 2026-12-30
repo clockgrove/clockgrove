@@ -117,6 +117,16 @@ it("previews five private decisions and an alternate Talk alias without changing
     await budget(10_000_000);
     await ceiling();
     expect((await rerun(talk)).status).toBe(403);
+    const inspection = async () =>
+      JSON.parse(
+        await owner.sql(`SELECT row_to_json(o) FROM clockgrove.inspection_outcomes o
+      WHERE operation='model-calls/rerun' ORDER BY outcome_id DESC LIMIT 1`),
+      );
+    expect(await inspection()).toMatchObject({
+      allowed: false,
+      conversation_shown: false,
+      page: { withheld: "refused", callIdHash: expect.any(String) },
+    });
     await ceiling("conversation");
     expect((await rerun(decision)).status).toBe(403);
     expect(
@@ -182,6 +192,11 @@ it("previews five private decisions and an alternate Talk alias without changing
           latencyMs: expect.any(Number),
         },
       ],
+    });
+    expect(await inspection()).toMatchObject({
+      allowed: true,
+      conversation_shown: true,
+      calls: [{ callId: talk.callId, shown: true }],
     });
     expect(await bytes()).toBe(before);
     expect(

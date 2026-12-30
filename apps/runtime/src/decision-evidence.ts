@@ -1,5 +1,5 @@
 import type { ArtifactStore, RuntimeAuthorizationContext } from "@clockgrove/application";
-import { ArtifactTombstonedError } from "@clockgrove/application";
+import { ArtifactNotFoundError, ArtifactTombstonedError } from "@clockgrove/application";
 import { type BrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
 import { sha256Hex } from "@clockgrove/kernel";
 import {
@@ -202,11 +202,14 @@ export async function searchDecisionCalls(
     limit,
   )) {
     let text: DecisionText | "redacted" = "redacted";
-    if (
-      sessionAllowed &&
-      allowed.includes("conversation") &&
-      allowed.includes(entry.privacyClass)
-    ) {
+    const withheldReason = !sessionAllowed
+      ? "participant_required"
+      : !allowed.includes("conversation")
+        ? "conversation_required"
+        : !allowed.includes(entry.privacyClass)
+          ? "private_cognition_required"
+          : undefined;
+    if (!withheldReason) {
       const content = await artifacts
         .get(authorization, {
           ...scope,
@@ -215,7 +218,8 @@ export async function searchDecisionCalls(
         })
         .catch((error: unknown) => {
           // Erased with the words of a deleted photo or recording it quoted: it stays redacted.
-          if (error instanceof ArtifactTombstonedError) return undefined;
+          if (error instanceof ArtifactTombstonedError || error instanceof ArtifactNotFoundError)
+            return undefined;
           throw error;
         });
       if (content && content.ref.privacyClass !== entry.privacyClass)
@@ -234,6 +238,7 @@ export async function searchDecisionCalls(
       feature: "decision",
       recordedAtMs: Date.parse(recordedAt),
       text,
+      ...(text === "redacted" && { withheldReason: withheldReason ?? "erased" }),
     });
   }
   const last = rows.length > limit ? rows[limit - 1] : undefined;

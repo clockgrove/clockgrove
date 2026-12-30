@@ -157,12 +157,16 @@ async function previewCommand(
 ): Promise<Response> {
   try {
     let body: unknown;
-    const identified = await server.authenticator.identifyWith(request, async () => {
-      const text = await readBoundedText(request, 64 * 1024);
-      if (text === undefined) throw new BodyTooLargeError();
-      body = JSON.parse(text);
-      return body;
-    });
+    const identified = await server.authenticator.identifyWith(
+      request,
+      async () => {
+        const text = await readBoundedText(request, 64 * 1024);
+        if (text === undefined) throw new BodyTooLargeError();
+        body = JSON.parse(text);
+        return body;
+      },
+      note.inspection,
+    );
     const input =
       operation === "point"
         ? copyPointInput(body)
@@ -175,6 +179,7 @@ async function previewCommand(
               : operation === "fork"
                 ? decodeCreatePreviewPair(body)
                 : decodePairedPreviewAdvance(body);
+    note.inspection?.select(input);
     const common = {
       ...identified,
       commandId:
@@ -214,6 +219,7 @@ async function previewCommand(
     if ("request" in input) {
       if (!server.bindings.forkAt) return refusal(note, "owner_unavailable", 503);
       const timelineId = await server.bindings.forkAt(input.request, parent);
+      if (note.inspection) note.inspection.copyId = timelineId;
       note.outcome = "committed";
       return jsonResponse({ ...input.scope, timelineId });
     }

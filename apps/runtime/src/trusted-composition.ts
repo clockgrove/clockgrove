@@ -97,8 +97,16 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
   async identifyWith(
     request: Request,
     readBody: () => Promise<unknown>,
+    inspection?: import("./inspection-outcomes.js").InspectionOutcome,
   ): Promise<IdentifiedRuntimeRequest> {
     const identity = await this.verifiedIdentity(request);
+    if (inspection) {
+      const principal = await this.principalOf(request, identity);
+      inspection.principalId = principal.principalId;
+      const body = await readBody();
+      inspection.target(body);
+      return { ...principal, ...scopeOf(body) };
+    }
     const { scope, commandId } = scopeOf(await readBody());
     return { ...(await this.principalOf(request, identity)), scope, commandId };
   }
