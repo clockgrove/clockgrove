@@ -20,7 +20,7 @@ symbolic link, or whose bytes are of the wrong kind, naming the thing and the fi
 | `film` | MP4 with a picture track; one with sound alone is a `recording` | 25 MiB |
 
 Things that share an `assetId` name the same file. The world's deploy gives the files
-to its [media desk](../../../../docs/protocols/media-desk.md#opening-it), from which only a player who has
+to its [player files](../../../../docs/protocols/player-media.md#opening-it), from which only a player who has
 played or viewed the thing gets one. It is sent exactly as given, so remove any
 metadata, such as where a photo was taken, before you add it. A built artifact holds
 nothing of the file, not even a hash. It does hold this policy, so keep it to yourself.

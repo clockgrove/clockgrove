@@ -36,6 +36,9 @@ async function visitorRead({
   lampInHand = false,
   mass = 12000,
   hidden = false,
+  found = false,
+  shown = false,
+  brought = false,
   carry = true,
 } = {}) {
   const entities = [
@@ -85,6 +88,7 @@ async function visitorRead({
     entities: entities.map(({ objectId: id }) => ({
       ...label(id),
       ...(id === "lamp" && { light: true }),
+      ...(brought && id === "stone" && { media: { mediaId: "photo" } }),
       ...(id === "secret" && { discoverBy: "listen" }),
     })),
     bodySenses: [...(blind ? [] : ["sight"]), ...(touch ? ["touch"] : [])],
@@ -123,6 +127,10 @@ async function visitorRead({
       personaId: "ada",
       senses: {
         ...emptyVisitorSenses,
+        ...(found && {
+          discoveries: [{ kind: "discovered", personaId: "ada", objectId: "secret" }],
+        }),
+        ...(shown && { shown: ["secret"] }),
         crossings: built
           ? [
               {
@@ -167,6 +175,19 @@ async function around(options?: Parameters<typeof visitorRead>[0]) {
   const raw = { ...view, ...Object.assign({}, ...fields) };
   return { raw, app: decodeWorldLook(raw), desk: decodePrivateGameAnswer(turn.answer) };
 }
+it("isolates discovered, shown, brought and made things without sending the shelf record", async () => {
+  async function privacy(options: Parameters<typeof visitorRead>[0]) {
+    const turn = await readVisitorTurn(await visitorRead(options));
+    if (!turn.ok) throw Error("look refused");
+    expect(turn.answer).not.toHaveProperty("shelfPrivacy");
+    return turn.shelfPrivacy;
+  }
+  expect(await privacy({})).toEqual({ persona: "ada", personal: false, personas: [], things: [] });
+  expect(await privacy({ found: true })).toMatchObject({ personal: true, things: [] });
+  expect(await privacy({ shown: true })).toMatchObject({ personal: true, things: [] });
+  expect(await privacy({ brought: true })).toMatchObject({ personal: true, things: ["stone"] });
+  expect(await privacy({ built: true })).toMatchObject({ personal: true, things: ["pot"] });
+});
 it("shows only perceived placements and light to apps and the desk", async () => {
   const seen = await around();
   const things = [

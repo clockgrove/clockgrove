@@ -1,7 +1,9 @@
 import {
   amountKind,
+  findEntity,
   hasCharacter,
   isBorne,
+  sameCoordinates,
   solidEnd,
   type WorldBehaviorPolicy,
   type WorldElements,
@@ -38,7 +40,7 @@ export function advanceWaters(state: WorldState, elements: WorldElements) {
 }
 
 /** A loose root carries its contents at the surface. Recompute after loading or moving it. */
-export function floatingLevels(state: WorldState, policy: WorldBehaviorPolicy) {
+export function floatingLevels(state: WorldState, policy: Pick<WorldBehaviorPolicy, "amounts">) {
   const elements = state.elements;
   if (!elements?.waters) return;
   const levels = new Map(elements.waters.map((b) => [b.spaceId, b.level]));
@@ -99,4 +101,39 @@ export function floatingLevels(state: WorldState, policy: WorldBehaviorPolicy) {
     if (level && (loads.get(id) ?? 0) <= capacity) result.set(id, level);
   }
   return result;
+}
+
+/** A displaced post leaves its bearing point behind even after it comes ashore. */
+export function* driftingSupports(
+  state: WorldState,
+  policy: Pick<WorldBehaviorPolicy, "amounts">,
+  afloat?: (id: string) => boolean,
+) {
+  if (!state.elements?.waters || !state.structure?.length) return;
+  if (!afloat) {
+    const levels = floatingLevels(state, policy);
+    afloat = (id) => !!levels?.has(id);
+  }
+  const waters = new Set(state.elements.waters.map((body) => body.spaceId));
+  for (const { id, standingAt, build } of state.structure) {
+    const thing = findEntity(state.entities, id);
+    if (
+      !thing ||
+      thing.damage?.fallen ||
+      thing.heldBy ||
+      thing.containment?.containerId ||
+      isBorne(state, id) ||
+      (build && !standingAt)
+    )
+      continue;
+    if (
+      afloat(id) ||
+      (standingAt &&
+        waters.has(standingAt.spaceId) &&
+        (standingAt.spaceId !== thing.spaceId ||
+          standingAt.pose.frameId !== thing.pose.frameId ||
+          !sameCoordinates(standingAt.pose.coordinates, thing.pose.coordinates)))
+    )
+      yield id;
+  }
 }

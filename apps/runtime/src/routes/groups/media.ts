@@ -7,14 +7,14 @@ import {
   answerMedia,
   decodeMediaRequest,
   MEDIA_ROUTES,
-  type MediaDeskPort,
   type MemberMediaPath,
   mediaFile,
   mediaOpening,
   NOT_OPENED,
   ownMedia,
+  type PlayerMediaPort,
   sendFields,
-} from "../../media-desk.js";
+} from "../../player-media.js";
 import type { RuntimeScope } from "../../types.js";
 import {
   refuseWatcher,
@@ -39,7 +39,7 @@ declare module "../group.js" {
       token: string,
       submit: boolean,
     ): Promise<string | null>;
-    readonly mediaDesk?: MediaDeskPort | "invalid" | undefined;
+    readonly playerMedia?: PlayerMediaPort | "invalid" | undefined;
   }
   interface RouteGroups {
     media: true;
@@ -70,9 +70,15 @@ async function media(
   right: GrantRight,
   route: MemberMediaPath,
 ): Promise<Response> {
-  const desk = server.bindings.mediaDesk === "invalid" ? undefined : server.bindings.mediaDesk;
-  // What the pack's author put there opens without a desk.
-  if (desk === undefined && route !== "open" && route !== "appeal" && route !== "appeal-status") {
+  const uploads =
+    server.bindings.playerMedia === "invalid" ? undefined : server.bindings.playerMedia;
+  // What the pack's author put there opens without a uploads.
+  if (
+    uploads === undefined &&
+    route !== "open" &&
+    route !== "appeal" &&
+    route !== "appeal-status"
+  ) {
     note.outcome = "unavailable";
     return jsonResponse(
       {
@@ -117,19 +123,19 @@ async function media(
         ? jsonResponse({ status }, 200)
         : jsonResponse({ error: "media_appeal_not_found" }, 404);
     }
-    if (desk === undefined || route === "open" || route === "file") {
+    if (uploads === undefined || route === "open" || route === "file") {
       const { scope, event, item, presents = "text" } = input;
       // Asked anew each time: the play or the item, whose it is, and whether it may be opened.
       const opened = event
         ? await server.bindings.openedMedia?.(scope, context, event)
-        : desk && item && (await ownMedia(desk, worldAuthorization(context), scope, item));
+        : uploads && item && (await ownMedia(uploads, worldAuthorization(context), scope, item));
       note.outcome = opened ? "read" : "refused";
       if (!opened) return jsonResponse(NOT_OPENED, 404);
       const { allowed, granted } = await server.mediaGrant(scope, context);
       const gates = mediaEntitlements(allowed, granted, { presents, budgetSpent: false });
-      if (desk === undefined || route === "open")
-        return jsonResponse(mediaOpening(opened, gates, desk), 200);
-      const file = await mediaFile(opened, gates, desk, scope, context.principalId);
+      if (uploads === undefined || route === "open")
+        return jsonResponse(mediaOpening(opened, gates, uploads), 200);
+      const file = await mediaFile(opened, gates, uploads, scope, context.principalId);
       if (!file.ok) note.outcome = "refused";
       return file;
     }
@@ -137,9 +143,9 @@ async function media(
     const authorization = worldAuthorization(context);
     const privateWorld =
       (route === "status" || route === "consent" || route === "send") &&
-      (await desk.expiresWithWorld?.(input.scope, context));
+      (await uploads.expiresWithWorld?.(input.scope, context));
     const answer = await answerMedia(
-      desk,
+      uploads,
       route,
       input,
       context,

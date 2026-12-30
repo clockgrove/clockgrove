@@ -27,6 +27,12 @@ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
   BEGIN
+    PERFORM clockgrove.begin_media_shelf('tenant-a','world-a','player','scene',
+      '00000000-0000-0000-0000-000000000001',1000,1,'{"personal":false}');
+    RAISE EXCEPTION 'player admitted a painting directly';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
     PERFORM clockgrove.retire_physical_branch('tenant-a','world-a','timeline-a');
     RAISE EXCEPTION 'person retired physical history';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
@@ -87,7 +93,7 @@ COMMIT;
 --   journal_receipt SELECT, INSERT and UPDATE along the receipt state machine (command receipts)
 --   insert_delete   SELECT, INSERT and DELETE (clock admission receipts, retired when unreachable;
 --                   a partition's world rows, each replaced or removed by the act that changes it;
---                   media desk items, consents and tickets, each row only of its player)
+--                   media items, consents and uploads, each row only of its player)
 --   participant     SELECT and INSERT, sessions also UPDATE of state, title and count, each row
 --                   only of a session the installed principal participates in (conversations,
 --                   0034; actor documents and context manifests, 0037; turn fibers, 0038)
@@ -191,9 +197,9 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'partition_states', 'insert_update'),
   ('clockgrove', 'partition_state_rows', 'insert_delete'),
   ('clockgrove', 'clock_admissions', 'insert_delete'),
-  ('clockgrove', 'media_desk_items', 'insert_delete'),
-  ('clockgrove', 'media_desk_consents', 'insert_delete'),
-  ('clockgrove', 'media_desk_tickets', 'insert_delete'),
+  ('clockgrove', 'media_items', 'insert_delete'),
+  ('clockgrove', 'media_consents', 'insert_delete'),
+  ('clockgrove', 'media_uploads', 'insert_delete'),
   ('clockgrove', 'partition_schedules', 'insert_update'),
   ('clockgrove', 'world_memberships', 'none'),
   ('clockgrove', 'inspector_accesses', 'none'),
@@ -226,9 +232,11 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'turn_choices', 'player_choices'),
   ('clockgrove', 'turn_memory_selections', 'none'),
   ('clockgrove', 'media_deletions', 'none'),
-  ('clockgrove', 'media_desk_gone', 'none'),
+  ('clockgrove', 'media_gone', 'none'),
   ('clockgrove', 'media_forgettings', 'none'),
   ('clockgrove', 'media_search_items', 'none'),
+  ('clockgrove', 'media_shelf', 'none'),
+  ('clockgrove', 'media_shelf_withdrawals', 'none'),
   ('clockgrove', 'media_writings', 'none'),
   ('clockgrove', 'member_news', 'none'),
   ('clockgrove', 'member_news_addresses', 'none'),
@@ -313,7 +321,6 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove_birth', 'guest_limits', 'none'),
   ('clockgrove_birth', 'kept_worlds', 'none'),
   ('clockgrove_birth', 'world_invitations', 'none'),
-  ('clockgrove_birth', 'expired_media', 'none'),
   ('clockgrove_birth', 'expired_objects', 'none');
 
 -- Completeness: every RLS-enabled table of the suite's schemas must be in the exercised set above.
@@ -479,8 +486,8 @@ BEGIN
         'clockgrove.authoring_workflows', 'clockgrove.authoring_workflow_transitions', 'clockgrove.authoring_workflow_events',
         'clockgrove.ingestion_deletions', 'clockgrove.artifact_tombstones',
         'clockgrove.ingestion_chunks', 'clockgrove.rule_firings', 'clockgrove.rule_pass_cursors',
-        'clockgrove.player_history', 'clockgrove.member_feed_cursors', 'clockgrove.owner_placements', 'clockgrove.waiting_acts', 'clockgrove.media_desk_items',
-        'clockgrove.media_desk_consents', 'clockgrove.media_desk_tickets', 'clockgrove.turn_choices'
+        'clockgrove.player_history', 'clockgrove.member_feed_cursors', 'clockgrove.owner_placements', 'clockgrove.waiting_acts', 'clockgrove.media_items',
+        'clockgrove.media_consents', 'clockgrove.media_uploads', 'clockgrove.turn_choices'
       ) THEN 0 ELSE 1 END;
       IF own_rows <> expected_rows THEN
         RAISE EXCEPTION 'hostile tenant context saw % rows in %', own_rows, table_name;
@@ -798,10 +805,10 @@ BEGIN
     $q$DELETE FROM clockgrove.partition_state_rows WHERE tenant_id <> 'tenant-a'$q$,
     $q$DELETE FROM clockgrove.clock_admissions WHERE tenant_id = 'tenant-b'$q$,
     $q$DELETE FROM clockgrove.clock_admissions WHERE tenant_id <> 'tenant-a'$q$,
-    $q$DELETE FROM clockgrove.media_desk_items WHERE tenant_id = 'tenant-b'$q$,
-    $q$DELETE FROM clockgrove.media_desk_items WHERE principal_id <> 'principal-a'$q$,
-    $q$DELETE FROM clockgrove.media_desk_consents WHERE tenant_id = 'tenant-b'$q$,
-    $q$DELETE FROM clockgrove.media_desk_tickets WHERE tenant_id = 'tenant-b'$q$,
+    $q$DELETE FROM clockgrove.media_items WHERE tenant_id = 'tenant-b'$q$,
+    $q$DELETE FROM clockgrove.media_items WHERE principal_id <> 'principal-a'$q$,
+    $q$DELETE FROM clockgrove.media_consents WHERE tenant_id = 'tenant-b'$q$,
+    $q$DELETE FROM clockgrove.media_uploads WHERE tenant_id = 'tenant-b'$q$,
     $q$DELETE FROM clockgrove.streams WHERE tenant_id = 'tenant-b'$q$,
     $q$DELETE FROM clockgrove.timeline_partitions WHERE tenant_id = 'tenant-b'$q$,
     $q$DELETE FROM clockgrove.timelines WHERE tenant_id = 'tenant-b'$q$,
@@ -7901,7 +7908,7 @@ END $$;
 ROLLBACK;
 SET ROLE clockgrove_runtime;
 
--- A media desk item belongs to its sender: another principal of the tenant, or the same principal in
+-- A media item belongs to its sender: another principal of the tenant, or the same principal in
 -- another tenant, reads, inserts and deletes none of it, and no one rewrites an item.
 BEGIN;
 SELECT pg_temp.act_as('tenant-a', 'principal-a');
@@ -7913,61 +7920,61 @@ BEGIN
   IF EXISTS (SELECT FROM clockgrove.media_search_due('tenant-a','world-a',gen_random_uuid(),20)) THEN
     RAISE EXCEPTION 'sender claimed system media search work';
   END IF;
-  IF (SELECT array_agg(item_id) FROM clockgrove.media_desk_items)
+  IF (SELECT array_agg(item_id) FROM clockgrove.media_items)
      IS DISTINCT FROM ARRAY['00000000-0000-4000-8000-00000000000a'] THEN
-    RAISE EXCEPTION 'sender read media desk items not their own';
+    RAISE EXCEPTION 'sender read media items not their own';
   END IF;
-  DELETE FROM clockgrove.media_desk_items WHERE principal_id <> 'principal-a' OR tenant_id <> 'tenant-a';
+  DELETE FROM clockgrove.media_items WHERE principal_id <> 'principal-a' OR tenant_id <> 'tenant-a';
   GET DIAGNOSTICS affected = ROW_COUNT;
-  IF affected <> 0 THEN RAISE EXCEPTION 'sender deleted % foreign media desk items', affected; END IF;
+  IF affected <> 0 THEN RAISE EXCEPTION 'sender deleted % foreign media items', affected; END IF;
   FOREACH statement IN ARRAY ARRAY[
     $q$SELECT * FROM clockgrove.media_search_items$q$,
     $q$DELETE FROM clockgrove.media_search_items$q$,
-    $q$INSERT INTO clockgrove.media_desk_items (tenant_id, world_id, item_id, principal_id, kind, state, words) VALUES ('tenant-a', 'world-a', '00000000-0000-4000-8000-0000000000f1', 'cursor-peer', 'photo', 'kept', 'forged')$q$,
-    $q$INSERT INTO clockgrove.media_desk_items (tenant_id, world_id, item_id, principal_id, kind, state, words) VALUES ('tenant-b', 'world-b', '00000000-0000-4000-8000-0000000000f2', 'principal-a', 'photo', 'kept', 'forged')$q$,
-    $q$UPDATE clockgrove.media_desk_items SET words = 'rewritten'$q$,
-    $q$UPDATE clockgrove.media_desk_items SET principal_id = 'cursor-peer'$q$,
-    $q$TRUNCATE clockgrove.media_desk_items$q$
+    $q$INSERT INTO clockgrove.media_items (tenant_id, world_id, item_id, principal_id, kind, state, words) VALUES ('tenant-a', 'world-a', '00000000-0000-4000-8000-0000000000f1', 'cursor-peer', 'photo', 'kept', 'forged')$q$,
+    $q$INSERT INTO clockgrove.media_items (tenant_id, world_id, item_id, principal_id, kind, state, words) VALUES ('tenant-b', 'world-b', '00000000-0000-4000-8000-0000000000f2', 'principal-a', 'photo', 'kept', 'forged')$q$,
+    $q$UPDATE clockgrove.media_items SET words = 'rewritten'$q$,
+    $q$UPDATE clockgrove.media_items SET principal_id = 'cursor-peer'$q$,
+    $q$TRUNCATE clockgrove.media_items$q$
   ] LOOP
     BEGIN
       EXECUTE statement;
-      RAISE EXCEPTION 'media desk statement was allowed: %', statement USING ERRCODE = 'XX999';
+      RAISE EXCEPTION 'media statement was allowed: %', statement USING ERRCODE = 'XX999';
     EXCEPTION WHEN insufficient_privilege THEN NULL;
     END;
   END LOOP;
-  INSERT INTO clockgrove.media_desk_items (tenant_id, world_id, item_id, principal_id, kind, state, words)
+  INSERT INTO clockgrove.media_items (tenant_id, world_id, item_id, principal_id, kind, state, words)
     VALUES ('tenant-a', 'world-a', '00000000-0000-4000-8000-0000000000a3', 'principal-a', 'sound', 'erased', NULL);
-  DELETE FROM clockgrove.media_desk_items;
+  DELETE FROM clockgrove.media_items;
   GET DIAGNOSTICS affected = ROW_COUNT;
-  IF affected <> 2 THEN RAISE EXCEPTION 'sender deleted % of their 2 media desk items', affected; END IF;
+  IF affected <> 2 THEN RAISE EXCEPTION 'sender deleted % of their 2 media items', affected; END IF;
 END $$;
 SELECT pg_temp.act_as('tenant-b', 'principal-a');
 DO $$
 DECLARE
   affected bigint;
 BEGIN
-  IF EXISTS (SELECT FROM clockgrove.media_desk_items) THEN
-    RAISE EXCEPTION 'a principal read media desk items across tenants';
+  IF EXISTS (SELECT FROM clockgrove.media_items) THEN
+    RAISE EXCEPTION 'a principal read media items across tenants';
   END IF;
-  DELETE FROM clockgrove.media_desk_items;
+  DELETE FROM clockgrove.media_items;
   GET DIAGNOSTICS affected = ROW_COUNT;
-  IF affected <> 0 THEN RAISE EXCEPTION 'a principal deleted media desk items across tenants'; END IF;
+  IF affected <> 0 THEN RAISE EXCEPTION 'a principal deleted media items across tenants'; END IF;
 END $$;
 SELECT pg_temp.act_as('tenant-a', 'cursor-peer');
 DO $$ BEGIN
-  IF (SELECT count(*) FROM clockgrove.media_desk_items) <> 1 THEN
-    RAISE EXCEPTION 'peer media desk item changed';
+  IF (SELECT count(*) FROM clockgrove.media_items) <> 1 THEN
+    RAISE EXCEPTION 'peer media item changed';
   END IF;
 END $$;
 SELECT pg_temp.act_as('tenant-b', 'principal-b');
 DO $$ BEGIN
-  IF (SELECT count(*) FROM clockgrove.media_desk_items) <> 1 THEN
-    RAISE EXCEPTION 'another tenant''s media desk item changed';
+  IF (SELECT count(*) FROM clockgrove.media_items) <> 1 THEN
+    RAISE EXCEPTION 'another tenant''s media item changed';
   END IF;
 END $$;
 ROLLBACK;
 
--- A player's yes and tickets are theirs alone: another principal of the tenant, or the same
+-- A player's yes and uploads are theirs alone: another principal of the tenant, or the same
 -- principal in another tenant, reads, inserts and deletes none of them, and no one rewrites one. The
 -- room count names only counts, and only to a caller with the tenant's runtime context.
 BEGIN;
@@ -7978,20 +7985,20 @@ DECLARE
   affected bigint;
   room jsonb;
 BEGIN
-  IF (SELECT array_agg(principal_id) FROM clockgrove.media_desk_consents)
+  IF (SELECT array_agg(principal_id) FROM clockgrove.media_consents)
      IS DISTINCT FROM ARRAY['principal-a'] THEN
-    RAISE EXCEPTION 'player read media desk consents not their own';
+    RAISE EXCEPTION 'player read media consents not their own';
   END IF;
-  IF (SELECT array_agg(ticket_id) FROM clockgrove.media_desk_tickets)
+  IF (SELECT array_agg(upload_id) FROM clockgrove.media_uploads)
      IS DISTINCT FROM ARRAY['00000000-0000-4000-8000-0000000000c1'] THEN
-    RAISE EXCEPTION 'player read media desk tickets not their own';
+    RAISE EXCEPTION 'player read media uploads not their own';
   END IF;
-  room := clockgrove.media_desk_room('tenant-a', 'world-a', 'photo');
+  room := clockgrove.media_room('tenant-a', 'world-a', 'photo');
   IF room IS DISTINCT FROM '{"muted": false, "mine": 2, "world": 3}'::jsonb THEN
-    RAISE EXCEPTION 'media desk room counted %', room;
+    RAISE EXCEPTION 'media room counted %', room;
   END IF;
-  IF clockgrove.media_desk_room('tenant-b', 'world-b', 'sound') IS NOT NULL THEN
-    RAISE EXCEPTION 'media desk room counted another tenant''s world';
+  IF clockgrove.media_room('tenant-b', 'world-b', 'sound') IS NOT NULL THEN
+    RAISE EXCEPTION 'media room counted another tenant''s world';
   END IF;
   IF clockgrove.media_file_opens('tenant-a', 'world-a', '00000000-0000-4000-8000-00000000000a') IS NOT TRUE THEN
     RAISE EXCEPTION 'sender may not open their own file';
@@ -7999,45 +8006,45 @@ BEGIN
   IF clockgrove.media_file_opens('tenant-b', 'world-b', '00000000-0000-4000-8000-00000000000a') IS NOT NULL THEN
     RAISE EXCEPTION 'media file asked about across tenants';
   END IF;
-  DELETE FROM clockgrove.media_desk_consents WHERE principal_id <> 'principal-a' OR tenant_id <> 'tenant-a';
+  DELETE FROM clockgrove.media_consents WHERE principal_id <> 'principal-a' OR tenant_id <> 'tenant-a';
   GET DIAGNOSTICS affected = ROW_COUNT;
-  IF affected <> 0 THEN RAISE EXCEPTION 'player deleted % foreign media desk consents', affected; END IF;
-  DELETE FROM clockgrove.media_desk_tickets WHERE principal_id <> 'principal-a' OR tenant_id <> 'tenant-a';
+  IF affected <> 0 THEN RAISE EXCEPTION 'player deleted % foreign media consents', affected; END IF;
+  DELETE FROM clockgrove.media_uploads WHERE principal_id <> 'principal-a' OR tenant_id <> 'tenant-a';
   GET DIAGNOSTICS affected = ROW_COUNT;
-  IF affected <> 0 THEN RAISE EXCEPTION 'player deleted % foreign media desk tickets', affected; END IF;
+  IF affected <> 0 THEN RAISE EXCEPTION 'player deleted % foreign media uploads', affected; END IF;
   FOREACH statement IN ARRAY ARRAY[
-    $q$INSERT INTO clockgrove.media_desk_consents (tenant_id, world_id, principal_id, notice) VALUES ('tenant-a', 'world-a', 'cursor-peer', repeat('0', 64))$q$,
-    $q$INSERT INTO clockgrove.media_desk_consents (tenant_id, world_id, principal_id, notice) VALUES ('tenant-b', 'world-b', 'principal-a', repeat('0', 64))$q$,
-    $q$INSERT INTO clockgrove.media_desk_tickets (tenant_id, world_id, ticket_id, principal_id, kind, state, issued_at, expires_at) VALUES ('tenant-a', 'world-a', '00000000-0000-4000-8000-0000000000f3', 'cursor-peer', 'photo', 'checking', now(), now())$q$,
-    $q$UPDATE clockgrove.media_desk_consents SET notice = repeat('1', 64)$q$,
-    $q$UPDATE clockgrove.media_desk_tickets SET state = 'unchecked', outcome = 'busy'$q$,
-    $q$UPDATE clockgrove.media_desk_tickets SET principal_id = 'cursor-peer'$q$,
-    $q$TRUNCATE clockgrove.media_desk_tickets$q$,
-    $q$TRUNCATE clockgrove.media_desk_consents$q$
+    $q$INSERT INTO clockgrove.media_consents (tenant_id, world_id, principal_id, notice) VALUES ('tenant-a', 'world-a', 'cursor-peer', repeat('0', 64))$q$,
+    $q$INSERT INTO clockgrove.media_consents (tenant_id, world_id, principal_id, notice) VALUES ('tenant-b', 'world-b', 'principal-a', repeat('0', 64))$q$,
+    $q$INSERT INTO clockgrove.media_uploads (tenant_id, world_id, upload_id, principal_id, kind, state, issued_at, expires_at) VALUES ('tenant-a', 'world-a', '00000000-0000-4000-8000-0000000000f3', 'cursor-peer', 'photo', 'checking', now(), now())$q$,
+    $q$UPDATE clockgrove.media_consents SET notice = repeat('1', 64)$q$,
+    $q$UPDATE clockgrove.media_uploads SET state = 'unchecked', outcome = 'busy'$q$,
+    $q$UPDATE clockgrove.media_uploads SET principal_id = 'cursor-peer'$q$,
+    $q$TRUNCATE clockgrove.media_uploads$q$,
+    $q$TRUNCATE clockgrove.media_consents$q$
   ] LOOP
     BEGIN
       EXECUTE statement;
-      RAISE EXCEPTION 'media desk statement was allowed: %', statement USING ERRCODE = 'XX999';
+      RAISE EXCEPTION 'media statement was allowed: %', statement USING ERRCODE = 'XX999';
     EXCEPTION WHEN insufficient_privilege THEN NULL;
     END;
   END LOOP;
-  DELETE FROM clockgrove.media_desk_tickets;
+  DELETE FROM clockgrove.media_uploads;
   GET DIAGNOSTICS affected = ROW_COUNT;
-  IF affected <> 1 THEN RAISE EXCEPTION 'player deleted % of their 1 media desk ticket', affected; END IF;
-  DELETE FROM clockgrove.media_desk_consents;
+  IF affected <> 1 THEN RAISE EXCEPTION 'player deleted % of their 1 media upload', affected; END IF;
+  DELETE FROM clockgrove.media_consents;
   GET DIAGNOSTICS affected = ROW_COUNT;
-  IF affected <> 1 THEN RAISE EXCEPTION 'player deleted % of their 1 media desk consent', affected; END IF;
+  IF affected <> 1 THEN RAISE EXCEPTION 'player deleted % of their 1 media consent', affected; END IF;
 END $$;
 SELECT pg_temp.act_as('tenant-b', 'principal-a');
 DO $$ BEGIN
-  IF EXISTS (SELECT FROM clockgrove.media_desk_consents) OR EXISTS (SELECT FROM clockgrove.media_desk_tickets) THEN
-    RAISE EXCEPTION 'a principal read media desk consents or tickets across tenants';
+  IF EXISTS (SELECT FROM clockgrove.media_consents) OR EXISTS (SELECT FROM clockgrove.media_uploads) THEN
+    RAISE EXCEPTION 'a principal read media consents or uploads across tenants';
   END IF;
 END $$;
 SELECT pg_temp.act_as('tenant-a', 'cursor-peer');
 DO $$ BEGIN
-  IF (SELECT count(*) FROM clockgrove.media_desk_tickets) <> 1 OR (SELECT count(*) FROM clockgrove.media_desk_consents) <> 0 THEN
-    RAISE EXCEPTION 'peer media desk ticket changed';
+  IF (SELECT count(*) FROM clockgrove.media_uploads) <> 1 OR (SELECT count(*) FROM clockgrove.media_consents) <> 0 THEN
+    RAISE EXCEPTION 'peer media upload changed';
   END IF;
   IF clockgrove.media_file_opens('tenant-a', 'world-a', '00000000-0000-4000-8000-00000000000a') IS NOT FALSE THEN
     RAISE EXCEPTION 'peer may open a file its sender never let finders open';

@@ -1,4 +1,5 @@
 import { decodeOpaqueId, type ObjectId, type SpaceId } from "@clockgrove/contracts";
+import { personOf } from "@clockgrove/domain";
 import {
   actingHolder,
   EXAMINATION_SENSES,
@@ -14,6 +15,7 @@ import {
 import type { StoredEvent } from "../../journal-reader.js";
 import { computePayloadHash } from "../../journal-verification.js";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
+import type { WorldCommandAppend } from "../../world-command/types.js";
 import { refused, withPerceptions } from "../act.js";
 import { causedEvents, followed } from "../causing.js";
 import type { VisitorFamily } from "../family.js";
@@ -149,12 +151,19 @@ export const examiningFamily: VisitorFamily<"examining"> = {
   run(act, { examine }) {
     const { policy, installed, current, state, spaceId, personaId, senses, commandId } = act;
     const facts = installed.facts && { facts: installed.facts };
+    const evidence: NonNullable<WorldCommandAppend["gameEvidence"]>[number][] = [];
     const looked = examineThing(
       { ...policy, ...facts },
       current,
       { ...act, person: actingHolder(act) },
       examine.target,
       examine.sense,
+      policy.games?.length
+        ? {
+            thing: (thing) => evidence.push({ ...personOf(act), is: "sensed", thing }),
+            sound: (sound) => evidence.push({ ...personOf(act), is: "sensed", sound }),
+          }
+        : undefined,
     );
     if (!looked.ok) return refused(looked);
     const recorded: VisitorExamined = {
@@ -184,8 +193,11 @@ export const examiningFamily: VisitorFamily<"examining"> = {
       },
     });
     const source = seenBy(recorded, act.eventId, commandId);
-    return withPerceptions(act, append, state, (perceivers, options) =>
-      perceiveVisitorSpeech(state, source, perceivers, options),
+    return withPerceptions(
+      act,
+      { ...append, ...(evidence.length && { gameEvidence: evidence }) },
+      state,
+      (perceivers, options) => perceiveVisitorSpeech(state, source, perceivers, options),
     );
   },
   recover(event) {

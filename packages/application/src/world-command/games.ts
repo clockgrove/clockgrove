@@ -4,6 +4,7 @@ import {
   type GameDeclaration,
   type GamePerson,
   type GamesState,
+  gameCharacterSeat,
   gameEndingFor,
   gameFactOf,
   gameReceipt,
@@ -58,7 +59,7 @@ import {
 import type { WorldCommandPerceptions } from "../world-perception.js";
 import { attributedTo } from "./acting.js";
 import { GameTableForgottenError } from "./errors.js";
-import { listenerEvidence } from "./game-evidence.js";
+import { jointEvidence, listenerEvidence } from "./game-evidence.js";
 import { dealHands } from "./holdings.js";
 import { commandPerceptions } from "./perceive.js";
 import { visitorActKind } from "./play-time.js";
@@ -127,10 +128,19 @@ export function withoutGames<
       const policy = decodeCanonicalNode(change.clockPolicy);
       if (
         !isRecord(policy) ||
-        (!("shared" in policy) && !("skip" in policy) && !("reports" in policy))
+        (!("shared" in policy) &&
+          !("skip" in policy) &&
+          !("reports" in policy) &&
+          !("agreement" in policy))
       )
         return [event];
-      const { shared: _shared, skip: _skip, reports: _reports, ...visible } = policy;
+      const {
+        shared: _shared,
+        skip: _skip,
+        agreement: _agreement,
+        reports: _reports,
+        ...visible
+      } = policy;
       const payload = { ...change, clockPolicy: encodeCanonicalNode(visible) };
       return [{ ...event, payload, payloadHash: computePayloadHash(payload) }];
     }
@@ -181,6 +191,52 @@ function names({ type, payload }: JournalEventDraft, thing: string): boolean {
   return isRecord(told) && eventRefersTo(type, told.payload, thing);
 }
 
+/** Scheduled residents and character rules act without a visitor command. */
+function residentAct(
+  event: JournalEventDraft,
+  sequence: string,
+  departures: Map<string, { eventId: string; sequence: string }>,
+) {
+  const { payload, type, eventId } = event;
+  if (!isRecord(payload) || !payload.kernelEvent) return [];
+  if (!type.startsWith("resident.") && !type.startsWith("character.")) return [];
+  const told = plainValue(decodeCanonicalNode(payload.kernelEvent as never));
+  if (!isRecord(told) || !isRecord(told.payload)) return [];
+  const { actorId, objectId, spaceId } = told.payload;
+  const moving = type === "character.arrived";
+  if (type === "character.left" && typeof objectId === "string") {
+    departures.set(objectId, { eventId, sequence });
+    return [];
+  }
+  const actor = event.ruleFiringId
+    ? event.attribution.effectiveActorId
+    : type.startsWith("resident.")
+      ? actorId
+      : told.onRound
+        ? objectId
+        : undefined;
+  if (
+    type === "character.left" ||
+    typeof actor !== "string" ||
+    actor === "clockgrove:rule" ||
+    type === "resident.stepped"
+  )
+    return [];
+  const departure = moving && departures.get(actor);
+  return [
+    {
+      ...gameCharacterSeat(actor),
+      is: "acted" as const,
+      eventId,
+      sequence,
+      ...(departure && { departure }),
+      act: moving ? "move" : type,
+      ...(typeof objectId === "string" && { thing: objectId }),
+      ...(typeof spaceId === "string" && { space: spaceId }),
+    },
+  ];
+}
+
 /** What the act's events start, with what its unfinished earlier parts left to start. */
 function startsOf(
   declared: readonly GameDeclaration[],
@@ -229,7 +285,7 @@ export function withGames(
   criticalHealth?: number,
 ): WorldCommandAppend {
   // A claim made of the act is handed over for its games alone.
-  const { tried, gameMoves, gameEvidence, ...act } = append;
+  const { tried, responseTries, gameMoves, gameEvidence, ...act } = append;
   const { after } = act;
   const { events, state, rowChanges } = act;
   if (
@@ -244,6 +300,18 @@ export function withGames(
   const from = earlier?.from ?? began;
   const recent = response ? events.slice(response.offset) : events;
   const starts = startsOf(policy.games, recent, earlier);
+  const departures = new Map<string, { eventId: string; sequence: string }>();
+  const residentActs = [
+    ...(earlier?.residentActs ?? []),
+    ...recent.flatMap((event, i) =>
+      residentAct(
+        event,
+        (locked.coveredHeadSequence + BigInt((response?.offset ?? 0) + i + 1)).toString(),
+        departures,
+      ),
+    ),
+  ];
+
   const hearings = [...(earlier?.hearings ?? []), ...recent.flatMap(listenerEvidence)];
   // The kernel resumes an unfinished step from the very state it left, so its last part settles the
   // games of them all: what the parts before it started waits with the continuation.
@@ -265,7 +333,19 @@ export function withGames(
       ...act,
       continuation: encodeWorldContinuation({
         ...decodeWorldContinuation(act.continuation),
-        games: { from, starts, hearings: [...distinct.values()] },
+        games: {
+          from,
+          starts,
+          hearings: [...distinct.values()],
+          // A physical condition reads the final state. Retain only the last change per thing.
+          ...(residentActs.length && {
+            residentActs: [
+              ...new Map(
+                residentActs.map((fact) => ["thing" in fact ? fact.thing : fact.personaId, fact]),
+              ).values(),
+            ],
+          }),
+        },
       }),
     };
   }
@@ -308,12 +388,29 @@ export function withGames(
   const offset = response?.offset ?? 0;
   const trigger = events[offset];
   const sequence = locked.coveredHeadSequence + BigInt(offset + 1);
+  const agreement = locked.clockPolicy?.agreement;
+
   const settled = settleGames(
     policy.games,
     found.games,
     {
       time,
-      evidence: [...(gameEvidence ?? []), ...hearings],
+      evidence: [
+        ...(gameEvidence ?? []),
+        ...jointEvidence(recent, visitors, (id) => thing(id)?.spaceId),
+        ...hearings,
+      ],
+      residentActs,
+      ...(agreement &&
+        time > from &&
+        time <= locked.clockPolicy!.simulationAnchor && {
+          agreement: {
+            ...personOf(agreement),
+            act: "wait",
+            eventId: agreement.eventId,
+            sequence: agreement.sequence,
+          },
+        }),
       eventSequence(id) {
         const index = events.findIndex((event) => event.eventId === id);
         return index < 0 ? undefined : (locked.coveredHeadSequence + BigInt(index + 1)).toString();
@@ -338,6 +435,7 @@ export function withGames(
       visitors,
       holds,
       ...(tried && { tried: tried.fact }),
+      ...(responseTries?.length && { responseTries: responseTries.map(({ fact }) => fact) }),
       restored: events.some(
         (e) => e.type === "visitor.use" && !!(e.payload as { restoration?: unknown }).restoration,
       ),
@@ -407,19 +505,27 @@ export function withGames(
   let injured: WorldState | undefined;
   for (const fact of settled.facts) {
     revision = commonsRevision(revision, fact);
+    const causedBy = fact.action === "game-try" && responseTries?.find((one) => one.fact === fact);
+
     add(
       VISITOR_COMMONS,
       {
         revision: revision.toString(),
         simulationTime: time.toString(),
         fact,
-        ...(fact.action === "game-try" && tried?.miss && { miss: tried.miss }),
+        ...(fact === tried?.fact && tried.miss && { miss: tried.miss }),
       },
       {},
       // A miss has no deed event. It follows the event that handed over the turn.
-      fact.action === "game-try" && response
-        ? attributedTo(request, visitorOf(response.actor), (trigger ?? events[offset - 1]!).eventId)
-        : request,
+      causedBy
+        ? attributedTo(request, visitorOf(causedBy.fact), causedBy.cause)
+        : fact.action === "game-try" && response
+          ? attributedTo(
+              request,
+              visitorOf(response.actor),
+              (trigger ?? events[offset - 1]!).eventId,
+            )
+          : request,
     );
     if (
       fact.action !== "game-ended" ||
@@ -497,7 +603,13 @@ export function withGames(
     : { ...after!, state: { ...(injured ?? after!.state), ...header } };
   const next = commit?.state ?? encodePartitionState(left!);
   const ended = settled.facts.some(({ action }) => action === "game-ended");
-  const { reports: _reports, skip: _skip, shared: _shared, ...visibleClock } = clockPolicy ?? {};
+  const {
+    agreement: _agreement,
+    reports: _reports,
+    skip: _skip,
+    shared: _shared,
+    ...visibleClock
+  } = clockPolicy ?? {};
   const result = act.stableResult as Readonly<Record<string, unknown>>;
   const endings = sender ? settled.facts.flatMap((fact) => gameEndingFor(fact, sender) ?? []) : [];
   const scoreChanges = settled.facts.flatMap((fact) => {

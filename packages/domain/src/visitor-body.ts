@@ -99,6 +99,21 @@ export interface VisitorBody extends VisitorIdentity {
 
 const id = z.string().min(1);
 
+/** Controls, fresh held words and actions that always need confirmation cannot run unattended. */
+export function ordinaryWorkKind(kind: string) {
+  return ![
+    "stand",
+    "join",
+    "leave",
+    "referee",
+    "bring",
+    "withdraw",
+    "write",
+    "tear",
+    "amount-clash",
+  ].includes(kind);
+}
+
 const standingTime = z
   .string()
   .regex(/^(0|[1-9][0-9]{0,18})$/)

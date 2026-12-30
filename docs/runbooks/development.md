@@ -29,10 +29,15 @@
   pnpm install --frozen-lockfile --ignore-scripts
   ```
 
-- After worktree integration, relocation or removal, rebuild launchers with
+- After moving or removing a worktree, rebuild launchers with
   `pnpm -r install --frozen-lockfile --ignore-scripts --force && pnpm exec biome --version`.
+  If hoisted links still point to a deleted checkout, move `node_modules/.pnpm/node_modules` and
+  `node_modules/.modules.yaml` aside together and repeat the command. pnpm can otherwise reuse broken links.
 - If an install script not approved under `allowBuilds` runs, stop and report it to the maintainer ([Dependency install scripts](#dependency-install-scripts)).
-- Isolate installs: shared `node_modules`/`.bin` retain deleted scratch paths (`MODULE_NOT_FOUND`).
+- Install separately in each comparison worktree. Sharing `node_modules` can leave links under
+  `node_modules/.pnpm/node_modules` pointing to a deleted checkout, even after `--force`.
+  If that happens, move `node_modules/.pnpm` and `node_modules/.modules.yaml` to a temporary
+  directory outside the checkout and rerun `pnpm install --frozen-lockfile --ignore-scripts`.
 
 [word-budget]: # (326)
 
@@ -256,7 +261,7 @@ Contract drift: `node scripts/contract-drift.mjs`, part of `pnpm check`, compare
 
 Pass `--media-file style.json` for [a look and its base64 files](../../packages/world-toolchain/docs/distribution.md#pictures-in-the-worlds-style).
 
-It serves the runtime's HTTP routes and the scene socket only. Set `MEDIA_DESK` and `MEDIA_DESK_SIGNING_JWK` to use a [media desk](../protocols/media-desk.md#turning-it-on), in the shared world and in private games. `worlds/playground` is a neutral pack: `pnpm dev:world --pack worlds/playground`.
+It serves the runtime's HTTP routes and the scene socket only. `worlds/playground` is a neutral pack: `pnpm dev:world --pack worlds/playground`.
 
 ```text
 pnpm dev:world [--ephemeral] [--pack <pack-directory>] [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>] [--media-file <file>] [--referee-script <file>] [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]... [--grant-player-move-object]

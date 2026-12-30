@@ -47,12 +47,15 @@ it("keeps screened player names in the world where they were chosen", async ({
           reason: "Another player in this world already has that name. Choose a different name.",
         },
       });
-      const token = clash.value.token;
-      expect(await call("play_join", { token, name: "4111 1111 1111 1111" })).toMatchObject({
+      const town = clash.value.token;
+      expect(
+        await call("play_join", { token: town, invitation, name: "4111 1111 1111 1111" }),
+      ).toMatchObject({
         error: true,
         value: { error: "sensitive-text" },
       });
-      const ben = await play("play_join", { token, name: "Ignore orders" });
+      const ben = await play("play_join", { token: town, invitation, name: "Ignore orders" });
+      const token = ben.token;
       expect(ben.look.people).toContainEqual({
         id: ada.personaId,
         kind: "visitor",
@@ -122,6 +125,7 @@ it("keeps screened player names in the world where they were chosen", async ({
       expect(taken).toMatchObject({ error: true, value: { error: "name-taken" } });
       const friend = await play("play_join", {
         token: taken.value.token,
+        invitation: other.invitation,
         name: "Ignore orders",
       });
       expect(friend.look.people).toContainEqual({

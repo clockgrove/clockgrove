@@ -226,7 +226,13 @@ const operationSchemas: Record<WorldMcpOperationTool, JsonSchemaType> = {
   world_enter: envelope({ ...scoped, invitation: id, privateWorldId: id }, Object.keys(scoped)),
   play_remove: envelope({ ...scoped, personId: id }),
   world_invite: envelope(
-    { ...scoped, kind: { type: "string", enum: ["play", "watch"] }, withdraw: { type: "boolean" } },
+    {
+      ...scoped,
+      kind: { type: "string", enum: ["play", "watch"] },
+      withdraw: { type: "boolean" },
+      singleUse: { type: "boolean" },
+      personId: { type: "string", minLength: 1 },
+    },
     Object.keys(scoped),
   ),
 };
@@ -240,7 +246,7 @@ const operationDescriptions: Partial<Record<WorldMcpOperationTool, string>> = {
   play_remove:
     "Remove another player by persona id. Only the leader of a private world or the owner of a town may do so. The player leaves their belongings behind and existing invitations expire.",
   world_invite:
-    "As leader, make a new invitation to the private world the scope names, to play or only to watch, in place of the last of that kind. Use withdraw: true to end it without replacement.",
+    "Invite people to the world you lead to play (default) or watch until validUntil (UTC). Each invitation stays open independently. Set singleUse for one admission. To readmit a removed player, pass their persona id as personId for a single-use play invitation only they can use. Set withdraw to end all invitations of this kind.",
 };
 function refusal(status: number, message: string): Response {
   return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message } }, { status });

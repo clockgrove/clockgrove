@@ -137,7 +137,7 @@ it("remembers visible media and hidden gestures by sense after restart", async (
         ).toBe(200);
       const photo = "0b1f3c52-6a4e-4f0e-9d0a-5f4c1f6f2a11";
       const tape = "0b1f3c52-6a4e-4f0e-9d0a-5f4c1f6f2a12";
-      await sql(`INSERT INTO clockgrove.media_desk_items(tenant_id,world_id,principal_id,item_id,kind,state,words)
+      await sql(`INSERT INTO clockgrove.media_items(tenant_id,world_id,principal_id,item_id,kind,state,words)
        VALUES ('${scope.tenantId}','${scope.worldId}','principal-runtime','${photo}','photo','words','PRIVATE-SIGN'),
               ('${scope.tenantId}','${scope.worldId}','principal-runtime','${tape}','sound','words','PRIVATE-VOICE')`);
       await act("join", "visitor.join", { name: "Ada" });

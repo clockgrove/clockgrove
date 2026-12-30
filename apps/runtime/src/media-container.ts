@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 import { now } from "./clock.js";
-import { mediaBill, type PaidJob, type WorldMedia } from "./world-media.js";
+import { mediaBill, type PaidJob, qualifiedInput, type WorldMedia } from "./world-media.js";
 import type { Outcome } from "./world-media-store.js";
 
 export interface FactoryState {
@@ -32,6 +32,15 @@ export function containerFactory(slot: () => Slot) {
       const status = reply.headers.get("result");
       if (status === "made" || status === "kept") {
         return { result: { status, frame: new Uint8Array(await reply.arrayBuffer()) } };
+      }
+      if (status === "drawing") {
+        return {
+          result: {
+            status: "failed",
+            attempt: reply.headers.get("attempt")!,
+            drawing: new Uint8Array(await reply.arrayBuffer()),
+          },
+        };
       }
       return (await reply.json()) as { result: Outcome; failure?: string };
     },
@@ -183,14 +192,28 @@ export function mediaSlot(
     let failure: string | undefined;
     // The caller checks the live grant on both sides of this internal operation.
     // The object alone owns the reservation, command and final transaction.
-    const result = await store(scope)({ ...request, allowed: async () => true }, async () => {
-      const audio = request.medium === "sound";
-      return mediaBill(await run(audio ? "sound" : "paint", input), audio, false, false, (why) => {
-        failure = why;
-      });
-    });
+    const result = await store(scope)(
+      { ...request, allowed: async () => true },
+      async (_, qualifiedReader) => {
+        const audio = request.medium === "sound";
+        return mediaBill(
+          await run(audio ? "sound" : "paint", qualifiedInput(input, qualifiedReader)),
+          audio,
+          false,
+          false,
+          (why) => {
+            failure = why;
+          },
+          !!request.shelf,
+        );
+      },
+    );
     if ("frame" in result)
       return new Response(new Uint8Array(result.frame), { headers: { result: result.status } });
+    if (result.status === "failed" && result.drawing && result.attempt)
+      return new Response(new Uint8Array(result.drawing), {
+        headers: { result: "drawing", attempt: result.attempt },
+      });
     return Response.json({ result, failure });
   }
   return async (request: Request) => {

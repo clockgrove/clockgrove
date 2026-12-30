@@ -164,7 +164,7 @@ import {
   PostgreSqlWaitingActs,
   PostgreSqlWorldCommandJournal,
   PostgreSqlWorldOwnerReader,
-  passedAtDesk,
+  passedMedia,
   readEarlierPlaces,
   readMemberships,
   readTimelineClockPolicy,
@@ -889,6 +889,7 @@ type UntoldClock =
   | "catchUpCapMs"
   | "forkPauseBoundMs"
   | "wait"
+  | "agreement"
   | "slowestSpeedPercent"
   | "slowed"
   // A player is told their own of these, as `clockChanges`.
@@ -1404,7 +1405,7 @@ export class PostgreSqlCommandOwner {
 
   /**
    * What a player's words may name that the locked state does not say: whom their look shows, and
-   * what they passed at the desk. The act chosen is judged again when it is played.
+   * what they successfully uploaded. The act chosen is judged again when it is played.
    */
   private async surroundings(
     scope: RuntimeScope,
@@ -1415,7 +1416,7 @@ export class PostgreSqlCommandOwner {
     return {
       people: people.map(({ id, name }) => ({ id, name })),
       residents: residents.filter(({ silent }) => !silent),
-      passed: await passedAtDesk(this.client, worldAuthorization(context), scope),
+      passed: await passedMedia(this.client, worldAuthorization(context), scope),
     };
   }
 
@@ -1471,6 +1472,7 @@ export class PostgreSqlCommandOwner {
     if (!view.ok) return view;
 
     const fields = await lookFields({
+      waits: this,
       play,
       client: this.client,
       authorization,
@@ -3442,7 +3444,7 @@ export class PostgreSqlCommandOwner {
   }
 
   /**
-   * Takes a brought thing the media desk no longer keeps out of the world (issue 1930), as
+   * Takes a brought thing the world no longer keeps out of the world (issue 1930), as
    * `submitRule` runs a firing's command: under the system principal, fenced by the generation.
    */
   async withdrawGoneMedia(
@@ -3510,6 +3512,7 @@ export class PostgreSqlCommandOwner {
       scope,
       commandId,
       clock.simulationAnchor,
+      clock.wait?.commandId,
     );
     const endings = [];
     const scoreChanges = [];

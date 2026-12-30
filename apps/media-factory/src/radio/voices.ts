@@ -1,6 +1,6 @@
 // The voices a world may give its narrator and characters: stock voices Assetgrove binds to a speech
 // model. A look file can't bring a sample, a clone or anyone's own voice, because the library takes
-// none and the desk names no other.
+// none and the factory names no other.
 
 /** Decision: the model whose stock voices a style's bare name means, on the Vercel gateway. */
 export const SPEECH_MODEL = "deepgram/aura-2";
@@ -14,7 +14,7 @@ export const VOICE_STYLES: Readonly<Record<string, string>> = Object.freeze({
 });
 
 /**
- * Every speech model the desk speaks with on the Vercel gateway: its stock voices, and whether it
+ * Every speech model the factory speaks with on the Vercel gateway: its stock voices, and whether it
  * takes a delivery in plain words. The library exports no list, and refuses a voice it lacks.
  */
 export const STOCK_VOICES: Readonly<

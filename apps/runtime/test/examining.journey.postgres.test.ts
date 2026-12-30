@@ -81,7 +81,11 @@ const lighthouse = async (
       [CUT]: {
         kind: "act",
         act: { kind: "amount-divide", objectId: "beacon.axe-01" },
-        answers: { first: "4", a0_1: "0" },
+        // One who can't count the pile is asked every place a number could have.
+        answers: {
+          first: "4",
+          ...Object.fromEntries(Array.from({ length: 15 }, (_, place) => [`a0_${place + 1}`, "0"])),
+        },
       },
     },
   });
@@ -293,7 +297,7 @@ it.concurrent("is seen by whoever could see the player, characters included, and
   );
   const item = randomUUID();
   await read(
-    `INSERT INTO clockgrove.media_desk_items(tenant_id,world_id,principal_id,item_id,kind,state,words)
+    `INSERT INTO clockgrove.media_items(tenant_id,world_id,principal_id,item_id,kind,state,words)
        VALUES ($1,$2,$3,$4,'photo','words','A pier in the rain.')`,
     [...Object.values(guest!), item],
     guest!.principal_id,

@@ -109,7 +109,7 @@ export async function runWorldCommand(
   ports: WorldCommandPorts,
   ruleControl?: RuleControl,
   changesetId?: string,
-  /** The brought thing the world itself takes out, its desk item gone. */
+  /** The brought thing the world itself takes out, its media item gone. */
   goneThing?: ObjectId,
   /** The installed policy, once a control's step asked for it (`GamesUnreadError`). */
   asked?: Readonly<{ policy: InstalledPolicy }>,
@@ -693,11 +693,23 @@ export async function runWorldCommand(
         ) {
           const payload = command.payload;
           const { live: _live, ...snapshot } = locked;
-          return previewStakes(games?.games, (result) => {
-            const action = { ...command, payload: { ...payload, result } };
+          return previewStakes(games?.games, (result, warningActHash) => {
+            // Only the detached branch can use this simulated confirmation.
+            const action = {
+              ...command,
+              payload: {
+                ...payload,
+                result,
+                ...(warningActHash && { confirmCommandId: command.commandId }),
+              },
+            };
             const branch = { ...journalRequest, command: action };
             const admitted = admitVisitorAct({ ...request, command: action }, ports.visitors);
-            const step = perform(branch, snapshot, admitted);
+            const step = perform(
+              branch,
+              warningActHash ? { ...snapshot, warningActHash } : snapshot,
+              admitted,
+            );
             const settled = withGames(
               branch,
               snapshot,

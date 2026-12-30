@@ -1,3 +1,9 @@
+/**
+ * The reader unless the owner sets another. From Assetgrove's 25-board test: it read lettering
+ * exactly, misspelt signs included, where `openai/gpt-4.1-mini` misread 2 of 25.
+ */
+export const DEFAULT_READER = "google/gemini-3-flash";
+
 // Bump whenever the painting request or its acceptance rules change.
 export const PAINTING_RECIPE = 2;
 
@@ -58,6 +64,7 @@ export function visitorLabels(count: number, taken: Iterable<string>): string[] 
 export function paintingScene(
   { look, light, guestId, people }: PaintingAnswer,
   thingIds: readonly string[] = [],
+  edition: "turn" | "shipped" = "turn",
 ): PaintingScene | undefined {
   if (!look.ok || light === "dark") return;
   const own = new Set(thingIds);
@@ -74,7 +81,10 @@ export function paintingScene(
     groups.set(key, prior ? { ...thing, count: (prior.count ?? 1) + 1 } : thing);
   }
   const place = clean(look.name);
-  const ways = look.exits.map((exit) => clean(exit.destination ?? exit.name)).sort();
+  // A shipped scene is shared across visitors who remember different destinations.
+  const ways = look.exits
+    .map((exit) => clean(edition === "shipped" ? exit.name : (exit.destination ?? exit.name)))
+    .sort();
   const things = [...groups.values()].sort(compare);
   const others = people.filter((p) => p.id !== guestId && p.id !== look.selfId);
   const residents = others.filter((p) => p.kind === "inhabitant").map((p) => clean(p.name));
@@ -101,9 +111,17 @@ export async function paintingKey(
   pictureLookDigest: string,
   painterModel: string,
   recipe: number = PAINTING_RECIPE,
+  owner?: { worldId: string; holder: string },
 ) {
   const bytes = new TextEncoder().encode(
-    JSON.stringify(["painting", recipe, pictureLookDigest, painterModel, scene]),
+    JSON.stringify([
+      "painting",
+      recipe,
+      pictureLookDigest,
+      painterModel,
+      scene,
+      ...(owner ? [owner.worldId, owner.holder] : []),
+    ]),
   );
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");

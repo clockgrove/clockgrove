@@ -39,7 +39,7 @@ export function decodeVisitorMedia(event: unknown): VisitorMediaPayload {
     (payload.kind !== "recording" && payload.kind !== "photograph" && payload.kind !== "film")
   )
     throw new PartitionStateIntegrityError("malformed-document");
-  // A brought thing's play names its desk item, never its words.
+  // A brought thing's play names its media item, never its words.
   if ("mediaId" in payload) {
     if (
       typeof payload.mediaId !== "string" ||

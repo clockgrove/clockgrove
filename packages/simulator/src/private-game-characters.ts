@@ -18,7 +18,7 @@ export type CharacterAnswer = { readonly text: string } | { readonly refused: "b
 interface ReplyAct {
   readonly act?: WordAct;
   readonly fetched?: string;
-  /** The desk ids of the brought photos and recordings the model answered from, if any. */
+  /** The world ids of the brought photos and recordings the model answered from, if any. */
   readonly recalled?: readonly string[];
 }
 

@@ -336,7 +336,7 @@
         },
         {
           "name": "visitor.outcome",
-          "description": "A private game reached its outcome.",
+          "description": "A game this player is in reached its outcome.",
           "delivery": [
             "poll",
             "push"
@@ -371,6 +371,57 @@
               "outcome"
             ],
             "additionalProperties": false
+          }
+        },
+        {
+          "name": "visitor.perception",
+          "description": "Each item this player perceives, as in play_look. Resume with the last cursor.",
+          "delivery": [
+            "poll",
+            "push"
+          ],
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "token": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "token"
+            ],
+            "additionalProperties": false
+          },
+          "payloadSchema": {
+            "type": "object",
+            "properties": {
+              "category": {
+                "type": "string",
+                "minLength": 1
+              },
+              "eventIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "private": {
+                "const": true
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1
+              },
+              "speech": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "category",
+              "eventIds"
+            ]
           }
         },
         {

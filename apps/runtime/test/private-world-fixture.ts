@@ -7,6 +7,13 @@ const OWNER_CEILING = `'{"version":1,"allowedCategories":["public_scene","conver
 /** The person who starts the private world: a player of the town, not one of its owners. */
 export const PERSON = "outsider-session-token";
 
+export function privatePersona(town: NativeWorldOwner, worldId: string, who?: typeof PERSON) {
+  const principal = who === PERSON ? "principal-outsider" : "principal-runtime";
+  return town.sql(
+    `SELECT DISTINCT persona_id FROM clockgrove.world_memberships WHERE world_id='${worldId}' AND principal_id='${principal}'`,
+  );
+}
+
 /**
  * A world a player of `town` starts over HTTP, as the harness drives a town: the same routes under
  * the private world's scope. Calls are the town owner's unless they name PERSON: with `invited`

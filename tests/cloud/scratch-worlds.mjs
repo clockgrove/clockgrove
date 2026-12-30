@@ -268,7 +268,12 @@ export async function scratchWorld(pin, manifest = scratchManifest, world = harb
 
 // Asynchronous, so plans and refusals run at once.
 export async function planDeploy(...args) {
+  return planDeployWithEnv({}, ...args);
+}
+
+export async function planDeployWithEnv(env, ...args) {
   const child = spawn(process.execPath, ["scripts/world-deploy.mjs", ...args, "--plan"], {
+    env: { ...process.env, ...env },
     cwd: root,
     stdio: ["ignore", "pipe", "pipe"],
   });

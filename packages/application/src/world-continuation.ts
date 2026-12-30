@@ -1,7 +1,7 @@
 import type { AttributionEnvelope, CommandEnvelope, CommandId } from "@clockgrove/contracts";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import type { GamePerson } from "@clockgrove/domain";
-import type { WorldContinuation } from "@clockgrove/kernel";
+import type { GameWorld, WorldContinuation } from "@clockgrove/kernel";
 import { canonicalBytes, settledContinuation, sha256Hex } from "@clockgrove/kernel";
 
 import { TRUSTED_ID_PREFIX } from "./authority-decision.js";
@@ -45,6 +45,7 @@ export interface GamesBefore {
   /** The world time the command began at. */
   readonly from: bigint;
   /** One fact per listener, transition and sound until the command settles. */
+  readonly residentActs?: GameWorld["residentActs"];
   readonly hearings: readonly (GamePerson & {
     is: "sound-stopped" | "sound-returned";
     sound: string;

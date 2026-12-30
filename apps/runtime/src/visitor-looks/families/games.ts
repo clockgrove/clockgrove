@@ -49,6 +49,11 @@ async function scoreWitnesses(read: SightedRead) {
   if (!state.games) return seen;
   const request = (source: EndedGame["source"]) => {
     if (!source || samePerson(source, player)) return;
+    if (source.departure) {
+      wanted.add(source.departure.eventId);
+      const left = BigInt(source.departure.sequence);
+      if (left <= after) after = left - 1n;
+    }
     wanted.add(source.eventId);
     const sequence = BigInt(source.sequence);
     if (sequence <= after) after = sequence - 1n;
@@ -88,6 +93,7 @@ async function scoreWitnesses(read: SightedRead) {
           const actor = source.attribution?.personaId;
           const id =
             subject?.personId ??
+            ("actorId" in frame ? frame.actorId : undefined) ??
             said?.id ??
             ("speech" in frame ? frame.speech.speakerPersonaId : undefined) ??
             (people?.some((p) => p.kind === "persona" && p.personaId === actor)
@@ -95,7 +101,8 @@ async function scoreWitnesses(read: SightedRead) {
               : undefined);
           if (!id) return;
           const name =
-            source.attribution?.principalId === "game-character"
+            source.attribution?.principalId === "game-character" ||
+            ("actorId" in frame && frame.actorId === id)
               ? (installed.policy.entities.find((e) => e.id === id)?.name ?? id)
               : read.person(id).name;
           seen.set(source.eventId, { id, name, text: frame.description });
@@ -252,16 +259,8 @@ export const gamesLookFamily: LookFamily<"games"> = {
       const player = { ...visitor, principalId: authorization.principalId };
       const sight = { ...read.sight, current: { state, possessions: read.sight.possessions } };
       // Select the same first eligible game without running a walkthrough or screen twice.
-      const select = (level: GameHintLevel, progress?: HintProgress) =>
-        gameHint(
-          installed.policy.games,
-          state.games,
-          player,
-          level,
-          gameId,
-          progress && ((game, open) => walkthroughHint(read, game, open, level, progress)),
-          sight,
-        );
+      const select = (level: GameHintLevel, text?: string) =>
+        gameHint(installed.policy.games, state.games, player, level, gameId, () => text, sight);
       const first = select(requested ?? "nudge");
       if (!first.ok) return recordedHint(read, first, requested ?? "nudge", gameId, model);
       const id = first.hint.gameId;
@@ -286,9 +285,14 @@ export const gamesLookFamily: LookFamily<"games"> = {
       };
       const next = await nextHintLevel(read, id, progress, state.simulationTime);
       const level = requested ?? next;
+      const declaration = installed.policy.games?.find((g) => g.id === open?.game);
+      const text =
+        open && declaration?.walkthroughHints
+          ? await walkthroughHint(read, declaration, open, level, progress)
+          : undefined;
       return recordedHint(
         read,
-        select(level, progress),
+        select(level, text),
         level,
         id,
         model,

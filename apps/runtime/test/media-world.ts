@@ -20,7 +20,7 @@ import {
 } from "../local/world.js";
 import { sweepPlayerMedia } from "../src/expired-media.js";
 import { eventClient } from "./guest-shared-world.js";
-import type { standInDesk } from "./media-desk-stand-in.js";
+import type { standInMedia } from "./player-media-stand-in.js";
 import { withClient } from "./world-fixture.js";
 
 const VISITORS = "policies/visitors.json";
@@ -115,7 +115,7 @@ export async function exchange(url: string, init: RequestInit): Promise<Answer> 
 
 /** A real dev:world (PostgreSQL, workerd, HTTP and /mcp) with a recorded check slot, for one journey. */
 export async function mediaWorld(
-  desk: Awaited<ReturnType<typeof standInDesk>>,
+  uploads: Awaited<ReturnType<typeof standInMedia>>,
   bringing: object,
   journey: (world: MediaWorld) => Promise<void>,
   options: Partial<LocalWorldOptions> = {},
@@ -136,7 +136,7 @@ export async function mediaWorld(
         sessionMs: 5 * 60_000,
         privateGameDirectory: games,
         onRuntimeLog: (line) => logs.push(line),
-        playerMedia: desk.playerMedia,
+        playerMedia: uploads.playerMedia,
         ...options,
       },
       ready.resolve,
@@ -156,7 +156,7 @@ export async function mediaWorld(
         async cleanup() {
           await sweepPlayerMedia(
             (run) => withClient(fixture.environment, run),
-            desk.playerMedia.bucket,
+            uploads.playerMedia.bucket,
           );
         },
         live,

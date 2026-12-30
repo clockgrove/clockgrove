@@ -342,7 +342,9 @@ export function actionScope(
     ({ trigger }) => trigger.kind !== "threshold" || trigger.quantity !== "thing.held",
   );
   const conditions = new Set<GameCondition["is"]>();
+  const acts = new Set<string>();
   function visit(c: GameCondition) {
+    if (c.is === "acted") acts.add(c.act);
     if (c.is === "not") visit(c.of);
     else if (c.is === "all" || c.is === "any") c.of.forEach(visit);
     else conditions.add(c.is);
@@ -380,6 +382,7 @@ export function actionScope(
     policy.playerNeeds
   );
   const needed =
+    acts.size ||
     assistance ||
     policy.playerNeeds ||
     policy.holdings ||
@@ -406,6 +409,7 @@ export function actionScope(
       ].includes(kind)
     )
       return false;
+    if (acts.has(kind)) return true;
     if (words && ["examine", "read", "teach", "whisper"].includes(kind)) return !asks;
     if (allActs || (rules && type === "visitor.mobility")) return true;
     if (type === event || (policy.playerNeeds && type === "visitor.care")) return true;
@@ -418,9 +422,11 @@ export function actionScope(
         game.tests?.some(({ act }) => act.kind === "sensed" && act.sense === kind)
       );
     if (type === "visitor.sense") return light || tested("sensed");
+    if (kind === "give" || kind === "accept-gift" || kind === "bar" || kind === "brace")
+      return true;
     if (type === "visitor.mobility") return kind !== "put" || contents || policy.carrying;
     if (type === "visitor.use" || type === "visitor.tear") return use;
-    if (["fasten", "unfasten", "force", "brace"].includes(kind))
+    if (["fasten", "unfasten", "force"].includes(kind))
       return policy.fastenings?.length || policy.carrying;
     if (kind.startsWith("amount-")) return conditions.has("amount");
     if (kind === "say" && type === "visitor.say") return true;

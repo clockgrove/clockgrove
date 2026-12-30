@@ -66,7 +66,7 @@ export const ALLOWED = new Map([
     "Guest admission (issue 1761) inserts a guest's own memberships with ON CONFLICT DO NOTHING, so a membership the guest already holds, revoked or banned included, is never re-granted. It reads no row.",
   ],
   [
-    "clockgrove.copy_town_membership(text,text,text,text):world_memberships",
+    "clockgrove.copy_town_membership(text,text,text,text,text):world_memberships",
     "Entering a private world (issue 2165) inserts a person's own town memberships, themselves read through the rule, with ON CONFLICT DO NOTHING, so a membership they already hold there, revoked or banned included, is never re-granted.",
   ],
   [
@@ -122,6 +122,10 @@ export const BANS = new Map([
 // function's body cannot change without this list changing, under review. A failure prints the
 // statement's digest.
 export const PINNED = new Map([
+  [
+    "563f08c310886968e4c3be15f32203e5",
+    "Nullable pending_entry records the prior rights until visitor.join settles.",
+  ],
   ["47540bb7823334a68d0a8371fcbbbd9e", "CREATE TABLE: its columns and the ban-revokes CHECK"],
   ["b40ea0051dd5ad2f5b9fb70075b22b6c", "ALTER TABLE … FORCE ROW LEVEL SECURITY"],
   ["d6e52d9b6e756405a6c6d8486b0fff08", "ALTER TABLE … ENABLE ROW LEVEL SECURITY"],

@@ -8,7 +8,7 @@ import {
   type WhyPanel,
   whyPanels,
 } from "@clockgrove/client";
-import type { MakingJobs as Desk, PassHolder } from "../making.js";
+import type { MakingJobs, PassHolder } from "../making.js";
 import type { MakeReference, MakeRequest, PaintingShelf, ReadRequest } from "../ports.js";
 import { castOf } from "../visitors.js";
 import { AI_LABEL, createCheck, digestOf, oneAtATime, sha256, type Unmade } from "./check.js";
@@ -46,7 +46,7 @@ export interface WhyStrips {
 }
 
 export interface WhyStripsDeps {
-  readonly desk: Pick<Desk, "make" | "read" | "makers" | "countPainting">;
+  readonly factory: Pick<MakingJobs, "make" | "read" | "makers" | "countPainting">;
   readonly look: Look | undefined;
   readonly shelf: PaintingShelf;
   readonly qualification?: { model: string | undefined };
@@ -330,7 +330,7 @@ function compare(panels: readonly Panel[], form: Form | null): Verdict {
   return JSON.stringify(panels) === JSON.stringify(form.panels) ? "match" : "mismatch";
 }
 
-/** The strip the reader is tried on, drawn by code: fixed by the desk, a mystery panel among it. */
+/** The strip the reader is tried on, drawn by code: fixed by the factory, a mystery panel among it. */
 const BOARD = factsOf([
   {
     caption: "Ann hit the Jar with the Spoon.",
@@ -347,7 +347,7 @@ export function createWhyStrips(deps: WhyStripsDeps): WhyStrips {
   const lookDigest = digestOf(look);
   const check = createCheck<Form>({
     ...(deps.qualification && { qualification: deps.qualification }),
-    desk: deps.desk,
+    factory: deps.factory,
     shelf: deps.shelf,
     ...(deps.deadlineMs === undefined ? {} : { deadlineMs: deps.deadlineMs }),
     board: async () => readRequest(await rendered(BOARD, undefined)),

@@ -74,7 +74,7 @@ it("names what an undo does with every store of a world", async () => {
     const images = () =>
       sql("SELECT count(*) FROM clockgrove.undo_images WHERE timeline_id = 'timeline-a'");
     expect(await images()).not.toBe("0");
-    await sql(`INSERT INTO clockgrove.media_desk_gone (tenant_id, world_id, item_id, principal_id)
+    await sql(`INSERT INTO clockgrove.media_gone (tenant_id, world_id, item_id, principal_id)
       VALUES (${A}, 'photo', 'principal-a')`);
     expect(await images()).toBe("0");
 
@@ -338,6 +338,9 @@ it("groups a turn only with the words it answers, and undoes with nothing of its
     await attempt("reserved");
     await delivered("told-since");
     await waiting("since", "principal-a2");
+    await sql(`INSERT INTO clockgrove.media_shelf
+      (tenant_id,world_id,kind,key,dispatch,origin_world,budget_world,state,ceiling,spent,frame,personas,things,place,light,scene)
+      VALUES ('tenant-a','world-a','painting','before-undo',gen_random_uuid(),'world-a','world-a','kept',10,8,'picture','{}','{}','door','daylight','{}')`);
     const opened = {
       ...{ tenantId: "tenant-a", timelineId: "timeline-a", commandId: "undo" },
       route: { partitionId: "partition-a" },
@@ -356,6 +359,11 @@ it("groups a turn only with the words it answers, and undoes with nothing of its
       acts: 1,
       engine: { modelCalls: 0, sent: 2 },
     });
+    expect(
+      await sql(
+        "SELECT convert_from(frame,'UTF8') FROM clockgrove.media_shelf WHERE key='before-undo'",
+      ),
+    ).toBe("picture");
     expect(await sql(`SELECT value FROM ${thing}`)).toBe(was);
     expect(
       await sql(`SELECT string_agg(command_id || ' ' || coalesce(refusal ->> 'code', 'waits'), ', ' ORDER BY place)

@@ -39,9 +39,9 @@ it("passes pnpm run check and pnpm run db:verify after either merge order", {
     ),
     upgrade(
       1,
-      "index-tickets",
-      "25_media_desk_tickets.sql",
-      "tickets_probe ON clockgrove.media_desk_tickets (tenant_id)",
+      "index-uploads",
+      "25_media_uploads.sql",
+      "uploads_probe ON clockgrove.media_uploads (tenant_id)",
     ),
   ]);
   const orders = await Promise.all(

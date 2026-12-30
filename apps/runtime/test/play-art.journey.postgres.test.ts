@@ -54,9 +54,18 @@ it("paints the visitor's look and only their recent perceptions through the budg
       const painting = { token, turnMedia: "painting", presents: "pictures" };
       const madeArt = async (ask: typeof painting) => {
         await tool("play_look", ask);
-        if (content()[0].text.endsWith("The world took too long.")) {
+        if (
+          content()[0].text.endsWith("The world took too long.") ||
+          content()[0].text.includes("still painting")
+        ) {
           await expect
-            .poll(() => sql("SELECT count(*) FROM clockgrove.world_media WHERE pending"))
+            .poll(() =>
+              sql(
+                ask.turnMedia === "painting"
+                  ? "SELECT count(*) FROM clockgrove.media_shelf WHERE state='making'"
+                  : "SELECT count(*) FROM clockgrove.world_media WHERE pending",
+              ),
+            )
             .toBe("0");
           const jobs = inputs.length;
           await tool("play_look", ask);

@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { onTestFinished } from "vitest";
-import recorded from "../apps/media-desk/test/fixtures/recorded-http.json" with { type: "json" };
 import { gatewayTranscriber } from "../apps/media-factory/src/adapters/transcription.ts";
-import { standInDesk } from "../apps/runtime/test/media-desk-stand-in.ts";
+import recorded from "../apps/media-factory/test/fixtures/recorded-http.json" with { type: "json" };
+import { standInMedia } from "../apps/runtime/test/player-media-stand-in.ts";
 
 const bin = process.env.PATH.split(path.delimiter)
   .map((p) => path.join(p, "gidx"))
@@ -48,7 +48,7 @@ export async function services() {
     billing: { kind: "duration", microusdPerMinute: 0 },
     fetch: async () => Response.json(recorded.deepgram),
   }).transcribe(new Uint8Array([1]), { signal: new AbortController().signal });
-  const desk = standInDesk((kind) => (kind === "sound" ? track.text : "A harbour wall."));
-  desk.state.times = track.times;
-  return { desk, server, secret, client, stop, requests };
+  const uploads = standInMedia((kind) => (kind === "sound" ? track.text : "A harbour wall."));
+  uploads.state.times = track.times;
+  return { uploads, server, secret, client, stop, requests };
 }

@@ -2,7 +2,7 @@
 // test-seconds: 20
 // test-claim: Guest MCP finds timed speech by sight in the configured scope and survives a lost server.
 import { expect, it } from "vitest";
-import { fixture } from "../apps/media-desk/test/recorded.ts";
+import { fixture } from "../apps/media-factory/test/recorded.ts";
 import { mediaSearchIndex } from "../apps/runtime/src/media-search-index.ts";
 import { mediaWorld } from "../apps/runtime/test/media-world.ts";
 import { broughtObjectId } from "../packages/application/src/index.ts";
@@ -10,14 +10,14 @@ import { services } from "./media-search-services.mjs";
 
 for (const search of ["room", "world"]) {
   it(`finds a timed recording through guest MCP with ${search} scope and keeps play available`, async () => {
-    const { desk, server, secret, stop, requests } = await services();
+    const { uploads, server, secret, stop, requests } = await services();
     const bringing = {
       level: "full",
       ...(search === "world" && { search }),
       recording: { becomes: "a tape", needsPlayer: false, perVisitor: 2, worldTotal: 3 },
     };
     await mediaWorld(
-      desk,
+      uploads,
       bringing,
       async ({ live, app, withSqlClient }) => {
         const guest = await app();

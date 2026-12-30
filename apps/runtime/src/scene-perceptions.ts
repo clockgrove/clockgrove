@@ -186,6 +186,7 @@ import { scenePositions } from "./scene-positions.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { describeTogether, isTogether } from "./scene-together.js";
 import { describeTradeLapse, tradeSideWords } from "./scene-trades.js";
+import { describeHearing } from "./visitor-hearing.js";
 import { behaviorPolicyOf, secretElementsOf } from "./visitors.js";
 import { owesMove, skipRequests, turnKey } from "./waiting-news.js";
 import {
@@ -695,6 +696,8 @@ export interface TransitionSubject {
 
 /** The event a perception is of; what a listener alone heard names no more of its own. */
 export type PerceivedSource = {
+  readonly hearing?: ReturnType<ReturnType<typeof describeHearing>>;
+  readonly outcome?: "won" | "ended";
   readonly eventId: string;
   readonly wait?: string;
   readonly residentSpeaker?: ReturnType<typeof residentPlayer>;
@@ -904,6 +907,7 @@ export async function readScenePerceptions(
         /** Who asked a resident for this act, when this player asked or heard it asked. */
         asker?: string,
       ): void;
+      readonly describeHearings?: boolean;
       hearing?(id: string, sequence: bigint): void;
       replayed?(event: StoredEvent, before: WorldState, state: WorldState): void;
       joined(sequence: bigint): void;
@@ -1251,6 +1255,7 @@ export async function readScenePerceptions(
   const last = request.notebook?.through ?? (page && page.through < head ? page.through : head);
   const observerId = `scene:${personaId}`;
   const hearings: {
+    hearing?: PerceivedSource["hearing"];
     eventId: string;
     sequence: bigint;
     simulationTime: bigint;
@@ -1265,7 +1270,12 @@ export async function readScenePerceptions(
         ? []
         : undefined
       : sensing && (await unlessRefused(visitorHeard(client, caller, visitorScope, last)));
-  for (const { change, sequence, simulationTime, spaceId } of heard ?? []) {
+  const describe =
+    sensing && heard?.length && request.guestEvidence?.describeHearings
+      ? describeHearing(sensing, state)
+      : undefined;
+  for (const row of heard ?? []) {
+    const { change, sequence, simulationTime, spaceId } = row;
     // Public replay may have a gap, but these hearings already belong to this listener.
     // One extra record tells the socket to resume after the page is acknowledged.
     // A shared guest's read (`after`) has no page: it reports every hearing since its last call.
@@ -1281,6 +1291,7 @@ export async function readScenePerceptions(
         : `${change.text.slice(0, available - 1).replace(/[\uD800-\uDBFF]$/u, "")}…`;
     request.guestEvidence?.hearing?.(change.eventId, sequence);
     hearings.push({
+      hearing: describe?.(row),
       eventId: change.eventId,
       sequence,
       simulationTime,
@@ -1292,8 +1303,9 @@ export async function readScenePerceptions(
   let nextHearing = 0;
   const hearThrough = async (through: bigint) => {
     while (nextHearing < hearings.length && hearings[nextHearing]!.sequence <= through) {
-      const { eventId, sequence, simulationTime, description, spaceId } = hearings[nextHearing++]!;
-      await emit(sequence, { eventId }, "hearing", {
+      const { eventId, sequence, simulationTime, description, spaceId, hearing } =
+        hearings[nextHearing++]!;
+      await emit(sequence, { eventId, ...(hearing && { hearing }) }, "hearing", {
         protocolVersion: 1,
         type: "perception",
         cursor: position(sequence),
@@ -1686,18 +1698,23 @@ export async function readScenePerceptions(
     const ending = event.type === VISITOR_COMMONS ? gameEndingOf(event.payload) : undefined;
     const ownEnding = !watching && ending && gameEndingFor(ending, identity);
     if (ownEnding) {
-      await emit(event.partitionSequence, event, "game", {
-        protocolVersion: 1,
-        type: "perception",
-        cursor: position(event.partitionSequence),
-        resolverVersion: "visitor-game@1",
-        reasonCode: "direct-target",
-        modality: "social",
-        simulationTime: event.simulationTime,
-        spaceId,
-        detailLevel: "full",
-        description: gameNotice(ownEnding),
-      });
+      await emit(
+        event.partitionSequence,
+        { ...event, outcome: ownEnding.result === "win" ? "won" : "ended" },
+        "game",
+        {
+          protocolVersion: 1,
+          type: "perception",
+          cursor: position(event.partitionSequence),
+          resolverVersion: "visitor-game@1",
+          reasonCode: "direct-target",
+          modality: "social",
+          simulationTime: event.simulationTime,
+          spaceId,
+          detailLevel: "full",
+          description: gameNotice(ownEnding),
+        },
+      );
       continue;
     }
     const opening = event.type === VISITOR_COMMONS && turnOpening(event.payload);
@@ -1774,7 +1791,7 @@ export async function readScenePerceptions(
         const description = sender
           ? {
               owner: "The world's owner deleted something you brought. It is gone.",
-              desk: "The world's owner deleted something you brought. It is gone.",
+              world: "The world's owner deleted something you brought. It is gone.",
               bringer: "You deleted something you brought. It is gone.",
               tear: "Something you brought was torn up. Its file and words are gone.",
             }[by]
@@ -3281,21 +3298,24 @@ export async function readScenePerceptions(
         >((modality) => {
           if (modality === "sight" ? !(sight && lit && room === spaceId) : !hearing) return [];
           if (!policy) {
-            if (!visitors || event.type !== VISITOR_USE || !actingPersona) return [];
             const local = room === spaceId;
-            if (
-              !local &&
-              !hearsBeyond(
-                state,
-                visitors,
-                policy,
-                anchor,
-                room,
-                actingPersona,
-                VISITOR_SOUNDS.noise.carries,
+            // A local damage notice needs no acting visitor. Only visitor sounds carry farther.
+            if (!notice || !local) {
+              if (!visitors || event.type !== VISITOR_USE || !actingPersona) return [];
+              if (
+                !local &&
+                !hearsBeyond(
+                  state,
+                  visitors,
+                  policy,
+                  anchor,
+                  room,
+                  actingPersona,
+                  VISITOR_SOUNDS.noise.carries,
+                )
               )
-            )
-              return [];
+                return [];
+            }
             return [
               {
                 room,

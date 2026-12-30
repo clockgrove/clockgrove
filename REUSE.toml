@@ -123,33 +123,33 @@ SPDX-License-Identifier = "MIT"
 # Real iPhone samples from the exifr and music-metadata test suites; see provenance.json.
 [[annotations]]
 precedence = "override"
-path = "apps/media-desk/test/fixtures/heic-iphone7.heic"
+path = "apps/media-factory/test/fixtures/heic-iphone7.heic"
 SPDX-FileCopyrightText = "2020 Mike Kovařík, Mutiny.cz"
 SPDX-License-Identifier = "MIT"
 
 [[annotations]]
 precedence = "override"
-path = "apps/media-desk/test/fixtures/voice-memo.m4a"
+path = "apps/media-factory/test/fixtures/voice-memo.m4a"
 SPDX-FileCopyrightText = "2026 Borewit"
 SPDX-License-Identifier = "MIT"
 
-# provenance.json: libheif-js's licence text, shipped with the media desk (owner decision on issue 1926).
+# provenance.json: libheif-js's licence text, shipped with the media factory (owner decision on issue 1926).
 [[annotations]]
 precedence = "override"
-path = ["apps/media-desk/licenses/libheif-js-LICENSE.txt", "LICENSES/LGPL-3.0-or-later.txt"]
+path = ["apps/media-factory/licenses/libheif-js-LICENSE.txt", "LICENSES/LGPL-3.0-or-later.txt"]
 SPDX-FileCopyrightText = "2007 Free Software Foundation, Inc. <https://fsf.org/>"
 SPDX-License-Identifier = "LGPL-3.0-or-later"
 
-# provenance.json: the LGPL licence texts shipped with the media desk for Assetgrove's sound packages (owner decision on PR 2064).
+# provenance.json: the LGPL licence texts shipped with the media factory for Assetgrove's sound packages (owner decision on PR 2064).
 [[annotations]]
 precedence = "override"
-path = ["apps/media-desk/licenses/audio-encode-mp3-LICENSE.lame.txt", "LICENSES/LGPL-2.0-or-later.txt"]
+path = ["apps/media-factory/licenses/audio-encode-mp3-LICENSE.lame.txt", "LICENSES/LGPL-2.0-or-later.txt"]
 SPDX-FileCopyrightText = "1991 Free Software Foundation, Inc."
 SPDX-License-Identifier = "LGPL-2.0-or-later"
 
 [[annotations]]
 precedence = "override"
-path = ["apps/media-desk/licenses/mpg123-LICENSE.txt", "LICENSES/LGPL-2.1-only.txt"]
+path = ["apps/media-factory/licenses/mpg123-LICENSE.txt", "LICENSES/LGPL-2.1-only.txt"]
 SPDX-FileCopyrightText = "1991, 1999 Free Software Foundation, Inc."
 SPDX-License-Identifier = "LGPL-2.1-only"
 

@@ -6,11 +6,12 @@
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
 import { eventClient, guestWorlds } from "./guest-shared-world.js";
+import { truthOf } from "./world-fixture.js";
 
 it("removes a player through play tools and admits them again only by fresh invitation", async ({
   onTestFinished,
 }) => {
-  const { call, world } = await (await guestWorlds(onTestFinished))("town", true);
+  const { call, world, fixture } = await (await guestWorlds(onTestFinished))("town", true);
   const ok = async (name: string, args: Record<string, unknown> = {}) => {
     const { error, text, value } = await call(name, args);
     expect(error, text).toBe(false);
@@ -37,8 +38,22 @@ it("removes a player through play tools and admits them again only by fresh invi
     return JSON.parse((content as { text: string }[])[0]!.text);
   };
   const watch = await ok("play_invite", { token: own.token, kind: "watch" });
+  // Give this body the town persona recorded by admissions before the database upgrade.
+  const sql = truthOf(fixture as never);
+  await sql(`
+    CREATE FUNCTION clockgrove.record_town_persona() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      NEW.persona_id := '${other.personaId}';
+      RETURN NEW;
+    END $$;
+    CREATE TRIGGER record_town_persona BEFORE INSERT ON clockgrove.world_memberships
+      FOR EACH ROW WHEN (NEW.world_id = '${own.world.worldId}')
+      EXECUTE FUNCTION clockgrove.record_town_persona();
+  `);
   const friend = await ok("play_join", { token: other.token, invitation: own.invitation });
+  await sql("DROP FUNCTION clockgrove.record_town_persona() CASCADE");
   const { token, personaId } = friend;
+  expect(personaId).toBe(other.personaId);
   expect(await asOwner(own.world, personaId)).toMatchObject({
     ok: false,
     code: "authorization_refused",
@@ -91,7 +106,7 @@ it("removes a player through play tools and admits them again only by fresh invi
   expect((await call("play_join", { invitation: watch.invitation })).value.error).toBe(
     "not-invited",
   );
-  const { invitation } = await ok("play_invite", { token: own.token });
+  const { invitation } = await ok("play_invite", { token: own.token, personId: personaId });
   expect((await ok("play_join", { token, invitation })).personaId).toBe(personaId);
   await ok("play_leave", { token });
   expect((await ok("play_remove", { token: own.token, personId: personaId })).removed).toBe(true);

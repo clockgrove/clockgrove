@@ -41,6 +41,12 @@ BEGIN
       VALUES (hostile,clockgrove.media_world_digest(hostile,hostile),gen_random_uuid());
     INSERT INTO clockgrove.world_media(tenant_id,world_id,dispatch,holder,medium,moment,ceiling,budget_world)
       VALUES (hostile, hostile, '00000000-0000-0000-0000-000000000001', 'viewer', 'picture', 'turn', 1, hostile);
+    INSERT INTO clockgrove.media_shelf_withdrawals VALUES (hostile, hostile, 'withdrawn');
+    INSERT INTO clockgrove.media_shelf
+      (tenant_id,world_id,kind,key,dispatch,origin_world,budget_world,state,ceiling,spent,frame,
+       personas,things,place,light,scene)
+      VALUES (hostile,hostile,'painting','scene',gen_random_uuid(),hostile,hostile,'kept',1,1,'frame',
+              '{}','{}','hall','day','{}');
     INSERT INTO clockgrove.pilot_world_budgets VALUES (hostile, hostile, 1);
     INSERT INTO clockgrove.pilot_turn_budgets VALUES (hostile, 'session', 'message', 1);
     INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id)
@@ -128,9 +134,6 @@ BEGIN
     ) VALUES (
       hostile, 'principal-a', 'workspace-membership-' || hostile, ARRAY['member'], ARRAY['read']
     );
-    -- The media queue key uses the world digest, so changing tenant_id alone would collide.
-    INSERT INTO clockgrove_birth.expired_media (tenant_id, digest, sender, upload, subject)
-    VALUES (hostile, clockgrove.media_world_digest(hostile, 'gone'), 'principal-a', false, 'item-a');
 
     -- World birth rows: the seeded tenant-a row of each birth table, re-keyed to this tenant.
     -- Parents come first so foreign keys hold. Requires seed.sql to have run.
