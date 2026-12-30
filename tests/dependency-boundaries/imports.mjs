@@ -38,11 +38,11 @@ const cases = [
   ["text-client-uses-only-client-sdk", "packages/client/text/probe.ts", application],
   ["application-defines-persistence-ports", "packages/application/src/probe.ts", adapter],
   ["application-depends-only-inward", "packages/application/src/probe.ts", client],
-  ["persistence-points-inward", persistence, kernel],
+  ["persistence-no-outward-imports", persistence, kernel],
   ["no-pendulum-dependencies", persistence, "pendulum"],
   ["contracts-have-no-outward-dependencies", "packages/contracts/src/probe.ts", application],
 ];
-const domainRule = "persistence-domain-types-only";
+const domainRule = "persistence-points-inward";
 assert.deepEqual(
   new Set(forbidden.map(({ name }) => name)),
   new Set([...cases.map(([name]) => name), domainRule]),

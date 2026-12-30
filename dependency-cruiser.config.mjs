@@ -12,6 +12,7 @@ const applicationSource = "^packages/application/src(?:/|$)";
 const persistenceSource = "^packages/persistence/src(?:/|$)";
 const applicationBoundarySource =
   "^(?:packages/application/src|tests/dependency-boundaries/forbidden-application-to-persistence\\.ts)(?:/|$)";
+const persistenceOutward = "^(?:apps|packages/(?!contracts|application|persistence)[^/]+)(?:/|$)";
 const persistenceBoundarySource =
   "^(?:packages/persistence/src|tests/dependency-boundaries/forbidden-persistence-outward\\.ts)(?:/|$)";
 const domainBoundarySource = "^packages/domain/(?:src|test/negative-boundaries)(?:/|$)";
@@ -234,14 +235,18 @@ export const forbidden = [
       "Persistence may import types from domain, never values. Runtime and other outward layers remain forbidden.",
     from: { path: persistenceBoundarySource },
     to: {
-      path: "^(?:apps|packages/(?!contracts|application|persistence|domain(?:/|$))[^/]+)(?:/|$)",
+      path: persistenceOutward,
+      dependencyTypesNot: ["type-only"],
     },
   },
   {
-    name: "persistence-domain-types-only",
+    name: "persistence-no-outward-imports",
     severity: "error",
     from: { path: persistenceBoundarySource },
-    to: { path: "^packages/domain(?:/|$)", dependencyTypesNot: ["type-only"] },
+    to: {
+      path: persistenceOutward,
+      pathNot: "^packages/domain(?:/|$)",
+    },
   },
   {
     name: "no-pendulum-dependencies",
