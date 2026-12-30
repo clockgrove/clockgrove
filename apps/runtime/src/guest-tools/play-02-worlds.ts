@@ -14,6 +14,7 @@ defineSharedTool<Entering>({
   run: async (_shared, args, context) => {
     const token = await tokenOf(args.token, args.guest, context);
     if (!token) throw refuse("Use the player's token or program guest name.");
+    await context.reportFor?.(token);
     const worlds = [];
     for (const world of await playerWorlds(context, token)) {
       const { name, worldId, keeper, lastVisit, watching } = world;

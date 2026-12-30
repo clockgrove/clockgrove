@@ -29,6 +29,23 @@ interface VisitorRead<Name extends keyof VisitorReads, Query> {
   ) => Promise<{ readonly answer: unknown; readonly ok: boolean }>;
 }
 
+/** Only routes explicitly open to watchers may fall back to the observation grant. */
+export function authorizeVisitor(
+  server: RouteServer,
+  identified: Parameters<RouteServer["authenticator"]["authorize"]>[0],
+  metadata: ReturnType<typeof readMetadata>,
+  right: GrantRight,
+) {
+  return server.authenticator
+    .authorize(identified, metadata, right.grant, right.access)
+    .catch(async (error: unknown) => {
+      if (!right.watchers || !(error instanceof AuthorizationRefusedError)) throw error;
+      const observer = await server.authenticator.authorize(identified, metadata, OBSERVE_GRANT);
+      if (!isWorldWatcher(observer)) throw error;
+      return observer;
+    });
+}
+
 /** Answers what a visitor reads of the world they are in. */
 export async function visitorRead<Name extends keyof VisitorReads, Query = undefined>(
   server: RouteServer,
@@ -50,14 +67,7 @@ export async function visitorRead<Name extends keyof VisitorReads, Query = undef
     const { version: _version, ...scope } = decodeObservationRequest(body);
     const metadata = readMetadata(identified.correlationHeader);
     note.ids = { ...scope, ...metadata };
-    const authorized = await server.authenticator
-      .authorize(identified, metadata, right.grant, right.access)
-      .catch(async (error: unknown) => {
-        if (!right.watchers || !(error instanceof AuthorizationRefusedError)) throw error;
-        const observer = await server.authenticator.authorize(identified, metadata, OBSERVE_GRANT);
-        if (!isWorldWatcher(observer)) throw error;
-        return observer;
-      });
+    const authorized = await authorizeVisitor(server, identified, metadata, right);
     const context = deletionReads.has(request)
       ? { ...authorized, [deletionReceipt]: true }
       : authorized;

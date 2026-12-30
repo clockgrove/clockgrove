@@ -1,10 +1,10 @@
 // test-tier: 1
-// test-seconds: 3.8
-// test-claim: A storyteller reports a living act and misunderstood words beside engine calls without charging the engine or exposing conversation.
+// test-seconds: 15
+// test-claim: Living apps and watchers report play and append calls once without changing play, engine costs or conversation access.
 // test-reason: Requires guest MCP, Worker authorization and the real PostgreSQL inspector and cost queries.
 import { expect, it } from "vitest";
 import { LivingWorldClient } from "../../../packages/client/src/index.js";
-import { guestWorlds, poster } from "./guest-shared-world.js";
+import { guestScope, guestWorlds, poster } from "./guest-shared-world.js";
 import { truthOf } from "./world-fixture.js";
 
 it("separates storyteller receipts and protects misunderstood words", async ({
@@ -146,4 +146,156 @@ it("separates storyteller receipts and protects misunderstood words", async ({
     { words: "redacted", reportedBy: "client", modelCalls: missed.modelCalls },
   ]);
   expect(JSON.stringify(hidden)).not.toContain("sideways");
+});
+
+it("reports entry, play and shared tools, appends once, and isolates watcher and player refusals", async ({
+  onTestFinished,
+}) => {
+  const { client, fixture, world } = await (await guestWorlds(onTestFinished))(
+    "batches",
+    true,
+    undefined,
+    {
+      behavior: {
+        places: [
+          { placeId: "beacon.below", spaces: ["beacon.gallery", "beacon.hall", "beacon.store"] },
+          { placeId: "beacon.above", spaces: ["beacon.tower"] },
+        ],
+      },
+    },
+  );
+  const play = new LivingWorldClient(client);
+  const sql = truthOf(fixture as never);
+  const report = () => ({
+    reportId: crypto.randomUUID(),
+    app: "reader",
+    version: "1",
+    tool: "read",
+    modelCalls: [],
+  });
+  const entry = report();
+  const joined = await play.join({ allowSkip: true, report: entry });
+  if (!joined.ok) throw new Error(joined.reason);
+  const { token } = joined.value;
+  const call = {
+    feature: "describe",
+    requestedModel: "small",
+    servedModel: null,
+    inputTokens: 13,
+    outputTokens: 7,
+    costUsd: 0.000012,
+    latencyMs: 50,
+    firstTextMs: null,
+  };
+  const initial = { ...call, feature: "parse" };
+  const games = { ...report(), modelCalls: [initial] };
+  expect(await play.games(token, { report: games })).toMatchObject({ ok: true });
+  const shared = report();
+  expect(await play.callTool("shared_look", { token }, shared)).toHaveProperty("structuredContent");
+  const batch = { reportId: games.reportId, batchId: crypto.randomUUID(), modelCalls: [call] };
+  for (const attempt of [
+    batch,
+    batch,
+    { ...batch, batchId: crypto.randomUUID(), modelCalls: [{ ...call, feature: "translate" }] },
+  ])
+    expect(await play.appendCalls(token, attempt)).toEqual({
+      ok: true,
+      value: { reportId: games.reportId },
+    });
+  const other = await play.join({ allowSkip: true });
+  if (!other.ok) throw new Error(other.reason);
+  expect(
+    await play.appendCalls(other.value.token, { ...batch, batchId: crypto.randomUUID() }),
+  ).toMatchObject({ ok: false });
+  const post = poster(world.origin);
+  const scope = { version: 1, ...world.scope };
+  const search = await post(
+    "/v1/runtime/model-calls/search",
+    { ...scope, clientReports: {}, limit: 10 },
+    world.owner.credential,
+  );
+  expect(await search.json()).toMatchObject({
+    clientReports: {
+      reports: [
+        { ...shared, operation: "shared_look" },
+        {
+          ...games,
+          operation: "play_games",
+          modelCalls: [initial, call, { ...call, feature: "translate" }],
+        },
+        { ...entry, operation: "play_join" },
+      ],
+    },
+  });
+  const costs = await post(
+    "/v1/runtime/model-costs/query",
+    { ...scope, fromMs: 0, toMs: Date.now() + 1000, groupBy: "world" },
+    world.owner.credential,
+  );
+  expect(await costs.json()).toMatchObject({
+    clientReports: {
+      total: { calls: 3, knownCostMicrousd: 36, inputTokens: 39, outputTokens: 21 },
+    },
+  });
+  const refused = { ...report(), modelCalls: [{ ...call, costUsd: -1 }] };
+  expect(
+    await play.act(token, { action: { kind: "go", exit: "north" }, report: refused }),
+  ).toMatchObject({ ok: true, value: { outcome: { status: "committed" } } });
+  const passage = report();
+  const moved = await play.act(token, { action: { kind: "go", exit: "up" }, report: passage });
+  if (!moved.ok || !moved.value.token) throw new Error("Expected a passage token");
+  const destination = moved.value.token;
+  expect(await guestScope(world.origin, destination)).toMatchObject({ spaceId: "beacon.tower" });
+  expect(await play.appendCalls(destination, { ...batch, reportId: passage.reportId })).toEqual({
+    ok: true,
+    value: { reportId: passage.reportId },
+  });
+  const departure = await post(
+    "/v1/runtime/model-calls/search",
+    { ...scope, clientReports: {}, limit: 1 },
+    world.owner.credential,
+  );
+  expect(await departure.json()).toMatchObject({
+    clientReports: { reports: [{ ...passage, operation: "play_act", modelCalls: [call] }] },
+  });
+  const start = report();
+  const home = await play.start({ token, report: start });
+  if (!home.ok) throw new Error(home.reason);
+  const invite = await play.invite(home.value.token, "watch");
+  if (!invite.ok) throw new Error(invite.reason);
+  const watcher = await play.join({ invitation: invite.value.invitation });
+  if (!watcher.ok) throw new Error(watcher.reason);
+  expect(watcher.value.as).toBe("watch");
+  const seen = report();
+  expect(await play.look(watcher.value.token, { report: seen })).toMatchObject({ ok: true });
+  const late = { ...batch, reportId: seen.reportId };
+  for (const batchId of [late.batchId, crypto.randomUUID(), crypto.randomUUID(), late.batchId])
+    expect(await play.appendCalls(watcher.value.token, { ...late, batchId })).toMatchObject({
+      ok: true,
+    });
+  expect(
+    await play.appendCalls(watcher.value.token, { ...late, batchId: crypto.randomUUID() }),
+  ).toMatchObject({ ok: false });
+  expect(await play.look(watcher.value.token, { report: refused })).toMatchObject({ ok: true });
+  expect(
+    (
+      await sql(
+        `SELECT operation FROM clockgrove.living_reports WHERE report_id='${start.reportId}' AND world_id='${home.value.world.worldId}'`,
+      )
+    ).trim(),
+  ).toBe("play_start");
+  expect(
+    (
+      await sql(
+        `SELECT operation FROM clockgrove.living_reports WHERE report_id='${seen.reportId}' AND world_id='${home.value.world.worldId}' AND jsonb_array_length(receipt->'modelCalls')=3 AND receipt->'modelCalls'->0->>'feature'='describe'`,
+      )
+    ).trim(),
+  ).toBe("play_look");
+  expect(
+    (
+      await sql(
+        `SELECT count(*) FROM clockgrove.living_reports WHERE report_id='${refused.reportId}'`,
+      )
+    ).trim(),
+  ).toBe("0");
 });
