@@ -1,10 +1,10 @@
 import { spawnSync } from "node:child_process";
 import { statSync } from "node:fs";
 import path from "node:path";
-import { root, TEST_FILE, tierListDirectory } from "./test-tiers.mjs";
+import { root, TEST_FILE, tierListDirectories, tierListDirectory } from "./test-tiers.mjs";
 
 const [input, ...args] = process.argv.slice(2);
-if (!input) {
+if (input === undefined) {
   console.log("No test file supplied. Nothing to run.");
   process.exit(0);
 }
@@ -14,7 +14,7 @@ const relative = path.relative(root, file).replaceAll("\\", "/");
 const owner = tierListDirectory(file);
 if (
   !owner ||
-  relative.startsWith("../") ||
+  !tierListDirectories().includes(owner) ||
   !TEST_FILE.test(file) ||
   !statSync(file, { throwIfNoEntry: false })?.isFile()
 ) {

@@ -1,9 +1,10 @@
 // test-tier: 0
-// test-seconds: 5
+// test-seconds: 16.9
 // test-claim: A review can run just its named case and cannot pass on an empty selection.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { it } from "vitest";
 
@@ -13,16 +14,39 @@ function run(...args) {
   const { status, stdout, stderr } = spawnSync("pnpm", ["run", "test:one", ...args], {
     cwd,
     encoding: "utf8",
-    env: { ...process.env, NO_COLOR: "1" },
+    // Child runs include a deliberate failure and must not contribute suite timings.
+    env: { ...process.env, CLOCKGROVE_TEST_TIMINGS_DIR: "" },
   });
   return { status, output: stdout + stderr };
 }
 
 it("selects one named case from a file outside its package", () => {
-  const { status, output } = run(file, "-t", "reads a test", "--reporter=verbose");
-  assert.equal(status, 0, output);
-  assert.match(output, /1 passed \(1\)/u);
-  assert.match(output, /1 passed \| 2 skipped/u);
+  const directory = mkdtempSync(path.join(tmpdir(), "test-one-"));
+  try {
+    const report = path.join(directory, "result.json");
+    const { status, output } = run(
+      file,
+      "-t",
+      "reads a test",
+      "--reporter=json",
+      "--outputFile",
+      report,
+    );
+    assert.equal(status, 0, output);
+    const { testResults } = JSON.parse(readFileSync(report, "utf8"));
+    assert.deepEqual(
+      testResults.map((result) => result.name),
+      [path.join(cwd, file)],
+    );
+    assert.deepEqual(
+      testResults[0].assertionResults
+        .filter((test) => test.status === "passed")
+        .map((test) => test.title),
+      ["reads a test's own header wherever a tier list is read"],
+    );
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 it("rejects a non-test path and a name matching no case", () => {
