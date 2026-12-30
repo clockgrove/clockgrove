@@ -145,7 +145,10 @@ it("starts afresh with friends' consent and gives the place back to the keeper",
   expect((await owners()).some((owner) => owner.keys > 0)).toBe(true);
   expect(retained()).toEqual({ answers: 1, passes: 2 });
   expect(await sql("SELECT clockgrove.expire_idle_worlds(20)")).toBe("1");
+  const pending = () => sql("SELECT count(*) FROM clockgrove_birth.expired_owners WHERE ready");
+  expect(Number(await pending())).toBeGreaterThanOrEqual(names.length);
   await fixture!.scheduled();
+  expect(await pending()).toBe("0");
   expect(
     await sql("SELECT count(*) FROM clockgrove.worlds WHERE world_id='" + privateWorldId + "'"),
   ).toBe("0");
