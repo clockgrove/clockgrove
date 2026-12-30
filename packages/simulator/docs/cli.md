@@ -14,7 +14,7 @@ node packages/simulator/cli/clockgrove.mjs <group> <command> [--option value]...
 
 The TypeScript module hook may trigger Node’s `ExperimentalWarning` on stderr.
 
-Except for `capabilities --json`, every option takes exactly one value and is required. These are usage errors: an unknown group or
+Except for `capabilities --json`, every option takes exactly one value. Options in square brackets in a command's usage line may be left out, and the others are required. These are usage errors: an unknown group or
 command; a missing, unknown or duplicate option; an option without a value or whose value starts with
 `--`; an empty value; an `--out` path that already exists.
 

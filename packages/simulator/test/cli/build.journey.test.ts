@@ -94,14 +94,49 @@ it("reports the remaining fact names and rebuilds a complete manifest without a 
 it("leaves neither files nor directories of a text draft that fails its check or is interrupted", async () => {
   const scratch = await temporaryDirectory();
   onTestFinished(scratch.dispose);
-  const { calls } = JSON.parse(
-    await readFile(
-      join(REPO_ROOT, "packages/create-clockgrove/test/fixtures/text-world.json"),
-      "utf8",
-    ),
-  );
-  const [, { response: draft }, trap] = calls;
-  Object.assign(draft.policy.spaces[4], trap.response);
+  const room = (name: string, ...ways: string[]) => ({
+    id: `draft.${name}`,
+    name,
+    description: "A room.",
+    exits: ways.map((way) => ({ name: way, to: `draft.${way}`, lit: true })),
+  });
+  // Nothing leads back out of the pit.
+  const draft = {
+    id: "draft.pits",
+    presentation: { voice: "Plainly.", media: ["text"] },
+    placements: { "draft.bell": "draft.hall" },
+    policy: {
+      type: "clockgrove.visitor-policy",
+      schemaVersion: 1,
+      entrySpaceId: "draft.hall",
+      spaces: [room("hall", "yard", "pit"), room("yard"), room("pit")],
+      entities: [{ id: "draft.bell", name: "Bell", description: "A bell." }],
+      games: [
+        {
+          id: "draft.game",
+          name: "Out",
+          about: "Reach the yard.",
+          space: "draft.hall",
+          players: { min: 1, max: 1 },
+          start: { on: "world" },
+          score: {
+            name: "Merit",
+            points: [{ id: "out", worth: 1, when: { is: "player-in", space: "draft.yard" } }],
+          },
+          endings: [
+            {
+              id: "done",
+              name: "Out",
+              how: "Reach the yard.",
+              says: "Out.",
+              result: "win",
+              when: { is: "score", atLeast: 1 },
+            },
+          ],
+        },
+      ],
+    },
+  };
   const brief = join(scratch.path, "draft.json");
   const temporary = join(scratch.path, "tmp");
   await writeFile(brief, JSON.stringify(draft));

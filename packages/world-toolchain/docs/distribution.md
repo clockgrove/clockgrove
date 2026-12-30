@@ -28,6 +28,9 @@ allowed `media` (an array containing `text` and optionally `image` or `audio`). 
 has its own archetype named `<entity-id>-kind`. An entity with a `manner` becomes an interpreted character.
 Movable objects get containment. Tools and targets get a nonbreaking 500 g wooden body
 for use, with mobility governed by their archetype and bindings.
+Optional `facts` become the pack's [facts](../../world-pack-sdk/docs/facts.md). Optional `economy` declares counted
+goods: `kinds` as in [amounts](../../domain/docs/amounts.md), starting `amounts` by entity (`{"kind": "coin", "quantity": 5}`)
+and `shops` ([listings and offers](../../domain/docs/shops.md)).
 Declaring `playerNeeds` includes the generated world's mild environment and wellbeing rules.
 The draft's top-level `presentation` sets the
 visitor policy's `presentation` in the built pack and is copied to `presentation.json` for
