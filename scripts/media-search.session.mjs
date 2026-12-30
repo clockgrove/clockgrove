@@ -1,6 +1,6 @@
-// test-tier: 0
+// test-tier: 1
 // test-seconds: 20
-// test-claim: A real GroveIndex server indexes only brought items and converges after lost deletions in both directions.
+// test-claim: A real GroveIndex server searches brought items with hundreds of quoted phrases and converges after lost deletions in both directions.
 
 import { expect, it } from "vitest";
 import { mediaSearchIndex } from "../apps/runtime/src/media-search-index.ts";
@@ -73,6 +73,11 @@ it("reconciles brought things with GroveIndex and withdraws a missing recording"
       (await index.rankIn(worldId)({ words: "harbour", filter: { rooms: [room] }, limit: 10 }))
         .hits[0].objectId,
     ).toBe(image);
+    // 300 quoted phrases fit the server's default 500-word limit when 100 contain two words.
+    const words = Array(100).fill('"harbour" "wall" "harbour wall"').join(" ");
+    expect(
+      (await index.rankIn(worldId)({ words, filter: { ids: [image] }, limit: 10 })).hits,
+    ).toEqual([{ objectId: image }]);
     const revision = await owner.sql(
       `SELECT revision FROM clockgrove.partition_states WHERE space_id='${owner.scope.spaceId}'`,
     );
