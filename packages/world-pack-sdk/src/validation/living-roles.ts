@@ -138,7 +138,7 @@ export function checkLivingRoles(
     // An unavailable line only customizes a reply when someone cannot talk.
     if (manner) resident(id, `${path}.entities[${i}].manner`);
     else if (cast.has(id) && !residents.has(id)) resident(id, `${path}.entities[${i}].id`);
-    manner?.trusts?.forEach(({ resident: other }, j) => {
+    forEachEntry(manner?.trusts, ({ resident: other }, j) => {
       if (other !== id && entities.has(other))
         resident(other, `${path}.entities[${i}].manner.trusts[${j}].resident`);
     });
@@ -178,7 +178,7 @@ export function checkLivingRoles(
   );
 
   forEachEntry(policy.entities, ({ manner }, i) => {
-    if (!manner?.promise) return;
+    if (!manner?.promise?.want) return;
     const want = manner.promise.want;
     const at = `${path}.entities[${i}].manner.promise.want`;
     // An archetype request is satisfiable by any one of its available instances.

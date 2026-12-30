@@ -40,6 +40,32 @@ export function checkGroup<T>(report: Report, read: () => T): T | undefined {
   }
 }
 
+type Attempt = <T>(read: () => T) => T | undefined;
+/** A record whose fields may each be left unread. */
+type Partly<T> = { [Key in keyof T]: T[Key] | undefined };
+
+/**
+ * Reads a record's parts each on its own with `attempt`, then refuses it with every fault at once:
+ * nothing with a part left unread gets out.
+ */
+export function readTogether<T>(read: (attempt: Attempt, report: Report) => Partly<T>): T {
+  const issues: WorldPackIssue[] = [];
+  const report: Report = (code, path, message) => issues.push({ code, path, message });
+  const attempt: Attempt = (part) => checkGroup(report, part);
+  const value = attempt(() => read(attempt, report));
+  const [first, ...also] = issues;
+  if (first) throw new WorldPackError(first.code, first.path, first.message, also);
+  return value as T;
+}
+
+/** Reads every item, then refuses the list with the faults of all of them. */
+export function readEach<T>(
+  items: readonly unknown[],
+  read: (item: unknown, index: number) => T,
+): T[] {
+  return readTogether<T[]>((_, report) => readAll(report, items, read));
+}
+
 /** Reads every item before the last fault among them stops whatever needs the whole list. */
 export function readAll<T>(
   report: Report,

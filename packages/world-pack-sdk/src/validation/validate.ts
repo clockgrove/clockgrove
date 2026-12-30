@@ -48,6 +48,9 @@ import {
   isFaulty,
   markFaulty,
   PolicyConflicts,
+  type Report,
+  readAll,
+  readTogether,
   unreadIn,
   WorldPackError,
 } from "../errors.js";
@@ -237,33 +240,44 @@ function checkVisitorReferences(
   });
 }
 
-function parseRefs(manifest: Rec, field: string, paths: Set<string>): Located<ResourceEntry>[] {
-  const result: Located<ResourceEntry>[] = [];
+function parseRefs(
+  manifest: Rec,
+  field: string,
+  paths: Set<string>,
+  report: Report,
+): Located<ResourceEntry>[] {
   const identities = new Set<string>();
-  array(manifest[field], `manifest.${field}`).forEach((raw, index) => {
+  const entries = array(manifest[field], `manifest.${field}`);
+  return readAll(report, entries, (raw, index) => {
     const loc = `manifest.${field}[${index}]`;
-    const record = exact(raw, ["id", "version", "path", "sha256"], [], loc);
-    const id = identity(record.id, `${loc}.id`);
-    const version = positiveVersion(record.version, `${loc}.version`);
-    if (identities.has(`${id}@${version}`))
-      fail("DUPLICATE_IDENTITY", loc, "duplicate identity and version");
-    identities.add(`${id}@${version}`);
-    const path = resourcePath(record.path, `${loc}.path`);
-    const sha256 = hash(record.sha256, `${loc}.sha256`);
-    if (paths.has(path)) fail("DUPLICATE_IDENTITY", `${loc}.path`, "resource path used twice");
+    const entry = readTogether<ResourceEntry>((attempt, report) => {
+      const record = exact(raw, ["id", "version", "path", "sha256"], [], loc, undefined, report);
+      return {
+        id: attempt(() => identity(record.id, `${loc}.id`)),
+        version: attempt(() => positiveVersion(record.version, `${loc}.version`)),
+        path: attempt(() => resourcePath(record.path, `${loc}.path`)),
+        sha256: attempt(() => hash(record.sha256, `${loc}.sha256`)),
+      };
+    });
+    const { path } = entry;
+    const key = `${entry.id}@${entry.version}`;
+    const again = identities.has(key);
+    // The first of two stands, so that nothing which names it is blamed as well.
+    if (again) report("DUPLICATE_IDENTITY", loc, "duplicate identity and version");
+    else if (paths.has(path)) fail("DUPLICATE_IDENTITY", `${loc}.path`, "resource path used twice");
+    identities.add(key);
     paths.add(path);
-    result.push({ entry: { id, version, path, sha256 }, loc });
-  });
-  return result;
+    return again ? [] : [{ entry, loc }];
+  }).flat();
 }
 
 /** An asset is named by its identity alone; the client owns everything else about it. */
-function parseAssets(manifest: Rec): AssetEntry[] {
+function parseAssets(manifest: Rec, report: Report): AssetEntry[] {
   const ids = new Set<string>();
-  return array(manifest.assets, "manifest.assets").map((raw, index) => {
+  return readAll(report, array(manifest.assets, "manifest.assets"), (raw, index) => {
     const loc = `manifest.assets[${index}]`;
     const id = identity(exact(raw, ["id"], [], loc).id, `${loc}.id`);
-    if (ids.has(id)) fail("DUPLICATE_IDENTITY", loc, "duplicate asset identity");
+    if (ids.has(id)) report("DUPLICATE_IDENTITY", loc, "duplicate asset identity");
     ids.add(id);
     return { id };
   });
@@ -279,73 +293,89 @@ const cueKinds: readonly CueBinding["cue"][] = [
   "animation_transition",
 ];
 
-function parseCueBindings(manifest: Rec, assets: readonly AssetEntry[]): CueBinding[] {
+function parseCueBindings(
+  manifest: Rec,
+  assets: readonly AssetEntry[] | undefined,
+  report: Report,
+): CueBinding[] {
   if (!Object.hasOwn(manifest, "cueBindings")) return [];
-  const ids = new Set(assets.map((asset) => asset.id));
+  const ids = assets && new Set(assets.map((asset) => asset.id));
   const seen = new Set<string>();
-  return array(manifest.cueBindings, "manifest.cueBindings")
-    .map((raw, index) => {
+  return readAll(report, array(manifest.cueBindings, "manifest.cueBindings"), (raw, index) =>
+    readTogether<CueBinding>((attempt, tell) => {
       const loc = `manifest.cueBindings[${index}]`;
-      const entry = exact(raw, ["cue"], ["effect", "sound"], loc);
+      const entry = exact(raw, ["cue"], ["effect", "sound"], loc, undefined, tell);
       const cue = cueKinds.find((kind) => entry.cue === kind);
-      if (!cue) fail("UNKNOWN_CUE", `${loc}.cue`, "unknown scene cue kind");
-      if (seen.has(cue)) fail("DUPLICATE_IDENTITY", loc, "duplicate cue binding");
-      seen.add(cue);
+      if (!cue) tell("UNKNOWN_CUE", `${loc}.cue`, "unknown scene cue kind");
+      else if (seen.has(cue)) report("DUPLICATE_IDENTITY", loc, "duplicate cue binding");
+      else seen.add(cue);
       const binding: { effect?: string; sound?: string } = {};
       for (const field of ["effect", "sound"] as const) {
         if (!Object.hasOwn(entry, field)) continue;
         const path = `${loc}.${field}`;
-        const id = identity(entry[field], path);
-        if (!ids.has(id)) fail("UNKNOWN_ASSET", path, "asset is not declared");
+        const id = attempt(() => identity(entry[field], path));
+        if (!id) continue;
+        if (ids && !ids.has(id)) tell("UNKNOWN_ASSET", path, "asset is not declared");
         binding[field] = id;
       }
-      if (!binding.effect && !binding.sound) fail("MISSING_FIELD", loc, "expected effect or sound");
+      if (!Object.hasOwn(entry, "effect") && !Object.hasOwn(entry, "sound"))
+        tell("MISSING_FIELD", loc, "expected effect or sound");
       return { cue, ...binding };
-    })
-    .sort((left, right) => compareText(left.cue, right.cue));
+    }),
+  ).sort((left, right) => compareText(left.cue, right.cue));
 }
 
-function parseRandomStreams(manifest: Rec): RandomStreamEntry[] {
+function parseRandomStreams(manifest: Rec, report: Report): RandomStreamEntry[] {
   const raw = array(manifest.randomStreams, "manifest.randomStreams");
   if (raw.length === 0)
     fail("MISSING_RANDOM_STREAM", "manifest.randomStreams", "explicit named streams required");
   const names = new Set<string>();
-  const streams = raw.map((item, index): RandomStreamEntry => {
-    const loc = `manifest.randomStreams[${index}]`;
-    const record = exact(
-      item,
-      ["name", "algorithm", "algorithmVersion", "seed", "state", "draws"],
-      [],
-      loc,
-    );
-    const name = text(record.name, `${loc}.name`);
-    if (names.has(name)) fail("DUPLICATE_IDENTITY", `${loc}.name`, "duplicate stream name");
-    names.add(name);
-    if (record.algorithm !== NAMED_RANDOM_ALGORITHM)
-      fail("UNSUPPORTED_RANDOM_ALGORITHM", `${loc}.algorithm`, "unsupported algorithm");
-    if (record.algorithmVersion !== 1)
-      fail("UNSUPPORTED_RANDOM_ALGORITHM", `${loc}.algorithmVersion`, "unsupported version");
-    const seed = text(record.seed, `${loc}.seed`, "INVALID_RANDOM_STREAM");
-    const state = array(record.state, `${loc}.state`);
-    const words = state.filter(
-      (word): word is number =>
-        typeof word === "number" &&
-        Number.isInteger(word) &&
-        word >= -2147483648 &&
-        word <= 2147483647,
-    );
-    if (state.length !== 4 || words.length !== 4 || words.every((word) => word === 0))
-      fail("INVALID_RANDOM_STREAM", `${loc}.state`, "expected four int32 words, not all zero");
-    const draws = nonNegativeInteger(record.draws, `${loc}.draws`, "INVALID_RANDOM_STREAM");
-    return {
-      name,
-      algorithm: NAMED_RANDOM_ALGORITHM,
-      algorithmVersion: 1,
-      seed,
-      state: words,
-      draws,
-    };
-  });
+  const streams = readAll(report, raw, (item, index) =>
+    readTogether<RandomStreamEntry>((attempt, tell) => {
+      const loc = `manifest.randomStreams[${index}]`;
+      const record = exact(
+        item,
+        ["name", "algorithm", "algorithmVersion", "seed", "state", "draws"],
+        [],
+        loc,
+        undefined,
+        tell,
+      );
+      const name = attempt(() => text(record.name, `${loc}.name`));
+      if (name !== undefined && names.has(name))
+        report("DUPLICATE_IDENTITY", `${loc}.name`, "duplicate stream name");
+      if (name !== undefined) names.add(name);
+      if (record.algorithm !== NAMED_RANDOM_ALGORITHM)
+        tell("UNSUPPORTED_RANDOM_ALGORITHM", `${loc}.algorithm`, "unsupported algorithm");
+      if (record.algorithmVersion !== 1)
+        tell("UNSUPPORTED_RANDOM_ALGORITHM", `${loc}.algorithmVersion`, "unsupported version");
+      const invalid = "INVALID_RANDOM_STREAM";
+      const seed = attempt(() => text(record.seed, `${loc}.seed`, invalid));
+      const state = attempt(() => {
+        const at = `${loc}.state`;
+        const state = array(record.state, at);
+        const words = state.filter(
+          (word): word is number =>
+            typeof word === "number" &&
+            Number.isInteger(word) &&
+            word >= -2147483648 &&
+            word <= 2147483647,
+        );
+        if (state.length !== 4 || words.length !== 4 || words.every((word) => word === 0))
+          fail(invalid, at, "expected four int32 words, not all zero");
+        return words;
+      });
+      const draws = attempt(() => nonNegativeInteger(record.draws, `${loc}.draws`, invalid));
+      return {
+        name,
+        algorithm: NAMED_RANDOM_ALGORITHM,
+        algorithmVersion: 1 as const,
+        seed,
+        state,
+        draws,
+      };
+    }),
+  );
   return streams.sort((left, right) => compareText(left.name, right.name));
 }
 
@@ -355,6 +385,7 @@ function checkActorCommandPolicy(
   capabilities: readonly CapabilityDefinition[],
   actorIds: ReadonlySet<string>,
   loc: string,
+  report: Report,
 ): void {
   const record = exact(
     value,
@@ -362,9 +393,10 @@ function checkActorCommandPolicy(
     ["actorId"],
     loc,
     "INVALID_POLICY",
+    report,
   );
   const bad = (field: string, message: string) =>
-    fail("INVALID_POLICY", `${loc}.${field}`, message);
+    report("INVALID_POLICY", `${loc}.${field}`, message);
   if (record.schemaVersion !== 1) bad("schemaVersion", "expected schema version 1");
   const actorId = record.actorId;
   if (actorId !== undefined && (typeof actorId !== "string" || !actorIds.has(actorId)))
@@ -372,15 +404,15 @@ function checkActorCommandPolicy(
   const calls = record.callsPerTurn;
   // A turn carries one command, so 1 is the only budget the runtime can honour today.
   if (calls !== 1) bad("callsPerTurn", "expected 1: a turn carries one command");
-  if (!Array.isArray(record.commands)) bad("commands", "expected a list of command types");
+  if (!Array.isArray(record.commands)) return bad("commands", "expected a list of command types");
   const declared = new Set(capabilities.flatMap((item) => item.commands.map((c) => c.type)));
   const seen = new Set<string>();
-  (record.commands as unknown[]).forEach((command, index) => {
+  record.commands.forEach((command: unknown, index) => {
     const at = `commands[${index}]`;
-    if (typeof command !== "string") bad(at, "expected a command type string");
-    if (seen.has(command as string)) bad(at, "duplicate command type");
-    seen.add(command as string);
-    if (!declared.has(command as string))
+    if (typeof command !== "string") return bad(at, "expected a command type string");
+    if (seen.has(command)) return bad(at, "duplicate command type");
+    seen.add(command);
+    if (!declared.has(command))
       bad(at, "command type is not declared by any capability of the pack");
   });
 }
@@ -450,23 +482,29 @@ const PERCEPTION_MODALITIES = [
 const PERCEPTION_OBSERVER_LISTS = ["occlusions", "attention", "access", "subscribers"];
 
 /** Validation only: structural. The kernel audience resolver validates the deep policy at use. */
-function checkPerceptionPolicy(value: unknown, actorIds: ReadonlySet<string>, loc: string): void {
+function checkPerceptionPolicy(
+  value: unknown,
+  actorIds: ReadonlySet<string>,
+  loc: string,
+  report: Report,
+): void {
   const record = exact(
     value,
     ["type", "schemaVersion", "actors", "modality", "modalities", "policy"],
     ["knownSounds", "resourceModalities"],
     loc,
     "INVALID_POLICY",
+    report,
   );
   const bad = (field: string, message: string) =>
-    fail("INVALID_POLICY", `${loc}.${field}`, message);
+    report("INVALID_POLICY", `${loc}.${field}`, message);
   const isModality = (item: unknown) =>
     typeof item === "string" && PERCEPTION_MODALITIES.includes(item);
   if (record.schemaVersion !== 1) bad("schemaVersion", "expected schema version 1");
-  if (!Array.isArray(record.actors) || record.actors.length === 0)
-    bad("actors", "expected a non-empty list of actor ids");
+  const listed: unknown[] | undefined = Array.isArray(record.actors) ? record.actors : undefined;
+  if (!listed?.length) bad("actors", "expected a non-empty list of actor ids");
   const seen = new Set<unknown>();
-  (record.actors as unknown[]).forEach((actor, index) => {
+  listed?.forEach((actor, index) => {
     const at = `actors[${index}]`;
     if (typeof actor !== "string" || !actorIds.has(actor))
       bad(at, "expected an actor declared by the pack");
@@ -475,10 +513,10 @@ function checkPerceptionPolicy(value: unknown, actorIds: ReadonlySet<string>, lo
   });
   if (Object.hasOwn(record, "knownSounds")) {
     const known = record.knownSounds;
-    if (!isRecord(known)) return bad("knownSounds", "expected an object of actor id to actor ids");
-    for (const [actor, sounds] of Object.entries(known)) {
+    if (!isRecord(known)) bad("knownSounds", "expected an object of actor id to actor ids");
+    for (const [actor, sounds] of Object.entries(isRecord(known) ? known : {})) {
       const at = `knownSounds[${JSON.stringify(actor)}]`;
-      if (!seen.has(actor)) bad(at, "expected one of the policy's actors");
+      if (listed && !seen.has(actor)) bad(at, "expected one of the policy's actors");
       if (
         !Array.isArray(sounds) ||
         !sounds.every((id) => typeof id === "string" && actorIds.has(id)) ||
@@ -501,7 +539,9 @@ function checkPerceptionPolicy(value: unknown, actorIds: ReadonlySet<string>, lo
     bad("modality", `expected one of ${PERCEPTION_MODALITIES.join(", ")}`);
   if (!isRecord(record.modalities))
     bad("modalities", "expected an object of event type to modality");
-  for (const [type, modality] of Object.entries(record.modalities as Record<string, unknown>))
+  for (const [type, modality] of Object.entries(
+    isRecord(record.modalities) ? record.modalities : {},
+  ))
     if (!isModality(modality))
       bad(
         `modalities[${JSON.stringify(type)}]`,
@@ -512,8 +552,11 @@ function checkPerceptionPolicy(value: unknown, actorIds: ReadonlySet<string>, lo
   if (policy.version !== 3) bad("policy.version", "expected audience resolver policy version 3");
   for (const field of PERCEPTION_OBSERVER_LISTS) {
     const list = policy[field];
-    if (!Array.isArray(list)) bad(`policy.${field}`, "expected a list");
-    (list as unknown[]).forEach((item, index) => {
+    if (!Array.isArray(list)) {
+      bad(`policy.${field}`, "expected a list");
+      continue;
+    }
+    list.forEach((item: unknown, index) => {
       const observer = isRecord(item) ? item.observerId : undefined;
       if (typeof observer !== "string" || !actorIds.has(observer))
         bad(`policy.${field}[${index}].observerId`, "expected an actor declared by the pack");
@@ -945,37 +988,55 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
     }
   }
 
+  const { report } = conflicts;
   const manifest = exact(
     top.manifest,
     MANIFEST_FIELDS,
     ["cueBindings", "materialClasses", "facts", "elementClasses", "openingRun"],
     "manifest",
+    undefined,
+    report,
   );
   if (manifest.schemaVersion !== WORLD_PACK_SCHEMA_VERSION)
     fail("UNSUPPORTED_SCHEMA_VERSION", "manifest.schemaVersion", "only schema version 2");
-  const id = identity(manifest.id, "manifest.id");
-  const version = text(manifest.version, "manifest.version", "INVALID_VERSION");
-  semver(version, "manifest.version");
-  const engineCompatibility = text(
-    manifest.engineCompatibility,
-    "manifest.engineCompatibility",
-    "INVALID_VERSION_RANGE",
-  );
-  if (
-    !inRange(
-      semver(WORLD_PACK_ENGINE_VERSION, "engine"),
-      range(engineCompatibility, "manifest.engineCompatibility"),
-    )
-  )
-    fail("ENGINE_INCOMPATIBLE", "manifest.engineCompatibility", "engine version is not accepted");
+  // Every part is read before one that can't be stops the rest, which rests on them all.
+  let unread = false;
+  const part = <T>(read: () => T): T => {
+    const value = checkGroup(report, read);
+    unread ||= value === undefined;
+    return value as T;
+  };
+  const id = part(() => identity(manifest.id, "manifest.id"));
+  const version = part(() => {
+    const version = text(manifest.version, "manifest.version", "INVALID_VERSION");
+    semver(version, "manifest.version");
+    return version;
+  });
+  const engineCompatibility = part(() => {
+    const at = "manifest.engineCompatibility";
+    const accepted = text(manifest.engineCompatibility, at, "INVALID_VERSION_RANGE");
+    if (!inRange(semver(WORLD_PACK_ENGINE_VERSION, "engine"), range(accepted, at)))
+      fail("ENGINE_INCOMPATIBLE", at, "engine version is not accepted");
+    return accepted;
+  });
 
-  const dependencies: ResolvedDependency[] = [];
   const dependencyIds = new Set<string>();
-  array(manifest.dependencies, "manifest.dependencies").forEach((raw, index) => {
+  const readDependency = (raw: unknown, index: number): ResolvedDependency => {
     const loc = `manifest.dependencies[${index}]`;
-    const record = exact(raw, ["id", "versionRange"], [], loc);
-    const dependencyId = identity(record.id, `${loc}.id`);
-    const versionRange = text(record.versionRange, `${loc}.versionRange`, "INVALID_VERSION_RANGE");
+    const { dependencyId, versionRange } = readTogether<
+      Record<"dependencyId" | "versionRange", string>
+    >((attempt, tell) => {
+      const record = exact(raw, ["id", "versionRange"], [], loc, undefined, tell);
+      const at = `${loc}.versionRange`;
+      return {
+        dependencyId: attempt(() => identity(record.id, `${loc}.id`)),
+        versionRange: attempt(() => {
+          const wanted = text(record.versionRange, at, "INVALID_VERSION_RANGE");
+          range(wanted, at);
+          return wanted;
+        }),
+      };
+    });
     const bounds = range(versionRange, `${loc}.versionRange`);
     if (dependencyId === id)
       fail("DEPENDENCY_CYCLE", `${loc}.id`, "a pack cannot depend on itself");
@@ -990,50 +1051,70 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
     if (matches.length > 1)
       fail("AMBIGUOUS_DEPENDENCY", loc, "several supplied artifacts satisfy the range");
     const [match] = matches;
-    dependencies.push({
+    return {
       id: dependencyId,
       versionRange,
       version: match!.version,
       contentHash: match!.contentHash,
-    });
-  });
+    };
+  };
+  // Nothing else in a pack rests on what it depends on.
+  const dependencies =
+    checkGroup(report, () =>
+      readAll(report, array(manifest.dependencies, "manifest.dependencies"), readDependency),
+    ) ?? [];
   dependencies.sort((left, right) => compareText(left.id, right.id));
 
   const componentRegistry = createInitialComponentRegistry();
   const declared = new Set<string>();
-  const components = array(manifest.components, "manifest.components").map((raw, index) => {
-    const loc = `manifest.components[${index}]`;
-    const record = exact(raw, ["type", "version"], [], loc);
-    const type = text(record.type, `${loc}.type`);
-    const componentVersion = positiveVersion(record.version, `${loc}.version`);
-    if (declared.has(type)) fail("DUPLICATE_IDENTITY", loc, "duplicate component declaration");
-    declared.add(type);
-    relocate("", () => componentRegistry.lookup(type, componentVersion, loc));
-    return { type, version: componentVersion };
-  });
-  components.sort((left, right) => compareText(left.type, right.type));
+  const components = part(() =>
+    readAll(report, array(manifest.components, "manifest.components"), (raw, index) => {
+      const loc = `manifest.components[${index}]`;
+      const component = readTogether<{ type: string; version: number }>((attempt, tell) => {
+        const record = exact(raw, ["type", "version"], [], loc, undefined, tell);
+        return {
+          type: attempt(() => text(record.type, `${loc}.type`)),
+          version: attempt(() => positiveVersion(record.version, `${loc}.version`)),
+        };
+      });
+      const { type, version } = component;
+      if (declared.has(type)) report("DUPLICATE_IDENTITY", loc, "duplicate component declaration");
+      declared.add(type);
+      relocate("", () => componentRegistry.lookup(type, version, loc));
+      return component;
+    }).sort((left, right) => compareText(left.type, right.type)),
+  );
 
   const catalog = catalogOf(ports);
-  const capabilities = parseCapabilities(manifest.capabilities, catalog, limits);
-  const capabilityKeys = new Set(capabilities.map((item) => commandKey(item.id, item.version)));
-  const seedCommands = parseSeedCommands(manifest.seedCommands, catalog, ports, limits);
+  const capabilities = part(() =>
+    parseCapabilities(manifest.capabilities, catalog, limits, report),
+  );
+  const seedCommands =
+    checkGroup(report, () =>
+      parseSeedCommands(manifest.seedCommands, catalog, ports, limits, report),
+    ) ?? [];
 
   const claimed = new Set<string>();
-  const archetypes = parseRefs(manifest, "archetypes", claimed);
-  const traits = parseRefs(manifest, "traits", claimed);
-  const spaces = parseRefs(manifest, "spaces", claimed);
-  const rules = parseRefs(manifest, "rules", claimed);
-  const actors = parseRefs(manifest, "actors", claimed);
-  const policies = parseRefs(manifest, "policies", claimed);
-  const cognitive = parseRefs(manifest, "cognitiveSeeds", claimed);
-  const assets = parseAssets(manifest);
-  const cueBindings = parseCueBindings(manifest, assets);
-  const migrationRefs = parseRefs(manifest, "migrations", claimed);
-  const randomStreams = parseRandomStreams(manifest);
-  const materialClasses = parseMaterialClasses(manifest);
-  const facts = parseFacts(manifest);
-  const elementClasses = parseElementClasses(manifest);
-  const expected = hash(manifest.expectedSeedProjectionHash, "manifest.expectedSeedProjectionHash");
+  const refsOf = (field: string) => part(() => parseRefs(manifest, field, claimed, report));
+  const archetypes = refsOf("archetypes");
+  const traits = refsOf("traits");
+  const spaces = refsOf("spaces");
+  const rules = refsOf("rules");
+  const actors = refsOf("actors");
+  const policies = refsOf("policies");
+  const cognitive = refsOf("cognitiveSeeds");
+  const assets = part(() => parseAssets(manifest, report));
+  const cueBindings = part(() => parseCueBindings(manifest, assets, report));
+  const migrationRefs = refsOf("migrations");
+  const randomStreams = part(() => parseRandomStreams(manifest, report));
+  const materialClasses = part(() => parseMaterialClasses(manifest, report));
+  const facts = part(() => parseFacts(manifest, report));
+  const elementClasses = part(() => parseElementClasses(manifest, report));
+  const expected = part(() =>
+    hash(manifest.expectedSeedProjectionHash, "manifest.expectedSeedProjectionHash"),
+  );
+  if (unread) conflicts.refuseIfAny();
+  const capabilityKeys = new Set(capabilities.map((item) => commandKey(item.id, item.version)));
 
   const bytesOf = new Map<string, Uint8Array>();
   const unreadable = new Map<string, WorldPackError>();
@@ -1146,7 +1227,9 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       if (actorCommandPolicySeen)
         fail("DUPLICATE_POLICY", policy.loc, "at most one actor command policy");
       actorCommandPolicySeen = true;
-      checkActorCommandPolicy(decoded, capabilities, actorIds, policy.loc);
+      readTogether<void>((_, report) =>
+        checkActorCommandPolicy(decoded, capabilities, actorIds, policy.loc, report),
+      );
       return;
     }
     if (isRecord(decoded) && decoded.type === CRISIS_REFERRAL_POLICY_TYPE) {
@@ -1167,7 +1250,9 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       if (perceptionPolicySeen)
         fail("DUPLICATE_POLICY", policy.loc, "at most one perception policy");
       perceptionPolicySeen = true;
-      checkPerceptionPolicy(decoded, actorIds, policy.loc);
+      readTogether<void>((_, report) =>
+        checkPerceptionPolicy(decoded, actorIds, policy.loc, report),
+      );
       perceptionPolicy = decoded;
       return;
     }
@@ -1626,7 +1711,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
     if (!manner?.home && !manner?.knew && !manner?.trusts) return;
     const at = `${visitorPolicyLoc}.entities[${i}].manner`;
     requireCharacter(id, at);
-    manner.trusts?.forEach(({ resident }, j) =>
+    forEachEntry(manner.trusts, ({ resident }, j) =>
       requireCharacter(resident, `${at}.trusts[${j}].resident`),
     );
   });

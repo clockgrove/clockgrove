@@ -37,6 +37,7 @@ export interface SpaceReading {
 }
 /** What a thing's field is read beside: its id, and its fields that were read before it. */
 export interface EntityReading {
+  readonly report: PolicyReading["report"];
   readonly id: string;
   readonly entity: Partial<VisitorEntity>;
 }

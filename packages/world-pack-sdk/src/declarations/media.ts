@@ -1,6 +1,6 @@
 import { MEDIA_KINDS, type MediaKind } from "@clockgrove/contracts";
 import type { PolicyReading, VisitorDeclaration } from "../declaration.js";
-import { fail, forEachEntry } from "../errors.js";
+import { fail, forEachEntry, readEach, readTogether } from "../errors.js";
 import { list } from "../validation/policy-fields.js";
 import { compareText, identity, isRecord, isResourcePath, text } from "../validation/shape.js";
 import type { VisitorEntity } from "../visitor-policy.js";
@@ -46,51 +46,61 @@ const MEDIA_TEXT_LIMIT = 4000;
 
 function foundMedia(media: unknown, path: string, thing: string): FoundMedia {
   if (!isRecord(media)) return fail("INVALID_POLICY", path, "expected a record");
-  const kind = media.kind;
+  const { kind } = media;
   if (kind !== "recording" && kind !== "photograph" && kind !== "film")
     return fail("INVALID_POLICY", `${path}.kind`, "expected recording, photograph or film");
-  const words = kind === "recording" ? "transcript" : "description";
-  const withheld = Object.hasOwn(media, "withheld");
-  if (withheld && media.withheld !== true)
-    fail("INVALID_POLICY", `${path}.withheld`, "expected true; omit withheld otherwise");
-  const own = withheld ? ["withheld"] : [words, "assetId", "file"];
-  const keys = ["kind", ...own, "playerId", "needsLight"];
-  for (const key of Object.keys(media).sort(compareText))
-    if (!keys.includes(key)) fail("INVALID_POLICY", `${path}.${key}`, `not allowed on a ${kind}`);
-  const written = withheld
-    ? WITHHELD_WORDS
-    : text(media[words], `${path}.${words}`, "INVALID_POLICY");
-  if (written.length > MEDIA_TEXT_LIMIT)
-    fail("INVALID_POLICY", `${path}.${words}`, `expected at most ${MEDIA_TEXT_LIMIT} characters`);
-  if (Object.hasOwn(media, "file") && !isResourcePath(media.file))
-    fail(
-      "INVALID_RESOURCE_PATH",
-      `${path}.file`,
-      `"${thing}" names ${JSON.stringify(media.file)}, which is no normalized path inside media/`,
-    );
-  if (Object.hasOwn(media, "file") && !Object.hasOwn(media, "assetId"))
-    fail(
-      "INVALID_POLICY",
-      `${path}.assetId`,
-      `"${thing}" names media/${media.file} without the asset id it opens by`,
-    );
-  if (Object.hasOwn(media, "needsLight") && media.needsLight !== true)
-    fail("INVALID_POLICY", `${path}.needsLight`, "expected true; omit needsLight otherwise");
-  return {
-    kind,
-    [words]: written,
-    ...(Object.hasOwn(media, "assetId") && { assetId: identity(media.assetId, `${path}.assetId`) }),
-    ...(Object.hasOwn(media, "file") && { file: media.file as string }),
-    ...(Object.hasOwn(media, "playerId") && {
-      playerId: text(media.playerId, `${path}.playerId`, "INVALID_POLICY"),
-    }),
-    ...(media.needsLight === true && { needsLight: true as const }),
-    ...(withheld && { withheld: true as const }),
-  };
+  return readTogether<FoundMedia>((attempt, report) => {
+    const words = kind === "recording" ? "transcript" : "description";
+    const withheld = Object.hasOwn(media, "withheld");
+    if (withheld && media.withheld !== true)
+      report("INVALID_POLICY", `${path}.withheld`, "expected true; omit withheld otherwise");
+    const own = withheld ? ["withheld"] : [words, "assetId", "file"];
+    const keys = ["kind", ...own, "playerId", "needsLight"];
+    for (const key of Object.keys(media).sort(compareText))
+      if (!keys.includes(key))
+        report("INVALID_POLICY", `${path}.${key}`, `not allowed on a ${kind}`);
+    const written = withheld
+      ? WITHHELD_WORDS
+      : attempt(() => text(media[words], `${path}.${words}`, "INVALID_POLICY"));
+    if (written !== undefined && written.length > MEDIA_TEXT_LIMIT)
+      report(
+        "INVALID_POLICY",
+        `${path}.${words}`,
+        `expected at most ${MEDIA_TEXT_LIMIT} characters`,
+      );
+    if (Object.hasOwn(media, "file") && !isResourcePath(media.file))
+      report(
+        "INVALID_RESOURCE_PATH",
+        `${path}.file`,
+        `"${thing}" names ${JSON.stringify(media.file)}, which is no normalized path inside media/`,
+      );
+    if (Object.hasOwn(media, "file") && !Object.hasOwn(media, "assetId"))
+      report(
+        "INVALID_POLICY",
+        `${path}.assetId`,
+        `"${thing}" names media/${media.file} without the asset id it opens by`,
+      );
+    if (Object.hasOwn(media, "needsLight") && media.needsLight !== true)
+      report("INVALID_POLICY", `${path}.needsLight`, "expected true; omit needsLight otherwise");
+    const assetId =
+      Object.hasOwn(media, "assetId") && attempt(() => identity(media.assetId, `${path}.assetId`));
+    const playerId =
+      Object.hasOwn(media, "playerId") &&
+      attempt(() => text(media.playerId, `${path}.playerId`, "INVALID_POLICY"));
+    return {
+      kind,
+      [words]: written,
+      ...(assetId && { assetId }),
+      ...(Object.hasOwn(media, "file") && { file: media.file as string }),
+      ...(playerId && { playerId }),
+      ...(media.needsLight === true && { needsLight: true as const }),
+      ...(withheld && { withheld: true as const }),
+    };
+  });
 }
 
 function mediaKinds(value: unknown, path: string): readonly MediaKind[] {
-  const kinds = list(value, path).map((item, i) => {
+  const kinds = readEach(list(value, path), (item, i) => {
     if (!MEDIA_KINDS.includes(item as MediaKind))
       fail("INVALID_POLICY", `${path}[${i}]`, `expected one of ${MEDIA_KINDS.join(", ")}`);
     return item as MediaKind;

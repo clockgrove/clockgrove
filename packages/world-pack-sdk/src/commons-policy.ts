@@ -1,5 +1,13 @@
 import { COMMONS_TENDING, type CommonsPolicy, type CommonsTending } from "@clockgrove/domain";
-import { fail, isFaulty } from "./errors.js";
+import {
+  fail,
+  isFaulty,
+  type KnownIds,
+  type Report,
+  readEach,
+  readTogether,
+  writtenIds,
+} from "./errors.js";
 import { deepFreeze } from "./validation/collections.js";
 import { exact, nonNegativeInteger, text } from "./validation/shape.js";
 
@@ -26,7 +34,7 @@ function unique(value: unknown, path: string, seen: Set<string>): string {
 
 function names(value: unknown, path: string, nonempty: boolean): string[] {
   const seen = new Set<string>();
-  return list(value, path, nonempty).map((item, i) => unique(item, `${path}[${i}]`, seen));
+  return readEach(list(value, path, nonempty), (item, i) => unique(item, `${path}[${i}]`, seen));
 }
 
 function positive(value: unknown, path: string): number {
@@ -41,11 +49,12 @@ function spaceList(
   spaces: ReadonlyMap<string, CommonsSpace>,
   nonempty: boolean,
 ): string[] {
-  const ids = names(value, path, nonempty);
-  ids.forEach((id, i) => {
+  const seen = new Set<string>();
+  return readEach(list(value, path, nonempty), (item, i) => {
+    const id = unique(item, `${path}[${i}]`, seen);
     if (!spaces.has(id)) fail("INVALID_POLICY", `${path}[${i}]`, "expected a listed visitor space");
+    return id;
   });
-  return ids;
 }
 
 /** Parse the optional `commons` record of a visitor policy against its parsed spaces. */
@@ -55,160 +64,195 @@ export function parseCommonsPolicy(
   spaces: readonly CommonsSpace[],
   entrySpaceId: string,
 ): CommonsPolicy {
-  const record = exact(
-    value,
-    [
-      "builderRoles",
-      "residentRoles",
-      "claimable",
-      "lots",
-      "materials",
-      "recipes",
-      "settings",
-      "quorum",
-    ],
-    ["claims"],
-    path,
-    "INVALID_POLICY",
+  return deepFreeze(
+    readTogether<CommonsPolicy>((attempt, report) => {
+      const record = exact(
+        value,
+        [
+          "builderRoles",
+          "residentRoles",
+          "claimable",
+          "lots",
+          "materials",
+          "recipes",
+          "settings",
+          "quorum",
+        ],
+        ["claims"],
+        path,
+        "INVALID_POLICY",
+        report,
+      );
+      const field = <T>(key: string, read: (value: unknown, at: string) => T) =>
+        attempt(() => read(record[key], `${path}.${key}`));
+      const each = <T>(key: string, read: (item: unknown, at: string) => T) =>
+        field(key, (value, from) =>
+          readEach(list(value, from), (item, i) => read(item, `${from}[${i}]`)),
+        );
+      const byId = new Map(spaces.map((space) => [space.id, space]));
+      const builderRoles = field("builderRoles", (value, at) => names(value, at, true));
+      const residentRoles = field("residentRoles", (value, at) => names(value, at, true));
+      const lots = field("lots", (value, at) => spaceList(value, at, byId, true));
+      const lotSet = new Set(lots);
+      lots?.forEach((id, i) => {
+        const at = `${path}.lots[${i}]`;
+        const lot = byId.get(id);
+        if (!lot || (lot.denyEntry === undefined && !isFaulty(lot)))
+          report("INVALID_POLICY", at, "a lot must deny entry until it is built");
+        if (lot?.exits.length) report("INVALID_POLICY", at, "a lot must have no exits");
+        if (spaces.some((space) => space.exits.some((exit) => exit.to === id)))
+          report("INVALID_POLICY", at, "no listed space may have an exit to a lot");
+      });
+      const claimable = field("claimable", (value, at) => spaceList(value, at, byId, false));
+      claimable?.forEach((id, i) => {
+        if (lotSet.has(id))
+          report("INVALID_POLICY", `${path}.claimable[${i}]`, "a claimable space cannot be a lot");
+      });
+      const materialIds = new Set<string>();
+      const materials = each("materials", (raw, at) => readMaterial(raw, at, materialIds));
+      const recipeIds = new Set<string>();
+      const known = materials ? materialIds : writtenIds(record.materials);
+      const recipes = each("recipes", (raw, at) => readRecipe(raw, at, recipeIds, known));
+      const settingIds = new Set<string>();
+      const settings = each("settings", (raw, at) =>
+        readSetting(raw, at, settingIds, (spaceId, where, tell) => {
+          if (!byId.has(spaceId)) tell("INVALID_POLICY", where, "expected a listed visitor space");
+          else if (lotSet.has(spaceId)) tell("INVALID_POLICY", where, "a setting cannot be a lot");
+          // A fresh visitor joins straight into the entry space, so it must never close.
+          else if (spaceId === entrySpaceId)
+            tell("INVALID_POLICY", where, "a setting cannot be the entry space");
+        }),
+      );
+      const quorum = field("quorum", positive);
+      if (quorum !== undefined && quorum < 2)
+        report("INVALID_POLICY", `${path}.quorum`, "expected a quorum of at least 2");
+      const claims = record.claims === undefined ? undefined : field("claims", parseClaims);
+      return {
+        builderRoles,
+        residentRoles,
+        claimable,
+        lots,
+        materials,
+        recipes,
+        settings,
+        quorum,
+        ...(claims && { claims }),
+      };
+    }),
   );
-  const byId = new Map(spaces.map((space) => [space.id, space]));
-  const builderRoles = names(record.builderRoles, `${path}.builderRoles`, true);
-  const residentRoles = names(record.residentRoles, `${path}.residentRoles`, true);
-  const lots = spaceList(record.lots, `${path}.lots`, byId, true);
-  const lotSet = new Set(lots);
-  lots.forEach((id, i) => {
-    const at = `${path}.lots[${i}]`;
-    const lot = byId.get(id);
-    if (!lot || (lot.denyEntry === undefined && !isFaulty(lot)))
-      fail("INVALID_POLICY", at, "a lot must deny entry until it is built");
-    if (lot.exits.length) fail("INVALID_POLICY", at, "a lot must have no exits");
-    if (spaces.some((space) => space.exits.some((exit) => exit.to === id)))
-      fail("INVALID_POLICY", at, "no listed space may have an exit to a lot");
-  });
-  const claimable = spaceList(record.claimable, `${path}.claimable`, byId, false);
-  claimable.forEach((id, i) => {
-    if (lotSet.has(id))
-      fail("INVALID_POLICY", `${path}.claimable[${i}]`, "a claimable space cannot be a lot");
-  });
-  const materialIds = new Set<string>();
-  const materials = list(record.materials, `${path}.materials`).map((raw, i) => {
-    const at = `${path}.materials[${i}]`;
-    const material = exact(raw, ["id", "name", "quantity"], [], at, "INVALID_POLICY");
+}
+
+const words = (value: unknown, path: string) => text(value, path, "INVALID_POLICY");
+
+function readMaterial(raw: unknown, at: string, ids: Set<string>) {
+  return readTogether<CommonsPolicy["materials"][number]>((attempt, report) => {
+    const material = exact(raw, ["id", "name", "quantity"], [], at, "INVALID_POLICY", report);
     return {
-      id: unique(material.id, `${at}.id`, materialIds),
-      name: text(material.name, `${at}.name`, "INVALID_POLICY"),
-      quantity: positive(material.quantity, `${at}.quantity`),
+      id: attempt(() => unique(material.id, `${at}.id`, ids)),
+      name: attempt(() => words(material.name, `${at}.name`)),
+      quantity: attempt(() => positive(material.quantity, `${at}.quantity`)),
     };
   });
-  const recipeIds = new Set<string>();
-  const recipes = list(record.recipes, `${path}.recipes`).map((raw, i) => {
-    const at = `${path}.recipes[${i}]`;
-    const recipe = exact(raw, ["id", "name", "description", "inputs"], [], at, "INVALID_POLICY");
+}
+
+function readRecipe(raw: unknown, at: string, ids: Set<string>, materials: KnownIds) {
+  type Recipe = CommonsPolicy["recipes"][number];
+  return readTogether<Recipe>((attempt, report) => {
+    const needed = ["id", "name", "description", "inputs"];
+    const recipe = exact(raw, needed, [], at, "INVALID_POLICY", report);
     const used = new Set<string>();
-    return {
-      id: unique(recipe.id, `${at}.id`, recipeIds),
-      name: text(recipe.name, `${at}.name`, "INVALID_POLICY"),
-      description: text(recipe.description, `${at}.description`, "INVALID_POLICY"),
-      inputs: list(recipe.inputs, `${at}.inputs`, true).map((item, j) => {
+    const readInput = (item: unknown, j: number) =>
+      readTogether<Recipe["inputs"][number]>((attempt, report) => {
         const loc = `${at}.inputs[${j}]`;
-        const input = exact(item, ["material", "quantity"], [], loc, "INVALID_POLICY");
-        const material = unique(input.material, `${loc}.material`, used);
-        if (!materialIds.has(material))
-          fail("INVALID_POLICY", `${loc}.material`, "expected a declared material");
-        return { material, quantity: positive(input.quantity, `${loc}.quantity`) };
-      }),
-    };
-  });
-  const settingIds = new Set<string>();
-  const settings = list(record.settings, `${path}.settings`).map((raw, i) => {
-    const at = `${path}.settings[${i}]`;
-    const setting = exact(
-      raw,
-      ["id", "name", "spaceId", "dayLengthMs", "options", "initial", "closedReason"],
-      [],
-      at,
-      "INVALID_POLICY",
-    );
-    const id = unique(setting.id, `${at}.id`, settingIds);
-    const name = text(setting.name, `${at}.name`, "INVALID_POLICY");
-    const spaceId = text(setting.spaceId, `${at}.spaceId`, "INVALID_POLICY");
-    if (!byId.has(spaceId))
-      fail("INVALID_POLICY", `${at}.spaceId`, "expected a listed visitor space");
-    if (lotSet.has(spaceId)) fail("INVALID_POLICY", `${at}.spaceId`, "a setting cannot be a lot");
-    // A fresh visitor joins straight into the entry space, so it must never close.
-    if (spaceId === entrySpaceId)
-      fail("INVALID_POLICY", `${at}.spaceId`, "a setting cannot be the entry space");
-    const dayLengthMs = positive(setting.dayLengthMs, `${at}.dayLengthMs`);
-    const optionIds = new Set<string>();
-    const options = list(setting.options, `${at}.options`, true).map((item, j) => {
-      const loc = `${at}.options[${j}]`;
-      const option = exact(
-        item,
-        ["id", "label", "opensAtMs", "closesAtMs"],
-        [],
-        loc,
-        "INVALID_POLICY",
-      );
-      const optionId = unique(option.id, `${loc}.id`, optionIds);
-      const label = text(option.label, `${loc}.label`, "INVALID_POLICY");
-      const opensAtMs = nonNegativeInteger(option.opensAtMs, `${loc}.opensAtMs`, "INVALID_POLICY");
-      const closesAtMs = nonNegativeInteger(
-        option.closesAtMs,
-        `${loc}.closesAtMs`,
-        "INVALID_POLICY",
-      );
-      if (opensAtMs >= closesAtMs)
-        fail("INVALID_POLICY", `${loc}.closesAtMs`, "expected closing after opening");
-      if (closesAtMs > dayLengthMs)
-        fail("INVALID_POLICY", `${loc}.closesAtMs`, "expected closing within the day");
-      return { id: optionId, label, opensAtMs, closesAtMs };
-    });
-    const initial = text(setting.initial, `${at}.initial`, "INVALID_POLICY");
-    if (!optionIds.has(initial))
-      fail("INVALID_POLICY", `${at}.initial`, "expected a listed option id");
+        const input = exact(item, ["material", "quantity"], [], loc, "INVALID_POLICY", report);
+        const material = attempt(() => unique(input.material, `${loc}.material`, used));
+        if (material !== undefined && !materials.has(material))
+          report("INVALID_POLICY", `${loc}.material`, "expected a declared material");
+        return { material, quantity: attempt(() => positive(input.quantity, `${loc}.quantity`)) };
+      });
     return {
-      id,
-      name,
-      spaceId,
-      dayLengthMs,
-      options,
-      initial,
-      closedReason: text(setting.closedReason, `${at}.closedReason`, "INVALID_POLICY"),
+      id: attempt(() => unique(recipe.id, `${at}.id`, ids)),
+      name: attempt(() => words(recipe.name, `${at}.name`)),
+      description: attempt(() => words(recipe.description, `${at}.description`)),
+      inputs: attempt(() => readEach(list(recipe.inputs, `${at}.inputs`, true), readInput)),
     };
   });
-  const quorum = positive(record.quorum, `${path}.quorum`);
-  if (quorum < 2) fail("INVALID_POLICY", `${path}.quorum`, "expected a quorum of at least 2");
-  return deepFreeze<CommonsPolicy>({
-    builderRoles,
-    residentRoles,
-    claimable,
-    lots,
-    materials,
-    recipes,
-    settings,
-    quorum,
-    ...(record.claims === undefined
-      ? {}
-      : { claims: parseClaims(record.claims, `${path}.claims`) }),
+}
+
+function readSetting(
+  raw: unknown,
+  at: string,
+  ids: Set<string>,
+  checkSpace: (spaceId: string, at: string, report: Report) => void,
+) {
+  type Setting = CommonsPolicy["settings"][number];
+  return readTogether<Setting>((attempt, report) => {
+    const needed = ["id", "name", "spaceId", "dayLengthMs", "options", "initial", "closedReason"];
+    const setting = exact(raw, needed, [], at, "INVALID_POLICY", report);
+    const line = (key: string) => attempt(() => words(setting[key], `${at}.${key}`));
+    const id = attempt(() => unique(setting.id, `${at}.id`, ids));
+    const name = line("name");
+    const spaceId = line("spaceId");
+    if (spaceId !== undefined) checkSpace(spaceId, `${at}.spaceId`, report);
+    const dayLengthMs = attempt(() => positive(setting.dayLengthMs, `${at}.dayLengthMs`));
+    const optionIds = new Set<string>();
+    const readOption = (item: unknown, j: number) =>
+      readTogether<Setting["options"][number]>((attempt, report) => {
+        const loc = `${at}.options[${j}]`;
+        const needed = ["id", "label", "opensAtMs", "closesAtMs"];
+        const option = exact(item, needed, [], loc, "INVALID_POLICY", report);
+        const time = (key: "opensAtMs" | "closesAtMs") =>
+          attempt(() => nonNegativeInteger(option[key], `${loc}.${key}`, "INVALID_POLICY"));
+        const id = attempt(() => unique(option.id, `${loc}.id`, optionIds));
+        const label = attempt(() => words(option.label, `${loc}.label`));
+        const opensAtMs = time("opensAtMs");
+        const closesAtMs = time("closesAtMs");
+        if (opensAtMs !== undefined && closesAtMs !== undefined && opensAtMs >= closesAtMs)
+          report("INVALID_POLICY", `${loc}.closesAtMs`, "expected closing after opening");
+        if (closesAtMs !== undefined && dayLengthMs !== undefined && closesAtMs > dayLengthMs)
+          report("INVALID_POLICY", `${loc}.closesAtMs`, "expected closing within the day");
+        return { id, label, opensAtMs, closesAtMs };
+      });
+    const options = attempt(() =>
+      readEach(list(setting.options, `${at}.options`, true), readOption),
+    );
+    const initial = line("initial");
+    const known = options ? optionIds : writtenIds(setting.options);
+    if (initial !== undefined && !known.has(initial))
+      report("INVALID_POLICY", `${at}.initial`, "expected a listed option id");
+    const closedReason = line("closedReason");
+    return { id, name, spaceId, dayLengthMs, options, initial, closedReason };
   });
 }
 
 function parseClaims(value: unknown, path: string): NonNullable<CommonsPolicy["claims"]> {
-  const rule = exact(value, ["standing"], ["lapse"], path, "INVALID_POLICY");
-  const { standing } = rule;
-  if (standing !== "stays" && standing !== "clears")
-    fail("INVALID_POLICY", `${path}.standing`, "expected stays or clears");
-  if (rule.lapse === undefined) return { standing };
-  const at = `${path}.lapse`;
-  const lapse = exact(rule.lapse, ["afterMs", "warnMs", "tending"], [], at, "INVALID_POLICY");
-  const afterMs = positive(lapse.afterMs, `${at}.afterMs`);
-  const warnMs = positive(lapse.warnMs, `${at}.warnMs`);
-  if (warnMs >= afterMs)
-    fail("INVALID_POLICY", `${at}.warnMs`, "expected a warning after the claim is tended");
-  const tending = names(lapse.tending, `${at}.tending`, true);
-  tending.forEach((act, i) => {
-    if (!(COMMONS_TENDING as readonly string[]).includes(act))
-      fail("INVALID_POLICY", `${at}.tending[${i}]`, `expected ${COMMONS_TENDING.join(", ")}`);
+  type Claims = NonNullable<CommonsPolicy["claims"]>;
+  return readTogether<Claims>((attempt, report) => {
+    const rule = exact(value, ["standing"], ["lapse"], path, "INVALID_POLICY", report);
+    const standing = (["stays", "clears"] as const).find((one) => one === rule.standing);
+    if (!standing) report("INVALID_POLICY", `${path}.standing`, "expected stays or clears");
+    if (rule.lapse === undefined) return { standing };
+    const at = `${path}.lapse`;
+    const lapse = attempt(() =>
+      readTogether<NonNullable<Claims["lapse"]>>((attempt, report) => {
+        const needed = ["afterMs", "warnMs", "tending"];
+        const raw = exact(rule.lapse, needed, [], at, "INVALID_POLICY", report);
+        const afterMs = attempt(() => positive(raw.afterMs, `${at}.afterMs`));
+        const warnMs = attempt(() => positive(raw.warnMs, `${at}.warnMs`));
+        if (warnMs !== undefined && afterMs !== undefined && warnMs >= afterMs)
+          report("INVALID_POLICY", `${at}.warnMs`, "expected a warning after the claim is tended");
+        const tending = attempt(() => names(raw.tending, `${at}.tending`, true));
+        tending?.forEach((act, i) => {
+          if (!(COMMONS_TENDING as readonly string[]).includes(act))
+            report(
+              "INVALID_POLICY",
+              `${at}.tending[${i}]`,
+              `expected ${COMMONS_TENDING.join(", ")}`,
+            );
+        });
+        return { afterMs, warnMs, tending: tending as CommonsTending[] | undefined };
+      }),
+    );
+    return { standing, ...(lapse && { lapse }) };
   });
-  return { standing, lapse: { afterMs, warnMs, tending: tending as CommonsTending[] } };
 }

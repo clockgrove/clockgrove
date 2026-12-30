@@ -15,12 +15,11 @@ import {
   validateWorldBehaviorPack,
   type WorldBehaviorPolicy,
 } from "@clockgrove/domain";
-import { fail } from "../errors.js";
+import { fail, type Report, readAll, readEach, readTogether } from "../errors.js";
 import type { WorldPackLimits } from "../limits.js";
 import {
   CAPABILITY_KINDS,
   type CapabilityDefinition,
-  type CapabilityKind,
   type ResourceEntry,
   type SeedCommand,
   type SpaceEntry,
@@ -233,52 +232,65 @@ export function parseCapabilities(
   value: unknown,
   catalog: Catalog,
   limits: WorldPackLimits,
+  report: Report,
 ): CapabilityDefinition[] {
   const items = array(value, "manifest.capabilities");
   if (items.length > limits.capabilities)
     fail("LIMIT_EXCEEDED", "manifest.capabilities", `at most ${limits.capabilities} capabilities`);
   const seen = new Set<string>();
-  const result = items.map((raw, index): CapabilityDefinition => {
+  const result = readAll(report, items, (raw, index) => {
     const loc = `manifest.capabilities[${index}]`;
-    const record = exact(raw, ["id", "version", "kind", "commands"], [], loc);
-    const id = identity(record.id, `${loc}.id`);
-    const version = positiveVersion(record.version, `${loc}.version`);
-    if (
-      typeof record.kind !== "string" ||
-      !(CAPABILITY_KINDS as readonly string[]).includes(record.kind)
-    )
-      fail("INVALID_CAPABILITY", `${loc}.kind`, `expected one of ${CAPABILITY_KINDS.join(", ")}`);
-    const commandList = array(record.commands, `${loc}.commands`);
-    if (commandList.length > limits.capabilityCommands)
-      fail("LIMIT_EXCEEDED", `${loc}.commands`, "too many commands");
-    const commandKeys = new Set<string>();
-    const commands = commandList.map((item, position) => {
-      const at = `${loc}.commands[${position}]`;
-      const command = exact(item, ["type", "version"], ["actorField"], at);
-      const type = text(command.type, `${at}.type`);
-      const commandVersion = positiveVersion(command.version, `${at}.version`);
-      const key = commandKey(type, commandVersion);
-      if (!catalog.has(key)) fail("UNKNOWN_COMMAND", at, "command is not in the command catalog");
-      if (commandKeys.has(key)) fail("DUPLICATE_IDENTITY", at, "duplicate capability command");
-      commandKeys.add(key);
-      return {
-        type,
-        version: commandVersion,
-        ...(command.actorField === undefined
-          ? {}
-          : { actorField: text(command.actorField, `${at}.actorField`) }),
+    const capability = readTogether<CapabilityDefinition>((attempt, tell) => {
+      const record = exact(raw, ["id", "version", "kind", "commands"], [], loc, undefined, tell);
+      const kind = CAPABILITY_KINDS.find((one) => one === record.kind);
+      const id = attempt(() => identity(record.id, `${loc}.id`));
+      const version = attempt(() => positiveVersion(record.version, `${loc}.version`));
+      if (!kind)
+        tell("INVALID_CAPABILITY", `${loc}.kind`, `expected one of ${CAPABILITY_KINDS.join(", ")}`);
+      const readCommands = () => {
+        const list = array(record.commands, `${loc}.commands`);
+        if (list.length > limits.capabilityCommands)
+          fail("LIMIT_EXCEEDED", `${loc}.commands`, "too many commands");
+        const keys = new Set<string>();
+        return readEach(list, (item, position) =>
+          readCommand(item, `${loc}.commands[${position}]`, keys, catalog, report),
+        ).sort((left, right) => compareText(left.type, right.type) || left.version - right.version);
       };
+      return { id, version, kind, commands: attempt(readCommands) };
     });
-    const identityKey = commandKey(id, version);
-    if (seen.has(identityKey)) fail("DUPLICATE_IDENTITY", loc, "duplicate identity and version");
-    seen.add(identityKey);
-    commands.sort(
-      (left, right) => compareText(left.type, right.type) || left.version - right.version,
-    );
-    return { id, version, kind: record.kind as CapabilityKind, commands };
+    const key = commandKey(capability.id, capability.version);
+    if (seen.has(key)) report("DUPLICATE_IDENTITY", loc, "duplicate identity and version");
+    seen.add(key);
+    return capability;
   });
   result.sort((left, right) => compareText(left.id, right.id) || left.version - right.version);
   return deepFreeze(result);
+}
+
+function readCommand(
+  item: unknown,
+  at: string,
+  keys: Set<string>,
+  catalog: Catalog,
+  report: Report,
+): CapabilityDefinition["commands"][number] {
+  const command = readTogether<CapabilityDefinition["commands"][number]>((attempt, tell) => {
+    const raw = exact(item, ["type", "version"], ["actorField"], at, undefined, tell);
+    const actorField =
+      raw.actorField === undefined
+        ? undefined
+        : attempt(() => text(raw.actorField, `${at}.actorField`));
+    return {
+      type: attempt(() => text(raw.type, `${at}.type`)),
+      version: attempt(() => positiveVersion(raw.version, `${at}.version`)),
+      ...(actorField === undefined ? {} : { actorField }),
+    };
+  });
+  const key = commandKey(command.type, command.version);
+  if (!catalog.has(key)) report("UNKNOWN_COMMAND", at, "command is not in the command catalog");
+  if (keys.has(key)) report("DUPLICATE_IDENTITY", at, "duplicate capability command");
+  keys.add(key);
+  return command;
 }
 
 export function plainData(value: unknown, depth: number): boolean {
@@ -309,42 +321,57 @@ export function parseSeedCommands(
   catalog: Catalog,
   ports: WorldPackPorts,
   limits: WorldPackLimits,
+  report: Report,
 ): SeedCommand[] {
   const items = array(value, "manifest.seedCommands");
   if (items.length > limits.seedCommands)
     fail("LIMIT_EXCEEDED", "manifest.seedCommands", `at most ${limits.seedCommands} seed commands`);
   const keys = new Set<string>();
-  const result = items.map((raw, index): SeedCommand => {
+  const result = readAll(report, items, (raw, index) => {
     const loc = `manifest.seedCommands[${index}]`;
-    const record = exact(raw, ["key", "type", "version", "payload"], [], loc);
-    const key = identity(record.key, `${loc}.key`);
-    if (keys.has(key)) fail("DUPLICATE_IDENTITY", `${loc}.key`, "duplicate seed command key");
-    keys.add(key);
-    const type = text(record.type, `${loc}.type`);
-    const version = positiveVersion(record.version, `${loc}.version`);
-    if (!catalog.has(commandKey(type, version)))
-      fail("UNKNOWN_COMMAND", `${loc}.type`, "command is not in the command catalog");
-    if (!isRecord(record.payload) || !plainData(record.payload, 0))
-      fail("INVALID_SEED_COMMAND", `${loc}.payload`, "expected a plain data record");
-    if (closedWorldRefusal({ type, payload: record.payload }) !== undefined)
-      fail(
-        "INVALID_SEED_COMMAND",
-        `${loc}.payload`,
-        "closed worlds declare initial inventory in actor components",
-      );
-    try {
-      ports.canonicalBytes(record.payload);
-    } catch {
-      fail("INVALID_SEED_COMMAND", `${loc}.payload`, "payload cannot be canonically encoded");
-    }
-    return {
-      key,
-      type,
-      version,
-      payload: deepFreeze(cloneData(record.payload)) as Readonly<Record<string, unknown>>,
-    };
+    return readStep(raw, loc, keys, catalog, "seed command", (payload, type, at) => {
+      if (!isRecord(payload) || !plainData(payload, 0))
+        fail("INVALID_SEED_COMMAND", at, "expected a plain data record");
+      if (type !== undefined && closedWorldRefusal({ type, payload }) !== undefined)
+        fail(
+          "INVALID_SEED_COMMAND",
+          at,
+          "closed worlds declare initial inventory in actor components",
+        );
+      try {
+        ports.canonicalBytes(payload);
+      } catch {
+        fail("INVALID_SEED_COMMAND", at, "payload cannot be canonically encoded");
+      }
+      return deepFreeze(cloneData(payload)) as Rec;
+    });
   });
   return deepFreeze(result);
+}
+
+/** One command of a seed or a migration, under a key of its own. */
+export function readStep(
+  raw: unknown,
+  loc: string,
+  keys: Set<string>,
+  catalog: Catalog,
+  what: string,
+  read: (payload: unknown, type: string | undefined, at: string) => Rec,
+  code?: string,
+): SeedCommand {
+  return readTogether<SeedCommand>((attempt, report) => {
+    const record = exact(raw, ["key", "type", "version", "payload"], [], loc, code, report);
+    const key = attempt(() => identity(record.key, `${loc}.key`));
+    if (key !== undefined && keys.has(key))
+      report("DUPLICATE_IDENTITY", `${loc}.key`, `duplicate ${what} key`);
+    if (key !== undefined) keys.add(key);
+    const type = attempt(() => text(record.type, `${loc}.type`));
+    const version = attempt(() => positiveVersion(record.version, `${loc}.version`));
+    if (type !== undefined && version !== undefined && !catalog.has(commandKey(type, version)))
+      report("UNKNOWN_COMMAND", `${loc}.type`, "command is not in the command catalog");
+    const payload = attempt(() => read(record.payload, type, `${loc}.payload`));
+    return { key, type, version, payload };
+  });
 }
 
 /** A world behaviour policy resource: `{ type, policy }` validated by the domain. */

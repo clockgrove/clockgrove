@@ -1,4 +1,4 @@
-import { fail, WorldPackError, type WorldPackIssue } from "./errors.js";
+import { fail, readEach, WorldPackError, type WorldPackIssue } from "./errors.js";
 import { resolveWorldPackLimits } from "./limits.js";
 import type {
   MigrationEntry,
@@ -10,20 +10,11 @@ import type {
 import {
   type Catalog,
   cloneData,
-  commandKey,
   deepFreeze,
   plainData,
+  readStep,
 } from "./validation/collections.js";
-import {
-  compareSemver,
-  compareText,
-  exact,
-  identity,
-  isRecord,
-  positiveVersion,
-  semver,
-  text,
-} from "./validation/shape.js";
+import { compareSemver, compareText, exact, isRecord, semver } from "./validation/shape.js";
 
 /** Parses one migration resource document against its manifest entry. */
 export function parseMigration(
@@ -63,29 +54,19 @@ export function parseMigration(
   if (raw.length > limits.migrationSteps)
     fail("LIMIT_EXCEEDED", stepsPath, `at most ${limits.migrationSteps} steps`);
   const keys = new Set<string>();
-  const steps = raw.map((item, index): MigrationStep => {
+  const steps = readEach(raw, (item, index): MigrationStep => {
     const at = `${stepsPath}[${index}]`;
-    const step = exact(item, ["key", "type", "version", "payload"], [], at, "MALFORMED_RESOURCE");
-    const key = identity(step.key, `${at}.key`);
-    if (keys.has(key)) fail("DUPLICATE_IDENTITY", `${at}.key`, "duplicate step key");
-    keys.add(key);
-    const type = text(step.type, `${at}.type`);
-    const version = positiveVersion(step.version, `${at}.version`);
-    if (!catalog.has(commandKey(type, version)))
-      fail("UNKNOWN_COMMAND", `${at}.type`, "command is not in the command catalog");
-    if (!isRecord(step.payload) || !plainData(step.payload, 0))
-      fail("INVALID_MIGRATION", `${at}.payload`, "expected a plain data record");
-    try {
-      ports.canonicalBytes(step.payload);
-    } catch {
-      fail("INVALID_MIGRATION", `${at}.payload`, "payload cannot be canonically encoded");
-    }
-    return {
-      key,
-      type,
-      version,
-      payload: cloneData(step.payload) as Readonly<Record<string, unknown>>,
+    const read = (payload: unknown, _: unknown, where: string) => {
+      if (!isRecord(payload) || !plainData(payload, 0))
+        fail("INVALID_MIGRATION", where, "expected a plain data record");
+      try {
+        ports.canonicalBytes(payload);
+      } catch {
+        fail("INVALID_MIGRATION", where, "payload cannot be canonically encoded");
+      }
+      return cloneData(payload) as Readonly<Record<string, unknown>>;
     };
+    return readStep(item, at, keys, catalog, "step", read, "MALFORMED_RESOURCE");
   });
   return deepFreeze({
     ...entry,

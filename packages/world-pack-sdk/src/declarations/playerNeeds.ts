@@ -1,9 +1,10 @@
 import type { VisitorDeclaration } from "../declaration.js";
-import { fail, knownIds } from "../errors.js";
+import { fail, knownIds, readEach, readTogether } from "../errors.js";
 import { type HarmSteps, readHarmSteps } from "../validation/harm-steps.js";
 import { type PlaceDangerRules, readPlaceDangerRules } from "../validation/place-danger.js";
 import { flag, list, unique } from "../validation/policy-fields.js";
 import { exact, text } from "../validation/shape.js";
+import type { VisitorPolicy } from "../visitor-policy.js";
 
 declare module "../declaration.js" {
   interface VisitorDeclarations {
@@ -32,38 +33,43 @@ export const playerNeedsDeclaration: VisitorDeclaration<"playerNeeds"> = {
     playerNeeds: {
       read(value, path, reading) {
         const { entityIds, policy } = reading;
-        const row = exact(
-          value,
-          [],
-          ["clothing", "diagnosis", "dangers", "setback", "harmSteps", "finalDeath"],
-          path,
-          "INVALID_POLICY",
-        );
-        const seen = new Set<string>();
-        const clothing = Object.hasOwn(row, "clothing")
-          ? list(row.clothing, `${path}.clothing`).map((item, i) => {
-              const at = `${path}.clothing[${i}]`;
-              const id = unique(item, at, seen);
-              if (!entityIds.has(id)) fail("INVALID_POLICY", at, "expected a visitor entity");
+        return readTogether<NonNullable<VisitorPolicy["playerNeeds"]>>((attempt, report) => {
+          const row = exact(
+            value,
+            [],
+            ["clothing", "diagnosis", "dangers", "setback", "harmSteps", "finalDeath"],
+            path,
+            "INVALID_POLICY",
+            report,
+          );
+          const field = <T>(key: string, read: (value: unknown, at: string) => T) =>
+            Object.hasOwn(row, key) ? attempt(() => read(row[key], `${path}.${key}`)) : undefined;
+          const seen = new Set<string>();
+          const clothing = field("clothing", (value, from) =>
+            readEach(list(value, from), (item, i) => {
+              const id = unique(item, `${from}[${i}]`, seen);
+              if (!entityIds.has(id))
+                fail("INVALID_POLICY", `${from}[${i}]`, "expected a visitor entity");
               return id;
-            })
-          : undefined;
-        const diagnosis = Object.hasOwn(row, "diagnosis")
-          ? text(row.diagnosis, `${path}.diagnosis`, "INVALID_POLICY")
-          : undefined;
-        if (diagnosis !== undefined && !knownIds(policy, "knowHow", policy.knowHow).has(diagnosis))
-          fail("INVALID_POLICY", `${path}.diagnosis`, "expected a declared know-how");
-        return {
-          ...(clothing !== undefined && { clothing }),
-          ...(diagnosis !== undefined && { diagnosis }),
-          ...(Object.hasOwn(row, "finalDeath") && {
-            finalDeath: flag(row.finalDeath, path + ".finalDeath"),
-          }),
-          ...readPlaceDangerRules(row, path, reading),
-          ...(Object.hasOwn(row, "harmSteps") && {
-            harmSteps: readHarmSteps(row.harmSteps, path + ".harmSteps", reading),
-          }),
-        };
+            }),
+          );
+          const diagnosis = field("diagnosis", (value, at) => {
+            const id = text(value, at, "INVALID_POLICY");
+            if (!knownIds(policy, "knowHow", policy.knowHow).has(id))
+              fail("INVALID_POLICY", at, "expected a declared know-how");
+            return id;
+          });
+          const finalDeath = field("finalDeath", flag);
+          const dangers = attempt(() => readPlaceDangerRules(row, path, reading));
+          const harmSteps = field("harmSteps", (value, at) => readHarmSteps(value, at, reading));
+          return {
+            ...(clothing && { clothing }),
+            ...(diagnosis !== undefined && { diagnosis }),
+            ...(finalDeath !== undefined && { finalDeath }),
+            ...dangers,
+            ...(harmSteps && { harmSteps }),
+          };
+        });
       },
     },
   },

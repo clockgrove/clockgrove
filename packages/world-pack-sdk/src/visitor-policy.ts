@@ -300,7 +300,7 @@ function readEntity(
   const spelled = names.add(raw.name, path + ".name", report);
   names.add(raw.group, path + ".group", report);
   const entity: Partial<VisitorEntity> = {};
-  const reading = { id: String(raw.id), entity };
+  const reading = { report, id: String(raw.id), entity };
   ENTITY_FIELDS.read(raw, path, entity, reading, report, true);
   const named = Object.assign(entity, description(raw, path, ids, report, spelled));
   ENTITY_FIELDS.read(raw, path, entity, reading, report);

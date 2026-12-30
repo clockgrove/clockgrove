@@ -1,5 +1,5 @@
 import { ELEMENT_CLASSES, type ElementClass } from "@clockgrove/domain";
-import { fail } from "./errors.js";
+import { fail, type Report, readAll, readTogether } from "./errors.js";
 import { FACT_STATUSES, type PlainFactRecord } from "./facts.js";
 import { array, compareText, exact, text } from "./validation/shape.js";
 
@@ -29,31 +29,39 @@ const isElementClass = (value: unknown): value is ElementClass =>
   ELEMENT_CLASSES.some(({ name }) => name === value);
 
 /** `manifest.elementClasses`: one entry per material, sorted by material. */
-export function parseElementClasses(manifest: Record<string, unknown>): ElementClassRecord[] {
+export function parseElementClasses(
+  manifest: Record<string, unknown>,
+  report: Report,
+): ElementClassRecord[] {
   if (!Object.hasOwn(manifest, "elementClasses")) return [];
-  const entries = array(manifest.elementClasses, "manifest.elementClasses").map(
-    (raw, index): ElementClassRecord => {
-      const loc = `manifest.elementClasses[${index}]`;
-      const entry = exact(raw, ["material", "status"], ["class"], loc);
-      const material = text(entry.material, `${loc}.material`);
-      const status = FACT_STATUSES.find((status) => status === entry.status);
-      if (!status)
-        return fail("MALFORMED_SOURCE", `${loc}.status`, "expected proposed, confirmed or sealed");
-      if (!Object.hasOwn(entry, "class")) {
-        if (status !== "proposed")
-          fail("MALFORMED_SOURCE", `${loc}.class`, `a ${status} material needs a class`);
-        return { material, status };
-      }
-      if (!isElementClass(entry.class))
-        return fail("MALFORMED_SOURCE", `${loc}.class`, "expected an element class");
-      return { material, status, class: entry.class };
-    },
+  const entries = readAll(
+    report,
+    array(manifest.elementClasses, "manifest.elementClasses"),
+    (raw, index) =>
+      readTogether<ElementClassRecord>((attempt, tell) => {
+        const loc = `manifest.elementClasses[${index}]`;
+        const entry = exact(raw, ["material", "status"], ["class"], loc, undefined, tell);
+        const material = attempt(() => text(entry.material, `${loc}.material`));
+        const status = FACT_STATUSES.find((status) => status === entry.status);
+        if (!status)
+          tell("MALFORMED_SOURCE", `${loc}.status`, "expected proposed, confirmed or sealed");
+        if (!Object.hasOwn(entry, "class")) {
+          if (status && status !== "proposed")
+            tell("MALFORMED_SOURCE", `${loc}.class`, `a ${status} material needs a class`);
+          return { material, status };
+        }
+        const sorted = isElementClass(entry.class) ? entry.class : undefined;
+        if (!sorted) tell("MALFORMED_SOURCE", `${loc}.class`, "expected an element class");
+        return { material, status, ...(sorted && { class: sorted }) };
+      }),
   );
-  entries.forEach((entry, index) => {
-    const order = index === 0 ? 1 : compareText(entry.material, entries[index - 1]!.material);
-    if (order === 0)
-      fail("DUPLICATE_IDENTITY", `manifest.elementClasses[${index}]`, "duplicate material");
-    if (order < 0) fail("MALFORMED_SOURCE", `manifest.elementClasses[${index}]`, "not sorted");
+  const seen = new Set<string>();
+  entries.forEach(({ material }, index) => {
+    const loc = `manifest.elementClasses[${index}]`;
+    if (seen.has(material)) report("DUPLICATE_IDENTITY", loc, "duplicate material");
+    else if (index && compareText(material, entries[index - 1]!.material) < 0)
+      report("MALFORMED_SOURCE", loc, "not sorted");
+    seen.add(material);
   });
   return entries;
 }

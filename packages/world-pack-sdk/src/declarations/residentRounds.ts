@@ -33,7 +33,12 @@ interface ResidentRound {
   readonly steps: readonly Step[];
 }
 
-function readStep(value: unknown, at: string, actorId: string, reading: PolicyReading): Step {
+function readStep(
+  value: unknown,
+  at: string,
+  actorId: string | undefined,
+  reading: PolicyReading,
+): Step {
   const kind = isRecord(value) ? value.kind : undefined;
   if (kind === "inspect") {
     exact(value, ["kind"], [], at, "INVALID_POLICY");
@@ -48,9 +53,20 @@ function readStep(value: unknown, at: string, actorId: string, reading: PolicyRe
   const fields = ["kind", "objectId"];
   if (kind === "give") fields.push("recipientId");
   if (kind === "swap") fields.push("leaveId");
-  const raw = exact(value, fields, kind === "strike" ? ["targetId"] : [], at, "INVALID_POLICY");
+  const raw = exact(
+    value,
+    fields,
+    kind === "strike" ? ["targetId"] : [],
+    at,
+    "INVALID_POLICY",
+    reading.report,
+  );
   function other(field: string) {
-    const id = text(raw[field], at + "." + field, "INVALID_POLICY");
+    const id = checkGroup(reading.report, () =>
+      text(raw[field], at + "." + field, "INVALID_POLICY"),
+    );
+    // Told already; the empty id agrees with no other.
+    if (id === undefined) return "";
     if (id === actorId || !reading.entityIds.has(id))
       reading.report("INVALID_POLICY", at + "." + field, "expected another visitor entity");
     return id;
@@ -66,7 +82,7 @@ function readStep(value: unknown, at: string, actorId: string, reading: PolicyRe
       );
     if (Object.hasOwn(raw, "targetId")) {
       const targetId = other("targetId");
-      if (targetId === objectId || !steps?.residents)
+      if (targetId && (targetId === objectId || !steps?.residents))
         reading.report(
           "INVALID_POLICY",
           at + ".targetId",
@@ -81,13 +97,13 @@ function readStep(value: unknown, at: string, actorId: string, reading: PolicyRe
     const accepts =
       unreadIn(reading.policy).has("mobility") ||
       reading.policy.mobility?.acceptsGifts.includes(recipientId);
-    if (recipientId === objectId || !accepts)
+    if (recipientId && (recipientId === objectId || !accepts))
       reading.report("INVALID_POLICY", at + ".recipientId", "expected a distinct gift recipient");
     return { kind, objectId, recipientId };
   }
   if (kind === "swap") {
     const leaveId = other("leaveId");
-    if (leaveId === objectId)
+    if (leaveId && leaveId === objectId)
       reading.report("INVALID_POLICY", at + ".leaveId", "expected a different thing to leave");
     return { kind, objectId, leaveId };
   }
@@ -109,7 +125,8 @@ function readRounds(value: unknown, path: string, reading: PolicyReading): Resid
     ]),
   );
   const broken = new Set(policy.spaces.filter(isFaulty).map(({ id }) => id));
-  function readRound(entry: unknown, i: number): ResidentRound {
+  const attempt = <T>(read: () => T) => checkGroup(reading.report, read);
+  function readRound(entry: unknown, i: number): ResidentRound | undefined {
     const at = path + "[" + i + "]";
     const raw = exact(
       entry,
@@ -117,35 +134,51 @@ function readRounds(value: unknown, path: string, reading: PolicyReading): Resid
       ["repeat", "learnFromDrops", "attendAtConfidence"],
       at,
       "INVALID_POLICY",
+      reading.report,
     );
-    const actorId = text(raw.actorId, at + ".actorId", "INVALID_POLICY");
-    if (actors.has(actorId))
+    const actorId = attempt(() => text(raw.actorId, at + ".actorId", "INVALID_POLICY"));
+    if (actorId !== undefined && actors.has(actorId))
       reading.report("INVALID_POLICY", at + ".actorId", "duplicate round for resident");
-    actors.add(actorId);
-    if (!entityIds.has(actorId))
+    if (actorId !== undefined) actors.add(actorId);
+    if (actorId !== undefined && !entityIds.has(actorId))
       reading.report("INVALID_POLICY", at + ".actorId", "expected a visitor entity");
-    const startSpaceId = text(raw.startSpaceId, at + ".startSpaceId", "INVALID_POLICY");
-    if (!spaceIds.has(startSpaceId))
+    const startSpaceId = attempt(() =>
+      text(raw.startSpaceId, at + ".startSpaceId", "INVALID_POLICY"),
+    );
+    if (startSpaceId !== undefined && !spaceIds.has(startSpaceId))
       reading.report("INVALID_POLICY", at + ".startSpaceId", "expected a visitor space");
-    const intervalMs = nonNegativeInteger(raw.intervalMs, at + ".intervalMs", "INVALID_POLICY");
-    if (!intervalMs) fail("INVALID_POLICY", at + ".intervalMs", "expected a positive interval");
-    const repeat = Object.hasOwn(raw, "repeat") ? flag(raw.repeat, at + ".repeat") : undefined;
+    const intervalMs = attempt(() =>
+      nonNegativeInteger(raw.intervalMs, at + ".intervalMs", "INVALID_POLICY"),
+    );
+    if (intervalMs === 0)
+      reading.report("INVALID_POLICY", at + ".intervalMs", "expected a positive interval");
+    const repeat = Object.hasOwn(raw, "repeat")
+      ? attempt(() => flag(raw.repeat, at + ".repeat"))
+      : undefined;
     const learnFromDrops =
-      Object.hasOwn(raw, "learnFromDrops") && flag(raw.learnFromDrops, at + ".learnFromDrops");
-    if (learnFromDrops && !repeat)
+      Object.hasOwn(raw, "learnFromDrops") &&
+      attempt(() => flag(raw.learnFromDrops, at + ".learnFromDrops"));
+    if (learnFromDrops && (repeat === false || !Object.hasOwn(raw, "repeat")))
       reading.report("INVALID_POLICY", at + ".learnFromDrops", "a learned round must repeat");
     let attendAtConfidence: number | undefined;
     if (Object.hasOwn(raw, "attendAtConfidence")) {
       const field = `${at}.attendAtConfidence`;
-      attendAtConfidence = nonNegativeInteger(raw.attendAtConfidence, field, "INVALID_POLICY");
-      if (attendAtConfidence < 1 || attendAtConfidence > 10000)
-        fail("INVALID_POLICY", field, "expected 1 to 10000 basis points");
+      attendAtConfidence = attempt(() =>
+        nonNegativeInteger(raw.attendAtConfidence, field, "INVALID_POLICY"),
+      );
+      if (
+        attendAtConfidence !== undefined &&
+        (attendAtConfidence < 1 || attendAtConfidence > 10000)
+      )
+        reading.report("INVALID_POLICY", field, "expected 1 to 10000 basis points");
     }
-    let room = startSpaceId;
+    let room = startSpaceId ?? "";
     // After a step or a room with a fault, the route is unknown and no later exit is at fault.
-    let lost = !spaceIds.has(startSpaceId);
-    const items = list(raw.steps, at + ".steps");
-    if (!items.length) fail("INVALID_POLICY", at + ".steps", "expected at least one step");
+    let lost = !spaceIds.has(room);
+    const items = attempt(() => list(raw.steps, at + ".steps"));
+    if (!items) return undefined;
+    if (!items.length)
+      reading.report("INVALID_POLICY", at + ".steps", "expected at least one step");
     const parsed = items.map((item, j) => {
       const step = checkGroup(reading.report, () => {
         const here = at + ".steps[" + j + "]";
@@ -175,6 +208,8 @@ function readRounds(value: unknown, path: string, reading: PolicyReading): Resid
         at + ".repeat",
         "a repeating round must return to its start",
       );
+    if (actorId === undefined || startSpaceId === undefined || intervalMs === undefined)
+      return undefined;
     return {
       actorId,
       startSpaceId,

@@ -1,4 +1,13 @@
-import { checkGroup, fail, type KnownIds, type Report, readAll, readEntries } from "./errors.js";
+import {
+  checkGroup,
+  fail,
+  type KnownIds,
+  type Report,
+  readAll,
+  readEach,
+  readEntries,
+  readTogether,
+} from "./errors.js";
 import { factValue } from "./facts.js";
 import { uses } from "./game/acts.js";
 import { type KnowHowCause, knowHowCauses } from "./game/subjects/know-how.js";
@@ -80,10 +89,13 @@ export function parseKnowHow(
     if (new Set(named).size !== named.length) fail(CODE, at, "expected each once");
     return named;
   };
-  const usedOn = ({ use, targetId }: { use?: unknown; targetId?: unknown }, at: string) => ({
-    use: uses.find((one) => one === use) ?? fail(CODE, `${at}.use`, `expected ${uses.join(", ")}`),
-    targetId: thing(targetId, `${at}.targetId`),
-  });
+  const usedOn = (value: unknown, keys: readonly string[], at: string) =>
+    readTogether<KnownUse>((attempt, report) => {
+      const { use, targetId } = exact(value, keys, [], at, CODE, report);
+      const known = uses.find((one) => one === use);
+      if (!known) report(CODE, `${at}.use`, `expected ${uses.join(", ")}`);
+      return { use: known, targetId: attempt(() => thing(targetId, `${at}.targetId`)) };
+    });
   const kinds = readEntries(tell, list(value, path), (raw, i, report): KnowHow => {
     const attempt = <T>(read: () => T) => checkGroup(report, read);
     const at = `${path}[${i}]`;
@@ -137,25 +149,26 @@ export function parseKnowHow(
         const done = exact(rule.workedOutBy, ["kind", "act"], [], where, CODE);
         return { kind, act: text(done.act, where + ".act", CODE) };
       }
-      const done = exact(rule.workedOutBy, ["kind", "use", "targetId"], [], where, CODE);
-      if (done.kind !== "use") fail(CODE, `${where}.kind`, "expected use");
-      return { kind: "use", ...usedOn(done, where) };
+      if (kind !== "use") fail(CODE, `${where}.kind`, "expected use");
+      return { kind, ...usedOn(rule.workedOutBy, ["kind", "use", "targetId"], where) };
     }
     const workedOutBy = field("workedOutBy", readCause);
     const knownBy = field("knownBy", (value, where) => things(value, where, report));
     const recipients = new Set(knownBy);
     const learnedBy = field("learnedBy", (value, from) =>
-      readAll(report, list(value, from), (item, j) => {
-        const where = at + ".learnedBy[" + j + "]";
-        const entry = exact(item, ["actorId", "cause"], [], where, CODE);
-        const actorId = thing(entry.actorId, where + ".actorId");
-        if (recipients.has(actorId))
-          fail(CODE, where + ".actorId", "expected each starting learner once");
-        recipients.add(actorId);
-        const cause = knowHowCauses.find((kind) => kind === entry.cause);
-        if (!cause) fail(CODE, where + ".cause", "expected taught, read or worked-out");
-        return { actorId, cause };
-      }),
+      readAll(report, list(value, from), (item, j) =>
+        readTogether<{ actorId: string; cause: KnowHowCause }>((attempt, tell) => {
+          const where = at + ".learnedBy[" + j + "]";
+          const entry = exact(item, ["actorId", "cause"], [], where, CODE, tell);
+          const actorId = attempt(() => thing(entry.actorId, where + ".actorId"));
+          if (actorId !== undefined && recipients.has(actorId))
+            tell(CODE, where + ".actorId", "expected each starting learner once");
+          if (actorId !== undefined) recipients.add(actorId);
+          const cause = knowHowCauses.find((kind) => kind === entry.cause);
+          if (!cause) tell(CODE, where + ".cause", "expected taught, read or worked-out");
+          return { actorId, cause };
+        }),
+      ),
     );
     const { teaching } = rule;
     const taught = teaching === "shown" || teaching === "told";
@@ -164,7 +177,7 @@ export function parseKnowHow(
     const used = attempt(() =>
       readAll(report, opens, (entry, j) => {
         const where = `${at}.opens[${j}]`;
-        return usedOn(exact(entry, ["use", "targetId"], [], where, CODE), where);
+        return usedOn(entry, ["use", "targetId"], where);
       }),
     );
     const readIn = field("readIn", (value, where) => things(value, where, report));
@@ -193,30 +206,36 @@ export function parseTiredness(
   path: string,
   spaces: ReadonlySet<string>,
 ): Tiredness {
-  const { limit, restMs, warm, easeOnEat } = exact(
-    value,
-    ["limit", "restMs"],
-    ["warm", "easeOnEat"],
-    path,
-    CODE,
-  );
-  if (easeOnEat !== undefined && typeof easeOnEat !== "boolean")
-    fail(CODE, path + ".easeOnEat", "expected a boolean");
-  const rooms =
-    warm === undefined
-      ? undefined
-      : list(warm, path + ".warm").map((value, i) => {
-          const at = path + ".warm[" + i + "]";
-          const id = text(value, at, CODE);
-          if (!spaces.has(id)) fail(CODE, at, "expected a visitor space");
-          return id;
-        });
-  if (rooms && new Set(rooms).size !== rooms.length)
-    fail(CODE, path + ".warm", "expected each space once");
-  return {
-    ...(rooms && { warm: rooms }),
-    ...(easeOnEat !== undefined && { easeOnEat }),
-    limit: wholeNumber(limit, `${path}.limit`, TIREDNESS_LIMIT),
-    restMs: wholeNumber(restMs, `${path}.restMs`, MOST_REST_MS),
-  };
+  return readTogether<Tiredness>((attempt, report) => {
+    const needed = ["limit", "restMs"];
+    const { limit, restMs, warm, easeOnEat } = exact(
+      value,
+      needed,
+      ["warm", "easeOnEat"],
+      path,
+      CODE,
+      report,
+    );
+    const eases = typeof easeOnEat === "boolean" ? easeOnEat : undefined;
+    if (easeOnEat !== eases) report(CODE, path + ".easeOnEat", "expected a boolean");
+    const rooms =
+      warm === undefined
+        ? undefined
+        : attempt(() =>
+            readEach(list(warm, path + ".warm"), (value, i) => {
+              const at = path + ".warm[" + i + "]";
+              const id = text(value, at, CODE);
+              if (!spaces.has(id)) fail(CODE, at, "expected a visitor space");
+              return id;
+            }),
+          );
+    if (rooms && new Set(rooms).size !== rooms.length)
+      report(CODE, path + ".warm", "expected each space once");
+    return {
+      ...(rooms && { warm: rooms }),
+      ...(eases !== undefined && { easeOnEat: eases }),
+      limit: attempt(() => wholeNumber(limit, `${path}.limit`, TIREDNESS_LIMIT)),
+      restMs: attempt(() => wholeNumber(restMs, `${path}.restMs`, MOST_REST_MS)),
+    };
+  });
 }
