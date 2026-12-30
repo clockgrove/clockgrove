@@ -6,11 +6,13 @@ import {
   characterHolder,
   DomainValidationError,
   findEntity,
+  type GamePerson,
   hasCharacter,
   MAX_STALLS,
   ownerOf,
   type StallFact,
   sameOwner,
+  type VisitorIdentity,
   type WorldBehaviorPolicy,
   type WorldEntity,
   type WorldState,
@@ -25,6 +27,8 @@ import { active, availableForExchange, samePose } from "../../world/things.js";
 import { transferAvailablePath, transferBatchPath } from "../../world/transfers.js";
 import { canCarry } from "../amounts.js";
 import { usableResource } from "../ash.js";
+import { isPlaced, visitorsOf } from "../bodies.js";
+import { type ConditionWorld, physicalCondition } from "../conditions.js";
 import type { VisitorFamily } from "../family.js";
 import { type InstalledMap, type MobilityState, visitorInventory } from "../possessions.js";
 
@@ -295,7 +299,7 @@ function residentPayment(
   } else {
     if (
       action.kind !==
-      ("service" in terms
+      ("when" in terms
         ? "shop-service"
         : ({ purchase: "shop-sell", wages: "shop-work", rent: "shop-rent" } as const)[
             terms.purpose
@@ -364,19 +368,59 @@ function settlePayment(
     : refuse("You cannot carry that much.");
 }
 
-/** Only the work handler can supply a completed service. No shop command can claim it. */
+type WageOffer = Extract<
+  NonNullable<NonNullable<WorldBehaviorPolicy["shops"]>["playerOffers"]>[number],
+  { when: unknown }
+>;
+
+function matches(when: WageOffer["when"], world: ConditionWorld, player: GamePerson): boolean {
+  switch (when.is) {
+    case "all":
+      return when.of.every((part) => matches(part, world, player));
+    case "any":
+      return when.of.some((part) => matches(part, world, player));
+    case "not":
+      return !matches(when.of, world, player);
+    default:
+      return physicalCondition(when, world, player);
+  }
+}
+
+/** An act supplies transient evidence. A standing condition must become true in this act. */
 export function payForService(
   policy: WorldBehaviorPolicy,
   map: InstalledMap,
-  current: MobilityState,
-  { personaId, spaceId }: { personaId: WorldPersonaId; spaceId: SpaceId },
-  service: "mend" | "plot-water",
-  targetId: string,
+  before: WorldState,
+  state: WorldState,
+  player: VisitorIdentity,
+  evidence: NonNullable<ConditionWorld["evidence"]>,
 ) {
+  const { personaId } = player;
+  const view = (at: WorldState, facts: ConditionWorld["evidence"] = []): ConditionWorld => {
+    const bodies = visitorsOf(at);
+    const body = bodies.body(player);
+    return {
+      elements: at.elements,
+      time: at.simulationTime,
+      thing: (id) => findEntity(at.entities, id),
+      visitors: body && isPlaced(body) ? [body] : [],
+      holds: (who, id) =>
+        who === personaId && visitorInventory(bodies.held(), personaId).some((item) => item === id),
+      evidence: facts,
+    };
+  };
+  const after = view(state, evidence);
+  const prior = view(before);
+  const spaceId = visitorsOf(state).body(player)?.spaceId;
   const offer = policy.shops?.playerOffers?.find(
-    (row) => "service" in row && row.service === service && row.targetId === targetId,
+    (row) =>
+      "when" in row &&
+      after.thing(row.actorId)?.spaceId === spaceId &&
+      matches(row.when, after, player) &&
+      !matches(row.when, prior, player),
   );
-  if (!offer) return { ok: true, state: current.state } as const;
+  if (!offer || !spaceId) return { ok: true, state } as const;
+  const current = { state, possessions: visitorsOf(state).held() };
   for (const purseId of visitorInventory(current.possessions, personaId)) {
     const fact = residentPayment(
       policy,

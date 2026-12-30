@@ -7,6 +7,7 @@
 
 import { executeWorldCommand } from "@clockgrove/application";
 import {
+  decodeEcologyObservation,
   decodeEntitySelection,
   decodeGiftReceipt,
   decodeGiftRequest,
@@ -54,6 +55,9 @@ it(
 
 it("commits a local gift by the donor principal once with a bounded journal identity", () =>
   cardJourney("fixture/reference+local-gift"));
+
+it("gives a declared good and inspects the transfer and holders in the pack’s units", () =>
+  cardJourney("fixture/reference+ore-gift"));
 
 it.each(["fixture/reference", "fixture/reference+local-gift"])(
   "refuses the household principal without both local access and donor authority in %s",
@@ -125,6 +129,7 @@ async function cardJourney(pack: string, principal = "principal-caretaker") {
         inspector: new PostgreSqlCausalInspector(client),
         observation: {
           observe: (target, context) => observer.observe(target, context),
+          ecology: (target, context) => observer.ecology(target, context),
           select: (input, context) => selected.select(input, context, 100n),
         },
         worldCommands: {
@@ -158,12 +163,13 @@ async function cardJourney(pack: string, principal = "principal-caretaker") {
           (id) => entities.find((entity) => entity.objectId === id)!.resource!.quantity,
         );
       };
-      if (pack === "fixture/reference+local-gift" || principal === "fixture.household") {
+      const ore = pack === "fixture/reference+ore-gift";
+      if (ore || pack === "fixture/reference+local-gift" || principal === "fixture.household") {
         const [donor, recipient] = await stock();
         const gift = {
           fromObjectId,
           objectId,
-          resourceKind: "water",
+          resourceKind: ore ? "ore" : "water",
           expectedRevision: world.birth.state.revision.toString(),
           intentId: ":".repeat(350),
         };
@@ -198,6 +204,25 @@ async function cardJourney(pack: string, principal = "principal-caretaker") {
         expect(() => decodeInfluenceReceipt(giftBody)).toThrow();
 
         grants = [observe];
+        if (ore) {
+          const inspect = async (objectId: string) =>
+            decodeEntitySelection((await post("entity", { objectId }))[1]).physical.resource;
+          const amount = { kind: "ore", quantity: "one", unit: "nugget" };
+          expect(await inspect(objectId)).toEqual(amount);
+          const ecology = decodeEcologyObservation((await post("ecology", {}))[1]);
+          expect(ecology.resources).toContainEqual({ objectId, ...amount });
+          expect(await inspect(fromObjectId)).toEqual({
+            kind: "ore",
+            quantity: "countless",
+            unit: "nuggets",
+          });
+          const why = decodeRecordedWhy(
+            (await post("why", { commandId: delivered.commandId, includeResourceCauses: true }))[1],
+          );
+          expect(why.resourceCauses).toMatchObject([
+            { ...amount, cause: "transfer", objectId, fromObjectId },
+          ]);
+        }
         expect(await post("gift", gift)).toEqual([200, giftBody]);
         expect(await stock()).toEqual([donor! - 1, recipient! + 1]);
         return;

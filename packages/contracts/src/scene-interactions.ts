@@ -316,7 +316,6 @@ export interface InfluenceRequest {
 
 export interface GiftRequest extends InfluenceRequest {
   readonly fromObjectId: ObjectId;
-  readonly resourceKind: "food" | "water";
 }
 
 function parseResourceIntent(value: unknown, path: "gift" | "influence"): InfluenceRequest {
@@ -626,7 +625,6 @@ export function decodeGiftRequest(value: unknown): GiftRequest {
   return Object.freeze({
     ...result,
     fromObjectId: decodeOpaqueId(v.fromObjectId, "ObjectId", "gift.fromObjectId"),
-    resourceKind: literal(v.resourceKind, ["food", "water"], "gift.resourceKind"),
   });
 }
 

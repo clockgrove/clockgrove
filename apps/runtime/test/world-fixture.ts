@@ -440,6 +440,84 @@ const wantsRewrites: PackVariant["rewrites"] = {
   }),
 };
 
+function localGift(kind: "water" | "ore"): PackVariant {
+  const holder = (value: unknown) => {
+    const actor = value as { components: { "clockgrove.resource": { state: object } } };
+    const resource = actor.components["clockgrove.resource"];
+    return {
+      ...actor,
+      components: {
+        ...actor.components,
+        "clockgrove.resource": { ...resource, state: { ...resource.state, kind } },
+      },
+    };
+  };
+  return {
+    expectedSeedProjectionHash:
+      kind === "ore"
+        ? "52f3dcc70cc0c51868add93f7b0ede34f1591e0b0c3ada2a4568e2a38a223d67"
+        : "b6080b9e551fb12543c237b0543115f2d7a860af95dc2ec64229fc696d5c4cac",
+    base: "fixture/reference",
+    rewrites: {
+      "archetypes/household-water.json": holder,
+      "archetypes/water-source.json": holder,
+      "actors/household-water.json": (resource) => {
+        const actor = resource as { placement: object };
+        return {
+          ...actor,
+          placement: { ...actor.placement, space: { id: "fixture.neighborhood", version: 1 } },
+        };
+      },
+      "policies/behavior.json": (resource) => {
+        const behavior = resource as {
+          policy: { ecology: object; processes: { id: string; command: { payload: object } }[] };
+        };
+        const processes = behavior.policy.processes.map((process) =>
+          process.id === "household-water-bowl"
+            ? {
+                ...process,
+                principalId: "principal-caretaker",
+                command: { ...process.command, payload: { ...process.command.payload, kind } },
+              }
+            : process,
+        );
+        const amounts = {
+          schemaVersion: 1,
+          kinds: [
+            {
+              kind: "ore",
+              one: "nugget",
+              many: "nuggets",
+              mass: 20,
+              splits: true,
+              archetypeId: "fixture.water-source-kind@1",
+            },
+            {
+              kind: "coin",
+              one: "crown",
+              many: "crowns",
+              mass: 1,
+              splits: true,
+              archetypeId: "fixture.household-water-kind@1",
+            },
+          ],
+        };
+        return {
+          ...behavior,
+          policy: {
+            ...behavior.policy,
+            processes,
+            ...(kind === "ore" && {
+              amounts,
+              ecology: { ...behavior.policy.ecology, waterHolders: [] },
+            }),
+          },
+        };
+      },
+    },
+  };
+}
+
 const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
   // Its memories are named like minted IDs, one like the genesis command's own.
   "mirror-room+lookalikes": {
@@ -535,28 +613,8 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
       }),
     },
   },
-  "fixture/reference+local-gift": {
-    expectedSeedProjectionHash: "b6080b9e551fb12543c237b0543115f2d7a860af95dc2ec64229fc696d5c4cac",
-    base: "fixture/reference",
-    rewrites: {
-      "actors/household-water.json": (resource) => {
-        const actor = resource as { placement: object };
-        return {
-          ...actor,
-          placement: { ...actor.placement, space: { id: "fixture.neighborhood", version: 1 } },
-        };
-      },
-      "policies/behavior.json": (resource) => {
-        const behavior = resource as { policy: { processes: { id: string }[] } };
-        const processes = behavior.policy.processes.map((process) =>
-          process.id === "household-water-bowl"
-            ? { ...process, principalId: "principal-caretaker" }
-            : process,
-        );
-        return { ...behavior, policy: { ...behavior.policy, processes } };
-      },
-    },
-  },
+  "fixture/reference+local-gift": localGift("water"),
+  "fixture/reference+ore-gift": localGift("ore"),
   "fixture/reference+north-star-learning": { ...showcaseVariant, northStarStormRules: true },
   "fixture/reference+personality": {
     base: "fixture/reference",

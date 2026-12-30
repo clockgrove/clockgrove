@@ -97,7 +97,7 @@ import {
   parseEcologyEnvelopePolicy,
 } from "@clockgrove/world-pack-sdk";
 import { awayNames, awayVisitors } from "./away-visitors.js";
-import { OBSERVE_GRANT } from "./inspector.js";
+import { OBSERVE_GRANT, publicAmount } from "./inspector.js";
 import { interactionsOf } from "./interactions.js";
 import { installedMaterialityPolicy, rankMaterialFeed } from "./material-feed.js";
 import {
@@ -116,7 +116,7 @@ import {
 } from "./scene-navigation.js";
 import { sceneHistoryPage, scenePositions } from "./scene-positions.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
-import { visitorPolicyOf } from "./visitors.js";
+import { behaviorPolicyOf, visitorPolicyOf } from "./visitors.js";
 import { assertWorldCommandContext, PostgreSqlCommandOwner } from "./world-commands.js";
 
 /** The installed behavior policy of the scene's world. */
@@ -225,8 +225,9 @@ export class PostgreSqlLivingSceneReader {
     const state = stored.document.state;
     const visible = new Set(scene.entities.map((entity) => entity.objectId));
     const installed = await this.reader.installedResources(authorization, scope, "policies");
-    const configured = installed.resources.some((resource) => {
-      const value = decodeResource(resource.content, resource.path);
+    const policies = installed.resources.map(({ content, path }) => decodeResource(content, path));
+    const policy = behaviorPolicyOf(policies);
+    const configured = policies.some((value) => {
       if (
         typeof value !== "object" ||
         value === null ||
@@ -244,20 +245,11 @@ export class PostgreSqlLivingSceneReader {
       revision: state.revision.toString(),
       simulationTime: state.simulationTime.toString(),
       weather: { rainIntensity: state.weather.rainIntensity },
-      resources: state.entities.flatMap((entity) =>
-        // Food and water alone: how many there are of anything else is for a look to say, in words.
-        visible.has(entity.objectId) &&
-        entity.resource !== undefined &&
-        isBuiltInKind(entity.resource.kind)
-          ? [
-              {
-                objectId: entity.objectId,
-                kind: entity.resource.kind,
-                quantity: entity.resource.quantity,
-              },
-            ]
-          : [],
-      ),
+      resources: state.entities.flatMap(({ objectId, resource }) => {
+        if (!visible.has(objectId) || !resource) return [];
+        const amount = publicAmount(resource.kind, resource.quantity, policy);
+        return amount ? [{ objectId, ...amount }] : [];
+      }),
       vegetation: (state.ecology?.plants ?? [])
         .filter((plant) => visible.has(plant.objectId))
         .map((plant) => ({
@@ -1871,9 +1863,15 @@ export class PostgreSqlEntitySelectionReader {
         wellbeing: wellbeing(canonicalWellbeing),
         plant: plant(canonicalPlant),
         resource:
-          entity.resource !== undefined && isBuiltInKind(entity.resource.kind)
-            ? { kind: entity.resource.kind, quantity: entity.resource.quantity }
-            : null,
+          entity.resource === undefined
+            ? null
+            : publicAmount(
+                entity.resource.kind,
+                entity.resource.quantity,
+                isBuiltInKind(entity.resource.kind)
+                  ? undefined
+                  : await scenePolicy(this.reader, authorization, input),
+              ),
         shelter:
           entity.shelter === undefined ? null : { rainProtection: entity.shelter.rainProtection },
         locationId: entity.locationId ?? null,

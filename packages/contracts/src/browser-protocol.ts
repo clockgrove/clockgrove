@@ -875,9 +875,31 @@ export interface SelectionValues {
   readonly plant: SelectionPlant | null;
 }
 export interface SelectionResource {
-  readonly kind: "food" | "water";
-  readonly quantity: number;
+  readonly kind: string;
+  readonly quantity: number | string;
+  readonly unit?: string;
 }
+/** Decodes the amount fields shared by selection, ecology and public causes. */
+export function decodePublicAmount(
+  v: Record<string, unknown>,
+  path: string,
+  positive = false,
+): SelectionResource {
+  const kind = string(v.kind, `${path}.kind`);
+  if (kind === "food" || kind === "water") {
+    if (v.unit !== undefined) throw new ContractDecodeError(path, "unexpected unit");
+    const quantity = positive ? observationPositive : nonNegativeInteger;
+    return { kind, quantity: quantity(v.quantity, `${path}.quantity`) };
+  }
+  if (kind.length > 64 || !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u.test(kind))
+    throw new ContractDecodeError(path, "invalid resource kind");
+  return {
+    kind,
+    unit: string(v.unit, `${path}.unit`),
+    quantity: string(v.quantity, `${path}.quantity`),
+  };
+}
+
 export interface SelectionShelter {
   readonly rainProtection: number;
 }
@@ -1139,13 +1161,8 @@ export function decodeEntitySelection(value: unknown): EntitySelection {
   let resource: SelectionResource | null = null;
   if (physical.resource !== null) {
     const r = record(physical.resource, "selection.physical.resource");
-    exactKeys(r, ["kind", "quantity"], [], "selection.physical.resource");
-    if (r.kind !== "food" && r.kind !== "water")
-      throw new ContractDecodeError("selection.physical.resource", "unknown resource kind");
-    resource = {
-      kind: r.kind,
-      quantity: nonNegativeInteger(r.quantity, "selection.physical.resource.quantity"),
-    };
+    exactKeys(r, ["kind", "quantity"], ["unit"], "selection.physical.resource");
+    resource = decodePublicAmount(r, "selection.physical.resource");
   }
   let shelter: SelectionShelter | null = null;
   if (physical.shelter !== null) {
@@ -1475,8 +1492,9 @@ export interface PublicResourceCause {
   readonly eventId: EventId;
   readonly simulationTime: string;
   readonly cause: "rain" | "growth" | "transfer" | "boundary-exchange" | "purchase" | "refund";
-  readonly kind: "food" | "water";
-  readonly quantity: number;
+  readonly kind: string;
+  readonly quantity: number | string;
+  readonly unit?: string;
   readonly objectId: ObjectId;
   readonly fromObjectId?: ObjectId;
   readonly processId?: string;
@@ -1491,7 +1509,7 @@ function decodePublicResourceCause(value: unknown, path: string): PublicResource
   exactKeys(
     v,
     ["eventId", "simulationTime", "cause", "kind", "quantity", "objectId"],
-    ["fromObjectId", "processId", "boundaryId", "boundaryName", "actorId", "direction"],
+    ["unit", "fromObjectId", "processId", "boundaryId", "boundaryName", "actorId", "direction"],
     path,
   );
   const cause = literal(
@@ -1499,12 +1517,12 @@ function decodePublicResourceCause(value: unknown, path: string): PublicResource
     ["rain", "growth", "transfer", "boundary-exchange", "purchase", "refund"],
     `${path}.cause`,
   );
-  const kind = literal(v.kind, ["food", "water"], `${path}.kind`);
+  const amount = decodePublicAmount(v, path, true);
   if (
     (cause === "transfer") !== (v.fromObjectId !== undefined) ||
     (cause !== "transfer" && v.processId !== undefined) ||
-    (cause === "rain" && kind !== "water") ||
-    (cause === "growth" && kind !== "food") ||
+    (cause === "rain" && amount.kind !== "water") ||
+    (cause === "growth" && amount.kind !== "food") ||
     ["boundaryId", "boundaryName", "actorId", "direction"].some(
       (key) => (cause === "boundary-exchange") !== (v[key] !== undefined),
     )
@@ -1514,8 +1532,7 @@ function decodePublicResourceCause(value: unknown, path: string): PublicResource
     eventId: decodeOpaqueId(v.eventId, "EventId", `${path}.eventId`),
     simulationTime: observationUnsigned(v.simulationTime, `${path}.simulationTime`),
     cause,
-    kind,
-    quantity: observationPositive(v.quantity, `${path}.quantity`),
+    ...amount,
     objectId: decodeOpaqueId(v.objectId, "ObjectId", `${path}.objectId`),
     ...(v.fromObjectId === undefined
       ? {}

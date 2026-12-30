@@ -580,7 +580,9 @@ The decision order is in [viewed spaces](realtime-projection.md#viewed-spaces-an
 
 - `version` `1`, four scope IDs, recipient `objectId`, observed `expectedRevision` (stale proposals fail).
 - `intentId` and `resourceKind` each take 1–1024 UTF-8 bytes without outer whitespace.
-- Gifts require donor `fromObjectId` and kind `food` or `water`.
+- Gifts require donor `fromObjectId` and a built-in or pack-declared kind (up to 64 lowercase letters, digits and separating hyphens, starting with a letter). The authorized replenishment route must match both holders and the kind.
+
+Entity inspection (`physical.resource`), ecology (`resources`) and public Why (`resourceCauses`) show the kind by name in `kind`. For declared goods, `quantity` is a count in words and `unit` is the pack’s singular or plural label. Food and water keep their numeric quantities.
 
 Receipts carry `{intentId, commandId, objectId, attribution, audience, status}`. Server attribution
 is `{principalId, personaId}` (nullable persona). Audience `{kind, objectId}` names the operation

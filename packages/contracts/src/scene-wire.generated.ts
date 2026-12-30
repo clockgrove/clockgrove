@@ -20302,7 +20302,8 @@ return errors === 0;
 validate1008.evaluated = {"dynamicProps":true,"dynamicItems":false};
 
 export const validateGiftRequest: WireValidator = validate1023;
-const schema115 = {"type":"object","properties":{"version":{"$ref":"#/$defs/__schema63"},"tenantId":{"$ref":"#/$defs/__schema1"},"worldId":{"$ref":"#/$defs/__schema1"},"timelineId":{"$ref":"#/$defs/__schema1"},"spaceId":{"$ref":"#/$defs/__schema1"},"intentId":{"$ref":"#/$defs/__schema57"},"objectId":{"$ref":"#/$defs/__schema41"},"resourceKind":{"type":"string","enum":["food","water"]},"expectedRevision":{"$ref":"#/$defs/__schema58"},"fromObjectId":{"$ref":"#/$defs/__schema41"}},"required":["version","tenantId","worldId","timelineId","spaceId","intentId","objectId","resourceKind","expectedRevision","fromObjectId"],"additionalProperties":false};
+const schema115 = {"type":"object","properties":{"version":{"$ref":"#/$defs/__schema63"},"tenantId":{"$ref":"#/$defs/__schema1"},"worldId":{"$ref":"#/$defs/__schema1"},"timelineId":{"$ref":"#/$defs/__schema1"},"spaceId":{"$ref":"#/$defs/__schema1"},"intentId":{"$ref":"#/$defs/__schema57"},"objectId":{"$ref":"#/$defs/__schema41"},"resourceKind":{"type":"string","maxLength":64,"pattern":"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"},"expectedRevision":{"$ref":"#/$defs/__schema58"},"fromObjectId":{"$ref":"#/$defs/__schema41"}},"required":["version","tenantId","worldId","timelineId","spaceId","intentId","objectId","resourceKind","expectedRevision","fromObjectId"],"additionalProperties":false};
+const pattern23 = new RegExp("^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$", "u");
 
 function validate1023(data, {instancePath="", parentData, parentDataProperty, rootData=data, dynamicAnchors={}}={}){
 let vErrors = null;
@@ -20418,13 +20419,23 @@ if(valid0){
 if(data.resourceKind !== undefined && func0.call(data, "resourceKind")){
 let data7 = data.resourceKind;
 const _errs9 = errors;
-if(typeof data7 !== "string"){
+if(errors === _errs9){
+if(typeof data7 === "string"){
+if(func121(data7) > 64){
+validate1023.errors = [{instancePath:instancePath+"/resourceKind",schemaPath:"#/properties/resourceKind/maxLength",keyword:"maxLength",params:{limit: 64},message:"must NOT have more than 64 characters"}];
+return false;
+}
+else {
+if(!pattern23.test(data7)){
+validate1023.errors = [{instancePath:instancePath+"/resourceKind",schemaPath:"#/properties/resourceKind/pattern",keyword:"pattern",params:{pattern: "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"},message:"must match pattern \""+"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"+"\""}];
+return false;
+}
+}
+}
+else {
 validate1023.errors = [{instancePath:instancePath+"/resourceKind",schemaPath:"#/properties/resourceKind/type",keyword:"type",params:{type: "string"},message:"must be string"}];
 return false;
 }
-if(!((data7 === "food") || (data7 === "water"))){
-validate1023.errors = [{instancePath:instancePath+"/resourceKind",schemaPath:"#/properties/resourceKind/enum",keyword:"enum",params:{allowedValues: schema115.properties.resourceKind.enum},message:"must be equal to one of the allowed values"}];
-return false;
 }
 var valid0 = _errs9 === errors;
 }
@@ -23102,7 +23113,7 @@ validate1097.evaluated = {"props":true,"dynamicProps":false,"dynamicItems":false
 
 export const validateWorldModeState: WireValidator = validate1107;
 const schema126 = {"anyOf":[{"type":"object","properties":{"mode":{"type":"string","const":"active"},"reason":{"type":"null"}},"required":["mode","reason"],"additionalProperties":false},{"type":"object","properties":{"mode":{"type":"string","enum":["restricted","read_only","paused"]},"reason":{"anyOf":[{"type":"string","pattern":"^[a-z0-9_]{1,64}$"},{"type":"null"}]}},"required":["mode","reason"],"additionalProperties":false}]};
-const pattern24 = new RegExp("^[a-z0-9_]{1,64}$", "u");
+const pattern25 = new RegExp("^[a-z0-9_]{1,64}$", "u");
 
 function validate1107(data, {instancePath="", parentData, parentDataProperty, rootData=data, dynamicAnchors={}}={}){
 let vErrors = null;
@@ -23279,7 +23290,7 @@ let valid3 = false;
 const _errs15 = errors;
 if(errors === _errs15){
 if(typeof data3 === "string"){
-if(!pattern24.test(data3)){
+if(!pattern25.test(data3)){
 const err10 = {instancePath:instancePath+"/reason",schemaPath:"#/anyOf/1/properties/reason/anyOf/0/pattern",keyword:"pattern",params:{pattern: "^[a-z0-9_]{1,64}$"},message:"must match pattern \""+"^[a-z0-9_]{1,64}$"+"\""};
 if(vErrors === null){
 vErrors = [err10];
@@ -23571,7 +23582,7 @@ let valid3 = false;
 const _errs15 = errors;
 if(errors === _errs15){
 if(typeof data3 === "string"){
-if(!pattern24.test(data3)){
+if(!pattern25.test(data3)){
 const err10 = {instancePath:instancePath+"/reason",schemaPath:"#/anyOf/1/properties/reason/anyOf/0/pattern",keyword:"pattern",params:{pattern: "^[a-z0-9_]{1,64}$"},message:"must match pattern \""+"^[a-z0-9_]{1,64}$"+"\""};
 if(vErrors === null){
 vErrors = [err10];

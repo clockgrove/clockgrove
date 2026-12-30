@@ -18,17 +18,9 @@ import { openPlotHolderInPlace, type PlotDeclaration } from "./plots.js";
 import { carriedFrom, type Holder, holderSchema, visitorKey } from "./visitor-body.js";
 import type { WorldBehaviorPolicy, WorldState } from "./world.js";
 
-/** At most this many open offers in a world; a further `trade.offer` is refused. */
-export const MAX_OPEN_TRADES = 64;
-/**
- * At most this many of the open offers are one visitor's, so no visitor fills a world's offers.
- * Decision: an eighth of `MAX_OPEN_TRADES`, room for an offer to each of a few neighbours and growers.
- */
-export const MAX_VISITOR_OFFERS = 8;
-/**
- * How long an offer stands, in the world's time. Decision: one day, so whoever it is made to has their
- * whole waking day to answer, and what is offered is not bound for longer.
- */
+/** Bound the sorted state and its validation scan even for a large market. */
+export const MAX_OPEN_TRADES = 16_384;
+/** One simulation day in worlds with no day cycle. */
 export const OFFER_STANDS_MS = 86_400_000n;
 const name = z
   .string()
@@ -70,7 +62,25 @@ const visitorOffers = [
 ] as const;
 const visitorOffer = z.union(visitorOffers);
 const deadline = z.bigint().min(0n);
-const policySchema = z.strictObject({ schemaVersion: z.literal(1) });
+const capacity = z.int().positive().max(MAX_OPEN_TRADES);
+const policySchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  offerDurationMs: z.int().positive().optional(),
+  maxOpenOffers: capacity.optional(),
+  maxPlayerOffers: capacity.optional(),
+});
+
+// A live state is already one place. Keep the default market below the safety ceiling,
+// with room for eight equally active players to fill it.
+export function tradeLimits(policy: WorldBehaviorPolicy) {
+  return {
+    open: policy.trading?.maxOpenOffers ?? 1024,
+    player: policy.trading?.maxPlayerOffers ?? 128,
+    durationMs: String(
+      policy.trading?.offerDurationMs ?? policy.environment?.dayLengthMs ?? OFFER_STANDS_MS,
+    ),
+  };
+}
 const stateSchema = z
   .array(
     z.union([
@@ -174,7 +184,7 @@ export interface TradeLapsedPayload {
   readonly want: TradeSide;
 }
 export type TradeEventData =
-  | Readonly<{ type: "trade.offered"; payload: ActorTradeOffer }>
+  | Readonly<{ type: "trade.offered"; payload: ActorTradeOffer & { durationMs: string } }>
   | Readonly<{
       type: "trade.settled";
       /**
@@ -233,6 +243,15 @@ export function tradeDisagreement(
   if (policy.trading === undefined) return state.trades === undefined ? undefined : "state.trades";
   if (state.trades === undefined || !stateSchema.safeParse(state.trades).success)
     return "state.trades";
+  const limits = tradeLimits(policy);
+  if (state.trades.length > limits.open) return "state.trades";
+  const players = new Map<string, number>();
+  for (const offer of state.trades) {
+    if (!("personaId" in offer)) continue;
+    const count = (players.get(offer.personaId) ?? 0) + 1;
+    if (count > limits.player) return "state.trades";
+    players.set(offer.personaId, count);
+  }
   return undefined;
 }
 /** `state.trades` with `added`, made at `at`, in id order; the caller has checked its id is new. */
@@ -240,8 +259,9 @@ export function withTrade(
   trades: readonly TradeOffer[],
   added: ActorTradeOffer | VisitorTradeOffer,
   at: SimTimeMs,
+  durationMs: string,
 ): readonly TradeOffer[] {
-  return [...trades, { ...added, deadline: (at + OFFER_STANDS_MS) as SimTimeMs }].sort(
+  return [...trades, { ...added, deadline: (at + BigInt(durationMs)) as SimTimeMs }].sort(
     (left, right) => (left.tradeId === right.tradeId ? 0 : left.tradeId < right.tradeId ? -1 : 1),
   );
 }
@@ -367,7 +387,12 @@ export function applyTradeMoves(state: WorldState, moves: TradeMoves): WorldStat
 }
 /** A visitor's decided trade action ([trades](../docs/trades.md#visitor-offers)); no fact names an actor's command. */
 export type VisitorTradeFact =
-  | Readonly<{ action: "trade-offer"; personaId: string; offer: VisitorTradeOffer }>
+  | Readonly<{
+      action: "trade-offer";
+      personaId: string;
+      offer: VisitorTradeOffer;
+      durationMs: string;
+    }>
   | Readonly<{
       action: "trade-accept";
       personaId: string;
@@ -378,7 +403,12 @@ export type VisitorTradeFact =
     }>
   | Readonly<{ action: "trade-decline" | "trade-withdraw"; personaId: string; tradeId: string }>;
 const factSchema = z.union([
-  z.strictObject({ action: z.literal("trade-offer"), personaId: name, offer: visitorOffer }),
+  z.strictObject({
+    action: z.literal("trade-offer"),
+    personaId: name,
+    offer: visitorOffer,
+    durationMs: z.string().regex(/^[1-9]\d{0,15}$/u),
+  }),
   z.strictObject({
     action: z.literal("trade-accept"),
     personaId: name,

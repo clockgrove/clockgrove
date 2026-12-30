@@ -47,16 +47,29 @@ export function withActEvidence(
   result: WorldCommandAppend,
 ): WorldCommandAppend {
   if (result.outcome !== "committed" || result.tried?.fact.happens === false) return result;
+  return {
+    ...result,
+    gameEvidence: [
+      ...(result.gameEvidence ?? []),
+      ...perceivedSubjects(actor, result),
+      ...performedActs(actor, { type, payload }, result.events),
+    ],
+  };
+}
+
+/** Resolved operands and the actual performer, before an act is combined with other responses. */
+export function performedActs(
+  actor: VisitorAct,
+  { type, payload }: { type: string; payload: unknown },
+  events: readonly JournalEventDraft[],
+): Evidence[] {
   const by = personOf(actor);
-  const evidence: Evidence[] = [
-    ...(result.gameEvidence ?? []),
-    ...perceivedSubjects(actor, result),
-  ];
+  const evidence: Evidence[] = [];
   let act = visitorActKind(type, payload);
   let thing: string | undefined;
   let container: string | undefined;
   // Asking alone does not lift anything. The last agreement raises it for all bearers.
-  if (act === "lift") return { ...result, gameEvidence: evidence };
+  if (act === "lift") return evidence;
   // Read the resolved operand. A handle can differ between two players.
   const fastening = fasteningFamily.commands.includes(type);
   const recordedType = usingFamily.commands.includes(type)
@@ -65,9 +78,9 @@ export function withActEvidence(
       ? VISITOR_FASTENING
       : type;
   const event =
-    result.events.find((one) => one.type === recordedType) ??
-    (fastening ? result.events.find((one) => one.type === VISITOR_MOBILITY) : undefined) ??
-    result.events[0];
+    events.find((one) => one.type === recordedType) ??
+    (fastening ? events.find((one) => one.type === VISITOR_MOBILITY) : undefined) ??
+    events[0];
   const recorded = event?.payload;
   if (event && isRecord(recorded)) {
     if (
@@ -92,6 +105,13 @@ export function withActEvidence(
       typeof recorded.objectId === "string"
     ) {
       thing = recorded.objectId;
+    } else if (isRecord(recorded.fact) && recorded.fact.action === act) {
+      const subject =
+        recorded.fact.plantId ??
+        recorded.fact.objectId ??
+        recorded.fact.targetId ??
+        recorded.fact.goodsId;
+      if (typeof subject === "string") thing = subject;
     } else if (fastening && isRecord(payload)) {
       // A held board or brace is recorded as a move. A loose one changes the fastening directly.
       const target =
@@ -127,7 +147,7 @@ export function withActEvidence(
   }
   if (type === VISITOR_SENSE) {
     if (act === "listen" || act === "touch" || act === "smell" || act === "taste") {
-      for (const event of result.events) {
+      for (const event of events) {
         const fact = event.payload;
         if (
           event.type === VISITOR_SENSE &&
@@ -152,7 +172,7 @@ export function withActEvidence(
     }
   }
   // A lock that opens to a word was unfastened by whoever spoke it.
-  for (const { type: opened, payload: told, eventId } of result.events) {
+  for (const { type: opened, payload: told, eventId } of events) {
     if (opened !== "fastenings.opened" || !isRecord(told) || !told.kernelEvent) continue;
     const { ids } = (
       plainValue(decodeCanonicalNode(told.kernelEvent as never)) as {
@@ -189,7 +209,7 @@ export function withActEvidence(
       ...(container && { container }),
       space: actor.spaceId,
     });
-  return { ...result, gameEvidence: evidence };
+  return evidence;
 }
 
 /** The others who bear a thing with the actor, as the way was taken. */

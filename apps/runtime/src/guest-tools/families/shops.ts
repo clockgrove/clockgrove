@@ -61,8 +61,8 @@ export const shopsGuestFamily: GuestFamily<"shops"> = {
                   name,
                   money,
                   unitPrice,
-                  ...(typeof service === "string" &&
-                    typeof targetId === "string" && { service, targetId }),
+                  ...(typeof service === "string" && { service }),
+                  ...(typeof targetId === "string" && { targetId }),
                   ...(typeof goods === "string" && { goods }),
                 }),
               )

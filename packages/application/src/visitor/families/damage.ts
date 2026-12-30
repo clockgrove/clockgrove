@@ -31,7 +31,8 @@ import { damageContact, handsMap, settlingGone } from "../mobility.js";
 import { offer, offersFrom } from "../offers.js";
 import { decodeAction, holdsOnly, joined } from "../reading.js";
 import { applyRestoration, restore } from "../restore.js";
-import { completedService, replayWage } from "../service.js";
+
+import { unpaidWork } from "../service.js";
 import { tooTired, worked } from "../working.js";
 
 export { beforeDamage, type DamageNotice, damageReceipt } from "../damage.js";
@@ -46,8 +47,6 @@ declare module "../family.js" {
   }
 }
 interface Recorded {
-  readonly personaId?: string;
-  readonly use?: string;
   readonly restoration?: readonly unknown[];
   readonly damage?: readonly unknown[];
   readonly notice?: DamageNotice;
@@ -206,9 +205,6 @@ export const damageFamily: VisitorFamily<"damage"> = {
     const map = handsMap(act.installed);
     const result = decideDamage(map, act.current, damageVisitor(act), action, act.eventId);
     if (!result.ok) return refused(result);
-    const paid =
-      action.kind === "mend" ? completedService(act, result.state, "mend", targetId) : undefined;
-    if (paid && !paid.ok) return { ...refused(paid), visitorDenial: "policy-denied" };
     const notices = damageNotices(map, act.state, result.state, result.changes, act.senses, act);
     // A held tool can give way even when the target survives the blow.
     const toolBreaks = result.changes.some((c) => c.objectId === toolId && c.to === "broken");
@@ -225,9 +221,9 @@ export const damageFamily: VisitorFamily<"damage"> = {
               { use: action.kind },
               notices,
             );
-    if (warning) return warning;
+    if (warning) return unpaidWork(act, result.state, action.kind, targetId) ?? warning;
     const next = createWorldState({
-      ...(paid?.state ?? result.state),
+      ...result.state,
       revision: act.state.revision + 1n,
     });
     // Resident blows use hit on the wire but have their own injury witnesses.
@@ -243,7 +239,7 @@ export const damageFamily: VisitorFamily<"damage"> = {
       use: action.kind,
       spaceId: act.spaceId,
       personaId: act.personaId,
-      ...(paid && "wage" in paid && { wage: paid.wage }),
+
       damage: recordedDamage(result.effects, act),
       revision: String(next.revision),
       simulationTime: String(next.simulationTime),
@@ -267,8 +263,7 @@ export const damageFamily: VisitorFamily<"damage"> = {
   },
   replay: {
     [VISITOR_USE](state, payload) {
-      const { restoration, damage, notice, revision, simulationTime, use, personaId } =
-        payload as Recorded;
+      const { restoration, damage, notice, revision, simulationTime } = payload as Recorded;
       if (notice)
         return notice.cascade ? createWorldState(applyDamage(state, state, notice.cascade)) : state;
       if (!damage && !restoration) return;
@@ -280,13 +275,7 @@ export const damageFamily: VisitorFamily<"damage"> = {
         simulationTime: BigInt(simulationTime) as typeof state.simulationTime,
       };
       return createWorldState({
-        ...(restoration
-          ? applyRestoration(at, restoration)
-          : replayWage(
-              applyDamage(at, at, damage!),
-              payload,
-              use === "mend" ? personaId : undefined,
-            )),
+        ...(restoration ? applyRestoration(at, restoration) : applyDamage(at, at, damage!)),
         revision: state.revision + 1n,
       });
     },

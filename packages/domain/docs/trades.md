@@ -6,8 +6,17 @@ one act that creates and removes nothing, or not at all.
 
 ## Policy and state
 
-Optional `WorldBehaviorPolicy.trading` is `{schemaVersion: 1}`. `WorldState.trades` is present
-exactly when the policy has trading: the open offers in `tradeId` order, at most 64 (genesis has
+Add `trading: {schemaVersion: 1}` to the behaviour policy. Optional positive safe integers:
+
+- `offerDurationMs` overrides the world’s `environment.dayLengthMs`. Without either, offers last
+  86,400,000 simulation milliseconds (24 hours).
+- `maxOpenOffers` (default 1,024) counts residents and visitors together. `maxPlayerOffers`
+  (default 128) counts one persona’s offers. Both apply independently in each [place](../../../docs/protocols/places.md).
+  The defaults let eight players share a market equally. Each setting is capped at 16,384 to
+  bound the sorted list and validation work while allowing 256 Wickerfold-sized markets.
+
+`WorldState.trades` is present
+exactly when the policy has trading: the open offers in `tradeId` order, within those limits (genesis has
 none). Each is `{tradeId, actorId, give, receiveObjectId, toActorId, want, deadline}`; a visitor's has
 `personaId` for `actorId`, and one made to a visitor `toPersonaId` for `toActorId`.
 
@@ -15,8 +24,8 @@ none). Each is `{tradeId, actorId, give, receiveObjectId, toActorId, want, deadl
   [declared](amounts.md) kind, or `{objectId}`, a whole thing with all that is in it.
 - `receiveObjectId` is the offerer's store that `want` is poured into. Without it, `want` is a whole
   thing or a declared kind, taken by hand.
-- `deadline` is a day (`OFFER_STANDS_MS`) of the world's time after the offer was made. The reducer sets
-  it; no payload holds it.
+- `deadline` is the offer time plus the duration. The kernel records `durationMs` as decimal text
+  for policy-independent replay. The caller cannot set it.
 
 What someone holds is what is in their hands (`heldBy`), what a resident carries in or on it, and the
 food and water of the [open plot](plots.md#open-plots-and-visitors) a visitor holds. Never a plant,
@@ -34,7 +43,7 @@ that is not walking.
 
 | Command | Payload | Journals |
 | --- | --- | --- |
-| `trade.offer` | an offer's fields | `trade.offered@1` with the same fields; nothing moves |
+| `trade.offer` | an offer's fields | `trade.offered@1` with the same fields and `durationMs`; nothing moves |
 | `trade.accept` | `{tradeId, actorId, receiveObjectId?}` | `trade.settled@1`, which holds all that moved |
 | `trade.decline` | `{tradeId, actorId}` | `trade.declined@1`, `{tradeId, actorId, offererActorId}`; nothing moves |
 | `trade.withdraw` | `{tradeId, actorId}` | `trade.withdrawn@1` with the same fields |
@@ -69,7 +78,7 @@ what they perceived.
 | --- | --- |
 | `trade.trading@1` | the world has no trading |
 | `trade.actor@1` | wrong, inactive or walking actor, or not the effective actor |
-| `trade.offer@1` | unknown or duplicate `tradeId`, or 64 offers already open |
+| `trade.offer@1` | unknown or duplicate `tradeId`, or market full |
 | `trade.holder@1` | a holder is not the trader's, has the wrong kind, or cannot take a batch |
 | `trade.quantity@1` | a side lacks the quantity or its receiver the headroom |
 | `trade.reach@1` | the two actors are in different spaces |
@@ -89,7 +98,7 @@ replays a `VisitorTradeFact` without policy.
 
 | Action | Fact |
 | --- | --- |
-| `{kind: "trade-offer", to, give, giveQuantity?, want, wantQuantity?}` | `{action: "trade-offer", personaId, offer}` |
+| `{kind: "trade-offer", to, give, giveQuantity?, want, wantQuantity?}` | `{action: "trade-offer", personaId, offer, durationMs}` |
 | `{kind: "trade-accept", tradeId}` | `{action: "trade-accept", personaId, tradeId, receiveObjectId?, moves?}` |
 | `{kind: "trade-decline", tradeId}` | `{action: "trade-decline", personaId, tradeId}` |
 | `{kind: "trade-withdraw", tradeId}` | `{action: "trade-withdraw", personaId, tradeId}` |
@@ -114,7 +123,7 @@ replays a `VisitorTradeFact` without policy.
 | `not-here` | the visitor is not where the plot they trade from grows |
 | `invalid-quantity` | a quantity is not a whole number of at least one |
 | `unknown-party` | `to` is nobody here, or has nothing of that name |
-| `offers-full` | 64 offers are open, or 8 of them are this visitor's (`MAX_VISITOR_OFFERS`) |
+| `offers-full` | the local market or visitor has reached its offer limit |
 | `unknown-offer` | no open visitor offer has that id |
 | `not-yours` | the visitor may not withdraw or answer that offer, or what a side gives is another's, who has not said they may |
 | `out-of-reach` | the two sides are in different places |

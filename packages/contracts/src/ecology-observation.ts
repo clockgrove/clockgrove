@@ -1,4 +1,10 @@
-import { type BrowserScope, decodeBrowserScope, type SelectionPlant } from "./browser-protocol.js";
+import {
+  type BrowserScope,
+  decodeBrowserScope,
+  decodePublicAmount,
+  type SelectionPlant,
+  type SelectionResource,
+} from "./browser-protocol.js";
 import { decodeOpaqueId, type ObjectId } from "./ids.js";
 import {
   array,
@@ -17,11 +23,7 @@ export interface EcologyObservation extends BrowserScope {
   readonly revision: string;
   readonly simulationTime: string;
   readonly weather: { readonly rainIntensity: number };
-  readonly resources: readonly {
-    readonly objectId: ObjectId;
-    readonly kind: "food" | "water";
-    readonly quantity: number;
-  }[];
+  readonly resources: readonly (SelectionResource & { readonly objectId: ObjectId })[];
   readonly vegetation: readonly (SelectionPlant & { readonly objectId: ObjectId })[];
   readonly envelope:
     | { readonly status: "not_configured" }
@@ -103,11 +105,10 @@ export function decodeEcologyObservation(value: unknown): EcologyObservation {
     resources: unique(
       array(v.resources, "ecology.resources", (value, path) => {
         const row = record(value, path);
-        exactKeys(row, ["objectId", "kind", "quantity"], [], path);
+        exactKeys(row, ["objectId", "kind", "quantity"], ["unit"], path);
         return {
           objectId: decodeOpaqueId(row.objectId, "ObjectId", `${path}.objectId`),
-          kind: literal(row.kind, ["food", "water"], `${path}.kind`),
-          quantity: nonNegativeInteger(row.quantity, `${path}.quantity`),
+          ...decodePublicAmount(row, path),
         };
       }),
       "ecology.resources",

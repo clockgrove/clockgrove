@@ -1,29 +1,14 @@
-import { parseStallFact, type WorldState } from "@clockgrove/domain";
-import { applyStallFact, payForService } from "@clockgrove/kernel";
-import { PartitionStateIntegrityError } from "../partition-state.js";
-import type { VisitorAct } from "./act.js";
+import { personOf, type WorldState } from "@clockgrove/domain";
+import { payForService } from "@clockgrove/kernel";
+import { refused, type VisitorAct } from "./act.js";
 import { handsMap } from "./mobility.js";
 
-export function completedService(
-  act: VisitorAct,
-  state: WorldState,
-  kind: "mend" | "plot-water",
-  targetId: string,
-) {
-  return payForService(
-    act.behavior.policy,
-    handsMap(act.installed),
-    { ...act.current, state },
-    act,
-    kind,
-    targetId,
-  );
-}
-
-export function replayWage(state: WorldState, payload: unknown, worker: string | undefined) {
-  if (!payload || typeof payload !== "object" || !("wage" in payload)) return state;
-  const wage = parseStallFact(payload.wage);
-  if (wage?.action !== "shop-service" || wage.personaId !== worker)
-    throw new PartitionStateIntegrityError("malformed-document");
-  return applyStallFact(state, wage);
+/** A destructive act that cannot settle must not ask the player to confirm it. */
+export function unpaidWork(act: VisitorAct, after: WorldState, kind: string, thing: string) {
+  if (!act.behavior.policy.shops?.playerOffers?.some((offer) => "when" in offer)) return undefined;
+  const paid = payForService(act.behavior.policy, handsMap(act.installed), act.state, after, act, [
+    { ...personOf(act), is: "acted", act: kind, thing },
+  ]);
+  if (!paid.ok) return { ...refused(paid), visitorDenial: "policy-denied" as const };
+  return undefined;
 }

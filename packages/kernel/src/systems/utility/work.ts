@@ -6,13 +6,13 @@ import {
   isBuiltInKind,
   isTradeAmount,
   isVisitorTradeOffer,
-  MAX_OPEN_TRADES,
   type PlotDeclaration,
   type PlotUse,
   plotHolder,
   type RoutineAction,
   type TradeOffer,
   timeOfDayAt,
+  tradeLimits,
   visitorTradeHolder,
   type WorkInterests,
   type WorkPolicy,
@@ -357,7 +357,7 @@ export function workOptions(
     if (offered.length > 0) return;
     const { market } = work!;
     if (market === undefined || now < market.startMs || now >= market.endMs) return;
-    if ((state.trades?.length ?? 0) >= MAX_OPEN_TRADES) return;
+    if ((state.trades?.length ?? 0) >= tradeLimits(policy).open) return;
     for (const want of ["food", "water"] as const) {
       const give = other(want);
       if (held[want] >= interests.keeps[want]) continue;
