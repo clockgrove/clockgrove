@@ -1137,7 +1137,7 @@ it("checks living requirements for each sealed order, follower and standing task
       });
       expect(
         later.events.filter((e) => e.attribution.personaId === PLAYERS.cal).map((e) => e.type),
-      ).not.toContain("visitor.sensed");
+      ).toEqual(["visitor.standing"]);
     }
     expect(world.body("ada")?.spaceId).toBe("beacon.gallery");
     expect(world.body("bo")?.spaceId).toBe("beacon.hall");

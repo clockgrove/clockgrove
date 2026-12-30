@@ -525,7 +525,7 @@ it("requires living tools, lessons, empty hands and accepted help on resolved ac
       ]),
       carrying: true,
       knowHow: [
-        { id: "balance", name: "Balance", opens: [], workedOutBy: { kind: "act", act: "pickup" } },
+        { id: "balance", name: "Balance", opens: [{ use: "strike", targetId: "beacon.glass" }], workedOutBy: { kind: "act", act: "pickup" } },
       ],
     }),
     [],

@@ -182,7 +182,7 @@ export const option: GameOption = {
       const available = pieces(text(raw.id, `${at}.id`, CODE));
       const needs = each(raw.needs, `${at}.needs`, MAX_GAME_TESTS, (entry, path) => {
         const fields = ["piece", "tool", "skill", "emptyHanded", "friend"] as const;
-        const need = record(entry, path, ["when", ...fields, "refusal"]);
+        const need = record(entry, path, ["when", "refusal"], [...fields]);
         const present = fields.filter((key) => need[key] !== undefined);
         if (present.length !== 1)
           fail(CODE, `${path}.${present[1] ?? "piece"}`, "expected exactly one requirement");
