@@ -1,3 +1,4 @@
+import { usableCondition } from "../ash.js";
 import type {
   ObjectId,
   SimTimeMs,
@@ -301,7 +302,7 @@ export function decideOrder(
   if (promised) return declined(promised);
   const bearing = bearingDenial(policy, state, characterId);
   if (bearing) return declined(bearing);
-  if (character.useCondition?.lead) return declined(`${who} is on a lead.`);
+  if (usableCondition(state,character)?.lead) return declined(`${who} is on a lead.`);
   if (staysInRoom(policy, character)) return declined(`${who} never leaves this room.`);
   const carried = heldByCharacter(possessions, characterId);
   if (onLead(state, spaceId, carried).length)

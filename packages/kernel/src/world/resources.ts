@@ -1,3 +1,4 @@
+import { isAsh } from "../visitor/ash.js";
 import {
   authoredSeedTransfer,
   CONTAINMENT_COMMAND_TYPES,
@@ -132,7 +133,7 @@ export const resourceActs: WorldActs = {
           if (command.type === "purchase.grant") {
             const p = payload as ContainmentPayload<"purchase.grant">;
             const holder = state.entities.find((entity) => entity.objectId === p.objectId)!;
-            if (state.elements?.things[p.objectId]?.ash) return "payload.objectId";
+            if (isAsh(state,p.objectId)) return "payload.objectId";
             if (holder.resource?.kind !== p.kind) return "payload.kind";
             return holder.resource.quantity > Number.MAX_SAFE_INTEGER - p.quantity
               ? "payload.quantity"
@@ -146,7 +147,7 @@ export const resourceActs: WorldActs = {
           const source = state.entities.find(
             (entity) => entity.objectId === (p.objectId ?? p.fromObjectId),
           )!;
-          if (command.type === "resource.offer" && state.elements?.things[source.objectId]?.ash)
+          if (command.type === "resource.offer" && isAsh(state,source.objectId))
             return "payload.objectId";
           if (source.resource?.kind !== p.kind) return "payload.kind";
           if (command.type !== "resource.offer" && source.resource.quantity < p.quantity)

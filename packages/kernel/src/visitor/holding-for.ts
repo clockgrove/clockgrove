@@ -1,5 +1,6 @@
 // package-export: *
 
+import { isAsh } from "./ash.js";
 import type { ObjectId } from "@clockgrove/contracts";
 import {
   applyWayFact,
@@ -43,7 +44,7 @@ export function applyHoldFact(state: WorldState, fact: ResidentHoldFact) {
 }
 
 function needsOthers(policy: InstalledMap, { state }: MobilityState, id: ObjectId) {
-  return !state.elements?.things[id]?.ash && (visitorFact(policy, id, "people") ?? 1) !== 1;
+  return !isAsh(state,id) && (visitorFact(policy, id, "people") ?? 1) !== 1;
 }
 
 function burden(

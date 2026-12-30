@@ -1,3 +1,4 @@
+import { usableCondition } from "../ash.js";
 import {
   decodeOpaqueId,
   type EventId,
@@ -128,7 +129,7 @@ function ruleStrike(
   if (!mark) return unchanged("That action has no supported effect here.");
   const { toolId, targetId } = limit.transition;
   const target = current.state.entities.find((e) => e.objectId === targetId);
-  const previous = target?.useCondition;
+  const previous = usableCondition(current.state,target);
   if (destructive === "destroy" && (!limit.transition.condition?.broken || target?.needs))
     return unchanged("The tool cannot break this object.");
   // A blow at a group takes some of it; only one alone is killed.

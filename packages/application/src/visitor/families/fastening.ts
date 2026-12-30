@@ -1,3 +1,4 @@
+import { isAsh } from "@clockgrove/kernel";
 import type { SpaceId } from "@clockgrove/contracts";
 import { createWorldState, type WorldState } from "@clockgrove/domain";
 import {
@@ -18,7 +19,7 @@ import {
   VISITOR_SOUNDS,
   visitorActHidden,
   visitorDark,
-  visitorFact,
+  usableFact,
   visitorSoundReach,
 } from "@clockgrove/kernel";
 import { computePayloadHash } from "../../journal-verification.js";
@@ -112,12 +113,12 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
       const { kind, ...payload } = act;
       offers.push(offer(act, says, "visitor." + kind, payload));
     };
-    things = things.filter((thing) => !state.elements?.things[thing.objectId]?.ash);
+    things = things.filter((thing) => !isAsh(state,thing.objectId));
     const held = things.filter((thing) => thing.held);
     const map = handsMap(act.installed);
     const carriers = policy.carrying
       ? things.filter(
-          (thing) => thing.loose && !thing.held && visitorFact(map, thing.objectId, "propulsion"),
+          (thing) => thing.loose && !thing.held && usableFact(state,map, thing.objectId, "propulsion"),
         )
       : [];
     const lit = !visitorDark(policy, spaceId, state, act.senses);

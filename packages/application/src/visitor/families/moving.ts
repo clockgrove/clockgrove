@@ -1,3 +1,4 @@
+import { isAsh } from "@clockgrove/kernel";
 import { decodeOpaqueId, type SpaceId, type WorldPersonaId } from "@clockgrove/contracts";
 import {
   borneBy,
@@ -260,8 +261,14 @@ export const movingFamily: VisitorFamily<"moving"> = {
       );
     };
   },
-  offers: ({ exits }) => [
-    ...exits.map(({ name, description }) =>
+  offers: ({ exits, policy, state, things, spaceId }) => {
+    const ways = policy.spaces.find(room=>room.id===spaceId)?.exits;
+    const known = new Set(things.map(thing=>thing.objectId as string));
+    return [
+    ...exits.filter(({name})=>{
+      const required=ways?.find(way=>way.name===name)?.requires;
+      return !required || !known.has(required.entityId) || !isAsh(state,required.entityId);
+    }).map(({ name, description }) =>
       offer(
         { kind: "move", exit: name },
         `take the way called ${name}, ${description}`,
@@ -277,7 +284,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
       VISITOR_LEAVE,
       {},
     ),
-  ],
+  ];},
   reads({ type, payload }, place) {
     const { anchor, world, behavior } = place;
     if (type !== VISITOR_MOVE || anchor === undefined) return {};

@@ -1,5 +1,6 @@
 // package-export: *
 
+import { isAsh } from "./ash.js";
 import type { EventId, SpatialFrameId } from "@clockgrove/contracts";
 import {
   findEntity,
@@ -156,7 +157,7 @@ export function observePlayer(
   const informed =
     diagnosis && knownTo(map, state, actingHolder(observer)).some((k) => k.id === diagnosis);
   return {
-    worn: needs.worn.filter((id) => heldAtBody(state, body, id)),
+    worn: needs.worn.filter((id) => !isAsh(state,id) && heldAtBody(state, body, id)),
     injured: !!needs.injury,
     ill: !!needs.illness,
     treated: !!needs.treatedBy,

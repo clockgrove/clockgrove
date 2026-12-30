@@ -1,3 +1,4 @@
+import { isAsh } from "@clockgrove/kernel";
 import type { ObjectId, SpaceId } from "@clockgrove/contracts";
 import type { WorldBehaviorPack, WorldState } from "@clockgrove/domain";
 import {
@@ -122,7 +123,7 @@ export function namedApart(
   entity?: SceneThing["entity"],
 ): Pick<SceneThing, "id" | "name" | "description" | "item"> | undefined {
   const found = identifiableItem(policy, visitor, objectId, lit, held, entity);
-  if (!found || !visitor.state.elements?.things[objectId]?.ash) return found;
+  if (!found || !isAsh(visitor.state,objectId)) return found;
   const { id, name } = found.item;
   return {
     ...found,

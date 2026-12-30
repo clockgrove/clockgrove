@@ -185,6 +185,11 @@ export function visitorFact(policy: Pick<CarryingMap, "facts">, subject: string,
   return visitorFactRecord(policy, subject, fact)?.value;
 }
 
+/** Authored capabilities belong to the original thing, never its residue. */
+export function usableFact(state: WorldState, policy: Pick<CarryingMap,"facts">, subject:string, fact:string) {
+  return isAsh(state,subject) ? undefined : visitorFact(policy,subject,fact);
+}
+
 /** Builds the index of a pack's facts; `indexVisitorMap` calls it. */
 export function indexVisitorFacts(policy: CarryingMap): void {
   visitorFact(policy, "", "");

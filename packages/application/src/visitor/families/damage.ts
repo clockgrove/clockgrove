@@ -1,3 +1,4 @@
+import { isAsh } from "@clockgrove/kernel";
 import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import { createWorldState, isCharacter } from "@clockgrove/domain";
 import {
@@ -102,7 +103,7 @@ export const damageFamily: VisitorFamily<"damage"> = {
     const map = handsMap(act.installed);
     const solid = things.filter(
       ({ objectId, entity }) =>
-        !act.state.elements?.things[objectId]?.ash &&
+        !isAsh(act.state,objectId) &&
         canOfferMatter(map, entity) &&
         substance(map, entity),
     );

@@ -1,3 +1,5 @@
+import { usableResource } from "../ash.js";
+
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   amountKind,
@@ -55,7 +57,7 @@ function pile(state: WorldState, id: string, space: string) {
     thing.spaceId === space &&
     !thing.containment?.containerId &&
     !state.ecology?.plants.some((row) => row.objectId === id) &&
-    thing.resource
+    usableResource(state,thing)
     ? thing
     : undefined;
 }
@@ -69,14 +71,15 @@ export function standingStall(
   const owner = { kind: "persona", personaId: row.personaId as WorldPersonaId } as const;
   return [row.stockId, row.tillId].every((id) => {
     const thing = pile(state, id, row.spaceId);
+    const supply=usableResource(state,thing);
     if (!thing || thing.heldBy) return false;
     const found = ownerOf(state, policy, id);
     return (
       found?.on === id &&
       sameOwner(found.owner, owner) &&
       (id === row.stockId
-        ? thing.resource?.kind === row.kind && thing.resource.quantity > 0
-        : thing.resource?.kind === row.money)
+        ? supply?.kind === row.kind && supply.quantity > 0
+        : supply?.kind === row.money)
     );
   });
 }
@@ -195,7 +198,7 @@ export function applyStallFact(state: WorldState, fact: StallFact): WorldState {
       (at, payload) => changeAmounts(at, { type: "resource.transferred", payload }),
       state,
     );
-    if (after.entities.find((row) => row.objectId === stall.stockId)?.resource?.quantity)
+    if (usableResource(after,after.entities.find((row) => row.objectId === stall.stockId))?.quantity)
       return after;
     return applyStallFact(after, { action: "stall-withdraw", personaId: stall.personaId });
   }
@@ -235,13 +238,13 @@ function usablePile(
       ? { kind: "persona" as const, personaId: user }
       : characterHolder(user.objectId);
   if (withheldFrom(state, policy.ownership, id, holder)) return;
-  if (thing.heldBy) return sameOwner(thing.heldBy, holder) ? thing.resource : undefined;
+  if (thing.heldBy) return sameOwner(thing.heldBy, holder) ? usableResource(state,thing) : undefined;
   if (
     typeof user !== "string" &&
     thing.locationId === user.locationId &&
     (user.locationId || samePose(thing, user))
   )
-    return thing.resource;
+    return usableResource(state,thing);
   return undefined;
 }
 
@@ -413,7 +416,7 @@ export function decideStall(
   if (!Number.isSafeInteger(unitPrice) || unitPrice < 1)
     return refuse("Choose a positive whole price.");
   if (action.kind === "stall-post") {
-    const kind = pile(state, stockId, spaceId)?.resource?.kind;
+    const kind = usableResource(state,pile(state,stockId,spaceId))?.kind;
     if (
       !kind ||
       kind === shops.money ||

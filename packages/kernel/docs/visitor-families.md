@@ -25,6 +25,13 @@ scenes. `world.ts`, `world-command.ts`, `visitor-command.ts` and
 
 [word-budget]: # (148)
 
+## Using a thing
+
+Check the resolved, reachable thing with `isAsh` before using its original properties.
+Both offers and decisions use `usableResource`, `usableCondition` and `usableFact`.
+The family check rejects raw reads. Only amounts can read the residue count for
+physical division. Replay carries the ash reading and fuel to each part.
+
 ## Adding a family
 
 1. Write its file in both packages. Each adds the id to `VisitorFamilies` and exports `<id>Family`.

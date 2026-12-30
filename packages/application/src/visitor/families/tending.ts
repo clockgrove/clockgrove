@@ -1,3 +1,4 @@
+import { usableCondition } from "@clockgrove/kernel";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { createWorldState, isCharacter, reduceWorldEvent } from "@clockgrove/domain";
 import { decideVisitorTending, rested, TENDING_USES, type TendingUse } from "@clockgrove/kernel";
@@ -66,7 +67,7 @@ export const tendingFamily: VisitorFamily<"tending"> = {
     return things.flatMap((tool) =>
       characters.flatMap((target) =>
         TENDING_USES.flatMap((use) => {
-          if (use === "unlead" ? target.entity.useCondition?.lead !== tool.objectId : !tool.held)
+          if (use === "unlead" ? usableCondition(act.state,target.entity)?.lead !== tool.objectId : !tool.held)
             return [];
           const judged = judge(act, { toolId: tool.objectId, targetId: target.objectId, use });
           // Whether to eat or to come is theirs to say, so it may be tried.

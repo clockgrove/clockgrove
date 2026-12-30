@@ -81,7 +81,7 @@ function session(
     occluded = false,
   }: {
     battle?: "instant" | "timed";
-    hazard?: "rise" | "enter" | "burn";
+    hazard?: "rise" | "enter" | "burn" | "inventory";
     unattended?: boolean;
     tired?: boolean;
     tool?: boolean;
@@ -125,6 +125,7 @@ function session(
           },
         }
       : pack;
+  const inventory = hazard==="inventory";
   const goods = round
     ? [
         coat,
@@ -133,7 +134,7 @@ function session(
       ]
     : offer
       ? [coat, { ...coat, objectId: "hat" }]
-      : [coat];
+      : inventory ? [coat,{...coat,objectId:"key"}] : [coat];
   const parts = harmSteps?.collapse
     ? ["panel", "post"].map((objectId) => ({ ...coat, objectId }))
     : [];
@@ -165,6 +166,7 @@ function session(
         policy,
       );
     start = recordHolder(start, "coat" as never, { kind: "persona", personaId: "pat" as never });
+    if (inventory) start=recordHolder(start,"key" as never,{kind:"persona",personaId:"pat" as never});
     if (!tool)
       for (const { objectId } of supplies)
         start = recordHolder(start, objectId as never, {
@@ -174,14 +176,15 @@ function session(
     if (offer)
       start = recordHolder(start, "hat" as never, { kind: "persona", personaId: "sam" as never });
   }
+  const fuels=inventory ? ["coat","food","key","water"] : ["post"];
   const materials =
-    hazard === "burn"
+    hazard === "burn" || inventory
       ? initialWorldElements(
           {
-            entities: [{ id: "post" }],
+            entities: fuels.map(id=>({id})),
             game: { fire: true },
             elementClasses: [{ material: "cloth", class: "cloth" }],
-            facts: [{ subject: "post", fact: "material", value: "cloth", status: "confirmed" }],
+            facts: fuels.map(subject=>({ subject, fact: "material", value: "cloth", status: "confirmed" as const })),
           },
           0n,
           pack.policy.decisionIntervalMs,
@@ -190,7 +193,7 @@ function session(
   const elements = materials
     ? {
         ...materials,
-        things: { post: { heat: "burning" as const, wetness: "dry" as const, burnt: 1 } },
+        things: Object.fromEntries(fuels.map(id=>[id,{heat:"burning",wetness:"dry",burnt:1} as const])),
       }
     : hazard &&
       initialWorldElements({ entities: [] }, 0n, pack.policy.decisionIntervalMs, [
@@ -276,6 +279,10 @@ function session(
           ? { ...entity, toolUses: ["consume"] }
           : { ...entity, targetUses: ["consume"], visitorUses: ["consume"] },
       ),
+    }),
+    ...(inventory && {
+      entities:[...policy.entities,{id:"key",name:"key",description:"key"}],
+      spaces:[{...policy.spaces[0],exits:[{name:"gate",to:"pool",requires:{entityId:"key",state:"held",reason:"Bring the key."}}]}, {id:"pool",name:"Pool",description:"Pool",exits:[]}]
     }),
     ...(hazard === "enter" && {
       spaces: [

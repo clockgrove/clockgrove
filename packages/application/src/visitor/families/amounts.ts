@@ -1,3 +1,4 @@
+import { divisibleAmount,usableResource } from "@clockgrove/kernel";
 import { amountKind, heldForSomeone, parseVisitorAmountFact } from "@clockgrove/domain";
 import {
   applyVisitorAmountFact,
@@ -126,7 +127,7 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
     const alike = new Map<string, number>();
     const amounts = things.filter((thing) => {
       const { held, loose, description, entity } = thing;
-      if (!amountKind(behavior, entity.resource?.kind)) return false;
+      if (!amountKind(behavior, divisibleAmount(entity)?.kind)) return false;
       const { archetypeId } = entity;
       const key = JSON.stringify([held, loose, archetypeId, told(thing), description]);
       const before = alike.get(key) ?? 0;
@@ -143,7 +144,7 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
       }),
       ...amounts.flatMap((thing) => {
         const { id, held, entity } = thing;
-        const { kind, quantity: count } = entity.resource!;
+        const { kind, quantity: count } = divisibleAmount(entity)!;
         const some = (
           action: Exclude<VisitorAmountAsk, { kind: "amount-make" }>,
           says: string,
@@ -179,11 +180,11 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
             `single one out from ${told(thing)}, to stand apart as an individual`,
           ),
           ...amounts
-            .filter((other) => other !== thing && other.entity.resource!.kind === kind)
+            .filter((other) => other !== thing && divisibleAmount(other.entity)!.kind === kind)
             .flatMap((other) =>
               open(
                 { kind: "amount-join", objectId: id, withObjectId: other.id },
-                other.entity.resource?.capacity === undefined
+                divisibleAmount(other.entity)?.capacity === undefined
                   ? `put all of ${told(thing)} in with ${told(other)}`
                   : `put as much of ${told(thing)} as fits in with ${told(other)}`,
               ),
@@ -204,7 +205,7 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
         if (most === 0) return [];
         // A batch limit can count both ingredients and the space left in a receiving vessel.
         const known = heldAmounts(act.current, act.personaId).every((thing) => {
-          const kind = thing.resource!.kind;
+          const kind = usableResource(act.state,thing)!.kind;
           return (
             (!uses.some((need) => need.kind === kind) && kind !== makes.kind) ||
             countedHandle(judged[1], act.state, act, thing) !== undefined

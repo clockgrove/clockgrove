@@ -1,3 +1,4 @@
+import { usableResource } from "@clockgrove/kernel";
 import { ownerOf, parseStallFact, sameOwner } from "@clockgrove/domain";
 import {
   applyStallFact,
@@ -132,9 +133,9 @@ export const shopsFamily: VisitorFamily<"shops"> = {
       );
     };
     const till = things.find(
-      (t) => t.loose && !t.held && t.entity.resource?.kind === money && mine(t.objectId),
+      (t) => t.loose && !t.held && usableResource(state,t.entity)?.kind === money && mine(t.objectId),
     );
-    const purses = things.filter((t) => t.held && t.entity.resource?.kind === money);
+    const purses = things.filter((t) => t.held && usableResource(state,t.entity)?.kind === money);
     const held = things.filter((t) => t.held);
     for (const terms of [...behavior.shops.listings, ...(behavior.shops.playerOffers ?? [])]) {
       if ("service" in terms) continue;
@@ -144,11 +145,11 @@ export const shopsFamily: VisitorFamily<"shops"> = {
         "stockId" in terms ? things.find((t) => t.objectId === terms.stockId) : undefined;
       const quote = stock && shopPrice(behavior, state, stock.objectId);
       const kind =
-        stock?.entity.resource?.kind ??
+        usableResource(state,stock?.entity)?.kind ??
         ("receiveId" in terms
-          ? state.entities.find((e) => e.objectId === terms.receiveId)?.resource?.kind
+          ? usableResource(state,state.entities.find((e) => e.objectId === terms.receiveId))?.kind
           : undefined);
-      const piles = kind ? held.filter((t) => t.entity.resource?.kind === kind) : [undefined];
+      const piles = kind ? held.filter((t) => usableResource(state,t.entity)?.kind === kind) : [undefined];
       payment: for (const purse of purses)
         for (const pile of piles) {
           const purseId = purse.id;
@@ -196,11 +197,12 @@ export const shopsFamily: VisitorFamily<"shops"> = {
         }
     }
     for (const stock of things) {
+      const supply=usableResource(state,stock.entity);
       if (
         stock.held ||
         !stock.loose ||
-        !stock.entity.resource ||
-        stock.entity.resource.kind === money
+        !supply ||
+        supply.kind === money
       )
         continue;
       const stockId = stock.id;
@@ -226,7 +228,7 @@ export const shopsFamily: VisitorFamily<"shops"> = {
       }
       const row = state.stalls?.find((s) => s.stockId === stock.objectId);
       if (!row || row.personaId === personaId) continue;
-      const into = things.filter((t) => t.held && t.entity.resource?.kind === row.kind);
+      const into = things.filter((t) => t.held && usableResource(state,t.entity)?.kind === row.kind);
       purchase: for (const purse of purses)
         for (const receive of into) {
           const action = {

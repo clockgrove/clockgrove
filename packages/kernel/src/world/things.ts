@@ -1,3 +1,4 @@
+import { isAsh } from "../visitor/ash.js";
 import {
   LIFECYCLE_MAX_LINEAGE,
   sameCoordinates,
@@ -174,7 +175,7 @@ export function carriedHolder(
   };
   return state.entities
     .filter(
-      (entry) => entry.resource?.kind === kind && !plants.has(entry.objectId) && carried(entry),
+      (entry) => !isAsh(state,entry.objectId) && entry.resource?.kind === kind && !plants.has(entry.objectId) && carried(entry),
     )
     .map((entry) => entry.objectId as string)
     .sort()[0];

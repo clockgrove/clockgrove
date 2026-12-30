@@ -1,5 +1,6 @@
 // package-export: *
 
+import { isAsh } from "./ash.js";
 import type { ObjectId, SimTimeMs } from "@clockgrove/contracts";
 import {
   type Holder,
@@ -269,7 +270,7 @@ export function decideReading(
   objectId: ObjectId,
 ) {
   if (
-    state.elements?.things[objectId]?.ash ||
+    isAsh(state,objectId) ||
     !visitorBodySenses(policy).includes("sight") ||
     visitorFactRecord(policy, objectId, "writing")?.secret
   )

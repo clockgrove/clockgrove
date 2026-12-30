@@ -36,7 +36,7 @@ export function checkActRules(
     {
       time: state.simulationTime,
       visitors: act.locked.visitorListeners ?? [],
-      thing,
+      elements:state.elements,thing,
       ...(state.privateHoldings && { holdings: state.privateHoldings }),
       holds: (persona, id) => {
         const holder = thing(id)?.heldBy;

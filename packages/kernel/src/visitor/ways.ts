@@ -1,5 +1,6 @@
 // package-export: *
 
+import { burnedReason, isAsh } from "./ash.js";
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import { borneBy, type Holder, personaHolder, type WorldState } from "@clockgrove/domain";
 import { crossingHelpDenial, wayHelpDenial } from "../together.js";
@@ -98,6 +99,7 @@ export function meetsExitRequirement(
   requirement: NonNullable<CarryingMap["spaces"][number]["exits"][number]["requires"]>,
 ) {
   const { entityId, state: needed } = requirement;
+  if (isAsh(state, entityId)) return false;
   return needed === "opened"
     ? !!state.entities.find(({ objectId }) => objectId === entityId)?.useCondition?.opened
     : inventory.includes(entityId) && (needed === "held" || burning.includes(entityId));
@@ -230,7 +232,7 @@ export function exitDenial(
   )
     return {
       code: "state-condition",
-      reason: who
+      reason: inventory.includes(exit.requires.entityId) && isAsh(state,exit.requires.entityId) ? burnedReason : who
         ? `${who} cannot take ${exit.name}. ${exit.requires.reason}`
         : exit.requires.reason,
     };

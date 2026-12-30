@@ -425,6 +425,20 @@ function familyIds(ast, suffix) {
     });
 }
 
+// A replay or a physical split can handle residue. It cannot confer the old
+// capabilities on it. Check every read, even in a family that checks another operand.
+function checkThingReads(file, ast, problems) {
+  const raw = new Set(["ash","resource","useCondition","visitorFact","visitorFactRecord"]);
+  walk(ast,node=>{
+    const name = ts.isPropertyAccessExpression(node) ? node.name.text
+      : ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression.text
+      : ts.isBindingElement(node) || ts.isImportSpecifier(node) ? (node.propertyName ?? node.name).text
+      : undefined;
+    if (raw.has(name) || (name === "divisibleAmount" && idOf(file)!=="amounts"))
+      problems.push(`${file}: unchecked ${name} read, use the shared living thing checks`);
+  });
+}
+
 function placeProblems(place, files, asts) {
   const problems = [];
   const directory = `${place.root}/families/`;
@@ -436,6 +450,7 @@ function placeProblems(place, files, asts) {
       problems.push(`${file}: expected a family's file, named by its id in lower case`);
     const id = idOf(file);
     const ast = asts.get(file);
+    if(place.interface==="VisitorFamilies") checkThingReads(file,ast,problems);
     const families = familyIds(ast, place.suffix);
     for (const family of families) {
       const owner = owners.get(family.id);
@@ -672,6 +687,9 @@ function assertFixturesAreRejected(files) {
   for (const [name, index] of Object.entries(packages)) {
     const source = path.posix.dirname(index);
     const speech = `${source}/visitor/families/speech.ts`;
+    for(const code of ["thing.resource?.quantity","thing['useCondition']","const { resource: food } = thing","state.elements?.things[id]?.ash","import {visitorFact as fact} from './loads.js'"]) {
+      assert(visitorFamilyProblems(append(speech,code)).some(found=>found.startsWith(speech+": unchecked ")),`a family must check the thing before ${code}`);
+    }
     const refused = `${speech}: imports ${index}, which exports `;
     for (const from of ["../../index.js", name])
       assert(

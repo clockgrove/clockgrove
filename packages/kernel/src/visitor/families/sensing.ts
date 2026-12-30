@@ -1,3 +1,4 @@
+import { isAsh,burnedReason } from "../ash.js";
 import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import { FIXED_ACT_LENGTHS } from "@clockgrove/domain";
 import type { VisitorFamily } from "../family.js";
@@ -67,7 +68,8 @@ export function decideVisitorSense(
         ?.containerId
     )
       return unknown;
-    if (current.state.elements?.things[objectId]?.ash || !visitorItemById(policy, objectId)?.light)
+    if (isAsh(current.state,objectId)) return {ok:false,code:"not-light",reason:burnedReason} as const;
+    if (!visitorItemById(policy, objectId)?.light)
       return { ok: false, code: "not-light", reason: "That is not a light source." } as const;
     const burning = action.kind === "light";
     if (senses.burning.includes(objectId) !== burning)
@@ -150,6 +152,7 @@ export function decideLivingSense(
     current.possessions.some((held) => held.objectId === objectId)
   )
     return unknown;
+  if (isAsh(current.state,objectId)) return {ok:false,code:"no-cover",reason:burnedReason} as const;
   if (!visitorItemById(policy, objectId)?.cover)
     return { ok: false, code: "no-cover", reason: "That offers no cover." } as const;
   return {

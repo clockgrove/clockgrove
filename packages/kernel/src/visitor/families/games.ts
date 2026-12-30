@@ -1,3 +1,5 @@
+import { usableCondition } from "../ash.js";
+import { usableResource, isAsh } from "../ash.js";
 import {
   ABANDONED,
   type AccountEvidence,
@@ -27,7 +29,7 @@ import {
   personOf,
   roundClosed,
   samePerson,
-  type WorldEntity,
+  type WorldEntity,type WorldState,
 } from "@clockgrove/domain";
 import {
   characterSeat,
@@ -83,6 +85,7 @@ const isOptionAction = (action: GameAction): action is GameOptionAction =>
 
 /** The world as a game's conditions read it. */
 export interface GameWorld {
+  readonly elements?: WorldState["elements"];
   /** Physical causes only. A scheduled act does not count as a player move. */
   readonly residentActs?: GameWorld["evidence"];
   readonly agreement?: EndedGame["source"];
@@ -225,6 +228,7 @@ function matchingActs(
 function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing): boolean {
   const { player, game, pieces } = playing;
   const present = (id: string) => {
+    if(isAsh(world,id)) return undefined;
     const thing = world.thing(id);
     return thing !== undefined && entityIsActive(thing) ? thing : undefined;
   };
@@ -242,9 +246,9 @@ function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing):
       if (condition.state === "burning") return present(condition.thing)?.burning === true;
       return condition.state === "gone"
         ? present(condition.thing) === undefined
-        : world.thing(condition.thing)?.useCondition?.[condition.state] === true;
+        : usableCondition(world,present(condition.thing))?.[condition.state] === true;
     case "amount": {
-      const held = present(condition.thing)?.resource?.quantity ?? 0;
+      const held = usableResource(world,present(condition.thing))?.quantity ?? 0;
       return held >= (condition.atLeast ?? 0) && held <= (condition.atMost ?? held);
     }
     case "player-in":

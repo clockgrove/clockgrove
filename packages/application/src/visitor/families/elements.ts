@@ -1,3 +1,4 @@
+import { isAsh } from "@clockgrove/kernel";
 import { heldToHeat, parseVisitorElementFact } from "@clockgrove/domain";
 import {
   applyVisitorElementFact,
@@ -52,7 +53,7 @@ export const elementsFamily: VisitorFamily<"elements"> = {
     const add = (action: VisitorElementAction, says: string) =>
       offers.push(offer(action, says, VISITOR_COMMONS, { action }));
     for (const source of things) {
-      if (!source.held || act.policy.secretElements?.has(source.objectId)) continue;
+      if (!source.held || isAsh(act.state,source.objectId) || act.policy.secretElements?.has(source.objectId)) continue;
       const reading = elements.things[source.objectId];
       const objectId = source.id;
       const pour = reading?.amount;
@@ -69,7 +70,7 @@ export const elementsFamily: VisitorFamily<"elements"> = {
         if (
           hot &&
           elements.things[target.objectId] &&
-          !elements.things[target.objectId]?.ash &&
+          !isAsh(act.state,target.objectId) &&
           !act.policy.secretElements?.has(target.objectId)
         )
           add(

@@ -1,3 +1,4 @@
+import { isAsh } from "../visitor/ash.js";
 import type { ObjectId } from "@clockgrove/contracts";
 import { type ContainmentPayload, createWorldState, type WorldEntity } from "@clockgrove/domain";
 import { thingsScope } from "../scopes.js";
@@ -83,7 +84,7 @@ export const containerActs: WorldActs = {
               );
               if (
                 parent === undefined ||
-                state.elements?.things[parent.objectId]?.ash ||
+                isAsh(state,parent.objectId) ||
                 !active(parent) ||
                 parent.containment === undefined
               )
@@ -129,7 +130,7 @@ export const containerActs: WorldActs = {
           const key = command.type === "containment.put" ? "containerId" : "toContainerId";
           const destination = state.entities.find((entity) => entity.objectId === p[key])!;
           if (
-            state.elements?.things[destination.objectId]?.ash ||
+            isAsh(state,destination.objectId) ||
             destination.containment === undefined
           )
             return `payload.${key}`;

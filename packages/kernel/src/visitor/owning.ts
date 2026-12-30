@@ -1,3 +1,4 @@
+import { isAsh } from "./ash.js";
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   type EffectiveOwner,
@@ -160,7 +161,7 @@ export function burningSupports(state: WorldState) {
       ({ id, sealed, unburnable }) =>
         parts.has(id) &&
         things[id]?.heat === "burning" &&
-        !things[id]?.ash &&
+        !isAsh(state,id) &&
         !unburnable &&
         !sealed.includes("heat"),
     )

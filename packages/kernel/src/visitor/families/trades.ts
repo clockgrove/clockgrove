@@ -1,3 +1,4 @@
+import { usableResource } from "../ash.js";
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   amountKind,
@@ -107,8 +108,8 @@ function afterTransfer(
         : {
             ...entity,
             resource: {
-              ...entity.resource!,
-              quantity: entity.resource!.quantity + delta(entity.objectId),
+              ...usableResource(state,entity)!,
+              quantity: usableResource(state,entity)!.quantity + delta(entity.objectId),
             },
           },
     ),
@@ -145,7 +146,7 @@ function tradeRefusal(
   };
   const holds = (objectId: string, ownerId: string, kind: string) =>
     !state.ecology?.plants.some((plant) => plant.objectId === objectId) &&
-    heldBy(state, objectId, ownerId)?.resource?.kind === kind;
+    usableResource(state,heldBy(state, objectId, ownerId))?.kind === kind;
   /** Whether a side is something its giver has: an amount in a store of theirs, or by hand. */
   const has = (who: Holder, side: TradeSide) => tradeGoods(policy, state, who, side) !== undefined;
   /** Whether `who` could take the side into `intoId`: a store of its kind, or a hand. */
@@ -178,7 +179,7 @@ function tradeRefusal(
     if (!takes(from, p.want, p.receiveObjectId)) return refuse("payload.receiveObjectId", "holder");
     if (!has(to, p.want)) return refuse("payload.want.objectId", "holder");
     return isTradeAmount(p.give) &&
-      tradeGoods(policy, state, from, p.give)!.resource!.quantity < p.give.quantity
+      usableResource(state,tradeGoods(policy, state, from, p.give)!)!.quantity < p.give.quantity
       ? refuse("payload.give.quantity", "quantity")
       : undefined;
   }
@@ -494,7 +495,7 @@ function offer(
     return refuse("not-here", `You must be where ${give.plot.name} grows to trade.`);
   if (!wholeNumber(giveQuantity) || !wholeNumber(wantQuantity))
     return refuse("invalid-quantity", "Give and ask for whole numbers of at least one.");
-  if ((entityOf(state, give.objectId)?.resource?.quantity ?? 0) < giveQuantity)
+  if ((usableResource(state,entityOf(state, give.objectId))?.quantity ?? 0) < giveQuantity)
     return refuse("short", `You have less than ${giveQuantity} ${action.give} to give.`);
   const unknown = refuse(
     "unknown-party",
@@ -577,7 +578,7 @@ function offerFromHands(
   const amountOf = (named: string) => {
     if (isBuiltInKind(named) || amountKind(policy, named)) return { kind: named };
     const objectId = thingOf(named);
-    const kind = objectId && entityOf(state, objectId)?.resource?.kind;
+    const kind = objectId && usableResource(state,entityOf(state, objectId))?.kind;
     return { objectId, kind: kind || undefined };
   };
   const [gives, wants] = [amountOf(give), amountOf(want)];
@@ -615,7 +616,7 @@ function offerFromHands(
     return refuse("short", "You are not holding that, or it is not yours to hand over.");
   if (mine === undefined && isBuiltInKind(giveKind)) return NO_PLOT;
   if (intoStore && receive === undefined) return NO_STORE;
-  const count = mine?.thing.resource?.quantity ?? 0;
+  const count = usableResource(state,mine?.thing)?.quantity ?? 0;
   if (mine === undefined || (giveQuantity !== undefined && count < giveQuantity))
     return refuse("short", `You have less than ${giveQuantity} ${giveKind} to give.`);
   const { objectId, spaceId: at } = mine.thing;
