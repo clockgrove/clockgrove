@@ -51,7 +51,7 @@ import { describeRoom, readScenePerceptions } from "../src/scene-perceptions.js"
 import { rememberLook, type TurnAudio } from "../src/turn-choices.js";
 import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import { testPlayerCaller } from "./trusted-context.js";
-import { visitorFixture } from "./visitor-fixture.js";
+import { putResource, visitorFixture } from "./visitor-fixture.js";
 import {
   advanceCommand,
   commandRequest,
@@ -167,14 +167,94 @@ it("recovers audible away speech at and after a snapshot despite an earlier repl
       ).toEqual([
         {
           category: "routine",
-          text: "alice-persona said: After",
+          text: "A visitor said: After",
           sources: [{ ...scope, eventId: "after:event:0" }],
         },
         {
           category: "routine",
-          text: "alice-persona said: Before",
+          text: "A visitor said: Before",
           sources: [{ ...scope, eventId: "before:event:0" }],
         },
+      ]);
+    });
+  });
+});
+
+it("names people, residents, rooms, things and promises of an away summary as the pack does", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const articles: Record<string, object> = {
+      "beacon.master": { article: "the" },
+      "beacon.hall": { article: "the" },
+      "beacon.pilot": { name: "Selene" },
+      "beacon.larder": { article: "the" },
+      "beacon.cistern": { discoverBy: "touch" },
+    };
+    const world = await visitorFixture(fixture, undefined, undefined, false, async (source) => {
+      // The pilot needs food and rest too, so the keeper can promise something to them.
+      const kind = "archetypes/pilot.json";
+      const pilot = decodeResource(source.resources[kind]!, kind) as { traits: object[] };
+      pilot.traits.push({ id: "beacon.needs", version: 1 });
+      await putResource(source, "archetypes", kind, pilot);
+      await editVisitorPolicy(source, (policy) => ({
+        ...policy,
+        spaces: policy.spaces.map((space) => ({ ...space, ...articles[space.id] })),
+        entities: policy.entities.map((item) => ({ ...item, ...articles[item.id] })),
+      }));
+    });
+    const submit: typeof world.submit = async (key, ...rest) => {
+      const result = await world.submit(key, ...rest);
+      expect(
+        result.outcome,
+        key + JSON.stringify(result.value, (_, v) => (typeof v === "bigint" ? String(v) : v)),
+      ).toBe("committed");
+      return result;
+    };
+    const alice = await addAlice(world);
+    const { scope, context } = await observeAsReader(world);
+    await submit("join");
+    await submit("alice-join", undefined, null, alice);
+    await submit(
+      "answer",
+      { actorId: "beacon.master", text: "Mind the rail." },
+      null,
+      alice,
+      "visitor.answer",
+    );
+    await submit("alice-north", "north", null, alice);
+    await submit("north", "north");
+    const keeper = { ...alice, personaId: decodeOpaqueId("beacon.master", "WorldPersonaId") };
+    const cut = async () =>
+      BigInt(await world.sql("SELECT revision FROM clockgrove.partition_states"));
+    const promise = { recipientId: "beacon.pilot", text: "Trim the wick", deadline: 1_000_000n };
+    await submit("promise", promise, await cut(), keeper, "social.promise");
+    await submit("forget", { promiseId: "promise" }, await cut(), keeper, "social.promise-break");
+    await submit(
+      "later",
+      { targetTime: 900_000n, maxInputs: 64, maxEvents: 256 },
+      await cut(),
+      keeper,
+      "world.advance",
+    );
+    await withClient(fixture.environment, async (client) => {
+      const reader = new PostgreSqlAwaySummaryReader(
+        client,
+        undefined,
+        new PostgreSqlArtifactStore(client),
+      );
+      const { items } = await reader.read(scope, context);
+      expect([...new Set(items.map(({ text }) => text))].sort()).toEqual([
+        "A visitor joined the Lighthouse hall.",
+        "A visitor left the Lighthouse hall.",
+        "Food at the Larder was used.",
+        "Needs attention. Promise broken from the Keeper to Selene (due 1000000 ms): Trim the wick",
+        "Selene chose to stay.",
+        "The Keeper arrived.",
+        "The Keeper chose to stay.",
+        "The Keeper is looking for food at the Larder.",
+        // Only touch finds the cistern.
+        "The Keeper is looking for water at something.",
+        "The Keeper said: Mind the rail.",
+        "Water at something was used.",
       ]);
     });
   });

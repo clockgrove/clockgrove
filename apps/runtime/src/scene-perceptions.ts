@@ -385,7 +385,7 @@ function hearsBeyond(
 
 // A visitor can share a persona id with another player. Only the full seat identity
 // makes this the character's move.
-function residentPlayer(policy: VisitorMap | undefined, who: Partial<GamePerson>) {
+export function residentPlayer(policy: VisitorMap | undefined, who: Partial<GamePerson>) {
   const { personaId, principalId, worldMembershipId } = who;
   if (
     !policy ||
