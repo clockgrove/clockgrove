@@ -65,6 +65,7 @@ it("pages back through the hall, upper room and hall after undo and changing app
         ];
       },
     },
+    { facts: [{ subject: "beacon.hall", fact: "sky", value: "covered", status: "confirmed" }] },
   );
   await withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(fixture, worker, pack, path.join(directory, "games"));

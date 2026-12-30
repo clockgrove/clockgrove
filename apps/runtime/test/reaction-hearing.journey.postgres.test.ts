@@ -38,7 +38,9 @@ async function burningSource() {
     ...policy,
     fastenings: [{ ...lid, fastened: true }],
     entities: policy.entities.map((e: Json) =>
-      /hammer|master/.test(e.id) ? { ...e, light: { flame: true, heat: true } } : e,
+      /hammer|master/.test(e.id)
+        ? { ...e, light: { flame: true, heat: true, waterSensitive: false } }
+        : e,
     ),
     standingSounds: [{ ...hum, ...words, silentWhenBurningIn: ["beacon.hall"] }],
   }));

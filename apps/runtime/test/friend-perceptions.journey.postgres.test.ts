@@ -25,7 +25,10 @@ it("keeps each friend's view of the hall through darkness and undo", { timeout: 
         item.id === hammer ? { ...item, light: { flame: true, heat: true } } : item,
       ),
     }),
-    facts: [{ subject: hammer, fact: "mass", value: 15_000 }],
+    facts: [
+      { subject: "beacon.hall", fact: "sky", value: "covered" },
+      { subject: hammer, fact: "mass", value: 15_000 },
+    ],
   });
   const a = (await call("start_world", { entry: "invited" })).value;
   const join = async () => (await call("enter_world", { invitation: a.invitation })).value;

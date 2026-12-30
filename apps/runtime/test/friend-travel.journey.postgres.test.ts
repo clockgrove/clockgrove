@@ -33,6 +33,8 @@ it("Identifies both bearers and hears the load as the light moves", { timeout: 6
       { subject: chest, fact: "mass", value: 20000 },
       { subject: chest, fact: "people", value: 2 },
       { subject: chest, fact: "size", value: "two-person" },
+      { subject: "beacon.gallery", fact: "sky", value: "covered" },
+      { subject: "beacon.hall", fact: "sky", value: "covered" },
     ],
   });
   const join = async () => (await call("shared_join")).value;

@@ -12,6 +12,7 @@ it("reveals a drop to everyone in light but gives no sight with a dark gift", as
     handle = "visitor-object-9";
   const { call } = await (await guestWorlds(onTestFinished))("find", true, undefined, {
     time: "play",
+    facts: [{ subject: "beacon.hall", fact: "sky", value: "covered" }],
     policy: ({ entities, spaces }) => ({
       spaces: spaces.map((s) => (s.id === "beacon.hall" ? { ...s, dark: true } : s)),
       entities: entities.map((t) =>
