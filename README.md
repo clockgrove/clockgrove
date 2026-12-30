@@ -2,6 +2,12 @@
 
 # Clockgrove
 
+[![npm](https://img.shields.io/npm/v/clockgrove)](https://www.npmjs.com/package/clockgrove)
+[![Downloads](https://img.shields.io/npm/dm/clockgrove)](https://www.npmjs.com/package/clockgrove)
+[![Quality](https://github.com/clockgrove/clockgrove/actions/workflows/quality.yml/badge.svg)](https://github.com/clockgrove/clockgrove/actions/workflows/quality.yml)
+[![Node](https://img.shields.io/node/v/clockgrove)](https://www.npmjs.com/package/clockgrove)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 **Worlds that remember.**
 
 Clockgrove is an open-source engine for persistent worlds: places that keep time, change while nobody watches, remember what happened, and can say why. Everyone who lives there is an agent, who perceives, remembers and decides from what they know. Agents choose, and the world decides what happens. It is a library and toolchain you embed and run in your own cloud account, not a service run for you. Each world lives in its own repository. The generator pins the Clockgrove toolchain from npm in the world's package manifest and lockfile. On a fresh clone, run `npm ci --ignore-scripts` to install it.
