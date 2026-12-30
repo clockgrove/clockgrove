@@ -8,7 +8,8 @@ export interface SearchIndexSettings {
   readonly MEDIA_SEARCH_KEY?: string;
 }
 
-// One dedicated default collection per world. Neither the address nor the key comes from a guest.
+// One dedicated default collection per town, which holds its private worlds' things too, each filed
+// under its own world. Neither the address nor the key comes from a guest.
 export function mediaSearchIndex(env: SearchIndexSettings) {
   if (!env.MEDIA_SEARCH || !env.MEDIA_SEARCH_KEY) return;
   const settings = record(JSON.parse(env.MEDIA_SEARCH), "mediaSearch");
@@ -37,8 +38,15 @@ export function mediaSearchIndex(env: SearchIndexSettings) {
     return record(await response.json(), "index");
   }
 
-  async function rank(request: MediaRankRequest): Promise<MediaRankPage> {
+  const filedUnder = (home: string) => (home === world ? "" : `${home}/`);
+  const roomsOf = ({ home, rooms }: MediaSearchItem) =>
+    ["world", ...rooms.map((room) => `room:${room}`)].map(
+      (name) => filedUnder(home ?? world) + name,
+    );
+
+  async function rank(asked: string, request: MediaRankRequest): Promise<MediaRankPage> {
     const { words, filter, limit, cursor } = request;
+    const prefix = filedUnder(asked);
     const term =
       "ids" in filter
         ? { field: "thing", op: "in", value: filter.ids }
@@ -46,7 +54,7 @@ export function mediaSearchIndex(env: SearchIndexSettings) {
           {
             field: "room",
             op: "has",
-            value: filter.rooms.length === 1 ? `room:${filter.rooms[0]}` : "world",
+            value: `${prefix}${filter.rooms.length === 1 ? `room:${filter.rooms[0]}` : "world"}`,
           };
     const page = await call("find", { words, filter: [term], limit, cursor });
     if (!Array.isArray(page.hits) || page.hits.length > limit)
@@ -106,14 +114,16 @@ export function mediaSearchIndex(env: SearchIndexSettings) {
       else if (!present.has(id)) {
         if (row.published && row.restore === restore && canConfirmLoss) await checked("missing");
         else {
-          const answer = await call("put", { documents: [documentFor(row, row.words)] });
+          const answer = await call("put", {
+            documents: [documentFor(row, row.words, roomsOf(row))],
+          });
           const written = Array.isArray(answer.writtenIds) && answer.writtenIds.includes(id);
           await checked(written ? "held" : "pending");
         }
       } else if (row.moved) {
         const answer = await call("patch", {
           ids: [id],
-          fields: { room: roomMembership(row.rooms) },
+          fields: { room: roomsOf(row) },
         });
         await checked(answer.patched === 1 ? "held" : "pending");
       } else await checked("held");
@@ -130,7 +140,12 @@ export function mediaSearchIndex(env: SearchIndexSettings) {
     if (failures.length)
       throw new AggregateError(failures, "Media comparison incomplete", { cause: failures[0] });
   }
-  return { tenant, world, rank, reconcile };
+  return {
+    tenant,
+    world,
+    rankIn: (asked: string) => (request: MediaRankRequest) => rank(asked, request),
+    reconcile,
+  };
 }
 
 function idSet(value: unknown, asked: string[]) {
@@ -139,12 +154,8 @@ function idSet(value: unknown, asked: string[]) {
   return new Set<string>(value);
 }
 
-function roomMembership(rooms: readonly string[]) {
-  return ["world", ...rooms.map((room) => `room:${room}`)];
-}
-
-function documentFor(row: MediaSearchItem, markdown: string) {
-  const base = { id: row.thing, fields: { thing: row.thing, room: roomMembership(row.rooms) } };
+function documentFor(row: MediaSearchItem, markdown: string, room: readonly string[]) {
+  const base = { id: row.thing, fields: { thing: row.thing, room } };
   if (row.kind === "photo") return { ...base, markdown };
   if (!row.times?.length) throw new Error("Missing speech times");
   let offset = 0;

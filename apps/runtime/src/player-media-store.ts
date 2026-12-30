@@ -14,14 +14,15 @@ interface Report {
   chargedMicrousd: number;
   appeals: {
     id: string;
+    worldId: string;
     sender: string;
     category: string;
     mode: string;
     at: string;
     status: Status;
   }[];
-  withdrawals: { item: string; attempts: number; next_at: string }[];
-  removals: { job: string; attempts: number; next_at: string }[];
+  withdrawals: { item: string; worldId: string; attempts: number; next_at: string }[];
+  removals: { job: string; worldId: string; attempts: number; next_at: string }[];
 }
 
 type Answer =

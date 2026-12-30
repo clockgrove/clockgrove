@@ -243,6 +243,12 @@ export function isScriptedQuestion(input: string): boolean {
   return text.endsWith("?") && !text.startsWith("fixture:");
 }
 
+/** What a question calls such a memory. Never what a photo or a recording says. */
+const EPISODE_LABELS: Readonly<Record<string, string>> = {
+  "visitor.sense": " light",
+  "visitor.media": " photo photograph picture film recording",
+};
+
 /** Mirrors the indexed text in `clockgrove.cognitive_search_text`. */
 export function memorySearchText(
   ...[kind, payload]:
@@ -250,7 +256,7 @@ export function memorySearchText(
     | [kind: "episode", payload: EpisodeRecordedPayload]
 ): string {
   if (kind === "episode")
-    return `episode ${payload.sourceEventType}${payload.sourceEventType === "visitor.sense" ? " light" : ""} ${payload.participants.join(" ")} in ${payload.place.spaceId}`;
+    return `episode ${payload.sourceEventType}${EPISODE_LABELS[payload.sourceEventType] ?? ""} ${payload.participants.join(" ")} in ${payload.place.spaceId}`;
   return `belief ${beliefWords(payload)} (${payload.status}, confidence ${payload.confidence})`;
 }
 

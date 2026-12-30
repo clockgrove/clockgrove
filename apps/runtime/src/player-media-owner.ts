@@ -6,7 +6,8 @@ import { playerMediaStore } from "./player-media-store.js";
 
 export const MEDIA_OWNER_ROUTE = "/v1/runtime/media/owner";
 
-// The secret names its own world. No request field can select another account.
+// The secret names its own world, which covers the private worlds started from it. No request field
+// can select another account.
 function account(secret: string | undefined, request: Request) {
   if (!secret) return;
   try {

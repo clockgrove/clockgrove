@@ -1,15 +1,17 @@
 // test-tier: 0
 // test-seconds: 12
-// test-claim: bucket failures remain visible and retryable without blocking later expired or forgotten objects.
+// test-claim: bucket failures remain visible and retryable without blocking later expired or forgotten objects, and the local host clears both on its schedule.
 
 import { createHash } from "node:crypto";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
+import localHost from "../local/world-entry.js";
 import { expireKeptWorlds, sweepDeletedMedia } from "../src/cloudflare-entry.js";
 import { openTown, packBirth, start, TOWN } from "./kept-world-fixture.js";
 import { connectionString, holdCluster, testWorld, truthOf, withClient } from "./world-fixture.js";
+import { NATIVE_ARTIFACT_KEYRING } from "./world-owner/native-harness.js";
 
 it("rotates an entire failed page and acknowledges only confirmed bucket removals", async () => {
   const db = await holdCluster((opened) => openTown(opened, 3));
@@ -21,6 +23,7 @@ it("rotates an entire failed page and acknowledges only confirmed bucket removal
   const born = (id: string) => withClient(db.fixture.environment, (c) => start(c, pack, id));
   const idle = await born("idle");
   const live = await born("live");
+  const last = await born("last");
   const directory = await mkdtemp(join(tmpdir(), "artifact-retries-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -93,4 +96,19 @@ it("rotates an entire failed page and acknowledges only confirmed bucket removal
   expect(await expireKeptWorlds(env)).toEqual({ worlds: 0, objects: 0 });
   expect(await sweepDeletedMedia(env)).toEqual({ objects: 0 });
   expect(log).toHaveBeenCalledTimes(3);
+
+  // The local host's own schedule does both, though it takes no files.
+  await writeFile(join(directory, hashes[2]!), bytes(2));
+  await sql(`UPDATE clockgrove.artifact_references SET storage_key='${prefix}${hashes[2]}'
+      WHERE artifact_id='file-2';
+    UPDATE clockgrove_birth.kept_worlds SET played_at=now()-interval '2 years' WHERE world_id='${last.worldId}'`);
+  await localHost.scheduled(undefined, {
+    ...env,
+    ARTIFACT_KEYRING: NATIVE_ARTIFACT_KEYRING,
+    MCP_CREDENTIAL_KEY: Buffer.alloc(32).toString("base64url"),
+  } as unknown as Parameters<typeof localHost.scheduled>[1]);
+  expect(await readdir(directory)).toEqual([]);
+  expect(await sql(`SELECT count(*) FROM clockgrove.worlds WHERE world_id='${last.worldId}'`)).toBe(
+    "0",
+  );
 });

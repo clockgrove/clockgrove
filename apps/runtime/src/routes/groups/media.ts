@@ -1,4 +1,8 @@
-import { AuthorizationRefusedError, VISITOR_WITHDRAW } from "@clockgrove/application";
+import {
+  AuthorizationRefusedError,
+  TokenRefusedError,
+  VISITOR_WITHDRAW,
+} from "@clockgrove/application";
 import { decodeOpaqueId, mediaEntitlements } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import { nowDate } from "../../clock.js";
@@ -101,12 +105,39 @@ async function media(
     const metadata = readMetadata(identified.correlationHeader);
     note.ids = { ...input.scope, ...metadata };
     // What was brought on a branch is deleted there, as it was brought: by its members' own right.
-    const context = await server.authenticator.authorize(
-      identified,
-      metadata,
-      right.grant,
-      right.access,
-    );
+    let context: TrustedContext;
+    try {
+      context = await server.authenticator.authorize(
+        identified,
+        metadata,
+        right.grant,
+        right.access,
+      );
+    } catch (error) {
+      const former =
+        error instanceof AuthorizationRefusedError ||
+        (error instanceof TokenRefusedError && error.reason === "membership-banned");
+      if (route !== "erase" || !former || !uploads) throw error;
+      if ((identified.identity.callerKind ?? "person") !== "person") throw error;
+      const authorization = {
+        tenantId: input.scope.tenantId,
+        principalId: identified.principalId,
+        privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
+      } as const;
+      // Whoever left or was removed may still erase what they sent, and nothing else.
+      const queued = await uploads.items(async (store) =>
+        store.eraseFormer?.(
+          authorization,
+          input.scope,
+          (input.item ?? input.thing ?? input.uploadId) as string,
+        ),
+      );
+      if (queued === undefined) throw error;
+      await finishErasing(server, queued);
+      note.authorization = "authorized";
+      note.outcome = "read";
+      return jsonResponse({ erased: true }, 200);
+    }
     assertContextScope(context, input.scope);
     refuseWatcher(context);
     if (
@@ -159,6 +190,7 @@ async function media(
       privateWorld,
     );
     note.outcome = answer.status < 400 ? "read" : "refused";
+    if (answer.queued !== undefined) await finishErasing(server, answer.queued);
     if (answer.withdraw !== undefined) {
       const gone = await withdrawMedia(server, original, input.scope, context, answer.withdraw);
       const body = gone ? answer.body : { ...answer.body, thing: "standing" };
@@ -168,6 +200,11 @@ async function media(
   } catch (error) {
     return server.observationRefusal(note, error);
   }
+}
+
+/** The queued withdrawal now, so its holder is told at once; the scheduled pass retries what fails. */
+async function finishErasing(server: RouteServer, key: string): Promise<void> {
+  await server.bindings.eraseTorn?.(key).catch(() => undefined);
 }
 
 /**

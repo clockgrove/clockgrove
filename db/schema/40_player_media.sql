@@ -204,37 +204,50 @@ BEGIN
   RETURN answer;
 END $$;
 
+-- The worlds a media owner's credential covers: its own and the private worlds started from it.
+CREATE FUNCTION clockgrove.media_account_worlds(t text,w text) RETURNS text[]
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT array_append(ARRAY(SELECT k.world_id FROM clockgrove_birth.kept_worlds k
+    WHERE k.tenant_id=t AND k.town_world_id=w), w)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.media_account_worlds(text,text) FROM PUBLIC;
+
 CREATE FUNCTION clockgrove.decide_player_media(t text,w text,id uuid,decision text)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 BEGIN
   PERFORM clockgrove.require_media_account(t,w);
   UPDATE clockgrove.player_media_checks SET appeal=decision
-    WHERE tenant_id=t AND world_id=w AND job=id AND appeal='open' AND decision IN ('upheld','overturned');
+    WHERE tenant_id=t AND world_id=ANY(clockgrove.media_account_worlds(t,w)) AND job=id AND appeal='open' AND decision IN ('upheld','overturned');
   RETURN FOUND;
 END $$;
 
 CREATE FUNCTION clockgrove.player_media_report(t text,w text) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE worlds text[] := clockgrove.media_account_worlds(t,w);
 BEGIN
   PERFORM clockgrove.require_media_account(t,w);
   RETURN jsonb_build_object(
-    'counts',coalesce((SELECT jsonb_object_agg(outcome,total) FROM clockgrove.player_media_counts
-      WHERE tenant_id=t AND world_id=w),'{}'),
+    'counts',coalesce((SELECT jsonb_object_agg(outcome,held) FROM (
+      SELECT outcome,sum(total) AS held FROM clockgrove.player_media_counts
+        WHERE tenant_id=t AND world_id=ANY(worlds) GROUP BY outcome) summed),'{}'),
     'providerRefusal',(SELECT media_refusal FROM clockgrove.rerun_budgets
       WHERE tenant_id=t AND world_id=clockgrove.governing_world(t,w) AND purpose='media'),
     'chargedMicrousd',coalesce((SELECT charged_microusd FROM clockgrove.rerun_budgets
       WHERE tenant_id=t AND world_id=clockgrove.governing_world(t,w) AND purpose='media'),0),
-    'appeals',coalesce((SELECT jsonb_agg(jsonb_build_object('id',job,'sender',sender,'category',category,
-      'mode',mode,'at',appealed_at,'status',appeal) ORDER BY appealed_at DESC,job)
-      FROM clockgrove.player_media_checks WHERE tenant_id=t AND world_id=w AND appeal IS NOT NULL),'[]'),
+    -- Each world keeps up to 1,000 appeals. One report holds as many, open ones first.
+    'appeals',coalesce((SELECT jsonb_agg(jsonb_build_object('id',job,'worldId',world_id,'sender',sender,
+      'category',category,'mode',mode,'at',appealed_at,'status',appeal) ORDER BY appealed_at DESC,job) FROM (
+      SELECT * FROM clockgrove.player_media_checks
+        WHERE tenant_id=t AND world_id=ANY(worlds) AND appeal IS NOT NULL
+        ORDER BY (appeal='open') DESC,appealed_at DESC,job LIMIT 1000) page),'[]'),
     -- Show the same page size as the withdrawal worker, including requests
     -- that have not yet reached object cleanup.
     'withdrawals',coalesce((SELECT jsonb_agg(page) FROM (
-      SELECT item_id AS item,tries AS attempts,next_at FROM clockgrove.media_gone
-        WHERE tenant_id=t AND world_id=w ORDER BY next_at,item_id LIMIT 20) page),'[]'),
+      SELECT item_id AS item,world_id AS "worldId",tries AS attempts,next_at FROM clockgrove.media_gone
+        WHERE tenant_id=t AND world_id=ANY(worlds) ORDER BY next_at,item_id LIMIT 20) page),'[]'),
     'removals',coalesce((SELECT jsonb_agg(page) FROM (
-      SELECT job,attempts,next_at FROM clockgrove.player_media_removals
-        WHERE tenant_id=t AND digest=clockgrove.media_world_digest(t,w)
+      SELECT job,world AS "worldId",attempts,next_at FROM unnest(worlds) AS world
+        JOIN clockgrove.player_media_removals ON tenant_id=t AND digest=clockgrove.media_world_digest(t,world)
         ORDER BY next_at,job LIMIT 20) page),'[]'));
 END $$;
 
@@ -261,16 +274,16 @@ GRANT EXECUTE ON FUNCTION
   clockgrove.player_media_report(text,text)
 TO clockgrove_runtime;
 
--- Queue only an attached player item in the credential's world. The normal
+-- Queue only an attached player item in a world the credential covers. The normal
 -- withdrawal worker takes the item lock and forgets all derived material.
 CREATE FUNCTION clockgrove.queue_player_media(t text,w text,id uuid) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 BEGIN
   PERFORM clockgrove.require_media_account(t,w);
   INSERT INTO clockgrove.media_gone AS gone (tenant_id,world_id,item_id,principal_id)
-    SELECT t,w,id::text,c.sender FROM clockgrove.player_media_checks c
-    JOIN clockgrove.media_items i ON (i.tenant_id,i.world_id,i.item_id,i.principal_id)=(t,w,id::text,c.sender)
-    WHERE c.tenant_id=t AND c.world_id=w AND c.job=id AND c.state IN ('file','words') AND i.state<>'erased'
+    SELECT t,c.world_id,id::text,c.sender FROM clockgrove.player_media_checks c
+    JOIN clockgrove.media_items i ON (i.tenant_id,i.world_id,i.item_id,i.principal_id)=(t,c.world_id,id::text,c.sender)
+    WHERE c.tenant_id=t AND c.world_id=ANY(clockgrove.media_account_worlds(t,w)) AND c.job=id AND c.state IN ('file','words') AND i.state<>'erased'
     ON CONFLICT (tenant_id,world_id,item_id) DO UPDATE SET next_at=least(gone.next_at,statement_timestamp());
   RETURN FOUND;
 END $$;

@@ -801,7 +801,8 @@ CREATE FUNCTION clockgrove.cognitive_search_text(row_event_type text, row_payloa
     WHEN 'EpisodeRecorded' THEN format(
       'episode %s%s %s in %s',
       row_payload ->> 'sourceEventType',
-      CASE WHEN row_payload ->> 'sourceEventType' = 'visitor.sense' THEN ' light' ELSE '' END,
+      CASE row_payload ->> 'sourceEventType' WHEN 'visitor.sense' THEN ' light'
+        WHEN 'visitor.media' THEN ' photo photograph picture film recording' ELSE '' END,
       (SELECT string_agg(participant, ' ' ORDER BY ordinal)
          FROM jsonb_array_elements_text(coalesce(row_payload -> 'participants', '[]'::jsonb))
               WITH ORDINALITY AS listed (participant, ordinal)),

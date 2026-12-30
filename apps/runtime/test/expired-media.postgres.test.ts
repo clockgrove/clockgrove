@@ -9,13 +9,13 @@ import { join } from "node:path";
 import { broughtObjectId } from "@clockgrove/kernel";
 import { expect, it, onTestFinished } from "vitest";
 import { expireKeptWorlds, recoverPlayerMedia, syncWithdrawals } from "../src/cloudflare-entry.js";
-import { playerMediaStore } from "../src/player-media-store.js";
+import { answerMediaOwner } from "../src/player-media-owner.js";
 import { worldMediaStore } from "../src/world-media-store.js";
 import { openTown, packBirth, start, TOWN } from "./kept-world-fixture.js";
 import { connectionString, holdCluster, testWorld, truthOf, withClient } from "./world-fixture.js";
 
 it("recovers bucket deletions after retirement and player withdrawal", async () => {
-  const db = await holdCluster((opened) => openTown(opened, 3));
+  const db = await holdCluster((opened) => openTown(opened, 4));
   onTestFinished(() => db.close());
   const sql = truthOf(db.fixture);
   const pack = packBirth(
@@ -82,12 +82,41 @@ it("recovers bucket deletions after retirement and player withdrawal", async () 
       "SELECT count(*) FROM pg_tables WHERE schemaname='clockgrove_birth' AND tablename='expired_media'",
     ),
   ).toBe("0");
-  const store = playerMediaStore(
-    (run) => withClient(db.fixture.environment, run),
-    { tenantId: TOWN, worldId: live },
-    0,
+  // The town's media owner reaches the private worlds started from it, and no other owner does.
+  const town = (await born("town")).worldId;
+  await sql(
+    `UPDATE clockgrove_birth.kept_worlds SET town_world_id='${town}' WHERE world_id='${live}'`,
   );
-  expect(await store.queue(withdrawn)).toBe(true);
+  const appealToken = randomUUID();
+  await sql(`INSERT INTO clockgrove.player_media_checks (tenant_id,world_id,job,sender,kind,mode,
+      budget_world,ceiling,state,category,appeal,appealed_at,expires_at)
+    VALUES ('${TOWN}','${live}','${appealToken}','host','photo','invited','${town}',1,'refused',
+      'personal-text','open',now(),NULL)`);
+  const own = async (world: string, input: object) => {
+    const request = new Request("https://town.test/", {
+      method: "POST",
+      headers: { authorization: "Bearer key" },
+      body: JSON.stringify({ version: 1, ...input }),
+    });
+    const secret = JSON.stringify({ tenantId: TOWN, worldId: world, token: "key" });
+    const answer = await answerMediaOwner(
+      request,
+      secret,
+      (run) => withClient(db.fixture.environment, run),
+      async () => undefined,
+    );
+    return [answer.status, await answer.json()];
+  };
+  const decide = { op: "decide", appealToken, decision: "upheld" };
+  const stranger = (await born("stranger")).worldId;
+  for (const input of [decide, { op: "erase", item: withdrawn }])
+    expect((await own(stranger, input))[0]).toBe(404);
+  expect((await own(town, decide))[0]).toBe(200);
+  expect((await own(town, { op: "erase", item: withdrawn }))[0]).toBe(202);
+  expect((await own(town, { op: "report" }))[1]).toMatchObject({
+    appeals: [{ id: appealToken, worldId: live, status: "upheld" }],
+    withdrawals: [{ item: withdrawn, worldId: live }],
+  });
   expect(await syncWithdrawals(env)).toMatchObject({ deleted: 1, left: 0 });
   expect(
     await sql(`SELECT principal_id || '/' || state FROM clockgrove.media_items

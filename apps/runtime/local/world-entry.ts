@@ -28,6 +28,7 @@ import {
 import { WebCryptoKeyring } from "@clockgrove/persistence";
 import worker, {
   composeRuntime,
+  expireKeptWorlds,
   guestCitations,
   guestGazette,
   guestMcpCharge,
@@ -41,6 +42,7 @@ import worker, {
   recoverPlayerMedia,
   runtimeBindingManifest,
   signalNews,
+  sweepDeletedMedia,
   syncWithdrawals,
 } from "../src/cloudflare-entry.js";
 import { clientOrigins, withCors } from "../src/cors.js";
@@ -352,12 +354,14 @@ function snapshotsDue(env: LocalEnvironment) {
 
 export default {
   ...worker,
-  /** Nothing fires a cron here: `world.ts` runs this for crossings, media recovery and news. */
+  /** Nothing fires a cron here: `world.ts` runs this for crossings, media recovery, expiry and news. */
   async scheduled(_controller: unknown, env: LocalEnvironment) {
     await compose(env);
     const results = await Promise.allSettled([
       env.LOCAL_PLACE_RECOVERY && processWorldReactionDispatches(env),
+      sweepDeletedMedia(env),
       recoverPlayerMedia(env),
+      expireKeptWorlds(env),
       syncWithdrawals(env),
       signalNews(env),
     ]);

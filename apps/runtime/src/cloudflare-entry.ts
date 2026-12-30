@@ -685,10 +685,7 @@ function playerMediaPort(
           return (rows[0] as { expires: boolean }).expires;
         }),
       ),
-    searchable: (scope) => {
-      const index = mediaSearchIndex(env);
-      return index?.tenant === scope.tenantId && index.world === scope.worldId;
-    },
+    searchable: async (scope, context) => !!(await searchIndexFor(env, scope, context)),
     bringing,
     mode: (scope, context) =>
       withCommandOwner(connection, (owner) =>
@@ -755,6 +752,29 @@ function mediaGonePorts(env: RuntimeEnvironment): MediaGonePorts | undefined {
       await owner.withdrawGoneMedia(scope, thing);
     },
   };
+}
+
+/** The index that holds the things of the caller's world: its own, or the one of the town it began in. */
+async function searchIndexFor(
+  env: RuntimeEnvironment,
+  scope: RuntimeScope,
+  context: TrustedContext,
+) {
+  const index = mediaSearchIndex(env);
+  if (index?.tenant !== scope.tenantId) return;
+  if (index.world === scope.worldId) return index;
+  const town = await withHyperdrivePostgreSqlClient(
+    env.HYPERDRIVE?.connectionString ?? "",
+    (client) =>
+      withClientTransaction(client, { authorization: worldAuthorization(context) }, async () => {
+        const { rows } = await client.query("SELECT clockgrove.media_search_town($1,$2) AS town", [
+          scope.tenantId,
+          scope.worldId,
+        ]);
+        return (rows[0] as { town: string | null }).town;
+      }),
+  );
+  return town === index.world ? index : undefined;
 }
 
 async function syncMediaSearch(env: RuntimeEnvironment) {
@@ -4363,7 +4383,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             ? await findersNotice(
                 await playerMedia.bringing(scope, context),
                 playerMedia.expires,
-                playerMedia.searchable?.(scope),
+                await playerMedia.searchable?.(scope, context),
                 await playerMedia.expiresWithWorld?.(scope, context),
               )
             : undefined;
@@ -4865,8 +4885,8 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         },
         mediaSearch: async (asked, caller, words) => {
           const { scope, context } = await atHome(env, asked, caller);
-          const index = mediaSearchIndex(env);
-          if (!index || index.tenant !== scope.tenantId || index.world !== scope.worldId)
+          const index = await searchIndexFor(env, scope, context);
+          if (!index)
             return {
               status: "unavailable",
               message: "Media search is unavailable. Try again later.",
@@ -4881,7 +4901,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
                 owner.mediaSearchView(scope, context),
               ),
-            index.rank,
+            index.rankIn(scope.worldId),
           );
         },
         visitorMap: async (asked, caller) => {
