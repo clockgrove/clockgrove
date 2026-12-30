@@ -71,13 +71,10 @@ function begin(
     if (action.kind === "give" && action.recipient.kind === "character")
       operands.push(action.recipient.objectId);
     for (const id of operands) {
-      const denial = visitorTargetDenial(
-        policy,
-        state,
-        spaceId,
-        id,
-        senses && { personaId: observer, senses },
-      );
+      const denial = visitorTargetDenial(policy, state, spaceId, id, {
+        personaId: observer,
+        senses,
+      });
       if (denial) return { ...denial, versions: [], objectIds: [] } as const;
     }
   }
@@ -237,13 +234,7 @@ function begin(
   }
   /** Whether this visitor can tell `id` from the rest, so that an answer may name it. */
   function knows(id: ObjectId) {
-    return !visitorTargetDenial(
-      policy,
-      state,
-      spaceId,
-      id,
-      senses && { personaId: observer, senses },
-    );
+    return !visitorTargetDenial(policy, state, spaceId, id, { personaId: observer, senses });
   }
   /**
    * Whether this visitor may put `objectId` down, or into `containerId`: both known to their

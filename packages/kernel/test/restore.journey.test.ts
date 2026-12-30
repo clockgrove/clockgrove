@@ -14,6 +14,7 @@ import { createWorldState, findEntity, withEntities, withoutThing } from "@clock
 import { expect, it } from "vitest";
 import { type DamageAct, decideDamage } from "../src/visitor/damage.js";
 import { withDamage } from "../src/visitor/damage-matter.js";
+import { emptyVisitorSenses } from "../src/visitor/knowledge.js";
 import type { InstalledMap, MobilityState } from "../src/visitor/possessions.js";
 import {
   type BreakLoss,
@@ -32,7 +33,13 @@ const hammer = id("hammer"),
   floor = id("floor"),
   box = id("box");
 const personaId = "ann" as WorldPersonaId;
-const visitor = { personaId, spaceId: "zone" as SpaceId, roles: [], presentPersonas: [personaId] };
+const visitor = {
+  personaId,
+  spaceId: "zone" as SpaceId,
+  roles: [],
+  senses: emptyVisitorSenses,
+  presentPersonas: [personaId],
+};
 const description = (id: string) => ({ id, name: id, description: id });
 const policy: InstalledMap = {
   entrySpaceId: "zone",

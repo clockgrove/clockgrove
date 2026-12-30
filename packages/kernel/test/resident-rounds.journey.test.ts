@@ -299,6 +299,53 @@ it("waits at a blocked named exit even when a parallel way is open", async () =>
   ).toEqual([9000n]);
 });
 
+it("reads a forced gate on arrival by the light a player holds next door", async () => {
+  const { base, map, before } = await walk();
+  const policy = {
+    ...map,
+    fastenings: [
+      {
+        id: "gate",
+        kind: "latch",
+        on: { spaceId: "zone", exit: "across" },
+        withstands: 10,
+        fastened: true,
+      },
+    ],
+  } as const;
+  const state = createWorldState({
+    ...before,
+    fastenings: { latches: { gate: "broken" }, braces: [], forceEvents: { gate: "forced" } },
+    entities: before.entities.map((thing) =>
+      thing.objectId === "lamp"
+        ? { ...thing, heldBy: { kind: "persona" as const, personaId: "ann" as WorldPersonaId } }
+        : thing,
+    ),
+  });
+  const input = movementInput(
+    { ...base, partition: { ...base.partition, state } },
+    "world.advance",
+    {
+      schemaVersion: 1,
+      targetTime: 5000n,
+      maxInputs: 1024,
+      maxEvents: 100,
+    },
+  );
+  const outcome = executeWorldKernel(
+    { ...input, search: { map: policy }, people: { policy, possessions: [] } } as WorldKernelInput,
+    { mode: "test" },
+  );
+  if (!outcome.ok) throw new Error(JSON.stringify(outcome.error));
+  expect(
+    outcome.result.events.flatMap((event) =>
+      event.type === "character.arrived" && event.payload.spaceId === "zone"
+        ? (event.payload.marks ?? [])
+        : [],
+    ),
+  ).toEqual([{ eventId: "forced" }]);
+});
+
 it("cannot take or find an unfamiliar way when the adjacent lamp goes out", async () => {
   const { state } = await walk(1, false, false);
   expect(state.entities.find((e) => e.objectId === "pin")?.heldBy).toBeUndefined();

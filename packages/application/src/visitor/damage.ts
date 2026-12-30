@@ -152,6 +152,7 @@ export function damageNotices(
             },
             act.perception.policy,
             { observerId: `scene:${personaId}`, spaceId, ceiling: "full" },
+            "recorded-light",
           )?.detailLevel !== "full"
         )
           continue;

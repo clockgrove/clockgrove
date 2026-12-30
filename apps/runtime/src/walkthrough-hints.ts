@@ -542,6 +542,6 @@ export async function walkthroughHint(
       if (uncertain) return;
       return config.unwinnable ?? "You can no longer win from here.";
     },
-    true,
+    "everyone",
   );
 }

@@ -79,6 +79,7 @@ function world(policy: VisitorMap) {
         commonsVisitorMap(policy, state.commons, "bo", 0n, from),
         decodeOpaqueId(from, "SpaceId"),
         { kind: "move", exit },
+        "map-only",
       ),
   };
 }

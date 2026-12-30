@@ -830,6 +830,59 @@ export async function sweepDeletedMedia(env: RuntimeEnvironment) {
   });
 }
 
+/** Internal requests go to the same definition store as the players' MCP calls. */
+function internalGames(env: RuntimeEnvironment, member = false, definition?: string) {
+  const games = env.PRIVATE_GAME_DO;
+  const local = (env as { PRIVATE_GAMES?: { fetch(request: Request): Promise<Response> } })
+    .PRIVATE_GAMES;
+  return local && (!member || hasMemberPlay(env))
+    ? (inner: Request) => local.fetch(inner)
+    : games && (definition || (env as PrivateGameEnvironment).PRIVATE_GAME_DEFINITION)
+      ? (inner: Request) => {
+          const headers = new Headers(inner.headers);
+          headers.set(ADMITTED_HEADER, "1");
+          return servePrivateGames(
+            new Request(inner, { headers }),
+            definition ? { ...env, PRIVATE_GAME_DEFINITION: definition } : env,
+            (digest) => ownerObject(env, games, digest),
+          );
+        }
+      : undefined;
+}
+
+/** The local server drains deletions too, without scheduling idle expiry on its own. */
+export async function drainExpiredPlay(
+  env: RuntimeEnvironment,
+  client?: PostgreSqlClient,
+): Promise<void> {
+  if (!client) {
+    if (env.HYPERDRIVE?.connectionString && (env.PRIVATE_GAME_DO || internalGames(env)))
+      await withHyperdrivePostgreSqlClient(env.HYPERDRIVE.connectionString, (connection) =>
+        drainExpiredPlay(env, connection),
+      );
+    return;
+  }
+  if (!env.PRIVATE_GAME_DO && !internalGames(env)) return;
+  await withClientTransaction(client, {}, async () => {
+    const { rows } = await client.query("SELECT * FROM clockgrove.take_expired_play(20)");
+    const batches = Map.groupBy(
+      rows as { digest: string; definition: string }[],
+      (row) => row.definition,
+    );
+    for (const [definition, batch] of batches) {
+      const games = internalGames(env, false, definition);
+      if (!games) throw new Error("World play store unavailable");
+      const response = await games(
+        new Request("https://games/internal/retire-worlds", {
+          method: "POST",
+          body: JSON.stringify(batch.map((row) => row.digest)),
+        }),
+      );
+      if (response.status !== 204) throw new Error("World play cleanup failed");
+    }
+  });
+}
+
 /**
  * Deletes kept worlds nobody has played for as long as their operator's rule allows (issue 2164),
  * then what expired worlds alone stored in the bucket. Decision: 20 worlds a pass, as the media sweep
@@ -846,6 +899,7 @@ export async function expireKeptWorlds(env: RuntimeEnvironment) {
       const objects = await deleteExpiredObjects(client, bucket, 100, (failed) =>
         reportObjectFailures("expired-world", failed),
       );
+      await drainExpiredPlay(env, client);
       return { worlds, objects };
     },
   );
@@ -5115,21 +5169,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       return Response.json({ error: "mcp_unavailable" }, { status: 503 });
     const authentication = dependencies.authentication.provider;
     const owners = env.MCP_OPERATOR_DO;
-    const games = env.PRIVATE_GAME_DO;
-    const local = (env as { PRIVATE_GAMES?: { fetch(request: Request): Promise<Response> } })
-      .PRIVATE_GAMES;
-    const playGames =
-      local && hasMemberPlay(env)
-        ? (inner: Request) => local.fetch(inner)
-        : games && (env as PrivateGameEnvironment).PRIVATE_GAME_DEFINITION
-          ? (inner: Request) => {
-              const headers = new Headers(inner.headers);
-              headers.set(ADMITTED_HEADER, "1");
-              return servePrivateGames(new Request(inner, { headers }), env, (digest) =>
-                ownerObject(env, games, digest),
-              );
-            }
-          : undefined;
+    const playGames = internalGames(env, true);
     return handleWorldMcpEndpoint(request, {
       resourceURL,
       authentication,
