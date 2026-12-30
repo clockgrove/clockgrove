@@ -4,7 +4,12 @@ import path from "node:path";
 import { encodeCanonicalNode } from "@clockgrove/contracts";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect } from "vitest";
-import { type LocalDatabaseFixture, type LocalWorldReady, runLocalWorld } from "../local/world.js";
+import {
+  type LocalDatabaseFixture,
+  type LocalWorldOptions,
+  type LocalWorldReady,
+  runLocalWorld,
+} from "../local/world.js";
 import { eventClient, type guestScope, poster } from "./guest-shared-world.js";
 import { recordedResponse } from "./referee-scenarios.js";
 import { judgeResponse, type Verdicts } from "./reply-judge.js";
@@ -85,6 +90,7 @@ export function serving(
     NonNullable<Parameters<typeof runLocalWorld>[0]["database"]>,
     "fixture" | "mode"
   > = {},
+  media: Pick<LocalWorldOptions, "mediaFactory" | "mediaCommand" | "playerMedia"> = {},
 ) {
   return async <T>(
     mode: "provision" | "resume",
@@ -102,6 +108,7 @@ export function serving(
         reuseSessions: true,
         port: 0,
         sessionMs: 5 * 60_000,
+        ...media,
         ...(gatewayOrigin !== undefined && { gatewayOrigin, spendCapMicrousd: 100_000_000 }),
       },
       ready.resolve,
@@ -120,7 +127,8 @@ export function serving(
       const call: Call = async (name, args = {}) => {
         const result = await client.callTool({ name, arguments: args });
         const { text } = (result.content as { text: string }[])[0]!;
-        return { error: result.isError === true, value: JSON.parse(text) };
+        const content = (result.content as { text: string }[]).slice(1).map(({ text }) => text);
+        return { error: result.isError === true, value: JSON.parse(text), content };
       };
       return await play(world, call);
     } finally {
@@ -134,7 +142,7 @@ export function serving(
 export type Call = (
   name: string,
   args?: Record<string, unknown>,
-) => Promise<{ error: boolean; value: any }>;
+) => Promise<{ error: boolean; value: any; content: string[] }>;
 
 /** The world's owner starts its clock, which then runs on its own, or stops it. */
 export function controlClock(
