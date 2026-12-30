@@ -89,6 +89,7 @@ const KEPT_WORLD_TABLES = [
   "kept_worlds",
   "owner_events",
   "expired_objects",
+  "expired_owners",
   "world_invitations",
 ];
 const SNAPSHOT_TABLES = [

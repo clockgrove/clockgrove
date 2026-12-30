@@ -8,7 +8,10 @@ import { lighthouseWorld } from "./lighthouse-world.js";
 import { recordedFactory } from "./recorded-factory.js";
 
 it("speaks the player's own names for handles in outcomes and other players' acts", async () => {
-  const { factory, inputs, mixes } = recordedFactory();
+  const { factory, inputs, mixes } = recordedFactory({
+    // Five lines are checked at once, arrivals and departures among them.
+    limit: 200000,
+  });
   await lighthouseWorld(
     "",
     async ({ tool }) => {
