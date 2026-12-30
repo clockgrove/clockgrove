@@ -1,3 +1,4 @@
+import { MAX_ID_OCTETS } from "./bounded-id.js";
 import { type BrowserScope, decodeBrowserScope } from "./browser-protocol.js";
 import {
   type ChannelIngressMetadata,
@@ -554,7 +555,7 @@ function resolverVersion(value: unknown, path: string): string {
 // Matches the inspector requests' ID bound (migrations 0022, 0031).
 function boundedId(value: unknown, path: string): string {
   const id = string(value, path);
-  if (id === "" || id.trim() !== id || new TextEncoder().encode(id).length > 1024)
+  if (id === "" || id.trim() !== id || new TextEncoder().encode(id).length > MAX_ID_OCTETS)
     throw new ContractDecodeError(path, "ID length out of range");
   return id;
 }

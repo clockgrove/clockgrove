@@ -43,6 +43,7 @@ import {
   decodePublicVisitorReferee,
   decodePublicVisitorUse,
   type EventId,
+  MAX_ID_OCTETS,
   type OpeningCause,
   type PrincipalId,
   type PublicCausalEntry,
@@ -147,9 +148,6 @@ export interface RuntimeStateInput {
 
 export type RuntimeActionInput = RuntimeOperatorActionTarget & { readonly scope: RuntimeScope };
 
-// Operator request policy: oversized IDs are refused before any audit row.
-// Public traversals instead preserve journal IDs and use the HTTP request body budget.
-const MAX_ID_OCTETS = 1024;
 // Matches the scheduled-action `inspector_accesses.entry_id` bound: an encoded identity over it,
 // which JSON escaping can produce from two IDs within 1024 octets each, is refused before any row.
 const MAX_ENTRY_ID_OCTETS = 2100;
@@ -185,7 +183,7 @@ function decodeScopedRequest(
   return { scope, input };
 }
 
-/** Operator request IDs are independently bounded to 1 to 1024 UTF-8 octets. */
+/** Bound operator IDs before auditing. Public traversals preserve journal IDs within the HTTP body budget. */
 export function assertIdLengths(ids: readonly string[]): void {
   for (const id of ids)
     if (id === "" || new TextEncoder().encode(id).length > MAX_ID_OCTETS)

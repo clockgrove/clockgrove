@@ -1,3 +1,4 @@
+import { MAX_ID_OCTETS } from "@clockgrove/contracts";
 import type { EffectAddress } from "./postgres-effects.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
@@ -18,7 +19,7 @@ function identifier(value: unknown): value is string {
   return (
     typeof value === "string" &&
     new TextEncoder().encode(value).length > 0 &&
-    new TextEncoder().encode(value).length <= 1024
+    new TextEncoder().encode(value).length <= MAX_ID_OCTETS
   );
 }
 function addressValues(address: EffectAddress): string[] {
