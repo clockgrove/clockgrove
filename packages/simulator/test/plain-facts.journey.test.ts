@@ -38,7 +38,14 @@ function scripted() {
     propose: async (request) => {
       requests.push(request);
       if (request.subject !== "beacon.hammer") return { kind: "failed", code: "no-answer" };
-      const values = { mass: 3000, size: "hand", material: "iron" };
+      const values = {
+        mass: 3000,
+        size: "hand",
+        material: "iron",
+        holds: "juice",
+        amount: 1,
+        capacity: 2,
+      };
       return { kind: "proposed", values: { ...values, condition: "chipped at the claw" } };
     },
   };

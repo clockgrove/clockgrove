@@ -1,8 +1,8 @@
 # Material transitions
 
 The kernel's `elementRules` compiles material classes, sealed facts, capacities and the initial
-state. A material declared in `amounts.materials` uses its shared element class in preference
-to the manifest's sort. Only explicit fire opt-in lets dry fuel catch. An unsorted material has no absorption or
+state. Both common and pack materials take their element class from the shared table.
+Only explicit fire opt-in lets dry fuel catch. An unknown material has no absorption or
 burn rate. The [turn game](../../simulator/docs/private-game.md#fire-water-heat-and-cold)
 passes its placement, protection and damage checks to `stepElements` and keeps its turn timing.
 
@@ -37,9 +37,8 @@ mass lost and any spilled contents. The caller owns placement, authorization and
 ## Living worlds
 
 Genesis takes each non-character object's material from its fact or, if absent, its
-physics. A pack material table enables common defaults alongside its rows. With no table,
-an explicit class list selects the facts exposed to weather. Otherwise fire, water, sky,
-heat, wetness or capacity enables common defaults. Physics alone adds no exposure deadlines. The visitor
+physics. Material facts use the table directly. A classification record, pack material rows, fire, water, sky,
+heat, wetness or capacity enable exposure for all materials. Physics alone adds no exposure deadlines. The visitor
 policy's explicit `fire` enables combustion. The physical header keeps the resulting
 rules, current readings, last integrated time and decision interval. Live places and PostgreSQL
 include the next exposure in the earliest wake even without actor schedules. A timed load includes those things and their

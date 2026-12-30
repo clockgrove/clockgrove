@@ -9,8 +9,8 @@ export {
   type ElementAct,
   type ElementRefusal,
   type ElementWorld,
-  elementRules,
   stepElements,
+  turnElementRules as elementRules,
   type Where,
 } from "@clockgrove/kernel";
 

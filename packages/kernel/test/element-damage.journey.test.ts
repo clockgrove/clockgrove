@@ -113,7 +113,14 @@ async function yard(mode: "fire" | "water" | "storm" | "hold") {
     structure,
     elements:
       mode === "fire"
-        ? { ...elements, things: { post: burning("persona:ann"), prop: burning("persona:bo") } }
+        ? {
+            ...elements,
+            things: {
+              ...elements.things,
+              post: burning("persona:ann"),
+              prop: burning("persona:bo"),
+            },
+          }
         : elements,
   });
   // Keep the shelter choice until after the break at 9 s.

@@ -71,7 +71,7 @@ closed list a material is sorted into:
 answer `proposed`. An answer that is no class, or a failed call, is recorded without `class` and never
 asked again. The author confirms, changes or seals an entry as with a fact; a build never touches one.
 Without a port nothing is recorded: `WorldPackBuild.unsortedMaterials`, `pack build`'s result and the
-lint finding `MATERIAL_UNSORTED` name ids without a recorded class. A pack material row takes precedence over this authoring record in living play. The record is hashed into the content when nonempty, carried in `WorldPackBuild.source`
+lint finding `MATERIAL_UNSORTED` name ids without a recorded class. Living play reads common and pack rows from the material table independently of this authoring record. The record is hashed into the content when nonempty, carried in `WorldPackBuild.source`
 and exposed by validation as `elementClasses`.
 
 ## The record

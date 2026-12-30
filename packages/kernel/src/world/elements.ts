@@ -59,7 +59,7 @@ export function advanceElements(
   });
 }
 
-type WorldElementSource = Omit<Parameters<typeof elementRules>[0], "entities" | "useDefaults"> & {
+type WorldElementSource = Omit<Parameters<typeof elementRules>[0], "entities"> & {
   readonly entities: readonly {
     readonly id: string;
     readonly material?: string;
@@ -109,19 +109,16 @@ function compileElements(
     covered,
     ...(fixedSkies.length && { fixedSkies }),
   };
-  // An explicit list selects the facts exposed to weather. Otherwise use the
-  // common table when the world declares contact, fire or weather.
-  const useDefaults =
-    !!source.amounts?.materials?.length ||
-    (!source.elementClasses?.length &&
-      !!(
-        dynamic ||
-        source.fire ||
-        source.facts?.some(({ fact }) =>
-          ["sky", "water", "wetness", "heat", "capacity"].includes(fact),
-        )
-      ));
-  const rules = elementRules({ ...source, useDefaults }, undefined, protectedThings);
+  // Physics alone does not schedule exposure in a world without elements.
+  const exposed = !!(
+    source.elementClasses?.length ||
+    source.amounts?.materials?.length ||
+    dynamic ||
+    source.fire ||
+    source.facts?.some(({ fact }) => ["sky", "water", "wetness", "heat", "capacity"].includes(fact))
+  );
+  if (!exposed) return;
+  const rules = elementRules(source, undefined, protectedThings);
   if (!rules) {
     // A flooded room can be heard even when the pack tracks no individual things.
     const water = new Map(

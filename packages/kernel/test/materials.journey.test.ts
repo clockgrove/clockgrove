@@ -55,6 +55,29 @@ async function pack(
   return validateWorldPack(next, packPorts);
 }
 
+it("uses common materials even when a manifest omits oak and labels iron as wood", () => {
+  const elements = initialWorldElements(
+    {
+      entities: [{ id: "beam", material: "oak" }, { id: "bar" }],
+      elementClasses: [{ material: "iron", class: "wood" }],
+      fire: true,
+      facts: [
+        { subject: "bar", fact: "material", value: "iron", status: "confirmed" },
+        { subject: "bar", fact: "heat", value: "burning", status: "confirmed" },
+      ],
+    },
+    0n,
+    1000n,
+  )!;
+  expect(worldElementRules(elements).materials).toEqual(
+    new Map([
+      ["beam", "wood"],
+      ["bar", "hard"],
+    ]),
+  );
+  expect(elements.things.bar?.heat).toBe("hot");
+});
+
 it("a builder breaks concrete and repairs a crack with mortar", async () => {
   const built = await pack("building", "concrete", {
     materials: [

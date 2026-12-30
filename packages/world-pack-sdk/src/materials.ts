@@ -1,6 +1,7 @@
 import {
   type AmountsPolicy,
   DEFAULT_MATERIAL_CLASS,
+  hasMaterial,
   isMaterialClass,
   MATERIAL_CLASS_NAMES,
   type MaterialClass,
@@ -81,7 +82,9 @@ function classedComponent(component: unknown, classes: Classes): unknown {
 
 function classesOf(record: readonly MaterialClassRecord[], amounts?: AmountsPolicy): Classes {
   const result = new Map<string, MaterialClass | SurfaceNumbers>(
-    record.filter((entry) => entry.classified).map((entry) => [entry.material, entry.class]),
+    record
+      .filter((entry) => entry.classified && !hasMaterial(entry.material))
+      .map((entry) => [entry.material, entry.class]),
   );
   for (const { id } of amounts?.materials ?? []) result.set(id, materialSurface(id, amounts)!);
   return result;

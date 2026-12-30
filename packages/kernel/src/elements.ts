@@ -85,34 +85,52 @@ function value(facts: readonly ElementFact[], subject: string, fact: string) {
   return facts.find((record) => record.subject === subject && record.fact === fact)?.value;
 }
 
+interface ElementPolicy {
+  readonly entities: readonly { readonly id: string; readonly material?: string }[];
+  readonly amounts?: AmountsPolicy;
+  readonly facts?: readonly ElementFact[];
+  readonly elementClasses?: readonly {
+    readonly material: string;
+    readonly class?: ElementClass;
+  }[];
+  readonly fire?: true | undefined;
+}
+
+/** Private turn games expose only materials their own sort classifies. */
+export function turnElementRules(
+  policy: ElementPolicy,
+  bodies: ReadonlySet<string>,
+  fireproof: Iterable<string> = [],
+) {
+  const classes = new Map(
+    policy.elementClasses?.map(({ material, class: kind }) => [material, kind] as const),
+  );
+  return compileElements(policy, bodies, fireproof, (id) => classes.get(id));
+}
+
 /**
- * The pack's element rules, or undefined when no thing has a sorted material, a capacity or a
- * state. A material no class sorts is left alone; `bodies`, the game's characters, are no things.
+ * The pack's element rules, or undefined when no thing has a known material, a capacity or a
+ * state. An unknown material is left alone; `bodies`, the game's characters, are no things.
  * What the game's own rules protect (`fireproof`) never burns, not even from the start.
  */
 export function elementRules(
-  policy: {
-    readonly entities: readonly { readonly id: string; readonly material?: string }[];
-    readonly useDefaults?: boolean;
-    readonly amounts?: AmountsPolicy;
-    readonly facts?: readonly ElementFact[];
-    readonly elementClasses?: readonly {
-      readonly material: string;
-      readonly class?: ElementClass;
-    }[];
-    readonly fire?: true | undefined;
-  },
+  policy: ElementPolicy,
   bodies: ReadonlySet<string> = new Set(),
   fireproof: Iterable<string> = [],
 ): ElementRules | undefined {
-  const facts = policy.facts ?? [];
-  if (!facts.length && !policy.useDefaults && !policy.amounts?.materials?.length) return;
-  const fire = policy.fire === true;
-  const classes = new Map(
-    (policy.elementClasses ?? []).map((entry) => [entry.material, entry.class] as const),
+  return compileElements(policy, bodies, fireproof, (id) =>
+    hasMaterial(id, policy.amounts) ? materialRules(id, policy.amounts).element : undefined,
   );
-  for (const { id } of policy.amounts?.materials ?? [])
-    classes.set(id, materialRules(id, policy.amounts).element);
+}
+
+function compileElements(
+  policy: ElementPolicy,
+  bodies: ReadonlySet<string>,
+  fireproof: Iterable<string>,
+  elementOf: (id: string) => ElementClass | undefined,
+): ElementRules | undefined {
+  const facts = policy.facts ?? [];
+  const fire = policy.fire === true;
   const sealing = (...names: string[]) =>
     new Set(
       facts.flatMap(({ subject, fact, status }) =>
@@ -136,16 +154,8 @@ export function elementRules(
   const tracked: string[] = [];
   for (const { id, material: physical } of policy.entities) {
     if (bodies.has(id)) continue;
-    const material =
-      value(facts, id, "material") ??
-      (policy.useDefaults || policy.amounts?.materials?.length ? physical : undefined);
-    const kind =
-      typeof material === "string"
-        ? (classes.get(material) ??
-          (policy.useDefaults && hasMaterial(material)
-            ? materialRules(material).element
-            : undefined))
-        : undefined;
+    const material = value(facts, id, "material") ?? physical;
+    const kind = typeof material === "string" ? elementOf(material) : undefined;
     const holds = value(facts, id, "capacity");
     const wetness = value(facts, id, "wetness") as Wetness | undefined;
     let heat = value(facts, id, "heat") as Heat | undefined;
