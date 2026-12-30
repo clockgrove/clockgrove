@@ -1,6 +1,7 @@
 import {
   actorDecodeOptions,
   BranchRefusedError,
+  type ForkPartitionHead,
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,
   JournalReadIntegrityError,
@@ -36,6 +37,7 @@ const MAX_BIGINT = 9_223_372_036_854_775_807n;
 export interface PartitionHistoryCut {
   readonly partitionId: PartitionScope["partitionId"];
   readonly parentTimelineId: TimelineId;
+  readonly partitionHeads?: readonly ForkPartitionHead[];
   readonly coveredPartitionSequence: bigint;
 }
 
@@ -170,12 +172,30 @@ export class PostgreSqlObjectHistoryReader {
          WHERE tenant_id = $1 AND world_id = $2 AND timeline_id = $3 ORDER BY partition_id`,
         [scope.tenantId, scope.worldId, scope.timelineId],
       );
-      return rows.map((value) => {
+      const materialized = rows.map((value) => {
         const row = value as { space_id: string; partition_id: string; head_sequence: string };
         return {
           spaceId: decodeOpaqueId(row.space_id, "SpaceId"),
           partitionId: decodeOpaqueId(row.partition_id, "PartitionId"),
           head: BigInt(row.head_sequence),
+        };
+      });
+      const cut = this.cut;
+      if (!cut) return materialized.map((place) => ({ ...place, history: this }));
+      if (!cut.partitionHeads) throw new BranchRefusedError("branch_base_mismatch");
+      // Lazy places have no local rows yet. Pin each inherited prefix to its own manifest head.
+      const heads = new Map(materialized.map((place) => [place.partitionId, place.head]));
+      return cut.partitionHeads.map(({ spaceId, partitionId, headSequence }) => {
+        const coveredPartitionSequence = BigInt(headSequence);
+        return {
+          spaceId,
+          partitionId,
+          head: heads.get(partitionId) ?? coveredPartitionSequence,
+          history: new PostgreSqlObjectHistoryReader(this.client, {
+            parentTimelineId: cut.parentTimelineId,
+            partitionId,
+            coveredPartitionSequence,
+          }),
         };
       });
     });
@@ -190,15 +210,30 @@ export class PostgreSqlObjectHistoryReader {
     ids: readonly string[],
   ) {
     if (after >= head || ids.length === 0) return [];
-    return withClientTransaction(this.client, { authorization }, async () => {
-      const { rows } = await this.client.query(
-        `SELECT event_id FROM clockgrove.journal_events
+    const causes: EventId[] = [];
+    for (const segment of historySegments(authorization, scope, after + 1n, head, this.cut)) {
+      const { rows } = await withClientTransaction(
+        this.client,
+        { authorization: segment.authorization },
+        () =>
+          this.client.query(
+            `SELECT event_id FROM clockgrove.journal_events
          WHERE tenant_id = $1 AND timeline_id = $2 AND partition_id = $3
-           AND partition_sequence > $4 AND partition_sequence <= $5 AND event_id = ANY($6::text[])`,
-        [scope.tenantId, scope.timelineId, scope.partitionId, String(after), String(head), ids],
+           AND partition_sequence >= $4 AND partition_sequence <= $5 AND event_id = ANY($6::text[])`,
+            [
+              scope.tenantId,
+              segment.scope.timelineId,
+              scope.partitionId,
+              String(segment.from),
+              String(segment.to),
+              ids,
+            ],
+          ),
       );
-      return rows.map((row) => decodeOpaqueId((row as { event_id: string }).event_id, "EventId"));
-    });
+      for (const row of rows)
+        causes.push(decodeOpaqueId((row as { event_id: string }).event_id, "EventId"));
+    }
+    return causes;
   }
 
   async read(
@@ -210,12 +245,15 @@ export class PostgreSqlObjectHistoryReader {
     events: readonly StoredEvent[];
     /** The events an undo took back, on the timeline that each was read from. */
     takenBack: ReadonlySet<StoredEvent>;
+    positions: ReadonlyMap<StoredEvent, string>;
     beforeSequence: bigint | null;
   }> {
     // Implementation work bound, not a lifetime retention policy: continue through older windows.
     const windowSize = BigInt(JOURNAL_WINDOW);
     const to = beforeSequence - 1n;
-    if (to <= afterSequence) return { events: [], takenBack: new Set(), beforeSequence: null };
+    const positions = new Map<StoredEvent, string>();
+    if (to <= afterSequence)
+      return { events: [], positions, takenBack: new Set(), beforeSequence: null };
     const from = to - afterSequence >= windowSize ? to - windowSize + 1n : afterSequence + 1n;
     const events: StoredEvent[] = [];
     const takenBack = new Set<StoredEvent>();
@@ -226,18 +264,26 @@ export class PostgreSqlObjectHistoryReader {
         "whole",
       ).readPartitionRows(segment.scope, { from: segment.from, to: segment.to });
       let previous = segment.from - 1n;
-      for (const bytes of rows.eventBytes) {
+      for (const [index, bytes] of rows.eventBytes.entries()) {
+        const position = rows.positions?.[index];
+        if (!position) throw new TypeError("missing journal position");
         const sequence = this.sequenceOf(bytes);
         if (sequence <= previous || sequence > segment.to)
           throw new TypeError("history source returned an invalid sequence");
         previous = sequence;
         const read = await this.verify(segment.scope, bytes, sequence);
+        for (const event of read) positions.set(event, position);
         events.push(...read);
         if (nextInPlay(sequence, rows.outOfPlay) !== sequence)
           for (const event of read) takenBack.add(event);
       }
     }
-    return { events: events.reverse(), takenBack, beforeSequence: from > 1n ? from : null };
+    return {
+      events: events.reverse(),
+      takenBack,
+      positions,
+      beforeSequence: from > 1n ? from : null,
+    };
   }
 
   /**

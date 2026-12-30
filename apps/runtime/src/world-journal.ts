@@ -72,11 +72,13 @@ export async function journalPlaces(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
   scope: RuntimeScope,
+  cut?: { packId: string; packVersion: string; packContentHash: string },
 ) {
   const installed = await new PostgreSqlWorldOwnerReader(client).installedResources(
     authorization,
     scope,
     "policies",
+    cut && { packId: cut.packId, packVersion: cut.packVersion, contentHash: cut.packContentHash },
   );
   const policy = placesPolicyOf(
     installed.resources.map(({ content, path }) => ({ bytes: content, path })),
@@ -85,16 +87,18 @@ export async function journalPlaces(
   return new Map(policy?.places?.map((place) => [homeOf(place), place.placeId]));
 }
 
-type Places = ReadonlyMap<string, string> | undefined;
+type Places = ReadonlyMap<string, string>;
 export function journalRow(
   event: StoredEvent,
   spaceId: string,
   places: Places,
   takenBack: boolean,
+  journalPosition: string,
 ): JournalEventRow {
   const departure = departureOf(event);
   return {
-    placeId: places?.get(spaceId) ?? spaceId,
+    journalPosition,
+    placeId: places.get(spaceId) ?? spaceId,
     spaceId,
     partitionId: event.partitionId,
     eventId: event.eventId,
@@ -158,7 +162,7 @@ export async function mergedPage(
     const caller = callers.get(spaceId)!;
     const through = after + BigInt(JOURNAL_WINDOW);
     const end = through < head ? through : head;
-    const window = await history.read(caller, partition, end + 1n, after);
+    const window = await place.history.read(caller, partition, end + 1n, after);
     windows.push({
       partition,
       caller,
@@ -167,6 +171,8 @@ export async function mergedPage(
       end,
       events: [...window.events].reverse(),
       takenBack: window.takenBack,
+      history: place.history,
+      positions: window.positions,
     });
   }
 
@@ -177,7 +183,7 @@ export async function mergedPage(
   );
   const later = new Set<string>();
   for (const w of windows)
-    for (const id of await history.laterCauses(w.caller, w.partition, w.end, w.head, causes))
+    for (const id of await w.history.laterCauses(w.caller, w.partition, w.end, w.head, causes))
       later.add(id);
 
   const byPartition = new Map(windows.map((w) => [w.partition.partitionId, w]));
@@ -189,7 +195,15 @@ export async function mergedPage(
   if (!windows.some(exhausted)) {
     for (const event of readingOrderPrefix(records, later)) {
       const w = byPartition.get(event.partitionId)!;
-      events.push(journalRow(event, w.partition.spaceId, places, w.takenBack.has(event)));
+      events.push(
+        journalRow(
+          event,
+          w.partition.spaceId,
+          places,
+          w.takenBack.has(event),
+          w.positions.get(event)!,
+        ),
+      );
       w.after = event === w.events.at(-1) ? w.end : event.partitionSequence;
       if (events.length === limit || exhausted(w)) break;
     }

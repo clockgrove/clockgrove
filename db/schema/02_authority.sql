@@ -363,9 +363,26 @@ CREATE POLICY tenant_isolation ON clockgrove.inspector_accesses USING (clockgrov
 
 CREATE POLICY tenant_isolation ON clockgrove.runtime_operator_actions USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (clockgrove.has_runtime_context(tenant_id));
 
+-- Authoring and owner copies share publication, but a player's decision carries
+-- only their real play grant. Check ownership again against the decision's member.
+CREATE FUNCTION clockgrove.fork_decision_allowed(t text,w text,tl text,inputs jsonb) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
+BEGIN
+  IF inputs->'grants' ? 'runtime:world-author' THEN RETURN true; END IF;
+  RETURN inputs->'grants' ? 'runtime:world-command'
+    AND inputs->>'principalId'=clockgrove.runtime_principal_id()
+    AND EXISTS (WITH current_members AS (
+      SELECT m.space_id,m.membership_id FROM clockgrove.world_memberships m
+      WHERE (m.tenant_id,m.world_id,m.timeline_id,m.membership_id)=(t,w,tl,inputs->>'worldMembershipId')
+        AND clockgrove.membership_in_force(m))
+      SELECT FROM current_members WHERE clockgrove.fork_point_owner(t,w,tl,space_id,membership_id));
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.fork_decision_allowed(text,text,text,jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.fork_decision_allowed(text,text,text,jsonb) TO clockgrove_runtime;
+
 CREATE POLICY timeline_fork_writer ON clockgrove.timelines AS RESTRICTIVE FOR INSERT WITH CHECK (((kind = 'live'::text) OR ((parent_timeline_id IS NOT NULL) AND (EXISTS ( SELECT 1
    FROM clockgrove.authority_decisions decision
-  WHERE ((decision.tenant_id = timelines.tenant_id) AND (decision.outcome = 'allow'::text) AND (decision.world_id = timelines.world_id) AND (decision.timeline_id = timelines.parent_timeline_id) AND COALESCE(((decision.inputs -> 'grants'::text) ? 'runtime:world-author'::text), false) AND (((decision.xmin)::text)::bigint = (((pg_current_xact_id())::text)::bigint % '4294967296'::bigint))))))));
+  WHERE ((decision.tenant_id = timelines.tenant_id) AND (decision.outcome = 'allow'::text) AND (decision.world_id = timelines.world_id) AND (decision.timeline_id = timelines.parent_timeline_id) AND clockgrove.fork_decision_allowed(decision.tenant_id,decision.world_id,decision.timeline_id,decision.inputs) AND (((decision.xmin)::text)::bigint = (((pg_current_xact_id())::text)::bigint % '4294967296'::bigint))))))));
 
 ALTER TABLE clockgrove_management.identity_links ENABLE ROW LEVEL SECURITY;
 

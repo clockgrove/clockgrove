@@ -45,13 +45,20 @@ Branch IDs are opaque. Actor, object and space IDs persist across timelines. Act
 
 Call `WorldClient.forkAt(credential, request, signal)` with the live browser scope,
 `forkRequestId` and `journalPosition`. It posts those fields with `version: 1` to
-`/v1/runtime/previews/fork` and returns just the new browser scope. A cut with
-unprocessed rule events is incomplete even if live has since caught up.
+`/v1/runtime/previews/fork` and returns just the new browser scope. An act awaiting rules becomes available once its rule pass settles. The copy
+keeps the original physical heads and perceptions with the settled rule carry.
 
 An owner can add `"journalPosition": "123"` to a single fork. Use the positive decimal
 position of a visible event on live. The whole transaction is included across places.
-A journal inspection requires `runtime:world-inspect`, public scene access and world-wide
-private cognition in addition to fork authority. Conversation access stays separate.
+The town owner or private world's starter uses their live command or author membership
+and public scene access. Only a scope comes back. Inspector and conversation rights stay separate.
+The manifest-returning author API still requires private cognition.
+
+`WorldClient.closeCopy` posts the live scope, `version: 1` and `branchTimelineId`
+to `/v1/runtime/previews/close`. Closing archives the copy and returns its scope.
+After seven days without new journal events a copy is archived on the snapshot tick
+or before admitting another branch. This gives owners a week to resume an experiment
+and reuses the archive retention interval. Paired previews keep their own lifecycle.
 
 PostgreSQL keeps transaction snapshots in `fork_points` until timeline deletion.
 Opening a fork restores each changed input from its first later before-image in
