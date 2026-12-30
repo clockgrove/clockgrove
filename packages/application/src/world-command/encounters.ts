@@ -243,7 +243,7 @@ export function meetResidents(
         speaker.warned,
         (id) => !resident(id),
       );
-      if (!due || due.warned.personaId === body.personaId) continue;
+      if (!due) continue;
       const { seen, reduced } = handlingAudience(
         after.state,
         speaker.spaceId,

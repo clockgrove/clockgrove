@@ -188,7 +188,7 @@ export function encounterResponses(input: DeedEncounterInput, answeredAt?: bigin
   };
 }
 
-/** The oldest wrong by a player that the holder has not yet warned the listener's room of. */
+/** The oldest wrong by a player other than the listener that the holder has not yet warned the room of. */
 export function dueWarning(
   input: DeedEncounterInput & { readonly beliefs: readonly BeliefRevisedPayload[] },
   warned: readonly WarnedOf[] | undefined,
@@ -199,6 +199,7 @@ export function dueWarning(
     const { at, atRevision, doer } = payload.deed ?? {};
     const personaId = doer?.personId;
     if (kind !== "warn" || at === undefined || !personaId || !isPlayer(personaId)) continue;
+    if (personaId === input.listenerId) continue;
     const wrong = { personaId, at, ...(atRevision !== undefined && { atRevision }) };
     const last = warned?.find((one) => one.personaId === personaId);
     if ((last && !follows(wrong, last)) || (due && !follows(due.warned, wrong))) continue;
