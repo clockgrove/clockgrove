@@ -20,7 +20,9 @@ export function freeMemory({
   }
   if (group === undefined) return free;
   let least = free;
-  for (let at = path.posix.join("/", group); at !== "/"; at = path.posix.dirname(at)) {
+  // The top one too: in a container it is the container's own group and has its limit.
+  for (let at = path.posix.join("/", group), last = false; !last; at = path.posix.dirname(at)) {
+    last = at === "/";
     try {
       const read = (name) => readFileSync(path.join(groups, at, name), "utf8");
       const limit = Number(read("memory.max"));

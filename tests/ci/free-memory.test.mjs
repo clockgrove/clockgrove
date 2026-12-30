@@ -27,6 +27,9 @@ it("takes the least that the machine or any group around the process has free", 
     expect(freeMemory({ free: 9000, groups, own })).toBe(500);
     expect(freeMemory({ free: 300, groups, own })).toBe(300);
     expect(freeMemory({ free: 9000, groups, own: join(groups, "none") })).toBe(9000);
+    writeFileSync(own, "0::/\n");
+    group(".", "1000", 900, 0);
+    expect(freeMemory({ free: 9000, groups, own })).toBe(100);
   } finally {
     rmSync(groups, { recursive: true, force: true });
   }
