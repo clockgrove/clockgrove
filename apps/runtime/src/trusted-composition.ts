@@ -19,6 +19,7 @@ import {
 
 import type { CallerAuthorityMemory, RememberedAuthority } from "./caller-authority.js";
 import { isGuestPrincipal } from "./guest-shared.js";
+import { readBoundedJson } from "./routes/requests.js";
 import type { IssuedToken, TokenVerifierPort } from "./trusted-issuers.js";
 import type { RuntimeRequestAuthenticator } from "./worker.js";
 
@@ -87,7 +88,7 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
    * decoded between verification and principal mapping. Never resolves world authority.
    */
   async identify(request: Request): Promise<IdentifiedRuntimeRequest> {
-    return this.identifyWith(request, () => request.clone().json());
+    return this.identifyWith(request, () => readBoundedJson(request.clone()));
   }
 
   /**
@@ -119,7 +120,7 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
    */
   async identifyAct(
     request: Request,
-    readBody: () => Promise<unknown> = () => request.clone().json(),
+    readBody: () => Promise<unknown> = () => readBoundedJson(request.clone()),
   ): Promise<IdentifiedRuntimeRequest> {
     const memory = this.dependencies.memory;
     if (memory === undefined) return this.identifyWith(request, readBody);

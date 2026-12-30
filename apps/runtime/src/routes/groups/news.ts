@@ -6,7 +6,7 @@ import { WorldOwnerUnavailableError } from "../../world-commands.js";
 import { decodeNewsAddressBody, decodeWorldNewsBody } from "../../world-news.js";
 import { WORLD_NEWS_ADDRESS_ROUTE, WORLD_NEWS_ROUTE } from "../../world-news-kinds.js";
 import { type GrantRight, type RouteGroup, type RouteServer, route } from "../group.js";
-import { jsonResponse, type RequestNote, readBoundedText, readMetadata } from "../requests.js";
+import { jsonResponse, type RequestNote, readBoundedJson, readMetadata } from "../requests.js";
 
 declare module "../group.js" {
   interface RouteGroups {
@@ -43,7 +43,7 @@ async function worldNews(
   try {
     let body!: ReturnType<typeof decodeWorldNewsBody>;
     const identified = await server.authenticator.identifyWith(request, async () => {
-      body = decodeWorldNewsBody(JSON.parse((await readBoundedText(request, 4096)) ?? ""));
+      body = decodeWorldNewsBody(await readBoundedJson(request, 4096));
       return body.scope;
     });
     const { scope, change } = body;
@@ -84,7 +84,7 @@ async function newsAddress(
     let body!: ReturnType<typeof decodeNewsAddressBody>;
     const identified = await server.authenticator.identifyWith(request, async () => {
       // The longest sealed address and its scope.
-      body = decodeNewsAddressBody(JSON.parse((await readBoundedText(request, 16_384)) ?? ""));
+      body = decodeNewsAddressBody(await readBoundedJson(request, 16_384));
       return body.scope;
     });
     const { scope, ...change } = body;

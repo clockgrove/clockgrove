@@ -1,6 +1,12 @@
 import { decodeObservationRequest, decodeWorldDirectoryRequest } from "@clockgrove/contracts";
 import { type RouteGroup, type RouteServer, route } from "../group.js";
-import { jsonResponse, type RequestNote, readMetadata, refusal } from "../requests.js";
+import {
+  jsonResponse,
+  type RequestNote,
+  readBoundedJson,
+  readMetadata,
+  refusal,
+} from "../requests.js";
 
 declare module "../group.js" {
   interface RouteGroups {
@@ -38,7 +44,7 @@ async function worldDirectory(
 ): Promise<Response> {
   try {
     const authenticated = await server.authenticator.authenticatePrincipal(request);
-    decodeWorldDirectoryRequest(await request.json());
+    decodeWorldDirectoryRequest(await readBoundedJson(request));
     note.ids = readMetadata(authenticated.correlationHeader);
     const read = server.bindings.worldDirectory;
     if (read === undefined) return refusal(note, "inspector_unavailable", 503);
@@ -59,7 +65,9 @@ async function worldReadiness(
 ): Promise<Response> {
   try {
     const authenticated = await server.authenticator.authenticatePrincipal(request);
-    const { version: _version, ...scope } = decodeObservationRequest(await request.json());
+    const { version: _version, ...scope } = decodeObservationRequest(
+      await readBoundedJson(request),
+    );
     note.ids = { ...scope, ...readMetadata(authenticated.correlationHeader) };
     const read = server.bindings.worldReadiness;
     if (read === undefined) return refusal(note, "inspector_unavailable", 503);

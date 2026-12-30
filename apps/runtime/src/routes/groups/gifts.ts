@@ -15,7 +15,13 @@ import {
 } from "../../interactions.js";
 import { type PreparedBuiltCommand, WorldOwnerUnavailableError } from "../../world-commands.js";
 import { type RouteGroup, type RouteServer, route } from "../group.js";
-import { jsonResponse, type RequestNote, readMetadata, worldResultStatus } from "../requests.js";
+import {
+  jsonResponse,
+  type RequestNote,
+  readBoundedJson,
+  readMetadata,
+  worldResultStatus,
+} from "../requests.js";
 
 declare module "../group.js" {
   interface RouteGroups {
@@ -54,7 +60,7 @@ function resourceIntent(
     request,
     note,
     async (identified) => {
-      const body: unknown = await request.json();
+      const body: unknown = await readBoundedJson(request);
       intent =
         kind === "gift"
           ? { kind, request: decodeGiftRequest(body) }

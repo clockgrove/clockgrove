@@ -29,6 +29,7 @@ import {
   entryRefusal,
   jsonResponse,
   type RequestNote,
+  readBoundedJson,
   readMetadata,
   refusal,
 } from "../requests.js";
@@ -222,7 +223,7 @@ async function flashbackMarks(
 ): Promise<Response> {
   try {
     const identified = await server.authenticator.identify(request.clone());
-    const call = decodeFlashbackMarksRequest(await request.json());
+    const call = decodeFlashbackMarksRequest(await readBoundedJson(request));
     const metadata = readMetadata(identified.correlationHeader);
     note.ids = {
       tenantId: call.tenantId,

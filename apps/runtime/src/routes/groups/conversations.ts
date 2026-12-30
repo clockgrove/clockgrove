@@ -17,7 +17,13 @@ import { OBSERVE_GRANT } from "../../inspector.js";
 import { personalDetailsSeen } from "../../personal-details.js";
 import { refuseOnlooker } from "../../world-commands.js";
 import { type GrantRight, type RouteGroup, type RouteServer, route } from "../group.js";
-import { jsonResponse, ownerInterrupted, type RequestNote, readMetadata } from "../requests.js";
+import {
+  jsonResponse,
+  ownerInterrupted,
+  type RequestNote,
+  readBoundedJson,
+  readMetadata,
+} from "../requests.js";
 
 declare module "../group.js" {
   interface RouteGroups {
@@ -88,7 +94,7 @@ async function conversation(
 ): Promise<Response> {
   try {
     const identified = await server.authenticator.identify(request.clone());
-    const body: unknown = await request.json();
+    const body: unknown = await readBoundedJson(request);
     const call = conversationCall(route, body);
     const metadata = readMetadata(identified.correlationHeader);
     note.ids = { ...call.scope, ...metadata };

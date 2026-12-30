@@ -20,7 +20,13 @@ import { INSPECT_GRANT, OBSERVE_GRANT } from "../../inspector.js";
 import { authenticationRefusalBody } from "../../trusted-composition.js";
 import { RuntimeRouteNotFoundError } from "../../types.js";
 import { type GrantRight, type RouteGroup, type RouteServer, route } from "../group.js";
-import { jsonResponse, type RequestNote, readMetadata, refusal } from "../requests.js";
+import {
+  jsonResponse,
+  type RequestNote,
+  readBoundedJson,
+  readMetadata,
+  refusal,
+} from "../requests.js";
 
 declare module "../group.js" {
   interface RouteGroups {
@@ -66,7 +72,7 @@ async function connectionTicket(
 ): Promise<Response> {
   try {
     const identified = await server.authenticator.identifyWith(request, async () =>
-      decodeConnectionTicketRequest(await request.json()),
+      decodeConnectionTicketRequest(await readBoundedJson(request)),
     );
     const metadata = readMetadata(identified.correlationHeader);
     note.ids = { ...identified.scope, ...metadata };
@@ -194,7 +200,7 @@ async function changeViewedSpace(
   right: GrantRight,
 ): Promise<Response> {
   try {
-    const value: unknown = await request.clone().json();
+    const value: unknown = await readBoundedJson(request.clone());
     const change = decodeChangeViewedSpace(value);
     const decide = server.bindings.changeViewedSpace;
     const metadata = readMetadata(request.headers.get("x-correlation-id"));

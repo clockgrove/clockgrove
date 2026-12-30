@@ -5,7 +5,13 @@ import {
   encodeAuthoringWorkflowView,
 } from "@clockgrove/contracts";
 import { type GrantRight, type RouteGroup, type RouteServer, route } from "../group.js";
-import { jsonResponse, type RequestNote, readMetadata, refusal } from "../requests.js";
+import {
+  jsonResponse,
+  type RequestNote,
+  readBoundedJson,
+  readMetadata,
+  refusal,
+} from "../requests.js";
 
 declare module "../group.js" {
   interface RouteGroups {
@@ -42,7 +48,7 @@ async function startAuthoringWorkflow(
     let body: unknown;
     const identified = await server.authenticator.identifyWith(
       request,
-      async () => (body = await request.json()),
+      async () => (body = await readBoundedJson(request)),
     );
     const input = decodeStartAuthoringWorkflowRequest(body);
     const common = { ...identified, commandId: input.applicationRunId };
@@ -81,7 +87,7 @@ async function authoringWorkflow(
 ): Promise<Response> {
   try {
     const identified = await server.authenticator.identify(request.clone());
-    const input = decodeAuthoringWorkflowRequest(await request.json());
+    const input = decodeAuthoringWorkflowRequest(await readBoundedJson(request));
     const metadata = readMetadata(identified.correlationHeader);
     note.ids = { ...input, ...metadata };
     const context = await server.authenticator.authorize(

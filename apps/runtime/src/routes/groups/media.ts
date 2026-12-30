@@ -31,6 +31,7 @@ import {
   assertContextScope,
   jsonResponse,
   type RequestNote,
+  readBoundedJson,
   readMetadata,
   worldResultStatus,
 } from "../requests.js";
@@ -101,7 +102,7 @@ async function media(
     const identified = sent
       ? await server.authenticator.identifyWith(original, async () => sent)
       : await server.authenticator.identify(request.clone());
-    const input = decodeMediaRequest(route, sent ?? (await request.json()));
+    const input = decodeMediaRequest(route, sent ?? (await readBoundedJson(request)));
     const metadata = readMetadata(identified.correlationHeader);
     note.ids = { ...input.scope, ...metadata };
     // What was brought on a branch is deleted there, as it was brought: by its members' own right.

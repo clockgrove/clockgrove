@@ -240,6 +240,7 @@ import {
   loggableIds,
   ownerInterrupted,
   type RequestNote,
+  readBoundedJson,
   readBoundedText,
   readMetadata,
   refusal,
@@ -1626,7 +1627,7 @@ export class RuntimeWorker {
   ): Promise<Response | undefined> {
     try {
       const identified = await this.authenticator.identify(request.clone());
-      const talk = decodeGuestTalkRequest(await request.clone().json());
+      const talk = decodeGuestTalkRequest(await readBoundedJson(request.clone()));
       const { scope, actorId } = talk;
       // The correlation is logged and journaled, so a caller's own is taken only in the generated form.
       const { correlationHeader } = identified;
@@ -2109,6 +2110,7 @@ export class RuntimeWorker {
       note.authorization = "denied";
       return refusal(note, "authorization_refused", 403);
     }
+    if (error instanceof BodyTooLargeError) return refusal(note, "request_too_large", 413);
     if (error instanceof ContractDecodeError || error instanceof SyntaxError)
       return refusal(note, "invalid_inspection_request", 400);
     if (error instanceof DayFeedRefusedError) {
@@ -2173,7 +2175,7 @@ export class RuntimeWorker {
       const identified = await this.authenticator.identifyWith(
         request,
         async () => {
-          if (maxBodyBytes === undefined) body = await request.json();
+          if (maxBodyBytes === undefined) body = await readBoundedJson(request);
           else {
             const text = await readBoundedText(request, maxBodyBytes);
             if (text === undefined) throw new BodyTooLargeError();
@@ -2224,7 +2226,10 @@ export class RuntimeWorker {
       if (route.right.access === "read" && error instanceof BranchRefusedError)
         return refusal(note, error.code, 409);
       if (error instanceof BodyTooLargeError)
-        return route.tooLarge?.() ?? refusal(note, route.invalid, 413);
+        return (
+          route.tooLarge?.() ??
+          refusal(note, maxBodyBytes === undefined ? "request_too_large" : route.invalid, 413)
+        );
       if (error instanceof AuthenticationRefusedError) {
         note.authorization = "unauthenticated";
         return authenticationRefusal(note, error);

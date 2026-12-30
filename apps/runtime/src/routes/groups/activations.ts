@@ -8,7 +8,7 @@ import {
 import { CONVERSATION_REFUSAL_STATUS, ConversationRefusedError } from "../../conversations.js";
 import { OBSERVE_GRANT } from "../../inspector.js";
 import { type GrantRight, type RouteGroup, type RouteServer, route } from "../group.js";
-import { jsonResponse, type RequestNote, readMetadata } from "../requests.js";
+import { jsonResponse, type RequestNote, readBoundedJson, readMetadata } from "../requests.js";
 
 declare module "../group.js" {
   interface RouteGroups {
@@ -40,7 +40,7 @@ async function activation(
 ): Promise<Response> {
   try {
     const principal = await server.authenticator.authenticatePrincipal(request.clone());
-    const call = activationCall(route, await request.json());
+    const call = activationCall(route, await readBoundedJson(request));
     const identified = { ...principal, scope: call.scope, commandId: undefined };
     const metadata = readMetadata(identified.correlationHeader);
     note.ids = { ...call.scope, ...metadata };

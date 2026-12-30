@@ -10,7 +10,13 @@ import {
 } from "@clockgrove/contracts";
 import { OBSERVE_GRANT } from "../../inspector.js";
 import { type GrantRight, type RouteGroup, type RouteServer, route } from "../group.js";
-import { jsonResponse, type RequestNote, readMetadata, refusal } from "../requests.js";
+import {
+  jsonResponse,
+  type RequestNote,
+  readBoundedJson,
+  readMetadata,
+  refusal,
+} from "../requests.js";
 
 declare module "../group.js" {
   interface RouteGroups {
@@ -101,7 +107,7 @@ async function observeScene(
 ): Promise<Response> {
   try {
     const identified = await server.authenticator.identify(request.clone());
-    const value: unknown = await request.json();
+    const value: unknown = await readBoundedJson(request);
     const selected = kind === "entity" ? decodeEntitySelectionRequest(value) : undefined;
     let day: bigint | undefined;
     let readThroughEventId: import("@clockgrove/contracts").EventId | undefined;

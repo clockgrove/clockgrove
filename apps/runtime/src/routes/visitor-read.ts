@@ -6,7 +6,7 @@ import { deletionReads, deletionReceipt } from "../player-history.js";
 import type { RuntimeScope } from "../types.js";
 import { isWorldWatcher, WorldOwnerUnavailableError } from "../world-commands.js";
 import type { GrantRight, RouteServer } from "./group.js";
-import { jsonResponse, type RequestNote, readMetadata } from "./requests.js";
+import { jsonResponse, type RequestNote, readBoundedJson, readMetadata } from "./requests.js";
 
 /** The reads `worldCommands` serves a visitor. Each group's file adds the ones it asks for. */
 // biome-ignore lint/suspicious/noEmptyInterface: each group's file adds its reads
@@ -57,7 +57,7 @@ export async function visitorRead<Name extends keyof VisitorReads, Query = undef
   try {
     let input!: { readonly scope: unknown };
     const identified = await server.authenticator.identifyWith(request, async () => {
-      input = (await request.json()) as typeof input;
+      input = (await readBoundedJson(request)) as typeof input;
       return scopeApart ? input?.scope : input;
     });
     const { scope: body, query } = split?.(input) ?? {
