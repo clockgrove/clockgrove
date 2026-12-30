@@ -1683,9 +1683,9 @@ export function decisionsRefusalInputs(base: WorldKernelInput): RefusalCase[] {
 // ---------------------------------------------------------------------------------------------
 
 const UTILITY_FIELDS = [
+  "biteQuantity",
   "unitsPerSecond",
   "perceptionRange",
-  "biteQuantity",
   "hungerReliefPerUnit",
   "thirstReliefPerUnit",
   "thirstWeight",
@@ -1714,6 +1714,7 @@ export function flakyUtility(
           reads += 1;
           if (reads > validReads) {
             if (mode === "throw") throw new Error("hostile utility read");
+            if (field === "biteQuantity") return 0.5; // A fractional bite cannot be journaled.
             return typeof Reflect.get(target, property, receiver) === "bigint" ? -1n : -1;
           }
         }

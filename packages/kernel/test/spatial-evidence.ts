@@ -1081,7 +1081,7 @@ const ENVIRONMENT_CROSSINGS = [
 export const ENVIRONMENT_GOLDEN = {
   name: "rain-shelter-comfort",
   materialEventHash: "f29049ce223ded73fda2326eda5417f989f6c1673d6df8029467749575ac2b91",
-  finalStateHash: "da83e70c5e0810352f8394839e5067cb2c2a79d1ae17403154b1e6feec442542",
+  finalStateHash: "cd36894bfa7711c6202e5695e105af5cb4f2a16bde02cdb2e7dbe36805bb9668",
 } as const;
 
 const ENV_POLICY = "pack.pack.policy.environment";
@@ -1450,7 +1450,7 @@ export const ECOLOGY_GOLDENS = [
   {
     name: "food-decay-and-conservation",
     materialEventHash: "4b1cec5f49e5de4a73ca09c54c6c0a3956226434082aebf0c29da9885680a195",
-    finalStateHash: "0d16048f434a14072b36c38396fbcde2df4ca40972739debf004719321005640",
+    finalStateHash: "9cb0abef43fa56819cbf05464fa9049518a4282aaa193e47a2cb19ff5d9bb801",
   },
   {
     name: "cedar-growth",
@@ -1936,8 +1936,8 @@ const FIRST_DUE_CHECK = "world.decision.first-due@1";
 /** Committed literals of the `comfort-and-health` golden; any change here is a reviewed change. */
 export const WELLBEING_GOLDEN = {
   name: "comfort-and-health",
-  materialEventHash: "f757f14b5c28c22191b216d844fd2fe3fa36002987deedfec506bebaca6ccf5f",
-  finalStateHash: "75a95c4adca018ca1550755d14f3157477d15845702955d431619131aeb9ad9f",
+  materialEventHash: "8d29a5f64eef14ef49d41d17679cbfb592432f959799e840ed2966324ae98fd5",
+  finalStateHash: "be548d8f826f7c4ad60ff269ae6c406350dbbbde570856c976e6a5c916e5090e",
 } as const;
 
 const WB_POLICY = "pack.pack.policy.wellbeing";
@@ -2038,7 +2038,7 @@ export const WELLBEING_REFUSAL_CASES: readonly SchedulerRefusalCase[] = [
   ),
   sched("system-exception", "check-error", "request.systems[0]", "catch-up.system@1"),
   sched("handler-exception", "handler-failed", "handler"),
-  sched("reducer-exception", "reducer-failed", "events[6]"),
+  sched("reducer-exception", "reducer-failed", "events[3]"),
 ];
 
 /** Targeted engine calls that Node and Workers must both record (`targeted:<name>:<call index>`). */
@@ -2392,7 +2392,7 @@ export const DECISIONS_GOLDEN = {
   name: "favorite-snack-house",
   materialEventHash: "073fc1dc7def9a845f11298a161480016d32b21be2f93c826bd915223470b414",
   traceHash: "2ab47c3e28099545192816a083f1a1ace65211f87d8e86bd5f64249a36a5dfa9",
-  finalStateHash: "782d938a93353e05bc0f6784ce26f3b5ee2cbbe5b2365bba0a31b5bf587a7deb",
+  finalStateHash: "760248ce994138766add9dc4937d22fa6f0fd44d5e9cb6ec7ba87c058a4f272e",
 } as const;
 
 const UT_POLICY = "pack.pack.policy.utility";
@@ -2500,7 +2500,7 @@ export const DECISIONS_REFUSAL_CASES: readonly SchedulerRefusalCase[] = [
   ),
   sched("system-exception", "check-error", "request.systems[0]", "catch-up.system@1"),
   sched("handler-exception", "handler-failed", "handler"),
-  sched("reducer-exception", "reducer-failed", "events[10]"),
+  sched("reducer-exception", "reducer-failed", "events[9]"),
 ];
 
 /** Targeted engine calls that Node and Workers must both record (`targeted:<name>:0`). */

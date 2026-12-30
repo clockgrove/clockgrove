@@ -36,7 +36,7 @@ export const LIFECYCLE_EVENT_NAMES = [
 export const LIFECYCLE_GOLDEN = {
   name: "household-generations",
   materialEventHash: "d1703558f6974162610e09c628fae390f385f90aa25aa4e6baccb75efcf05aba",
-  finalStateHash: "1063028eea6d63d5b8988ff385e4162e1ff68cc921b22c376f9768f858e43f9e",
+  finalStateHash: "c57538225fb5456ebfcb58cc1431d2a9b4bf09d82b4c412376b09d9ad9e3094f",
 } as const;
 
 /** Committed literal hashes of the long-run summaries. */

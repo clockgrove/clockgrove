@@ -1043,6 +1043,7 @@ async function describeSynthetic(
 }
 
 const WELLBEING_FIELDS = [
+  "decisionIntervalMs",
   "thirstPerInterval",
   "healthLossPerInterval",
   "urgentHunger",
@@ -1058,7 +1059,10 @@ export function flakyInput(
   validReads: number,
   mode: "invalid" | "throw",
 ): WorldKernelInput {
-  const wellbeing = structuredClone(base.pack.pack.policy.wellbeing) as Loose;
+  const interval = field === "decisionIntervalMs";
+  const wellbeing = structuredClone(
+    interval ? base.pack.pack.policy : base.pack.pack.policy.wellbeing,
+  ) as Loose;
   let reads = 0;
   const hostile = new Proxy(wellbeing, {
     get(target, property, receiver) {
@@ -1066,13 +1070,14 @@ export function flakyInput(
         reads += 1;
         if (reads > validReads) {
           if (mode === "throw") throw new Error("hostile wellbeing read");
-          return -1;
+          // An invalid denominator can produce a negative carried remainder.
+          return interval ? -7n : -1;
         }
       }
       return Reflect.get(target, property, receiver);
     },
   });
-  return setPolicy(base, { ...base.pack.pack.policy, wellbeing: hostile });
+  return setPolicy(base, interval ? hostile : { ...base.pack.pack.policy, wellbeing: hostile });
 }
 
 /** Runs the sweep: the first hostile read that makes the engine refuse with `code`. */
