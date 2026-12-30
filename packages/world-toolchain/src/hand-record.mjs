@@ -1,4 +1,5 @@
 import { chmodSync, writeFileSync } from "node:fs";
+import { createParser } from "eventsource-parser";
 import { standing } from "./living-score.mjs";
 
 const SECRETS = new Set(["token", "invitation", "pass", "ticket"]);
@@ -16,15 +17,26 @@ function safe(value) {
   );
 }
 
-/** The JSON-RPC message in a plain or an event-stream body.
- * @param {string} body @returns {any} */
-function message(body) {
-  const data = /^data: ?(.+)$/mu.exec(body);
+/** @param {string} text @returns {any} */
+function json(text) {
   try {
-    return JSON.parse(data?.[1] ?? body);
+    return JSON.parse(text);
   } catch {
     return undefined;
   }
+}
+
+/** The JSON-RPC response to request `id` in a plain or an event-stream body.
+ * @param {string} body @param {unknown} id @returns {any} */
+function response(body, id) {
+  const plain = json(body);
+  if (plain) return plain;
+  /** @type {any[]} */
+  const messages = [];
+  const parser = createParser({ onEvent: ({ data }) => messages.push(json(data)) });
+  parser.feed(body);
+  parser.reset({ consume: true });
+  return messages.find((message) => message?.id === id && !message.method);
 }
 
 /**
@@ -46,12 +58,12 @@ export function handRecord(file, pack) {
   write();
   chmodSync(file, 0o600);
   return (exchange) => {
-    const { method, params } = message(exchange.request) ?? {};
+    const { id, method, params } = json(exchange.request) ?? {};
     const name = params?.name;
     if (method !== "tools/call" || !/^play_/u.test(name)) return;
-    const result = message(exchange.answer)?.result;
+    const result = response(exchange.answer, id)?.result;
     const text = result?.content?.find((/** @type {any} */ item) => item.type === "text")?.text;
-    const answer = text === undefined ? undefined : message(text);
+    const answer = text === undefined ? undefined : json(text);
     if (!answer || typeof answer !== "object") return;
     const input = params.arguments ?? {};
     const entering = name === "play_start" || name === "play_join";
