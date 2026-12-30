@@ -49,7 +49,7 @@ export const shopsLookFamily: LookFamily<"shops"> = {
           ...(policy.shops?.listings.length ? ["shop-buy"] : []),
           ...new Set(
             policy.shops?.playerOffers
-              ?.filter((row) => !("service" in row))
+              ?.filter((row) => !("when" in row))
               .map(
                 (row) =>
                   ({ rent: "shop-rent", purchase: "shop-sell", wages: "shop-work" })[row.purpose],
@@ -103,8 +103,11 @@ export const shopsLookFamily: LookFamily<"shops"> = {
         const shopOffers = shops?.playerOffers?.flatMap((row) => {
           const residentId = known(row.actorId);
           if (!residentId) return [];
-          const targetId = "service" in row ? known(row.targetId) : undefined;
-          if ("service" in row && !targetId) return [];
+          const when = "when" in row ? row.when : undefined;
+          // Describe work in public words. Never send the condition tree or hidden ids.
+          const target = when && "thing" in when ? when.thing : undefined;
+          const targetId = target && known(target);
+          if (target && !targetId) return [];
           const goods =
             "receiveId" in row
               ? state.entities.find((e) => e.objectId === row.receiveId)?.resource?.kind
@@ -117,7 +120,8 @@ export const shopsLookFamily: LookFamily<"shops"> = {
               name: row.name,
               money: shops.money,
               unitPrice: row.amount,
-              ...(targetId && "service" in row && { service: row.service, targetId }),
+              ...(when && { service: when.is === "acted" ? when.act : row.name }),
+              ...(targetId && { targetId }),
               ...(goods && { goods }),
             },
           ];

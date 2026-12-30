@@ -40,7 +40,7 @@ declare module "../world.js" {
 const reduce: SectionReducer<"trades"> = (state, event, advanced) => {
   switch (event.type) {
     case "trade.offered": {
-      const payload = event.payload;
+      const { durationMs, ...payload } = event.payload;
       requireEntity(state, payload.actorId as ObjectId);
       if ("toActorId" in payload) requireEntity(state, payload.toActorId as ObjectId);
       if (
@@ -50,7 +50,7 @@ const reduce: SectionReducer<"trades"> = (state, event, advanced) => {
         event.attribution.effectiveActorId !== payload.actorId
       )
         throw new DomainValidationError("event.tradeId", "invalid trade offer");
-      const trades = withTrade(state.trades, payload, event.simulationTime);
+      const trades = withTrade(state.trades, payload, event.simulationTime, durationMs);
       validateTradeState(trades);
       return { ...advanced, trades };
     }

@@ -2286,17 +2286,34 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       if (receiveId !== undefined) receiving.add(receiveId);
     }
     for (const [index, offer] of behaviorPolicy?.shops?.playerOffers?.entries() ?? []) {
-      if (
-        "service" in offer &&
-        (!placed.has(offer.targetId) ||
-          (offer.service === "plot-water" &&
-            !behaviorPolicy?.plots?.entries.some((plot) => plot.plantId === offer.targetId)))
-      )
-        conflicts.report(
-          "INVALID_POLICY",
-          `policy.shops.playerOffers.${index}.targetId`,
-          "expected a placed service target and a plot plant for watering",
-        );
+      if ("when" in offer) {
+        const path = `policy.shops.playerOffers.${index}.when`;
+        const check = (part: typeof offer.when) => {
+          if ("of" in part) {
+            if (part.is === "not") check(part.of);
+            else part.of.forEach(check);
+            return;
+          }
+          if (
+            ("thing" in part && part.thing && !placed.has(part.thing)) ||
+            ("container" in part && !placed.has(part.container))
+          )
+            conflicts.report("INVALID_POLICY", path, "expected a placed work subject");
+          if ("space" in part && part.space && !spaces.some(({ entry }) => entry.id === part.space))
+            conflicts.report("INVALID_POLICY", path, "expected a declared space");
+          if (
+            part.is === "acted" &&
+            actKinds &&
+            !actKinds.includes(part.act) &&
+            !["hit", "mend", "tear", "feed", "bind", "lead", "wait"].includes(part.act) &&
+            !visitorPolicy?.entities.some((entity) =>
+              entity.toolUses?.some((use) => use === part.act),
+            )
+          )
+            conflicts.report("INVALID_POLICY", path, "expected a declared act");
+        };
+        check(offer.when);
+      }
       playerTerms(
         `policy.shops.playerOffers.${index}`,
         offer.actorId,
