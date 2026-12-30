@@ -78,7 +78,7 @@ it("visits the lighthouse through authenticated commands and looks after reconne
       {
         spaceId: "beacon.hall",
         name: "Lighthouse hall",
-        light: "daylight",
+        light: "ambient",
         exits: [
           { name: "north", taken: false },
           { name: "east", taken: false },
@@ -163,7 +163,7 @@ it("visits the lighthouse through authenticated commands and looks after reconne
       ok: true,
       inventory: [],
       spaceId: "beacon.gallery",
-      light: "daylight",
+      light: "ambient",
       moves: 1,
       name: "Chart gallery",
       description: "A brass rail holds old charts flat against the sea breeze.",
@@ -390,7 +390,7 @@ it("visits the lighthouse through authenticated commands and looks after reconne
       {
         spaceId: "beacon.hall",
         name: "Lighthouse hall",
-        light: "daylight",
+        light: "ambient",
         exits: [
           { name: "north", taken: true, to: "beacon.gallery" },
           { name: "east", taken: false },
@@ -399,7 +399,7 @@ it("visits the lighthouse through authenticated commands and looks after reconne
       {
         spaceId: "beacon.gallery",
         name: "Chart gallery",
-        light: "daylight",
+        light: "ambient",
         exits: [
           { name: "south", taken: true, to: "beacon.hall" },
           { name: "up", taken: true, to: "beacon.tower" },
@@ -408,7 +408,7 @@ it("visits the lighthouse through authenticated commands and looks after reconne
       {
         spaceId: "beacon.tower",
         name: "Lantern room",
-        light: "daylight",
+        light: "ambient",
         exits: [{ name: "down", taken: false, to: "beacon.gallery" }],
       },
     ]);

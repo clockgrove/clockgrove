@@ -1,7 +1,7 @@
 import type { PaintingScene } from "./painting.js";
 
 // Bump whenever the painting request or its acceptance rules change.
-export const PAINTING_RECIPE = 3;
+export const PAINTING_RECIPE = 4;
 
 export async function paintingKey(
   scene: PaintingScene,

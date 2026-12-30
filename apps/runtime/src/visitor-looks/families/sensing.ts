@@ -9,6 +9,7 @@ import {
   hidesVisitorItems,
   lookAsVisitor,
   prepareClash,
+  rosterFacts,
   usesVisitorSenses,
   type VisitorMap,
   type VisitorSenses,
@@ -40,6 +41,8 @@ declare module "../family.js" {
     readonly playerActs: readonly OpenAct[];
     readonly entities: LivingScene["view"]["entities"];
     readonly light: LivingScene["lighting"]["light"];
+    readonly visibleFacts: NonNullable<LivingScene["lighting"]["visibleFacts"]>;
+    readonly lightWords: string;
     readonly lightLeft: NonNullable<LivingScene["lighting"]["lightLeft"]>;
     readonly burning: readonly string[];
     /** Other visitors recognised by sight or sound. */
@@ -185,7 +188,9 @@ export const sensingLookFamily: LookFamily<"sensing"> = {
       playOnly: true,
       async show(look) {
         const people = await peopleHere(look);
-        return people.length > 0 ? { people: visiblePeople(look, people) } : {};
+        return people.length > 0
+          ? { people: visiblePeople(look, people), ...rosterFacts(look, people) }
+          : {};
       },
     },
     { order: 40, show: ({ watching }) => (watching ? { watching } : {}) },

@@ -20,6 +20,8 @@ type TurnAnswer = {
   look: Omit<LivingScene["view"], "entities"> & {
     entities: (LivingScene["view"]["entities"][number] | LivingScene["made"][number])[];
   };
+  visibleFacts?: NonNullable<LivingScene["lighting"]["visibleFacts"]>;
+  lightWords?: string;
   light: LivingScene["lighting"]["light"];
   lightLeft?: LivingScene["lighting"]["lightLeft"];
   inventory: LivingScene["carried"];
@@ -52,6 +54,8 @@ export function livingTurnAnswer(
       entities: [...view.entities.filter(({ id }) => !residents.has(id)), ...made],
     },
     light: lighting.light,
+    ...(lighting.lightWords && { lightWords: lighting.lightWords }),
+    ...(lighting.visibleFacts && { visibleFacts: lighting.visibleFacts }),
     ...(lighting.lightLeft && { lightLeft: lighting.lightLeft }),
     inventory: carried,
     people: [

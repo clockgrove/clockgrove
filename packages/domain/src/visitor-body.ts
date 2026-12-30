@@ -318,7 +318,7 @@ export const visitedPlace = z.strictObject({
   name: id,
   proper: z.literal(true).optional(),
   article: z.string().optional(),
-  light: z.enum(["dark", "lantern", "daylight"]),
+  light: z.enum(["dark", "illuminated", "ambient"]),
   exits: z.array(z.strictObject({ name: id, to: id })),
 });
 export type VisitedPlace = z.infer<typeof visitedPlace>;

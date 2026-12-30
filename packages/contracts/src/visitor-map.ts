@@ -7,7 +7,7 @@ export interface VisitorMapView extends ObservationRequest {
     readonly spaceId: SpaceId;
     readonly name: string;
     readonly fromBefore?: true;
-    readonly light: "dark" | "lantern" | "daylight";
+    readonly light: "dark" | "illuminated" | "ambient";
     readonly exits: readonly {
       readonly name: string;
       readonly taken: boolean;
@@ -25,7 +25,7 @@ export function decodeVisitorPlaces(entries: unknown, at: string): VisitorMapVie
     if ("fromBefore" in place && place.fromBefore !== true)
       throw new ContractDecodeError(`${path}.fromBefore`, "expected true");
     const { light } = place;
-    if (light !== "dark" && light !== "lantern" && light !== "daylight")
+    if (light !== "dark" && light !== "illuminated" && light !== "ambient")
       throw new ContractDecodeError(`${path}.light`, "unknown light");
     const spaceId = decodeOpaqueId(place.spaceId, "SpaceId");
     if (entered.has(spaceId)) throw new ContractDecodeError(path, "duplicate place");

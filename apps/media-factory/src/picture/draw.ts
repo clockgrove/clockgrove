@@ -1,9 +1,10 @@
 // Draws the record as SVG. The bytes depend only on the record and the look file's pieces, so the
 // same record always gives the same picture (docs/adr/2026-12-23-media-factory-svg-pictures.md).
+import { visibleLines } from "@clockgrove/client";
 import type { PaintingScene } from "@clockgrove/contracts";
 import { changes, changesIn, LIGHT, person, seen } from "./alt.js";
 import type { Look, Piece, Point } from "./look.js";
-import type { SeenPerson, SeenThing, View } from "./view.js";
+import { lightCategory, type SeenPerson, type SeenThing, type View } from "./view.js";
 
 const xmlText = (value: string) =>
   value
@@ -74,7 +75,7 @@ function styled(
     }
     for (const name of near) place(name, centre(look.places.get(name)?.at), "place.near");
   }
-  place(view.place, at, scene?.placePiece ?? `place.${view.light}`);
+  place(view.place, at, scene?.placePiece ?? `place.${lightCategory(view.light)}`);
   const token = (key: string, slot: Point, isNew: boolean | undefined) => {
     body.push(image(piece(key), slot, look.token));
     if (isNew)
@@ -161,12 +162,12 @@ function styled(
   things(view.carried, look.slots.carried);
   const captions =
     captionChanges && view.since ? changesIn(view.since, view.light, view.lightWords) : [];
-  if (captions.length > 0) {
-    const lines = lined(
-      `Since your last look: ${captions.join(", ")}`,
-      Math.max(1, width - 2 * EDGE),
-      14,
-    );
+  const details = [
+    ...visibleLines(view),
+    ...(captions.length ? [`Since your last look: ${captions.join(", ")}`] : []),
+  ];
+  if (details.length > 0) {
+    const lines = lined(details.join(" "), Math.max(1, width - 2 * EDGE), 14);
     body.push(...block(lines, EDGE, height, "start"));
     return svg(width, height + blockHeight(lines), body);
   }
@@ -330,6 +331,7 @@ export function plainMap(view: View, sceneOnly = false): string {
           `You carry: ${view.carried.length === 0 ? "nothing" : view.carried.map(seen).join(", ")}`,
         ]),
     `With you: ${view.people.length === 0 ? "no one" : view.people.map(person).join(", ")}`,
+    ...visibleLines(view),
     ...(view.since === undefined ? [] : [`Since your last look: ${changes(view)}`]),
   ].flatMap((words) => lined(words, WIDTH - 2 * EDGE, 14));
   const bottom = tops[2] + rows[2] + 8;

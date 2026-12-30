@@ -1,7 +1,7 @@
 // What a visitor's senses give in a private game and in the shared space alike. It imports neither
 // client, so both can build their decoders from it whichever of them loads first.
 import { ContractDecodeError, nonNegativeInteger, string } from "@clockgrove/contracts/client";
-import { choice, fieldsAt, yes } from "./decode.js";
+import { choice, fieldsAt, list, yes } from "./decode.js";
 
 const fields = fieldsAt("privateGame");
 
@@ -13,6 +13,20 @@ export function positiveInteger(value: unknown, path: string) {
 
 /** How a pack says a name reads in a sentence; absent when the pack declares nothing. */
 export const reading = { proper: yes, article: string };
+
+export const decodeVisibleFacts = list(
+  fields({
+    subject: string,
+    fact: string,
+    value: string,
+    words: string,
+    senses(value: unknown, path: string) {
+      if (!Array.isArray(value) || value.length !== 1 || value[0] !== "sight")
+        throw new ContractDecodeError(path, "expected sight only");
+      return ["sight"] as const;
+    },
+  }),
+);
 
 const light = choice("daylight", "lantern", "dark");
 export function decodePrivateGameLight(value: unknown, path = "light") {

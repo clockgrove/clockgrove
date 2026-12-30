@@ -362,7 +362,9 @@ request as look. In `@clockgrove/client`, call `WorldClient.readVisitorMap(crede
 to receive a `VisitorMapView`. A successful response echoes `version: 1`, `tenantId`,
 `worldId`, `timelineId` and the partition's `spaceId` alongside `places`.
 
-Each place has its own `spaceId`, last observed `name`, `light` (daylight, lantern or dark)
+Living looks use `ambient` for ordinary sight, `illuminated` when a source enables sight and `dark` for no sight. Optional `lightWords` gives the pack's phrase. The place's own light, sky and standing water are separate `visibleFacts` with subject `here`. Other subjects are public handles. Each row has a `fact`, a categorical string `value`, `words` and `senses` containing only `sight`. A look omits the list when empty. The picture compares these same readings between looks. Use `clockgrove pack visible --pack DIR` to inspect possible values by pack id and visitor role.
+
+Each place has its own `spaceId`, last observed `name`, `light` (ambient, illuminated or dark)
 and `exits` in observation order. Entry and departure record the local view. Reading
 the map refreshes only the room where the visitor stands. Darkness reveals no new
 room name and preserves known exits. A first visit in darkness shows `Darkness`.

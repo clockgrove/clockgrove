@@ -1,19 +1,24 @@
 import type { VisitorDeclaration } from "../declaration.js";
-import { forEachEntry, knownIds } from "../errors.js";
-import { flag, roomList } from "../validation/policy-fields.js";
-import { text } from "../validation/shape.js";
+import { fail, forEachEntry, knownIds, readEach } from "../errors.js";
+import { flag, roomList, spokenLine } from "../validation/policy-fields.js";
+import { isRecord, text } from "../validation/shape.js";
 
 declare module "../declaration.js" {
   interface VisitorDeclarations {
     light: {
-      space: "dark" | "lights";
+      policy: "phaseLightWords";
+      space: "dark" | "lights" | "lightWords";
       exit: "lit" | "showsDestination" | "destinationLesson";
       entity: "light";
     };
   }
 }
 declare module "../visitor-policy.js" {
+  interface VisitorPolicy {
+    readonly phaseLightWords?: Readonly<Record<string, string>>;
+  }
   interface VisitorSpace {
+    readonly lightWords?: string;
     readonly dark?: boolean;
     readonly lights?: readonly string[];
   }
@@ -29,7 +34,25 @@ declare module "../visitor-policy.js" {
 
 export const lightDeclaration: VisitorDeclaration<"light"> = {
   id: "light",
+  policy: {
+    phaseLightWords: {
+      read(value, path) {
+        if (!isRecord(value)) return fail("INVALID_POLICY", path, "expected words by phase");
+        const phases = Object.keys(value);
+        return Object.fromEntries(
+          readEach(Object.values(value), (words, index) => {
+            const phase = phases[index]!;
+            const at = `${path}.${phase}`;
+            if (!phase || phase.trim() !== phase)
+              return fail("INVALID_POLICY", at, "expected a phase name");
+            return [phase, spokenLine(words, at)];
+          }),
+        );
+      },
+    },
+  },
   space: {
+    lightWords: { read: spokenLine },
     dark: { order: 10, read: flag },
     lights: {
       order: 20,

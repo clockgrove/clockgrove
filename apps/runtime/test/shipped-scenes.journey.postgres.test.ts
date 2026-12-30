@@ -22,7 +22,8 @@ const painter = "openai/gpt-image-2.6-sunburst";
 const { pictureLookDigest } = pictureSettings();
 const hall: PaintingScene = {
   place: "Lighthouse hall",
-  light: "daylight",
+  light: "ambient",
+  states: ["It is day. The light is bright.", "The sky is open overhead."],
   ways: ["east", "north"],
   things: [
     { name: "Lamp", piece: "thing" },
@@ -159,7 +160,7 @@ it("checks local pairs and serves only matching scenes from the selected release
               [
                 { ways: ["east"] },
                 { things: [] },
-                { light: "lantern" as const },
+                { light: "illuminated" as const },
                 { people: [] },
               ].map((change) => save(pack, { ...hall, ...change })),
             );
@@ -259,7 +260,11 @@ it("paints a manifest match missing from storage and counts the miss", async () 
       JSON.stringify({
         light: "daylight",
         pieces: [
-          { kind: "place", words: "Lighthouse hall" },
+          {
+            kind: "place",
+            words: "Lighthouse hall",
+            states: ["It is day. The light is bright.", "The sky is open overhead."],
+          },
           { kind: "way", words: "north" },
           { kind: "way", words: "east" },
           { kind: "person", words: "Keeper" },

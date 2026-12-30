@@ -158,7 +158,7 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
       const { answer } = inputs[0]!;
       expect(answer).toMatchObject({
         guestId: ada.personaId,
-        light: "daylight",
+        light: "ambient",
         look: { name: "Lighthouse hall", exits: [{ name: "north" }, { name: "east" }] },
       });
       expect(answer.people).toContainEqual(

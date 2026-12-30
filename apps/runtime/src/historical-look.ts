@@ -1,7 +1,7 @@
 import type { StoredEvent } from "@clockgrove/application";
 import type { Narrator, ObjectId, SpaceId } from "@clockgrove/contracts";
 import type { VisitorIdentity, WorldState } from "@clockgrove/domain";
-import { livingLook, visitorsOf } from "@clockgrove/kernel";
+import { livingLook, rosterFacts, visitorsOf } from "@clockgrove/kernel";
 import { guestCitation } from "./guest-citations.js";
 import type { Look, SightedRead } from "./visitor-looks/family.js";
 import { peopleHere, recognisedLook, visiblePeople } from "./visitor-looks/people.js";
@@ -88,7 +88,7 @@ export interface PastLook {
   people: ReturnType<typeof visiblePeople>;
   exits: readonly { id: string; name: string | undefined; to: SpaceId | undefined }[];
   inventory: readonly ObjectId[];
-  light: "dark" | "lantern" | "daylight";
+  light: "dark" | "illuminated" | "ambient";
   burning?: readonly string[];
   narrator?: Narrator;
 }
@@ -118,5 +118,9 @@ export async function describePast(read: Look & SightedRead): Promise<PastLook> 
     }),
     inventory: carried.map((item) => item.id),
     ...lighting,
+    ...rosterFacts(
+      look,
+      people.map((p) => p.id),
+    ),
   };
 }

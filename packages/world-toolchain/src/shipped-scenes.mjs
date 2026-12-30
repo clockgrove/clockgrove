@@ -13,12 +13,14 @@ const sidecar = z.strictObject({
     .strictObject({
       place: name,
       placePiece: name.optional(),
+      light: z.enum(["ambient", "illuminated"]),
       lightWords: name.optional(),
-      light: z.enum(["daylight", "lantern"]),
+      states: z.array(name).optional(),
       ways: z.array(name),
       things: z.array(
         z.strictObject({
           name,
+          states: z.array(name).optional(),
           lit: z.boolean().optional(),
           holder: name.optional(),
           piece: name,
@@ -26,7 +28,12 @@ const sidecar = z.strictObject({
         }),
       ),
       people: z.array(
-        z.strictObject({ name, kind: z.enum(["visitor", "inhabitant"]), piece: name.optional() }),
+        z.strictObject({
+          name,
+          kind: z.enum(["visitor", "inhabitant"]),
+          piece: name.optional(),
+          states: z.array(name).optional(),
+        }),
       ),
     })
     .transform(

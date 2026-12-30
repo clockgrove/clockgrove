@@ -77,7 +77,11 @@ it("points to an offered examination and shows the carried light's actual readin
   const reading = JSON.stringify({
     light: "lantern",
     pieces: [
-      { kind: "place", words: "Chart gallery" },
+      {
+        kind: "place",
+        words: "Chart gallery",
+        states: ["It is day. The light is bright.", "The sky is open overhead."],
+      },
       { kind: "way", words: "Lighthouse hall" },
       { kind: "way", words: "up" },
       { kind: "person", words: "Pilot" },

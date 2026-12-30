@@ -260,7 +260,7 @@ describe("pictures of what a visitor perceives", () => {
       const turn = decodePrivateGameAnswer({
         ...answer,
         living: true,
-        light: "lantern",
+        light: "illuminated",
         inventory,
         look: { ...answer.look, entities },
       });
@@ -268,12 +268,54 @@ describe("pictures of what a visitor perceives", () => {
       if (typeof made === "string") throw new Error(made);
       expect(made.alt.split(".")[0]).toBe(`You are in Lighthouse hall, ${words}`);
       const scene = paintingScene(turn)!;
-      expect(scene.light).toBe("lantern");
+      expect(scene.light).toBe("illuminated");
       const { prompt } = await paintRequest(scene, undefined);
       expect(prompt.split("\n")[0]).toBe(`Paint this one moment of a game, ${words}.`);
       if (entities.length) expect(prompt).toContain('labelled "OpalFlame", a light, burning');
       else expect(prompt).not.toContain("labelled");
     }
+  });
+
+  it("carries visible states into the picture and its changes without naming visitors to the painter", async () => {
+    const visitor = { id: "guest-3", name: "Etta", kind: "visitor" };
+    const state = {
+      subject: visitor.id,
+      fact: "wetness",
+      value: "soaked",
+      words: "They are soaked.",
+      senses: ["sight"],
+    };
+    const water = {
+      subject: "here",
+      fact: "water",
+      value: "deep",
+      words: "There is deep water.",
+      senses: ["sight"],
+    };
+    const turn = decodePrivateGameAnswer({
+      ...decodePrivateGameAnswer(bo3),
+      living: true,
+      light: "ambient",
+      lightWords: "under a pale sky",
+      people: [visitor],
+      visibleFacts: [state],
+    });
+    const picture = createPictures(undefined).picture(turn, { ...turn, visibleFacts: [water] });
+    if (typeof picture === "string") throw new Error(picture);
+    expect(picture.view.visibleFacts).toEqual([state]);
+    expect(picture.view.since?.states).toEqual([
+      "Etta: They are soaked.",
+      "no longer visible at Lighthouse hall: There is deep water.",
+    ]);
+    expect(picture.alt).toContain("You are in Lighthouse hall, under a pale sky.");
+    expect(picture.svg).toContain("Etta: They are soaked.");
+    const scene = paintingScene(turn)!;
+    expect(scene.people).toEqual([
+      { name: "visitor", kind: "visitor", states: ["They are soaked."] },
+    ]);
+    const { prompt } = await paintRequest(scene, undefined);
+    expect(prompt).toContain('named "visitor", with captions ["They are soaked."]');
+    expect(prompt).not.toMatch(/guest-3|Etta|deep water/);
   });
 
   it("gives a world without a look file a plain labelled map that is true", async () => {

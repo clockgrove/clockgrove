@@ -55,13 +55,13 @@ it("keeps the hall and its exits as last seen after carrying the light away", as
     const revision = async () =>
       BigInt(await sql("SELECT revision FROM clockgrove.partition_states"));
     await submit("take", { kind: "pickup", objectId: "beacon.hammer" }, await revision());
-    expect((await map())[0]?.light).toBe("lantern");
+    expect((await map())[0]?.light).toBe("illuminated");
     await submit("north", "north", await revision());
     expect(await map()).toEqual([
       {
         spaceId: "beacon.hall",
         name: "Lighthouse hall",
-        light: "lantern",
+        light: "illuminated",
         exits: [
           { name: "north", taken: true, to: "beacon.gallery" },
           { name: "east", taken: false },
@@ -70,7 +70,7 @@ it("keeps the hall and its exits as last seen after carrying the light away", as
       {
         spaceId: "beacon.gallery",
         name: "Chart gallery",
-        light: "daylight",
+        light: "ambient",
         exits: [
           { name: "south", taken: false, to: "beacon.hall" },
           { name: "up", taken: false },

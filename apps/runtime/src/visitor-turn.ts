@@ -1,3 +1,4 @@
+import { rosterFacts } from "@clockgrove/kernel";
 // Where a visitor of a living world now is, as one answer the factory makes a picture and a sound
 // clip from (issue 2187). It holds what their own look tells and nothing more.
 
@@ -28,7 +29,7 @@ function shelfPrivacy(
   const persona = observer.personaId;
   const personas = people.filter((id) => id !== persona);
   const things = made.map(({ id }) => id);
-  let privateView = lighting.light === "lantern" && carried.some((item) => item.lit);
+  let privateView = lighting.light === "illuminated" && carried.some((item) => item.lit);
   const placed = new Set<string>();
   for (const id of shown.keys()) {
     const seen = inView.get(id)!;
@@ -72,7 +73,8 @@ export async function readVisitorTurn(read: SightedRead): Promise<
   const { visitor, state, sight } = read;
   const base = lookAsVisitor(sight.policy, sight.anchor, state, sight.possessions, sight.observer);
   if (!base.ok) return base;
-  const scene = livingLook({ state, sight, view: base });
+  const perception = { state, sight, view: base };
+  const scene = livingLook(perception);
   const { view, residents, carried, made } = scene;
   const people = await peopleHere({
     ...read,
@@ -120,6 +122,7 @@ export async function readVisitorTurn(read: SightedRead): Promise<
     radio,
     answer: {
       ...livingTurnAnswer(scene, visitor.worldId, sight.observer.personaId, sight.moves, visitors),
+      ...rosterFacts(perception, people),
       ...narratorOf(policy),
     },
   };

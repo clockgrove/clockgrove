@@ -105,7 +105,7 @@ it("warns of danger through play and undoes the confirmed fall alone and with fr
       spaceId: gallery,
       needs: { health: 8300 },
       places: [
-        { spaceId: hall, name: "Lighthouse hall", light: "daylight" },
+        { spaceId: hall, name: "Lighthouse hall", light: "ambient" },
         { spaceId: gallery, name: "Darkness", light: "dark" },
       ],
     },

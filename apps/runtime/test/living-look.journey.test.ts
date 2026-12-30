@@ -198,15 +198,31 @@ it("shows only perceived placements and light to apps and the desk", async () =>
     { ...label("lamp"), lit: false },
   ];
   expect(seen.app.entities).toEqual(things);
-  expect(seen.app.light).toBe("daylight");
+  expect(seen.app.light).toBe("ambient");
+  expect(seen.app.visibleFacts).toEqual(seen.desk.visibleFacts);
+  expect(seen.app.visibleFacts).toContainEqual({
+    subject: "stone",
+    fact: "wetness",
+    value: "soaked",
+    words: "It is soaked through.",
+    senses: ["sight"],
+  });
+  expect(seen.app.visibleFacts?.map((f) => f.subject)).not.toContain("secret");
   expect(seen.desk).toMatchObject({
-    light: "daylight",
+    light: "ambient",
     look: { entities: things },
     inventory: [label("rag")],
   });
   expect(await around({ hidden: true })).toEqual(seen);
   const lit = await around({ dark: true, lit: true });
-  expect(lit.app.light).toBe("lantern");
+  expect(lit.app.light).toBe("illuminated");
+  expect(lit.app.visibleFacts).toContainEqual({
+    subject: "lamp",
+    fact: "burning",
+    value: "burning",
+    words: "It is burning.",
+    senses: ["sight"],
+  });
   expect(lit.app.entities.at(-1)).toEqual({ ...label("lamp"), lit: true });
   expect(lit.desk.look).toMatchObject({ entities: lit.app.entities });
   const held = await around({ lit: true, lampInHand: true });
@@ -236,6 +252,8 @@ it("feels only personal and held conditions without vision", async () => {
     expect(raw.elements).toEqual([{ id: "rag", heat: "hot", wetness: "soaked" }]);
     expect(app.light).toBe("dark");
     expect(app.burning).toBeUndefined();
+    expect(app.visibleFacts).toBeUndefined();
+    expect(desk.visibleFacts).toBeUndefined();
     expect(JSON.stringify(desk)).not.toContain('"lit"');
     expect(JSON.stringify(desk)).not.toContain("stone");
     const none = await around({ ...options, touch: false });

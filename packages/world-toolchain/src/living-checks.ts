@@ -1,6 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 import { AGREED, GAVE_UP, GUEST_PLAYER_ROLES } from "../../domain/src/index.js";
 import { ceilingOf } from "../../kernel/src/index.js";
+import { placeVocabulary } from "../../kernel/src/visitor/visible-place.js";
+import { thingVocabulary, visitorVocabulary } from "../../kernel/src/visitor/visible-things.js";
 import { type CommandSpec, type Options, optionValue } from "../../simulator/cli/args.js";
 import { make } from "../../simulator/cli/commands/make.js";
 import { failed, type Outcome, succeed, usage } from "../../simulator/cli/envelope.js";
@@ -18,6 +20,7 @@ import { playPositions } from "./play-positions.js";
 import { playerState, playReport } from "./play-report.js";
 import { seating } from "./play-starters.js";
 import { type Position, person, playWorld, seededPlayWorld } from "./play-world.js";
+import { visitorPack } from "./visitor-pack.js";
 import { changed, followed, readWin, saveWin, type Win, winName } from "./wins.js";
 
 // Preserve the CLI budget. The pending breadth-first layer still holds complete worlds.
@@ -757,6 +760,18 @@ async function walkthrough(options: Options, playSteps: PlaySteps): Promise<Outc
 }
 
 export function livingCommands(commands: Map<string, CommandSpec>, playSteps: PlaySteps) {
+  commands.set("pack visible", {
+    options: ["--pack"],
+    run: (options) =>
+      readingOption("--pack", async () => {
+        const { policy, state, environment } = await visitorPack(optionValue(options, "--pack"));
+        return succeed({
+          visitor: visitorVocabulary(policy),
+          things: thingVocabulary(policy, state),
+          places: placeVocabulary(policy, state, environment),
+        });
+      }),
+  });
   commands.set("pack make", makeCommand);
   const run = (options: Options) =>
     readingOption("--pack", () => check(options, undefined, playSteps));

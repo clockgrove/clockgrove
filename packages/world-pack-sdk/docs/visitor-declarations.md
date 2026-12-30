@@ -10,7 +10,7 @@ its things.
 1. Write the file. Two `declare module` blocks give the types: the fields it adds, in
    `VisitorDeclarations`, and the fields themselves, on `VisitorPolicy`, `VisitorSpace`,
    `VisitorExit` or `VisitorEntity`. Export `<id>Declaration`, with a reader for each field.
-   `carrying.ts` is a short one to copy, and `light.ts` adds to all but the policy itself.
+   `carrying.ts` is a short one to copy, and `light.ts` adds to all four interfaces.
 2. When an act reads the field, add its type in
    `packages/kernel/src/visitor/declarations/<id>.ts`, on the same interfaces of `visitor/map.ts`.
 

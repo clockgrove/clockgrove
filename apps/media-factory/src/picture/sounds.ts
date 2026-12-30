@@ -3,7 +3,14 @@
 import type { MixedClip, Mixer, MixPart } from "../ports.js";
 import { LIGHT, person, seen } from "./alt.js";
 import { BED_SOUNDS, type Look, type LookSound } from "./look.js";
-import { buildView, decodeAnswer, decodeSeen, type SeenThing, type View } from "./view.js";
+import {
+  buildView,
+  decodeAnswer,
+  decodeSeen,
+  lightCategory,
+  type SeenThing,
+  type View,
+} from "./view.js";
 
 /** Decision (#1948): ten seconds tell a returning player how their world is. */
 export const CLIP_SECONDS = 10;
@@ -49,7 +56,7 @@ function names(entries: readonly { readonly name: string }[]): string {
  * their own. Each part's name is the fact, in the alt text's words.
  */
 export function chooseSounds(view: View, sounds: ReadonlyMap<string, LookSound>): Chosen[] {
-  const bed = `light.${view.light}`;
+  const bed = `light.${lightCategory(view.light)}`;
   const chosen: Chosen[] = [
     {
       key: bed,

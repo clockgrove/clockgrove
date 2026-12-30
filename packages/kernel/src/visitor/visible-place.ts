@@ -1,0 +1,113 @@
+import type { SpaceId } from "@clockgrove/contracts";
+import type { EnvironmentPolicy, WorldState } from "@clockgrove/domain";
+import { type CarryingMap, visitorFactRecord } from "./loads.js";
+import type { VisitorMap } from "./map.js";
+import { factInWords } from "./plain-facts.js";
+import { visitorSpace } from "./rooms.js";
+import { placeElementFacts } from "./sensed-facts.js";
+
+function exposure(policy: CarryingMap, state: WorldState, id: string) {
+  const sky = visitorFactRecord(policy, id, "sky");
+  const light = visitorFactRecord(policy, id, "light");
+  const covered = sky?.value === "covered" || state.elements?.covered?.includes(id);
+  const open = !sky?.secret && !covered;
+  const phase = open && !light && state.environment?.phase;
+  const phrases = policy.phaseLightWords;
+  const words = light?.secret
+    ? undefined
+    : (visitorSpace(policy, id)?.lightWords ??
+      (phase && phrases && Object.hasOwn(phrases, phase) ? phrases[phase] : undefined));
+  return { sky, light, open, words };
+}
+
+/** A pack's phrase for the room line, independent of the visitor's means of seeing. */
+export function placeLightWords(policy: VisitorMap, state: WorldState, spaceId: SpaceId) {
+  return exposure(policy, state, spaceId).words;
+}
+
+function conditions(
+  policy: CarryingMap,
+  state: WorldState,
+  id: string,
+  environment?: EnvironmentPolicy,
+) {
+  const { sky, light, open, words } = exposure(policy, state, id);
+  const conditions: { fact: string; value: string; words: string; values: readonly string[] }[] =
+    [];
+  if (!light?.secret && typeof light?.value === "string") {
+    const value = light.value;
+    conditions.push({
+      fact: "light",
+      value,
+      words: words ? `You are ${words}.` : factInWords("light", value).words,
+      values: [value],
+    });
+  } else if (!light && open && state.environment) {
+    const { phase, lightBand } = state.environment;
+    conditions.push({
+      fact: "light",
+      value: lightBand,
+      words: words ? `You are ${words}.` : `It is ${phase}. The light is ${lightBand}.`,
+      values: [...new Set(environment?.phases.map((item) => item.lightBand) ?? [lightBand])],
+    });
+  }
+
+  const elements = placeElementFacts(policy, state, id, ["sight"]);
+  const currentSky =
+    elements.find(({ fact }) => fact === "sky")?.value ??
+    (open && state.environment ? "clear" : undefined);
+  if (!sky?.secret && typeof currentSky === "string") {
+    const fixed =
+      sky?.value === "sun" ||
+      sky?.value === "rain" ||
+      state.elements?.fixedSkies?.some(([space]) => space === id);
+    conditions.push({
+      fact: "sky",
+      value: currentSky,
+      words: factInWords("sky", currentSky).words,
+      values: open && !fixed ? ["clear", "rain"] : [currentSky],
+    });
+  }
+  const water = elements.find(({ fact }) => fact === "water");
+  if (water && typeof water.value === "string") {
+    const body = state.elements?.waters?.find((item) => item.spaceId === id);
+    const values = body
+      ? [
+          ...new Set(
+            body.levels.map((_, level) =>
+              level === 0 ? "none" : level >= body.deepAt ? "deep" : "shallow",
+            ),
+          ),
+        ]
+      : [water.value];
+    conditions.push({ fact: "water", value: water.value, words: water.words, values });
+  }
+  return conditions;
+}
+
+/** Conditions for an observer who can see the current place. */
+export function visiblePlace(policy: VisitorMap, state: WorldState, spaceId: SpaceId) {
+  return conditions(policy, state, spaceId).map(({ fact, value, words }) => ({
+    subject: "here",
+    fact,
+    value,
+    words,
+    senses: ["sight"] as const,
+  }));
+}
+
+/** All public place readings available over the pack's day and weather cycle. */
+export function placeVocabulary(
+  policy: VisitorMap,
+  state: WorldState,
+  environment?: EnvironmentPolicy,
+): Record<string, Record<string, readonly string[]>> {
+  return Object.fromEntries(
+    policy.spaces.map(({ id }) => [
+      id,
+      Object.fromEntries(
+        conditions(policy, state, id, environment).map(({ fact, values }) => [fact, values]),
+      ),
+    ]),
+  );
+}

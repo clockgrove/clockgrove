@@ -175,21 +175,27 @@ export interface LightSource {
   readonly lit?: boolean;
 }
 
-/** Living worlds use the lantern category for any light a visitor can see by. */
+export type PictureLight = "daylight" | "lantern" | "dark" | "ambient" | "illuminated";
+
+/** A living look may name the light, or leave it to a visible source. */
 export function pictureLighting({
   living,
   light,
+  lightWords,
   inventory,
   look,
 }: {
   readonly living?: true;
-  readonly light: "daylight" | "lantern" | "dark";
+  readonly light: PictureLight;
+  readonly lightWords?: string;
   readonly inventory?: readonly LightSource[];
   readonly look:
     | { readonly ok: false }
     | { readonly ok: true; readonly entities: readonly LightSource[] };
 }) {
-  if (!living || light !== "lantern" || !look.ok) return {};
+  if (!living || light === "dark" || !look.ok) return {};
+  if (lightWords) return { lightWords };
+  if (light !== "illuminated") return {};
   const source = inventory?.find((item) => item.lit) ?? look.entities.find((item) => item.lit);
   return { lightWords: source ? `by the light of ${sentenceName(source)}` : "in the light" };
 }

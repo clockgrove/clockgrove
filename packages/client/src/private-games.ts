@@ -18,6 +18,7 @@ import {
   decodeHeardSound,
   decodePrivateGameLight,
   decodePrivateGamePerson,
+  decodeVisibleFacts,
   positiveInteger,
   reading,
 } from "./perceived.js";
@@ -637,14 +638,14 @@ export const decodePerformed = fields({
 const player = { gameId: string, guestId: string };
 const score = { score: integer };
 const scoreDetails = { ...assisted, maximumScore: positiveInteger, rank: string };
-export const decodePrivateGameAnswer = fields(
+const readAnswer = fields(
   {
     ...player,
     ...score,
     turn: nonNegativeInteger,
     outcome: choice("playing", "won"),
     look,
-    light: decodePrivateGameLight,
+    light: choice("daylight", "lantern", "ambient", "illuminated", "dark"),
     inventory: list(
       fields({ id: string, name: string, description: string }, { lit: boolean, ...reading }),
     ),
@@ -653,6 +654,8 @@ export const decodePrivateGameAnswer = fields(
   {
     ...scoreDetails,
     living: yes,
+    visibleFacts: decodeVisibleFacts,
+    lightWords: string,
     /**
      * In a private game: how many times the visitor has changed place so far. Equal in two answers,
      * they were given in the same place, though the dark names none.
@@ -750,6 +753,17 @@ export const decodePrivateGameAnswer = fields(
     ),
   },
 );
+export function decodePrivateGameAnswer(value: unknown, path = "privateGame") {
+  const answer = readAnswer(value, path);
+  if (answer.living) {
+    literal(answer.light, ["ambient", "illuminated", "dark"], `${path}.light`);
+  } else {
+    decodePrivateGameLight(answer.light, `${path}.light`);
+    if (answer.visibleFacts || answer.lightWords !== undefined)
+      throw new ContractDecodeError(path, "expected a living answer");
+  }
+  return answer;
+}
 export type PrivateGameAnswer = ReturnType<typeof decodePrivateGameAnswer>;
 
 export const decodePrivateGameStart = fields(
