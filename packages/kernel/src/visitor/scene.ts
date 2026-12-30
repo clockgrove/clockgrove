@@ -156,11 +156,11 @@ function look(
   possessions: readonly Possession[],
   holders: HolderLookup | undefined,
   observer: VisitorObserver | "public",
-  prepared?: ReturnType<typeof indexedItems>,
+  prepared?: { items: ReturnType<typeof indexedItems>; room: VisitorMap["spaces"][number] },
 ): Look {
   if (anchor === null) return notJoined;
   const visitor = observer === "public" ? undefined : observer;
-  const current = visitorSpace(policy, anchor);
+  const current = prepared?.room ?? visitorSpace(policy, anchor);
   if (!current) return unknownSpace;
   if (current.denyEntry !== undefined) return entryDenial(current.denyEntry);
   const {
@@ -214,7 +214,7 @@ function look(
       : undefined;
   const groups = new Set<string>();
   const local = new Map<string, WorldEntity>();
-  const items = prepared ?? indexedItems(policy);
+  const items = prepared?.items ?? indexedItems(policy);
   const visible = visitorInView(
     policy,
     { state, possessions },
@@ -351,21 +351,21 @@ export function lookAsVisitorOnLiveWorld(
   observer: VisitorObserver | "public",
 ): Look {
   if (anchor === null) return notJoined;
+  const room = visitorSpace(policy, anchor);
+  if (!room) return unknownSpace;
   const items = indexedItems(policy);
+  const prepared = { items, room };
   const place = live.place({
     spaces: lookSpaces(policy, anchor),
-    referenced:
-      visitorSpace(policy, anchor)?.darkWhen?.flatMap((when) =>
-        "thing" in when ? [when.thing] : [],
-      ) ?? [],
+    referenced: room.darkWhen?.flatMap((when) => ("thing" in when ? [when.thing] : [])) ?? [],
     fastenings: policy.fastenings,
     ...(items.hides && {
       personas: live.visitors.standing(anchor).map((body) => body.personaId),
     }),
   });
-  if (place === undefined) return look(policy, anchor, live.state, [], holders, observer, items);
+  if (place === undefined) return look(policy, anchor, live.state, [], holders, observer, prepared);
   try {
-    return look(policy, anchor, place.state, [], holders, observer, items);
+    return look(policy, anchor, place.state, [], holders, observer, prepared);
   } finally {
     place.release();
   }
