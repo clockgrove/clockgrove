@@ -118,7 +118,7 @@ import type { DecisionDraft, ScheduledKernelInput } from "../transition.js";
 import { withAmounts } from "../visitor/amounts.js";
 import { isAsh, usableResource } from "../visitor/ash.js";
 import { visitorsOf } from "../visitor/bodies.js";
-import { destinationHeld } from "../visitor/fastenings.js";
+import { destinationHeld, passageHeld } from "../visitor/fastenings.js";
 import { settleHarm } from "../visitor/harm.js";
 import { residentTracks } from "../visitor/resident-tracks.js";
 import { beliefActAt } from "./belief-acts.js";
@@ -526,17 +526,21 @@ export function runWorld(
       for (const actor of leaving) integrateActor(actor, at);
       for (const { type, payload } of brokenOff) emit(event(type, promise.deadline, payload));
       const kept = event("social.promise-kept", promise.deadline, promise);
+      const actor = objectsOf(current(), promise.promisorId);
+      // A way held shut since the request leaves the choice to the destination walk.
+      const exit = task?.exit;
+      const blocked =
+        exit &&
+        actor &&
+        input.passages &&
+        passageHeld(input.passages, current(), actor.spaceId, exit);
       emit(
         task && input.ground
           ? {
               ...kept,
-              ...residentTracks(
-                input.ground,
-                current(),
-                objectsOf(current(), promise.promisorId),
-                task.spaceId,
-                task.carried,
-              ),
+              ...residentTracks(input.ground, current(), actor, task.spaceId, task.carried, {
+                exit: blocked ? undefined : exit,
+              }),
             }
           : kept,
       );

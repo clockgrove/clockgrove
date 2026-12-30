@@ -333,6 +333,11 @@ function scoped(
 /** The answer to message `x` is stored as `x:reply`, so a client message ID may not end with it. */
 export const REPLY_MESSAGE_ID_SUFFIX = ":reply";
 
+/** Stored actor reply ID for a conversation input. */
+export function replyMessageId(inputMessageId: string): string {
+  return `${inputMessageId}${REPLY_MESSAGE_ID_SUFFIX}`;
+}
+
 /** Begins the id of a turn that answers a guest's Talk, which the server works out and nobody sends. */
 export const GUEST_TALK_ID_PREFIX = "guest-talk:";
 

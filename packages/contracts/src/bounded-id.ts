@@ -1,7 +1,7 @@
 import { ContractDecodeError, string } from "./validation.js";
 
-// Inspector and conversation IDs share the 1,024-octet bound (0022, 0031).
-const MAX_ID_OCTETS = 1024;
+/** UTF-8 byte limit for stored IDs (inspector and conversations, 0022 and 0031). */
+export const MAX_ID_OCTETS = 1024;
 const encoder = new TextEncoder();
 
 /** A stored ID, reserving space for any suffix that the writer will append. */

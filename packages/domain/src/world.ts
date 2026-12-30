@@ -77,7 +77,7 @@ import { remainingHolds } from "./holding-for.js";
 import { type Elsewhere, NOTHING_ELSEWHERE } from "./lifecycle/lifecycle.js";
 import { isSealedLifecycleLineage, sealLifecycleLineage } from "./lifecycle/sealed-lineage.js";
 import { validateOrdersAt } from "./orders.js";
-import { withoutLiftsOf } from "./people.js";
+import { recordColdCrossings, withoutLiftsOf } from "./people.js";
 import { validatePromisesAt } from "./promises.js";
 import type { PurchaseEventData } from "./purchase.js";
 import type { RandomDrawMetadata } from "./random.js";
@@ -906,7 +906,9 @@ function ownChanged(
  * `createWorldState`, so a refusal is the one a whole check gives.
  */
 function nextWorldState(before: WorldState, reduced: WorldState): WorldState {
-  const candidate = remainingHolds(before, remainingGifts(before, bracesAfter(before, reduced)));
+  const candidate = recordColdCrossings(
+    remainingHolds(before, remainingGifts(before, bracesAfter(before, reduced))),
+  );
   if (!validatedOwnedStates.has(before) || !canonicalOwnedStates.has(before))
     return createWorldState(candidate);
   const own = ownChanged(before.entities, candidate.entities);

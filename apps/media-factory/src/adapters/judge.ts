@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { MAX_ID_OCTETS } from "@clockgrove/contracts";
 import type { DecisionRequest, ModelAttribution, ModelGateway } from "@clockgrove/model-gateway";
 import type { Judge } from "../ports.js";
 
@@ -6,7 +7,7 @@ import type { Judge } from "../ports.js";
 // runtime's `featureCallId` does.
 function callId(id: string): string {
   const bytes = new TextEncoder().encode(id);
-  return bytes.byteLength <= 1024
+  return bytes.byteLength <= MAX_ID_OCTETS
     ? id
     : `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 }

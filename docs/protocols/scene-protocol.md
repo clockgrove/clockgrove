@@ -658,8 +658,8 @@ Identical retries replay stored receipts.
 ### Say
 
 `POST /v1/runtime/say` makes an actor speak a scripted public line; it is not private Talk. Body:
-`version` `1`, the four scope IDs, `messageId` (1 to 1024 UTF-8 bytes, no outer whitespace, fresh),
-`actorId` (must declare a conversation mode), `text` (not blank, at most 1024 UTF-8 bytes), and
+`version` `1`, the four scope IDs, `messageId` (fresh, trimmed, 1–1024 UTF-8 bytes per `MAX_ID_OCTETS`),
+`actorId` (declares a conversation mode), `text` (not blank, at most 1024 UTF-8 bytes), and
 optional `channel` (opaque), `threadId`, `ingress` (channel adapters).
 
 `200` answers `{type: "public_say", speech, attribution, audience?}`:

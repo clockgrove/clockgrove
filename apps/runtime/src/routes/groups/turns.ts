@@ -142,7 +142,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
               !textOnly &&
               (asked === "painting" || asked === "pictures" || asked === "both") &&
               (shows === "pictures" || shows === "both")
-                ? await shippedPainting(factory, answer, grant).catch(() => [
+                ? await shippedPainting(factory, scope, answer, grant).catch(() => [
                     { type: "text" as const, text: "Painting unavailable." },
                   ])
                 : undefined;

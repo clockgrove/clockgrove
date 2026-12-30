@@ -198,12 +198,21 @@ const vitals = z.strictObject({
   healthRemainder: remainder,
   integratedAt: z.bigint().min(0n).max(SPATIAL_MAX_TIME),
   illness: id.optional(),
+  illnessSigns: z
+    .array(z.enum(["hungry", "thirsty", "wet"]))
+    .min(1)
+    .max(3)
+    .readonly()
+    .optional(),
   thresholds: z
     .strictObject({
       hungry: crossing,
       thirsty: crossing,
       wet: crossing,
       uncomfortable: crossing,
+      cold: crossing,
+      ill: crossing,
+      hurt: crossing,
       critical: crossing,
       fatal: crossing,
     })
@@ -217,7 +226,13 @@ const playerNeedsSchema = vitals
       .array(id)
       .refine((ids) => ids.every((one, i) => !i || ids[i - 1]! < one))
       .readonly(),
-    injury: z.strictObject({ cause: id, lasting: z.boolean() }).optional(),
+    injury: z
+      .strictObject({
+        cause: id,
+        lasting: z.boolean(),
+        sign: z.enum(["impact", "immersion"]).optional(),
+      })
+      .optional(),
     treatedBy: id.optional(),
     diedBy: id.optional(),
   })

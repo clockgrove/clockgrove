@@ -75,10 +75,18 @@ END $$;
 
 CREATE OR REPLACE FUNCTION clockgrove.player_media_report(t text,w text) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
-DECLARE worlds text[] := clockgrove.media_account_worlds(t,w);
+DECLARE
+  town text := clockgrove.governing_world(t,w);
+  worlds text[] := clockgrove.media_account_worlds(t,w);
 BEGIN
   PERFORM clockgrove.require_media_account(t,w);
   RETURN jsonb_build_object(
+    'paintings',clockgrove.media_totals(t,town,'painting'),
+    'sounds',clockgrove.media_totals(t,town,'sound'),
+    'scenes',coalesce((SELECT jsonb_agg(ranked ORDER BY asks DESC,place,light,scene) FROM (
+      SELECT place,light,scene,sum(asks) AS asks FROM clockgrove.media_shelf
+        WHERE tenant_id=t AND world_id=town AND kind='painting' AND holder IS NULL AND state='kept'
+        GROUP BY place,light,scene) ranked),'[]'),
     'counts',coalesce((SELECT jsonb_object_agg(outcome,held) FROM (
       SELECT outcome,sum(total) AS held FROM clockgrove.player_media_counts
         WHERE tenant_id=t AND world_id=ANY(worlds) GROUP BY outcome) summed),'{}'),
