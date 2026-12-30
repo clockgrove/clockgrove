@@ -89,16 +89,15 @@ async function removeFence(connectionString, source, report) {
 
 export class ActivationUnknownError extends Error {}
 
-async function installFence(client, temporary) {
-  const allowAfterDisconnect = temporary
-    ? `IF pg_catalog.pg_try_advisory_xact_lock_shared(pg_catalog.hashtext('clockgrove.retire')) THEN
-         RETURN NULL;
-       END IF;`
-    : "";
+async function installFence(client) {
+  await client.query("BEGIN");
+  await client.query("SELECT pg_advisory_lock(hashtext('clockgrove.retire'))");
   await client.query(`CREATE FUNCTION clockgrove.reject_retired_write() RETURNS trigger
   LANGUAGE plpgsql AS $body$
   BEGIN
-    ${allowAfterDisconnect}
+    IF pg_catalog.pg_try_advisory_xact_lock_shared(pg_catalog.hashtext('clockgrove.retire')) THEN
+      RETURN NULL;
+    END IF;
     RAISE EXCEPTION 'database retired by deployment' USING ERRCODE = '25006';
   END $body$;
   REVOKE ALL ON FUNCTION clockgrove.reject_retired_write() FROM PUBLIC;
@@ -116,20 +115,12 @@ async function installFence(client, temporary) {
   END $freeze$`);
 }
 
-// Both the opener and a fresh observer take this lock. A lost COMMIT
-// response must never send traffic back after candidate writes were possible.
-async function candidateTransaction(connectionString, operation) {
-  const client = recoveryClient(connectionString);
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    await client.query("SELECT pg_advisory_xact_lock(hashtext('clockgrove.retire'))");
-    const result = await operation(client);
-    assert.equal((await client.query("COMMIT")).command, "COMMIT");
-    return result;
-  } finally {
-    await client.end().catch(() => {});
-  }
+async function markRetired(client) {
+  await client?.query(`CREATE OR REPLACE FUNCTION clockgrove.reject_retired_write() RETURNS trigger
+    LANGUAGE plpgsql AS $body$
+    BEGIN
+      RAISE EXCEPTION 'database retired by deployment' USING ERRCODE = '25006';
+    END $body$`);
 }
 
 export async function withReleaseLock(connectionString, operation, report = console.error) {
@@ -137,6 +128,7 @@ export async function withReleaseLock(connectionString, operation, report = cons
   // locks must follow the live binding, which can point to either database.
   const client = new Client({ connectionString });
   let writer;
+  let candidate;
   let frozenSource;
   let lost = false;
   client.on("error", () => {
@@ -152,25 +144,23 @@ export async function withReleaseLock(connectionString, operation, report = cons
     return await operation({
       async fenceCandidate(database) {
         const owner = databaseConnections({ owner: connectionString }, database).owner;
-        await candidateTransaction(owner, (client) => installFence(client, false));
-        return async () => {
-          try {
-            await candidateTransaction(owner, (client) =>
-              client.query("DROP FUNCTION clockgrove.reject_retired_write() CASCADE"),
+        candidate = recoveryClient(owner);
+        await candidate.connect();
+        await installFence(candidate);
+        assert.equal((await candidate.query("COMMIT")).command, "COMMIT");
+        return {
+          verify: () => candidate.query("SELECT 1"),
+          retire: () => markRetired(candidate),
+          async open() {
+            // Once traffic is committed, cleanup failure cannot justify rollback.
+            await candidate.end().catch(() => {});
+            candidate = undefined;
+            await removeFence(owner, database, report).catch(() =>
+              report(
+                `temporary write triggers remain on database ${database} until the next deploy`,
+              ),
             );
-          } catch (error) {
-            const closed = await candidateTransaction(owner, async (client) => {
-              const result = await client.query(
-                "SELECT to_regprocedure('clockgrove.reject_retired_write()') IS NOT NULL AS closed",
-              );
-              return result.rows[0].closed;
-            }).catch(() => {
-              throw new ActivationUnknownError(
-                `verify write access on database ${database} before recovery`,
-              );
-            });
-            if (closed) throw error;
-          }
+          },
         };
       },
       async freeze(source) {
@@ -181,25 +171,16 @@ export async function withReleaseLock(connectionString, operation, report = cons
           lost = true;
         });
         await writer.connect();
-        await writer.query("BEGIN");
-        await writer.query("SELECT pg_advisory_lock(hashtext('clockgrove.retire'))");
         // Stage the fence before anyone queues behind our locks. pg_dump sees
         // only committed objects, so the candidate never inherits the triggers.
-        await installFence(writer, true);
+        await installFence(writer);
       },
       // Expose the triggers while the session still owns the exclusive lock.
       // If this session dies before publication, writers can share the lock.
       async retireSource() {
         if (writer) assert.equal((await writer.query("COMMIT")).command, "COMMIT");
       },
-      async markRetired() {
-        // Replace the function in one autocommit statement while still fenced.
-        await writer?.query(`CREATE OR REPLACE FUNCTION clockgrove.reject_retired_write() RETURNS trigger
-          LANGUAGE plpgsql AS $body$
-          BEGIN
-            RAISE EXCEPTION 'database retired by deployment' USING ERRCODE = '25006';
-          END $body$`);
-      },
+      markRetired: () => markRetired(writer),
       async resumeSource(source = frozenSource) {
         if (!source) return;
         // COMMIT may have succeeded even if its connection died before acknowledgement.
@@ -215,6 +196,7 @@ export async function withReleaseLock(connectionString, operation, report = cons
       },
     });
   } finally {
+    await candidate?.end().catch(() => {});
     await writer?.end().catch(() => {});
     await client.end().catch(() => {});
   }

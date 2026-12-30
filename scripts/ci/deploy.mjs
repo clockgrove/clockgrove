@@ -1036,9 +1036,9 @@ export async function activateRelease(previous, publish, restore, lock, destinat
       else output.error("write fence recovery failed; verify serving database");
     }
   };
-  let openCandidate;
+  let candidateFence;
   try {
-    if (destination) openCandidate = await lock.fenceCandidate(destination);
+    if (destination) candidateFence = await lock.fenceCandidate(destination);
     await lock?.retireSource();
   } catch (error) {
     // No traffic has moved. Even an unacknowledged commit needs undoing.
@@ -1048,15 +1048,23 @@ export async function activateRelease(previous, publish, restore, lock, destinat
   try {
     await publish();
     await lock?.markRetired();
-    await openCandidate?.();
   } catch (error) {
-    if (error instanceof ActivationUnknownError) throw error;
     if (previous) {
-      await restore(previous.version);
+      try {
+        // A disconnected candidate may already have accepted writes.
+        await candidateFence?.verify();
+        await restore(previous.version);
+      } catch (cause) {
+        throw new ActivationUnknownError("Worker restore uncertain; verify serving binding", {
+          cause,
+        });
+      }
       await resume();
+      await candidateFence?.retire();
     }
     throw error;
   }
+  await candidateFence?.open();
 }
 
 /** Deploys DEPLOY_WORLD's DEPLOY_ENVIRONMENT; returns the deployment record and the environment. */

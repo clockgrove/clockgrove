@@ -179,6 +179,7 @@ it.each(["rollback", "failed disposable deploy"])(
                 const pid = (await stale.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
                 const write = "UPDATE clockgrove_birth.world_start_rules SET worlds_per_person = 2";
                 type ReleaseLock = {
+                  fenceCandidate(name: string): Promise<unknown>;
                   freeze(name: string): Promise<void>;
                   verify(): Promise<void>;
                   retireSource(): Promise<void>;
@@ -265,6 +266,34 @@ it.each(["rollback", "failed disposable deploy"])(
                   },
                 );
                 expect((await stale.query(write)).rowCount).toBe(1);
+                // Simulate runner loss after the candidate has taken traffic.
+                await withReleaseLock(primary.toString(), async (lock: ReleaseLock) => {
+                  await lock.fenceCandidate(destination);
+                  await expect(candidate.query(write)).rejects.toMatchObject({ code: "25006" });
+                });
+                expect((await candidate.query(write)).rowCount).toBe(1);
+                await withReleaseLock(primary.toString(), (lock: ReleaseLock) =>
+                  lock.resumeSource(destination),
+                );
+                await expect(
+                  withReleaseLock(primary.toString(), (lock: ReleaseLock) =>
+                    deploy.activateRelease(
+                      { version: "earlier" },
+                      async () => {
+                        throw new Error("routing");
+                      },
+                      async () => {
+                        throw new Error("restore");
+                      },
+                      lock,
+                      destination,
+                    ),
+                  ),
+                ).rejects.toThrow("Worker restore uncertain");
+                expect((await candidate.query(write)).rowCount).toBe(1);
+                await withReleaseLock(primary.toString(), (lock: ReleaseLock) =>
+                  lock.resumeSource(destination),
+                );
                 for (const failure of ["commit response", "routing"]) {
                   await withReleaseLock(primary.toString(), async (lock: ReleaseLock) => {
                     await lock.freeze(source);
