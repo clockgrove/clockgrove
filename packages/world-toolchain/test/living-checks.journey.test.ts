@@ -135,9 +135,8 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
       result: "win",
       when: retrieval
         ? { is: "player-holds", thing: "beacon.hammer" }
-        : { is: "player-in", space: "beacon.tower" },
+        : { is: "player-in", space: loop ? "beacon.gallery" : "beacon.tower" },
     };
-    if (loop) goal.when.space = "beacon.gallery";
     await rm(join(cwd, "resources"), { recursive: true, force: true });
     await writePack(
       cwd,
