@@ -1,7 +1,7 @@
+import { MADE, withMade } from "./made.js";
 import { definePlayTool, refuse } from "./play.js";
 import { sharedRun } from "./played-acts.js";
 import { FILE_WORDS, text } from "./schema.js";
-import { MADE, withMade } from "./shared-play.js";
 
 definePlayTool({
   name: "play_notebook",

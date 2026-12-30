@@ -1,4 +1,3 @@
-import type { Narrator } from "@clockgrove/contracts";
 import type { JsonSchemaType } from "@modelcontextprotocol/server";
 import type { ShownFile } from "./opened-file.js";
 import type { Fields } from "./schema.js";
@@ -11,9 +10,8 @@ import type { Fields } from "./schema.js";
 export interface GuestFamilies {}
 
 /** What a shared look shows beside its `actions`. Each family's file adds the fields it gives. */
-export interface GuestLook {
-  readonly narrator?: Narrator;
-}
+// biome-ignore lint/suspicious/noEmptyInterface: each family's file adds its fields
+export interface GuestLook {}
 
 /**
  * Where a part goes among every family's parts of its sort, lowest first; clients see that order.

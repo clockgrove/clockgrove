@@ -1,4 +1,4 @@
-import { decodeCanonicalNode, encodeCanonicalNode, type Narrator } from "@clockgrove/contracts";
+import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/contracts";
 import { LIVING_REPORT_META, type LivingInputs, livingAnswers } from "@clockgrove/contracts/client";
 import { sha256Hex } from "@clockgrove/kernel";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
@@ -24,6 +24,7 @@ import {
   namedParts,
 } from "./listed-families.js";
 import { lookActs } from "./look-acts.js";
+import { MADE } from "./made.js";
 import type { ShownFile } from "./opened-file.js";
 import {
   committedOutcome,
@@ -369,7 +370,6 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     });
     const look = {
       ...(Object.fromEntries(shown) as unknown as GuestLook),
-      ...(seen.narrator !== undefined && { narrator: seen.narrator as Narrator }),
       actions: lookActs(seen),
     };
     for (const family of guestFamilies) family.look?.remember?.(look, seen);
@@ -957,17 +957,6 @@ async function withOpened(
   // Deleted since the play: nothing in the answer may still hold its words.
   const kept = gone ? withoutPlayed(result, outcome.eventId, gone.words) : result;
   return { result: { ...kept, media }, ...(shown && { shown }) };
-}
-
-/** Pictures or sound a tool made itself, sent after its answer and never kept in it. */
-export const MADE = Symbol("made");
-/** `result` with the blocks of a media answer of the world's turn route. */
-export async function withMade(shared: SharedPlay, token: string, result: Fields, asked: Fields) {
-  const { content } = await shared.required("runtime", "/v1/runtime/visitors/turn", token, {
-    scope: { version: 1, ...(await shared.authorizedScope(token)) },
-    ...asked,
-  });
-  return { ...result, [MADE]: list(content) };
 }
 
 /** Defines one `shared_*` tool: its refusals answered as the tool's error, its result as structured content. */

@@ -1,6 +1,6 @@
+import { MADE, withMade } from "./made.js";
 import { definePlayTool, refuse } from "./play.js";
 import { text } from "./schema.js";
-import { MADE, withMade } from "./shared-play.js";
 
 const count = { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER } as const;
 
