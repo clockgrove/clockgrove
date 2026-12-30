@@ -403,7 +403,10 @@ function compareKey(aId: string, aVersion: number, bId: string, bVersion: number
 
 class BindingFailed extends Error {}
 
-type Env = Map<string, RuleValue>;
+interface Env {
+  readonly variables: Map<string, RuleValue>;
+  readonly commons: unknown;
+}
 type ConditionValue = { readonly path: string; readonly value: RuleValue };
 
 function evalExpr(
@@ -429,9 +432,17 @@ function readExpr(
     case "literal":
       return expr.value;
     case "variable": {
-      const v = env.get(expr.name);
+      const v = env.variables.get(expr.name);
       if (v === undefined) throw new BindingFailed();
       return v;
+    }
+    case "setting": {
+      const settings = isRecord(env.commons) && env.commons["settings"];
+      const entry =
+        Array.isArray(settings) &&
+        settings.find((one: unknown) => isRecord(one) && one["settingId"] === expr.settingId);
+      if (!isRecord(entry) || typeof entry["optionId"] !== "string") throw new BindingFailed();
+      return entry["optionId"];
     }
     case "field": {
       if (payload === null || !Object.hasOwn(payload, expr.name)) throw new BindingFailed();
@@ -618,6 +629,7 @@ function evaluateRule(
   traceOut: RuleTraceEntry[],
   intentsOut: RuleCommandIntent[],
   captureEvidence: boolean,
+  commons: unknown,
   suppression?: RuleSuppression["reason"],
 ): void {
   if (firings.length === 0) return;
@@ -669,7 +681,7 @@ function evaluateRule(
       pending.push(entry(firing, ordinal, "cooldown"));
       return;
     }
-    const env: Env = new Map(firing.variables);
+    const env: Env = { variables: new Map(firing.variables), commons };
     const bindings: { name: string; value: RuleValue }[] | null = captureEvidence ? [] : null;
     let condition: ConditionValue[] | null = null;
     const note = (outcome: RuleTraceOutcome): void => {
@@ -678,7 +690,7 @@ function evaluateRule(
     try {
       for (const binding of rule.bindings) {
         const value = evalExpr(binding.expression, env, firing.payload);
-        env.set(binding.name, value);
+        env.variables.set(binding.name, value);
         bindings?.push({ name: binding.name, value });
       }
       if (rule.condition !== null) {
@@ -886,7 +898,17 @@ function run(input: unknown, captureEvidence: boolean): EvaluateRulesResult {
         suppression?.ruleIds === undefined || suppression.ruleIds.has(g.rule.id)
           ? suppression?.reason
           : undefined;
-      evaluateRule(g.rule, g.firings, depth, lastBy, trace, intents, captureEvidence, reason);
+      evaluateRule(
+        g.rule,
+        g.firings,
+        depth,
+        lastBy,
+        trace,
+        intents,
+        captureEvidence,
+        p.transition.after["commons"],
+        reason,
+      );
     }
     cursor = at;
     if (size > 0) evaluatedThrough = at;

@@ -10,6 +10,8 @@ read the clock or random streams.
 
 ## Who may do what
 
+Omitted role lists default to `world-member`. A declared list replaces that default.
+
 - Builders (a role in `builderRoles`) may `claim`, `keep`, `release`, `build`, `describe`, `share` and
   `access`.
   Otherwise the action is refused with `not-builder`. An owner without the role, given a share, may still
@@ -80,6 +82,8 @@ the voted option or else `initial`. A setting can have only one open proposal at
 counts as a yes vote. Each resident may vote once. A proposal passes when yes votes reach `quorum` and
 outnumber no votes. It fails when no votes reach `quorum` and are at least as many as yes votes.
 Otherwise it stays open. When a proposal passes, its option becomes the setting's current option.
+Looks show each setting's id, name, selected option id and label. Resident decisions read the
+current names and labels in their bounded context. Only `hours` settings affect entry.
 
 ## Opening hours and the overlay
 

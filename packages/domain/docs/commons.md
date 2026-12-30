@@ -7,7 +7,7 @@ kernel decides whether a fact may happen, so applying a fact needs no policy.
 
 ## State
 
-`WorldState.commons` is an optional `CommonsState`, absent until the first fact. Lists are sorted
+`WorldState.commons` is an optional `CommonsState`, created at birth for worlds with settings and on the first fact elsewhere. Lists are sorted
 by their key in plain UTF-16 order, and persona lists are sorted and distinct.
 
 | Field | Contract |
@@ -16,7 +16,7 @@ by their key in plain UTF-16 order, and persona lists are sorted and distinct.
 | `rooms` | `{spaceId (the lot), fromSpaceId, exit, returnExit, name, description, entry: "open" \| "invited", admitted}` by `spaceId`; at most `COMMONS_MAX_ADMITTED` (32) admitted |
 | `consumed` | material totals `{material, quantity}` by `material`; quantities positive; exactly the sum of the objects' `consumed` |
 | `objects` | `{objectId ("made-<n>"), recipeId, makerId, spaceId, name, description, consumed}` by `objectId`; `consumed` nonempty |
-| `settings` | `{settingId, optionId}` by `settingId`; only settings changed by a vote |
+| `settings` | `{settingId, optionId}` by `settingId`; the initial option until a vote changes it |
 | `proposals` | open `{proposalId ("proposal-<n>"), settingId, optionId, proposerId, yes, no}` by `proposalId` |
 | `made`, `proposed` | nonnegative safe integers: objects made and proposals raised so far |
 | `cleared` | lots a room has cleared from, sorted; absent until the first |

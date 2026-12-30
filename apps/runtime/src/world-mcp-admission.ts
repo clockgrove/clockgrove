@@ -79,10 +79,11 @@ export async function handleAdmittedWorldMcpRequest(
     if (body instanceof Response) return body;
     if (playOnly && play) {
       const sent = body.sent;
+      const features = await play.discover(body.text);
       return await answerStatelessMcp(
         request,
         body.text,
-        (server, fail) => play.register(server, fail, sent, true),
+        (server, fail) => play.register(server, fail, sent, features, true),
         {
           name: "clockgrove-player",
           apps: application.play?.apps,

@@ -14,7 +14,7 @@ defineGuestTool({
       "make_pass",
       {
         description:
-          "Make a pass: a few words that let this player go on in another app as the same visitor. With gameId it carries them into that private game, without it into the town or private world this token plays in. Returns {pass, expiresAt}. Show the words to this player alone and never say them in the world: whoever has them plays as this player. They work once, for ten minutes, and a new pass replaces the last. Your token keeps working.",
+          "Make a pass: a few words that let this player go on in another app as the same visitor. With gameId it carries them into that private game, without it into the shared or private world this token plays in. Returns {pass, expiresAt}. Show the words to this player alone and never say them in the world: whoever has them plays as this player. They work once, for ten minutes, and a new pass replaces the last. Your token keeps working.",
         inputSchema: fromJsonSchema({ ...object(game), required: ["token"] }),
         annotations: { readOnlyHint: false, destructiveHint: true },
       },

@@ -36,13 +36,10 @@ it("saves and replays a market win and a travelling friend's win", async ({ onTe
       commons: {
         builderRoles: ["world-member"],
         residentRoles: ["world-member"],
-        lots: ["beacon.store"],
-        claimable: [],
-        materials: [],
-        recipes: [],
         quorum: 2,
         settings: [
           {
+            kind: "hours",
             id: "hours",
             name: "Hours",
             spaceId: "beacon.gallery",

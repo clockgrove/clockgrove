@@ -135,6 +135,7 @@ A condition, at most 128 in a game, is one of:
 | `thing-in` | `thing`, `space` | the thing is in the space |
 | `thing-inside` | `thing`, `container` | it is in the container, however deep |
 | `thing-state` | `thing`, `state` | it is `broken`, `opened`, `consumed`, `burning` (a lit lamp) or `gone` |
+| `setting` | `settingId`, `optionId` | the [shared setting](commons.md) has that option, initially or by vote |
 | `amount` | `thing`, `atLeast?`, `atMost?` | it holds that much |
 | `player-in` | `space` | the player is there |
 | `player-holds` | `thing` | the player has it in hand |

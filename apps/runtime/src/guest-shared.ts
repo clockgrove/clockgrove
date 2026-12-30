@@ -189,7 +189,12 @@ export function openGuestIssuer(options: {
   scope: Omit<Town, "spaceId">;
   spaces: readonly string[];
   ledger: GuestLedger;
-  policy: { narrator?: unknown; sharedGuests?: boolean; privateGuests?: boolean };
+  policy: {
+    sharedFeatures?: readonly string[];
+    narrator?: unknown;
+    sharedGuests?: boolean;
+    privateGuests?: boolean;
+  };
 }) {
   const {
     ledger,
@@ -332,7 +337,11 @@ export function openGuestIssuer(options: {
         const path = new URL(request.url).pathname;
         if (path === "/internal/guest-scope")
           return json({ scope: guestScope(), homes: ledger.homes() });
-        if (path === "/internal/guest-narrator") return json({ narrator: narrator ?? null });
+        if (path === "/internal/guest-narrator")
+          return json({
+            narrator: narrator ?? null,
+            sharedFeatures: options.policy.sharedFeatures ?? [],
+          });
         if (path === "/internal/program-guests") return programGuest(request, verifier);
         return sharedGuest(request, verifier);
       },

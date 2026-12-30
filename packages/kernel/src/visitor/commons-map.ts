@@ -65,6 +65,7 @@ export function commonsVisitorMap<P extends VisitorMap>(
   }
   const closed = new Map<string, string>();
   for (const setting of rules.settings) {
+    if (setting.kind !== "hours") continue;
     const option = setting.options.find((entry) => entry.id === currentOption(state, setting));
     const day = BigInt(setting.dayLengthMs);
     const at = Number((((simulationTime % day) + day) % day) as bigint);

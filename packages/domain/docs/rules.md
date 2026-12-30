@@ -1,6 +1,6 @@
 # Rule primitives
 
-`validateRuleDefinition(value, catalog, path = "rule")` checks a value against the command
+`validateRuleDefinition(value, catalog, path = "rule", settings?)` checks a value against the command
 catalog (`{type, version}[]`) and returns a deeply frozen, normalized `RuleDefinition`. It is pure
 and total. Every refusal throws `RuleValidationError`, a `DomainValidationError` with `code` and
 `path` (message `<path>: <message>`). `RULE_SCHEMA_VERSION` is `1`.
@@ -48,6 +48,7 @@ Expressions are records with an `op`, typed integer (bigint), string or boolean.
 expression's type.
 
 - `literal` `{type, value}`; an integer lies in `-2^53..2^53`.
+- `setting` `{settingId}` reads the option id as a string from the world after the transition. The pack supplies the set of declared setting ids for validation. A missing value fails the binding.
 - `variable` `{name}`: a trigger variable or earlier binding.
 - `field` `{name, type}`: an event payload field of the declared type; event triggers only.
 - `add`, `sub`, `min`, `max`: integers to integer. `lt`, `le`, `gt`, `ge`: integers to boolean.

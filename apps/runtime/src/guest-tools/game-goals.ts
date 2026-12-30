@@ -48,6 +48,8 @@ function goal(value: unknown): string {
       return `the clock reaches ${Number(when.ms) / 1000} seconds of play`;
     case "tried":
       return `a test result is ${when.result}`;
+    case "setting":
+      return "a shared setting has a particular option";
     case "chosen":
       return "a round produces a particular choice";
     case "account-held":

@@ -252,7 +252,7 @@ export const commonsFamily: VisitorFamily<"commons"> = {
         ),
       ]),
       ...rules.recipes.flatMap(({ id, name }) =>
-        open({ kind: "make", recipeId: id }, `make ${name} from the town's materials`),
+        open({ kind: "make", recipeId: id }, `make ${name} from the world's materials`),
       ),
       ...(state.commons?.objects ?? []).flatMap(({ objectId, name }) =>
         composed(

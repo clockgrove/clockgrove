@@ -12,7 +12,7 @@ declare module "../section.js" {
 }
 declare module "../world.js" {
   interface WorldState {
-    /** Visitor commons facts applied so far; absent until the first fact. */
+    /** Shared settings at birth and visitor commons facts applied so far. */
     readonly commons?: CommonsState;
   }
 }

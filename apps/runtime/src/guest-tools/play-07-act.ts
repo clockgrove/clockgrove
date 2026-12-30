@@ -4,7 +4,7 @@ import { careWords, defineCare, unavailableCare } from "./play-care.js";
 import { definePlayedAct, playedActs } from "./played-acts.js";
 import { registerPlayerActs } from "./player-acts.js";
 import { kind, OPENS, object, text, ticket } from "./schema.js";
-import { COMMONS } from "./shared-commons.js";
+import { COMMONS, listedPlay } from "./shared-commons.js";
 import { sharedRetry } from "./shared-retry.js";
 
 for (const kind of ["light", "extinguish"])
@@ -111,7 +111,7 @@ for (const name of ["hit", "mend"]) {
 
 definePlayedAct("restore", {
   description:
-    "Starter or town owner only. Preview returning a broken, burned or fallen thing by targetId. Only after agreement repeat with confirm.",
+    "Starter or world owner only. Preview returning a broken, burned or fallen thing by targetId. Only after agreement repeat with confirm.",
   properties: { targetId: text, confirm: text },
   optional: ["confirm"],
   run: (shared, { token, targetId, confirm }) =>
@@ -123,6 +123,7 @@ definePlayedAct("restore", {
 defineCare();
 registerPlayerActs();
 
+const actNames = [...playedActs.keys(), "shove"];
 export const actSchemas = [...playedActs].map(([name, { description, properties, optional }]) => {
   const { token: _token, ...fields } = properties;
   return {
@@ -135,6 +136,18 @@ export const actSchemas = [...playedActs].map(([name, { description, properties,
 actSchemas.push(object({ kind: kind("shove"), objectId: text }));
 definePlayTool({
   name: "play_act",
+  discover(features, description, properties) {
+    const { allows, description: shared } = listedPlay(features);
+    return {
+      description: description.replace(inPlay(COMMONS) + " ", () =>
+        shared ? inPlay(shared) + " " : "",
+      ),
+      properties: {
+        ...properties,
+        action: { oneOf: actSchemas.filter((_, i) => allows(actNames[i]!)) },
+      },
+    };
+  },
   destructive: true,
   commands: [
     "visitor.care",

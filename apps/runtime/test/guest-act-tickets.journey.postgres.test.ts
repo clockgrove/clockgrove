@@ -77,7 +77,7 @@ it("clears held words once for speech, errands, shared tools and a new act", asy
       });
       const phone = "Call me on 202-555-0100.";
       const play = async (tool: string, fields: object, ticket?: unknown) => {
-        const { outcome } = await sharedRun(tool)(shared, { token: "town", ...fields, ticket }, {
+        const { outcome } = await sharedRun(tool)(shared, { token: "world", ...fields, ticket }, {
           shared,
         } as GuestToolContext);
         return outcome as Record<string, unknown>;
@@ -96,7 +96,7 @@ it("clears held words once for speech, errands, shared tools and a new act", asy
         expect(await play(tool, fields, held[choice])).toMatchObject({ status: "committed" });
         expect(submitted).toEqual([422, 200]);
       };
-      const look = await shared.lookAt("town", { ...scope });
+      const look = await shared.lookAt("world", { ...scope });
       expect(look.people).toContainEqual(expect.objectContaining({ name: "Bo" }));
       const personId = look.people.find((person) => person.name === "Bo")!.id;
       await clear(
@@ -202,7 +202,7 @@ it("clears held words once for speech, errands, shared tools and a new act", asy
         const shared = sharedPlay({ retrySecret: "retry", member, games, runtime }, origin, 0);
         const context = { shared, member } as unknown as GuestToolContext;
         return async (tool: string, args: object): Promise<Body> =>
-          sharedRun(tool)(shared, { token: "town", ...args }, context).catch(
+          sharedRun(tool)(shared, { token: "world", ...args }, context).catch(
             (refusal: SharedRefusal) => refusal.body,
           );
       };

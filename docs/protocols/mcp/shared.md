@@ -23,7 +23,7 @@ different act is refused. Without a key or retry, look before acting again.
 
 ## shared_join
 
-Send `{token?}` to enter the town, omitting the token for a new guest. Returns `token`, `personaId`,
+Send `{token?}` to enter the shared world, omitting the token for a new guest. Returns `token`, `personaId`,
 `howTo`, suggestions, the first look and perceptions since the last call on return. A waiting return
 has an `outcome`. Guest policy or a full world can prevent entry. If a refusal includes a token,
 keep it for the next attempt as the same guest.
@@ -122,11 +122,19 @@ Act with `{personId, text}` for one person listed here. Only the listener percei
 
 ## shared_talk
 
+Discovery lists the shared acts supported by the published pack. With none, this tool is absent.
+The same selection applies to shared actions in `play_act`. The player's look and `may` narrow
+the choices further by role and current state.
+
 Act without a key using `{personId, text?, talkId?}` for a local resident. The default greeting is
 “Hello.” Nearby people hear both sides. `outcome.reply` includes sources and `outcome.act` reports any
 action taken. The resident may decline. After a pending reply repeat the words with its `talkId`.
 
 ## shared_wait
+
+Discovery lists the shared acts supported by the published pack. With none, this tool is absent.
+The same selection applies to shared actions in `play_act`. The player's look and `may` narrow
+the choices further by role and current state.
 
 Act without a key using `{placeId?}` to do nothing and check `look.acts`. If supplied, `placeId`
 must match the place observed after waiting.
@@ -156,6 +164,10 @@ Use decimal strings of absolute simulation milliseconds for `until` and `time`.
 Report `standing.ended` privately to the player.
 
 ## shared_commons
+
+Discovery lists the shared acts supported by the published pack. With none, this tool is absent.
+The same selection applies to shared actions in `play_act`. The player's look and `may` narrow
+the choices further by role and current state.
 
 Act without a key using `{kind, …}` from the registered [families](../../../apps/runtime/src/guest-tools/families/).
 Use the tool's advertised `kind` and only that kind's fields. Unknown kinds, missing required fields
@@ -263,7 +275,7 @@ An invalid change can return `news-refused`.
 
 ## make_pass
 
-Send `{token}` to carry the player into another app in this town or private world.
+Send `{token}` to carry the player into another app in this shared world or private world.
 Show `{pass, expiresAt}` only to this player. A pass works once for ten minutes and replaces the previous
 pass. The current token still works.
 

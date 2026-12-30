@@ -16,7 +16,7 @@ have stood still. Their look shows `undo.saved` and they answer as below.
 ## Taking back an act
 
 In a [private world](../../private-worlds.md), `play_undo` takes back the player's last act: the world goes
-[back to just before it](../../undo.md), for everyone in it. It is refused in a town, and where time runs on its own and
+[back to just before it](../../undo.md), for everyone in it. It is refused in a shared world, and where time runs on its own and
 anyone may enter. Offer undo only when `may.undo` is true. Then `play_undo` takes the act back or asks
 the others about it. Between places, `may.undo` is false.
 

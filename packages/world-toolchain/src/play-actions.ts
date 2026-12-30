@@ -458,7 +458,7 @@ const QUIET = new Set([
   "keep",
   "name",
   "describe",
-  // A thing made from the town's supply is new, so no declaration can name it.
+  // A thing made from the world's supply is new, so no declaration can name it.
   "make",
 ]);
 

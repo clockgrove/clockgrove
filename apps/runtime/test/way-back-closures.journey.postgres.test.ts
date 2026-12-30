@@ -150,13 +150,10 @@ it("Reports the actual closing hours refusal", async ({ onTestFinished }) => {
       commons: {
         builderRoles: ["world-member"],
         residentRoles: ["world-member"],
-        lots: ["beacon.store"],
-        claimable: [],
-        materials: [],
-        recipes: [],
         quorum: 2,
         settings: [
           {
+            kind: "hours",
             id: "hours",
             name: "Hours",
             spaceId: gallery,

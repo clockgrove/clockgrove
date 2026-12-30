@@ -995,6 +995,11 @@ async function withOpened(
 export function defineSharedTool<Args = Record<string, string>>(spec: {
   readonly name: string;
   readonly description: string;
+  readonly discover?: (
+    features: ReadonlySet<string>,
+    description: string,
+    properties: Record<string, JsonSchemaType>,
+  ) => { description: string; properties: Record<string, JsonSchemaType> } | undefined;
   readonly properties: Record<string, JsonSchemaType>;
   readonly run: (shared: SharedPlay, args: Args, context: GuestToolContext) => Promise<Fields>;
   readonly optional?: readonly string[];
@@ -1174,17 +1179,22 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             withPassage(context, String(args.token), (await invoke(context, args)).answered),
         },
       }),
-    register: (context) =>
+    register: (context) => {
+      const listing =
+        context.sharedFeatures && spec.discover
+          ? spec.discover(context.sharedFeatures, description, properties)
+          : { description, properties };
+      if (!listing) return;
       context.server.registerTool(
         name,
         {
-          description,
+          description: listing.description,
           inputSchema: fromJsonSchema({
             ...(object({
-              ...properties,
+              ...listing.properties,
               ...(context.program && spec.programProperties),
             }) as object),
-            required: Object.keys(properties).filter((key) => !optional.includes(key)),
+            required: Object.keys(listing.properties).filter((key) => !optional.includes(key)),
           } as JsonSchemaType),
           annotations: { readOnlyHint: readOnly, destructiveHint: spec.destructive ?? false },
           ...(spec.appOnly && { _meta: appOnly }),
@@ -1203,7 +1213,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             // or asks to play anonymously. Named guests are verified at issuance.
             if (context.program && given.guest === undefined)
               await accepted(await context.program.guest());
-            if (context.member && given.token === undefined) given.token = "town";
+            if (context.member && given.token === undefined) given.token = "world";
             // A fresh invitation can restore membership. Other tools can answer
             // locally or replay a saved answer without otherwise checking it.
             if (
@@ -1419,6 +1429,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             return { content: [{ type: "text" as const, text }], isError: true };
           }
         },
-      ),
+      );
+    },
   });
 }

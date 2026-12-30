@@ -10,7 +10,7 @@ type Player = Pick<GuestToolContext, "shared" | "member">;
 
 /** A guest of the town, new or `resume`d, before they start or enter a world of their own. */
 export async function townGuest({ shared: { required, charge }, member }: Player, resume?: string) {
-  if (member) return { token: resume ?? "town", town: await member.home() };
+  if (member) return { token: resume ?? "world", town: await member.home() };
   const identity =
     resume === undefined
       ? await required("games", GUEST_PATH, undefined, {})

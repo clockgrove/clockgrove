@@ -11,6 +11,7 @@ import {
   compareUtf16,
   confrontationDisagreement,
   createDefinitionRegistry,
+  createEmptyCommons,
   createInitialComponentRegistry,
   createWorldState,
   DomainValidationError,
@@ -337,6 +338,7 @@ interface ScriptedSeeds {
 
 /** Facts read from the manifest and resources that the validated pack does not keep in order. */
 interface SourceFacts {
+  readonly commons?: NonNullable<WorldState["commons"]>;
   readonly fire: boolean;
   readonly protectedThings: ReadonlySet<string>;
   readonly covers: NonNullable<WorldState["fastenings"]>["braces"];
@@ -357,8 +359,17 @@ function readVisitorFacts(
   resources: Record<string, Uint8Array>,
 ): Pick<
   SourceFacts,
-  "protectedThings" | "known" | "fire" | "structure" | "waters" | "latches" | "ties" | "covers"
+  | "commons"
+  | "protectedThings"
+  | "known"
+  | "fire"
+  | "structure"
+  | "waters"
+  | "latches"
+  | "ties"
+  | "covers"
 > {
+  let commons: WorldState["commons"];
   let structure: WorldState["structure"];
   const protectedThings = new Set<string>();
   let fire = false;
@@ -372,6 +383,13 @@ function readVisitorFacts(
     if (!isRecord(policy) || policy.type !== VISITOR_POLICY_TYPE) return;
     const at = `manifest.policies[${index}]`;
     const visitor = parseVisitorPolicy(policy, at);
+    if (visitor.commons?.settings.length)
+      commons = {
+        ...createEmptyCommons(),
+        settings: visitor.commons.settings
+          .map(({ id, initial }) => ({ settingId: id, optionId: initial }))
+          .sort((a, b) => compareUtf16(a.settingId, b.settingId)),
+      };
     structure = visitor.structure ?? structure;
     fire = visitor.fire === true;
     for (const item of visitor.entities) if (item.protected) protectedThings.add(item.id);
@@ -429,6 +447,7 @@ function readVisitorFacts(
     latches,
     ties,
     covers,
+    ...(commons && { commons }),
     ...(structure && { structure }),
   };
 }
@@ -752,6 +771,7 @@ function initialState(pack: ValidatedWorldPack, ids: WorldIds, facts: SourceFact
     locateSupports(state, {
       ...state,
       entities,
+      ...(facts.commons && { commons: facts.commons }),
       ...(facts.structure && { structure: facts.structure }),
     }),
     facts,

@@ -10,6 +10,12 @@ A player’s `look.you` gives their id, name and kind. `people` lists others the
 
 With `roster: true`, current players privately receive `roster` in join order, including players who stepped out. Each entry gives the world persona `id`, public `name` and whether they are the private world's `leader`. The leader also gets each watcher, with `watching: true`. This tells you nothing about their whereabouts. Leaving ends a stay. Returning starts a new one.
 
+## Shared settings
+
+Where the pack declares votes, `settings` gives each `settingId`, its `name`, the current
+`optionId` and its `label`. An open proposal appears in `proposals` with its own `id`, the
+proposed setting and option ids and the yes and no counts. Only a passing vote changes the reading.
+
 ## Plot
 
 Send `plot: {}` for the land the player holds. Without a holding, the answer lists open plots,

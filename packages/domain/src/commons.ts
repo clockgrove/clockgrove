@@ -36,23 +36,45 @@ export interface CommonsPolicy {
       readonly quantity: number;
     }[];
   }[];
-  readonly settings: readonly {
+  readonly settings: readonly ({
     readonly id: string;
     readonly name: string;
-    readonly spaceId: string;
-    readonly dayLengthMs: number;
-    readonly options: readonly {
-      readonly id: string;
-      readonly label: string;
-      readonly opensAtMs: number;
-      readonly closesAtMs: number;
-    }[];
     readonly initial: string;
-    readonly closedReason: string;
-  }[];
+  } & (
+    | {
+        readonly kind: "choice";
+        readonly options: readonly { readonly id: string; readonly label: string }[];
+      }
+    | {
+        readonly kind: "hours";
+        readonly spaceId: string;
+        readonly dayLengthMs: number;
+        readonly closedReason: string;
+        readonly options: readonly {
+          readonly id: string;
+          readonly label: string;
+          readonly opensAtMs: number;
+          readonly closesAtMs: number;
+        }[];
+      }
+  ))[];
   readonly quorum: number;
   /** What becomes of a built room when its claim ends, and when an untended claim lapses. */
   readonly claims?: ClaimRule<CommonsStanding, CommonsTending>;
+}
+
+/** Public readings in pack order, including choices that have never been put to a vote. */
+export function commonsSettings(
+  policy: CommonsPolicy | undefined,
+  state: CommonsState | undefined,
+) {
+  if (!policy?.settings.length) return [];
+  const selected = new Map(state?.settings.map(({ settingId, optionId }) => [settingId, optionId]));
+  return policy.settings.map(({ id, name, options, initial }) => {
+    const optionId = selected.get(id) ?? initial;
+    const label = options.find((option) => option.id === optionId)?.label ?? optionId;
+    return { settingId: id, name, optionId, label };
+  });
 }
 
 export interface CommonsMaterialQuantity {

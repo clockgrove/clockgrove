@@ -327,6 +327,7 @@ it("names every fault within one entry of the policy's other lists", async () =>
       ],
       settings: [
         {
+          kind: "hours",
           id: "bell",
           name: "",
           spaceId: "beacon.hall",

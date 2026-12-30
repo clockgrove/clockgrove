@@ -85,6 +85,7 @@ const isOptionAction = (action: GameAction): action is GameOptionAction =>
 
 /** The world as a game's conditions read it. */
 export interface GameWorld {
+  readonly commons?: WorldState["commons"];
   readonly elements?: WorldState["elements"];
   /** Physical causes only. A scheduled act does not count as a player move. */
   readonly residentActs?: GameWorld["evidence"];
@@ -237,6 +238,13 @@ function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing):
     return thing !== undefined && entityIsActive(thing) ? thing : undefined;
   };
   switch (condition.is) {
+    case "setting":
+      return (
+        world.commons?.settings.some(
+          ({ settingId, optionId }) =>
+            settingId === condition.settingId && optionId === condition.optionId,
+        ) === true
+      );
     case "account-held":
       return game.accountHeld === true;
     case "thing-in":
@@ -555,6 +563,7 @@ function contributionSource(
           );
         case "player-in":
           return fact.act === "move";
+        case "setting":
         case "chosen":
         case "elapsed":
           return false;
