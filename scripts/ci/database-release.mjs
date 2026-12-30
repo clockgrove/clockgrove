@@ -64,14 +64,14 @@ async function removeFence(connectionString, source, report) {
       await recovery.connect();
       // Serialize with an in-flight COMMIT before looking up its function.
       await recovery.query(`BEGIN;
-        SELECT pg_advisory_xact_lock(hashtext('clockgrove.retire'));
+        SELECT pg_advisory_xact_lock_shared(hashtext('clockgrove.retire'));
         DROP FUNCTION IF EXISTS clockgrove.reject_retired_write() CASCADE;
         COMMIT`);
       return;
     } catch {
       if (attempt === attempts)
         assert.fail(
-          `write fence may remain on database ${source} after ${attempts} attempts; rerun deployment to resume writes`,
+          `write fence may remain on database ${source} after ${attempts} attempts; check the serving binding before retrying`,
         );
     } finally {
       await recovery.end().catch(() => {});
@@ -109,12 +109,15 @@ export async function withReleaseLock(connectionString, operation, report = cons
         });
         await writer.connect();
         await writer.query("BEGIN");
-        await writer.query("SELECT pg_advisory_xact_lock(hashtext('clockgrove.retire'))");
+        await writer.query("SELECT pg_advisory_lock(hashtext('clockgrove.retire'))");
         // Stage the fence before anyone queues behind our locks. pg_dump sees
         // only committed objects, so the candidate never inherits the triggers.
         await writer.query(`CREATE FUNCTION clockgrove.reject_retired_write() RETURNS trigger
           LANGUAGE plpgsql AS $body$
           BEGIN
+            IF pg_catalog.pg_try_advisory_xact_lock_shared(pg_catalog.hashtext('clockgrove.retire')) THEN
+              RETURN NULL;
+            END IF;
             RAISE EXCEPTION 'database retired by deployment' USING ERRCODE = '25006';
           END $body$;
           REVOKE ALL ON FUNCTION clockgrove.reject_retired_write() FROM PUBLIC;
@@ -131,9 +134,18 @@ export async function withReleaseLock(connectionString, operation, report = cons
             END LOOP;
           END $freeze$`);
       },
-      // Make rejection durable before traffic can reach the snapshot.
+      // Expose the triggers while the session still owns the exclusive lock.
+      // If this session dies before publication, writers can share the lock.
       async retireSource() {
         if (writer) assert.equal((await writer.query("COMMIT")).command, "COMMIT");
+      },
+      async markRetired() {
+        // Replace the function in one autocommit statement while still fenced.
+        await writer?.query(`CREATE OR REPLACE FUNCTION clockgrove.reject_retired_write() RETURNS trigger
+          LANGUAGE plpgsql AS $body$
+          BEGIN
+            RAISE EXCEPTION 'database retired by deployment' USING ERRCODE = '25006';
+          END $body$`);
       },
       async resumeSource(source = frozenSource) {
         if (!source) return;

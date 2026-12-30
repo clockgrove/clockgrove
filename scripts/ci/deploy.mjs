@@ -1040,6 +1040,7 @@ export async function activateRelease(previous, publish, restore, lock) {
   }
   try {
     await publish();
+    await lock?.markRetired();
   } catch (error) {
     if (previous) {
       await restore(previous.version);
@@ -1210,7 +1211,7 @@ export async function runDeployment() {
           : undefined;
         const live = previous?.slot ?? "world";
         const source = slotConfig(config, scope, live).resources.database.database;
-        // An interrupted publisher can leave the serving slot fenced. Repair
+        // Clean up leftover triggers from an interruption or rollback on
         // only the binding confirmed under the lock, even for a no-op release.
         if (previous) await lock.resumeSource(source);
         const change =
