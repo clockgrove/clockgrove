@@ -61,7 +61,8 @@ list 1 to 64 parts. Taking away a support can bring down what it carried.
 
 - `id` is a listed entity, at most once. `part` is `post`, `beam`, `panel`, `floor` or `door`.
 - `restsOn` lists the parts that carry its weight, and `joinedTo` the parts it hangs
-  from; each names another part of the structure, at most once. No part may hold itself
+  from; each names another part of the structure, at most once. Either may be left out: a part
+  with neither stands on its own. No part may hold itself
   up through others.
 - `bears` is the load in grams it bears on top of its own `mass` fact, a nonnegative
   integer.

@@ -9,6 +9,7 @@ An optional `games` list declares up to 16 [games](../../../domain/docs/games.md
 
 - `id`, `name` and `about` say what it is.
 - `players` is `{min, max, roles?, guests?}`, at most 16. Any one listed role qualifies.
+  Leave out `roles` to admit anyone.
   By default a guest must qualify. Town and private guests have both `world-member` and `world-guest`.
   For signed-in members use `"guests": false, "roles": ["world-member"]`. This excludes guests
   even though they share that role. For owner-assigned roles list those instead. With `guests: false`,
@@ -72,7 +73,7 @@ An optional `games` list declares up to 16 [games](../../../domain/docs/games.md
   to 1–512 attempted acts (default 512). A search cut short gives `hintFallback`.
 - `endings` lists 1 to 16 of `{id, name, how, says, when, result, who?, others?, points?, world?, carryover?}`. `how` tells
   players beforehand what would end it, and `says` is what is heard. `result` and `others` are `win`, `loss` or
-  `neither`, for the players `when` holds for and for the rest. `who` is `any` (the default) or `all`.
+  `neither` (the default for both), for the players `when` holds for and for the rest. `who` is `any` (the default) or `all`.
   `world` is `goes-on` (the default) or `stops`, which only a private world obeys.
 - `carryover` on a named ending declares an optional inscription for later private worlds in the
   same town from the same pack build. For example, `{kind: "writing", space: "gate", maxLength: 80, keep: 3}`
