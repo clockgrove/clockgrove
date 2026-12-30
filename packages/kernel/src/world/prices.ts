@@ -1,5 +1,6 @@
 import type { WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
 import { effectiveCognition } from "../systems/utility/score.js";
+import { isAsh } from "../visitor/ash.js";
 import { active, availableForExchange } from "./things.js";
 
 /** The seller's standing terms, recomputed from the same snapshot that a payment checks. */
@@ -10,7 +11,7 @@ export function shopPrice(
   stockId: string,
 ) {
   const listing = policy.shops?.listings.find((row) => row.stockId === stockId);
-  if (!listing) return undefined;
+  if (!listing || isAsh(state, stockId)) return undefined;
   const { actorId, unitPrice, pricing } = listing;
   const seller = state.entities.find((row) => row.objectId === actorId);
   const stock = state.entities.find((row) => row.objectId === stockId);
@@ -19,7 +20,7 @@ export function shopPrice(
   const terms = { actorId, stockId, available: stock.resource.quantity, unitPrice };
   if (!pricing) return { ...terms, reason: "That is my posted price." };
   const input = state.entities.find((row) => row.objectId === pricing.inputId);
-  if (!input?.resource || !active(input)) return undefined;
+  if (!input?.resource || isAsh(state, pricing.inputId) || !active(input)) return undefined;
   const scarce = input.resource.quantity <= pricing.lowAt;
   const belief = effectiveCognition(state, seller, state.simulationTime, undefined).find(
     (entry) =>

@@ -116,6 +116,7 @@ import type { WorkCommand } from "../systems/utility/work.js";
 import { createWellbeingSystem } from "../systems/wellbeing/index.js";
 import type { DecisionDraft, ScheduledKernelInput } from "../transition.js";
 import { withAmounts } from "../visitor/amounts.js";
+import { isAsh, usableResource } from "../visitor/ash.js";
 import { visitorsOf } from "../visitor/bodies.js";
 import { destinationHeld } from "../visitor/fastenings.js";
 import { settleHarm } from "../visitor/harm.js";
@@ -1031,7 +1032,7 @@ export function runWorld(
             : was;
     const located = location === was ? {} : { location };
     if (isBeliefAct(selectedKind)) return { ...located, acts: true };
-    const resource = target.resource;
+    const resource = usableResource(state, target);
     if (
       !ROUTINE_REPERTOIRE_KINDS.some((kind) => kind === selectedKind) &&
       !isWorkAction(selectedKind) &&
@@ -3036,6 +3037,7 @@ export function runWorld(
       selected.kind !== "stay" &&
       (target === undefined ||
         !active(target) ||
+        isAsh(current(), target.objectId) ||
         target.spaceId !== before.spaceId ||
         target.pose.frameId !== before.pose.frameId ||
         target.pose.frameVersion !== before.pose.frameVersion ||

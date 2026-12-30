@@ -16,6 +16,7 @@ import {
   wellbeingSystemState,
 } from "../systems/wellbeing/index.js";
 import { integrateNeedsWith } from "../world/continuous.js";
+import { isAsh } from "./ash.js";
 import { heldAtBody, visitorsOf, withBody } from "./bodies.js";
 import { exposed } from "./light.js";
 import type { VisitorMap } from "./map.js";
@@ -38,6 +39,7 @@ export function canDressPlayer(
     !body.needs ||
     body.needs.diedBy ||
     !map.playerNeeds?.clothing?.includes(objectId) ||
+    isAsh(state, objectId) ||
     !heldAtBody(state, body, objectId) ||
     (wear
       ? visitors.using(body.personaId).some((b) => b.needs?.worn.includes(objectId))
@@ -65,14 +67,14 @@ export function dressPlayer(
 function warmth(state: WorldState) {
   const fires = new Set<string>();
   for (const thing of state.entities) {
-    if (!exposed(thing)) continue;
+    if (!exposed(thing) || isAsh(state, thing.objectId)) continue;
     if (thing.burning || state.elements?.things[thing.objectId]?.heat === "burning")
       fires.add(thing.spaceId);
   }
   return (body: VisitorBody) =>
     !!body.spaceId &&
     (fires.has(body.spaceId) ||
-      body.needs?.worn.some((id) => heldAtBody(state, body, id)) === true);
+      body.needs?.worn.some((id) => !isAsh(state, id) && heldAtBody(state, body, id)) === true);
 }
 
 type Dangers = NonNullable<VisitorMap["playerNeeds"]>["dangers"];
@@ -179,7 +181,7 @@ export function playerCondition(
     thirst: needs.thirst,
     health: needs.health,
     wetness: needs.wetness,
-    worn: needs.worn,
+    worn: needs.worn.filter((id) => !isAsh(state, id)),
     hungry: needs.hunger >= policy.wellbeing.urgentHunger,
     thirsty: needs.thirst >= policy.wellbeing.urgentThirst,
     wet: needs.wetness >= policy.environment.wetThreshold,

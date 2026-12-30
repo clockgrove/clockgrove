@@ -8,6 +8,7 @@ import {
   waitingToReturn,
   withContents,
 } from "@clockgrove/domain";
+import { isAsh } from "./ash.js";
 import { passageHeld } from "./fastenings.js";
 import type { VisitorSenses } from "./knowledge.js";
 import { bodyKind, bodyOf, type CarryingMap, capital, thingName, wayDenial } from "./loads.js";
@@ -131,6 +132,7 @@ export function onLead(state: WorldState, spaceId: string, held: readonly string
   return state.entities.filter(
     (entity) =>
       entity.useCondition?.lead !== undefined &&
+      !isAsh(state, entity.useCondition.lead) &&
       held.includes(entity.useCondition.lead) &&
       entity.spaceId === spaceId &&
       isCharacter(entity),

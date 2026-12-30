@@ -9,6 +9,7 @@ import {
   decideVisitorPlot,
   resolveVisitorParty,
   resolveVisitorSource,
+  usableResource,
   type VisitorPlotAction,
   visitorGoods,
 } from "@clockgrove/kernel";
@@ -176,7 +177,10 @@ export const plotsFamily: VisitorFamily<"plots"> = {
     const open = (action: VisitorPlotAction, says: string, told: VisitorOffer["act"]) =>
       allowed(action) ? [offer(told, says, VISITOR_COMMONS, { action })] : [];
     const quantityOf = (objectId: string | undefined) =>
-      state.entities.find((entry) => entry.objectId === objectId)?.resource?.quantity ?? 0;
+      usableResource(
+        state,
+        state.entities.find((entry) => entry.objectId === objectId),
+      )?.quantity ?? 0;
     // Whoever may be asked to help: the other visitors here, and the growers this one can name.
     const others = [
       ...people

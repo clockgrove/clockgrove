@@ -17,6 +17,7 @@ import {
 import type { WorldPerceptionPolicy } from "../cognition/perceptions.js";
 import { declaredActors } from "../perception/declarations.js";
 import { keptFromSense, resolveVisitorSpeechAudience } from "../perception/resolver.js";
+import { isAsh } from "../visitor/ash.js";
 import { sensesOf, visitorsOf } from "../visitor/bodies.js";
 import { residentJourney } from "../visitor/characters.js";
 import { heldLightReaches, lighting } from "../visitor/light.js";
@@ -50,6 +51,7 @@ export function screenedByCover(
 ) {
   return (
     coverId !== undefined &&
+    !isAsh(state, coverId) &&
     state.entities.some(
       (thing) =>
         thing.objectId === coverId &&

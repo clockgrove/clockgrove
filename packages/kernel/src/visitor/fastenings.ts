@@ -1,4 +1,5 @@
 import { wayHelpDenial } from "../together.js";
+import { isAsh } from "./ash.js";
 // package-export: *
 
 import {
@@ -570,7 +571,7 @@ export function passageHeld(
       const thing = findEntity(state.entities, part.id);
       return (
         !part.standingAt ||
-        state.elements?.things[part.id]?.ash ||
+        isAsh(state, part.id) ||
         !thing ||
         thing.spaceId !== part.build.site ||
         thing.damage?.fallen ||

@@ -18,6 +18,7 @@ import {
   heldByCharacter,
   knownTo,
   resolveVisitorTarget,
+  usableProperty,
   usesVisitorHandles,
   visitorDark,
   visitorItem,
@@ -254,7 +255,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
       ];
       return [
         ...loose.flatMap(({ id, objectId, item, name }) => {
-          if (!item.light) return [];
+          if (!usableProperty(act.state, item, "light")) return [];
           const kind = act.senses.burning.includes(objectId) ? "extinguish" : "light";
           return ask({ kind, objectId }, { thingId: id }, { objectId: id }, `${kind} ${name}`);
         }),
@@ -269,9 +270,10 @@ export const askingFamily: VisitorFamily<"asking"> = {
           ask({ kind: "take", objectId }, { thingId: id }, { objectId: id }, `take ${name}`),
         ),
         ...[...hands, ...loose].flatMap((tool, at) =>
-          (tool.item.toolUses ?? []).flatMap((use) =>
+          (usableProperty(act.state, tool.item, "toolUses") ?? []).flatMap((use) =>
             loose.flatMap((target) => {
-              const { targetUses, visitorUses } = target.item;
+              const targetUses = usableProperty(act.state, target.item, "targetUses");
+              const visitorUses = usableProperty(act.state, target.item, "visitorUses");
               if (target.objectId === tool.objectId) return [];
               if (!targetUses?.includes(use) || !visitorUses?.includes(use)) return [];
               const operands = { toolId: tool.id, targetId: target.id, use };
