@@ -546,7 +546,24 @@ export function changeAmounts(
     state.simulationTime,
     moved && arrivedAt != null ? { objectId: moved.toObjectId, arrivedAt } : undefined,
   );
-  const next = { ...state, entities, ...(ecology && { ecology }) };
+  let next = { ...state, entities, ...(ecology && { ecology }) };
+  // Replay divides the remains themselves. A reading must always travel with its fuel.
+  if (change.type === "amount.divided" && state.elements) {
+    const { fromObjectId, objectId } = change.payload;
+    const { fuels, things } = state.elements;
+    const ash = things[fromObjectId];
+    if (ash?.ash) {
+      const fuel = fuels.find((entry) => entry.id === fromObjectId)!;
+      next = {
+        ...next,
+        elements: {
+          ...state.elements,
+          fuels: [...fuels, { ...fuel, id: objectId }],
+          things: { ...things, [objectId]: ash },
+        },
+      };
+    }
+  }
   // A part of a claimed thing is held by the same claim, and lapses with it unless tended apart.
   const claimed =
     change.type === "amount.divided" && state.claims !== undefined

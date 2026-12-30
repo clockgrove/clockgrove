@@ -1,6 +1,7 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { amountKind, isBuiltInKind, isCharacter } from "@clockgrove/domain";
 import {
+  commonsLotNames,
   commonsVisitorMap,
   lookAsVisitor,
   visitorItemById,
@@ -106,7 +107,7 @@ export function roomMatches(
   );
   if (anchor) mine.add(anchor);
   const aliases = [
-    ...policy.spaces.filter(({ id }) => mine.has(id)).map(({ id, name }) => ({ id, name })),
+    ...commonsLotNames(policy, mine),
     ...(world.commons?.rooms ?? [])
       .filter(({ spaceId }) => mine.has(spaceId))
       .map(({ spaceId: id, name }) => ({ id, name })),
@@ -127,14 +128,7 @@ export function namedAct(act: VisitorAct, decision: Decision) {
   ) => {
     if (question) return word;
     if (field === "exit" && part.kind !== "build") {
-      const map = commonsVisitorMap(
-        policy,
-        state.commons,
-        act.personaId,
-        state.simulationTime,
-        spaceId,
-      );
-      const room = lookAsVisitor(map, spaceId, state, current.possessions, act);
+      const room = lookAsVisitor(policy, spaceId, state, current.possessions, act);
       if (!room.ok) return word;
       const ways = exitMatches(room.exits, word);
       if (ways.length > 1) question = visitorQuestion(ways);
@@ -192,11 +186,12 @@ export function namedAct(act: VisitorAct, decision: Decision) {
       if (item && !item.discoverBy && !item.group) return word;
     }
     const found = exact.length ? exact : visitorMatches(candidates, word);
-    const matches: Choice[] = [...found];
+    let matches: Choice[] = found;
     if (family === "examine") {
+      if (word === "here") return word;
       const room = visitorSpace(policy, spaceId);
       if (room && visitorRoomSight(policy, spaceId, state, act.senses).visible)
-        matches.push(...visitorMatches([{ id: spaceId, name: room.name }], word));
+        matches = visitorMatches([...candidates, { id: spaceId, name: room.name }], word);
     }
     if (matches.length > 1) question = visitorQuestion(matches);
     const one = matches[0];

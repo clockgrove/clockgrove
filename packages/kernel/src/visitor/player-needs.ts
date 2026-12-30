@@ -19,6 +19,7 @@ import {
   wellbeingSystemState,
 } from "../systems/wellbeing/index.js";
 import { integrateNeedsWith } from "../world/continuous.js";
+import { isAsh } from "./ash.js";
 import { heldAtBody, visitorsOf, withBody } from "./bodies.js";
 import type { VisitorMap } from "./map.js";
 
@@ -40,6 +41,7 @@ export function canDressPlayer(
     !body.needs ||
     body.needs.diedBy ||
     !map.playerNeeds?.clothing?.includes(objectId) ||
+    isAsh(state, objectId) ||
     !heldAtBody(state, body, objectId) ||
     (wear
       ? visitors.using(body.personaId).some((b) => b.needs?.worn.includes(objectId))
@@ -183,7 +185,7 @@ export function playerCondition(
     thirst: needs.thirst,
     health: needs.health,
     wetness: needs.wetness,
-    worn: needs.worn,
+    worn: needs.worn.filter((id) => !isAsh(state, id)),
     hungry: needs.hunger >= policy.wellbeing.urgentHunger,
     thirsty: needs.thirst >= policy.wellbeing.urgentThirst,
     wet: needs.wetness >= policy.environment.wetThreshold,

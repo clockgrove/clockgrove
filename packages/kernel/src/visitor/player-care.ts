@@ -14,6 +14,7 @@ import {
 } from "@clockgrove/domain";
 import { canonicalBytes } from "../canonical.js";
 import { screenedByCover } from "../world/pursuit.js";
+import { isAsh } from "./ash.js";
 import { heldAtBody, sensesOf, visitorsOf, withBody } from "./bodies.js";
 import { visitorBodySenses } from "./body-senses.js";
 import { actingHolder } from "./game-turns.js";
@@ -175,7 +176,7 @@ export function observePlayer(
     return undefined;
   const informed = canDiagnose(map, state, actingHolder(observer));
   return {
-    worn: needs.worn.filter((id) => heldAtBody(state, body, id)),
+    worn: needs.worn.filter((id) => !isAsh(state, id) && heldAtBody(state, body, id)),
     injured: !!needs.injury,
     ill: !!needs.illness,
     treated: !!needs.treatedBy,
@@ -210,7 +211,7 @@ export function visiblePlayerFacts(
   const tell = (fact: string, value: string, words: string) =>
     facts.push({ fact, value, words, senses: ["sight"] });
   for (const id of needs.worn) {
-    if (!heldAtBody(state, body, id)) continue;
+    if (isAsh(state, id) || !heldAtBody(state, body, id)) continue;
     const item = visitorItemById(map, id);
     const view = item && visitorItem(map, observer, item, true);
     if (view) tell("wears", view.name, `They wear ${view.name}.`);

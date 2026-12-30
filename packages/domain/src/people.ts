@@ -577,16 +577,17 @@ export function heldAtBody(state: Pick<WorldState, "entities">, body: VisitorBod
 }
 
 export function playerWarmth(state: WorldState) {
+  const isAsh = (id: string) => state.elements?.things[id]?.ash === true;
   const fires = new Set<string>();
   for (const thing of state.entities) {
-    if (!exposed(thing)) continue;
+    if (!exposed(thing) || isAsh(thing.objectId)) continue;
     if (thing.burning || state.elements?.things[thing.objectId]?.heat === "burning")
       fires.add(thing.spaceId);
   }
   return (body: VisitorBody) =>
     !!body.spaceId &&
     (fires.has(body.spaceId) ||
-      body.needs?.worn.some((id) => heldAtBody(state, body, id)) === true);
+      body.needs?.worn.some((id) => !isAsh(id) && heldAtBody(state, body, id)) === true);
 }
 
 export function coldReading(needs: PlayerNeeds, cold: boolean, at: bigint) {

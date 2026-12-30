@@ -2,7 +2,9 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
+import { factorySettings, pictureSettings } from "../../../infra/media-factory.ts";
 import { PAINTING_RECIPE, paintingKey } from "../../contracts/src/painting.ts";
+import { defaultPainter, style } from "./media-style.mjs";
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const name = z.string().min(1);
@@ -84,7 +86,13 @@ export async function readPaintings(folder) {
 
 /** @param {Map<string, Painting>} paintings @param {ReadonlyMap<string,unknown>} scenes
  * @param {string} pictureLookDigest @param {string} painter */
-export function reportPaintings(paintings, scenes, pictureLookDigest, painter) {
+export function reportPaintings(
+  paintings,
+  scenes,
+  pictureLookDigest,
+  painter,
+  report = console.log,
+) {
   for (const [key, meta] of paintings) {
     const label = meta.scene.place + " " + key;
     if (
@@ -92,8 +100,8 @@ export function reportPaintings(paintings, scenes, pictureLookDigest, painter) {
       meta.pictureLookDigest !== pictureLookDigest ||
       meta.painter !== painter
     )
-      console.log(label, "out of date");
-    else if (!scenes.has(key)) console.log(label, "no longer in the pack's list");
+      report(label, "out of date");
+    else if (!scenes.has(key)) report(label, "no longer in the pack's list");
   }
 }
 
@@ -114,4 +122,52 @@ export async function savePainting(folder, key, metadata, bytes, previous) {
   } finally {
     await rm(staging, { recursive: true, force: true });
   }
+}
+
+/** Select the same picture inputs as media scenes, without enabling paid jobs from a style file.
+ * @param {string} directory
+ * @param {{look?: Record<string,unknown>,files?: Record<string,string>,paid?:{making:{painter:{model:string}}}}} [media]
+ */
+export async function sceneInputs(directory, media) {
+  const folder = join(directory, "picture/scenes");
+  const paintings = await readPaintings(folder);
+  if (!paintings.size) return;
+  const art = media ?? factorySettings.parse(await style(undefined, true, directory, ""));
+  const picture = pictureSettings(art.look, art.files);
+  const painter = art.paid?.making.painter.model ?? defaultPainter;
+  return { folder, paintings, picture, painter };
+}
+
+/** Snapshot the bytes to publish. Never upload a changed file under a previously checked digest.
+ * @param {NonNullable<Awaited<ReturnType<typeof sceneInputs>>>} inputs
+ * @param {ReadonlyMap<string,unknown>} [scenes]
+ */
+export async function sceneAssets({ folder, paintings, picture, painter }, scenes) {
+  /** @type {Map<string,{key:string,bytes:Buffer,type:string}>} */
+  const images = new Map();
+  const entries = [];
+  for (const [key, meta] of paintings) {
+    const { recipe, pictureLookDigest, sha256, type, alt } = meta;
+    if (
+      recipe !== PAINTING_RECIPE ||
+      pictureLookDigest !== picture.pictureLookDigest ||
+      meta.painter !== painter ||
+      (scenes && !scenes.has(key))
+    )
+      continue;
+    const bytes = await readFile(join(folder, imageName(key, meta)));
+    if (hash(bytes) !== sha256) throw new Error("Scene " + key + ": image digest mismatch");
+    images.set(sha256, { key: "scenes/" + sha256, bytes, type });
+    entries.push([key, { sha256, type, alt }]);
+  }
+  if (!entries.length) return;
+  const bytes = Buffer.from(JSON.stringify(Object.fromEntries(entries)));
+  const digest = hash(bytes);
+  return {
+    settings: { ...picture, shipped: { digest, painter } },
+    objects: [
+      ...images.values(),
+      { key: "scenes/" + digest + ".json", bytes, type: "application/json" },
+    ],
+  };
 }
