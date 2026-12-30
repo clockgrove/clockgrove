@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts PostgreSQL and a world to check the owner report across private and shared worlds.
 // test-seconds: 5
 // test-claim: Only the owner sees town media bills, savings, painting reasons and ranked shared scenes across worlds.
 import { randomUUID } from "node:crypto";
