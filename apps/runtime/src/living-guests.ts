@@ -77,7 +77,10 @@ async function sha256Hex(bytes: ArrayBuffer) {
   return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export async function readGuestDefinition<Definition>(env: GuestEnvironment, digest: string) {
+export async function readGuestDefinition<Definition>(
+  env: GuestEnvironment,
+  digest: string,
+): Promise<Definition | Response> {
   const origin = env.RUNTIME_ORIGIN;
   const object = await env.ASSETS_BUCKET?.get(privateGameDefinitionKey(digest));
   if (!origin || !object) return json({ error: "private-games-not-served" }, 404);

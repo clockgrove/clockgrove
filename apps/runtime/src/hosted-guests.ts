@@ -59,7 +59,7 @@ export function hostedGuests(query: GuestSql, env: GuestEnvironment) {
     | undefined;
   return {
     ledger,
-    async fetch(request: Request) {
+    async fetch(request: Request): Promise<Response> {
       const digest = request.headers.get(DIGEST_HEADER);
       const origin = env.RUNTIME_ORIGIN;
       if (!digest || !origin) return json({ error: "private-games-not-served" }, 404);

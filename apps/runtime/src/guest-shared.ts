@@ -266,7 +266,7 @@ export const guestWorld = (value: unknown): GuestWorld | undefined => {
     : undefined;
 };
 
-export const notShared = () =>
+export const notShared = (): Response =>
   json(
     {
       error: "guests-not-shared",
@@ -415,7 +415,7 @@ export function openGuestIssuer(options: {
 
     return {
       verifier,
-      async fetch(request: Request) {
+      async fetch(request: Request): Promise<Response> {
         const path = new URL(request.url).pathname;
         if (path === "/internal/guest-scope")
           return json({ scope: guestScope(), homes: ledger.homes() });
