@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 12
-// test-claim: An owner reopens an earlier transaction on a playable, isolated and expiring branch.
+// test-claim: An owner reopens an earlier transaction on a playable, isolated branch that expires after 14 idle days and stays open on journal reads.
 // test-reason: A native command must resume the historical queue and recorded random streams.
 
 import type { ForkManifest } from "@clockgrove/application";
@@ -259,9 +259,24 @@ it("reopens a recorded choice without changing or notifying live play", async ()
             }),
           ).toMatchObject({ ok: true, value: same });
           const idle = await fork("after-close");
-          await owner.sql(
-            `UPDATE clockgrove.timelines SET copy_active_at=now()-interval '8 days' WHERE timeline_id='${idle.timelineId}'`,
+          const target = `WHERE timeline_id='${idle.timelineId}'`;
+          const age = (days: number) =>
+            owner.sql(
+              `UPDATE clockgrove.timelines SET copy_active_at=now()-interval '${days} days' ${target}`,
+            );
+          await age(13);
+          await owner.reconcileDispatches(runtimeBindingManifest.crons.snapshots);
+          expect(await owner.sql(`SELECT state FROM clockgrove.timelines ${target}`)).toBe(
+            "active",
           );
+          const journal = await mcp.value("world_journal", { schemaVersion: 1, ...idle });
+          expect(journal.ok, JSON.stringify(journal)).toBe(true);
+          expect(
+            await owner.sql(
+              `SELECT copy_active_at > now()-interval '1 minute' FROM clockgrove.timelines ${target}`,
+            ),
+          ).toBe("t");
+          await age(14);
           await owner.reconcileDispatches(runtimeBindingManifest.crons.snapshots);
           expect(
             await owner.sql(

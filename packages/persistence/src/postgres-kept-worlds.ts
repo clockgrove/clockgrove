@@ -7,6 +7,7 @@ import type {
   PackBirth,
   ProvisionedWorld,
   RuntimeAuthorizationContext,
+  RuntimeAuthorizationScope,
   RuntimeMetrics,
   StoredPackBirth,
   WorldEntry,
@@ -400,6 +401,20 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
       ),
     );
     return (rows[0] as { unattended: boolean | null }).unattended;
+  }
+
+  async markCopyRead(
+    authorization: RuntimeAuthorizationContext,
+    { worldId, timelineId, spaceId }: Omit<RuntimeAuthorizationScope, "tenantId">,
+  ): Promise<void> {
+    await withClientTransaction(this.client, { authorization }, () =>
+      this.client.query("SELECT clockgrove.mark_copy_read($1,$2,$3,$4)", [
+        authorization.tenantId,
+        worldId,
+        timelineId,
+        spaceId,
+      ]),
+    );
   }
 
   async markPlayed(
