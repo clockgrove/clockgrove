@@ -18,6 +18,7 @@ import { playPositions } from "./play-positions.js";
 import { playerState, playReport } from "./play-report.js";
 import { seating } from "./play-starters.js";
 import { type Position, person, playWorld, seededPlayWorld } from "./play-world.js";
+import { changed, followed, readWin, saveWin, type Win, winName } from "./wins.js";
 
 // Preserve the CLI budget. The pending breadth-first layer still holds complete worlds.
 export const WINNABILITY_POSITION_LIMIT = 1000;
@@ -45,6 +46,7 @@ async function check(
   playSteps?: PlaySteps,
   worstCase = false,
   comparison?: (routes: ReturnType<ReturnType<typeof playReport>["finish"]>["routes"]) => void,
+  saved?: { expected?: Win["steps"]; steps: Win["steps"] },
 ): Promise<Outcome> {
   const shortest = options["--search"] === "shortest";
   const witness = options["--search"] === "win";
@@ -101,6 +103,12 @@ async function check(
   if (game.agreeing.result === "win" || game.agreeing.others === "win") goals.push(AGREED);
   if (!goals.length) return failure("NO_GOAL", "The game declares no winning ending.");
   if (replay && !Array.isArray(replay)) {
+    if (saved)
+      return usage(
+        "MALFORMED_VALUE",
+        "--steps",
+        "save the flat steps of a search or a script; keep played guest tools with `world playtest save`",
+      );
     if (!guests)
       return failure(
         "NOT_FOR_GUESTS",
@@ -258,20 +266,43 @@ async function check(
   if (replay) {
     let position = initial;
     for (const [index, step] of replay.entries()) {
-      if (step === setup) continue;
+      if (step === setup) {
+        saved?.steps.push({ act: step, followed: followed(position, step.player, [], undefined) });
+        continue;
+      }
+      const spaceId = playerState(position)[step.player - 1]?.spaceId ?? null;
+      const at = { index, step: index + 1, act: step, spaceId };
+      const named = `Step ${index + 1} (${step.kind} by player ${step.player}${spaceId ? ` in ${spaceId}` : ""})`;
       if (
         ending(position) ||
         step.player > players ||
         (step.kind === "game-invite" && step.guest > players)
       )
-        return failure("INVALID_STEP", "Game ended or player absent.", { index });
+        return failure("INVALID_STEP", `${named}: Game ended or player absent.`, at);
       if (hasWords) await observeWords(position);
       const branches = new PlayBranches(step.outcomes);
       const next = await play(position, step, branches);
       if (step.outcomes && !branches.valid())
-        return failure("INVALID_STEP", "Invalid outcomes.", { index });
-      if (!next.position) return failure("STEP_FAILED", next.refusal ?? next.stopped, { index });
+        return failure("INVALID_STEP", `${named}: Invalid outcomes.`, at);
+      const expected = saved?.expected?.[index]?.followed;
+      if (!next.position) {
+        const actual = next.refusal ?? next.stopped;
+        return failure("STEP_FAILED", `${named}: ${actual}`, {
+          ...at,
+          ...(expected && { expected, actual }),
+        });
+      }
       position = next.position;
+      if (!saved) continue;
+      const now = followed(position, step.player, awards(position), ending(position)?.ending);
+      const change = expected && changed(expected, now);
+      if (change)
+        return failure(
+          "WIN_CHANGED",
+          `${named}: ${change.field} expected ${JSON.stringify(change.expected)}, got ${JSON.stringify(change.actual)}.`,
+          { ...at, ...change },
+        );
+      saved.steps.push({ act: step, followed: now });
     }
     const result = {
       ...replayAudience,
@@ -677,6 +708,45 @@ async function check(
   return succeed(result);
 }
 
+/** Replays given steps, or a win kept under `wins/`, and keeps a new one with `--save`. */
+async function walkthrough(options: Options, playSteps: PlaySteps): Promise<Outcome> {
+  const { "--win": win, "--save": name, ...rest } = options;
+  const pack = optionValue(options, "--pack");
+  if (win !== undefined) {
+    const extra = ["--game", "--steps", "--save", "--hints"].find((key) => options[key]);
+    if (extra) return usage("MALFORMED_VALUE", extra, "--win replays what the file holds");
+    const malformed = winName("--win", win);
+    if (malformed) return malformed;
+    const kept = await readWin(pack, win);
+    if (!kept) return failure("WIN_UNREADABLE", `Cannot read wins/${win}.json as a saved win.`);
+    return check(
+      {
+        ...rest,
+        "--game": kept.game,
+        "--steps": JSON.stringify(kept.steps.map(({ act }) => act)),
+      },
+      undefined,
+      playSteps,
+      false,
+      undefined,
+      { expected: kept.steps, steps: [] },
+    );
+  }
+  for (const key of ["--game", "--steps"])
+    if (options[key] === undefined)
+      return usage("MISSING_OPTION", key, "give --game and --steps, or --win");
+  if (name === undefined) return check(rest, undefined, playSteps);
+  const malformed = winName("--save", name);
+  if (malformed) return malformed;
+  const steps: Win["steps"] = [];
+  const outcome = await check(rest, undefined, playSteps, false, undefined, { steps });
+  if (outcome.status !== "ok") return outcome;
+  return (
+    (await saveWin(pack, name, { game: optionValue(options, "--game"), steps })) ??
+    succeed({ ...(outcome.result as object), saved: `wins/${name}.json` })
+  );
+}
+
 export function livingCommands(commands: Map<string, CommandSpec>, playSteps: PlaySteps) {
   commands.set("pack make", makeCommand);
   const run = (options: Options) =>
@@ -693,9 +763,9 @@ export function livingCommands(commands: Map<string, CommandSpec>, playSteps: Pl
     run: (options) => readingOption("--pack", () => check(options, undefined, playSteps, true)),
   });
   commands.set("pack walkthrough", {
-    options: ["--pack", "--game", "--steps"],
-    optional: ["--hints"],
-    run,
+    options: ["--pack"],
+    optional: ["--game", "--steps", "--hints", "--save", "--win"],
+    run: (options) => readingOption("--pack", () => walkthrough(options, playSteps)),
   });
   return commands;
 }

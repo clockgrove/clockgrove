@@ -83,9 +83,13 @@ it("checks a free act, its ruling, operands, observer and intermediate score on 
       "0",
       "--referee-script",
       "answers.json",
+      "--record",
+      "hand.json",
     ],
     {
       cwd,
+      // An unread pipe would fill with the world's log and stop it.
+      stdio: ["ignore", "pipe", "ignore"],
       env: {
         ...options.env,
         PATH: postgres + ":" + process.env.PATH,
@@ -121,6 +125,15 @@ it("checks a free act, its ruling, operands, observer and intermediate score on 
     const result = await play(client, steps);
     expect(result.failure).toBeUndefined();
     expect(result.matched).toEqual([true, true]);
+
+    // The same win, made by hand in this world, is kept from the author's own record of it.
+    const hand = await readFile(join(cwd, "hand.json"), "utf8");
+    expect(JSON.parse(hand)).toMatchObject({ pack: { id: expect.any(String) }, won: true });
+    expect(hand).not.toMatch(/"(token|invitation)": "(?!hidden")/u);
+    await run("save", "--pack", "tower", "--record", "hand.json", "--wording", "1=" + words);
+    const kept = JSON.parse(await readFile(join(folder, "hand.json"), "utf8"));
+    expect(kept.steps).toMatchObject([{ changed: false }, { action: { kind: "move" } }]);
+    expect((await play(client, kept.steps)).failure).toBeUndefined();
 
     // Drop only the receipt from a real act to exercise an incomplete answer.
     const damaged = await play(
