@@ -1,5 +1,5 @@
 import { isRuleId } from "@clockgrove/domain";
-import { fail } from "./errors.js";
+import { fail, readTogether } from "./errors.js";
 import { exact, nonNegativeInteger } from "./validation/shape.js";
 
 export const ECOLOGY_ENVELOPE_POLICY_TYPE = "clockgrove.ecology-envelope-policy";
@@ -36,63 +36,61 @@ export function parseEcologyEnvelopePolicy(
   value: unknown,
   path = "ecologyEnvelopePolicy",
 ): EcologyEnvelopePolicy {
-  const policy = exact(
-    value,
-    ["type", "schemaVersion", "windowMs", "measures"],
-    ["controls"],
-    path,
-    "INVALID_POLICY",
-  );
-  if (policy.type !== ECOLOGY_ENVELOPE_POLICY_TYPE)
-    fail("INVALID_POLICY", `${path}.type`, "expected ecology envelope policy type");
-  if (policy.schemaVersion !== 1)
-    fail("INVALID_POLICY", `${path}.schemaVersion`, "expected ecology envelope schema version 1");
-  const windowMs = nonNegativeInteger(policy.windowMs, `${path}.windowMs`, "INVALID_POLICY");
-  if (windowMs === 0)
-    fail("INVALID_POLICY", `${path}.windowMs`, "expected positive simulation milliseconds");
-  const raw = exact(
-    policy.measures,
-    ECOLOGY_ENVELOPE_MEASURES,
-    [],
-    `${path}.measures`,
-    "INVALID_POLICY",
-  );
-  const entries = ECOLOGY_ENVELOPE_MEASURES.map((measure) => {
-    const loc = `${path}.measures.${measure}`;
-    const bounds = exact(raw[measure], ["min", "max"], [], loc, "INVALID_POLICY");
-    const min = nonNegativeInteger(bounds.min, `${loc}.min`, "INVALID_POLICY");
-    const max = nonNegativeInteger(bounds.max, `${loc}.max`, "INVALID_POLICY");
-    if (min > max) fail("INVALID_POLICY", `${loc}.max`, "maximum must be at least minimum");
-    // Ratios use the same integer basis-point representation as needs and other pack policies.
-    if ((measure === "averageUnmetNeeds" || measure === "shelterUse") && max > 10000)
-      fail("INVALID_POLICY", `${loc}.max`, "basis points must be at most 10000");
-    return [measure, Object.freeze({ min, max })] as const;
-  });
-  let controls: EcologyEnvelopePolicy["controls"];
-  if (policy.controls !== undefined) {
-    const rawControls = exact(
-      policy.controls,
-      [],
-      ECOLOGY_ENVELOPE_MEASURES,
-      `${path}.controls`,
-      "INVALID_POLICY",
+  return readTogether<EcologyEnvelopePolicy>((attempt, report) => {
+    const code = "INVALID_POLICY";
+    const needed = ["type", "schemaVersion", "windowMs", "measures"];
+    const policy = exact(value, needed, ["controls"], path, code, report);
+    if (policy.type !== ECOLOGY_ENVELOPE_POLICY_TYPE)
+      report(code, `${path}.type`, "expected ecology envelope policy type");
+    if (policy.schemaVersion !== 1)
+      report(code, `${path}.schemaVersion`, "expected ecology envelope schema version 1");
+    const windowMs = attempt(() => nonNegativeInteger(policy.windowMs, `${path}.windowMs`, code));
+    if (windowMs === 0)
+      report(code, `${path}.windowMs`, "expected positive simulation milliseconds");
+    const readBounds = (value: unknown, loc: string, ratio: boolean) =>
+      readTogether<EcologyEnvelopeBounds>((attempt, report) => {
+        const bounds = exact(value, ["min", "max"], [], loc, code, report);
+        const min = attempt(() => nonNegativeInteger(bounds.min, `${loc}.min`, code));
+        const max = attempt(() => nonNegativeInteger(bounds.max, `${loc}.max`, code));
+        if (min !== undefined && max !== undefined && min > max)
+          report(code, `${loc}.max`, "maximum must be at least minimum");
+        // Ratios use the same integer basis-point representation as needs and other pack policies.
+        if (ratio && max !== undefined && max > 10000)
+          report(code, `${loc}.max`, "basis points must be at most 10000");
+        return Object.freeze({ min, max });
+      });
+    const measures = attempt(() =>
+      readTogether<EcologyEnvelopePolicy["measures"]>((attempt, report) => {
+        const at = `${path}.measures`;
+        const raw = exact(policy.measures, ECOLOGY_ENVELOPE_MEASURES, [], at, code, report);
+        const entries = ECOLOGY_ENVELOPE_MEASURES.map((measure) => {
+          const ratio = measure === "averageUnmetNeeds" || measure === "shelterUse";
+          return [measure, attempt(() => readBounds(raw[measure], `${at}.${measure}`, ratio))];
+        });
+        return Object.freeze(Object.fromEntries(entries)) as EcologyEnvelopePolicy["measures"];
+      }),
     );
-    const parsed: Partial<Record<EcologyEnvelopeMeasure, string>> = {};
-    for (const measure of ECOLOGY_ENVELOPE_MEASURES) {
-      if (!Object.hasOwn(rawControls, measure)) continue;
-      const ruleId = rawControls[measure];
-      if (!isRuleId(ruleId))
-        fail("INVALID_POLICY", `${path}.controls.${measure}`, "expected a namespaced rule ID");
-      parsed[measure] = ruleId;
-    }
-    controls = Object.freeze(parsed);
-  }
-  return Object.freeze({
-    ...(controls === undefined ? {} : { controls }),
-    type: ECOLOGY_ENVELOPE_POLICY_TYPE,
-    schemaVersion: 1,
-    windowMs,
-    measures: Object.freeze(Object.fromEntries(entries)) as EcologyEnvelopePolicy["measures"],
+    const readControls = () =>
+      readTogether<NonNullable<EcologyEnvelopePolicy["controls"]>>((_, report) => {
+        const at = `${path}.controls`;
+        const raw = exact(policy.controls, [], ECOLOGY_ENVELOPE_MEASURES, at, code, report);
+        const parsed: Partial<Record<EcologyEnvelopeMeasure, string>> = {};
+        for (const measure of ECOLOGY_ENVELOPE_MEASURES) {
+          if (!Object.hasOwn(raw, measure)) continue;
+          const ruleId = raw[measure];
+          if (isRuleId(ruleId)) parsed[measure] = ruleId;
+          else report(code, `${at}.${measure}`, "expected a namespaced rule ID");
+        }
+        return Object.freeze(parsed);
+      });
+    const controls = policy.controls === undefined ? undefined : attempt(readControls);
+    return Object.freeze({
+      ...(controls && { controls }),
+      type: ECOLOGY_ENVELOPE_POLICY_TYPE,
+      schemaVersion: 1 as const,
+      windowMs,
+      measures,
+    });
   });
 }
 

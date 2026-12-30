@@ -50,6 +50,7 @@ import {
   PolicyConflicts,
   type Report,
   readAll,
+  readEach,
   readTogether,
   unreadIn,
   WorldPackError,
@@ -418,56 +419,51 @@ function checkActorCommandPolicy(
 }
 
 /** Validation only, like the actor command policy: build hashes do not change. */
-function checkCrisisReferralPolicy(value: unknown, loc: string): void {
-  const record = exact(
-    value,
-    ["type", "version", "text", "resource", "steering"],
-    [],
-    loc,
-    "INVALID_POLICY",
-  );
-  for (const field of ["version", "text", "resource", "steering"])
-    text(record[field], `${loc}.${field}`, "INVALID_POLICY");
+function checkCrisisReferralPolicy(value: unknown, loc: string, report: Report): void {
+  const fields = ["version", "text", "resource", "steering"];
+  const record = exact(value, ["type", ...fields], [], loc, "INVALID_POLICY", report);
   // The turn stores the referral item it raises within the conversation store's bounds
   // (db/schema/10_conversations.sql): a version of at most 256 bytes, and an item of at most
   // 8 KiB as PostgreSQL renders it (JSON with a space after each of its four `:` and three `,`).
-  const bytes = (value: string) => new TextEncoder().encode(value).length;
-  for (const field of ["version", "text", "resource"])
-    if ((record[field] as string).includes("\0") || /\p{Cs}/u.test(record[field] as string))
-      fail("INVALID_POLICY", `${loc}.${field}`, "jsonb holds no NUL or unpaired surrogate");
-  if (bytes(record.version as string) > CRISIS_REFERRAL_MAX_VERSION_BYTES)
-    fail("INVALID_POLICY", `${loc}.version`, "at most 256 bytes");
+  checkStoredLines(record, fields, ["version", "text", "resource"], loc, report);
   const item = {
     type: "crisis_referral",
     protocol: record.version,
     text: record.text,
     resource: record.resource,
   };
-  if (bytes(JSON.stringify(item)) + 7 > CRISIS_REFERRAL_MAX_ITEM_BYTES)
-    fail("INVALID_POLICY", loc, "the referral item exceeds 8 KiB");
+  if (octets(JSON.stringify(item)) + 7 > CRISIS_REFERRAL_MAX_ITEM_BYTES)
+    report("INVALID_POLICY", loc, "the referral item exceeds 8 KiB");
 }
+/** Each of `fields` is a line of text, those `stored` ones jsonb can hold, and the version short. */
+function checkStoredLines(
+  record: Rec,
+  fields: readonly string[],
+  stored: readonly string[],
+  loc: string,
+  report: Report,
+): void {
+  for (const field of fields) {
+    const at = `${loc}.${field}`;
+    const line = checkGroup(report, () => text(record[field], at, "INVALID_POLICY"));
+    if (line === undefined) continue;
+    if (stored.includes(field) && (line.includes("\0") || /\p{Cs}/u.test(line)))
+      report("INVALID_POLICY", at, "jsonb holds no NUL or unpaired surrogate");
+    if (field === "version" && octets(line) > CRISIS_REFERRAL_MAX_VERSION_BYTES)
+      report("INVALID_POLICY", at, "at most 256 bytes");
+  }
+}
+const octets = (value: string) => new TextEncoder().encode(value).length;
 const CRISIS_REFERRAL_MAX_VERSION_BYTES = 256;
 const CRISIS_REFERRAL_MAX_ITEM_BYTES = 8192;
 
 /** Validation only, like the crisis referral policy: build hashes do not change. */
-function checkAiDisclosurePolicy(value: unknown, loc: string): void {
-  const record = exact(
-    value,
-    ["type", "version", "text", "minorsWarning"],
-    [],
-    loc,
-    "INVALID_POLICY",
-  );
-  const bytes = (value: string) => new TextEncoder().encode(value).length;
-  for (const field of ["version", "text", "minorsWarning"]) {
-    text(record[field], `${loc}.${field}`, "INVALID_POLICY");
-    if ((record[field] as string).includes("\0") || /\p{Cs}/u.test(record[field] as string))
-      fail("INVALID_POLICY", `${loc}.${field}`, "jsonb holds no NUL or unpaired surrogate");
-  }
-  if (bytes(record.version as string) > CRISIS_REFERRAL_MAX_VERSION_BYTES)
-    fail("INVALID_POLICY", `${loc}.version`, "at most 256 bytes");
-  if (bytes(JSON.stringify(record)) > CRISIS_REFERRAL_MAX_ITEM_BYTES)
-    fail("INVALID_POLICY", loc, "the AI disclosure policy exceeds 8 KiB");
+function checkAiDisclosurePolicy(value: unknown, loc: string, report: Report): void {
+  const fields = ["version", "text", "minorsWarning"];
+  const record = exact(value, ["type", ...fields], [], loc, "INVALID_POLICY", report);
+  checkStoredLines(record, fields, fields, loc, report);
+  if (octets(JSON.stringify(record)) > CRISIS_REFERRAL_MAX_ITEM_BYTES)
+    report("INVALID_POLICY", loc, "the AI disclosure policy exceeds 8 KiB");
 }
 
 const PERCEPTION_MODALITIES = [
@@ -567,15 +563,15 @@ function checkPerceptionPolicy(
 function checkOptOutActors(
   value: unknown,
   actorIds: ReadonlySet<string>,
-  bad: (field: string, message: string) => never,
+  bad: (field: string, message: string) => void,
 ): void {
-  if (!Array.isArray(value)) bad("optOutActors", "expected a list of actor ids");
-  (value as unknown[]).forEach((actor, index, all) => {
+  if (!Array.isArray(value)) return bad("optOutActors", "expected a list of actor ids");
+  value.forEach((actor: unknown, index, all: unknown[]) => {
     const at = `optOutActors[${index}]`;
     if (typeof actor !== "string" || !actorIds.has(actor))
-      bad(at, "expected an actor declared by the pack");
+      return bad(at, "expected an actor declared by the pack");
     const previous = all[index - 1];
-    if (index > 0 && !((previous as string) < (actor as string)))
+    if (typeof previous === "string" && previous >= actor)
       bad(at, "expected unique actor ids in sorted order");
   });
 }
@@ -591,12 +587,17 @@ const BELIEF_POLICY_BASIS_POINTS = [
 ];
 
 /** Everyone and everything a rule names must be the pack's. */
-function checkGuesses(value: unknown, actorIds: ReadonlySet<string>, loc: string): void {
+function checkGuesses(
+  value: unknown,
+  actorIds: ReadonlySet<string>,
+  loc: string,
+  report: Report,
+): void {
   try {
     decodeGuessRules(value, loc).forEach((rule, index) => {
       const known = (id: unknown, path: string) => {
         if (typeof id === "string" && !actorIds.has(id))
-          fail("INVALID_POLICY", `${loc}[${index}].${path}`, "unknown object");
+          report("INVALID_POLICY", `${loc}[${index}].${path}`, "unknown object");
       };
       rule.actorIds.forEach((id, at) => {
         known(id, `actorIds[${at}]`);
@@ -615,7 +616,12 @@ function checkGuesses(value: unknown, actorIds: ReadonlySet<string>, loc: string
 }
 
 /** Validation only: structural. The kernel's `decodeBeliefPolicy` decodes it at use. */
-function checkBeliefPolicy(value: unknown, actorIds: ReadonlySet<string>, loc: string): void {
+function checkBeliefPolicy(
+  value: unknown,
+  actorIds: ReadonlySet<string>,
+  loc: string,
+  report: Report,
+): void {
   const record = exact(
     value,
     [
@@ -629,10 +635,12 @@ function checkBeliefPolicy(value: unknown, actorIds: ReadonlySet<string>, loc: s
     ["policyShadowSampleBp", "guesses"],
     loc,
     "INVALID_POLICY",
+    report,
   );
   const bad = (field: string, message: string) =>
-    fail("INVALID_POLICY", `${loc}.${field}`, message);
-  if (record.guesses !== undefined) checkGuesses(record.guesses, actorIds, `${loc}.guesses`);
+    report("INVALID_POLICY", `${loc}.${field}`, message);
+  if (record.guesses !== undefined)
+    checkGroup(report, () => checkGuesses(record.guesses, actorIds, `${loc}.guesses`, report));
   if (record.schemaVersion !== 1) bad("schemaVersion", "expected schema version 1");
   if (record.learning !== "on" && record.learning !== "off")
     bad("learning", 'expected "on" or "off"');
@@ -658,11 +666,12 @@ function checkConsolidationPolicy(
   version: string,
   actorIds: ReadonlySet<string>,
   loc: string,
+  report: Report,
 ): void {
   try {
     const policy = decodeConsolidationPolicy(value, version);
     checkOptOutActors(policy.optOutActors, actorIds, (field, message) =>
-      fail("INVALID_POLICY", `${loc}.${field}`, message),
+      report("INVALID_POLICY", `${loc}.${field}`, message),
     );
   } catch (error) {
     if (!(error instanceof ConsolidationPolicyError)) throw error;
@@ -671,16 +680,21 @@ function checkConsolidationPolicy(
   }
 }
 
-function checkDisclosurePolicy(value: unknown, actorIds: ReadonlySet<string>, loc: string): void {
+function checkDisclosurePolicy(
+  value: unknown,
+  actorIds: ReadonlySet<string>,
+  loc: string,
+  report: Report,
+): void {
   try {
     const policy = decodeDisclosurePolicy(value, loc);
     policy.actors.forEach(({ actorId, withhold }, index) => {
       const actorPath = `${loc}.actors[${index}]`;
-      if (!actorIds.has(actorId)) fail("INVALID_POLICY", `${actorPath}.actorId`, "unknown actor");
+      if (!actorIds.has(actorId)) report("INVALID_POLICY", `${actorPath}.actorId`, "unknown actor");
       withhold.forEach(({ about }, rule) => {
         about?.forEach((objectId, object) => {
           if (!actorIds.has(objectId))
-            fail(
+            report(
               "INVALID_POLICY",
               `${actorPath}.withhold[${rule}].about[${object}]`,
               "unknown object",
@@ -707,7 +721,12 @@ const RELATIONSHIP_TYPES = ["trust", "affection", "familiarity", "fear"];
 const RELATIONSHIP_EVIDENCE = ["presence", "harm"];
 
 /** Validation only: structural. The kernel's `decodeRelationshipPolicy` decodes it at use. */
-function checkRelationshipPolicy(value: unknown, actorIds: ReadonlySet<string>, loc: string): void {
+function checkRelationshipPolicy(
+  value: unknown,
+  actorIds: ReadonlySet<string>,
+  loc: string,
+  report: Report,
+): void {
   const record = exact(
     value,
     [
@@ -722,9 +741,10 @@ function checkRelationshipPolicy(value: unknown, actorIds: ReadonlySet<string>, 
     ["strangerTrust"],
     loc,
     "INVALID_POLICY",
+    report,
   );
   const bad = (field: string, message: string) =>
-    fail("INVALID_POLICY", `${loc}.${field}`, message);
+    report("INVALID_POLICY", `${loc}.${field}`, message);
   const integerIn = (field: string, number: unknown, min: number, max: number) => {
     if (!Number.isInteger(number) || (number as number) < min || (number as number) > max)
       bad(field, `expected an integer from ${min} to ${max}`);
@@ -738,113 +758,125 @@ function checkRelationshipPolicy(value: unknown, actorIds: ReadonlySet<string>, 
   const interval = record.decayIntervalMs;
   if (!Number.isSafeInteger(interval) || (interval as number) <= 0)
     bad("decayIntervalMs", "expected a positive safe integer of simulation milliseconds");
-  const types = exact(record.types, RELATIONSHIP_TYPES, [], `${loc}.types`, "INVALID_POLICY");
-  for (const type of RELATIONSHIP_TYPES) {
-    const entry = exact(
-      types[type],
-      ["cap", "decay"],
-      [],
-      `${loc}.types.${type}`,
-      "INVALID_POLICY",
+  const each = (value: unknown, keys: readonly string[], at: string, read: (entry: Rec) => void) =>
+    checkGroup(report, () =>
+      read(exact(value, keys, [], `${loc}.${at}`, "INVALID_POLICY", report)),
     );
-    integerIn(`types.${type}.cap`, entry.cap, 0, 10000);
-    integerIn(`types.${type}.decay`, entry.decay, 0, 10000);
-  }
-  const evidence = exact(
-    record.evidence,
-    RELATIONSHIP_EVIDENCE,
-    [],
-    `${loc}.evidence`,
-    "INVALID_POLICY",
-  );
-  for (const kind of RELATIONSHIP_EVIDENCE) {
-    const deltas = exact(
-      evidence[kind],
-      RELATIONSHIP_TYPES,
-      [],
-      `${loc}.evidence.${kind}`,
-      "INVALID_POLICY",
-    );
+  each(record.types, RELATIONSHIP_TYPES, "types", (types) => {
     for (const type of RELATIONSHIP_TYPES)
-      integerIn(`evidence.${kind}.${type}`, deltas[type], -10000, 10000);
-  }
+      each(types[type], ["cap", "decay"], `types.${type}`, ({ cap, decay }) => {
+        integerIn(`types.${type}.cap`, cap, 0, 10000);
+        integerIn(`types.${type}.decay`, decay, 0, 10000);
+      });
+  });
+  each(record.evidence, RELATIONSHIP_EVIDENCE, "evidence", (evidence) => {
+    for (const kind of RELATIONSHIP_EVIDENCE)
+      each(evidence[kind], RELATIONSHIP_TYPES, `evidence.${kind}`, (deltas) => {
+        for (const type of RELATIONSHIP_TYPES)
+          integerIn(`evidence.${kind}.${type}`, deltas[type], -10000, 10000);
+      });
+  });
 }
+
+type OpeningRun = NonNullable<ValidatedWorldPack["openingRun"]>;
+type OpeningAlternative = NonNullable<OpeningRun["alternatives"]>[number];
 
 function parseOpeningRun(manifest: Rec, epoch: bigint) {
   if (!Object.hasOwn(manifest, "openingRun")) return undefined;
   const path = "manifest.openingRun";
-  const { durationMs, alternatives } = exact(
-    manifest.openingRun,
-    ["durationMs"],
-    ["alternatives"],
-    path,
-  );
-  if (typeof durationMs !== "bigint" || durationMs <= 0n || durationMs > MAX_SIM_TIME - epoch)
-    return fail(
-      "INVALID_CLOCK_POLICY",
-      `${path}.durationMs`,
-      "expected a positive bigint duration within remaining simulation time",
+  return readTogether<OpeningRun>((attempt, report) => {
+    const raw = exact(
+      manifest.openingRun,
+      ["durationMs"],
+      ["alternatives"],
+      path,
+      undefined,
+      report,
     );
-  if (!Object.hasOwn(manifest.openingRun as Rec, "alternatives")) return { durationMs };
-  const choices = array(alternatives, path + ".alternatives");
-  // Bound both the number of live advances and the size multiplier on the private record.
-  if (choices.length > 8)
-    fail("INVALID_RULE", path + ".alternatives", "expected at most eight alternatives");
-  const ids = new Set<string>();
-  return {
-    durationMs,
-    alternatives: choices.map((choice, i) => {
-      const loc = path + ".alternatives[" + i + "]";
-      const raw = exact(choice, ["id", "skipRule", "occurrence"], [], loc);
-      const id = identity(raw.id, loc + ".id");
-      if (ids.has(id)) fail("INVALID_RULE", loc + ".id", "duplicate alternative");
-      ids.add(id);
-      const skipRule = identity(raw.skipRule, loc + ".skipRule");
-      const occurrence = raw.occurrence;
-      if (typeof occurrence !== "number" || !Number.isSafeInteger(occurrence) || occurrence < 1)
-        return fail("INVALID_RULE", loc + ".occurrence", "expected a positive occurrence number");
-      return { id, skipRule, occurrence };
-    }),
-  };
+    const { durationMs } = raw;
+    const lasts = typeof durationMs === "bigint" && durationMs > 0n ? durationMs : undefined;
+    if (lasts === undefined || lasts > MAX_SIM_TIME - epoch)
+      report(
+        "INVALID_CLOCK_POLICY",
+        `${path}.durationMs`,
+        "expected a positive bigint duration within remaining simulation time",
+      );
+    if (!Object.hasOwn(raw, "alternatives")) return { durationMs: lasts };
+    const at = path + ".alternatives";
+    const ids = new Set<string>();
+    const alternatives = attempt(() => {
+      const choices = array(raw.alternatives, at);
+      // Bound both the number of live advances and the size multiplier on the private record.
+      if (choices.length > 8) fail("INVALID_RULE", at, "expected at most eight alternatives");
+      return readEach(choices, (choice, i) => readAlternative(choice, `${at}[${i}]`, ids));
+    });
+    return { durationMs: lasts, ...(alternatives && { alternatives }) };
+  });
+}
+
+function readAlternative(choice: unknown, loc: string, ids: Set<string>) {
+  return readTogether<OpeningAlternative>((attempt, report) => {
+    const needed = ["id", "skipRule", "occurrence"];
+    const raw = exact(choice, needed, [], loc, undefined, report);
+    const id = attempt(() => identity(raw.id, loc + ".id"));
+    if (id !== undefined && ids.has(id))
+      report("INVALID_RULE", loc + ".id", "duplicate alternative");
+    if (id !== undefined) ids.add(id);
+    const skipRule = attempt(() => identity(raw.skipRule, loc + ".skipRule"));
+    const occurrence = attempt(() => positiveCount(raw.occurrence, loc + ".occurrence"));
+    return { id, skipRule, occurrence };
+  });
+}
+
+function positiveCount(value: unknown, path: string): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1)
+    return fail("INVALID_RULE", path, "expected a positive occurrence number");
+  return value;
 }
 
 function parseClockPolicy(value: unknown, loc: string): ClockPolicy {
-  const record = exact(
-    value,
-    [
-      "type",
-      "epoch",
-      "wallEpoch",
-      "simulationMillisecondsPerWallMillisecond",
-      "decisionIntervalMs",
-    ],
-    ["time"],
-    loc,
-    "MALFORMED_RESOURCE",
-  );
-  const bad = (field: string, message: string) =>
-    fail("INVALID_CLOCK_POLICY", `${loc}.${field}`, message);
-  const epoch = record.epoch;
-  if (typeof epoch !== "bigint" || epoch < 0n || epoch > MAX_SIM_TIME)
-    bad("epoch", "expected a nonnegative bigint simulation epoch");
-  if (typeof record.wallEpoch !== "string" || !WALL_EPOCH.test(record.wallEpoch))
-    bad("wallEpoch", "expected a UTC millisecond timestamp");
-  const ratio = record.simulationMillisecondsPerWallMillisecond;
-  if (typeof ratio !== "number" || !Number.isSafeInteger(ratio) || ratio < 1 || ratio > 1_000_000)
-    bad("simulationMillisecondsPerWallMillisecond", "expected an integer ratio from 1 to 1000000");
-  const interval = record.decisionIntervalMs;
-  if (typeof interval !== "bigint" || interval < 1n || interval > MAX_SIM_TIME)
-    bad("decisionIntervalMs", "expected a positive bigint interval");
-  const time = record.time;
-  if (time !== undefined && time !== "own" && time !== "play" && time !== "either")
-    bad("time", 'expected "own", "play" or "either"');
-  return {
-    ...(time === undefined ? {} : { time: time as ClockTime }),
-    epoch: epoch as bigint,
-    wallEpoch: record.wallEpoch as string,
-    simulationMillisecondsPerWallMillisecond: ratio as number,
-    decisionIntervalMs: interval as bigint,
-  };
+  return readTogether<ClockPolicy>((_, report) => {
+    const record = exact(
+      value,
+      [
+        "type",
+        "epoch",
+        "wallEpoch",
+        "simulationMillisecondsPerWallMillisecond",
+        "decisionIntervalMs",
+      ],
+      ["time"],
+      loc,
+      "MALFORMED_RESOURCE",
+      report,
+    );
+    const bad = (field: string, message: string) =>
+      report("INVALID_CLOCK_POLICY", `${loc}.${field}`, message);
+    const epoch = record.epoch;
+    if (typeof epoch !== "bigint" || epoch < 0n || epoch > MAX_SIM_TIME)
+      bad("epoch", "expected a nonnegative bigint simulation epoch");
+    if (typeof record.wallEpoch !== "string" || !WALL_EPOCH.test(record.wallEpoch))
+      bad("wallEpoch", "expected a UTC millisecond timestamp");
+    const ratio = record.simulationMillisecondsPerWallMillisecond;
+    if (typeof ratio !== "number" || !Number.isSafeInteger(ratio) || ratio < 1 || ratio > 1_000_000)
+      bad(
+        "simulationMillisecondsPerWallMillisecond",
+        "expected an integer ratio from 1 to 1000000",
+      );
+    const interval = record.decisionIntervalMs;
+    if (typeof interval !== "bigint" || interval < 1n || interval > MAX_SIM_TIME)
+      bad("decisionIntervalMs", "expected a positive bigint interval");
+    const time = record.time;
+    if (time !== undefined && time !== "own" && time !== "play" && time !== "either")
+      bad("time", 'expected "own", "play" or "either"');
+    return {
+      ...(time === undefined ? {} : { time: time as ClockTime }),
+      epoch: epoch as bigint,
+      wallEpoch: record.wallEpoch as string,
+      simulationMillisecondsPerWallMillisecond: ratio as number,
+      decisionIntervalMs: interval as bigint,
+    };
+  });
 }
 
 /** Resource-content arrays: any other shape is a malformed resource, never a thrown TypeError. */
@@ -853,14 +885,18 @@ function resourceList(value: unknown, loc: string): unknown[] {
   return value;
 }
 
-function refs(value: unknown, loc: string): Ref[] {
-  return resourceList(value, loc).map((item, index) => {
-    const record = exact(item, ["id", "version"], [], `${loc}[${index}]`, "MALFORMED_RESOURCE");
+function readRef(item: unknown, at: string): Ref {
+  return readTogether<Ref>((attempt, report) => {
+    const record = exact(item, ["id", "version"], [], at, "MALFORMED_RESOURCE", report);
     return {
-      id: text(record.id, `${loc}[${index}].id`, "MALFORMED_RESOURCE"),
-      version: positiveVersion(record.version, `${loc}[${index}].version`),
+      id: attempt(() => text(record.id, `${at}.id`, "MALFORMED_RESOURCE")),
+      version: attempt(() => positiveVersion(record.version, `${at}.version`)),
     };
   });
+}
+
+function refs(value: unknown, loc: string): Ref[] {
+  return readEach(resourceList(value, loc), (item, index) => readRef(item, `${loc}[${index}]`));
 }
 
 function resourceIdentity(record: Rec, entry: ResourceEntry, loc: string): void {
@@ -869,19 +905,78 @@ function resourceIdentity(record: Rec, entry: ResourceEntry, loc: string): void 
     fail("RESOURCE_IDENTITY_MISMATCH", `${loc}`, "resource id/version differ from the manifest");
 }
 
-function definition(decoded: unknown, entry: ResourceEntry, loc: string, archetype: boolean) {
-  const record = exact(
-    decoded,
-    ["id", "version", "traits", "components"],
-    archetype ? ["conflictResolutions"] : [],
-    loc,
-    "MALFORMED_RESOURCE",
-  );
-  resourceIdentity(record, entry, loc);
-  const traits = refs(record.traits, `${loc}.traits`);
-  if (!isRecord(record.components))
-    fail("MALFORMED_RESOURCE", `${loc}.components`, "expected a component map");
-  return { record, traits, components: record.components };
+interface Definition {
+  readonly record: Rec;
+  readonly traits: readonly Ref[];
+  readonly components: Rec;
+}
+
+/** An unreadable definition blames nothing that builds on it. */
+function definition(
+  decoded: unknown,
+  { entry, loc }: Located<ResourceEntry>,
+  archetype: boolean,
+  declared: ReadonlySet<string>,
+  tell: Report,
+): Definition {
+  return readTogether<Definition>((attempt, report) => {
+    const record = exact(
+      decoded,
+      ["id", "version", "traits", "components"],
+      archetype ? ["conflictResolutions"] : [],
+      loc,
+      "MALFORMED_RESOURCE",
+      report,
+    );
+    attempt(() => resourceIdentity(record, entry, loc));
+    const components = isRecord(record.components) ? record.components : undefined;
+    if (!components) report("MALFORMED_RESOURCE", `${loc}.components`, "expected a component map");
+    for (const type of Object.keys(components ?? {}).sort(compareText))
+      if (!declared.has(type))
+        tell(
+          "UNDECLARED_COMPONENT",
+          `${loc}#components[${JSON.stringify(type)}]`,
+          "component type is not declared in manifest.components",
+        );
+    return { record, traits: attempt(() => refs(record.traits, `${loc}.traits`)), components };
+  });
+}
+
+interface ActorDefinition {
+  readonly located: Located<ResourceEntry>;
+  readonly archetypeRef: Ref;
+  readonly traitRefs: Ref[];
+  readonly overrides: unknown[];
+  readonly bound: Ref[];
+  readonly placement: ActorPlacement | null;
+  readonly lifecycle: ActorLifecycleSeed | null;
+  readonly initialGoals: string | undefined;
+}
+
+function readLifecycle(value: unknown, at: string): ActorLifecycleSeed {
+  return readTogether<ActorLifecycleSeed>((attempt, report) => {
+    const code = "MALFORMED_RESOURCE";
+    const needed = ["householdId", "parentIds", "generation", "bornAt"];
+    const raw = exact(value, needed, [], at, code, report);
+    const householdId = attempt(() => text(raw.householdId, `${at}.householdId`, code));
+    const parentIds = attempt(() => {
+      const path = `${at}.parentIds`;
+      const ids = resourceList(raw.parentIds, path).map((parent) => {
+        try {
+          return decodeOpaqueId(parent as string, "ObjectId") as string;
+        } catch {
+          return fail(code, path, "expected object ids");
+        }
+      });
+      if (ids.some((id, index) => index > 0 && compareText(ids[index - 1]!, id) >= 0))
+        fail(code, path, "expected sorted unique parent ids");
+      return ids;
+    });
+    const generation = attempt(() => nonNegativeInteger(raw.generation, `${at}.generation`, code));
+    const bornAt = typeof raw.bornAt === "bigint" && raw.bornAt >= 0n ? raw.bornAt : undefined;
+    if (bornAt === undefined) report(code, `${at}.bornAt`, "expected a nonnegative bigint");
+    return { householdId, parentIds, generation, bornAt };
+  });
 }
 
 function closure(roots: readonly Ref[], traits: Map<string, readonly Ref[]>): Ref[] {
@@ -1206,7 +1301,8 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       if (materialityPolicySeen)
         fail("DUPLICATE_POLICY", policy.loc, "at most one materiality policy");
       materialityPolicySeen = true;
-      const value = exact(decoded, ["type", "weights"], [], policy.loc, "INVALID_POLICY");
+      const { report } = conflicts;
+      const value = exact(decoded, ["type", "weights"], [], policy.loc, "INVALID_POLICY", report);
       const fields = [
         "semanticImportance",
         "relationshipRelevance",
@@ -1218,9 +1314,12 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
         "safety",
         "currentInterest",
       ];
-      const weights = exact(value.weights, fields, [], `${policy.loc}.weights`, "INVALID_POLICY");
+      const at = `${policy.loc}.weights`;
+      const weights = exact(value.weights, fields, [], at, "INVALID_POLICY", report);
       for (const field of fields)
-        nonNegativeInteger(weights[field], `${policy.loc}.weights.${field}`, "INVALID_POLICY");
+        checkGroup(report, () =>
+          nonNegativeInteger(weights[field], `${at}.${field}`, "INVALID_POLICY"),
+        );
       return;
     }
     if (isRecord(decoded) && decoded.type === ACTOR_COMMAND_POLICY_TYPE) {
@@ -1236,14 +1335,14 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       if (crisisReferralPolicySeen)
         fail("DUPLICATE_POLICY", policy.loc, "at most one crisis referral policy");
       crisisReferralPolicySeen = true;
-      checkCrisisReferralPolicy(decoded, policy.loc);
+      readTogether<void>((_, report) => checkCrisisReferralPolicy(decoded, policy.loc, report));
       return;
     }
     if (isRecord(decoded) && decoded.type === AI_DISCLOSURE_POLICY_TYPE) {
       if (aiDisclosurePolicySeen)
         fail("DUPLICATE_POLICY", policy.loc, "at most one AI disclosure policy");
       aiDisclosurePolicySeen = true;
-      checkAiDisclosurePolicy(decoded, policy.loc);
+      readTogether<void>((_, report) => checkAiDisclosurePolicy(decoded, policy.loc, report));
       return;
     }
     if (isRecord(decoded) && decoded.type === PERCEPTION_POLICY_TYPE) {
@@ -1259,14 +1358,16 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
     if (isRecord(decoded) && decoded.type === BELIEF_POLICY_TYPE) {
       if (beliefPolicySeen) fail("DUPLICATE_POLICY", policy.loc, "at most one belief policy");
       beliefPolicySeen = true;
-      checkBeliefPolicy(decoded, actorIds, policy.loc);
+      readTogether<void>((_, report) => checkBeliefPolicy(decoded, actorIds, policy.loc, report));
       return;
     }
     if (isRecord(decoded) && decoded.type === RELATIONSHIP_POLICY_TYPE) {
       if (relationshipPolicySeen)
         fail("DUPLICATE_POLICY", policy.loc, "at most one relationship policy");
       relationshipPolicySeen = true;
-      checkRelationshipPolicy(decoded, actorIds, policy.loc);
+      readTogether<void>((_, report) =>
+        checkRelationshipPolicy(decoded, actorIds, policy.loc, report),
+      );
       return;
     }
     if (isRecord(decoded) && decoded.type === CONSOLIDATION_POLICY_TYPE) {
@@ -1278,6 +1379,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
         `${policy.entry.id}@${policy.entry.version}`,
         actorIds,
         policy.loc,
+        conflicts.report,
       );
       return;
     }
@@ -1285,7 +1387,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       if (disclosurePolicySeen)
         fail("DUPLICATE_POLICY", policy.loc, "at most one disclosure policy");
       disclosurePolicySeen = true;
-      checkDisclosurePolicy(decoded, actorIds, policy.loc);
+      checkDisclosurePolicy(decoded, actorIds, policy.loc, conflicts.report);
       return;
     }
     if (isRecord(decoded) && decoded.type === DEED_POLICY_TYPE) {
@@ -1298,7 +1400,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       if (graphExtractionPolicySeen)
         fail("DUPLICATE_POLICY", policy.loc, "at most one graph extraction policy");
       graphExtractionPolicySeen = true;
-      checkGraphExtractionPolicy(decoded, policy.loc);
+      checkGraphExtractionPolicy(decoded, policy.loc, conflicts.report);
       return;
     }
     if (isRecord(decoded) && decoded.type === EXTERNAL_OBSERVATION_POLICY_TYPE) {
@@ -1307,13 +1409,16 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       externalObservationPolicySeen = true;
       try {
         const { previewCapture } = decodeExternalObservationPolicy(decoded);
-        if (
-          previewCapture &&
-          (!actorIds.has(previewCapture.actorId) ||
-            !spaces.some(({ entry }) => entry.id === previewCapture.spaceId))
-        ) {
-          throw new Error("previewCapture audience must name a pack actor and space");
-        }
+        const unknown = previewCapture && [
+          ...(actorIds.has(previewCapture.actorId) ? [] : ["actorId"]),
+          ...(spaces.some(({ entry }) => entry.id === previewCapture.spaceId) ? [] : ["spaceId"]),
+        ];
+        for (const field of unknown ?? [])
+          conflicts.report(
+            "INVALID_POLICY",
+            `${policy.loc}.previewCapture.${field}`,
+            "previewCapture audience must name a pack actor and space",
+          );
       } catch (error) {
         fail("INVALID_POLICY", policy.loc, error instanceof Error ? error.message : String(error));
       }
@@ -1502,7 +1607,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       const kinds = new Set(archetypes.map(({ entry }) => entry.id));
       generator.items.forEach((part, i) => {
         if (!kinds.has(part.archetype))
-          fail(
+          conflicts.report(
             "INVALID_POLICY",
             `${policy.loc}.items[${i}].archetype`,
             "expected a manifest archetype",
@@ -1514,22 +1619,25 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       if (deathPolicySeen) fail("DUPLICATE_POLICY", policy.loc, "at most one death policy");
       deathPolicySeen = true;
       const allowed = ["type", "schemaVersion", "privateMemories"];
-      for (const key of Object.keys(decoded)) {
+      const { report } = conflicts;
+      for (const key of Object.keys(decoded))
         if (!allowed.includes(key))
-          fail("UNKNOWN_FIELD", `${policy.loc}.${key}`, "unknown death policy field");
-      }
-      for (const key of allowed) {
+          report("UNKNOWN_FIELD", `${policy.loc}.${key}`, "unknown death policy field");
+      for (const key of allowed)
         if (!Object.hasOwn(decoded, key))
-          fail("MISSING_FIELD", `${policy.loc}.${key}`, "required death policy field");
-      }
+          report("MISSING_FIELD", `${policy.loc}.${key}`, "required death policy field");
       if (decoded.schemaVersion !== 1)
-        fail(
+        report(
           "INVALID_POLICY",
           `${policy.loc}.schemaVersion`,
           "expected death policy schema version 1",
         );
       if (decoded.privateMemories !== "retain" && decoded.privateMemories !== "inaccessible")
-        fail("INVALID_POLICY", `${policy.loc}.privateMemories`, "expected retain or inaccessible");
+        report(
+          "INVALID_POLICY",
+          `${policy.loc}.privateMemories`,
+          "expected retain or inaccessible",
+        );
       return;
     }
     if (isRecord(decoded) && decoded.type === SUCCESSOR_POLICY_TYPE) {
@@ -1810,8 +1918,9 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
         );
     });
   });
-  const openingRun =
-    clockPolicy && checkGroup(conflicts.report, () => parseOpeningRun(manifest, clockPolicy.epoch));
+  const openingRun = checkGroup(conflicts.report, () =>
+    parseOpeningRun(manifest, clockPolicy?.epoch ?? 0n),
+  );
   // A malformed resource stops its own dependent checks. No partial result can
   // escape because the collected errors are refused before assembling the pack.
   function checkedEntries<T, R>(entries: readonly T[], read: (entry: T) => R) {
@@ -1829,8 +1938,11 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
     space: parseSpace(decode(item), item.entry, item.loc, limits),
     loc: item.loc,
   })).sort((left, right) => byIdentity(left.space, right.space));
-  if (parsedSpaces.length === spaces.length)
-    checkGroup(conflicts.report, () => checkPlaceHierarchy(parsedSpaces));
+  checkPlaceHierarchy(
+    parsedSpaces,
+    spaces.map(({ entry }) => entry),
+    conflicts.report,
+  );
   const spaceEntries = parsedSpaces.map((item) => item.space);
   const spaceByKey = new Map(spaceEntries.map((item) => [commandKey(item.id, item.version), item]));
   const ruleList = checkedEntries(rules, (item) => ({
@@ -1860,156 +1972,132 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
         );
   }
 
-  const migrations =
-    checkGroup(conflicts.report, () =>
-      checkMigrationChains(
-        migrationRefs.map((item) =>
-          parseMigration(decode(item), item.entry, item.loc, version, catalog, ports),
-        ),
-        version,
+  const migrations = checkMigrationChains(
+    migrationRefs.map((item) =>
+      checkGroup(conflicts.report, () =>
+        parseMigration(decode(item), item.entry, item.loc, version, catalog, ports),
       ),
-    ) ?? [];
+    ),
+    version,
+    conflicts.report,
+  );
 
   const traitDefinitions = checkedEntries(traits, (trait) => ({
-    ...definition(decode(trait), trait.entry, trait.loc, false),
+    ...definition(decode(trait), trait, false, declared, conflicts.report),
     located: trait,
   }));
   const archetypeDefinitions = checkedEntries(archetypes, (item) => ({
-    ...definition(decode(item), item.entry, item.loc, true),
+    ...definition(decode(item), item, true, declared, conflicts.report),
     located: item,
   }));
   // Actors whose place or components a reported fault leaves unknown.
   const unsure = new Set<string>();
-  const actorDefinitions = checkedEntries(actors, (item) => {
-    const record = exact(
-      decode(item),
-      ["id", "archetype", "traits", "overrides", "capabilities"],
-      ["placement", "lifecycle", "initialGoals"],
-      item.loc,
-      "MALFORMED_RESOURCE",
-    );
-    resourceIdentity(record, item.entry, item.loc);
-    const archetype = exact(
-      record.archetype,
-      ["id", "version"],
-      [],
-      `${item.loc}.archetype`,
-      "MALFORMED_RESOURCE",
-    );
-    const archetypeRef = {
-      id: text(archetype.id, `${item.loc}.archetype.id`, "MALFORMED_RESOURCE"),
-      version: positiveVersion(archetype.version, `${item.loc}.archetype.version`),
-    };
-    const traitRefs = refs(record.traits, `${item.loc}.traits`);
-    const overrides = resourceList(record.overrides, `${item.loc}.overrides`);
-    const bound = refs(record.capabilities, `${item.loc}.capabilities`);
-    const boundKeys = new Set<string>();
-    bound.forEach((ref, index) => {
-      const key = commandKey(ref.id, ref.version);
-      const at = `${item.loc}.capabilities[${index}]`;
-      if (!capabilityKeys.has(key))
-        conflicts.report(
-          "UNKNOWN_CAPABILITY",
-          at,
-          "capability is not declared in manifest.capabilities",
-        );
-      if (boundKeys.has(key)) conflicts.report("DUPLICATE_IDENTITY", at, "capability bound twice");
-      boundKeys.add(key);
-    });
-    let placement: ActorPlacement | null = null;
-    if (Object.hasOwn(record, "placement")) {
+  const readPlacement = (value: unknown, item: Located<ResourceEntry>) =>
+    readTogether<ActorPlacement>((attempt, report) => {
       const at = `${item.loc}.placement`;
-      const raw = exact(record.placement, ["space", "coordinates"], [], at, "MALFORMED_RESOURCE");
-      const [spaceRef] = refs([raw.space], `${at}.space`);
-      const space = spaceByKey.get(commandKey(spaceRef!.id, spaceRef!.version));
-      if (space === undefined) {
-        unsure.add(item.entry.id);
-        const { id, version } = spaceRef!;
-        if (!spaces.some(({ entry }) => entry.id === id && entry.version === version))
-          conflicts.report(
-            "UNKNOWN_SPACE",
-            `${at}.space`,
-            "space is not declared in manifest.spaces",
-          );
-      }
-      const coordinates = resourceList(raw.coordinates, `${at}.coordinates`);
-      if (space && coordinates.length !== space.frame.dimensions)
-        fail("INVALID_PLACEMENT", `${at}.coordinates`, "coordinate count differs from the frame");
-      coordinates.forEach((coordinate, index) => {
-        if (typeof coordinate !== "bigint")
-          fail("INVALID_PLACEMENT", `${at}.coordinates[${index}]`, "expected a bigint");
+      const needed = ["space", "coordinates"];
+      const raw = exact(value, needed, [], at, "MALFORMED_RESOURCE", report);
+      const ref = attempt(() => readRef(raw.space, `${at}.space[0]`));
+      const space = ref && spaceByKey.get(commandKey(ref.id, ref.version));
+      if (!space) unsure.add(item.entry.id);
+      if (ref && !spaces.some(({ entry }) => entry.id === ref.id && entry.version === ref.version))
+        conflicts.report(
+          "UNKNOWN_SPACE",
+          `${at}.space`,
+          "space is not declared in manifest.spaces",
+        );
+      const coordinates = attempt(() => {
+        const list = resourceList(raw.coordinates, `${at}.coordinates`);
+        if (space && list.length !== space.frame.dimensions)
+          fail("INVALID_PLACEMENT", `${at}.coordinates`, "coordinate count differs from the frame");
+        return readEach(list, (coordinate, index) => {
+          if (typeof coordinate !== "bigint")
+            return fail("INVALID_PLACEMENT", `${at}.coordinates[${index}]`, "expected a bigint");
+          return coordinate;
+        });
       });
       if (
-        space &&
-        space.regions.length > 0 &&
-        !space.regions.some((region) => regionContains(region, coordinates as bigint[]))
+        space?.regions.length &&
+        coordinates &&
+        !space.regions.some((region) => regionContains(region, coordinates))
       )
-        fail(
+        report(
           "INVALID_PLACEMENT",
           `${at}.coordinates`,
           "coordinates lie outside every region of the space",
         );
-      placement = { space: spaceRef!, coordinates: coordinates as bigint[] };
-    }
-    let lifecycle: ActorLifecycleSeed | null = null;
-    if (Object.hasOwn(record, "lifecycle")) {
-      const at = `${item.loc}#lifecycle`;
-      const raw = exact(
-        record.lifecycle,
-        ["householdId", "parentIds", "generation", "bornAt"],
-        [],
-        at,
+      return { space: ref, coordinates };
+    });
+  const actorDefinitions = checkedEntries(actors, (item) =>
+    readTogether<ActorDefinition>((attempt, report) => {
+      const { entry, loc } = item;
+      const record = exact(
+        decode(item),
+        ["id", "archetype", "traits", "overrides", "capabilities"],
+        ["placement", "lifecycle", "initialGoals"],
+        loc,
         "MALFORMED_RESOURCE",
+        report,
       );
-      const householdId = text(raw.householdId, `${at}.householdId`, "MALFORMED_RESOURCE");
-      if (!Array.isArray(raw.parentIds))
-        fail("MALFORMED_RESOURCE", `${at}.parentIds`, "expected an array");
-      const parentIds = raw.parentIds.map((parent: unknown) => {
-        try {
-          return decodeOpaqueId(parent as string, "ObjectId") as string;
-        } catch {
-          return fail("MALFORMED_RESOURCE", `${at}.parentIds`, "expected object ids");
-        }
+      attempt(() => resourceIdentity(record, entry, loc));
+      const archetypeRef = attempt(() => readRef(record.archetype, `${loc}.archetype`));
+      const traitRefs = attempt(() => refs(record.traits, `${loc}.traits`));
+      const overrides = attempt(() => resourceList(record.overrides, `${loc}.overrides`));
+      overrides?.forEach((override, index) => {
+        if (isRecord(override) && typeof override.type === "string" && !declared.has(override.type))
+          conflicts.report(
+            "UNDECLARED_COMPONENT",
+            `${loc}#overrides[${index}].type`,
+            "component type is not declared in manifest.components",
+          );
       });
-      parentIds.forEach((parent, index) => {
-        if (index > 0 && compareText(parentIds[index - 1]!, parent) >= 0)
-          fail("MALFORMED_RESOURCE", `${at}.parentIds`, "expected sorted unique parent ids");
+      const bound = attempt(() => refs(record.capabilities, `${loc}.capabilities`));
+      const boundKeys = new Set<string>();
+      bound?.forEach((ref, index) => {
+        const key = commandKey(ref.id, ref.version);
+        const at = `${loc}.capabilities[${index}]`;
+        if (!capabilityKeys.has(key))
+          conflicts.report(
+            "UNKNOWN_CAPABILITY",
+            at,
+            "capability is not declared in manifest.capabilities",
+          );
+        if (boundKeys.has(key))
+          conflicts.report("DUPLICATE_IDENTITY", at, "capability bound twice");
+        boundKeys.add(key);
       });
-      const generation = nonNegativeInteger(
-        raw.generation,
-        `${at}.generation`,
-        "MALFORMED_RESOURCE",
-      );
-      if (typeof raw.bornAt !== "bigint" || raw.bornAt < 0n)
-        fail("MALFORMED_RESOURCE", `${at}.bornAt`, "expected a nonnegative bigint");
-      lifecycle = { householdId, parentIds, generation, bornAt: raw.bornAt };
-    }
-    const initialGoals = record.initialGoals;
-    if (
-      initialGoals !== undefined &&
-      (placement === null ||
-        typeof initialGoals !== "string" ||
-        initialGoals.trim() === "" ||
-        initialGoals.includes("\0") ||
-        !initialGoals.isWellFormed() ||
-        new TextEncoder().encode(initialGoals).length > MAX_DOCUMENT_OCTETS)
-    )
-      fail(
-        "MALFORMED_RESOURCE",
-        `${item.loc}#initialGoals`,
-        `expected a placed actor and nonblank UTF-8 document of at most ${MAX_DOCUMENT_OCTETS} bytes`,
-      );
-    return {
-      located: item,
-      archetypeRef,
-      traitRefs,
-      overrides,
-      bound,
-      placement,
-      lifecycle,
-      initialGoals,
-    };
-  });
+      const placed = Object.hasOwn(record, "placement");
+      const placement = placed ? attempt(() => readPlacement(record.placement, item)) : null;
+      const lifecycle = Object.hasOwn(record, "lifecycle")
+        ? attempt(() => readLifecycle(record.lifecycle, `${loc}#lifecycle`))
+        : null;
+      const { initialGoals } = record;
+      if (
+        initialGoals !== undefined &&
+        (!placed ||
+          typeof initialGoals !== "string" ||
+          initialGoals.trim() === "" ||
+          initialGoals.includes("\0") ||
+          !initialGoals.isWellFormed() ||
+          new TextEncoder().encode(initialGoals).length > MAX_DOCUMENT_OCTETS)
+      )
+        report(
+          "MALFORMED_RESOURCE",
+          `${loc}#initialGoals`,
+          `expected a placed actor and nonblank UTF-8 document of at most ${MAX_DOCUMENT_OCTETS} bytes`,
+        );
+      return {
+        located: item,
+        archetypeRef,
+        traitRefs,
+        overrides,
+        bound,
+        placement,
+        lifecycle,
+        initialGoals: initialGoals as string | undefined,
+      };
+    }),
+  );
   const readActors = new Set(actorDefinitions.map(({ located }) => located.entry.id));
   for (const id of actorIds) if (!readActors.has(id)) unsure.add(id);
 
@@ -2101,23 +2189,6 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
               "structural relationship endpoint must be a placed actor",
             );
   }
-  for (const { components: map, located } of [...traitDefinitions, ...archetypeDefinitions])
-    for (const type of Object.keys(map).sort(compareText))
-      if (!declared.has(type))
-        conflicts.report(
-          "UNDECLARED_COMPONENT",
-          `${located.loc}#components[${JSON.stringify(type)}]`,
-          "component type is not declared in manifest.components",
-        );
-  for (const { located, overrides } of actorDefinitions)
-    overrides.forEach((override, index) => {
-      if (isRecord(override) && typeof override.type === "string" && !declared.has(override.type))
-        conflicts.report(
-          "UNDECLARED_COMPONENT",
-          `${located.loc}#overrides[${index}].type`,
-          "component type is not declared in manifest.components",
-        );
-    });
 
   const tenantId = decodeOpaqueId("pack-validation", "TenantId");
   const worldId = decodeOpaqueId("pack-validation-world", "WorldId");
@@ -2543,74 +2614,78 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
   };
 }
 
-function checkGraphExtractionPolicy(value: Record<string, unknown>, loc: string): void {
-  const number = (input: unknown, min = 0, max = Number.MAX_SAFE_INTEGER) =>
-    typeof input === "number" && Number.isSafeInteger(input) && input >= min && input <= max;
-  const text = (input: unknown) => typeof input === "string" && input.length > 0;
-  const keys = (input: Record<string, unknown>, expected: readonly string[]) =>
-    Object.keys(input).length === expected.length && expected.every((key) => key in input);
-  const invalid = () =>
-    fail(
-      "INVALID_POLICY",
-      loc,
-      "expected bounded graph extraction attribution, confidence floors and gateway policy",
-    );
-  if (
-    !keys(value, [
-      "type",
-      "extractor",
-      "extractorVersion",
-      "claimConfidenceFloor",
-      "identityConfidenceFloor",
-      "budgetMicrousd",
-      "alias",
-    ]) ||
-    !text(value.extractor) ||
-    !text(value.extractorVersion) ||
-    !number(value.claimConfidenceFloor, 0, 10000) ||
-    !number(value.identityConfidenceFloor, 0, 10000) ||
-    !number(value.budgetMicrousd)
-  )
-    invalid();
-  const alias = value.alias;
-  if (
-    !isRecord(alias) ||
-    !keys(alias, [
-      "alias",
-      "policyVersion",
-      "maxInputTokens",
-      "maxOutputTokens",
-      "timeouts",
-      "routes",
-    ])
-  )
-    return invalid();
-  if (
-    !text(alias.alias) ||
-    !text(alias.policyVersion) ||
-    !number(alias.maxInputTokens, 1) ||
-    !number(alias.maxOutputTokens, 1) ||
-    !isRecord(alias.timeouts) ||
-    !keys(alias.timeouts, ["firstByteMs", "idleMs", "totalMs"]) ||
-    !Object.values(alias.timeouts).every((n) => number(n, 1)) ||
-    !Array.isArray(alias.routes) ||
-    alias.routes.length > 8
-  )
-    return invalid();
-  for (const route of alias.routes) {
-    if (
-      !isRecord(route) ||
-      !keys(route, ["id", "provider", "model", "credential", "priceUsdPerMTok"]) ||
-      !text(route.id) ||
-      (route.provider !== "vercel-ai-gateway" && route.provider !== "openrouter") ||
-      !text(route.model) ||
-      !(route.credential === null || text(route.credential)) ||
-      !isRecord(route.priceUsdPerMTok) ||
-      !keys(route.priceUsdPerMTok, ["input", "output"]) ||
-      !Object.values(route.priceUsdPerMTok).every(
-        (n) => typeof n === "number" && Number.isFinite(n) && n >= 0,
-      )
-    )
-      return invalid();
-  }
+function checkGraphExtractionPolicy(value: Rec, loc: string, report: Report): void {
+  const code = "INVALID_POLICY";
+  const number = (
+    input: Rec,
+    field: string,
+    at: string,
+    min = 0,
+    max = Number.MAX_SAFE_INTEGER,
+  ) => {
+    const held = input[field];
+    if (typeof held !== "number" || !Number.isSafeInteger(held) || held < min || held > max)
+      report(code, `${at}.${field}`, `expected an integer from ${min} to ${max}`);
+  };
+  const words = (input: Rec, field: string, at: string) => {
+    if (typeof input[field] !== "string" || !input[field])
+      report(code, `${at}.${field}`, "expected nonempty text");
+  };
+  const each = (input: unknown, keys: readonly string[], at: string, check: (held: Rec) => void) =>
+    checkGroup(report, () => check(exact(input, keys, [], at, code, report)));
+  const own = [
+    "type",
+    "extractor",
+    "extractorVersion",
+    "claimConfidenceFloor",
+    "identityConfidenceFloor",
+    "budgetMicrousd",
+    "alias",
+  ];
+  exact(value, own, [], loc, code, report);
+  words(value, "extractor", loc);
+  words(value, "extractorVersion", loc);
+  number(value, "claimConfidenceFloor", loc, 0, 10000);
+  number(value, "identityConfidenceFloor", loc, 0, 10000);
+  number(value, "budgetMicrousd", loc);
+  const at = `${loc}.alias`;
+  const parts = [
+    "alias",
+    "policyVersion",
+    "maxInputTokens",
+    "maxOutputTokens",
+    "timeouts",
+    "routes",
+  ];
+  each(value.alias, parts, at, (alias) => {
+    words(alias, "alias", at);
+    words(alias, "policyVersion", at);
+    number(alias, "maxInputTokens", at, 1);
+    number(alias, "maxOutputTokens", at, 1);
+    const waits = ["firstByteMs", "idleMs", "totalMs"];
+    each(alias.timeouts, waits, `${at}.timeouts`, (timeouts) => {
+      for (const wait of waits) number(timeouts, wait, `${at}.timeouts`, 1);
+    });
+    if (!Array.isArray(alias.routes) || alias.routes.length > 8)
+      return report(code, `${at}.routes`, "expected at most eight routes");
+    alias.routes.forEach((entry: unknown, i) => {
+      const here = `${at}.routes[${i}]`;
+      const keys = ["id", "provider", "model", "credential", "priceUsdPerMTok"];
+      each(entry, keys, here, (route) => {
+        words(route, "id", here);
+        if (route.provider !== "vercel-ai-gateway" && route.provider !== "openrouter")
+          report(code, `${here}.provider`, "expected vercel-ai-gateway or openrouter");
+        words(route, "model", here);
+        if (route.credential !== null) words(route, "credential", here);
+        const prices = `${here}.priceUsdPerMTok`;
+        each(route.priceUsdPerMTok, ["input", "output"], prices, (price) => {
+          for (const side of ["input", "output"]) {
+            const paid = price[side];
+            if (typeof paid !== "number" || !Number.isFinite(paid) || paid < 0)
+              report(code, `${prices}.${side}`, "expected a nonnegative price");
+          }
+        });
+      });
+    });
+  });
 }

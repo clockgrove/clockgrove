@@ -1,4 +1,11 @@
-import { fail, readEach, WorldPackError, type WorldPackIssue } from "./errors.js";
+import {
+  fail,
+  type Report,
+  readEach,
+  readTogether,
+  WorldPackError,
+  type WorldPackIssue,
+} from "./errors.js";
 import { resolveWorldPackLimits } from "./limits.js";
 import type {
   MigrationEntry,
@@ -25,80 +32,90 @@ export function parseMigration(
   catalog: Catalog,
   ports: WorldPackPorts,
 ): MigrationEntry {
-  const limits = resolveWorldPackLimits(ports);
-  const record = exact(
-    decoded,
-    ["id", "version", "fromPackVersion", "toPackVersion", "steps"],
-    [],
-    loc,
-    "MALFORMED_RESOURCE",
+  return deepFreeze(
+    readTogether<MigrationEntry>((attempt, report) => {
+      const record = exact(
+        decoded,
+        ["id", "version", "fromPackVersion", "toPackVersion", "steps"],
+        [],
+        loc,
+        "MALFORMED_RESOURCE",
+        report,
+      );
+      if (record.id !== entry.id || record.version !== entry.version)
+        report("RESOURCE_IDENTITY_MISMATCH", loc, "resource id/version differ from the manifest");
+      const at = `${loc}.toPackVersion`;
+      const from = attempt(() => semver(record.fromPackVersion, `${loc}.fromPackVersion`));
+      const to = attempt(() => semver(record.toPackVersion, at));
+      if (from && to && compareSemver(from, to) >= 0)
+        report("INVALID_MIGRATION", at, "fromPackVersion must be below toPackVersion");
+      if (to && compareSemver(to, semver(manifestVersion, "manifest.version")) > 0)
+        report("INVALID_MIGRATION", at, "toPackVersion is above the pack version");
+      const steps = attempt(() => readSteps(record.steps, `${loc}#steps`, catalog, ports));
+      return {
+        ...entry,
+        fromPackVersion: record.fromPackVersion as string,
+        toPackVersion: record.toPackVersion as string,
+        steps,
+      };
+    }),
   );
-  if (record.id !== entry.id || record.version !== entry.version)
-    fail("RESOURCE_IDENTITY_MISMATCH", loc, "resource id/version differ from the manifest");
-  const from = semver(record.fromPackVersion, `${loc}.fromPackVersion`);
-  const to = semver(record.toPackVersion, `${loc}.toPackVersion`);
-  if (compareSemver(from, to) >= 0)
-    fail(
-      "INVALID_MIGRATION",
-      `${loc}.toPackVersion`,
-      "fromPackVersion must be below toPackVersion",
-    );
-  if (compareSemver(to, semver(manifestVersion, "manifest.version")) > 0)
-    fail("INVALID_MIGRATION", `${loc}.toPackVersion`, "toPackVersion is above the pack version");
+}
 
-  const stepsPath = `${loc}#steps`;
-  if (!Array.isArray(record.steps))
-    return fail("MALFORMED_RESOURCE", stepsPath, "expected an array");
-  const raw: unknown[] = record.steps;
-  if (raw.length === 0) fail("INVALID_MIGRATION", stepsPath, "at least one step is required");
+function readSteps(
+  raw: unknown,
+  path: string,
+  catalog: Catalog,
+  ports: WorldPackPorts,
+): MigrationStep[] {
+  const limits = resolveWorldPackLimits(ports);
+  if (!Array.isArray(raw)) return fail("MALFORMED_RESOURCE", path, "expected an array");
+  if (raw.length === 0) fail("INVALID_MIGRATION", path, "at least one step is required");
   if (raw.length > limits.migrationSteps)
-    fail("LIMIT_EXCEEDED", stepsPath, `at most ${limits.migrationSteps} steps`);
+    fail("LIMIT_EXCEEDED", path, `at most ${limits.migrationSteps} steps`);
   const keys = new Set<string>();
-  const steps = readEach(raw, (item, index): MigrationStep => {
-    const at = `${stepsPath}[${index}]`;
-    const read = (payload: unknown, _: unknown, where: string) => {
-      if (!isRecord(payload) || !plainData(payload, 0))
-        fail("INVALID_MIGRATION", where, "expected a plain data record");
-      try {
-        ports.canonicalBytes(payload);
-      } catch {
-        fail("INVALID_MIGRATION", where, "payload cannot be canonically encoded");
-      }
-      return cloneData(payload) as Readonly<Record<string, unknown>>;
-    };
-    return readStep(item, at, keys, catalog, "step", read, "MALFORMED_RESOURCE");
-  });
-  return deepFreeze({
-    ...entry,
-    fromPackVersion: record.fromPackVersion as string,
-    toPackVersion: record.toPackVersion as string,
-    steps,
-  });
+  const read = (payload: unknown, _: unknown, where: string) => {
+    if (!isRecord(payload) || !plainData(payload, 0))
+      fail("INVALID_MIGRATION", where, "expected a plain data record");
+    try {
+      ports.canonicalBytes(payload);
+    } catch {
+      fail("INVALID_MIGRATION", where, "payload cannot be canonically encoded");
+    }
+    return cloneData(payload) as Readonly<Record<string, unknown>>;
+  };
+  return readEach(raw, (item, index) =>
+    readStep(item, `${path}[${index}]`, keys, catalog, "step", read, "MALFORMED_RESOURCE"),
+  );
 }
 
 /**
  * Chain rules over migrations in manifest order: one migration per origin version and every
- * destination is the pack version or another migration's origin. Returns them by origin.
+ * destination is the pack version or another migration's origin. Returns them by origin. One that
+ * could not be read is undefined, and may be the origin another lacks.
  */
 export function checkMigrationChains(
-  migrations: readonly MigrationEntry[],
+  migrations: readonly (MigrationEntry | undefined)[],
   manifestVersion: string,
+  report: Report,
 ): MigrationEntry[] {
   const origins = new Set<string>();
   migrations.forEach((item, index) => {
-    if (origins.has(item.fromPackVersion))
-      fail("AMBIGUOUS_MIGRATION", `manifest.migrations[${index}]`, "origin version used twice");
-    origins.add(item.fromPackVersion);
+    if (item && origins.has(item.fromPackVersion))
+      report("AMBIGUOUS_MIGRATION", `manifest.migrations[${index}]`, "origin version used twice");
+    if (item) origins.add(item.fromPackVersion);
   });
-  migrations.forEach((item, index) => {
-    if (item.toPackVersion !== manifestVersion && !origins.has(item.toPackVersion))
-      fail(
-        "MIGRATION_GAP",
-        `manifest.migrations[${index}].toPackVersion`,
-        "destination is neither the pack version nor another migration's origin",
-      );
-  });
-  return [...migrations].sort(
+  const read = migrations.filter((item) => item !== undefined);
+  if (read.length === migrations.length)
+    read.forEach((item, index) => {
+      if (item.toPackVersion !== manifestVersion && !origins.has(item.toPackVersion))
+        report(
+          "MIGRATION_GAP",
+          `manifest.migrations[${index}].toPackVersion`,
+          "destination is neither the pack version nor another migration's origin",
+        );
+    });
+  return read.sort(
     (left, right) =>
       compareSemver(semver(left.fromPackVersion, ""), semver(right.fromPackVersion, "")) ||
       compareText(left.id, right.id),

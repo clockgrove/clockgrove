@@ -26,7 +26,9 @@ a region of another pack space.
 - An unknown parent is `UNKNOWN_PARENT` at `manifest.spaces[i].parent` or
   `manifest.spaces[i]#regions[j].parent.regionId` (`.version` for another version of a declared
   region).
-- A cycle is `PARENT_CYCLE` at its first space or region in that order.
+- A cycle is `PARENT_CYCLE` at each space or region on it.
+- A space that cannot be read is no unknown parent, and while one is unread no region parent is called
+  unknown.
 - The domain checks a parent's `worldId` and `timelineId` at genesis.
 
 ## Rules

@@ -365,3 +365,107 @@ it("names every fault within one entry of the policy's other lists", async () =>
     waters[0].driver.fasteningId waters[0].every waters[0].level waters[0].levels[1]`;
   expect(paths).toEqual(listed("manifest.policies[5].", faults).sort());
 });
+
+it("names every fault within one resource, policy, migration and opening run", async () => {
+  const paths = await refused((docs, manifest) => {
+    const add = (list: string, id: string, doc: Json) => {
+      const path = `${list}/${id}.json`;
+      docs[path] = doc;
+      manifest[list] ??= [];
+      manifest[list].push({ id: `beacon.${id}`, version: 1, path, sha256: "x" });
+    };
+    const step = { key: "beacon.s", type: "world.weather.set", version: 2, payload: {} };
+    const move = { id: "beacon.one", version: 1, fromPackVersion: "0.1.0", steps: [step] };
+    add("migrations", "one", { ...move, fromPackVersion: "x", toPackVersion: "99.0.0", steps: [] });
+    add("migrations", "two", { ...move, id: "beacon.two", toPackVersion: "0.5.0" });
+    add("migrations", "three", { ...move, id: "beacon.not", toPackVersion: "0.5.0", steps: 5 });
+    add("rules", "rule", { id: "beacon.not", version: 1 });
+    manifest.openingRun = {
+      durationMs: 0n,
+      alternatives: [
+        { id: "beacon.calm", skipRule: "", occurrence: 0 },
+        { id: "beacon.calm", skipRule: "beacon.rule", occurrence: 1, oops: 1 },
+      ],
+    };
+    Object.assign(docs["policies/clock.json"], { epoch: -1n, wallEpoch: "noon", time: "never" });
+    Object.assign(docs["policies/crisis-referral.json"], { text: "", resource: "\0", oops: 1 });
+    Object.assign(docs["policies/ai-disclosure.json"], { version: "v".repeat(300), text: "" });
+    add("policies", "death", {
+      type: "clockgrove.death-policy",
+      schemaVersion: 2,
+      privateMemories: "burn",
+    });
+    add("policies", "graph", {
+      type: "clockgrove.graph-extraction-policy",
+      extractor: "",
+      extractorVersion: "1",
+      claimConfidenceFloor: 20000,
+      identityConfidenceFloor: 1,
+      budgetMicrousd: 1,
+      alias: {
+        alias: "a",
+        policyVersion: "1",
+        maxInputTokens: 0,
+        maxOutputTokens: 1,
+        timeouts: { firstByteMs: 0, idleMs: 1, totalMs: 0 },
+        routes: [{ id: "", provider: "other", model: "m", credential: null, priceUsdPerMTok: 5 }],
+      },
+    });
+    add("policies", "ecology", {
+      type: "clockgrove.ecology-envelope-policy",
+      schemaVersion: 1,
+      windowMs: 0,
+      measures: { shelterUse: { min: 5, max: 1 } },
+      controls: { shelterUse: "rule" },
+    });
+    // The lamp stands in the unread store: its place is not judged. The hall names that store.
+    const store = docs["spaces/beacon.store.json"];
+    Object.assign(store, { version: 2, anchorGraph: 5 });
+    store.frame.dimensions = 7;
+    store.regions[0].version = 0;
+    docs["spaces/hall.json"].parent = { id: "beacon.store", version: 1 };
+    docs["spaces/beacon.gallery.json"].parent = { id: "beacon.tower", version: 1 };
+    docs["spaces/beacon.tower.json"].parent = { id: "beacon.gallery", version: 1 };
+    docs[actor("lamp")].placement.space.id = "beacon.store";
+    Object.assign(docs["traits/needs.json"], { version: 2, traits: [{ id: "", version: 0 }] });
+    docs["traits/needs.json"].components["clockgrove.nosuch"] = {};
+    Object.assign(docs["archetypes/desk.json"], { traits: 5, components: 5 });
+    Object.assign(docs[actor("glass")], {
+      id: "beacon.not",
+      archetype: { id: "", version: 0 },
+      traits: 5,
+      capabilities: [{ id: "beacon.nocap", version: 1 }],
+      initialGoals: "",
+      lifecycle: { householdId: "", parentIds: 5, generation: -1, bornAt: 0 },
+    });
+    docs[actor("glass")].placement.coordinates = [1n, 2];
+    docs[actor("pilot")].placement = { space: { id: "beacon.noroom", version: 1 }, coordinates: 5 };
+  });
+  const faults = `
+    actors[4].placement.coordinates actors[4].placement.space
+    actors[10] actors[10]#initialGoals actors[10]#lifecycle.bornAt actors[10]#lifecycle.generation
+    actors[10]#lifecycle.householdId actors[10]#lifecycle.parentIds actors[10].archetype.id
+    actors[10].archetype.version actors[10].capabilities[0] actors[10].placement.coordinates[1]
+    actors[10].traits archetypes[6].components archetypes[6].traits
+    migrations[0]#steps migrations[0].fromPackVersion migrations[0].toPackVersion
+    migrations[2] migrations[2]#steps
+    openingRun.alternatives[0].occurrence openingRun.alternatives[0].skipRule
+    openingRun.alternatives[1].id openingRun.alternatives[1].oops openingRun.durationMs
+    policies[0].oops policies[0].resource policies[0].text policies[1].text policies[1].version
+    policies[2].epoch policies[2].time policies[2].wallEpoch
+    policies[6].privateMemories policies[6].schemaVersion
+    policies[7].alias.maxInputTokens policies[7].alias.routes[0].id
+    policies[7].alias.routes[0].priceUsdPerMTok policies[7].alias.routes[0].provider
+    policies[7].alias.timeouts.firstByteMs policies[7].alias.timeouts.totalMs
+    policies[7].claimConfidenceFloor policies[7].extractor
+    policies[8].controls.shelterUse policies[8].measures.averageUnmetNeeds
+    policies[8].measures.dormantActivations policies[8].measures.eventVolume
+    policies[8].measures.foodAvailability policies[8].measures.modelCalls
+    policies[8].measures.population policies[8].measures.shelterUse.max
+    policies[8].measures.storageGrowth policies[8].windowMs
+    rules[0] rules[0]#rule.schemaVersion spaces[1].parent spaces[2].parent
+    spaces[3] spaces[3]#anchorGraph spaces[3]#frame.origin spaces[3]#regions[0].version
+    traits[0] traits[0]#components["clockgrove.nosuch"] traits[0].traits[0].id
+    traits[0].traits[0].version`;
+  expect(paths).toEqual(listed("manifest.", faults).sort());
+});

@@ -81,102 +81,138 @@ export function parseSpace(
   loc: string,
   limits: WorldPackLimits,
 ): SpaceEntry {
-  const record = exact(
-    decoded,
-    ["id", "version", "frame", "regions", "anchorGraph"],
-    ["parent"],
-    loc,
-    "MALFORMED_RESOURCE",
-  );
-  let parent = null;
-  if (Object.hasOwn(record, "parent")) {
-    const raw = exact(record.parent, ["id", "version"], [], `${loc}.parent`, "INVALID_SPACE");
-    parent = {
-      id: text(raw.id, `${loc}.parent.id`, "INVALID_SPACE"),
-      version: positiveVersion(raw.version, `${loc}.parent.version`),
-    };
-  }
-  if (record.id !== entry.id || record.version !== entry.version)
-    fail("RESOURCE_IDENTITY_MISMATCH", loc, "resource id/version differ from the manifest");
-  try {
-    decodeOpaqueId(entry.id, "SpaceId");
-  } catch {
-    fail("INVALID_IDENTITY", loc, "identity cannot be used as a space id");
-  }
+  return deepFreeze(
+    readTogether<SpaceEntry>((attempt, report) => {
+      const record = exact(
+        decoded,
+        ["id", "version", "frame", "regions", "anchorGraph"],
+        ["parent"],
+        loc,
+        "MALFORMED_RESOURCE",
+        report,
+      );
+      const readParent = () =>
+        readTogether<{ id: string; version: number }>((attempt, report) => {
+          const at = `${loc}.parent`;
+          const raw = exact(record.parent, ["id", "version"], [], at, "INVALID_SPACE", report);
+          return {
+            id: attempt(() => text(raw.id, `${at}.id`, "INVALID_SPACE")),
+            version: attempt(() => positiveVersion(raw.version, `${at}.version`)),
+          };
+        });
+      const parent = Object.hasOwn(record, "parent") ? attempt(readParent) : null;
+      if (record.id !== entry.id || record.version !== entry.version)
+        report("RESOURCE_IDENTITY_MISMATCH", loc, "resource id/version differ from the manifest");
+      try {
+        decodeOpaqueId(entry.id, "SpaceId");
+      } catch {
+        report("INVALID_IDENTITY", loc, "identity cannot be used as a space id");
+      }
+      const frame = attempt(() => readFrame(record.frame, `${loc}#frame`));
 
-  const framePath = `${loc}#frame`;
+      const regionIds = new Set<string>();
+      const regions = attempt(() => {
+        const raw = listOf(record.regions, `${loc}#regions`);
+        if (raw.length > limits.regions)
+          fail("LIMIT_EXCEEDED", `${loc}#regions`, `at most ${limits.regions} regions`);
+        return readEach(raw, (item, index) =>
+          readRegion(item, loc, `regions[${index}]`, frame, regionIds),
+        );
+      });
+
+      const readGraph = () => {
+        const path = "anchorGraph";
+        const graph = located(loc, path, () => parseAnchorGraph(record.anchorGraph, path));
+        if (frame && (graph.frameId !== frame.frameId || graph.frameVersion !== frame.version))
+          fail(
+            "INVALID_SPACE",
+            `${loc}#anchorGraph.frameId`,
+            "anchor graph is not in the space frame",
+          );
+        return graph;
+      };
+      const anchorGraph = record.anchorGraph === null ? null : attempt(readGraph);
+      return { ...entry, frame, regions, anchorGraph, parent };
+    }),
+  );
+}
+
+/** A domain refusal of part of a space, at its path in the pack. */
+function located<T>(loc: string, path: string, read: () => T): T {
+  try {
+    return read();
+  } catch (error) {
+    if (!(error instanceof DomainValidationError)) throw error;
+    return fail("INVALID_SPACE", `${loc}#${domainPath(error) || path}`, error.message);
+  }
+}
+
+function readFrame(value: unknown, path: string): SpatialFrame {
   exact(
-    record.frame,
+    value,
     ["frameId", "version", "dimensions", "unit", "axes", "origin", "gravity"],
     ["parentFrameId", "parentTransform"],
-    framePath,
+    path,
     "INVALID_SPACE",
   );
-  const frame = record.frame as unknown as SpatialFrame;
+  const frame = value as SpatialFrame;
   try {
     validateSpatialFrame(frame);
   } catch (error) {
     const sub = domainPath(error).replace(/^spatialFrame/u, "");
     fail(
       "INVALID_SPACE",
-      `${framePath}${sub}`,
+      `${path}${sub}`,
       error instanceof Error ? error.message : "invalid spatial frame",
     );
   }
   if (frame.dimensions !== 2 && frame.dimensions !== 3)
-    fail("INVALID_SPACE", `${framePath}.dimensions`, "expected 2 or 3 dimensions");
+    fail("INVALID_SPACE", `${path}.dimensions`, "expected 2 or 3 dimensions");
+  return frame;
+}
 
-  const rawRegions = listOf(record.regions, `${loc}#regions`);
-  if (rawRegions.length > limits.regions)
-    fail("LIMIT_EXCEEDED", `${loc}#regions`, `at most ${limits.regions} regions`);
-  const regionIds = new Set<string>();
-  const regions: SpatialRegion[] = rawRegions.map((raw, index) => {
-    const path = `regions[${index}]`;
-    let region: SpatialRegion;
-    try {
-      region = parseSpatialRegion(raw, path);
-    } catch (error) {
-      if (!(error instanceof DomainValidationError)) throw error;
-      fail("INVALID_SPACE", `${loc}#${domainPath(error) || path}`, error.message);
-    }
-    if (region.frameId !== frame.frameId || region.frameVersion !== frame.version)
-      fail("INVALID_SPACE", `${loc}#${path}.frameId`, "region is not in the space frame");
-    if (shapeDimensions(region.shape) !== frame.dimensions)
-      fail("INVALID_SPACE", `${loc}#${path}.shape`, "region dimensions differ from the frame");
-    if (regionIds.has(region.regionId))
-      fail("DUPLICATE_IDENTITY", `${loc}#${path}.regionId`, "duplicate region id");
-    regionIds.add(region.regionId);
+function readRegion(
+  raw: unknown,
+  loc: string,
+  path: string,
+  /** Absent when it could not be read: no region is held to it. */
+  frame: SpatialFrame | undefined,
+  ids: Set<string>,
+): SpatialRegion {
+  return readTogether<SpatialRegion>((_, report) => {
+    const region = located(loc, path, () => parseSpatialRegion(raw, path));
+    const at = `${loc}#${path}`;
+    if (frame && (region.frameId !== frame.frameId || region.frameVersion !== frame.version))
+      report("INVALID_SPACE", `${at}.frameId`, "region is not in the space frame");
+    if (frame && shapeDimensions(region.shape) !== frame.dimensions)
+      report("INVALID_SPACE", `${at}.shape`, "region dimensions differ from the frame");
+    if (ids.has(region.regionId))
+      report("DUPLICATE_IDENTITY", `${at}.regionId`, "duplicate region id");
+    ids.add(region.regionId);
     return region;
   });
-
-  let anchorGraph = null;
-  if (record.anchorGraph !== null) {
-    try {
-      anchorGraph = parseAnchorGraph(record.anchorGraph, "anchorGraph");
-    } catch (error) {
-      if (!(error instanceof DomainValidationError)) throw error;
-      fail("INVALID_SPACE", `${loc}#${domainPath(error) || "anchorGraph"}`, error.message);
-    }
-    if (anchorGraph.frameId !== frame.frameId || anchorGraph.frameVersion !== frame.version)
-      fail("INVALID_SPACE", `${loc}#anchorGraph.frameId`, "anchor graph is not in the space frame");
-  }
-  return deepFreeze({ ...entry, frame, regions, anchorGraph, parent });
 }
 
 /**
  * The pack's semantic place hierarchy (graph 5): every space `parent` names a space of the pack
  * and every region `parent` a region of the pack (any space), without cycles. Refusals are
  * `UNKNOWN_PARENT` at `<space>.parent` or `<space>#regions[j].parent.regionId|version`, and
- * `PARENT_CYCLE` at the first space or region on a cycle. World and timeline scope is checked
+ * `PARENT_CYCLE` at each space or region on a cycle. World and timeline scope is checked
  * against the seeded world (`validateWorldState`), which a pack does not know.
  */
-export function checkPlaceHierarchy(spaces: readonly { space: SpaceEntry; loc: string }[]): void {
+export function checkPlaceHierarchy(
+  spaces: readonly { space: SpaceEntry; loc: string }[],
+  /** Every space the manifest lists: one that could not be read is no unknown parent. */
+  listed: readonly { readonly id: string; readonly version: number }[],
+  report: Report,
+): void {
   const spaceKey = (ref: { id: string; version: number }) => commandKey(ref.id, ref.version);
   const byKey = new Map(spaces.map((item) => [spaceKey(item.space), item.space]));
+  const known = new Set(listed.map(spaceKey));
   for (const { space, loc } of spaces) {
     if (space.parent === null) continue;
-    if (!byKey.has(spaceKey(space.parent)))
-      fail("UNKNOWN_PARENT", `${loc}.parent`, "parent is not a space of the pack");
+    if (!known.has(spaceKey(space.parent)))
+      report("UNKNOWN_PARENT", `${loc}.parent`, "parent is not a space of the pack");
     const seen = new Set<string>();
     for (
       let next: SpaceEntry | undefined = space;
@@ -185,27 +221,31 @@ export function checkPlaceHierarchy(spaces: readonly { space: SpaceEntry; loc: s
     ) {
       if (seen.has(spaceKey(next))) {
         if (next === space)
-          fail("PARENT_CYCLE", `${loc}.parent`, "the space hierarchy must be acyclic");
+          report("PARENT_CYCLE", `${loc}.parent`, "the space hierarchy must be acyclic");
         break;
       }
       seen.add(spaceKey(next));
     }
   }
-  const located = spaces.flatMap(({ space, loc }) =>
+  const regions = spaces.flatMap(({ space, loc }) =>
     space.regions.map((region, index) => ({ region, path: `${loc}#regions[${index}]` })),
   );
-  const issue = semanticHierarchyIssues(
-    located.map((item) => item.region),
+  const issues = semanticHierarchyIssues(
+    regions.map((item) => item.region),
     undefined,
     "regions",
-  )[0];
-  if (issue === undefined) return;
-  const [, index, rest] = /^regions\[(\d+)\](.*)$/u.exec(issue.path)!;
-  fail(
-    issue.code === "parent-cycle" ? "PARENT_CYCLE" : "UNKNOWN_PARENT",
-    `${located[Number(index)]!.path}${rest}`,
-    issue.message,
   );
+  for (const { code, path, message } of issues) {
+    const cycle = code === "parent-cycle";
+    // The region may be one of a space that could not be read.
+    if (!cycle && spaces.length < listed.length) continue;
+    const [, index, rest] = /^regions\[(\d+)\](.*)$/u.exec(path)!;
+    report(
+      cycle ? "PARENT_CYCLE" : "UNKNOWN_PARENT",
+      `${regions[Number(index)]!.path}${rest}`,
+      message,
+    );
+  }
 }
 
 /** Rules: a domain RuleDefinition checked against the command catalog. */
@@ -215,17 +255,20 @@ export function parseRule(
   loc: string,
   catalog: WorldPackPorts["commandCatalog"],
 ): RuleDefinition {
-  let rule: RuleDefinition;
-  try {
-    rule = validateRuleDefinition(decoded, catalog ?? [], "rule");
-  } catch (error) {
-    if (error instanceof RuleValidationError)
-      return fail("INVALID_RULE", `${loc}#${error.path}`, error.message);
-    return fail("INVALID_RULE", `${loc}#rule`, "rule could not be read");
-  }
-  if (rule.id !== entry.id || rule.version !== entry.version)
-    fail("RESOURCE_IDENTITY_MISMATCH", loc, "resource id/version differ from the manifest");
-  return deepFreeze(rule);
+  return readTogether<RuleDefinition>((attempt, report) => {
+    const rule = attempt(() => {
+      try {
+        return deepFreeze(validateRuleDefinition(decoded, catalog ?? [], "rule"));
+      } catch (error) {
+        if (error instanceof RuleValidationError)
+          return fail("INVALID_RULE", `${loc}#${error.path}`, error.message);
+        return fail("INVALID_RULE", `${loc}#rule`, "rule could not be read");
+      }
+    });
+    if (isRecord(decoded) && (decoded.id !== entry.id || decoded.version !== entry.version))
+      report("RESOURCE_IDENTITY_MISMATCH", loc, "resource id/version differ from the manifest");
+    return rule!;
+  });
 }
 
 export function parseCapabilities(

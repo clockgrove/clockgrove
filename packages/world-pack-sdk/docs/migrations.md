@@ -16,6 +16,9 @@ are explicit `A.B.C`.
 | `MIGRATION_GAP` | a `toPackVersion` that is neither `manifest.version` nor another migration's `fromPackVersion` |
 | `UNSUPPORTED_CAPABILITY` | a nonempty list in a schema-1 manifest |
 
+Every fault of every migration is reported together. While one cannot be read, no gap is reported: it
+may be the missing origin.
+
 So each declared `fromPackVersion` reaches `manifest.version` through exactly one chain.
 
 ## Planning

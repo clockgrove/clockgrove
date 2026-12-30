@@ -947,7 +947,7 @@ describe("world pack refusals", () => {
     await built(withProvider("openrouter"));
     await built(withProvider("vercel-ai-gateway"));
     expect(await buildWorldPack(await build(withProvider("openai")), ports)).toEqual(
-      refusal("INVALID_POLICY", "manifest.policies[2]"),
+      refusal("INVALID_POLICY", "manifest.policies[2].alias.routes[0].provider"),
     );
   });
 
