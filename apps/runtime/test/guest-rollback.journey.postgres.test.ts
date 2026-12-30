@@ -7,6 +7,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { Client } from "pg";
 import { expect, it, onTestFinished } from "vitest";
 import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
 import {
@@ -160,23 +161,53 @@ it.each(["rollback", "failed disposable deploy"])(
               primary.pathname = destination;
               const prepare = (change: string) =>
                 prepareDatabase({ source, destination, change, phase, work: root, migrationEnv });
-              await withReleaseLock(
-                primary.toString(),
-                async (lock: { freeze(name: string): Promise<void>; verify(): Promise<void> }) => {
-                  await lock.freeze(source);
-                  await prepare("upgrade");
-                  await lock.verify();
-                  expect(
-                    (
-                      await psqlQuery(
-                        tools,
-                        migrationEnv,
-                        `SELECT pack_version FROM clockgrove_birth.world_birth_states WHERE world_id = ${literal(world.worldId)}`,
-                      )
-                    ).trim(),
-                  ).toBe("8.0.0");
-                },
-              );
+              const stale = new Client({ connectionString: connection("clockgrove_admin") });
+              await stale.connect();
+              try {
+                const pid = (await stale.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
+                const write = "UPDATE clockgrove_birth.world_start_rules SET worlds_per_person = 2";
+                let queued;
+                await withReleaseLock(
+                  primary.toString(),
+                  async (lock: {
+                    freeze(name: string): Promise<void>;
+                    verify(): Promise<void>;
+                    retireSource(): Promise<void>;
+                  }) => {
+                    await lock.freeze(source);
+                    await prepare("upgrade");
+                    await lock.verify();
+                    expect(
+                      (
+                        await psqlQuery(
+                          tools,
+                          migrationEnv,
+                          `SELECT pack_version FROM clockgrove_birth.world_birth_states WHERE world_id = ${literal(world.worldId)}`,
+                        )
+                      ).trim(),
+                    ).toBe("8.0.0");
+                    queued = stale.query(write).catch((error: Error) => error);
+                    await expect
+                      .poll(() => sql(`SELECT cardinality(pg_blocking_pids(${pid}))`))
+                      .toBe("1");
+                    await lock.retireSource();
+                  },
+                );
+                await expect(queued).resolves.toMatchObject({ code: "25006" });
+                await expect(stale.query(write)).rejects.toMatchObject({ code: "25006" });
+                await psql(tools, migrationEnv, write);
+                await sql("DROP FUNCTION clockgrove.reject_retired_write() CASCADE");
+                await withReleaseLock(
+                  primary.toString(),
+                  async (lock: { freeze(name: string): Promise<void> }) => {
+                    await lock.freeze(source);
+                    // Activation aborts without retiring the source.
+                  },
+                );
+                expect((await stale.query(write)).rowCount).toBe(1);
+              } finally {
+                await stale.end();
+              }
               await sql("COMMENT ON SCHEMA clockgrove IS 'clockgrove baseline sha256:earlier'");
               const change = await deploy.checkProvisioningCase({
                 connectionString: admin.toString(),

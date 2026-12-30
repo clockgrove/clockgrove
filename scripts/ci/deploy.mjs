@@ -1404,6 +1404,7 @@ export async function runDeployment() {
               for (const other of left) output.log(`left unrelated ${other}`);
             }
             await apply("routing");
+            await lock?.retireSource();
           },
           async (version) => {
             const restored = await stoppable(

@@ -72,14 +72,31 @@ export async function withReleaseLock(connectionString, operation) {
         });
         await writer.connect();
         await writer.query("BEGIN");
-        await writer.query(`DO $freeze$
+        // Stage the fence before anyone queues behind our locks. pg_dump sees
+        // only committed objects, so the candidate never inherits the triggers.
+        await writer.query(`CREATE FUNCTION clockgrove.reject_retired_write() RETURNS trigger
+          LANGUAGE plpgsql AS $body$
+          BEGIN
+            RAISE EXCEPTION 'database retired by deployment' USING ERRCODE = '25006';
+          END $body$;
+          REVOKE ALL ON FUNCTION clockgrove.reject_retired_write() FROM PUBLIC;
+          DO $freeze$
           DECLARE item record;
           BEGIN
             FOR item IN SELECT schemaname, tablename FROM pg_tables
                 WHERE schemaname ~ '^clockgrove(_.*)?$' ORDER BY schemaname, tablename LOOP
-              EXECUTE format('LOCK TABLE %I.%I IN SHARE MODE NOWAIT',item.schemaname,item.tablename);
+              EXECUTE format('LOCK TABLE %I.%I IN SHARE ROW EXCLUSIVE MODE NOWAIT',
+                             item.schemaname,item.tablename);
+              EXECUTE format('CREATE TRIGGER reject_retired_write BEFORE INSERT OR UPDATE OR DELETE OR TRUNCATE
+                              ON %I.%I FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_retired_write()',
+                             item.schemaname,item.tablename);
             END LOOP;
           END $freeze$`);
+      },
+      // Commit makes the fence visible as the locks lift. On failure,
+      // disconnecting rolls back both together and queued writes can proceed.
+      async retireSource() {
+        if (writer) assert.equal((await writer.query("COMMIT")).command, "COMMIT");
       },
       async verify() {
         assert(!lost, "database release lock lost");
