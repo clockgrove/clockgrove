@@ -56,6 +56,7 @@ export async function recollection(
     const notebook = await reads?.notebook?.(scope, context, before ? { before } : {});
     if (!notebook || !("entries" in notebook)) return reply([text("Notebook unavailable.")]);
     const revealed = body.gameId === undefined ? undefined : (await account(body.gameId))?.words;
+    if (body.gameId !== undefined && revealed === undefined) return reply([]);
     const board = { notebook, revealed };
     return reply((await worldTurn(factory, { ...turn, answer: board, board }, "pictures")).content);
   }

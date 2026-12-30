@@ -1,7 +1,7 @@
 import { fromJsonSchema } from "@modelcontextprotocol/server";
 import { seated, visitorName } from "./private-play.js";
 import { defineGuestTool } from "./registry.js";
-import { object } from "./schema.js";
+import { FILE_WORDS, object } from "./schema.js";
 
 const agree = {
   type: "array",
@@ -17,7 +17,8 @@ defineGuestTool({
       "start_game",
       {
         description:
-          "Start a new private game as a guest. Returns gameId and token (pass both to every later call), the world's opening and goal when it has them, the first answer, howTo and playable suggestions.",
+          "Start a new private game as a guest. Returns gameId and token (pass both to every later call), the world's opening and goal when it has them, the first answer, howTo and playable suggestions." +
+          FILE_WORDS,
         inputSchema: fromJsonSchema({
           ...object({ name: visitorName, ...(program && { agree }) }),
           required: [],

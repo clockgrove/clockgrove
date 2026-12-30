@@ -351,6 +351,25 @@ it("gives a held thing to a character, who keeps it or declines by its own wants
   ]);
 });
 
+it("credits a meal to the tired recipient alone", async () => {
+  const tiredUntil = 20100n as typeof world.simulationTime;
+  const state = createWorldState({
+    ...world,
+    entities: world.entities.map((e) => (e.objectId === "dog" ? { ...e, tiredUntil } : e)),
+    visitors: world.visitors!.map((b) => ({ ...b, tiredUntil })),
+  });
+  const map = { ...policy, tiredness: { limit: 2, restMs: 10000, easeOnEat: true } };
+  const fed = await live(
+    "visitor.use",
+    { toolId: "ham", targetId: "dog", use: "feed" },
+    state,
+    HELD,
+    { map },
+  );
+  expect(fed.of("dog")?.tiredUntil).toBe(10100n);
+  expect(fed.state.visitors![0]?.tiredUntil).toBe(20100n);
+});
+
 it("shows, feeds, leads and bandages by the thing's facts and the body's", async () => {
   expect((await tend("show", "stone", "keeper")).refusal).toBeUndefined();
 

@@ -146,7 +146,7 @@ export async function readWorldMcpTool(
   return dispatchRead(application, path, credential, body);
 }
 
-async function dispatchRead(
+export async function dispatchRead(
   application: WorldMcpReadApplication,
   path: string,
   credential: string,

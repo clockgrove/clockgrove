@@ -5,10 +5,13 @@
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
 import { eventClient, guestScope, guestWorlds, poster } from "./guest-shared-world.js";
+import { truthOf } from "./world-fixture.js";
 
 it("starts a world by /mcp and HTTP, and lets in only whom its entry says", async () => {
   const start = await guestWorlds(onTestFinished);
-  const { world, call } = await start("town", true, undefined, { policy: { maximumPlayers: 2 } });
+  const { world, call, fixture } = await start("town", true, undefined, {
+    policy: { maximumPlayers: 2 },
+  });
   const post = poster(world.origin);
 
   const guest = (await call("start_world", { key: "first" })).value.token;
@@ -42,8 +45,14 @@ it("starts a world by /mcp and HTTP, and lets in only whom its entry says", asyn
     value: { status: 403, error: "guests-not-shared" },
   });
 
+  const sql = truthOf(fixture as never);
+  const idleSince = () =>
+    sql(`SELECT at_ms FROM clockgrove_birth.owner_events
+         WHERE world_id='${named.worldId}' AND kind='idle' AND until_ms IS NULL`);
+  const beforeJoin = await idleSince();
   const friend = await call("enter_world", { invitation: again.value.invitation });
   expect(friend).toMatchObject({ error: false, value: { as: "play", world: named } });
+  expect(Number(await idleSince())).toBeGreaterThan(Number(beforeJoin));
   // Everyone in one world: the friend, who came once play had begun, is heard by its keeper.
   await call("shared_say", { token: friend.value.token, text: "I found the way." });
   const heard = await call("shared_wait", { token });
@@ -71,8 +80,10 @@ it("starts a world by /mcp and HTTP, and lets in only whom its entry says", asyn
   await call("shared_leave", { token: townToken });
 
   // The pack's two players are in, as in any of its worlds; a watcher takes no player's place.
+  const beforeRefusal = await idleSince();
   const third = await call("enter_world", { invitation: again.value.invitation });
   expect(third).toMatchObject({ error: true, value: { error: "world-full" } });
+  expect(await idleSince()).toBe(beforeRefusal);
   const inviting = await call("invite_to_world", { token, kind: "watch" });
   expect(await call("invite_to_world", { token: friend.value.token })).toMatchObject({
     error: true,

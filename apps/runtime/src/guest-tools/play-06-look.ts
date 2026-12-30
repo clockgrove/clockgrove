@@ -1,12 +1,13 @@
 import type { JsonSchemaType } from "@modelcontextprotocol/server";
 import { definePlayTool } from "./play.js";
 import { sharedRun } from "./played-acts.js";
-import { object, text } from "./schema.js";
+import { FILE_WORDS, object, text } from "./schema.js";
 
 definePlayTool({
   name: "play_look",
   description:
-    "Look around, which takes no time. Pass roster true to privately list current players in join order with id, name and leader, including those away. In a private world, look.leader names who can invite and remove players. `look` has the place, its exits, the things and people here (id, name), what the player carries (`inventory`) and their `claims` that lapse when left untended, and their `acts` that wait for an earlier one, or how those that waited turned out. `perceived`, quoted `speech` and ordered `items` are what they perceived since your last call. Pass plot to read their plot of land too.",
+    "Look around, which takes no time. Pass roster true to privately list current players in join order with id, name and leader, including those away. In a private world, look.leader names who can invite and remove players. `look` has the place, its exits, the things and people here (id, name), what the player carries (`inventory`) and their `claims` that lapse when left untended, and their `acts` that wait for an earlier one, or how those that waited turned out. `perceived`, quoted `speech` and ordered `items` are what they perceived since your last call. Pass plot to read their plot of land too." +
+    FILE_WORDS,
   turns: true,
   properties: {
     token: text,

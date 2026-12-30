@@ -2213,8 +2213,6 @@ function batchableRequest(request: JournalExecuteRequest): boolean {
     request.authorityDecision.inputs.promotion === undefined &&
     // Both read what an earlier act's receipt holds: a referee's answer, or the act warned of.
     type !== "visitor.referee" &&
-    // Join settles provisional private-world membership with the command receipt.
-    type !== "visitor.join" &&
     !permanentDeparture(request.command) &&
     !restoring(request.command) &&
     !(

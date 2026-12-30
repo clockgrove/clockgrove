@@ -19,7 +19,7 @@ export interface PassHolder {
 export interface MakingJobs {
   readonly maxSpeechBytes?: Maker["maxSpeechBytes"];
   make(request: MakeRequest, options: { readonly signal: AbortSignal }): Promise<Making<MadeMedia>>;
-  /** Has the maker's reader read a picture, as `make` reserves; a failed reading is read once more. */
+  /** Has the maker's reader read a picture, as `make` reserves; by default a failed reading is read once more. */
   read<T>(
     request: ReadRequest<T>,
     options: { readonly signal: AbortSignal },
@@ -50,6 +50,7 @@ export function makingJobs(
   closing: () => boolean,
   playerMedia: (bytes: Uint8Array) => boolean,
   checking: Set<Promise<unknown>>,
+  retryReading = true,
 ): Omit<MakingJobs, "makers" | "countPainting"> {
   const noop = () => undefined;
   function making<T>(
@@ -129,7 +130,7 @@ export function makingJobs(
         );
       const first = await once();
       // A picture that fails its reading is read once more before anyone pays to paint it again.
-      if (first.ok || first.error !== "output") return first;
+      if (!retryReading || first.ok || first.error !== "output") return first;
       const second = await once();
       const costMicrousd =
         typeof first.costMicrousd === "number" && typeof second.costMicrousd === "number"

@@ -32,6 +32,7 @@ export async function openedMedia(
   scope: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
   eventId: string,
   withinS: number,
+  currentNotice: string | undefined,
 ): Promise<OpenedMedia | undefined> {
   const { rows } = await withClientTransaction(
     client,
@@ -40,7 +41,7 @@ export async function openedMedia(
       client.query(
         `SELECT payload->>'kind' AS kind,payload->>'mediaId' AS "mediaId",payload->>'assetId' AS "assetId",
             payload->>'text' AS words,recorded_at <= statement_timestamp() - make_interval(secs => $5) AS late,
-            clockgrove.media_file_opens($1,$2,payload->>'mediaId') AS opens
+            clockgrove.media_file_opens($1,$2,payload->>'mediaId',$6) AS opens
            FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND event_id=$4
             AND event_type='visitor.media' AND privacy_class='public_scene'
             AND principal_id=clockgrove.runtime_principal_id()
@@ -48,7 +49,7 @@ export async function openedMedia(
             AND NOT EXISTS (SELECT 1 FROM clockgrove.events AS torn
               WHERE (torn.tenant_id,torn.world_id,torn.timeline_id)=($1,$2,$3) AND torn.event_type='visitor.use'
                 AND torn.payload->>'use'='tear' AND torn.payload->>'targetId'=events.payload->>'objectId')`,
-        [scope.tenantId, scope.worldId, scope.timelineId, eventId, withinS],
+        [scope.tenantId, scope.worldId, scope.timelineId, eventId, withinS, currentNotice ?? null],
       ),
   );
   const row = rows[0] as

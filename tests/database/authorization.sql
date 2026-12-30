@@ -320,6 +320,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove_birth', 'world_start_rules', 'none'),
   ('clockgrove_birth', 'guest_limits', 'none'),
   ('clockgrove_birth', 'kept_worlds', 'none'),
+  ('clockgrove_birth', 'owner_events', 'none'),
   ('clockgrove_birth', 'world_invitations', 'none'),
   ('clockgrove_birth', 'expired_objects', 'none');
 
@@ -8000,10 +8001,10 @@ BEGIN
   IF clockgrove.media_room('tenant-b', 'world-b', 'sound') IS NOT NULL THEN
     RAISE EXCEPTION 'media room counted another tenant''s world';
   END IF;
-  IF clockgrove.media_file_opens('tenant-a', 'world-a', '00000000-0000-4000-8000-00000000000a') IS NOT TRUE THEN
+  IF clockgrove.media_file_opens('tenant-a', 'world-a', '00000000-0000-4000-8000-00000000000a', repeat('a',64)) IS NOT TRUE THEN
     RAISE EXCEPTION 'sender may not open their own file';
   END IF;
-  IF clockgrove.media_file_opens('tenant-b', 'world-b', '00000000-0000-4000-8000-00000000000a') IS NOT NULL THEN
+  IF clockgrove.media_file_opens('tenant-b', 'world-b', '00000000-0000-4000-8000-00000000000a', repeat('a',64)) IS NOT NULL THEN
     RAISE EXCEPTION 'media file asked about across tenants';
   END IF;
   DELETE FROM clockgrove.media_consents WHERE principal_id <> 'principal-a' OR tenant_id <> 'tenant-a';
@@ -8046,7 +8047,7 @@ DO $$ BEGIN
   IF (SELECT count(*) FROM clockgrove.media_uploads) <> 1 OR (SELECT count(*) FROM clockgrove.media_consents) <> 0 THEN
     RAISE EXCEPTION 'peer media upload changed';
   END IF;
-  IF clockgrove.media_file_opens('tenant-a', 'world-a', '00000000-0000-4000-8000-00000000000a') IS NOT FALSE THEN
+  IF clockgrove.media_file_opens('tenant-a', 'world-a', '00000000-0000-4000-8000-00000000000a', repeat('a',64)) IS NOT FALSE THEN
     RAISE EXCEPTION 'peer may open a file its sender never let finders open';
   END IF;
 END $$;

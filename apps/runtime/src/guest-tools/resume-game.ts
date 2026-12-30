@@ -1,7 +1,7 @@
 import { fromJsonSchema } from "@modelcontextprotocol/server";
 import { seated } from "./private-play.js";
 import { defineGuestTool } from "./registry.js";
-import { game, object } from "./schema.js";
+import { FILE_WORDS, game, object } from "./schema.js";
 
 // Offered only to a program that sends its credential; an ordinary guest keeps their own token.
 defineGuestTool({
@@ -12,7 +12,8 @@ defineGuestTool({
       "resume_game",
       {
         description:
-          "Pick up a guest's private game this program started with start_game, from its gameId alone. Returns a fresh token for the same guest, the current answer, howTo and playable suggestions.",
+          "Pick up a guest's private game this program started with start_game, from its gameId alone. Returns a fresh token for the same guest, the current answer, howTo and playable suggestions." +
+          FILE_WORDS,
         inputSchema: fromJsonSchema(object({ gameId: game.gameId })),
         annotations: { readOnlyHint: false },
       },

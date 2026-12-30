@@ -1,6 +1,6 @@
 import { fromJsonSchema } from "@modelcontextprotocol/server";
 import { defineGuestTool } from "./registry.js";
-import { game, object } from "./schema.js";
+import { FILE_WORDS, game, object } from "./schema.js";
 
 defineGuestTool({
   names: ["recap"],
@@ -9,7 +9,8 @@ defineGuestTool({
       "recap",
       {
         description:
-          "Recover your place, carried things, score, goals and recent answers with positions for why.",
+          "Recover your place, carried things, score, goals and recent answers with positions for why." +
+          FILE_WORDS,
         annotations: { readOnlyHint: true },
         inputSchema: fromJsonSchema(object(game)),
       },
