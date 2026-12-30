@@ -12,8 +12,6 @@ world. The client turns state into a look from the facts the scene projects
 Owner repair and the "why" walk are the runtime's
 ([kernel surfaces](../../kernel/docs/surfaces.md#owner-repair-and-the-why-walk)).
 
-[word-budget]: # (123)
-
 ## Policy: `policy.surfaces`
 
 `WorldBehaviorPolicy.surfaces` is optional. `state.surfaces` is present exactly when it is.
@@ -67,8 +65,6 @@ paths carries no `check`. The pack SDK reports the budget case as `SURFACE_BUDGE
 ceilings (`MAX_SURFACE_ZONES`, `MAX_SURFACE_CHANNELS`, `MAX_SURFACE_BANDS`,
 `MAX_SURFACE_INTERACTIONS`, `MAX_SURFACE_MARKS`, `MAX_SURFACE_EFFECTS`) bound per-instant work.
 
-[word-budget]: # (474)
-
 ## State: `state.surfaces`
 
 `{zones, carried}`, checked by `validateSurfaceState` at `state.surfaces...`:
@@ -84,8 +80,6 @@ ceilings (`MAX_SURFACE_ZONES`, `MAX_SURFACE_CHANNELS`, `MAX_SURFACE_BANDS`,
 State size depends only on the declarations and the actors holding matter; it never grows with
 time. `initialSurfaceState(policy, epoch)` builds genesis state: initial values settled at the
 epoch, no marks, nothing carried. Simulator genesis seeds it when the policy declares surfaces.
-
-[word-budget]: # (137)
 
 ## Closed-form healing
 
@@ -124,8 +118,6 @@ evaluation. A `rain` or `growth` channel evaluated without an environment throws
 Only those crossings are journaled as time passes; there are no per-tick events. The planners below
 take the same optional trailing `environment`.
 
-[word-budget]: # (336)
-
 ## Interactions, marks and carried matter
 
 `planSurfaceInteraction(policy, state, {actorId, zoneId, interactionId, intensity, point}, at)`
@@ -154,8 +146,6 @@ its effect stays in the channel level.
 `planSurfaceRepair(policy, state, {zoneId, reason}, at)` settles the zone and returns the amount it
 removes from each nonzero channel. The event resets every channel to zero and clears the marks.
 
-[word-budget]: # (216)
-
 ## Wear by movement
 
 `planSurfaceTraffic(policy, state, actorId, regionId, at, environment?)` returns what an object
@@ -166,8 +156,6 @@ amounts an earlier one left, so mud picked up in a yard is deposited on the porc
 
 The entries ride on `movement.region-entered` as its optional `surfaces` field, present only when
 nonempty. `reduceWorldEvent` applies them after the movement reducer through `reduceSurfaceTraffic`.
-
-[word-budget]: # (97)
 
 ## Senses and notices
 
@@ -188,8 +176,6 @@ signal is a notice; its `mark` is the ring's last mark or `null`.
 Notices ride on `movement.region-entered` as its optional `notices` field, present only when
 nonempty and computed before the entry's traffic applies. The reducer ignores the field.
 
-[word-budget]: # (199)
-
 ## Events and reducers
 
 | Event (version 1) | Payload |
@@ -206,13 +192,9 @@ impossible remainder, a future settlement or mark, marks out of order or over ca
 already due, or a carried row that is unsorted, on an uncarried channel, or held by an unknown or
 dead actor.
 
-[word-budget]: # (180)
-
 ## Commands
 
 `surface.interact@1` `{schemaVersion: 1, actorId, zoneId, interactionId, intensity, point: {u, v}}`
 and `surface.repair@1` `{schemaVersion: 1, zoneId, reason}` belong to the containment command family.
 Identifiers are opaque ids; `intensity` and point coordinates use the ranges above. Scenarios decode
 `policy.surfaces` and `initialState.surfaces` with bigints as decimal strings.
-
-[word-budget]: # (228)

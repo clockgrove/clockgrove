@@ -95,5 +95,3 @@ repository needs.
 Each world's rate limit counts requests per source IP. A program that relays many
 players from one IP, such as a storyteller's, shares one budget. Raise the world's
 `budgets.requestsPerMinute` for it.
-
-[word-budget]: # (1003)

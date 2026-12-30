@@ -46,5 +46,3 @@ Each named character, thing and space in an answer (`people`, speakers, the `loo
 entities, `inventory` and `found`) carries `proper: true` or `article` next to its name when
 the pack [declared how the name reads](../../../packages/world-pack-sdk/docs/visitor-policy/names.md), and
 nothing otherwise.
-
-[word-budget]: # (610)

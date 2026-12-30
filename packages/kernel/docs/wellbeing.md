@@ -16,8 +16,6 @@ actor in object-id order: `thirst`, `thirstRemainder`, `health`, `healthRemainde
 `integratedAt`. `integratedAt` equals the actor's `needs.integratedAt`.
 `wellbeing.state-matches-policy@1` is a precondition and post-state invariant of every command.
 
-[word-budget]: # (104)
-
 ## Rules
 
 - Thirst and health use the same floor-with-remainder arithmetic as hunger and wetness, clamped to
@@ -27,8 +25,6 @@ actor in object-id order: `thirst`, `thirstRemainder`, `health`, `healthRemainde
 - Health falls by `healthLossPerInterval` per decision interval while uncomfortable, and rises by
   `healthRecoveryPerInterval` while comfortable. It is critical below `criticalHealth`.
 - Every crossing fires at its first millisecond, found by bisection. No random stream is drawn.
-
-[word-budget]: # (87)
 
 ## Events
 
@@ -46,8 +42,6 @@ allows all four.
 | `comfort.changed` | `{objectId, comfort, causes}` | Sets the entry's comfort |
 | `health.threshold-crossed` | `{objectId, threshold: "critical", direction: "entered" \| "left", health}` | None |
 
-[word-budget]: # (92)
-
 ## Systems and decisions
 
 `world.advance` registers one wellbeing system per needs actor and the `world.decision` payload
@@ -63,8 +57,6 @@ handler through `createCatchUpRegistry`. It drains `world.decision` items throug
   ([spatial movement](spatial-movement.md#world-time-a-move-passes)).
 - Same-time order: phase, weather, exposure, spoilage, stage change, needs crossings (hunger before
   thirst, each in object-id order), comfort changes, health crossings, decision.
-
-[word-budget]: # (142)
 
 ## `maxEvents`
 
@@ -82,8 +74,6 @@ A call stops before a group it cannot fit, retaining prior upserts in its contin
 Unchanged repertoire+lifecycle decisions atomically budget pending water integrations and, only
 if those do not advance time, `time.advanced`. Movement commands omit this checkpoint.
 
-[word-budget]: # (135)
-
 ## Scheduled input
 
 `kind: "scheduled"` carries exactly `scheduled: { schemaVersion: 1, scheduleId, commandId, type:
@@ -95,8 +85,6 @@ if those do not advance time, `time.advanced`. Movement commands omit this check
 - The call stops after one decision; continuations are refused.
 - An unchanged decision returns its trace and next schedule, with zero events except the
   repertoire+lifecycle checkpoint above.
-
-[word-budget]: # (82)
 
 ## Refusals
 
@@ -120,5 +108,3 @@ Frozen, returned, never thrown.
 The wellbeing bodies are in `wellbeing-node.json` and `wellbeing-workers.json`, the summary in
 `comparison.json` (see [evidence report files](evidence.md#evidence-report-files)). Death from
 health is in [lifecycle](lifecycle.md).
-
-[word-budget]: # (298)

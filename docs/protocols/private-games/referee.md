@@ -64,5 +64,3 @@ A player reads these three codes in plain words that point back to look's action
 `referee-off`, "Free-form words are switched off in this world. Named actions still work;
 try one of the actions look lists."; for `referee-budget`, "This world has spent what it allows
 for free-form words for now."); the inspecting owner's why and journal, receipts and call records keep the real reason.
-
-[word-budget]: # (888)

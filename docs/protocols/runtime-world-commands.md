@@ -4,8 +4,6 @@
 to the SpaceDO of the addressed [place](places.md). PostgreSQL owns commit authority.
 Native memory and SQLite hold only recoverable projection state.
 
-[word-budget]: # (35)
-
 ## Preview a visitor act
 
 `WorldClient.previewVisitor(access, action)` sends the same visitor envelope to
@@ -23,8 +21,6 @@ Preview and submission append the perceived cause to a refusal reason when the a
 became impossible since the visitor last looked. Checking does not advance the look
 or acknowledge unread events. A new look starts the comparison again.
 
-[word-budget]: # (165)
-
 ## Request
 
 Send a Bearer session credential and a strict JSON envelope:
@@ -40,8 +36,6 @@ Target the outer world scope. Unknown fields and `trusted:` command IDs are refu
 Caller attribution and context confer no authority. Only authorized proposals speak
 as the conversation's actor: `social.tell`, `social.teach`, `social.demonstrate`, `social.lead`, `social.invite`, `social.follow`, `social.wait`, `social.refuse`, `social.promise`, `social.promise-keep`, and `social.promise-break`. Raw envelopes and [visitor-bound trades](../../packages/domain/docs/trades.md#visitor-offers) are refused.
 [Tell command and evidence](../../packages/kernel/docs/tell.md)
-
-[word-budget]: # (101)
 
 ## Route names and epochs
 
@@ -64,8 +58,6 @@ vectors pin the derivation. Full policy: [runtime runbook](../runbooks/runtime.m
   command or catch-up. The bump must wake every ready partition or record the maintainer's
   acceptance of that stall.
 
-[word-budget]: # (179)
-
 ## Rule controls
 
 `DisableRule` and `EnableRule` accept `{ schemaVersion: 1, ruleId? }` in the same command envelope.
@@ -82,8 +74,6 @@ For a pack [ecology envelope control](../../packages/world-pack-sdk/docs/ecology
 pass its declared `controls[measure]` rule ID. The switch neither changes the envelope nor repairs
 an out-of-envelope measurement, which stays reportable.
 
-[word-budget]: # (132)
-
 ## Private holdings
 
 `ReadHoldings` accepts `{ schemaVersion: 1 }` in the same command envelope and requires
@@ -96,8 +86,6 @@ them, and works while the world is paused. The receipt keeps the revision read, 
 Every request, a repeated one too, is authorized before any stored answer is looked up; a refusal is not
 stored. A repeat reads the holdings afresh and commits its own `HoldingsRead` under a new
 command ID; the answer has that reading's revision and event.
-
-[word-budget]: # (127)
 
 ## Timeline clock controls
 
@@ -151,8 +139,6 @@ Autonomous advance needs no live client session. It acts as the world's system p
 persona. Its commands keep the `clockgrove:due-work` effective actor. A successful resume reconciles
 the SpaceDO alarm.
 
-[word-budget]: # (439)
-
 ### A place that can't keep up
 
 A place whose earliest due work, or oldest waiting act, is more than 2 s late, and still is 2 s
@@ -174,8 +160,6 @@ Everyone in the place perceives the change, whatever they can see or hear. A loo
 
 Waiting acts start before waiting clock work, in the order they came. At the slowest speed, for as
 long as it is still behind, new acts are refused `503 place_overloaded`; clock and rule controls are not.
-
-[word-budget]: # (263)
 
 ### Client commands run at earned time
 
@@ -203,8 +187,6 @@ plant growth integrated to earned time, never written.
 refused `unknown-command-version`. `world.advance`'s optional `lazy: true` skips
 integrating actors and plants.
 
-[word-budget]: # (236)
-
 ## Authority and readiness
 
 | Command | Grant |
@@ -230,8 +212,6 @@ Why cites `object.settled`, recording the authenticated persona or, absent one, 
 Tenant nonmembers receive no world data or readiness. Until ready, members receive
 `409 {"error":"world_not_ready"}`.
 
-[word-budget]: # (151)
-
 ### Who is asking, remembered
 
 An act (`/v1/runtime/commands`, `/gift`, `/influence`, `/purchases`) remembers who is asking in
@@ -248,8 +228,6 @@ serve only the same stamp; otherwise the act resolves afresh and maps a remember
 so a ban, revocation or changed right refuses the next act. Every grant, ban and scope check still
 runs. Refusals are never remembered; a check that cannot be made refuses, as before.
 
-[word-budget]: # (161)
-
 ### What an act asks first
 
 Before its place, an act asks PostgreSQL once (`clockgrove.prepare_world_act`), then is settled in
@@ -260,8 +238,6 @@ detail, and the [judge's](personal-details.md) world and admission, released if 
 What the judge records waits until the act is answered. Only a place not found, or a branch's before its
 first write, is looked up again. A call that fails refuses the act; only a database not yet upgraded to
 have the function is asked question by question.
-
-[word-budget]: # (129)
 
 ## Result and retry identity
 
@@ -306,8 +282,6 @@ runs admitted work through one mailbox
 canonical order at commit. Each persistence invocation owns one PostgreSQL connection and releases it
 on success, failure and cancellation.
 
-[word-budget]: # (454)
-
 ## Autonomous alarm bounds
 
 Each SpaceDO owns at most one alarm.
@@ -344,8 +318,6 @@ bounds and fences. The per-partition link is updated in place. Scheduled reconci
 accepted runs even after native retries are exhausted
 ([durable catch-up](../runbooks/runtime.md#durable-sleeping-world-catch-up)).
 
-[word-budget]: # (284)
-
 ## Continuation and recovery
 
 Committed `value.complete: false` can require further chunks. Only trusted owners resume with
@@ -353,8 +325,6 @@ application-minted chunk IDs. Clients cannot supply IDs or continuation state.
 
 After restart or local-storage loss, the journal restores partition state, schedules and random
 state. Hash mismatches halt recovery with a server integrity failure.
-
-[word-budget]: # (49)
 
 ## Local qualification
 
@@ -379,8 +349,6 @@ Hosted alarm delivery, queue delivery and cross-space transfer are not covered.
 
 [Promises](../../packages/kernel/docs/tell.md#deadline-promises).
 
-[word-budget]: # (173)
-
 ## A player's time in a running town
 
 A timed visitor act takes effect at its start. Its committed answer and shared play outcome
@@ -404,5 +372,3 @@ A look's `acts` lists those that wait (`startsAt`), were `committed` (`value`) o
 
 Watering, harvesting, clearing, planting, filling and trading take the resident work turn
 where declared. Reading takes no time. Other acts use [visitor lengths](time-with-play.md#what-an-act-takes).
-
-[word-budget]: # (249)

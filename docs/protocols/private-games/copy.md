@@ -20,5 +20,3 @@ It leaves the source game’s call history unchanged.
 A nonowner or an unavailable game yields 403 `authorization_refused`. An integer outside
 the journal yields 404 `unknown-event`. A malformed body yields 400 `invalid-body`.
 The usual authentication, body size and game capacity limits apply.
-
-[word-budget]: # (251)

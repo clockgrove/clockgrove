@@ -31,5 +31,3 @@ Resolution order:
 3. A trusted session approval can only narrow.
 
 Missing destination or cost metadata refuses use.
-
-[word-budget]: # (236)

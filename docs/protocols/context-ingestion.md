@@ -5,8 +5,6 @@ policy. Grant checks precede immutable encrypted storage and durable processing.
 are searchable attributed evidence with exact source spans. Packs admit weather reports through
 [captured observations](captured-observations.md).
 
-[word-budget]: # (50)
-
 ## Request
 
 `POST /v1/runtime/ingestion/requests` requires `runtime:world-ingest` (`WORLD_INGEST_GRANT`,
@@ -75,8 +73,6 @@ A class outside the requester's ceiling is recorded using a transaction-local ce
 limited to that class and request. The authority decision keeps the real ceiling; policy rejects
 the request and clears its bytes.
 
-[word-budget]: # (597)
-
 ## Deletion
 
 `POST /v1/runtime/ingestion/deletions` orders one source deleted:
@@ -105,8 +101,6 @@ The route starts or restarts its Workflow; settling deletes it regardless of ret
 
 Each 403 is audited as for requests. The order commits before the Workflow starts, so repeating the
 body is safe, and the sweep restarts the run after 15 minutes.
-
-[word-budget]: # (258)
 
 ## Lifecycle
 
@@ -170,8 +164,6 @@ request restarts errored, terminated or completed instances. The cron sweep (`op
 `failed` requests due to end. `ingestion_reconcile_picks` stamps picks; least-recently-picked ordering
 prevents starvation.
 
-[word-budget]: # (566)
-
 ### Ends
 
 Every run ends by **settling** `available`, `failed`, `superseded`, `retired` or `deleted` requests
@@ -197,8 +189,6 @@ The world's system principal calls `tombstone_ingestion_artifact` once no `artif
 (`ArtifactTombstonedError`) and puts. Settling erases bucket bytes after commit and on replay.
 `ingestionArtifactStore` uses inline limit 0: every source is a bucket object. Append-only
 `artifact_references`, request history, events and hashes remain.
-
-[word-budget]: # (271)
 
 ## Chunks
 
@@ -230,8 +220,6 @@ the source is available and the reader has committed membership in the requested
 world and timeline, with both privacy ceilings admitting its class. Each result names its request,
 chunk ordinal, index version and chunk hash. Turn-time retrieval remains a separate path.
 
-[word-budget]: # (282)
-
 ## Voice memos
 
 Issue #546 caps voice memos at ten minutes (600,000 ms). Before recording, pinned `music-metadata`
@@ -261,5 +249,3 @@ remains retrievable testimony and changes no world event, belief or graph fact.
 
 Optional `graph-extract` follows lexical publication. Disabled routes leave the source
 `available`; repeating the request retries extraction. See [graph extraction](world-graph.md#text-extraction).
-
-[word-budget]: # (276)

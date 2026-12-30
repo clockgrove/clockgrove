@@ -4,8 +4,6 @@ What someone knows how to do, how tired they are and what several lift together 
 world. They follow one set of rules in a town and in a private world, for visitors and
 [characters](../../kernel/docs/characters.md) alike. A pack that declares none of them has none.
 
-[word-budget]: # (50)
-
 ## State
 
 A person is a visitor's persona, whoever plays it, or a living character (`Holder`). `personIn(state, person)` finds
@@ -32,8 +30,6 @@ Each pending invitation records its helper, the bearer who asked and the revisio
 | `lift.answered` | who agreed or not, with the `others` in it, who are told |
 | `lift.raised`, `lift.carried`, `lift.set-down` | one act by all its `bearers` |
 
-[word-budget]: # (168)
-
 ## Know-how
 
 The pack's [`knowHow`](../../world-pack-sdk/docs/visitor-policy/single-player-game.md#know-how) says which uses need it. A use
@@ -44,8 +40,6 @@ learns must not (`already-known`), and both must be in one room (`not-present`).
 character by asking it to `teach`; its `manner.heeds` says whether it will. Reading a thing the
 pack names, or performing the declared act, teaches too.
 
-[word-budget]: # (82)
-
 ## Tiredness
 
 Under the pack's [`tiredness`](../../world-pack-sdk/docs/visitor-policy/single-player-game.md#tiredness), each act of work
@@ -54,8 +48,6 @@ the next is refused `tired`, until enough world time has passed. Warm rest and m
 
 Work is picking up, putting in, taking out, lifting, and any use but eating or drinking. Walking,
 talking, putting down and giving are not work.
-
-[word-budget]: # (66)
 
 ## Lifts
 
@@ -73,8 +65,6 @@ The [`people` fact](../../world-pack-sdk/docs/facts.md) sets the team size, othe
 A character's rules ask by `character.lift`, `character.let-go` and `character.teach`. Observers in
 either room perceive one act by all bearers.
 
-[word-budget]: # (158)
-
 ## Holding for someone
 
 A visitor asks with `ask-hold`, naming a carried thing and a person here.
@@ -87,5 +77,3 @@ carries it without gaining ownership. The asker can travel, but the helper
 must end the agreement before carrying the thing into another place. The private `visitor.commons` fact
 records the answer or return. Leaving the world, lost grip or forbidden handoff
 ends the agreement in the event that caused it.
-
-[word-budget]: # (100)

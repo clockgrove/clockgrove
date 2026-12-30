@@ -26,5 +26,3 @@ through the way while they stay. A steadied way holds while they stay there.
 stand. A held thing goes back to its owner if they are there and can carry it, and is set down
 otherwise. An ask lapses when either of you moves away. A visitor leaving, or removed after they
 stop answering, sets down what they bore and what others held for them. The one left behind is told so in their feed.
-
-[word-budget]: # (344)

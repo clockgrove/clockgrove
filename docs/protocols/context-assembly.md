@@ -3,8 +3,6 @@
 Each [run](runs.md) records its [turn](conversations.md)'s authorized candidate versions, trust,
 decisions and exclusion rules for replay.
 
-[word-budget]: # (23)
-
 ## Documents
 
 Each actor/world/timeline path has a stable `document-<uuid>` and immutable versions starting at 1.
@@ -23,8 +21,6 @@ Versions record text, `byteLength`, database-verified UTF-8 SHA-256 `sourceHash`
 
 Use literal paths and skill names matching `[a-z0-9-]{1,64}`. Unlisted paths, including `./policy.md`,
 `Policy.md` and `skills/Snack/SKILL.md`, receive `document_path_invalid`.
-
-[word-budget]: # (115)
 
 ### Change sets
 
@@ -57,8 +53,6 @@ The `SECURITY DEFINER` guard `guard_actor_document_version` enforces these rules
 
 Models cannot write protected/governed documents except their validated skills.
 
-[word-budget]: # (216)
-
 ### Operator mute
 
 `POST /v1/runtime/actor-mute` takes version 1, the flat authorized scope, `actorId`, `sessionId` (a
@@ -88,8 +82,6 @@ Each start checks committed `actor_mutes` transactionally through `clockgrove.ac
 Withdrawn delivery consent stops held deliveries the same way, with `consent_required`
 ([channels](channels.md)).
 
-[word-budget]: # (230)
-
 ### Proposers
 
 - **Operator:** `POST /v1/runtime/actor-documents/change` needs `runtime:actor-govern` (no other grant implies it) and a `private_cognition` ceiling. Returns
@@ -116,8 +108,6 @@ Withdrawn delivery consent stops held deliveries the same way, with `consent_req
   budget and revocation are decided first. An accepted call commits through the same change set and
   `validation` step. A path outside `actor_writable`, a skill's included, is refused
   `write_class_refused`.
-
-[word-budget]: # (282)
 
 ### Skills
 
@@ -149,8 +139,6 @@ perceive everything. Whole-word ID/label matches lead. If the 24-entity/8 KiB di
 some, none matching, one metered `scene.reference` decision per turn, stored on its fiber, picks
 one next; nearest, then IDs follow.
 
-[word-budget]: # (254)
-
 ### Reading a document
 
 `POST /v1/runtime/actor-documents/read` takes `actorId`, `path` and an optional
@@ -162,14 +150,10 @@ one next; nearest, then IDs follow.
 - **Authority:** `runtime:world-inspect` and a `private_cognition` ceiling.
 - **Errors:** an unknown path or version answers `404 document_not_found`.
 
-[word-budget]: # (66)
-
 ### Who reads documents
 
 A `private_cognition` reader reads all tenant documents. Session participants read their actor’s
 documents, excluding other sessions’ summaries (RLS). Document text never enters scenes, journal or projections.
-
-[word-budget]: # (30)
 
 ## Context assembly
 
@@ -211,8 +195,6 @@ artifact class. The runtime extends the participant's ceiling for that write alo
 [run inspector](runs.md#inspector-api) requires `conversation` and `private_cognition` to read
 the prompt. Other prompts use `conversation`.
 
-[word-budget]: # (280)
-
 ### The budget
 
 Each turn uses the [world budget](#world-context-settings),
@@ -247,8 +229,6 @@ Research reserves one route's exact-request worst case (`reserve_turn_model_rout
 reserves its worst case against the remaining turn cap through `admitFallback`; insufficient room
 ends `cost_budget_exhausted` without calling it. `settle_turn_model_step` releases unused known
 cost; unknown costs retain their reservation.
-
-[word-budget]: # (303)
 
 ### The manifest
 
@@ -319,8 +299,6 @@ Return the first matching hash, or the `shares` hash if neither matches.
 - **Errors:** `404 manifest_not_found`. Missing `ARTIFACT_KEYRING` returns `503 inspector_unavailable`
   for document and context routes.
 
-[word-budget]: # (586)
-
 ## Decided limits and retention
 
 | Limit | Value | Reason |
@@ -338,8 +316,6 @@ Return the first matching hash, or the `shares` hash if neither matches.
 Versions persist for the world's life for exact manifest citations. Refused change sets persist
 90 days. Manifests follow their run. See `db/retention.json`.
 
-[word-budget]: # (214)
-
 ### World context settings
 
 Worlds optionally set these in the `context` object of their
@@ -353,8 +329,6 @@ Worlds optionally set these in the `context` object of their
 Unknown/out-of-range settings refuse configuration; model room may lower budgets.
 Settings cover scripted turns and uncertain-effect retries (`composeResearch.context`).
 Reassembly uses recorded settings.
-
-[word-budget]: # (98)
 
 ### Ordered retrieval scopes
 
@@ -388,5 +362,3 @@ Resume preserves order across unrelated writes, reauthorizes exact versions, and
 retired or hash-changed sources without reranking. `indexVersion` survives manifest reassembly. Invalid cursors return `unavailable`.
 
 [Personality](conversation-fibers.md#personality-in-talk)
-
-[word-budget]: # (263)

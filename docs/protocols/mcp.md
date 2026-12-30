@@ -14,8 +14,6 @@ Stateless versions share tools, grants, envelopes. `2026-07-28` returns finite J
 except [owner](mcp/owner-events.md), [visitor](mcp/visitor-events.md) and [game](mcp/guest-play.md) push streams.
 `2025-11-25` returns one JSON message without `mcp-session-id`, refusing server-to-client requests and GET streaming.
 
-[word-budget]: # (83)
-
 ## Remote MCP installation
 
 Operators install servers, review tools and bind actors ([composition](mcp/installations.md#local-runtime-composition),
@@ -28,8 +26,6 @@ Other dictionary replies stay deterministic.
 The [egress receipt](../runbooks/runtime.md#remote-mcp-installation-readiness) requires
 `X-Clockgrove-MCP-Strictly-Public: true` and a public adapter lookup during a completed
 research turn. Local runs cannot attest Workers routing.
-
-[word-budget]: # (75)
 
 ## Pages
 
@@ -48,5 +44,3 @@ research turn. Local runs cannot attest Workers routing.
 - [Visitor Events](mcp/visitor-events.md)
 - [World tools](mcp/world-tools.md)
 - [Writes](mcp/writes.md)
-
-[word-budget]: # (52)
