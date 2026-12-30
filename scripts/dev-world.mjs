@@ -33,6 +33,10 @@ const usage = `Usage: ${standalone ? "clockgrove world dev (--pack <pack-directo
                      [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]...
                      [--grant-player-move-object] [--referee-script <file>] [--media-file <file>]
 
+       ${standalone ? "clockgrove world" : "pnpm dev:world"} clear-private (--pack <pack-directory> | --example reference|fixture)
+                     [--seed <text>] [--scenario <name>] [--grant-player-move-object]
+              Clear all private worlds in a stopped save and invalidate local guest tokens and passes.
+
   --pack      a world pack directory${standalone ? "" : " (default: worlds/fixture/reference, the fixture world)"}
   --example   reference runs the reference fixture world (the yard, fixture.keeper); fixture runs
               the non-reference Fixture World (clockgrove.test-world, the beacon hall)
@@ -75,7 +79,9 @@ async function launch() {
   let executable;
   let paintings;
   try {
+    const clearing = process.argv[2] === "clear-private";
     const { values } = parseArgs({
+      args: process.argv.slice(clearing ? 3 : 2),
       options: {
         pack: { type: "string" },
         example: { type: "string" },
@@ -98,6 +104,35 @@ async function launch() {
     if (values.help) {
       process.stdout.write(usage);
       process.exit(0);
+    }
+    if (values.example !== undefined) {
+      if (values.pack !== undefined) throw new Error("Choose either --pack or --example");
+      if (!["reference", "fixture"].includes(values.example))
+        throw new Error("--example must be reference or fixture");
+    } else if (standalone && !values.pack) {
+      throw new Error("--pack or --example (reference or fixture) is required");
+    }
+    const examples = standalone
+      ? { reference: "../examples/reference", fixture: "../examples/fixture" }
+      : { reference: "worlds/fixture/reference", fixture: "worlds/fixture" };
+    const example = examples[values.example ?? "reference"];
+    const pack = path.resolve(values.pack ?? path.join(root, example));
+    if (!existsSync(path.join(pack, "manifest.json")) || !statSync(pack).isDirectory())
+      throw new Error(`Not a world pack (no manifest.json): ${pack}`);
+    if (clearing) {
+      const selectors = ["pack", "example", "seed", "scenario", "grant-player-move-object"];
+      if (!values.pack && !values.example)
+        throw new Error("Select a save with --pack or --example");
+      for (const option of Object.keys(values))
+        if (!selectors.includes(option)) throw new Error(`Cannot clear a save with --${option}`);
+      if (!standalone) await import("../packages/simulator/cli/typescript-hooks.mjs");
+      const { clearPrivate } = await import("../apps/runtime/local/clear-private.ts");
+      await clearPrivate(pack, {
+        seed: values.seed,
+        scenario: values.scenario,
+        grantPlayerMoveObject: values["grant-player-move-object"],
+      });
+      return;
     }
     if (values["referee-script"] !== undefined) {
       const { z } = await import("zod");
@@ -138,20 +173,6 @@ async function launch() {
       )
         throw new Error("--spend-cap must be positive dollars with up to six decimal places");
     }
-    if (values.example !== undefined) {
-      if (values.pack !== undefined) throw new Error("Choose either --pack or --example");
-      if (!["reference", "fixture"].includes(values.example))
-        throw new Error("--example must be reference or fixture");
-    } else if (standalone && !values.pack) {
-      throw new Error("--pack or --example (reference or fixture) is required");
-    }
-    const examples = standalone
-      ? { reference: "../examples/reference", fixture: "../examples/fixture" }
-      : { reference: "worlds/fixture/reference", fixture: "worlds/fixture" };
-    const example = examples[values.example ?? "reference"];
-    const pack = path.resolve(values.pack ?? path.join(root, example));
-    if (!existsSync(path.join(pack, "manifest.json")) || !statSync(pack).isDirectory())
-      throw new Error(`Not a world pack (no manifest.json): ${pack}`);
     const port = Number(values.port ?? 8787);
     if (values.port === "" || !Number.isInteger(port) || port < 0 || port > 65_535)
       throw new Error(`--port must be a port number, not "${values.port}"`);

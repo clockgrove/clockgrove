@@ -542,7 +542,8 @@ BEGIN
   SELECT link.principal_id INTO linked FROM clockgrove_management.identity_links AS link
     JOIN clockgrove_management.principals AS principal USING (principal_id)
     WHERE link.issuer = guest_issuer AND link.subject = guest_subject
-      AND link.revoked_at IS NULL AND principal.revoked_at IS NULL;
+      AND link.revoked_at IS NULL AND principal.revoked_at IS NULL
+    FOR KEY SHARE OF principal;
   IF linked IS DISTINCT FROM guest THEN
     RAISE EXCEPTION 'guest identity is linked elsewhere or revoked' USING ERRCODE = '22023';
   END IF;

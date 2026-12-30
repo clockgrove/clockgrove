@@ -27,6 +27,7 @@ const birthTables = [
   "kept_worlds",
   "owner_events",
   "expired_objects",
+  "expired_owners",
   "expired_play",
   "world_invitations",
 ];

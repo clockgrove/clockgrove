@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { runLocalWorld } from "../local/world.js";
+import { stableRuntimeRouteName } from "../src/routing.js";
 import { adminSql } from "./admin-sql.js";
 import { guestWorlds, playground } from "./guest-shared-world.js";
 
@@ -135,12 +136,20 @@ it("starts afresh with friends' consent and gives the place back to the keeper",
     (SELECT count(*) FROM visitors.guest_actions WHERE key='old-act' AND answer IS NOT NULL) AS answers,
     (SELECT count(*) FROM guest_passes) AS passes`)
       .get();
+  const routes = await sql(`SELECT json_agg(ARRAY[tenant_id,world_id,timeline_id,space_id])
+    FROM clockgrove.timeline_partitions WHERE world_id='${privateWorldId}'`);
+  const names = await Promise.all(
+    (JSON.parse(routes) as string[][]).map((ids) => stableRuntimeRouteName("space", ids)),
+  );
+  const owners = () => Promise.all(names.map((name) => fixture!.spaceStorage(name)));
+  expect((await owners()).some((owner) => owner.keys > 0)).toBe(true);
   expect(retained()).toEqual({ answers: 1, passes: 2 });
   expect(await sql("SELECT clockgrove.expire_idle_worlds(20)")).toBe("1");
   await fixture!.scheduled();
   expect(
     await sql("SELECT count(*) FROM clockgrove.worlds WHERE world_id='" + privateWorldId + "'"),
   ).toBe("0");
+  expect(await owners()).toEqual(names.map(() => ({ keys: 0, alarm: null })));
   expect(retained()).toEqual({ answers: 0, passes: 1 });
   expect((await call("use_pass", { pass })).value.error).toBe("pass-refused");
   expect((await call("use_pass", { pass: otherPass })).error).toBe(false);

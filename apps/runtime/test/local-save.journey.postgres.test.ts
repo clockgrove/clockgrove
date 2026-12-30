@@ -1,13 +1,14 @@
 // test-tier: 1
 // test-seconds: 35
-// test-claim: Local living players resume together after shutdown and an interrupted act, isolated from edits and ephemeral play.
+// test-claim: Local living players resume together after shutdown and an interrupted act, isolated from edits and ephemeral play. An offline clear keeps the shared save and rejects old guests.
 // test-reason: Crosses CLI process lifetimes, real Worker guest credentials and PostgreSQL crash recovery.
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { promisify } from "node:util";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import pg from "pg";
 import { expect, it, vi } from "vitest";
@@ -166,5 +167,44 @@ it("resumes private play at the last committed act", async ({ onTestFinished }) 
   }
   expect(await third.play("play_recap", { token })).toEqual(recap);
   expect((await third.play("play_act", move("hut"))).outcome.status).toBe("committed");
+  const clear = () =>
+    promisify(execFile)(
+      process.execPath,
+      ["scripts/dev-world.mjs", "clear-private", "--pack", pack],
+      {
+        cwd: resolve(import.meta.dirname, "../../.."),
+        env: { ...process.env, XDG_STATE_HOME: home, TMPDIR: home },
+      },
+    );
+  await expect(clear()).rejects.toThrow("already running");
+  expect((await third.play("play_look", { token })).look.place.id).toBe("cave.hut");
+  const { pass } = await third.play("make_pass", { token });
+  expect(pass).toBeTruthy();
+  expect((await third.play("play_start")).token).toBeTruthy();
+  const before = await sessionDatabase();
+  const shared = `SELECT t.created_at AS town, w.world_id, w.created_at FROM clockgrove.tenants t
+    JOIN clockgrove.worlds w USING(tenant_id)
+    LEFT JOIN clockgrove_birth.kept_worlds k USING(tenant_id,world_id)
+    WHERE k.world_id IS NULL`;
+  const originalTown = await before.query(shared).finally(() => before.end());
+  expect(originalTown.rows).toHaveLength(1);
   expect(await third.stop()).toBe(0);
+  const { stdout } = await clear();
+  expect(stdout).toContain("Clearing 2 private worlds and all local guest tokens and passes");
+  expect(stdout).toContain(directory);
+  const fourth = await launch();
+  const after = await sessionDatabase();
+  try {
+    expect((await after.query(shared)).rows).toEqual(originalTown.rows);
+    expect((await after.query("SELECT count(*) FROM clockgrove_birth.kept_worlds")).rows).toEqual([
+      { count: "0" },
+    ]);
+  } finally {
+    await after.end();
+  }
+  for (const old of [token, friend.token])
+    expect((await fourth.play("play_join", { token: old })).error).toBe("invalid-token");
+  expect((await fourth.play("use_pass", { pass })).error).toBe("pass-refused");
+  expect((await fourth.play("play_start")).look.place.id).toBe("cave.hut");
+  expect(await fourth.stop()).toBe(0);
 });

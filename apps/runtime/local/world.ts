@@ -143,6 +143,7 @@ export interface LocalWorldOptions {
   readonly onGuestFixture?: (fixture: {
     expectedCitation(id: string): string;
     scheduled(): Promise<void>;
+    spaceStorage(route: string): Promise<{ keys: number; alarm: number | null }>;
     environment: LocalDatabaseFixture["environment"];
     runtime: HyperdrivePostgreSqlClient;
     management: PostgreSqlManagementReaders;
@@ -1122,6 +1123,13 @@ export async function runLocalWorld(
                     .update(`clockgrove/guest-citation/v1:${id}`)
                     .digest("hex"),
                 scheduled: recover,
+                async spaceStorage(route) {
+                  const spaces = await runtime.getDurableObjectNamespace("SPACE_DO");
+                  const response = await spaces
+                    .get(spaces.idFromName(route))
+                    .fetch("https://space/internal/storage-counts");
+                  return response.json();
+                },
                 environment: fixture.environment,
                 runtime: open(adminConnection(fixture.environment)),
                 management: new PostgreSqlManagementReaders(open(managementUrl)),
@@ -1214,7 +1222,7 @@ export async function runLocalWorld(
             };
             // A short session may end before the first minute, including in play-only time.
             if (
-              divided &&
+              (divided || save?.resume) &&
               !provided?.manualReactions &&
               (save?.resume || provided?.mode === "resume")
             )
