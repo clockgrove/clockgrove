@@ -86,6 +86,7 @@ if (command === "run") {
       { mode: 0o755 },
     );
     const stdout = execFileSync(process.execPath, ["scripts/ci/nightly-tier1.mjs", "report"], {
+      cwd: path.resolve(import.meta.dirname, "../.."),
       encoding: "utf8",
       env: {
         PATH: dir + path.delimiter + process.env.PATH,
