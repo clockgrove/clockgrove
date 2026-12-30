@@ -12,6 +12,7 @@ import {
   FACT_SENSES,
   indexVisitorMap,
   observedPlace,
+  secretElementsOf,
   type VisitorMap,
   type VisitorObserver,
   visitorBodySenses,
@@ -101,15 +102,7 @@ function declaredThings({ resources }: InstalledWorldResources): Pick<
   return {};
 }
 
-export function secretElementsOf(facts?: readonly CarryingFact[]) {
-  return new Set(
-    facts?.flatMap(({ subject, fact, secret }) =>
-      secret && ["material", "capacity", "amount", "holds", "heat", "wetness"].includes(fact)
-        ? [subject]
-        : [],
-    ),
-  );
-}
+export { secretElementsOf };
 
 /** The installed pack's visitors; given its plain `facts`, a look knows what their bodies sense. */
 export function installedVisitors(

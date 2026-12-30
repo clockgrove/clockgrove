@@ -1,4 +1,4 @@
-import { secretElementsOf } from "../../../apps/runtime/src/visitors.js";
+import { secretElementsOf } from "../../kernel/src/visitor/loads.js";
 import { behaviorPackOf, seededPack } from "../../simulator/src/genesis.js";
 import {
   decodeResource,

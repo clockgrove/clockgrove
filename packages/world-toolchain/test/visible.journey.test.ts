@@ -49,7 +49,7 @@ it("lists the sky and reports a change through a night of rain", async () => {
       },
       policy: {
         ...world.policy,
-        facts: [{ subject: "beacon.hall", fact: "water", value: "shallow" }],
+        facts: [{ subject: "beacon.hall", fact: "water", status: "confirmed", value: "shallow" }],
         fastenings: [
           { id: "latch", kind: "latch", on: { entityId: objectId }, withstands: 1, fastened: true },
         ],
@@ -163,7 +163,9 @@ it("shows the lamp but keeps a stranger's supplies, hidden things and secrets pr
         state,
         policy: {
           ...policy,
-          facts: [{ subject: id, fact: "material", value: "gold", secret: true }],
+          facts: [
+            { subject: id, fact: "material", status: "confirmed", value: "gold", secret: true },
+          ],
         },
       },
       place,

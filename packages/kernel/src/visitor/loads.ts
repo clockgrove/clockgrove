@@ -30,6 +30,17 @@ export interface CarryingFact {
   readonly secret?: true;
 }
 
+/** Element descriptions can imply the material or contents of an object. */
+export function secretElementsOf(facts?: readonly CarryingFact[]) {
+  return new Set(
+    facts?.flatMap(({ subject, fact, secret }) =>
+      secret && ["material", "capacity", "amount", "holds", "heat", "wetness"].includes(fact)
+        ? [subject]
+        : [],
+    ),
+  );
+}
+
 /** A visitor map whose world may opt into carrying, with the pack's plain facts. */
 export type CarryingMap = VisitorMap & { readonly facts?: readonly CarryingFact[] };
 
