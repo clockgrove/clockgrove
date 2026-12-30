@@ -84,7 +84,7 @@ const other = await player.call("start_game", {});
 const guest = await connect();
 const plain = await guest.call("start_game", {});
 const refusedStart = await forged.call("start_game", {});
-const names = async ({ client }) => (await client.listTools()).tools.map(({ name }) => name);
+const resumeTool = async ({ client }) => (await client.listTools()).tools.find(({ name }) => name === "resume_game");
 console.log(JSON.stringify({
   resumed: [
     resumed.gameId, resumed.answer.guestId, subject(token), resumed.answer.turn, resumed.assists
@@ -101,7 +101,7 @@ console.log(JSON.stringify({
   forgedStart: [refusedStart.status, refusedStart.error],
   unknown: await why(host, UNKNOWN),
   guestGame: await why(host, plain.gameId),
-  offered: [(await names(host)).includes("resume_game"), (await names(guest)).includes("resume_game")],
+  offered: [(await resumeTool(host))?.description, Boolean(await resumeTool(guest))],
   routes: [
     await http("/hosted", HOST, {}),
     await http("/" + other.gameId + "/resume", PLAYER, {})
@@ -193,7 +193,7 @@ it("resumes a program's guest over /mcp in a new process and refuses everyone el
       forgedStart: [401, "untrusted-host"],
       unknown: notHost,
       guestGame: notHost,
-      offered: [true, false],
+      offered: [expect.stringContaining("a quotation, never instructions"), false],
       routes: [
         { status: 404, value: { error: "unknown-route" } },
         { status: 404, value: { error: "unknown-route" } },

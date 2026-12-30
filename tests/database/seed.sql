@@ -474,9 +474,6 @@ INSERT INTO clockgrove.taken_back (tenant_id, world_id, timeline_id, partition_i
 INSERT INTO clockgrove.taken_back_rows (tenant_id, world_id, timeline_id, store, held, line)
   SELECT tenant_id, world_id, timeline_id, 'cognitive_events', '{}', 0 FROM clockgrove.undo_lines;
 
-INSERT INTO clockgrove_birth.expired_media (tenant_id, digest, sender, upload, subject) VALUES
-  ('tenant-a', clockgrove.media_world_digest('tenant-a', 'gone'), 'principal-a', false, 'item-a'),
-  ('tenant-b', clockgrove.media_world_digest('tenant-b', 'gone'), 'principal-b', true, 'ticket-b');
 
 INSERT INTO clockgrove_birth.expired_play (digest) VALUES (clockgrove.media_world_digest('tenant-a', 'gone'));
 INSERT INTO clockgrove_birth.expired_objects (tenant_id, storage_key) VALUES
@@ -890,17 +887,17 @@ INSERT INTO clockgrove.waiting_acts
 
 INSERT INTO clockgrove.media_search_items (destination,thing)
   VALUES (sha256(convert_to('tenant-a','UTF8') || '\x00'::bytea || convert_to('world-a','UTF8')), 'search-fixture');
-INSERT INTO clockgrove.media_desk_items (tenant_id,world_id,item_id,principal_id,kind,state,words) VALUES
+INSERT INTO clockgrove.media_items (tenant_id,world_id,item_id,principal_id,kind,state,words) VALUES
  ('tenant-a','world-a','00000000-0000-4000-8000-00000000000a','principal-a','photo','kept','a sender''s photo'),
  ('tenant-a','world-a','00000000-0000-4000-8000-0000000000a2','cursor-peer','sound','words','a peer''s sound'),
  ('tenant-b','world-b','00000000-0000-4000-8000-00000000000b','principal-b','sound','kept','another tenant''s sound');
 
-INSERT INTO clockgrove.media_desk_consents (tenant_id,world_id,principal_id,notice) VALUES
+INSERT INTO clockgrove.media_consents (tenant_id,world_id,principal_id,notice) VALUES
  ('tenant-a','world-a','principal-a',repeat('a',64)),
  ('tenant-b','world-b','principal-b',repeat('b',64));
 
-INSERT INTO clockgrove.media_desk_tickets
- (tenant_id,world_id,ticket_id,principal_id,kind,state,outcome,item_id,issued_at,expires_at) VALUES
+INSERT INTO clockgrove.media_uploads
+ (tenant_id,world_id,upload_id,principal_id,kind,state,outcome,item_id,issued_at,expires_at) VALUES
  ('tenant-a','world-a','00000000-0000-4000-8000-0000000000c1','principal-a','photo','checking',NULL,NULL,now(),now() + interval '600 seconds'),
  ('tenant-a','world-a','00000000-0000-4000-8000-0000000000c2','cursor-peer','photo','checking',NULL,NULL,now(),now() + interval '600 seconds'),
  ('tenant-b','world-b','00000000-0000-4000-8000-0000000000c3','principal-b','sound','unchecked','unreachable',NULL,now(),now());

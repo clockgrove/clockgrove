@@ -1,7 +1,7 @@
 import { fromJsonSchema } from "@modelcontextprotocol/server";
 import { seated, visitorName } from "./private-play.js";
 import { defineGuestTool } from "./registry.js";
-import { object, text } from "./schema.js";
+import { FILE_WORDS, object, text } from "./schema.js";
 
 defineGuestTool({
   names: ["join_game"],
@@ -10,7 +10,8 @@ defineGuestTool({
       "join_game",
       {
         description:
-          "Join another visitor's private game with the invitation they passed on, instead of start_game. Returns what start_game returns: that game's gameId, your own token, its opening and goal when it has them, your first answer, howTo and suggestions.",
+          "Join another visitor's private game with the invitation they passed on, instead of start_game. Returns what start_game returns: that game's gameId, your own token, its opening and goal when it has them, your first answer, howTo and suggestions." +
+          FILE_WORDS,
         inputSchema: fromJsonSchema({
           ...object({ invitation: text, name: visitorName }),
           required: ["invitation"],

@@ -7,7 +7,7 @@ import { branch, main, merge, useRepository, verify } from "./fixtures/upgrade-b
 
 useRepository();
 
-const file = "25_media_desk_tickets.sql";
+const file = "25_media_uploads.sql";
 const same = (text) => text;
 const adding = (sql) => (text) => `${text}${sql}`;
 const probe = "CREATE INDEX tenants_probe ON clockgrove.tenants (display_name);\n";

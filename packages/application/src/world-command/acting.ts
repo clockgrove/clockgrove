@@ -4,7 +4,7 @@ import type {
   WorldBehaviorPack,
   WorldEntity,
 } from "@clockgrove/domain";
-import { findEntity } from "@clockgrove/domain";
+import { findEntity, visitorKey } from "@clockgrove/domain";
 import {
   actingHolder,
   bodyKind,
@@ -18,6 +18,7 @@ import { scheduleChanges } from "../partition-state.js";
 import type { ActPerception, VisitorAct } from "../visitor/act.js";
 import { characterHands } from "../visitor/bodies.js";
 import type { InstalledVisitorPolicy } from "../visitor/family.js";
+import { visitorRecipients } from "../visitor/recipients.js";
 import { familiesOf } from "../visitor/registered.js";
 import type { AdmittedVisitorAct } from "../visitor-command.js";
 import type { SettlingRound } from "./game-turns.js";
@@ -136,12 +137,9 @@ export function actFor(
     return here ? [{ ...v, spaceId: here }] : [];
   });
   // The addressee may have moved since submission or during an earlier step.
-  const to = type === "visitor.whisper" ? payload.recipient : undefined;
-  const local =
-    to && typeof to === "object" && "personaId" in to
-      ? listeners.filter((one) => one.personaId === to.personaId && one.spaceId === body.spaceId)
-      : [];
-  const recipient = local.length === 1 ? local[0] : undefined;
+  const { holdings } = visitorRecipients(visitors, payload, body.spaceId, (candidate) =>
+    listeners.some((one) => visitorKey(one) === visitorKey(candidate)),
+  );
   // Only a character can confirm here. A player's standing instruction never
   // inherits either the initiating player's receipt or the character's consent.
   const { warningActHash: _previous, ...snapshot } = locked;
@@ -169,17 +167,11 @@ export function actFor(
         visitorListeners: listeners,
         holdings: {
           possessions: hands,
-          presentPersonas: actor
-            ? listeners
-                .filter((one) => one.spaceId === body.spaceId && one.personaId !== body.personaId)
-                .map((one) => one.personaId)
-            : [],
-          ...(recipient && {
-            presentRecipient: {
-              recipientPersonaId: recipient.personaId,
-              recipientPrincipalId: recipient.principalId,
-              recipientWorldMembershipId: recipient.worldMembershipId,
-            },
+          ...holdings,
+          ...(actor && {
+            presentPersonas: listeners
+              .filter((one) => one.spaceId === body.spaceId && one.personaId !== body.personaId)
+              .map((one) => one.personaId),
           }),
         },
       },

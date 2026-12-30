@@ -48,6 +48,7 @@ import {
 import type { IssuedToken, TrustedIssuerSetting } from "../src/trusted-issuers.js";
 import type { WorldMedia } from "../src/world-media.js";
 import { worldMediaStore } from "../src/world-media-store.js";
+import { playerStay } from "../src/world-passes.js";
 import { caveDecisions } from "./cave-decisions.js";
 import { characterTalk } from "./character-talk.js";
 import {
@@ -573,7 +574,7 @@ export async function runLocalWorld(
         keys,
       };
       const { openPrivateGames } = await import("./private-games.js");
-      const { privateGameDesk } = await import("../src/private-game-media.js");
+      const { privateGameMedia } = await import("../src/private-game-media.js");
       // A standalone private game has no living play tools for the local player.
       const visitors = settings.definition.policy;
       memberPlay =
@@ -585,6 +586,8 @@ export async function runLocalWorld(
           visitors.games
         );
       games = openPrivateGames({
+        playerStay: (guest, scope) =>
+          playerStay((run) => withHyperdrivePostgreSqlClient(playerConnection, run), guest, scope),
         worldMedia: () => privateMedia,
         cleanup: () =>
           playerConnection
@@ -600,7 +603,7 @@ export async function runLocalWorld(
         worldId: scope.worldId,
         ...(files &&
           check && {
-            mediaDesk: privateGameDesk(
+            playerMedia: privateGameMedia(
               {},
               {
                 asset,
@@ -1035,6 +1038,7 @@ export async function runLocalWorld(
                 ARTIFACT_KEYRING: keyring,
                 PROVIDER_ENVIRONMENT: "local",
                 DURABLE_OBJECT_LOCATION_HINT: "wnam",
+                ...(divided && !provided?.manualReactions && { LOCAL_PLACE_RECOVERY: "on" }),
                 WORLD_REACTIONS_QUEUE_NAME: REACTIONS_QUEUE,
                 COGNITIVE_INDEXING_QUEUE_NAME: INDEXING_QUEUE,
                 EXTERNAL_EFFECTS_QUEUE_NAME: EXTERNAL_EFFECTS_QUEUE,
@@ -1142,13 +1146,21 @@ export async function runLocalWorld(
             // Keep draining earlier uploads even when this session takes no files.
             // Skip a tick if the previous pass is still using the Worker.
             let syncing: Promise<void> | undefined;
-            const catchUp = setInterval(() => {
+            const tick = () => {
               syncing ??= recover()
                 .catch(() => undefined)
                 .finally(() => {
                   syncing = undefined;
                 });
-            }, 60_000);
+            };
+            // A short session may end before the first minute, including in play-only time.
+            if (
+              divided &&
+              !provided?.manualReactions &&
+              (save?.resume || provided?.mode === "resume")
+            )
+              tick();
+            const catchUp = setInterval(tick, 60_000);
             let bound: NodeJS.Timeout | undefined;
             await Promise.race([
               stop,

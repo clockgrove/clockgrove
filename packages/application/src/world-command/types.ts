@@ -206,7 +206,7 @@ export interface LockedPartitionState {
   readonly visitorRoles?: VisitorRoles;
   /** The things brought into this partition, which a visitor sees and carries like any other. */
   readonly brought?: readonly BroughtThing[];
-  /** A bring's desk item, when the caller holds it: its kind and words' fingerprint only. */
+  /** A bring's media item, when the caller holds it: its kind and words' fingerprint only. */
   readonly bringing?: BringingItem;
   /** What is written on the brought things and answers them, for an act that adds to it. */
   readonly marks?: MediaMarks;

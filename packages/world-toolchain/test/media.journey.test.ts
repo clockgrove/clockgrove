@@ -3,7 +3,7 @@
 // test-claim: An installed author can follow the illustrated media guide with a real pack and capped spending.
 // test-reason: Install both release archives and exercise native drawing, mixing and upload checks through npx.
 import { execFile } from "node:child_process";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -15,7 +15,7 @@ it("previews the Chart gallery and reports player refusals and spending from the
   const cwd = await mkdtemp(join(tmpdir(), "media-guide-"));
   onTestFinished(() => rm(cwd, { recursive: true, force: true }));
   const root = resolve(import.meta.dirname, "../../..");
-  const fixtures = join(root, "apps/media-desk/test/fixtures");
+  const fixtures = join(root, "apps/media-factory/test/fixtures");
   const [registry] = await Promise.all([
     mediaRegistry(cwd),
     installToolchain(cwd),
@@ -101,4 +101,37 @@ it("previews the Chart gallery and reports player refusals and spending from the
         stderr: expect.stringContaining("clockgrove media: budget"),
       });
   }
+
+  // The runner strips preload options, so install the recorded response before loading the factory.
+  const { clockgroveRevision, clockgroveMediaVersion } = JSON.parse(
+    await readFile(join(installed, "package.json"), "utf8"),
+  );
+  const factory = join(
+    cwd,
+    "clockgrove/media",
+    clockgroveRevision,
+    clockgroveMediaVersion,
+    "node_modules/@clockgrove/media-factory",
+  );
+  const executable = join(factory, "clockgrove-media.mjs");
+  await rename(executable, join(factory, "original.mjs"));
+  await writeFile(
+    executable,
+    `globalThis.fetch = async () => Response.json({
+      error: {
+        message: "AI Gateway requires a positive credit balance for all requests (including BYOK requests). …",
+        type: "insufficient_funds"
+      }
+    }, { status: 402 });
+    await import("./original.mjs");`,
+  );
+  const refused = await run(
+    ["paint", place, "--out", "refused.png", "--limit-microusd", "360000"],
+    "unused",
+  );
+  expect(refused.stderr).toBe(
+    "Vercel AI Gateway has no credit. Add credit to resume making media.\n",
+  );
+  expect(refused.stdout).toContain(zero + "Showing drawing instead:");
+  expect(await readFile(join(cwd, "refused.png"))).toEqual(picture);
 });

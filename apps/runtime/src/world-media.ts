@@ -7,10 +7,11 @@ import {
   MEDIA_REFUSAL_SENTENCES,
   type MediaKind,
   mediaEntitlements,
+  mediaProviderRefusal,
   paintingKey,
   paintingScene,
 } from "@clockgrove/contracts";
-import { readCapped } from "./media-desk.js";
+import { readCapped } from "./player-media.js";
 import type { RuntimeScope } from "./types.js";
 import type { MediaRequest, Outcome, ShelfPrivacy, worldMediaStore } from "./world-media-store.js";
 
@@ -103,13 +104,14 @@ function unpack(frame: Uint8Array, audio: boolean, clip: boolean, painting = fal
   const bytes = frame.subarray(end + 1);
   const spentMicrousd =
     typeof header.spentMicrousd === "number" ? header.spentMicrousd : ("unknown" as const);
+  const providerRefusal = mediaProviderRefusal(header.providerRefusal);
   const panels = header.panels;
   let content: ReturnType<typeof blocksFor>;
   if (!audio && Array.isArray(panels)) {
     if (panels.length < 3 || panels.length > 6) throw new Error("Invalid strip size");
     // A refused panel has a valid bill but no verified strip to keep.
     const refused = panels.find((panel) => panel.why);
-    if (refused) return { spentMicrousd, why: refused.why, content: undefined };
+    if (refused) return { spentMicrousd, providerRefusal, why: refused.why, content: undefined };
     let offset = 0;
     content = panels.flatMap((panel) => {
       const length = panel.length;
@@ -124,6 +126,7 @@ function unpack(frame: Uint8Array, audio: boolean, clip: boolean, painting = fal
   } else content = blocksFor(header, bytes, audio, clip, painting);
   return {
     spentMicrousd,
+    providerRefusal,
     reader: header.reader,
     qualifiedReader: header.qualifiedReader,
     checkFailure: header.checkFailure ?? header.why,
@@ -195,6 +198,9 @@ export function qualifiedInput(input: string, qualifiedReader?: string) {
   return qualifiedReader ? JSON.stringify({ ...JSON.parse(input), qualifiedReader }) + "\n" : input;
 }
 
+// Suggest one warm local clip deadline before asking again. No command is queued.
+export const mediaRetrySeconds = 5;
+
 export async function mediaBill(
   response: Response,
   audio: boolean,
@@ -203,12 +209,10 @@ export async function mediaBill(
   failed: (why: string) => void,
   painting = false,
 ) {
-  if (response.status === 503 || response.status === 402) {
-    failed(response.status === 503 ? "The world is busy." : MEDIA_REFUSAL_SENTENCES.budget_spent);
-    return {
-      spentMicrousd: 0,
-      rejection: response.status === 503 ? ("busy" as const) : ("budget" as const),
-    };
+  if (response.status === 503) return { spentMicrousd: 0, rejection: "busy" as const };
+  if (response.status === 402) {
+    failed(MEDIA_REFUSAL_SENTENCES.budget_spent);
+    return { spentMicrousd: 0, rejection: "budget" as const };
   }
   if (!response.ok) throw new Error("Media command failed");
   // Same maximum frame as the local runner and container.
@@ -218,21 +222,27 @@ export async function mediaBill(
     return { spentMicrousd: 0 };
   }
   if (!frame) throw new Error("Incomplete command");
-  const { content, spentMicrousd, why, painted, reader, qualifiedReader, checkFailure } = unpack(
-    frame,
-    audio,
-    clip,
-  );
-  const qualification = { reader, qualifiedReader, checkFailure };
+  const {
+    content,
+    spentMicrousd,
+    why,
+    painted,
+    reader,
+    qualifiedReader,
+    checkFailure,
+    providerRefusal,
+  } = unpack(frame, audio, clip);
+  if (why === "busy") return { spentMicrousd, rejection: "busy" as const };
+  const qualification = { reader, qualifiedReader, checkFailure, providerRefusal };
   if (painting && (!painted || !content || why)) {
-    if (why === "budget" && spentMicrousd === 0)
+    if (!providerRefusal && why === "budget" && spentMicrousd === 0)
       return { ...qualification, spentMicrousd, rejection: "budget" as const };
     failed("The world couldn't verify the result.");
     return {
       spentMicrousd,
       ...qualification,
       rejection: "verification" as const,
-      ...(!why && content && !painted && { drawing: frame }),
+      ...((!why || providerRefusal) && content && !painted && { drawing: frame }),
     };
   }
   if (why === "budget") failed(MEDIA_REFUSAL_SENTENCES.budget_spent);
@@ -267,6 +277,12 @@ async function render(
   if (form === "sound" && (!look || !("sounds" in look)))
     return missing("This world has sound clips off.");
   const audio = form === "sound" || form === "radio";
+  const busy = () =>
+    missing(
+      audio
+        ? `The world is busy. Try again in ${mediaRetrySeconds} seconds.`
+        : "The world is busy.",
+    );
   const free = form === "pictures" || form === "sound";
   const show = presents === "both" || presents === (audio ? "sound" : "pictures");
   if (!free && !show && !turn.clip) return missing(MEDIA_REFUSAL_SENTENCES.client_cannot);
@@ -336,6 +352,7 @@ async function render(
     !signal.aborted && gate(turn.memory ? "sound" : form, await turn.grant()).allowed;
   if (free) {
     const bill = await run();
+    if ("rejection" in bill && bill.rejection === "busy") return busy();
     frame = "frame" in bill ? bill.frame : undefined;
     if (frame && !(await allowed())) return missing();
   } else {
@@ -382,7 +399,7 @@ async function render(
     let result: Outcome;
     if (factory.dispatch) {
       if (!(await allowed())) return missing();
-      pending();
+      if (!turn.clip) pending();
       ({ result, failure } = await factory.dispatch({ scope, request, input }));
       if ("frame" in result && !(await allowed())) return missing();
     } else {
@@ -390,6 +407,11 @@ async function render(
         pending();
         return run(qualifiedReader);
       });
+    }
+    if (result.status === "busy") return busy();
+    if (result.status === "paused") {
+      if (scene) collectedFailure?.();
+      return missing();
     }
     if (result.status === "failed") {
       if (!scene || (!result.attempt && failure)) return missing(failure ?? "The job failed.");

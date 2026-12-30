@@ -73,5 +73,5 @@ export const blanks = (answers: Readonly<Record<string, string>>) => {
   ];
   return { first, ...Object.fromEntries(rest) };
 };
-/** The photo the lighthouse's guest passed at the media desk. */
+/** The photo the lighthouse's guest passed at the world. */
 export const PHOTO = "0b1f3c52-6a4e-4f0e-9d0a-5f4c1f6f2a11";

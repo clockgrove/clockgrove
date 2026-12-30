@@ -25,7 +25,6 @@ const birthTables = [
   "world_start_rules",
   "guest_limits",
   "kept_worlds",
-  "expired_media",
   "expired_objects",
   "expired_play",
   "world_invitations",
@@ -395,7 +394,7 @@ async function refuseInserts(tools, environment, refused) {
   );
 }
 
-// The world birth table families: forced RLS with a tenant column, immutability grants, and no rows
+// The world birth table families: forced RLS with a tenant key, immutability grants, and no rows
 // from the baseline alone. The representative database may already hold fixture worlds.
 async function verifyBirthSchema(tools, environment, worldsEmpty) {
   const names = birthTables.map((table) => `'${table}'`).join(", ");
@@ -414,7 +413,8 @@ async function verifyBirthSchema(tools, environment, worldsEmpty) {
            AND EXISTS (
              SELECT 1 FROM pg_attribute AS attribute
               WHERE attribute.attrelid = relation.oid
-                AND attribute.attname = 'tenant_id'
+                -- The cleanup queue retains only the digest of the tenant and world.
+                AND attribute.attname = CASE WHEN relation.relname = 'expired_play' THEN 'digest' ELSE 'tenant_id' END
                 AND NOT attribute.attisdropped)),
        (SELECT count(*) = ${birthTables.length}
           FROM pg_class AS relation

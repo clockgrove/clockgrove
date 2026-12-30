@@ -1,9 +1,9 @@
 // A turn as a radio play: the script spoken in the world's voices, every line heard back against its
-// words, over the place's sound and the sounds the visitor hears from their directions. The desk only
+// words, over the place's sound and the sounds the visitor hears from their directions. The factory only
 // chooses what goes in; Assetgrove's library speaks, checks and mixes. The place's sound can also
 // play alone.
 import { createHash } from "node:crypto";
-import type { MakingJobs as Desk, PassHolder } from "../making.js";
+import type { MakingJobs, PassHolder } from "../making.js";
 import type { Look, LookRadio } from "../picture/look.js";
 import { MIXES_AT_ONCE } from "../picture/sounds.js";
 import type { Mixer, MixLine, MixPart, PaintingShelf, SpokenLine } from "../ports.js";
@@ -18,7 +18,7 @@ import { type HeardTurn, readTurn, type TurnBody } from "./turn.js";
 export const AI_LABEL = "Made by AI.";
 /**
  * Decision: a usual turn's speech, checks and mix take well under a minute; one of over a hundred
- * lines takes the desk about that long by itself, and its models as long again. The words are
+ * lines takes the factory about that long by itself, and its models as long again. The words are
  * already with the player, so a long turn gets the time it needs.
  */
 export const RADIO_DEADLINE_MS = 180_000;
@@ -70,7 +70,7 @@ export interface Radio {
 }
 
 export interface RadioDeps {
-  readonly desk: Pick<Desk, "speak" | "checkLine" | "makers" | "maxSpeechBytes">;
+  readonly factory: Pick<MakingJobs, "speak" | "checkLine" | "makers" | "maxSpeechBytes">;
   readonly look: Look & { readonly radio: LookRadio };
   readonly mixer: Mixer;
   readonly sounds: SoundSource;
@@ -371,7 +371,7 @@ function merged(transcript: readonly MixLine[]): MixLine[] {
 }
 
 export function createRadio(deps: RadioDeps): Radio {
-  const { desk, look, mixer, sounds, shelf } = deps;
+  const { factory, look, mixer, sounds, shelf } = deps;
   const radio = look.radio;
   const deadlineMs = deps.deadlineMs ?? RADIO_DEADLINE_MS;
   const lookDigest = sha256(
@@ -447,7 +447,7 @@ export function createRadio(deps: RadioDeps): Radio {
       if (typeof turn === "string") return turn;
       const words = turn.lines.map(({ text }) => text).filter((text) => text.trim() !== "");
       const unsent = (why: Unsent): Played => ({ sent: false, why, words });
-      const script = scriptOf(turn, radio, desk.maxSpeechBytes);
+      const script = scriptOf(turn, radio, factory.maxSpeechBytes);
       if (script === "budget") return unsent("budget");
       const wants = wantsOf(turn, radio, script);
       if (
@@ -461,7 +461,7 @@ export function createRadio(deps: RadioDeps): Radio {
       );
       const stored = await shelf.read(moment).catch(() => undefined);
       if (stored !== undefined) return JSON.parse(new TextDecoder().decode(stored.bytes)) as Played;
-      if (desk.makers()?.speaks !== true) return unsent("off");
+      if (factory.makers()?.speaks !== true) return unsent("off");
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(deadlineMs)]);
       const failed = (error: string): Played =>
         unsent(
@@ -488,12 +488,12 @@ export function createRadio(deps: RadioDeps): Radio {
       const spoken =
         script.length === 0
           ? { ok: true as const, value: [] }
-          : await desk.speak(script, { signal: deadline });
+          : await factory.speak(script, { signal: deadline });
       if (!spoken.ok) return failed(spoken.error);
       // A line heard back as other words, or not clearly, is never sent.
       const checks = await atOnce(
         spoken.value,
-        (line) => desk.checkLine(line, { signal: deadline }),
+        (line) => factory.checkLine(line, { signal: deadline }),
         (check) => !check.ok || check.value !== "pass",
       );
       // The lines are checked at once: a spent budget is told whichever line's check ended first.

@@ -1,8 +1,8 @@
 import { sha256Hex } from "@clockgrove/kernel";
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
 import { observation } from "../first-moves.js";
-import { NO_FILE } from "../media-desk.js";
 import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
+import { NO_FILE } from "../player-media.js";
 import { findSensitiveText } from "../sensitive-text.js";
 import { withFile } from "./opened-file.js";
 import { lookThings } from "./private-play.js";
@@ -94,7 +94,7 @@ const action = {
     // A piece by its id in the answer's holding.
     object({ kind: kind("show", "pass"), pieceId: text, personId: text }),
     object({ kind: kind("play"), pieceId: text }),
-    // A photo or recording of the player's own that passed the desk, then the thing it became.
+    // A photo or recording of the player's own that passed checks, then the thing it became.
     object({ kind: kind("bring"), item: text }),
     object({ kind: kind("play"), objectId: text }),
   ],
@@ -201,7 +201,7 @@ async function openPlay(
     shown: one,
     gone = response?.status === 404,
   } = await withFile(may, () => call(`/${gameId}/media/file`, token, play));
-  // The desk gets the game answer without the opening pass or MCP file fields.
+  // The world gets the game answer without the opening pass or MCP file fields.
   const { pass: _pass, ...gameMedia } = media;
   const { assetId: _assetId, ...played } = gameMedia;
   const redact = (value: Fields) =>

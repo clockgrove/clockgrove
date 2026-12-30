@@ -4,7 +4,7 @@
 
 **Date:** December 24, 2026
 
-**Applies to:** implementation Waves 6–9 (media desk uploads over `/mcp`)
+**Applies to:** implementation Waves 6–9 (media factory uploads over `/mcp`)
 
 ---
 

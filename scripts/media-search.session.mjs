@@ -5,7 +5,7 @@
 import { expect, it } from "vitest";
 import { mediaSearchIndex } from "../apps/runtime/src/media-search-index.ts";
 import { playerMediaStore } from "../apps/runtime/src/player-media-store.ts";
-import { passFile } from "../apps/runtime/test/media-desk-stand-in.ts";
+import { passFile } from "../apps/runtime/test/player-media-stand-in.ts";
 import { advanceCommand } from "../apps/runtime/test/world-fixture.ts";
 import { forkFixtureWorld } from "../apps/runtime/test/world-owner/fork.ts";
 import { runNativeWorldOwnerJourney } from "../apps/runtime/test/world-owner/native-harness.ts";
@@ -15,7 +15,7 @@ import { mediaSearchBatch } from "../packages/persistence/src/index.ts";
 import { services } from "./media-search-services.mjs";
 
 it("reconciles brought things with GroveIndex and withdraws a missing recording", async () => {
-  const { desk, server, secret, client } = await services();
+  const { uploads, server, secret, client } = await services();
   const principalId = "principal-runtime";
   await runNativeWorldOwnerJourney("fixture+recordings", async (owner) => {
     const { tenantId, worldId } = owner.scope;
@@ -35,7 +35,7 @@ it("reconciles brought things with GroveIndex and withdraws a missing recording"
     };
     const upload = (kind) =>
       passFile(
-        desk,
+        uploads,
         owner.withSqlClient,
         owner.scope,
         {
@@ -51,7 +51,7 @@ it("reconciles brought things with GroveIndex and withdraws a missing recording"
     await submit("join", "visitor.join");
     await submit("north", "visitor.move", { exit: "north" });
     const memo = await upload("sound");
-    desk.state.times = undefined;
+    uploads.state.times = undefined;
     const photo = await upload("photo");
     await submit("bring-memo", "visitor.bring", { item: memo });
     await sweep();
@@ -116,7 +116,7 @@ it("reconciles brought things with GroveIndex and withdraws a missing recording"
     expect((await client.heldDocuments({ ids: [image] })).ids).toEqual([image]);
     await client.remove(id);
     await sweep();
-    expect((await owner.sql("SELECT count(*) FROM clockgrove.media_desk_gone")).trim()).toBe("0");
+    expect((await owner.sql("SELECT count(*) FROM clockgrove.media_gone")).trim()).toBe("0");
     await sweep();
     expect(await queue(memo)).toBe(true);
     await owner.reconcileDispatches();
@@ -129,7 +129,7 @@ it("reconciles brought things with GroveIndex and withdraws a missing recording"
     ).toBe(memo);
     expect(
       (
-        await owner.sql("SELECT count(*) FROM clockgrove.media_desk_items WHERE times IS NOT NULL")
+        await owner.sql("SELECT count(*) FROM clockgrove.media_items WHERE times IS NOT NULL")
       ).trim(),
     ).toBe("0");
     // The older photo must not delay erasure of the just-checked memo.

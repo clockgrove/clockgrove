@@ -1,10 +1,11 @@
 // test-tier: 0
 // test-seconds: 1
 // test-claim: The paid guide funds a painting and both its reads, and settings enforce Assetgrove's reservation.
-import { readFileSync } from "node:fs";
+import { globSync, readFileSync } from "node:fs";
 import { make, readPicture } from "@clockgrove/assetgrove-make";
 import { expect, test } from "vitest";
 import { deployedFactory, localFactory } from "../../../infra/media-factory.ts";
+import { assetgroveMaker } from "../src/adapters/assetgrove.ts";
 import { makingJobs } from "../src/making.ts";
 import {
   BOARD_FACTS,
@@ -129,4 +130,39 @@ test("a painting its price cap refuses says budget and costs nothing", async () 
     error: "budget",
     costMicrousd: 0,
   });
+});
+const routes = {
+  painter: { model: "openai/gpt-image-2.6-sunburst", maxCostMicrousd: 60_000 },
+  sound: { model: "elevenlabs/eleven-text-to-sound-v3", maxCostMicrousd: 20_000 },
+  reader: { maxCostMicrousd: 5_000 },
+};
+test("refuses a reader that is the painter, and only the factory depends on the library", () => {
+  expect(() =>
+    assetgroveMaker({
+      ...routes,
+      reader: { model: routes.painter.model, maxCostMicrousd: 5_000 },
+      apiKey: "k",
+    }),
+  ).toThrow(/different model/);
+  expect(() =>
+    assetgroveMaker({
+      ...routes,
+      painter: { ...routes.painter, model: "google/gemini-3-flash" },
+      apiKey: "k",
+    }),
+  ).toThrow(/different model/);
+  const root = new URL("../../../", import.meta.url);
+  const manifests = globSync(
+    "{package.json,{apps,packages,templates,worlds,examples}/*/package.json}",
+    { cwd: root },
+  );
+  const dependents = manifests.filter((path) =>
+    readFileSync(new URL(path, root), "utf8").includes('"@clockgrove/assetgrove-make"'),
+  );
+  expect(dependents).toEqual(["apps/media-factory/package.json"]);
+  const sources = globSync("apps/media-factory/src/**/*.ts", { cwd: root });
+  const importing = sources.filter((path) =>
+    readFileSync(new URL(path, root), "utf8").includes("@clockgrove/assetgrove-make"),
+  );
+  expect(importing).toEqual(["apps/media-factory/src/adapters/assetgrove.ts"]);
 });

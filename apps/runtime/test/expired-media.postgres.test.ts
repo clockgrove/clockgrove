@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
-import { expireKeptWorlds, recoverPlayerMedia, syncMediaDesk } from "../src/cloudflare-entry.js";
+import { expireKeptWorlds, recoverPlayerMedia, syncWithdrawals } from "../src/cloudflare-entry.js";
 import { playerMediaStore } from "../src/player-media-store.js";
 import { openTown, packBirth, start, TOWN } from "./kept-world-fixture.js";
 import { connectionString, holdCluster, testWorld, truthOf, withClient } from "./world-fixture.js";
@@ -33,7 +33,7 @@ it("recovers bucket deletions after retirement and player withdrawal", async () 
       VALUES ('${TOWN}','${world}','${id}','host','photo','invited','${world}',1,'${state}',
         CASE WHEN '${state}'='pending' THEN now()+interval '5 minutes' END)`);
     if (state === "file")
-      await sql(`INSERT INTO clockgrove.media_desk_items
+      await sql(`INSERT INTO clockgrove.media_items
         (tenant_id,world_id,item_id,principal_id,kind,state,words)
         VALUES ('${TOWN}','${world}','${id}','host','photo','kept','a garden')`);
     await writeFile(join(files, id), "clean");
@@ -57,16 +57,20 @@ it("recovers bucket deletions after retirement and player withdrawal", async () 
     WHERE world_id='${worldId}'`);
   expect((await expireKeptWorlds(env))?.worlds).toBe(1);
   // Retirement has only one queue. No sender or abandoned ticket is copied into a second one.
-  expect(await sql("SELECT count(*) FROM clockgrove_birth.expired_media")).toBe("0");
+  expect(
+    await sql(
+      "SELECT count(*) FROM pg_tables WHERE schemaname='clockgrove_birth' AND tablename='expired_media'",
+    ),
+  ).toBe("0");
   const store = playerMediaStore(
     (run) => withClient(db.fixture.environment, run),
     { tenantId: TOWN, worldId: live },
     0,
   );
   expect(await store.queue(withdrawn)).toBe(true);
-  expect(await syncMediaDesk(env)).toMatchObject({ deleted: 1, left: 0 });
+  expect(await syncWithdrawals(env)).toMatchObject({ deleted: 1, left: 0 });
   expect(
-    await sql(`SELECT principal_id || '/' || state FROM clockgrove.media_desk_items
+    await sql(`SELECT principal_id || '/' || state FROM clockgrove.media_items
     WHERE item_id='${withdrawn}' AND words IS NULL`),
   ).toBe("host/erased");
   await recoverPlayerMedia(env);
@@ -82,6 +86,6 @@ it("recovers bucket deletions after retirement and player withdrawal", async () 
   expect((await expireKeptWorlds(env))?.worlds).toBe(1);
   await recoverPlayerMedia(env);
   expect(await readdir(files)).toEqual([]);
-  for (const table of ["player_media_removals", "player_media_checks", "media_desk_items"])
+  for (const table of ["player_media_removals", "player_media_checks", "media_items"])
     expect(await sql("SELECT count(*) FROM clockgrove." + table)).toBe("0");
 });

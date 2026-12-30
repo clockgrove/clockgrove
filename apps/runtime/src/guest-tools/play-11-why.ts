@@ -2,12 +2,13 @@ import { GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
 import { citations, paperDay } from "./paper.js";
 import { definePlayTool, refuse } from "./play.js";
 import { sharedRun } from "./played-acts.js";
-import { list, text } from "./schema.js";
+import { FILE_WORDS, list, text } from "./schema.js";
 
 definePlayTool({
   name: "play_why",
   description:
-    "Why something happened. Pass an item's eventIds for those events and their recorded causes; with a gazette item's day, the ids the player did not perceive are read from that day's public feed. Pass gameId from play_games for your score changes, when and by which act. Pass thing for your perceived history of a thing by id or name. Pass damage: true alone for all damage you may read. For a photo, recording or film in reach, see who left it there, when, and what was done to it since (before, its `earlier`, for what came before those). Pass refusalId from play_act or play_recap to revisit a refusal. With none of these, the last thing the player perceived or their refusal if more recent. It takes no time and uses up nothing new.",
+    "Why something happened. Pass an item's eventIds for those events and their recorded causes; with a gazette item's day, the ids the player did not perceive are read from that day's public feed. Pass gameId from play_games for your score changes, when and by which act. Pass thing for your perceived history of a thing by id or name. Pass damage: true alone for all damage you may read. For a photo, recording or film in reach, see who left it there, when, and what was done to it since (before, its `earlier`, for what came before those). Pass refusalId from play_act or play_recap to revisit a refusal. With none of these, the last thing the player perceived or their refusal if more recent. It takes no time and uses up nothing new." +
+    FILE_WORDS,
   properties: {
     token: text,
     refusalId: text,

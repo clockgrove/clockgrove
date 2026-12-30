@@ -4,6 +4,7 @@
 import {
   burningSpaces,
   heardStandingSounds,
+  livingTurnAnswer,
   lookAsVisitor,
   nameReading,
   visitorBodySenses,
@@ -55,10 +56,6 @@ function shelfPrivacy(
   };
 }
 
-/**
- * The factory reads the answer of a private game (`decodePrivateGameAnswer`), so this is one: a living
- * world has no turn or score of its own to tell, and the factory draws neither.
- */
 export async function readVisitorTurn(read: SightedRead): Promise<
   | {
       readonly ok: true;
@@ -75,8 +72,7 @@ export async function readVisitorTurn(read: SightedRead): Promise<
   const base = lookAsVisitor(sight.policy, sight.anchor, state, sight.possessions, sight.observer);
   if (!base.ok) return base;
   const scene = livingLook({ state, sight, view: base });
-  const { view, lighting, residents, carried, ways, made } = scene;
-  const { personaId } = sight.observer;
+  const { view, residents, carried, made } = scene;
   const people = await peopleHere({
     ...read,
     view,
@@ -121,29 +117,12 @@ export async function readVisitorTurn(read: SightedRead): Promise<
     doorSequence,
     hearing,
     radio,
-    answer: {
-      gameId: visitor.worldId,
-      guestId: personaId,
-      turn: 0,
-      moves: sight.moves,
-      score: 0,
-      outcome: "playing",
-      look: {
-        ...view,
-        exits: ways,
-        entities: [...view.entities.filter(({ id }) => !residents.has(id)), ...made],
-      },
-      light: lighting.light,
-      ...(lighting.lightLeft && { lightLeft: lighting.lightLeft }),
-      inventory: carried,
-      people: [
-        ...visitors,
-        ...view.entities.flatMap(({ id, name, ...item }) =>
-          residents.has(id)
-            ? [{ id, name, ...nameReading(item), kind: "inhabitant" as const }]
-            : [],
-        ),
-      ],
-    },
+    answer: livingTurnAnswer(
+      scene,
+      visitor.worldId,
+      sight.observer.personaId,
+      sight.moves,
+      visitors,
+    ),
   };
 }

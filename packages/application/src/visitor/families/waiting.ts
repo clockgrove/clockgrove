@@ -131,13 +131,28 @@ export const waitingFamily: VisitorFamily<"waiting"> = {
       locked.players ?? visitorListeners,
       act,
       choice,
+      commandId,
     );
     const next = reportPlay(
-      ready ? playedClockPolicy(ready, end, commandId) : pending,
+      ready
+        ? {
+            ...playedClockPolicy(ready, end, commandId),
+            ...(resting?.some((vote) => vote.requestId && vote.requestId !== commandId) && {
+              agreement: {
+                principalId: act.principalId,
+                worldMembershipId: act.worldMembershipId,
+                personaId: act.personaId,
+                eventId: act.eventAt(0),
+                sequence: (locked.coveredHeadSequence + 1n).toString(),
+              },
+            }),
+          }
+        : pending,
       state.simulationTime,
       locked.players,
       act,
       "wait",
+      resting,
     );
     return act.append(
       CLOCK_POLICY_CHANGED,

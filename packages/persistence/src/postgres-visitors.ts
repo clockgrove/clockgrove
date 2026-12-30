@@ -240,12 +240,12 @@ export async function holdMediaWriting(
     throw new CommandIdempotencyInvariantError(command.commandId);
 }
 
-/** The key a desk item's writes lock, of a tenant ($1), world ($2) and item ($3). */
+/** The key a media item's writes lock, of a tenant ($1), world ($2) and item ($3). */
 export const MEDIA_ITEM_LOCK =
-  "hashtextextended('media_desk_items' || '/' || $1 || '/' || $2 || '/' || $3, 1926)";
+  "hashtextextended('media_items' || '/' || $1 || '/' || $2 || '/' || $3, 1926)";
 
 /**
- * The caller's own desk item a bring names, kept or reduced to its words: its kind and the SHA-256
+ * The caller's own media item a bring names, kept or reduced to its words: its kind and the SHA-256
  * of its words, computed in the database so the words never reach the command. The table's policy
  * shows each sender only their own items.
  */
@@ -262,7 +262,7 @@ export async function readBringingItem(
   ]);
   const { rows } = await client.query(
     `SELECT kind,encode(sha256(convert_to(words,'UTF8')),'hex') AS "wordsSha256"
-       FROM clockgrove.media_desk_items WHERE tenant_id=$1 AND world_id=$2 AND item_id=$3
+       FROM clockgrove.media_items WHERE tenant_id=$1 AND world_id=$2 AND item_id=$3
        AND state IN ('kept','words') AND principal_id=clockgrove.runtime_principal_id()`,
     [scope.tenantId, scope.worldId, item],
   );
@@ -273,15 +273,15 @@ export async function readBringingItem(
 /** The most recently passed items a player's words may bring in. */
 const PASSED_LIMIT = 8;
 
-/** The photos and recordings the caller passed at the media desk and can still bring, newest first. */
-export function passedAtDesk(
+/** The photos and recordings the caller uploaded and can still bring, newest first. */
+export function passedMedia(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
   { tenantId, worldId }: Pick<Route, "tenantId" | "worldId">,
 ): Promise<readonly { readonly item: string; readonly kind: "photo" | "sound" }[]> {
   return withClientTransaction(client, { authorization }, async () => {
     const { rows } = await client.query(
-      `SELECT item_id AS item,kind FROM clockgrove.media_desk_items
+      `SELECT item_id AS item,kind FROM clockgrove.media_items
         WHERE tenant_id=$1 AND world_id=$2 AND state IN ('kept','words')
           AND principal_id=clockgrove.runtime_principal_id()
         ORDER BY recorded_at DESC,item_id LIMIT ${PASSED_LIMIT}`,
@@ -314,7 +314,7 @@ export function broughtMediaWords(
 export interface DeletableMedia {
   readonly item: string;
   readonly thing: string;
-  /** Whose item it is, as the desk knows them. */
+  /** The sender's principal id. */
   readonly sender: string;
   /** Its file or words are still kept. */
   readonly held: boolean;
@@ -329,7 +329,7 @@ export interface DeletableMedia {
 /** Where a caller asks to delete a brought thing. */
 export type MediaDeletionScope = Pick<Route, "tenantId" | "worldId" | "timelineId" | "spaceId">;
 
-/** The brought thing `key` names, by its own id or its desk item's; undefined for anyone else. */
+/** The brought thing `key` names, by its own id or its media item's; undefined for anyone else. */
 export function deletableMedia(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
@@ -363,7 +363,7 @@ async function readDeletable(
 }
 
 /**
- * Begins the deletion of `item`, before the desk is asked to erase it; false when its caller may not
+ * Begins the deletion of `item`, before file erasure; false when its caller may not
  * delete the thing it became. Once begun, its caller completes it, also if they may no longer delete.
  */
 export function beginMediaDeletion(
@@ -548,34 +548,8 @@ export function readsEveryone(
   );
 }
 
-/** Whom a visitor act names or is aimed at, if a persona, and whether it gives them something. */
-export function namedPersona(
-  payload: unknown,
-):
-  | { readonly personaId: string; readonly gift: boolean; readonly permission?: boolean }
-  | undefined {
-  type Targeted = { recipient?: { kind: string; personaId: string } };
-  type Given = Targeted & {
-    personId?: unknown;
-    kind?: unknown;
-    to?: unknown;
-    at?: Targeted["recipient"];
-  };
-  const input = payload as (Targeted & { action?: Given }) | null;
-  // Part of an amount is given to whoever is named, a visitor or a character, and so is an owner's yes.
-  const { kind } = input?.action ?? {};
-  if (kind === "ask-hold" && typeof input?.action?.personId === "string")
-    return { personaId: input.action.personId, gift: false };
-  if ((kind === "amount-give" || kind === "own-allow") && typeof input?.action?.to === "string")
-    return { personaId: input.action.to, gift: true, permission: kind === "own-allow" };
-  const recipient = input?.action?.recipient ?? input?.recipient ?? input?.action?.at;
-  return recipient?.kind === "persona"
-    ? { personaId: recipient.personaId, gift: input?.action?.recipient !== undefined }
-    : undefined;
-}
-
-/** The desk item a bring names, if it names one. */
-export function namedDeskItem(payload: unknown): string | undefined {
+/** The media item a bring names, if it names one. */
+export function namedMediaItem(payload: unknown): string | undefined {
   const item = (payload as { item?: unknown } | null)?.item;
   return typeof item === "string" && MEDIA_ITEM_ID.test(item) ? item : undefined;
 }
@@ -603,7 +577,7 @@ export async function admitVisitor(
     thing === undefined ? undefined : VISITOR_WITHDRAW,
   );
   const brought = await readBrought(client, scope, cut);
-  const item = namedDeskItem(payload);
+  const item = namedMediaItem(payload);
   const bringing = item === undefined ? undefined : await readBringingItem(client, scope, item);
   const deletable =
     thing === undefined
@@ -624,11 +598,11 @@ export async function admitVisitor(
 }
 
 /**
- * For the world's own withdrawal of a thing whose desk item is gone, under the partition's lock: what
+ * For the world's own withdrawal of a thing whose media item is gone, under the partition's lock: what
  * was brought here, and whether it may be taken out.
  */
 export async function lockedGoneThing(client: PostgreSqlClient, scope: Route, payload: unknown) {
-  const { rows } = await client.query("SELECT clockgrove.desk_withdraws($1,$2,$3) AS may", [
+  const { rows } = await client.query("SELECT clockgrove.world_withdraws($1,$2,$3) AS may", [
     scope.tenantId,
     scope.worldId,
     namedThing(payload),
@@ -636,7 +610,7 @@ export async function lockedGoneThing(client: PostgreSqlClient, scope: Route, pa
   return {
     brought: await readBrought(client, scope, undefined),
     ...((rows[0] as { may: boolean }).may && {
-      withdrawal: { by: "desk" as const, held: false },
+      withdrawal: { by: "world" as const, held: false },
     }),
   };
 }

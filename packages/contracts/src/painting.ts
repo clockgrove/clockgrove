@@ -53,6 +53,7 @@ function compare(a: unknown, b: unknown) {
 export function paintingScene(
   { look, light, guestId, people }: PaintingAnswer,
   thingIds: readonly string[] = [],
+  edition: "turn" | "shipped" = "turn",
 ): PaintingScene | undefined {
   if (!look.ok || light === "dark") return;
   const own = new Set(thingIds);
@@ -71,7 +72,10 @@ export function paintingScene(
   return {
     place: clean(look.name),
     light,
-    ways: look.exits.map((exit) => clean(exit.destination ?? exit.name)).sort(),
+    // A shipped scene is shared across visitors who remember different destinations.
+    ways: look.exits
+      .map((exit) => clean(edition === "shipped" ? exit.name : (exit.destination ?? exit.name)))
+      .sort(),
     things: [...groups.values()].sort(compare),
     people: people
       .filter((p) => p.id !== guestId && p.id !== look.selfId)

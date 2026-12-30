@@ -4,7 +4,7 @@
 // test-reason: Only the event-time hearing and recorded factory mix together prove the override.
 import { expect, it } from "vitest";
 import { decodeWorldPerceptions } from "../../../packages/client/src/index.js";
-import { RADIO } from "../../media-desk/test/radio-desk.js";
+import { RADIO } from "../../media-factory/test/radio-fixtures.js";
 import { guestWorlds } from "./guest-shared-world.js";
 import { recordedFactory } from "./recorded-factory.js";
 

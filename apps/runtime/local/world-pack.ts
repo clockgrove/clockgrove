@@ -112,7 +112,7 @@ export async function localWorldSource(
 
 /**
  * The files the pack in `directory` carries for its things' photographs, recordings and films, for
- * its deploy to give the world's media desk.
+ * its deploy to give the world's world.
  */
 export async function packMediaFiles(directory: string) {
   const files = await readPackDirectory(directory);

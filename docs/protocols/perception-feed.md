@@ -80,11 +80,11 @@ reason `space-contents`.
 `description` holds a caption ("A recording plays:", "A photograph shows:" or "A film
 plays:") followed by the text, so a text-only client gets every fact. `targetId` is the
 object's public handle as this visitor's senses show it, and is absent while the object
-is undiscovered to them; the words still arrive. `media` carries `kind`, `text` and `assetId` when the pack gave
-one. A client plays the author's file by that id, or [opens it](media-desk.md#opening-it). Without one, it may make the media from
+is undiscovered to them. The words still arrive. `media` carries `kind` and `text`.
+Only a viewer who may still open this play gets the author's `assetId`. A client plays the author's file by that id, or [opens it](player-media.md#opening-it). Without one, it may make the media from
 the text, the object's current state (the room description's `visibleState`) and the
 world's reference media. The engine never reads or checks the file. Live delivery and
-replay use the same check. A [brought thing](media-desk.md#its-words)'s words are read from their
+replay use the same check. A [brought thing](player-media.md#its-words)'s words are read from their
 own row when the frame is made and quoted in `description`; once erased, there is no frame.
 
 ## Live presence

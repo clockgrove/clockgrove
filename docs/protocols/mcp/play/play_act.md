@@ -30,7 +30,7 @@ Acts include `listen` and `touch` (feel for things, returning names and handles 
 [`order`](../../../../packages/kernel/docs/orders.md), which sends a character somewhere;
 [`sleep`](../../time-with-play.md#waiting), where time moves with play: beside others it is held, and `waitingFor`
 names whose word is missing;
-[`bring`, `play`, `write`, `tear` and `reply`](../../media-desk.md#bringing-it-into-the-world); and those below.
+[`bring`, `play`, `write`, `tear` and `reply`](../../player-media.md#bringing-it-into-the-world); and those below.
 
 Each call delivers what the player perceived since the last: [descriptions](../../scene-protocol.md) in
 `perceived`, quoted `speech` (`say`, `emote`, `whisper`), and both in order in `items`

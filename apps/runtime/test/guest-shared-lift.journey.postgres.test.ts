@@ -113,7 +113,7 @@ it("shows a town one lift by both who do it, from either room", { timeout: 120_0
     [bo.personaId],
   );
   await read(
-    `INSERT INTO clockgrove.media_desk_items(tenant_id,world_id,principal_id,item_id,kind,state,words)
+    `INSERT INTO clockgrove.media_items(tenant_id,world_id,principal_id,item_id,kind,state,words)
        VALUES ($1,$2,$3,$4,'photo','words','A pier in the rain.')`,
     [tenantId, worldId, guest!.principal_id, PHOTO],
     guest!.principal_id,

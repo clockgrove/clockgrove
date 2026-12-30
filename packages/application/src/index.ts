@@ -123,6 +123,7 @@ export type {
 } from "./visitor/offers.js";
 export { operandQuestions, operandsOf, type VisitorOperands } from "./visitor/operands.js";
 export { MEDIA_ITEM_ID } from "./visitor/reading.js";
+export { namedPersona, visitorRecipients } from "./visitor/recipients.js";
 export {
   changesWorld,
   recordVisitorFacts,

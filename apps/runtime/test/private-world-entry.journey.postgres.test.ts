@@ -110,7 +110,10 @@ it("starts a world by /mcp and HTTP, and lets in only whom its entry says", asyn
   const left = await call("shared_leave", { token: friend.value.token });
   expect(left.value.outcome).toMatchObject({ status: "committed" });
   expect((await call("shared_look", { token })).value.people).toEqual([]);
-  expect(await call("shared_join", { token: third.value.token })).toMatchObject({ error: false });
+  expect(await guestScope(world.origin, third.value.token)).toEqual(world.scope);
+  expect(
+    await call("enter_world", { token: third.value.token, invitation: again.value.invitation }),
+  ).toMatchObject({ error: false, value: { world: named } });
   expect(await call("shared_join", { token: friend.value.token })).toMatchObject({
     error: true,
     value: { error: "world-full" },

@@ -15,32 +15,45 @@ LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
   SELECT EXISTS (SELECT FROM marked)
 $$;
 
-CREATE OR REPLACE FUNCTION clockgrove.invite_to_world(t text, w text, invitation_kind text, words text) RETURNS text
+CREATE OR REPLACE FUNCTION clockgrove.invite_to_world(t text, w text, invitation_kind text, words text,
+  once_only boolean, target text, starting boolean, capacity integer) RETURNS text
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
   who text;
+  tl text;
+  issued timestamptz;
 BEGIN
   SELECT k.entry INTO who FROM clockgrove_birth.kept_worlds k
    WHERE clockgrove.has_runtime_context(t) AND k.tenant_id = t AND k.world_id = w
      AND NOT k.surrendered
    FOR UPDATE;
-  IF NOT FOUND OR NOT EXISTS (
-    SELECT FROM clockgrove.timelines l
+  IF NOT FOUND THEN RETURN 'refused'; END IF;
+  SELECT l.timeline_id INTO tl FROM clockgrove.timelines l
     CROSS JOIN LATERAL clockgrove.world_leader(t,w,l.timeline_id) leader
-    WHERE l.tenant_id=t AND l.world_id=w AND l.kind='live' AND leader.self
-  ) THEN RETURN 'refused'; END IF;
+    WHERE l.tenant_id=t AND l.world_id=w AND l.kind='live' AND leader.self;
+  IF NOT FOUND THEN RETURN 'refused'; END IF;
   IF who = 'one' THEN RETURN 'one'; END IF;
   IF words IS NULL THEN
     DELETE FROM clockgrove_birth.world_invitations i
       WHERE i.tenant_id=t AND i.world_id=w AND i.kind=invitation_kind;
     RETURN 'withdrawn';
   END IF;
-  INSERT INTO clockgrove_birth.world_invitations (tenant_id, world_id, kind, digest, issued_at)
-    VALUES (t, w, invitation_kind, words, clock_timestamp())
-    ON CONFLICT ON CONSTRAINT world_invitations_pkey DO UPDATE
-      SET digest = excluded.digest, issued_at = excluded.issued_at;
+  IF EXISTS (
+    SELECT FROM clockgrove.partition_states p WHERE (p.tenant_id,p.world_id,p.timeline_id)=(t,w,tl)
+      AND jsonb_path_exists(p.document,'strict $[1][*] ? (@[0] == "header")[1][1][*]
+        ? (@[0] == "state")[1][1][*] ? (@[0] == "games")[1][1][*] ? (@[0] == "over" && @[1][0] == "string")')
+  ) THEN RETURN 'world-over'; END IF;
+  IF invitation_kind='play' AND capacity IS NOT NULL AND
+     (SELECT count(DISTINCT principal_id) FROM clockgrove.world_leader_candidates(t,w,tl)) >= capacity
+    THEN RETURN 'world-full'; END IF;
+  issued := date_trunc('milliseconds',clock_timestamp());
+  DELETE FROM clockgrove_birth.world_invitations i WHERE i.tenant_id=t AND i.world_id=w
+    AND (i.issued_at + interval '24 hours' <= issued OR (starting AND i.from_start));
+  INSERT INTO clockgrove_birth.world_invitations
+    (tenant_id,world_id,kind,digest,issued_at,single_use,recipient,from_start)
+    VALUES (t,w,invitation_kind,words,issued,once_only OR target IS NOT NULL,target,starting);
   UPDATE clockgrove_birth.kept_worlds k SET played_at=clock_timestamp() WHERE k.tenant_id=t AND k.world_id=w;
-  RETURN 'invited';
+  RETURN to_char((issued + interval '24 hours') AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"');
 END $$;
 
 CREATE OR REPLACE FUNCTION clockgrove.expire_idle_worlds(p_limit integer) RETURNS integer

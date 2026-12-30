@@ -53,7 +53,7 @@ An optional `games` list declares up to 16 [games](../../../domain/docs/games.md
   same town from the same pack build. For example, `{kind: "writing", space: "gate", maxLength: 80, keep: 3}`
   designates the listed visitor space `gate` for the three most recent writings from this ending.
   All four fields are required. Only `writing` is supported. Set `maxLength` to 1–280 Unicode code
-  points and `keep` to 1–5, within the [writing limits](../../../../docs/protocols/media-desk.md).
+  points and `keep` to 1–5, within the [writing limits](../../../../docs/protocols/player-media.md).
   The declaration alone publishes nothing. A game can contribute one player's voluntary writing.
 - `needs` lists up to 32 requirements on acts in a begun game. For example,
   `{"when":{"kind":"moved","spaceId":"hall"},"piece":"key","refusal":"You need the brass key."}`
@@ -61,6 +61,15 @@ An optional `games` list declares up to 16 [games](../../../domain/docs/games.md
   Use any act below or `{"kind":"skill","test":"climb","result":"good"}` for a claimed result,
   even one where the act does not happen. A plain act claims no result. The first missing piece
   refuses the act privately with `needs-piece` and the author's words. No time or turn passes.
+  In living games, `{"kind":"take","objectId":"coin","containerId":"box"}` covers removing
+  the coin from that box. A `pickup` requirement on the coin also applies. A `use` requirement
+  can name `hit`, `mend`, `tear`, `feed`, `bind` or `lead` with the affected `targetId`, regardless
+  of tool. A `strike` requirement also applies to a hit. A referee's mark counts as a strike
+  and a find checks every sense in the `found` rule's actions, including `smell` and `taste`.
+  If none is listed, the find uses `discoverBy`. A physical hit alone makes a strike need
+  usable. The build checks physical needs again after fact proposals.
+  Declare a matching discovery, standing sound for listening, or light for lighting and
+  extinguishing. The pack checks targets and tools before play.
 - `tests` lists the game's [tests of skill](#tests-of-skill-in-a-game), at most 32.
 - `givingUp` and `agreeing` are optional `{name, says, result?, others?, world?}` for the endings every game has.
 

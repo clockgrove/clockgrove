@@ -22,12 +22,7 @@ import {
   sha256Hex,
   visitorHandle,
 } from "@clockgrove/kernel";
-import {
-  currentTrace,
-  freshTraceId,
-  PostgreSqlKeptWorldStore,
-  withTrace,
-} from "@clockgrove/persistence";
+import { currentTrace, freshTraceId, withTrace } from "@clockgrove/persistence";
 import {
   authoredMedia,
   authoredShown,
@@ -60,25 +55,25 @@ import {
 import { observation as observed } from "./first-moves.js";
 import { guestRecap, guestWhy, previewHint, statedGoal } from "./guest-game-reads.js";
 import {
-  carriesAsset,
-  MEDIUM_KINDS,
-  OPEN_WITHIN_S,
-  readMediaSettings,
-  sendFields,
-} from "./media-desk.js";
-import {
   PERSONAL_DETAILS_HEADER,
   type PersonalDetailsPort,
   type PersonalDetailsSpace,
   personalDetailsDoor,
   personalDetailsSeen,
 } from "./personal-details.js";
+import {
+  carriesAsset,
+  MEDIUM_KINDS,
+  OPEN_WITHIN_S,
+  readMediaSettings,
+  sendFields,
+} from "./player-media-intake.js";
 import { callNote, callRecord, completion, page, promptEntry } from "./private-game-calls.js";
 import {
   answerGameMedia,
   gameMediaRoute,
   openGameMedia,
-  type PrivateGameDesk,
+  type PrivateGameMedia,
 } from "./private-game-media.js";
 import { NEWS_KINDS, offeredNews, parseNewsChange } from "./private-game-news.js";
 import {
@@ -844,6 +839,13 @@ const PLAYED_GAMES = 8;
 const LOOKS: ReadonlySet<string> = new Set(["answer", "look", "resume", "score"]);
 
 export function openPrivateGames(options: {
+  /** The living world alone knows whether the verified guest still belongs. */
+  playerStay?: (
+    guest: Pick<IssuedToken, "issuer" | "subject">,
+    scope: { tenantId: string; worldId: string; timelineId: string; spaceId: string | undefined },
+  ) => Promise<
+    { stay: string; markPlayed(): Promise<boolean>; record(): Promise<unknown> } | undefined
+  >;
   scope: { tenantId: string; worldId: string; timelineId: string };
   spaces: readonly string[];
   definition: PrivateGameDefinition & {
@@ -874,11 +876,10 @@ export function openPrivateGames(options: {
    * the definition's names, as `privateGamePersonalDetailsWorld` gives them.
    */
   personalDetails?: PersonalDetailsPort<{ readonly principalId: string }>;
-  livingConnection?: () => import("./player-media-intake.js").Intake["connect"] | undefined;
   /** The local database and command slot become available after this game host opens. */
   worldMedia?: () => WorldMedia | undefined;
   /** Upload consent and intake are independent of turn generation. */
-  mediaDesk?: PrivateGameDesk | undefined;
+  playerMedia?: PrivateGameMedia | undefined;
 }) {
   const pending = new Set<Promise<unknown>>();
   let authored: ReadonlySet<string> | undefined;
@@ -1167,13 +1168,22 @@ export function openPrivateGames(options: {
   const playDigest = (worldId: string) => fingerprint(guestScope().tenantId + "\0" + worldId);
 
   const { sharedGuests, privateGuests = sharedGuests } = options.definition.policy;
+  const currentStay = (token: IssuedToken) => options.playerStay?.(token, tokenScope(token));
   function passGuest(holder: { subject: string; id: string | null }) {
-    if (holder.id !== null) return { subject: holder.subject, world: undefined };
+    if (holder.id !== null) return { subject: holder.subject, world: undefined, stay: undefined };
     try {
-      const scoped = JSON.parse(holder.subject) as { subject: unknown; world: unknown };
+      const scoped = JSON.parse(holder.subject) as {
+        subject: unknown;
+        world: unknown;
+        stay: unknown;
+      };
       const world = guestWorld(scoped.world);
-      if (typeof scoped.subject === "string" && (scoped.world === undefined || world))
-        return { subject: scoped.subject, world };
+      if (
+        typeof scoped.subject === "string" &&
+        typeof scoped.stay === "string" &&
+        (scoped.world === undefined || world)
+      )
+        return { subject: scoped.subject, world, stay: scoped.stay };
     } catch {
       return undefined;
     }
@@ -1203,26 +1213,6 @@ export function openPrivateGames(options: {
     return json({ error: "invalid-body" }, 400);
   }
 
-  async function passActivity(world: GuestWorld | undefined, verified: IssuedToken) {
-    if (!world || world.worldId === options.scope.worldId) return true;
-    // Same principal as admit_world_guest. A token alone is not proof of a live player seat.
-    const { issuer, subject } = verified;
-    return options.livingConnection?.()?.((client) =>
-      new PostgreSqlKeptWorldStore(client).markPlayed(
-        {
-          tenantId: decodeOpaqueId(options.scope.tenantId, "TenantId"),
-          principalId: decodeOpaqueId(
-            `guest:${fingerprint(issuer + "\n" + subject)}`,
-            "PrincipalId",
-          ),
-          privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
-        },
-        world.worldId,
-        null,
-      ),
-    );
-  }
-
   /**
    * `POST /v1/private-games/passes`: a few words that carry the guest who asks into another app as
    * the same visitor, in the game `gameId` names or else the shared space. Only this answer holds
@@ -1249,8 +1239,11 @@ export function openPrivateGames(options: {
     const { subject, expiresAt } = verified;
     // For living play the pass subject is the guest in the world of the verified
     // token. Keep that identity together for the lifetime of the one-use pass.
-    const passSubject = gameId === null ? JSON.stringify({ subject, world }) : subject;
-    if ((await passActivity(world, verified)) === false) return refusedPass();
+    const member = gameId === null ? await currentStay(verified) : undefined;
+    if (gameId === null && !member) return refusedPass();
+    const passSubject = member ? JSON.stringify({ subject, world, stay: member.stay }) : subject;
+    if (member && world && world.worldId !== options.scope.worldId && !(await member.markPlayed()))
+      return refusedPass();
     const issued = await store.issuePass(
       {
         viewer: await viewerId(verified),
@@ -1304,6 +1297,8 @@ export function openPrivateGames(options: {
     const carried = await verifier.verifyToken(token);
     if ((await viewerId(carried)) !== holder.viewer) return refusedPass();
     const { issuer, subject } = carried;
+    const member = holder.id === null ? await currentStay(carried) : undefined;
+    if (holder.id === null && (!member || member.stay !== visitor.stay)) return refusedPass();
     const answered = await store.usePass(pass, endOld, (saved) => {
       const done = callRecord(call, "carried-on");
       if (!saved)
@@ -1327,9 +1322,14 @@ export function openPrivateGames(options: {
         call: done,
       };
     });
-    if (answered && holder.id === null && (await passActivity(world, carried)) === false)
-      return refusedPass();
-    return answered ?? refusedPass();
+    if (!answered) return refusedPass();
+    if (member) {
+      if (world && world.worldId !== options.scope.worldId && !(await member.markPlayed()))
+        return refusedPass();
+      await member.record();
+      answered.endAfterReceipt?.();
+    }
+    return answered.response;
   }
 
   /**
@@ -1562,7 +1562,7 @@ export function openPrivateGames(options: {
     // Whoever left the game may still delete what they brought; anything else is for its players.
     const member = store.membership(gameId, viewer) !== undefined;
     if (!member && route !== "erase") return json({ error: "unknown-game" }, 404);
-    const desk = options.mediaDesk;
+    const uploads = options.playerMedia;
     if (route === "settings") {
       try {
         const presentation = decodeGameMediaSettingsRequest(value);
@@ -1581,7 +1581,7 @@ export function openPrivateGames(options: {
         throw error;
       }
     }
-    if (!desk && route !== "open")
+    if (!uploads && route !== "open")
       return json(
         {
           error: "media_uploads_off",
@@ -1589,14 +1589,14 @@ export function openPrivateGames(options: {
         },
         503,
       );
-    if (!desk || route === "open" || route === "file") {
+    if (!uploads || route === "open" || route === "file") {
       const { allowedMedia = [], bringing, entities } = options.definition.policy;
       const { tenantId, worldId } = guestScope() as unknown as RuntimeScope;
       try {
         const opened = await openGameMedia(
           route === "file" ? "file" : "open",
           {
-            desk,
+            uploads,
             store,
             world: { tenantId, worldId },
             allowed: allowedMedia,
@@ -1622,7 +1622,7 @@ export function openPrivateGames(options: {
     try {
       const { status, body: answer } = await answerGameMedia(
         {
-          desk,
+          uploads,
           store,
           scope: guestScope() as unknown as RuntimeScope,
           // A cave and an expedition play by their own closed rules, which take nothing in.

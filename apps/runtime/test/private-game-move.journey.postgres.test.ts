@@ -165,12 +165,10 @@ it("moves a deployed world's private games to a new owner with everything they h
           await object(orphan).takeGames({ kind: "schema", statements: [] }, null);
 
           // An ID that was given out and deleted stays used.
-          await object(null).sql(
-            `INSERT INTO media_desk_jobs (kind, subject, game_id, viewer, tenant_id, world_id, attempts,
-             next_at) VALUES ('test', 'x', 'x', 'x', 'x', 'x', 0, 0)`,
-          );
-          await object(null).sql("DELETE FROM media_desk_jobs");
-          const used = "SELECT seq FROM sqlite_sequence WHERE name = 'media_desk_jobs'";
+          await object(null).sql("CREATE TABLE move_ids (id INTEGER PRIMARY KEY AUTOINCREMENT)");
+          await object(null).sql("INSERT INTO move_ids DEFAULT VALUES");
+          await object(null).sql("DELETE FROM move_ids");
+          const used = "SELECT seq FROM sqlite_sequence WHERE name = 'move_ids'";
 
           // A guest waits for news, and another act arrives while the games move.
           const seat = crypto.randomUUID();

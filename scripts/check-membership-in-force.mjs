@@ -122,6 +122,10 @@ export const BANS = new Map([
 // function's body cannot change without this list changing, under review. A failure prints the
 // statement's digest.
 export const PINNED = new Map([
+  [
+    "563f08c310886968e4c3be15f32203e5",
+    "Nullable pending_entry records the prior rights until visitor.join settles.",
+  ],
   ["47540bb7823334a68d0a8371fcbbbd9e", "CREATE TABLE: its columns and the ban-revokes CHECK"],
   ["b40ea0051dd5ad2f5b9fb70075b22b6c", "ALTER TABLE … FORCE ROW LEVEL SECURITY"],
   ["d6e52d9b6e756405a6c6d8486b0fff08", "ALTER TABLE … ENABLE ROW LEVEL SECURITY"],

@@ -9,7 +9,7 @@ import {
   isSpecType,
   type JsonSchemaType,
 } from "@modelcontextprotocol/server";
-import { MAX_SENT_BYTES } from "./media-desk.js";
+import { MAX_SENT_BYTES } from "./player-media.js";
 
 type Fields = Record<string, unknown>;
 
