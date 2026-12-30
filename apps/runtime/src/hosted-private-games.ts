@@ -143,6 +143,7 @@ export class PrivateGameHost {
     private readonly factory?: import("./world-media.js").WorldMedia | undefined,
     private readonly mediaConnect?: Intake["connect"],
     checkSlot?: Intake["slot"],
+    private readonly playerStay?: Parameters<typeof openPrivateGames>[0]["playerStay"],
   ) {
     this.uploads = privateGameMedia(
       environment,
@@ -231,6 +232,7 @@ export class PrivateGameHost {
         : {},
       environment: env.PROVIDER_ENVIRONMENT ?? "",
       playerMedia: this.uploads,
+      ...(this.playerStay && { playerStay: this.playerStay }),
       worldMedia: () => this.factory,
       ...(this.personalDetails ? { personalDetails: this.personalDetails(definition) } : {}),
     });

@@ -8,6 +8,7 @@ import {
 import {
   type AmountLoss,
   createWorldState,
+  discoveryNeedSenses,
   type LifecyclePolicy,
   type WorldState,
 } from "@clockgrove/domain";
@@ -27,6 +28,7 @@ import {
   type VisitorMap,
   type VisitorObserver,
   validSpeechText,
+  visitorConditionsOf,
   visitorHandle,
   visitorInventory,
   visitorItem,
@@ -44,6 +46,7 @@ import { deedOfUse, perceiveUse, type RecordedDeed } from "../deeds.js";
 import type { PerceiveRecorded, RecordedVisitorEvent, VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
 import { afterSupportChange, settlingGone } from "../mobility.js";
+import { missingPiece } from "../needs.js";
 import {
   type Named,
   type VisitorOffer,
@@ -838,6 +841,13 @@ function perceived(event: Omit<RecordedVisitorEvent, "type">): PerceiveRecorded 
   return perceiveUse(event, { ...transition, ...(deed && { deed }) });
 }
 
+function discoverySenses(policy: VisitorMap, objectId: string) {
+  const actions = visitorConditionsOf(policy, objectId).find(
+    (rule) => rule.state === "found",
+  )?.actions;
+  return discoveryNeedSenses(visitorItemById(policy, objectId)?.discoverBy, actions);
+}
+
 export const attemptingFamily: VisitorFamily<"attempting"> = {
   id: "attempting",
   commands: [VISITOR_REFEREE],
@@ -962,6 +972,16 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     }
     const settled = settleVisitorReferee(context, prepared, answer.reply, act.eventId);
     const { transition } = settled.effect;
+    const discovery = "discovery" in settled ? settled.discovery : undefined;
+    const denial = missingPiece(
+      act,
+      transition
+        ? { kind: "use", use: "strike", targetId: transition.targetId }
+        : discovery
+          ? { kind: "discovery", senses: discoverySenses(act.policy, discovery.objectId) }
+          : undefined,
+    );
+    if (denial) return { ...denial, referee: settled.evidence };
     const support = transition?.condition?.broken
       ? afterSupportChange(
           act,

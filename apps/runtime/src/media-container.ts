@@ -1,6 +1,12 @@
 import { Buffer } from "node:buffer";
 import { now } from "./clock.js";
-import { mediaBill, type PaidJob, qualifiedInput, type WorldMedia } from "./world-media.js";
+import {
+  mediaBill,
+  mediaRetrySeconds,
+  type PaidJob,
+  qualifiedInput,
+  type WorldMedia,
+} from "./world-media.js";
 import type { Outcome } from "./world-media-store.js";
 
 export interface FactoryState {
@@ -47,6 +53,10 @@ export function containerFactory(slot: () => Slot) {
   } satisfies Pick<WorldMedia, "service" | "dispatch">;
 }
 
+function busyResponse() {
+  return new Response(null, { status: 503, headers: { "Retry-After": String(mediaRetrySeconds) } });
+}
+
 /** Never replay a POST. Only the readiness probe can be retried. */
 function commandSlot(
   container: FactoryState["container"],
@@ -59,7 +69,7 @@ function commandSlot(
     input: (() => Promise<string>) | ReadableStream<Uint8Array>,
     signal?: AbortSignal,
   ) => {
-    if (busy) return new Response(null, { status: 503 });
+    if (busy) return busyResponse();
     busy = true;
     try {
       const body = typeof input === "function" ? await input() : input;
@@ -88,11 +98,12 @@ function commandSlot(
             body,
             signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
           });
+          if (reply.status === 503) return busyResponse();
           return new Response(await reply.arrayBuffer(), { status: reply.status });
         }
         await new Promise((resolve) => setTimeout(resolve, 500));
       }
-      return new Response(null, { status: 503 });
+      return busyResponse();
     } finally {
       busy = false;
     }

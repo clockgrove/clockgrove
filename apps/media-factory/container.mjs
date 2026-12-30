@@ -42,7 +42,11 @@ function host(accepts, run) {
     if (request.method === "GET" && request.url === "/ready") return finish(204);
     const job = request.url.slice(1);
     if (request.method !== "POST" || !accepts(job)) return finish(404);
-    if (busy) return finish(503);
+    if (busy) {
+      // One warm clip deadline, matching the world's retry advice.
+      response.setHeader("Retry-After", "5");
+      return finish(503);
+    }
     busy = true;
     const controller = new AbortController();
     response.once("close", () => controller.abort());

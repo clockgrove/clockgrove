@@ -6,10 +6,11 @@ import { object, text } from "./schema.js";
 definePlayTool({
   name: "play_look",
   description:
-    "Look around, which takes no time. In a private world, look.leader names who can invite and remove players. `look` has the place, its exits, the things and people here (id, name), what the player carries (`inventory`) and their `claims` that lapse when left untended, and their `acts` that wait for an earlier one, or how those that waited turned out. `perceived`, quoted `speech` and ordered `items` are what they perceived since your last call. Pass plot to read their plot of land too.",
+    "Look around, which takes no time. Pass roster true to privately list current players in join order with id, name and leader, including those away. In a private world, look.leader names who can invite and remove players. `look` has the place, its exits, the things and people here (id, name), what the player carries (`inventory`) and their `claims` that lapse when left untended, and their `acts` that wait for an earlier one, or how those that waited turned out. `perceived`, quoted `speech` and ordered `items` are what they perceived since your last call. Pass plot to read their plot of land too.",
   turns: true,
   properties: {
     token: text,
+    roster: { type: "boolean" },
     clip: {
       ...text,
       description:
@@ -22,15 +23,27 @@ definePlayTool({
         "`{}` for the plot the player holds, or, holding none, the open plots here to claim; plotId for one they hold, help on or stand by. Answers its crop, what its can, basket and store hold, the wells it can be filled from, its trade offers, and `report.lines`: what happened to it after `since` (simulation milliseconds).",
     } as JsonSchemaType,
   },
-  optional: ["clip", "placeId", "plot"],
+  optional: ["roster", "clip", "placeId", "plot"],
   readOnly: true,
-  async run(shared, { token, clip, placeId, plot }, context) {
+  async run(shared, { token, clip, placeId, plot, roster }, context) {
     const scope = await shared.scopeOf(token);
     if (clip) return {};
+    const members =
+      roster &&
+      (await shared.required("runtime", "/v1/runtime/private-worlds/roster", token, {
+        version: 1,
+        ...scope,
+      }));
     const look = await shared.lookAt(token, scope, placeId);
     const land = plot && (await sharedRun("shared_plot")(shared, { ...plot, token }, context));
     // Last, as it uses up what is new: a refused look or plot leaves that for the next call.
     const { opening, ...unread } = await shared.perceptions(token, scope, look, { entering: true });
-    return { ...(opening && { opening }), look, ...unread, ...(land && { plot: land }) };
+    return {
+      ...(members && { roster: members.roster }),
+      ...(opening && { opening }),
+      look,
+      ...unread,
+      ...(land && { plot: land }),
+    };
   },
 });

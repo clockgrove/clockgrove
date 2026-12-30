@@ -20,14 +20,29 @@ export function doneBy({ type, payload, record }: JudgedAct): TestedAct | undefi
   const moved = record.movement?.payload.action;
   if (moved?.kind === "pickup" || moved?.kind === "drop")
     return { kind: moved.kind, objectId: moved.objectId };
-  if (moved?.kind === "placeInContainer")
-    return { kind: "put", objectId: moved.objectId, containerId: moved.containerId };
+  if (moved?.kind === "placeInContainer" || moved?.kind === "removeFromContainer")
+    return {
+      kind: moved.kind === "placeInContainer" ? "put" : "take",
+      objectId: moved.objectId,
+      containerId: moved.containerId,
+    };
   return undefined;
+}
+
+type Discovery = { kind: "discovery"; senses: readonly string[] };
+
+// Inheritance belongs to requirements only. A skill test still covers its exact act.
+function requiresPiece(when: TestedAct, done: TestedAct | Discovery) {
+  if (done.kind === "discovery") return when.kind === "sensed" && done.senses.includes(when.sense);
+  if (when.kind === "pickup" && done.kind === "take") return when.objectId === done.objectId;
+  if (when.kind === "use" && when.use === "strike" && done.kind === "use" && done.use === "hit")
+    return when.targetId === done.targetId;
+  return sameTestedAct(when, done);
 }
 
 type Claim = { kind: "skill"; gameId: string; test: string; result: TryResult };
 
-export function missingPiece(act: VisitorAct, done: TestedAct | Claim | undefined) {
+export function missingPiece(act: VisitorAct, done: TestedAct | Discovery | Claim | undefined) {
   if (!done) return;
   for (const open of act.state.games?.open ?? []) {
     if (open.since === undefined || (done.kind === "skill" && open.gameId !== done.gameId))
@@ -43,7 +58,7 @@ export function missingPiece(act: VisitorAct, done: TestedAct | Claim | undefine
       const matches =
         when.kind === "skill"
           ? done.kind === "skill" && when.test === done.test && when.result === done.result
-          : done.kind !== "skill" && sameTestedAct(when, done);
+          : done.kind !== "skill" && requiresPiece(when, done);
       if (!matches) continue;
       pieces ??= piecesAsked(act.policy.holdings, act.state.privateHoldings)(act, open);
       if (!pieces?.has(piece))

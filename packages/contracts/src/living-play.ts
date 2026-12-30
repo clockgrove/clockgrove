@@ -61,6 +61,7 @@ export interface LivingInputs {
   play_remove: Player & { personId: string };
   play_leave: Player & { permanent?: boolean; stepOut?: boolean; peer?: string; follow?: string };
   play_look: Player & {
+    roster?: boolean;
     placeId?: string;
     plot?: { plotId?: string; since?: string };
     clip?: string;
@@ -415,7 +416,11 @@ export const livingAnswers = {
   },
   play_remove: fields({ ...state, removed: flag }),
   play_leave: turn,
-  play_look: fields({ ...view, look }),
+  play_look: fields({
+    ...view,
+    look,
+    roster: maybe(list(fields({ id: string, name: string, leader: flag }))),
+  }),
   play_act: turn,
   play_why: fields({
     refusal: maybe(nullable(fields({ kind: string, outcome: refused }))),

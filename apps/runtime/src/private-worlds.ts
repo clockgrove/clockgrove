@@ -47,6 +47,7 @@ function namedWorld(worldId: string) {
 }
 
 export const PRIVATE_WORLD_ROUTES = {
+  "/v1/runtime/private-worlds/roster": "roster",
   "/v1/runtime/private-worlds/list": "list",
   "/v1/runtime/private-worlds/carryover": "carryover",
   "/v1/runtime/private-worlds/start": "start",
@@ -75,6 +76,10 @@ interface Leader {
 }
 
 export interface PrivateWorldsPort {
+  roster(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+  ): Promise<{ id: string; name: string; leader: boolean }[]>;
   leader(scope: RuntimeScope, context: TrustedExecutionContext): Promise<Leader | undefined>;
   list(
     town: RuntimeScope,
@@ -172,6 +177,24 @@ export function privateWorldsPort(
   const letIn = (context: TrustedExecutionContext, way: Way) =>
     store((kept) => kept.enter(worldAuthorization(context), way));
   return {
+    roster: (scope, context) =>
+      withClient((client) =>
+        withClientTransaction(client, { authorization: worldAuthorization(context) }, async () => {
+          const { rows } = await client.query("SELECT * FROM clockgrove.world_roster($1,$2,$3)", [
+            scope.tenantId,
+            scope.worldId,
+            scope.timelineId,
+          ]);
+          return rows.map((row) => {
+            const { id, name, leader } = row as {
+              id: string;
+              name: string | null;
+              leader: boolean;
+            };
+            return { id, name: name ?? guestLabel(id) ?? "A visitor", leader };
+          });
+        }),
+      ),
     leader: (scope, context) =>
       withClient((client) =>
         withClientTransaction(client, { authorization: worldAuthorization(context) }, async () => {
@@ -341,6 +364,7 @@ function newInvitation(): string {
 }
 
 const FIELDS: Record<PrivateWorldAction, readonly string[]> = {
+  roster: [],
   list: [],
   carryover: ["gameId", "text", "operation"],
   start: ["key", "entry", "time", "operation", "privateWorldId", "confirmation"],
@@ -402,6 +426,12 @@ export async function privateWorldAnswer(
     as: entered.as,
     entry: entered.entry,
   });
+  if (action === "roster") {
+    const roster = await port.roster(scope, context);
+    return roster.length
+      ? answer(200, { roster })
+      : refuse(403, "not-playing", "Only current players can read the roster.");
+  }
   if (action === "list") return answer(200, { worlds: await port.list(scope, context) });
   const leaderRefusal = async (error: string, fallback: string) => {
     const leader = await port.leader(scope, context);
