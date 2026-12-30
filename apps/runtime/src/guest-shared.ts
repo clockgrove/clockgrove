@@ -3,18 +3,10 @@
 // own living guest issuer. Joining admits that (issuer, subject) as a distinct visitor of the live
 // timeline. The token is never logged.
 
-import {
-  AuthenticationRefusedError,
-  type IdentityLinkPort,
-  type RuntimeAuthorizationResult,
-  type RuntimeLogOutcome,
-  TokenRefusedError,
-  type VerifiedToken,
-} from "@clockgrove/application";
+import { TokenRefusedError, type VerifiedToken } from "@clockgrove/application";
 import { sha256Hex } from "@clockgrove/kernel";
 import { base64url, SignJWT } from "jose";
 import { type GuestLedger, type Town, tokenDigest } from "./living-guests.js";
-import type { TrustedRuntimeRequestAuthenticator } from "./trusted-composition.js";
 
 export {
   DIGEST_HEADER,
@@ -58,8 +50,10 @@ export function isGuestToken(token: object) {
   return guestScopes.has(token as VerifiedToken);
 }
 
-const SCOPE_KEYS = ["spaceId", "tenantId", "timelineId", "worldId"];
-const MAX_BODY_BYTES = 2048;
+export function verifiedGuestScope(token: VerifiedToken) {
+  return guestScopes.get(token);
+}
+export const SCOPE_KEYS = ["spaceId", "tenantId", "timelineId", "worldId"];
 
 const text = (value: unknown) => typeof value === "string" && value !== "";
 
@@ -111,102 +105,6 @@ export function guestIssuerPort(
       return verified;
     },
   };
-}
-
-function answer(status: number, body: unknown): Response {
-  return Response.json(body, { status, headers: { "cache-control": "no-store" } });
-}
-
-/**
- * `POST GUEST_JOIN_ROUTE`: the bearer identifies a member or a guest, the body the scope asked
- * for. A refused token is thrown for the caller's ordinary 401.
- */
-export async function guestJoin(
-  request: Request,
-  authenticator: TrustedRuntimeRequestAuthenticator,
-  links: IdentityLinkPort | undefined,
-  note: { authorization: RuntimeAuthorizationResult; outcome?: RuntimeLogOutcome },
-  readBody: (max: number) => Promise<string | undefined>,
-  readMetadata: typeof import("./routes/requests.js").readMetadata,
-): Promise<Response> {
-  const bearer = /^Bearer (\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
-  if (bearer === undefined) throw new TokenRefusedError("malformed-token");
-  let token: VerifiedToken;
-  try {
-    token = await authenticator.verifyToken(bearer);
-  } catch (error) {
-    if (error instanceof AuthenticationRefusedError) throw error;
-    note.outcome = "unavailable";
-    return answer(503, { error: "guests_unavailable" });
-  }
-  const scope = guestScopes.get(token);
-  let body: unknown;
-  try {
-    body = JSON.parse((await readBody(MAX_BODY_BYTES)) ?? "");
-  } catch {}
-  const named = body as Record<string, unknown> | null | undefined;
-  const privateEntry = named?.privateEntry === true;
-  if (
-    typeof named !== "object" ||
-    named === null ||
-    Object.keys(named)
-      .filter((key) => !privateEntry || key !== "privateEntry")
-      .sort()
-      .join() !== SCOPE_KEYS.join() ||
-    (scope !== undefined && SCOPE_KEYS.some((key) => named[key] !== scope[key as keyof GuestScope]))
-  ) {
-    note.outcome = "refused";
-    return answer(400, { error: "invalid_guest_join_request" });
-  }
-  if (!scope) {
-    // An account already has a membership. Never admit it as another, guest principal.
-    const identified = await authenticator.identifyWith(request, async () => named);
-    const visitor = await authenticator.authorize(
-      identified,
-      readMetadata(identified.correlationHeader),
-      "runtime:world-command",
-      "command",
-    );
-    if (visitor.callerKind !== "person" || !visitor.personaId || !visitor.worldMembershipId) {
-      note.authorization = "denied";
-      note.outcome = "refused";
-      return answer(403, { error: "not_a_visitor" });
-    }
-    note.authorization = "authorized";
-    note.outcome = "read";
-    return answer(200, { principalId: visitor.principalId, personaId: visitor.personaId });
-  }
-  note.authorization = "authorized";
-  if (links?.admitGuest === undefined) {
-    note.outcome = "unavailable";
-    return answer(503, { error: "guests_unavailable" });
-  }
-  let admitted: Awaited<ReturnType<NonNullable<IdentityLinkPort["admitGuest"]>>>;
-  try {
-    admitted = await links.admitGuest(token.issuer, token.subject, {
-      privateEntry,
-      tenantId: scope.tenantId,
-      worldId: scope.worldId,
-      timelineId: scope.timelineId,
-    });
-  } catch {
-    note.outcome = "unavailable";
-    return answer(503, { error: "guests_unavailable" });
-  }
-  if (admitted === "not-shared") {
-    note.authorization = "denied";
-    note.outcome = "refused";
-    return answer(403, {
-      error: "guests-not-shared",
-      reason: "This world does not let guests join its shared space.",
-    });
-  }
-  if (admitted === "world-full") {
-    note.outcome = "conflict";
-    return answer(409, { error: "world-full" });
-  }
-  note.outcome = "committed";
-  return answer(200, { principalId: admitted.principalId, personaId: admitted.personaId });
 }
 
 const json = (value: unknown, status = 200) =>
