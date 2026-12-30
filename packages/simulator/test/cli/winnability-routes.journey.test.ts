@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { humming, search } from "./living-search.js";
 
 it("reports proof, failure and usage with exactly one matching envelope", async () => {
-  expect(await search(humming, ["--game", "humming", "--search", "win"])).toMatchObject({
+  expect(await search(humming, ["--game", "humming", "--search", "shortest"])).toMatchObject({
     status: "ok",
     exitCode: 0,
     result: { reached: ["home"] },
