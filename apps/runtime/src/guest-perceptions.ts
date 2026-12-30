@@ -5,6 +5,7 @@
 import {
   type ArtifactStore,
   AuthorizationRefusedError,
+  VISITOR_MEDIA,
   VISITOR_TRANSITION,
 } from "@clockgrove/application";
 import { NO_SCENE_INTEREST } from "@clockgrove/contracts";
@@ -82,6 +83,8 @@ type PerceivedEvent = Perception & { eventId: string };
 interface OwnCause {
   text: string;
   cause: string | undefined;
+  /** A view or hearing of media, told by its own account or, once withdrawn, not at all. */
+  media: boolean;
 }
 
 interface Evidence {
@@ -98,6 +101,11 @@ function guestCause(source: PerceivedSource) {
   return id && guestCitation(id);
 }
 
+type OwnedEvent = PerceivedEvent & { you?: true };
+
+const ownEvent = (eventId: string, text: string) =>
+  ({ eventId, category: "act", private: true, you: true, text }) as const;
+
 function openEvents(
   evidence: Map<string, Evidence>,
   own: Map<string, OwnCause>,
@@ -107,9 +115,10 @@ function openEvents(
   const events = [];
   for (const id of new Set(ids.map(guestCitation))) {
     const event = evidence.get(id);
-    if (!event) continue;
-    const { cause, reasonCode, modality, visible } = event;
-    const causes: (PerceivedEvent & { you?: true })[] = [];
+    const did = own.get(id);
+    if (!event && (!did || did.media)) continue;
+    const cause = event ? event.cause : did?.cause;
+    const causes: OwnedEvent[] = [];
     const seen = new Set([id]);
     let next = cause;
     while (next && !seen.has(next)) {
@@ -117,10 +126,15 @@ function openEvents(
       const parent = evidence.get(next);
       const mine = own.get(next);
       if (parent) causes.push({ ...parent.visible, ...(mine && { you: true as const }) });
-      else if (mine)
-        causes.push({ eventId: next, category: "act", private: true, you: true, text: mine.text });
+      else if (mine) causes.push(ownEvent(next, mine.text));
       next = parent?.cause ?? mine?.cause;
     }
+    // Nobody perceives their own act as news, but a notebook cites it.
+    if (!event) {
+      events.push({ ...ownEvent(id, did!.text), why: { reasonCode: "own-act", causes } });
+      continue;
+    }
+    const { reasonCode, modality, visible } = event;
     events.push({
       ...visible,
       why: {
@@ -295,6 +309,7 @@ export async function readGuestPerceptions(
                 own.set(guestCitation(event.eventId), {
                   text: mine,
                   cause: guestCause(event),
+                  media: event.type === VISITOR_MEDIA,
                 });
             },
             transition(_before, _at, event, onRound, asker) {

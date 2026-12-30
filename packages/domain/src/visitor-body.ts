@@ -89,6 +89,8 @@ export interface VisitorBody extends VisitorIdentity {
   readonly discoveries: readonly ObjectId[];
   /** The subset found by feeling around, even when another sense could have found them. */
   readonly touchFinds?: readonly ObjectId[];
+  /** Ordinary things felt, or put down, in the room they are in. Leaving it forgets them. */
+  readonly felt?: readonly ObjectId[];
   /** The last instruction, or why it ended. */
   readonly standing?: StandingAct;
   /** Local views in first-entry order. */
@@ -349,6 +351,11 @@ const visitorBodySchema = z.strictObject({
   moves: z.number().int().positive().optional(),
   touchFinds: z
     .array(id)
+    .refine((ids) => new Set(ids).size === ids.length)
+    .optional(),
+  felt: z
+    .array(id)
+    .nonempty()
     .refine((ids) => new Set(ids).size === ids.length)
     .optional(),
   discoveries: z.array(id).refine((ids) => new Set(ids).size === ids.length),

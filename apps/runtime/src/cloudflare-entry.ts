@@ -4984,6 +4984,13 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             ),
           );
         },
+        visitorAway: async (asked, caller) => {
+          const { scope, context } = await atHome(env, asked, caller);
+          await livedThrough(scope, context);
+          return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+            owner.visitorAway(scope, context),
+          );
+        },
         visitorPlot: async (asked, caller, query) => {
           const { scope, context } = await atHome(env, asked, caller);
           if (scope.timelineId.startsWith("branch:"))

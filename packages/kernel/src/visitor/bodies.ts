@@ -117,6 +117,7 @@ export function sensesOf(
   const touched = new Set(body?.touchFinds);
   return {
     ...(shown?.length && { shown }),
+    ...(body?.felt && { felt: body.felt }),
     ...(body?.places && { places: body.places }),
     burning: visitors.burning(),
     discoveries: (body?.discoveries ?? []).map((objectId) => ({
@@ -299,6 +300,8 @@ export function placeBody(
       turn: turn > last ? turn : last + 1,
       discoveries,
       ...(body?.touchFinds && { touchFinds: body.touchFinds }),
+      // What they felt lies in the room they felt it in.
+      ...(body?.felt && body.spaceId === placeAfter(transition) && { felt: body.felt }),
       ...rememberedPlaces(body, transition.places),
       crossings: gone ? crossings : [...crossings, way],
     },
@@ -430,6 +433,31 @@ export function recordDiscovery(
       });
 }
 
+/** The state once a visitor felt an ordinary thing in the dark, until they leave its room. */
+// package-export
+export function recordFelt(
+  state: WorldState,
+  visitor: VisitorIdentity,
+  objectId: ObjectId,
+): WorldState {
+  const body = bodyIn(state, visitor);
+  return body.felt?.includes(objectId)
+    ? state
+    : withBody(state, { ...body, felt: [...(body.felt ?? []), objectId] });
+}
+
+/** What was moved is no longer where anyone felt it. */
+function withoutFelt(state: WorldState, objectId: ObjectId): WorldState {
+  if (!state.visitors?.some(({ felt }) => felt?.includes(objectId))) return state;
+  return {
+    ...state,
+    visitors: state.visitors.map(({ felt, ...body }) => {
+      const kept = felt?.filter((id) => id !== objectId);
+      return kept?.length ? { ...body, felt: kept } : body;
+    }),
+  };
+}
+
 function withThing(
   state: WorldState,
   objectId: ObjectId,
@@ -495,6 +523,7 @@ export function recordHolder(
       ),
     };
   }
+  state = withoutFelt(state, objectId);
   if (!holder && !move?.put && state.elements) {
     const previous = findEntity(state.entities, objectId)?.heldBy;
     if (previous)

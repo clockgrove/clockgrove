@@ -57,9 +57,10 @@ function positionParts(
         invitations: invitations?.map(({ revision, ...invitation }) => invitation) ?? [],
       })) ?? [],
     gifts: gifts?.map(({ id, ...gift }) => gift) ?? [],
+    // Feeling an ordinary thing only names it: the search acts by its id either way.
     // The search issues moves by exit id. Neither remembered labels nor the move count affect them.
     visitors:
-      visitors?.map(({ placedBy, moves, places, discoveries, crossings, ...body }) => {
+      visitors?.map(({ placedBy, moves, places, discoveries, felt, crossings, ...body }) => {
         const observer = {
           personaId: body.personaId,
           senses: {

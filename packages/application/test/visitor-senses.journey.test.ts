@@ -227,7 +227,10 @@ it("rebuilds personal discoveries, passage memory and each hearing of a carried 
     };
   }
   expect(act("hear", { kind: "listen" }).found).toEqual([{ id: "visitor-object-1", name: "Bell" }]);
-  expect(act("feel", { kind: "touch" }).found).toEqual([{ id: "visitor-object-2", name: "Key" }]);
+  expect(act("feel", { kind: "touch" }).found).toEqual([
+    { id: "visitor-object-2", name: "Key" },
+    { id: "lamp", name: "lamp" },
+  ]);
   expect(resolveVisitorTarget(policy, current, visitor(), "visitor-object-1")).toEqual({
     ok: true,
     objectId: "secret-id",

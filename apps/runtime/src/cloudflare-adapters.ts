@@ -253,7 +253,12 @@ import { type RuntimeIngestionPorts, UnrecordedGraphProviderRefusal } from "./gr
 import { isGuestPrincipal } from "./guest-shared.js";
 import { readPlainLine, spokenSession, spokenTurn } from "./guest-talk.js";
 import { guestCommands } from "./guest-tools/listed-families.js";
-import { historyOutcome, lookedAct, performedFromReceipt } from "./guest-tools/outcomes.js";
+import {
+  actOperands,
+  historyOutcome,
+  lookedAct,
+  performedFromReceipt,
+} from "./guest-tools/outcomes.js";
 import { message } from "./guest-tools/schema.js";
 import {
   INSPECT_GRANT,
@@ -3027,9 +3032,11 @@ export class SpaceDO extends OwnerAdapter {
             )
           : undefined;
       const outcome = historyOutcome(id, lookedAct({ commandId: id, ...settled, performed }, true));
+      const payload = message(command.payload);
+      const operands = actOperands(message(payload?.action) ?? payload);
       try {
         await this.withOwner((owner) =>
-          owner.visitorContext(scope, context, false, { save: { id, kind, outcome } }),
+          owner.visitorContext(scope, context, false, { save: { id, kind, operands, outcome } }),
         );
       } catch (error) {
         // Revoked players can no longer write history. Their line must still drain.

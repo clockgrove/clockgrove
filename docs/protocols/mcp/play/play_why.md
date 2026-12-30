@@ -13,6 +13,8 @@ the author’s `says`, world milliseconds `at` and `act`. Your acts have a `comm
 `outcome.scoreChanges` adds game ids and includes points during a wait. For ordinary things, `thing` gives perceived
 entries only. Pass `earlier` as `before` for older entries.
 
+An act of the player's own that has no further cause says what they did, with `reasonCode: "own-act"`.
+
 Pass `day` only with `eventIds`, `before` only with `thing`, or `damage: true`
 alone for damage history. A fully perceived resident act can give a
 `why.explanation` in words. Whoever asked a resident for an act, or heard it asked,

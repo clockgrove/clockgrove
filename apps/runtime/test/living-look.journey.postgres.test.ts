@@ -44,7 +44,11 @@ it("remembers a touch find in darkness only for its finder and offers it again",
   await act({ kind: "touch" });
   const again = await see();
   expect(sceneText(again).split("\n")).toContain("Mice scratch.");
-  expect(again.look.things).toEqual([
+  // The hands find the ordinary things of the dark room beside it.
+  const ordinary = ["Larder", "Cistern", "Hammer", "Desk", "Chair", "Chest", "Glass"];
+  const axes = ({ look }: any) => look.things.filter(({ name }: any) => !ordinary.includes(name));
+  expect(again.look.things).toHaveLength(ordinary.length + 1);
+  expect(axes(again)).toEqual([
     {
       id: expect.stringMatching(/^visitor-object-/),
       name: "Axe",
@@ -54,7 +58,7 @@ it("remembers a touch find in darkness only for its finder and offers it again",
   ]);
   expect(sceneText(again)).toContain("It is made of ash and iron.");
   expect(JSON.stringify(again.look)).not.toContain("red head");
-  const thingId = again.look.things[0].id;
+  const thingId = axes(again)[0].id;
   const pickup = { kind: "carry", act: "pickup", thingId };
   expect(again.may.act).toContainEqual(pickup);
   const other = await run("play_join", { name: "Bo" });
@@ -64,7 +68,9 @@ it("remembers a touch find in darkness only for its finder and offers it again",
   expect(heard.outcome.found).toEqual([{ id: thingId, name: "Axe", article: "yon" }]);
   expect(heard.look.things).toEqual([]);
   await act(pickup);
-  expect((await see()).look.things).toEqual([]);
+  const after = await see();
+  expect(after.look.things).toHaveLength(ordinary.length);
+  expect(axes(after)).toEqual([]);
 });
 
 it("points to an offered examination and shows the carried light's actual reading beside the painting", async (ctx) => {

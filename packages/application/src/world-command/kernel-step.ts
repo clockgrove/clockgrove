@@ -17,6 +17,7 @@ import {
   observerCandidates,
   packOfPlace,
   type WorldBehaviorPack,
+  type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
 import {
@@ -78,6 +79,7 @@ import {
   everyThing,
   exceedsMobilityCeiling,
   goneTogether,
+  keepsSpot,
   namedByCommand,
   orderFacts,
   outOfReach,
@@ -373,6 +375,9 @@ export function runKernel(
           }),
         }),
       ...(locked.exploreOutcome && { exploreOutcome: locked.exploreOutcome }),
+      ...(placementPolicy?.mobility && {
+        keepsSpot: (actor: WorldEntity) => keepsSpot(placementPolicy, actor),
+      }),
       ids: createDeterministicIdSource({
         commandId: kernelCommand.commandId,
         eventIndex: residentOffset ?? 0,

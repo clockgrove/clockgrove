@@ -123,6 +123,43 @@ export function lookedAct(
   };
 }
 
+const NAMED = [
+  "act",
+  "use",
+  "sense",
+  "exit",
+  "objectId",
+  "thingId",
+  "toolId",
+  "materialId",
+  "containerId",
+  "into",
+  "target",
+  "targetId",
+  "characterId",
+  "personId",
+  "to",
+  "toId",
+  "from",
+  "knowHow",
+  "help",
+  "plotId",
+  "tradeId",
+  "gameId",
+  "game",
+] as const;
+/** Decision: longer than any public name or handle, shorter than words someone might write. */
+const NAMED_CHARACTERS = 128;
+
+/** What an act was done to and with. What the player said or wrote is never kept with it. */
+export function actOperands(action: Fields | undefined): Fields | undefined {
+  const kept = NAMED.flatMap((key): [string, string][] => {
+    const value = action?.[key];
+    return typeof value === "string" && value.length <= NAMED_CHARACTERS ? [[key, value]] : [];
+  });
+  return kept.length ? Object.fromEntries(kept) : undefined;
+}
+
 /** Retain only the player-facing result of an immediate or queued act. */
 export function historyOutcome(id: string, outcome: Fields) {
   const { status, code, reason, placeId, performed, fastening, endings, scoreChanges } = outcome;

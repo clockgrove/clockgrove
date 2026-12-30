@@ -114,7 +114,7 @@ Without Personality, omit both inputs; they contribute 0.
 First applicable exclusion: `outside-current-space-or-frame`, [`anothers`](../../domain/docs/ownership.md),
 `not-perceived` (undetected and no effective entry), `believed-unavailable` (unseen food whose
 belief is contradicted, without effective belief), `unavailable` (quantity 0), `no-rain-protection`,
-`unreachable` (no plan). The shelter reflex limits the pool to eligible
+`unreachable` (no plan, or a walk for a kind the visitor policy lists as `anchored`). The shelter reflex limits the pool to eligible
 shelters when wetness is at least `environment.shelterReflexThreshold` (9000 when undeclared); the
 rule-based chooser uses the same threshold. Ties use `actionKey`. `seek-water` requires a target;
 `seek-food` may carry one.

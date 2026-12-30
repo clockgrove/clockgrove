@@ -32,6 +32,7 @@ import { lookActs } from "./look-acts.js";
 import { MADE } from "./made.js";
 import type { ShownFile } from "./opened-file.js";
 import {
+  actOperands,
   committedOutcome,
   enrichOutcome,
   historyOutcome,
@@ -1077,7 +1078,9 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
           (typeof args.retry === "string"
             ? sha256Hex(encoder.encode(args.retry))
             : crypto.randomUUID()));
-    const kind = String(message(args.action)?.kind ?? (args.retry ? "retry" : "attempt"));
+    const action = message(args.action);
+    const kind = String(action?.kind ?? (args.retry ? "retry" : "attempt"));
+    const operands = actOperands(action ?? message(message(outcome.ruling)?.act));
     const { status } = outcome;
     const summary = historyOutcome(id, outcome);
     try {
@@ -1087,7 +1090,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
         token,
         scope,
         { revision: false },
-        { save: { id, kind, outcome: summary } },
+        { save: { id, kind, operands, outcome: summary } },
       );
       if (saved.recorded && status === "refused") return { ...result, refusalId: id };
     } catch (error) {

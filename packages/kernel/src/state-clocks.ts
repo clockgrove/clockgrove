@@ -62,6 +62,7 @@ export function canMergePlayState(state: Partial<WorldState>, reasons: Set<strin
       "places",
       "discoveries",
       "touchFinds",
+      "felt",
       "crossings",
       "knowHow",
     ]);

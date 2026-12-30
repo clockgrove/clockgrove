@@ -1,6 +1,7 @@
 import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
-import { FIXED_ACT_LENGTHS } from "@clockgrove/domain";
+import { FIXED_ACT_LENGTHS, isCharacter } from "@clockgrove/domain";
 import { burnedReason, isAsh, usableProperty } from "../ash.js";
+import { visitorBodySenses } from "../body-senses.js";
 import type { VisitorFamily } from "../family.js";
 import {
   discovered,
@@ -8,7 +9,7 @@ import {
   type VisitorSenseFact,
   type VisitorSenses,
 } from "../knowledge.js";
-import { lighting } from "../light.js";
+import { lighting, visitorRoomSight } from "../light.js";
 import type { VisitorMap } from "../map.js";
 import type { MobilityState } from "../possessions.js";
 import {
@@ -17,19 +18,28 @@ import {
   resolveVisitorTarget,
   unknown,
   visitorDiscoveryCandidates,
+  visitorInView,
 } from "../reach.js";
-import { nameReading, visitorHandle, visitorItemById } from "../things.js";
+import { nameReading, visitorHandle, visitorItemById, visitorItemsOf } from "../things.js";
 
 export function replayVisitorSense(senses: VisitorSenses, fact: VisitorSenseFact): VisitorSenses {
   const visitor = { senses, personaId: fact.personaId };
   switch (fact.kind) {
     case "hid":
       return senses;
-    case "moved":
+    case "moved": {
+      // What they felt lies in the room they left.
+      const { felt, ...left } = senses;
+      const kept = felt ? left : senses;
       return remembersPassage(visitor, fact.fromSpaceId, fact.spaceId, fact.exit)
-        ? senses
-        : { ...senses, crossings: [...senses.crossings, fact] };
+        ? kept
+        : { ...kept, crossings: [...senses.crossings, fact] };
+    }
     case "discovered":
+      if (fact.felt)
+        return senses.felt?.includes(fact.objectId)
+          ? senses
+          : { ...senses, felt: [...(senses.felt ?? []), fact.objectId] };
       return discovered(visitor, fact.objectId)
         ? senses
         : { ...senses, discoveries: [...senses.discoveries, fact] };
@@ -124,6 +134,32 @@ export function decideVisitorSense(
   return { ok: true, facts, found } as const;
 }
 
+/** What hands meet in the dark: the loose, ordinary things of the room, but never who is in it. */
+function feltInTheDark(policy: VisitorMap, current: MobilityState, visitor: Here) {
+  const { senses, spaceId, personaId } = visitor;
+  if (
+    visitorRoomSight(policy, spaceId, current.state, senses).visible ||
+    !visitorBodySenses(policy).includes("touch")
+  )
+    return [];
+  return visitorItemsOf(
+    policy,
+    [...(visitorInView(policy, current, visitor, spaceId) ?? [])].flatMap(
+      ([id, { entity, loose, held }]) => (loose && !held && !isCharacter(entity) ? [id] : []),
+    ),
+  )
+    .filter((item) => !item.discoverBy)
+    .map((item) => ({
+      item,
+      fact: {
+        kind: "discovered",
+        felt: true,
+        personaId,
+        objectId: decodeOpaqueId(item.id, "ObjectId"),
+      } as const,
+    }));
+}
+
 /** Cover belongs to a joined visitor's body in a living world. */
 export function decideLivingSense(
   policy: VisitorMap,
@@ -132,6 +168,7 @@ export function decideLivingSense(
   action: SensoryAction | { readonly kind: "hide"; readonly target: string },
   recognized?: (id: string) => void,
 ) {
+  const { senses } = visitor;
   if (action.kind !== "hide") {
     const decision = decideVisitorSense(policy, current, visitor, action, recognized);
     if (decision.ok && "target" in action && !decision.facts.length)
@@ -140,7 +177,22 @@ export function decideLivingSense(
         code: "light-unchanged",
         reason: action.kind === "light" ? "It is already lit." : "It is already out.",
       } as const;
-    return decision;
+    const felt = action.kind === "touch" ? feltInTheDark(policy, current, visitor) : [];
+    const fresh = felt.filter(({ item }) => !senses.felt?.some((id) => id === item.id));
+    // The pack's reason for finding nothing hidden waits until the hands meet nothing new.
+    if (decision.ok ? !felt.length : !fresh.length) return decision;
+    return {
+      ok: true,
+      facts: [...(decision.ok ? decision.facts : []), ...fresh.map(({ fact }) => fact)],
+      found: [
+        ...(decision.ok ? decision.found : []),
+        ...felt.map(({ item }) => ({
+          id: decodeOpaqueId(visitorHandle(policy, item), "ObjectId"),
+          name: item.name,
+          ...nameReading(item),
+        })),
+      ],
+    } as const;
   }
   const resolved = resolveVisitorTarget(policy, current, visitor, action.target);
   if (!resolved.ok) return resolved;

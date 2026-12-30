@@ -90,29 +90,47 @@ it("fires the keeper's sight rule but not the pilot's in the next room", async (
   const acts = await buildActsWorldSource();
   source.manifest.rules = acts.manifest.rules;
   for (const { path } of acts.manifest.rules) source.resources[path] = acts.resources[path]!;
-  async function lift(pickup: number) {
+  async function lift(pickup: number, fixed = false) {
     await writePack(
       cwd,
       await editVisitorPolicy(source, (policy) => ({
         ...policy,
         livingOnly: true,
         actLengths: { pickup },
+        ...(fixed && {
+          mobility: {
+            ...policy.mobility!,
+            archetypes: [
+              ...policy.mobility!.archetypes,
+              { id: "beacon.keeper-kind", mobility: "anchored" as const },
+            ],
+          },
+        }),
       })),
     );
     const world = await playWorld(cwd);
     if (!world.ok) throw Error(world.error.message);
     const joined = await world.act(world.initial, 1, "visitor.join", {});
-    return world.act(joined.position!, 1, "visitor.mobility", {
+    const taken = await world.act(joined.position!, 1, "visitor.mobility", {
       action: { kind: "pickup", objectId: "beacon.hammer" },
     });
+    const { entities } = taken.position!.document.state;
+    const keeper = entities.find(({ objectId }) => objectId === "beacon.master")!;
+    return { taken, stands: keeper.pose.coordinates };
   }
-  // A brief pickup precedes the keeper's next scheduled work. Ten seconds
-  // also reaches an autonomous move forbidden by this fixture's mobility policy.
-  const taken = await lift(1);
-  expect(taken.position?.rules?.cooldowns.map((c) => c.ruleId)).toEqual([
-    "beacon.master-picked-up",
-  ]);
-  expect(await lift(10000)).toMatchObject({
-    stopped: "world.advance refused: containment.mobility",
-  });
+  // A brief pickup precedes the keeper's next scheduled work. Ten seconds also reaches the keeper's own
+  // step across the room. A pack that lists the keeper's kind as anchored keeps them on their spot.
+  // Neither stops the world or the rule.
+  for (const [ms, fixed, spot] of [
+    [1, false, [10n, 20n]],
+    [10000, false, [100n, 100n]],
+    [10000, true, [10n, 20n]],
+  ] as const) {
+    const { taken, stands } = await lift(ms, fixed);
+    expect(stands).toEqual(spot);
+    expect(taken).not.toHaveProperty("stopped");
+    expect(taken.position?.rules?.cooldowns.map((c) => c.ruleId)).toEqual([
+      "beacon.master-picked-up",
+    ]);
+  }
 });

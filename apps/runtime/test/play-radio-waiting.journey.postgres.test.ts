@@ -139,6 +139,7 @@ it("sounds the waited drop on the dark gallery floor only on the next look", asy
   const refusal = settledActs.at(-1);
   expect(refusal).toEqual({
     kind: "move",
+    operands: { exit: "missing" },
     outcome: {
       status: "refused",
       code: "no-exit",

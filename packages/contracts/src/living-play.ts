@@ -1,6 +1,7 @@
 import { decodeNarrator } from "./narrator.js";
 import { decodeNotebookChange, decodeNotebookPage } from "./notebook.js";
 import { array, ContractDecodeError, integer, literal, record, string } from "./validation.js";
+import { decodeVisitorPlaces } from "./visitor-map.js";
 
 /** App evidence is never a world action or an engine charge. */
 export const LIVING_REPORT_META = "clockgrove.dev/client-report";
@@ -106,8 +107,14 @@ export interface LivingInputs {
     answer?: "agree" | "decline" | "replace";
     key?: string;
   };
-  play_recap: Player & { beforeAct?: string; before?: string; at?: string };
-  play_notebook: Player & { about?: string; before?: string; board?: boolean; gameId?: string };
+  play_recap: Player & { beforeAct?: string; before?: string; at?: string; map?: boolean };
+  play_notebook: Player & {
+    about?: string;
+    before?: string;
+    beforeAct?: string;
+    board?: boolean;
+    gameId?: string;
+  };
   make_pass: Player;
   use_pass: { pass: string; endOld?: boolean };
 }
@@ -257,8 +264,11 @@ export const livingStart = fields({
   invitation: maybe(string),
   validUntil: maybe(string),
 });
+/** What a returning player is told of what is theirs. */
+const away = fields({ since: string, lines: list(string) });
 const joinAnswer = fields({
   ...joined,
+  away: maybe(away),
   as: maybe(choice("play", "watch")),
   world: maybe(world),
   worldName: maybe(string),
@@ -325,6 +335,11 @@ const preview = fields({
     warning: maybe(fields({ code: choice("confirmation-required"), reason: string })),
     results: fields({ good: stake, fair: stake, poor: stake }),
   }),
+});
+const pastAct = fields({
+  kind: string,
+  operands: maybe(record),
+  outcome: (value, path) => outcome(value, path),
 });
 function outcome(value: unknown, path: string) {
   const { status } = record(value, path);
@@ -433,7 +448,7 @@ export const livingAnswers = {
   }),
   play_act: turn,
   play_why: fields({
-    refusal: maybe(nullable(fields({ kind: string, outcome: refused }))),
+    refusal: maybe(nullable(fields({ kind: string, operands: maybe(record), outcome: refused }))),
     ...state,
     events: maybe(list(explainedEvent)),
     entries: maybe(list(record)),
@@ -486,9 +501,10 @@ export const livingAnswers = {
     look,
     games: list(game),
     latest: list(item),
-    acts: maybe(list(fields({ kind: string, outcome }))),
+    acts: maybe(list(pastAct)),
     earlierAct: maybe(string),
     earlier: maybe(string),
+    places: maybe(decodeVisitorPlaces),
   }),
   play_notebook(value: unknown, path: string) {
     const { entries, earlier, partial } = record(value, path);
@@ -501,7 +517,8 @@ export const livingAnswers = {
       },
       path,
     );
-    return { ...fields(state)(value, path), ...page };
+    const did = fields({ ...state, acts: maybe(list(pastAct)), earlierAct: maybe(string) });
+    return { ...did(value, path), ...page };
   },
   make_pass: fields({ pass: string, expiresAt: string }),
   use_pass: joinAnswer,

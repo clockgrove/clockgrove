@@ -52,6 +52,8 @@ export function comesIn(transition: VisitorTransition): boolean {
 export type Discovery = {
   readonly kind: "discovered";
   readonly touch?: true;
+  /** An ordinary thing felt in the dark, theirs to name only until they leave the room. */
+  readonly felt?: true;
   readonly personaId: WorldPersonaId;
   readonly objectId: ObjectId;
 };
@@ -80,6 +82,8 @@ export interface VisitorSenses {
   readonly places?: readonly VisitedPlace[];
   readonly burning: readonly ObjectId[];
   readonly discoveries: readonly Discovery[];
+  /** Ordinary things this visitor has felt, or put down, in the room they are in. */
+  readonly felt?: readonly ObjectId[];
   readonly crossings: readonly Crossing[];
   /**
    * Hidden things a visitor carried out of the room they were hidden in and that lie, or are
@@ -133,6 +137,15 @@ export function discoveries(visitor: VisitorObserver): ReadonlySet<string> {
 
 export function discovered(visitor: VisitorObserver | undefined, id: string) {
   return visitor && discoveries(visitor).has(id);
+}
+
+/** Whether the dark hides no more of a thing than its look: hands or ears told it from the rest. */
+// package-export
+export function knownByFeel(
+  visitor: VisitorObserver | undefined,
+  item: { readonly id: string; readonly discoverBy?: string },
+) {
+  return !!item.discoverBy || !!visitor?.senses.felt?.some((id) => id === item.id);
 }
 
 const shownSets = new WeakMap<readonly ObjectId[], ReadonlySet<string>>();

@@ -71,8 +71,19 @@ export function selectUtility(
   randomState: NamedRandomState,
   answer: UtilityAnswer,
   explore?: WorldKernelInput["exploreOutcome"],
+  keepsSpot = false,
 ): RoutineSelection {
-  const scored = scoreUtility(state, actor, time, policy, commandId, learned, randomState, explore);
+  const scored = scoreUtility(
+    state,
+    actor,
+    time,
+    policy,
+    commandId,
+    learned,
+    randomState,
+    explore,
+    keepsSpot,
+  );
   const utility = policy.utility;
   // Work follows the resident's own rules, so no model is asked about it.
   if (!utility?.ambiguity || scored.work !== undefined) return scored;

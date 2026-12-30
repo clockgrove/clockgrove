@@ -54,6 +54,7 @@ it("recalls fastening, force, breakage, bars and light for the actor and witness
   expect(refusalId).toEqual(expect.any(String));
   const refusal = {
     kind: "go",
+    operands: { exit: "missing" },
     outcome: {
       status: "refused",
       code: "no-exit",

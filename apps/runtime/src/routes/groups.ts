@@ -1,6 +1,7 @@
 // One line for each file in groups/, sorted by the formatter; registered.ts reads them.
 export * from "./groups/activations.js";
 export * from "./groups/authoring.js";
+export * from "./groups/away.js";
 export * from "./groups/cognition.js";
 export * from "./groups/commands.js";
 export * from "./groups/conversations.js";

@@ -105,7 +105,7 @@ it("journals a forbidden referee discovery and lets touch find the humming pebbl
     });
     expect(
       await sql(
-        "SELECT count(*) FROM clockgrove.events WHERE event_type='visitor.sense' AND payload->>'kind'='discovered'",
+        "SELECT count(*) FROM clockgrove.events WHERE event_type='visitor.sense' AND payload->>'kind'='discovered' AND NOT payload ? 'felt'",
       ),
     ).toBe("0");
   });
@@ -116,11 +116,16 @@ it("journals a forbidden referee discovery and lets touch find the humming pebbl
       (await submit("dark-touch", { action: { kind: "touch" } }, null, identity, "visitor.sense"))
         .value,
     ).toMatchObject({
-      found: [{ id: "visitor-object-9", name: "Humming pebble" }],
+      found: [
+        { id: "visitor-object-9", name: "Humming pebble" },
+        ...["larder", "cistern", "hammer", "desk", "chair", "chest", "glass"].map((id) => ({
+          id: `beacon.${id}`,
+        })),
+      ],
     });
     expect(
       await sql(
-        "SELECT command_id FROM clockgrove.events WHERE event_type='visitor.sense' AND payload->>'kind'='discovered'",
+        "SELECT command_id FROM clockgrove.events WHERE event_type='visitor.sense' AND payload->>'kind'='discovered' AND NOT payload ? 'felt'",
       ),
     ).toBe("dark-touch");
   });

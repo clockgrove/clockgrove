@@ -10,3 +10,7 @@ A refused invitation says [`why`](../../private-worlds.md#over-http). A name hel
 with the refusal's `token`, the same way in and its `confirmation` or `correction` as `ticket`.
 
 On entry and return, players get the [goals](play_start.md) of their current games even when the opening has already been told.
+
+A player who comes back also gets `away`, `{since, lines}`, when something befell what is theirs in between:
+damage and fire with who did it, food used up, a claim that lapsed or soon will, a death on their side and the news of
+their plots. It has at most 64 lines and never says who moved a thing. Without news there is no `away`.

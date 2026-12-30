@@ -30,7 +30,8 @@ const DAY_MS = 86_400_000n;
 const HOUR_MS = 3_600_000n;
 const MINUTE_MS = 60_000n;
 
-function clock(time: bigint): string {
+/** A world time as a report's line begins with it. */
+export function reportTime(time: bigint): string {
   const day = time / DAY_MS + 1n;
   const into = time % DAY_MS;
   const pad = (value: bigint): string => String(value).padStart(2, "0");
@@ -41,7 +42,7 @@ function clock(time: bigint): string {
 export function lapseNotice(claim: WorldClaim, place: string, now: bigint): string | undefined {
   return now < claim.warnAt
     ? undefined
-    : `The claim on ${place} lapses at ${clock(claim.deadline)} unless it is tended.`;
+    : `The claim on ${place} lapses at ${reportTime(claim.deadline)} unless it is tended.`;
 }
 
 /** A payload field that references a plot or an object: `plotId`, `plantId`, `objectId`, `…ObjectId`. */
@@ -114,7 +115,7 @@ function sentence(event: AwayReportEvent, match: string, name: (id: unknown) => 
       const tended = field(p, "tendedAt");
       const lost = count(field(p, "lost"));
       return `The claim on ${name(field(p, "plotId") ?? match)} lapsed; it was last tended ${
-        typeof tended === "bigint" ? `on ${clock(tended)}` : "long ago"
+        typeof tended === "bigint" ? `on ${reportTime(tended)}` : "long ago"
       }.${
         field(p, "standing") !== "restarts"
           ? ""
@@ -200,7 +201,7 @@ export function plotAwayReport(input: PlotAwayReportInput): PlotAwayReport {
     if (match === undefined) continue;
     const said = sentence(event, match, name);
     const text = said.startsWith("you ") ? `Y${said.slice(1)}` : said;
-    lines.push(`${clock(event.simulationTime)} ${text}`);
+    lines.push(`${reportTime(event.simulationTime)} ${text}`);
   }
   const eventCount = lines.length;
   const notice = input.claim && lapseNotice(input.claim, name(input.claim.id), input.until);
