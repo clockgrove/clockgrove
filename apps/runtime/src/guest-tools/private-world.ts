@@ -241,8 +241,7 @@ defineSharedTool<{
           ...(follow !== undefined && { follow }),
         }),
       };
-    const leaveId = context.beforeLeave ? crypto.randomUUID() : undefined;
-    if (leaveId) await context.beforeLeave?.(token, leaveId);
+    const leaveId = await context.beforeLeave?.(token);
     const outcome = await command(
       token,
       scope,

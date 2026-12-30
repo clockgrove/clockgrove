@@ -507,6 +507,19 @@ it("reports entry, play and shared tools, appends once, and isolates watcher and
   if (!invited.ok) throw new Error(invited.reason);
   const friend = await play.join({ invitation: invited.value.invitation });
   if (!friend.ok) throw new Error(friend.reason);
+  // The first request stops after staging, before submitting the leave command.
+  const staged = await post(
+    "/v1/runtime/guests/model-reports",
+    {
+      scope: await guestScope(world.origin, friend.value.token),
+      operation: "play_leave",
+      act: "leave",
+      status: "departing",
+      report: exit,
+    },
+    friend.value.token,
+  );
+  expect(staged.status).toBe(200);
   expect(await play.leave(friend.value.token, { permanent: true, report: exit })).toMatchObject({
     value: { outcome: { status: "committed" } },
   });

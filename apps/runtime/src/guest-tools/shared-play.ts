@@ -1263,7 +1263,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
                 const outcome = message(answer?.outcome);
                 const commandId =
                   leaveId ?? (outcome && (receiptId(outcome) ?? answer?.refusalId ?? outcome.id));
-                await context.shared.required("runtime", REPORT_ROUTE, token, {
+                const receipt = await context.shared.required("runtime", REPORT_ROUTE, token, {
                   scope,
                   operation: name,
                   ...(outcome && {
@@ -1280,6 +1280,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
                   }),
                   report,
                 });
+                if (typeof receipt.leaveId === "string") leaveId = receipt.leaveId;
               } catch {
                 // An optional receipt cannot refuse play or reveal a policy decision.
               }
@@ -1294,9 +1295,9 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             const clip =
               name === "play_look" && typeof given.clip === "string" ? given.clip : undefined;
             // A permanent departure or an ended watch can revoke access during invoke.
-            const beforeLeave = async (token: string, commandId: string) => {
-              leaveId = commandId;
+            const beforeLeave = async (token: string) => {
               await attach(token, { outcome: { status: "departing" } });
+              return leaveId;
             };
             const { answered, fresh } = await invoke(
               report !== undefined && (name === "play_leave" || name === "shared_leave")
