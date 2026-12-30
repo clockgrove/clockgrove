@@ -43,6 +43,7 @@ import {
   type WorldVisitors,
 } from "@clockgrove/kernel";
 import { PartitionStateIntegrityError } from "../partition-state.js";
+import { decodeStayEnded, endStay } from "./ending.js";
 import type { VisitorFactEvent } from "./family.js";
 import { decodeVisitorSense } from "./senses.js";
 import { decodeVisitorTransition } from "./transitions.js";
@@ -112,7 +113,15 @@ export const transitionFacts = (state: WorldState, event: VisitorFactEvent) =>
             transition.from,
           );
     const { waterHarm } = event.payload as Pick<WorldEvent, "waterHarm">;
+    if (transition.forGood) return endStay(placed, actor, transition.forGood);
     return waterHarm ? replayHarm(placed, waterHarm.changes, waterHarm.criticalHealth) : placed;
+  });
+
+/** `visitor.ended`: a stay ended for good while its player was away from this place. */
+export const endedFacts = (state: WorldState, { payload }: VisitorFactEvent) =>
+  recorded(() => {
+    const { player, forGood, elsewhere } = decodeStayEnded(payload);
+    return endStay(state, player, forGood, elsewhere);
   });
 
 /** `visitor.sense`: the visitor found a thing, took cover or changed a light. */

@@ -25,7 +25,7 @@
 
 ## Review and deletion
 
-POST JSON to `/v1/runtime/media/owner` at the world's address. Authenticate with the owner credential as a bearer token. The credential selects the world.
+POST JSON to `/v1/runtime/media/owner` at the world's address. Authenticate with the owner credential as a bearer token. The credential selects the world and covers the private worlds started from it. Each appeal, withdrawal and removal in a report names its `worldId`.
 
 - Send `{"version":1,"op":"report"}` for counts, spending, open deletions and appeals.
 - Send `{"version":1,"op":"decide","appealToken":"…","decision":"upheld"}` or choose `overturned`. Players can read the decision through [their appeal](../protocols/player-media.md#sending-a-file).

@@ -9,6 +9,7 @@ import {
   createWorldState,
   DomainValidationError,
   goneTo,
+  heldForSomeone,
   isBorne,
   samePerson,
   type VisitorIdentity,
@@ -125,6 +126,9 @@ function recallRoot(entities: ReadonlyMap<string, WorldEntity>, thing: WorldEnti
   return outer;
 }
 
+const isKept = (state: WorldState, root: WorldEntity) =>
+  root.heldFor !== undefined || heldForSomeone(state, root.objectId) === true;
+
 export function answerRecall(
   policy: InstalledMap,
   state: WorldState,
@@ -145,6 +149,7 @@ export function answerRecall(
   if (
     !root ||
     isBorne(state, root.objectId) ||
+    isKept(state, root) ||
     bankPlacement(policy, objectId, thing.containment?.containerId)
   )
     return;
@@ -152,7 +157,7 @@ export function answerRecall(
   if (
     held
       ? holder?.kind !== "persona" || holder.personaId !== last
-      : holder || state.visitors?.some((v) => v.personaId === last && (v.spaceId || v.steppedOut))
+      : holder || state.visitors?.some((v) => v.personaId === last && v.spaceId)
   )
     return;
   if (shared && !thing.carriage.witnesses?.includes(visitorKey(request))) return;
@@ -177,9 +182,8 @@ export function recallChoices(
   if (caller.spaceId !== policy.entrySpaceId || (state.visitors?.length ?? 0) < 2) return [];
   const entities = new Map<string, WorldEntity>(state.entities.map((t) => [t.objectId, t]));
   const games = sharedGamesOf(policy, state, caller);
-  const present = new Set(
-    state.visitors?.filter((v) => v.spaceId || v.steppedOut).map((v) => v.personaId),
-  );
+  // A player stepped out in mode "out" has no place, and is away like one who left.
+  const present = new Set(state.visitors?.filter((v) => v.spaceId).map((v) => v.personaId));
   return visitorItemsOf(policy, entities.keys()).flatMap((item) => {
     const thing = entities.get(item.id);
     if (!thing?.carriage?.last || (item.discoverBy && !discovered(caller, item.id))) return [];
@@ -206,6 +210,11 @@ export function recallChoices(
         )
       )
         return [];
+    }
+    // The command answers that it is unavailable, since the name is one the caller may use.
+    if (isKept(state, outer)) {
+      if (mode === "menu") return [];
+      return [{ thing, item, outer, id: visitorHandle(policy, item) }];
     }
     if (
       holder
@@ -280,7 +289,9 @@ export function decideRecall(
 ) {
   const choice = selectRecall(policy, state, caller, target);
   if (!choice.ok) return choice;
-  const moving = authorizedRecall(policy, state, caller, roles, choice.thing, choice.shared);
+  const moving =
+    !isKept(state, choice.outer) &&
+    authorizedRecall(policy, state, caller, roles, choice.thing, choice.shared);
   return moving ? returnHere(policy, state, choice.thing, moving) : unavailable;
 }
 

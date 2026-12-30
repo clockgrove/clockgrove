@@ -33,7 +33,9 @@ import {
   isWorldClockControl,
   type TimelineClockPolicy,
 } from "../timeline-clock.js";
-import { VISITOR_COMMONS, VISITOR_TRANSITION } from "../visitor/events.js";
+import { decodeStayEnded, type EndedPlayer, stayEndingOf } from "../visitor/ending.js";
+import { VISITOR_COMMONS, VISITOR_ENDED, VISITOR_TRANSITION } from "../visitor/events.js";
+import { isRecord } from "../visitor/reading.js";
 import { homeOf } from "../world-places.js";
 import { TRUSTED_COMMAND_ISSUED_AT, type WorldCommandRequest } from "./types.js";
 
@@ -45,6 +47,8 @@ import { TRUSTED_COMMAND_ISSUED_AT, type WorldCommandRequest } from "./types.js"
  */
 export const PLACE_MESSAGE_EVENTS = Object.freeze([
   VISITOR_COMMONS,
+  VISITOR_TRANSITION,
+  VISITOR_ENDED,
   "place.departed",
   "place.refused",
   CLOCK_POLICY_CHANGED,
@@ -59,6 +63,8 @@ export interface RecordedPlaceEvent {
   readonly spaceId: string;
   readonly simulationTime: bigint;
   readonly payload: unknown;
+  /** Whose event it is, for one a player makes. */
+  readonly player?: EndedPlayer;
   readonly rootActionId: AttributionEnvelope["causalRootActionId"];
 }
 
@@ -66,7 +72,8 @@ export interface RecordedPlaceEvent {
 export const PLACE_CLOCK = "place.clock";
 
 /**
- * Only undo and recall requests leave the commons. Local pace changes stay local.
+ * Only undo and recall requests leave the commons, and only a departure for good is told of a visitor.
+ * Local pace changes stay local.
  */
 export const isForOtherPlaces = ({
   type,
@@ -77,6 +84,8 @@ export const isForOtherPlaces = ({
       recallRequestOf((payload as { fact?: unknown }).fact) ??
       undoneFactOf((payload as { readonly fact?: unknown }).fact)
     );
+  if (type === VISITOR_TRANSITION || type === VISITOR_ENDED)
+    return isRecord(payload) && payload.forGood !== undefined && payload.elsewhere === undefined;
   if (type !== CLOCK_POLICY_CHANGED) return true;
   const { reason } = payload as { readonly reason: unknown };
   return reason === PLACE_CLOCK || isWorldClockControl(reason);
@@ -104,6 +113,7 @@ export type PlaceMessage = Readonly<{
     | Readonly<{ kind: "recall"; request: RecallRequest }>
     | Readonly<{ kind: "clock"; clockPolicy: TimelineClockPolicy }>
     | Readonly<{ kind: "weather"; rainIntensity: number }>
+    | Readonly<{ kind: "ended"; player: EndedPlayer; by?: string }>
     /** Recorded with the undo itself: its delivery finds the receipt, and wakes the place's owner to it. */
     | Readonly<{ kind: "undo" }>
   );
@@ -235,6 +245,17 @@ export function placeMessages(
       .filter((place) => place !== from)
       .map((place) => ({ ...to(place), kind: "undo" }) as const);
   }
+  if (event.type === VISITOR_TRANSITION || event.type === VISITOR_ENDED) {
+    if (!isForOtherPlaces(event)) return [];
+    const ended = event.type === VISITOR_ENDED ? decodeStayEnded(event.payload) : undefined;
+    const player = ended?.player ?? event.player;
+    if (!player) throw new TypeError("a departure is read with its player");
+    const { by } =
+      ended?.forGood ?? stayEndingOf((event.payload as { readonly forGood: unknown }).forGood);
+    return places
+      .filter((place) => place !== from)
+      .map((place) => ({ ...to(place), kind: "ended", player, ...(by && { by }) }) as const);
+  }
   const others = places.slice(1).map(to);
   const first = places[0];
   if (event.type === CLOCK_POLICY_CHANGED) {
@@ -306,12 +327,14 @@ export function placeMessageCommand(
         ? ["world.weather.set", { schemaVersion: 2, rainIntensity: message.rainIntensity }]
         : message.kind === "clock"
           ? [PLACE_CLOCK, { schemaVersion: 1, clockEventId: message.eventId }]
-          : message.kind === "undo"
-            ? ["place.undo", { schemaVersion: 1, undoneEventId: message.eventId }]
-            : [
-                `place.${message.kind}`,
-                { schemaVersion: 1, departureEventId: message.crossing.departureEventId },
-              ];
+          : message.kind === "ended"
+            ? ["place.ended", { schemaVersion: 1, endedEventId: message.eventId }]
+            : message.kind === "undo"
+              ? ["place.undo", { schemaVersion: 1, undoneEventId: message.eventId }]
+              : [
+                  `place.${message.kind}`,
+                  { schemaVersion: 1, departureEventId: message.crossing.departureEventId },
+                ];
   return {
     schemaVersion: 1,
     commandId,

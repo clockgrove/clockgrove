@@ -1,5 +1,6 @@
 import type {
   EnteredWorld,
+  EntryRefusal,
   JournalExecuteRequest,
   KeptWorldStore,
   OverseenWorld,
@@ -322,14 +323,14 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
     way: { readonly invitation: string } | { readonly worldId: string },
   ): Promise<EnteredWorld | OverseenWorld | undefined> {
     const result = await this.entryDecision(authorization, way);
-    return result === "removed" ? undefined : result;
+    return typeof result === "string" ? undefined : result;
   }
 
-  /** A denied return by world ID may carry a notice for this principal only. */
+  /** A refusal says why only of the invitation presented or of this principal's own stay. */
   async entryDecision(
     authorization: RuntimeAuthorizationContext,
     way: { readonly invitation: string } | { readonly worldId: string },
-  ): Promise<EnteredWorld | OverseenWorld | "removed" | undefined> {
+  ): Promise<EnteredWorld | OverseenWorld | EntryRefusal | undefined> {
     const words = "invitation" in way ? await digest(way.invitation) : null;
     const { rows } = await withClientTransaction(this.client, { authorization }, () =>
       this.client.query(
@@ -341,8 +342,12 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
           : [authorization.tenantId, way.worldId, null],
       ),
     );
-    const decision = rows[0] as EnteredWorld | OverseenWorld | { as: "removed" } | undefined;
-    return decision?.as === "removed" ? "removed" : decision;
+    const decision = rows[0] as
+      | EnteredWorld
+      | OverseenWorld
+      | { worldId: null; as: EntryRefusal }
+      | undefined;
+    return decision?.worldId === null ? decision.as : decision;
   }
 
   async invite(

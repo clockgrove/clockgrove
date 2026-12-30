@@ -14,7 +14,10 @@ import type { HintScreen, RefereeMenu, RefereeRuling } from "@clockgrove/simulat
 import { type localSpend, SPEND_FOR } from "./spend.js";
 
 /** A shared world's list has acts a private game has not, so a recorded act is matched as written. */
-type ScriptedRuling =
+type ScriptedRuling = {
+  /** Fetched before a shared world is given this ruling, so a test can act meanwhile. */
+  readonly during?: string;
+} & (
   | RefereeRuling
   | { readonly refused: "referee-unavailable"; readonly afterDispatch: true }
   | {
@@ -22,7 +25,8 @@ type ScriptedRuling =
       readonly act: Readonly<Record<string, unknown>>;
       /** What the act takes from the words, as each question's label; the first is `first`. */
       readonly answers?: Readonly<Record<string, string>>;
-    };
+    }
+);
 export type RefereeScript = Readonly<Record<string, ScriptedRuling | readonly ScriptedRuling[]>>;
 
 /**

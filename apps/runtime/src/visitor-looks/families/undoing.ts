@@ -1,4 +1,4 @@
-import { readAskedUndo } from "@clockgrove/persistence";
+import { readQuestions } from "@clockgrove/persistence";
 import type { LookFamily } from "../family.js";
 
 declare module "../family.js" {
@@ -15,6 +15,12 @@ declare module "../family.js" {
       readonly needsYou: boolean;
       readonly saved?: true;
     };
+    /** The keeper asks to start this world again and waits for this player's yes (`docs/protocols/private-worlds.md`). */
+    restart: {
+      readonly askedBy?: string;
+      readonly privateWorldId: string;
+      readonly answer: string;
+    };
   }
 }
 
@@ -24,16 +30,19 @@ export const undoingLookFamily: LookFamily<"undoing"> = {
     {
       order: 900,
       async show({ client, authorization, visitor, person }) {
-        const asked = await readAskedUndo(client, authorization, visitor);
-        if (!asked) return {};
-        const { undoId, askedBy, needsYou } = asked;
+        const { undo, restart } = await readQuestions(client, authorization, visitor);
+        const by = (asked: { readonly askedBy?: string }) =>
+          asked.askedBy === undefined ? {} : { askedBy: person(asked.askedBy).name };
         return {
-          undo: {
-            undoId,
-            ...(asked.saved && { saved: true as const }),
-            ...(askedBy !== undefined && { askedBy: person(askedBy).name }),
-            needsYou,
-          },
+          ...(undo && { undo: { ...undo, ...by(undo) } }),
+          ...(restart && {
+            restart: {
+              ...by(restart),
+              privateWorldId: visitor.worldId,
+              answer:
+                'Everyone here must agree to start again. To answer, use play_start with operation "restart" and this privateWorldId.',
+            },
+          }),
         };
       },
     },

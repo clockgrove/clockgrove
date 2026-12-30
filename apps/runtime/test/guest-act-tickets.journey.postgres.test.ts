@@ -11,6 +11,7 @@ import "../src/guest-tools/index.js";
 import { definePlayedAct, playedActs, sharedRun } from "../src/guest-tools/played-acts.js";
 import { text } from "../src/guest-tools/schema.js";
 import { sharedPlay } from "../src/guest-tools/shared-play.js";
+import type { Body } from "./lighthouse-world.js";
 import { PERSON, privatePersona, startPrivateWorld } from "./private-world-fixture.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
@@ -179,6 +180,48 @@ it("clears held words once for speech, errands, shared tools and a new act", asy
           `SELECT payload->>'kind', count(*) FROM clockgrove.events WHERE world_id='${scope.worldId}' AND event_type='VisitorSpeech' AND payload->>'text'='${phone}' GROUP BY 1 ORDER BY 1`,
         ),
       ).toBe("emote|2\nsay|7\nwhisper|1");
+
+      // A held name lets its player in once confirmed, in the world already made for them.
+      await town.sql("UPDATE clockgrove_birth.world_start_rules SET worlds_per_person=2");
+      const origin = await town.origin();
+      const enter = async (who: string) => {
+        const credential = await town.token(who);
+        let place: Record<string, unknown> = { ...town.scope };
+        const member = {
+          credential,
+          subject: who,
+          home: async () => ({ ...town.scope }),
+          destination: async () => place,
+          bind: async (world: Record<string, unknown>) => {
+            place = { ...town.scope, ...world };
+            return "bound";
+          },
+        };
+        const games = async () => Response.json({ narrator: null });
+        const runtime = (request: Request) => town.fetch(request);
+        const shared = sharedPlay({ retrySecret: "retry", member, games, runtime }, origin, 0);
+        const context = { shared, member } as unknown as GuestToolContext;
+        return async (tool: string, args: object): Promise<Body> =>
+          sharedRun(tool)(shared, { token: "town", ...args }, context).catch(
+            (refusal: SharedRefusal) => refusal.body,
+          );
+      };
+      const starter = await enter(PERSON);
+      const name = "Ada 202-555-0100";
+      const made = await starter("play_start", { name });
+      expect(made).toMatchObject({
+        error: "personal-details",
+        kinds: ["phone_number"],
+        worldName: expect.any(String),
+        validUntil: expect.any(String),
+      });
+      const { token, invitation } = made;
+      const joined = await starter("play_join", { token, name, ticket: made.confirmation });
+      expect(joined.look.you.name).toBe(name);
+      const friend = await enter("local-reader-session");
+      const way = { invitation, name: "Bo 202-555-0100" };
+      const { correction } = await friend("play_join", way);
+      expect((await friend("play_join", { ...way, ticket: correction })).world).toEqual(made.world);
     },
     {
       referenceModel: true,

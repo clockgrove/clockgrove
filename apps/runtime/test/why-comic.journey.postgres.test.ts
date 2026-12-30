@@ -62,42 +62,42 @@ it("paints only the visitor's witnessed causes and reuses the paid strip", async
     await release.promise;
     return command(...args);
   };
-  const { world, call, fixture } = await (await guestWorlds(onTestFinished))(
-    "why",
-    true,
-    undefined,
-    {
-      ...factory,
-      time: "play",
-      steadyWeather: true,
-      facts: [
-        ...[
-          [axe, 1500, "wood"],
-          [chair, 6000, "oak"],
-          [chest, 2000, "glass"],
-          [desk, 5000, "wood"],
-          [hammer, 3000, "iron"],
-        ].flatMap(([subject, mass, material]) => [
-          { subject, fact: "mass", value: mass },
-          { subject, fact: "material", value: material },
-        ]),
-        { subject: "visitor", fact: "mends", value: ["wood"] },
-      ].sort((a, b) => String(a.subject).localeCompare(String(b.subject))),
-      policy: {
-        livingOnly: true,
-        allowedMedia: ["picture", "comic_strip"],
-        guestMedia: ["picture", "comic_strip"],
-        game: {
-          visitors: { maximum: 4 },
-          structure: [
-            { id: chair, part: "post", bears: 30000 },
-            { id: desk, part: "panel", restsOn: [chair], bears: 20000 },
-            { id: chest, part: "panel", restsOn: [desk], bears: 0 },
-          ],
-        },
+  const {
+    world,
+    call,
+    fixture,
+    client: app,
+  } = await (await guestWorlds(onTestFinished))("why", true, undefined, {
+    ...factory,
+    time: "play",
+    steadyWeather: true,
+    facts: [
+      ...[
+        [axe, 1500, "wood"],
+        [chair, 6000, "oak"],
+        [chest, 2000, "glass"],
+        [desk, 5000, "wood"],
+        [hammer, 3000, "iron"],
+      ].flatMap(([subject, mass, material]) => [
+        { subject, fact: "mass", value: mass },
+        { subject, fact: "material", value: material },
+      ]),
+      { subject: "visitor", fact: "mends", value: ["wood"] },
+    ].sort((a, b) => String(a.subject).localeCompare(String(b.subject))),
+    policy: {
+      livingOnly: true,
+      allowedMedia: ["picture", "comic_strip"],
+      guestMedia: ["picture", "comic_strip"],
+      game: {
+        visitors: { maximum: 4 },
+        structure: [
+          { id: chair, part: "post", bears: 30000 },
+          { id: desk, part: "panel", restsOn: [chair], bears: 20000 },
+          { id: chest, part: "panel", restsOn: [desk], bears: 0 },
+        ],
       },
     },
-  );
+  });
   const join = async (name: string) => (await call("play_join", { name })).value.token;
   const actor = await join("Ada"),
     friend = await join("Bo");
@@ -156,6 +156,17 @@ it("paints only the visitor's witnessed causes and reuses the paid strip", async
   const paid = await charge();
   expect(paid).toBeGreaterThan(0);
   expect(await (await why(chair)).strip).toEqual(strip);
+  // The same strip in a chat app: the causes in words first, then the picture for one that shows it.
+  const told = await call("play_why", { token: friend, thing: chair, strip: true });
+  expect(told.value).toMatchObject({ captions: [crack, gap, crack], key: expect.any(String) });
+  const drawn = { token: friend, thing: chair, strip: told.value.key };
+  expect((await call("play_why", drawn)).value.reason).toContain("can't show");
+  const shown = await app.callTool({
+    name: "play_why",
+    arguments: { ...drawn, presents: "pictures" },
+  });
+  expect(shown.structuredContent).toMatchObject({ madeBy: "ai", alt: strip.alt });
+  expect((shown.content as unknown[])[1]).toEqual(strip.image);
   expect(await charge()).toBe(paid);
   expect(inputs).toHaveLength(1);
   await play(actor, hit);

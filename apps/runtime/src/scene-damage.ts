@@ -43,8 +43,20 @@ export function personalHarm(
   );
 }
 
-export function handlingName(thing: ReturnType<typeof visitorItem>, fallback = "something") {
-  return thing && "article" in thing ? `${thing.article} ${thing.name}` : (thing?.name ?? fallback);
+interface Named {
+  readonly name: string;
+  readonly article?: string;
+}
+/** A name as its author has it read inside a sentence. */
+export function handlingName(thing: Named | undefined, fallback = "something") {
+  return thing?.article === undefined
+    ? (thing?.name ?? fallback)
+    : `${thing.article} ${thing.name}`;
+}
+/** The same name where a sentence begins with it. */
+export function subjectName(thing: Named | undefined, fallback?: string) {
+  const name = handlingName(thing, fallback);
+  return thing?.article === undefined ? name : name.charAt(0).toUpperCase() + name.slice(1);
 }
 
 type Shown = (id: string) => Promise<ReturnType<typeof visitorItem>>;

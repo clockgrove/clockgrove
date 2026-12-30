@@ -77,7 +77,7 @@ export const recallingFamily: VisitorFamily<"recalling"> = {
         (source.placeId !== act.state.place.placeId || destination !== source)
       ) {
         const root = selected.outer;
-        const carrier = visitors.find((v) => v.personaId === last && (v.spaceId || v.steppedOut));
+        const carrier = visitors.find((v) => v.personaId === last && v.spaceId);
         if (carrier?.principalId === act.principalId || (!root.heldBy && carrier))
           return recordFact(act, {
             ok: false,

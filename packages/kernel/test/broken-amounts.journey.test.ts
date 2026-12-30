@@ -22,7 +22,7 @@ import {
 import { expect, it } from "vitest";
 import { withAmounts } from "../src/visitor/amounts.js";
 import { type DamageAct, decideDamage, replayDamage } from "../src/visitor/damage.js";
-import { decideVisitorAmount } from "../src/visitor/families/amounts.js";
+import { decideVisitorAmount, mostVisitorAmount } from "../src/visitor/families/amounts.js";
 import { emptyVisitorSenses } from "../src/visitor/knowledge.js";
 import { thingMass } from "../src/visitor/loads.js";
 import type { InstalledMap, MobilityState } from "../src/visitor/possessions.js";
@@ -77,13 +77,14 @@ const map: InstalledMap = {
   entrySpaceId: "zone",
   spaces: [{ id: "zone", name: "zone", description: "zone", exits: [] }],
   spaceDefinitions: [{ id: "zone", version: 1, parent: null }],
-  entities: ["hammer", "chest", "jar", "post", "den", "bin", "chair", "cups", "purse"].map(
-    (each) => ({
+  entities: "hammer chest jar post den bin chair cups purse kept-1 kept-2"
+    .split(" ")
+    .map((each) => ({
       id: each,
       name: each,
       description: each,
-    }),
-  ),
+      protected: each.startsWith("kept"),
+    })),
   carrying: true,
   mobility: {
     bindings: [
@@ -156,11 +157,16 @@ function playing(start: MobilityState) {
     hold(...keys: string[]) {
       live = { ...live, possessions: [hammer, ...keys].map((k) => ({ objectId: id(k), holder })) };
     },
-    make: () =>
+    make: (times = 1) =>
       decideVisitorAmount({ amounts } as never, seen(), live, visitor, {
         kind: "amount-make",
         recipeId: "tray",
-        times: 1,
+        times,
+      }),
+    most: () =>
+      mostVisitorAmount({ amounts } as never, seen(), live, visitor, {
+        kind: "amount-make",
+        recipeId: "tray",
       }),
     divide: (key: string) =>
       decideVisitorAmount({ amounts } as never, seen(), live, visitor, {
@@ -209,6 +215,24 @@ it("leaves no cup where a made cup broke", async () => {
   expect(choices.get("cup")).toMatchObject({ id: "cup", name: "cup" });
   for (const key of sherds) expect(choices.get(key)).toBe(choices.get("cup"));
   expect(make()).toMatchObject({ ok: false, reason: "A tray takes 1 more cups." });
+});
+
+it("makes a thing of protected piles only while one of each stays", async () => {
+  const kept = ["kept-1", "kept-2"];
+  const resource = { kind: "cup", quantity: 2 };
+  const { hold, make, most } = await yard([
+    ...kept.map((key) => thing(key, 500, "clay", { resource })),
+    made("others", "cup", 1),
+  ]);
+  hold(...kept);
+  const two = make(2);
+  if (!two.ok) throw new Error(two.reason);
+  const left = kept.map((key) => findEntity(two.state.entities, key)?.resource?.quantity);
+  expect([left, most()]).toEqual([[1, 1], 2]);
+  expect(make(3)).toMatchObject({ ok: false, code: "sealed" });
+  expect(make(5)).toMatchObject({ ok: false, code: "not-possible" });
+  hold(...kept, "others");
+  expect([most(), make(3).ok]).toEqual([3, true]);
 });
 
 it("mends the pieces of a cup into one cup of its weight", async () => {
@@ -352,26 +376,34 @@ it("breaks one cup of ten at a blow and cracks one at a lighter one", async () =
   expect(sum(fell!.pieces!.map(dropped.weight))).toBe(5000);
 });
 
-it("keeps each part of a burned pile ash when divided and used for a recipe", async () => {
+it("keeps each part of a soaked pile wet and of a burned pile ash when divided and used for a recipe", async () => {
   const ash = { wetness: "dry", heat: "charred", ash: true } as const;
-  const world = await yard(
-    [
-      thing("cups", 500, "wood", { resource: { kind: "cup", quantity: 2 } }),
-      made("whole", "cup", 1),
-    ],
-    {
-      elements: {
-        fire: true,
-        intervalMs: 1000n,
-        integratedAt: 0n,
-        covered: [],
-        water: [],
-        spilled: [],
-        fuels: [{ id: "cups", material: "wood", sealed: [], declared: true, unburnable: false }],
-        things: { cups: ash },
+  const wet = { wetness: "soaked", heat: "cold" } as const;
+  const pile = (cups: typeof ash | typeof wet) =>
+    yard(
+      [
+        thing("cups", 500, "wood", { resource: { kind: "cup", quantity: 2 } }),
+        made("whole", "cup", 1),
+      ],
+      {
+        elements: {
+          fire: true,
+          intervalMs: 1000n,
+          integratedAt: 0n,
+          covered: [],
+          water: [],
+          spilled: [],
+          fuels: [{ id: "cups", material: "wood", sealed: [], declared: true, unburnable: false }],
+          things: { cups },
+        },
       },
-    },
-  );
+    );
+  const parted = (await pile(wet)).divide("cups");
+  if (!parted.ok) throw new Error(parted.reason);
+  const { fuels, things } = parted.state.elements!;
+  expect(fuels.map((fuel) => fuel.material)).toEqual(["wood", "wood"]);
+  expect(Object.values(things)).toEqual([wet, wet]);
+  const world = await pile(ash);
   const split = world.divide("cups");
   if (!split.ok) throw new Error(split.reason);
   const part = split.state.entities.find((t) => t.partOf === "cups")!;

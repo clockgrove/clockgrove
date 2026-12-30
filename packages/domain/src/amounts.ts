@@ -427,7 +427,7 @@ function changed(
   entities: readonly WorldEntity[],
   { objectId, kind }: Omit<Units, "quantity">,
   delta: number,
-  cause?: "use" | "pour",
+  cause?: "use" | "pour" | "spend",
 ): readonly WorldEntity[] {
   const entity = findEntity(entities, objectId);
   if (entity?.resource?.kind !== kind) bad("kind", "incompatible amount");
@@ -441,14 +441,17 @@ function changed(
   const resource = withResourceQuantity(
     entity.resource,
     quantity,
-    cause === "use" && !!entity.burning,
+    (cause === "use" || cause === "spend") && !!entity.burning,
   );
   return withEntities(entities, [
-    [objectId, cause === "pour" ? afterPour(entity, resource) : { ...entity, resource }],
+    [
+      objectId,
+      cause === "pour" || cause === "spend" ? afterPour(entity, resource) : { ...entity, resource },
+    ],
   ]);
 }
 
-/** A pour spends the flame in the same journal step as its last fuel. */
+/** A pour or a recipe spends the flame in the same journal step as its last fuel. */
 export function afterPour(
   entity: WorldEntity,
   resource: NonNullable<WorldEntity["resource"]>,
@@ -547,19 +550,20 @@ export function changeAmounts(
     moved && arrivedAt != null ? { objectId: moved.toObjectId, arrivedAt } : undefined,
   );
   let next = { ...state, entities, ...(ecology && { ecology }) };
-  // Replay divides the remains themselves. A reading must always travel with its fuel.
+  // A part is as wet, hot or burned as the whole. What a vessel holds stays with the rest.
   if (change.type === "amount.divided" && state.elements) {
     const { fromObjectId, objectId } = change.payload;
     const { fuels, things } = state.elements;
-    const ash = things[fromObjectId];
-    if (ash?.ash) {
+    const reading = things[fromObjectId];
+    if (reading) {
+      const { holds: _holds, amount: _amount, ...part } = reading;
       const fuel = fuels.find((entry) => entry.id === fromObjectId)!;
       next = {
         ...next,
         elements: {
           ...state.elements,
           fuels: [...fuels, { ...fuel, id: objectId }],
-          things: { ...things, [objectId]: ash },
+          things: { ...things, [objectId]: part },
         },
       };
     }
@@ -635,7 +639,7 @@ function changedThings(
       if ([...used, made].some(({ quantity }) => !Number.isSafeInteger(quantity) || quantity < 1))
         bad("quantity", "expected whole units");
       let next = entities;
-      for (const each of used) next = changed(next, each, -each.quantity);
+      for (const each of used) next = changed(next, each, -each.quantity, "spend");
       const { archetypeId, physics } = made;
       return {
         entities:

@@ -29,6 +29,7 @@ import {
   namedParts,
 } from "./listed-families.js";
 import { lookActs } from "./look-acts.js";
+import { MADE } from "./made.js";
 import type { ShownFile } from "./opened-file.js";
 import {
   actOperands,
@@ -985,6 +986,8 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
   readonly opens?: boolean;
   /** Takes `turnMedia`: the answer ends with a picture or sound clip of the turn, or their words. */
   readonly turns?: boolean;
+  /** Takes `presents` for media the tool itself makes, given to `run` in its context. */
+  readonly makes?: boolean;
   /** Takes an optional `key` that makes repeating the same action answer as the first did. */
   readonly keyed?: boolean;
   /** Only the player's app is offered the tool, never the model. */
@@ -1011,13 +1014,14 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
     keyed = false,
     opens = false,
     turns = false,
+    makes = false,
   } = spec;
   const played = spec.act ?? (keyed && name.startsWith("shared_"));
   const description =
     spec.description + (keyed ? KEYED : "") + (played && !opens ? FILE_WORDS : "");
   const extra = {
     ...(played && { ticket }),
-    ...((opens || turns) && { presents }),
+    ...((opens || turns || makes) && { presents }),
     ...(turns && { turnMedia }),
     ...(keyed && { key }),
   };
@@ -1218,7 +1222,10 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             }
             const clip =
               name === "play_look" && typeof given.clip === "string" ? given.clip : undefined;
-            const { answered, fresh } = await invoke(context, given);
+            const { answered, fresh } = await invoke(
+              makes ? { ...context, presents } : context,
+              given,
+            );
             const passed = await withPassage(context, String(given.token), answered);
             // Whoever goes to another place played nothing.
             const { result: opened, shown } =
@@ -1247,8 +1254,9 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               clip,
               presents,
             });
+            const { [MADE]: made, ...said } = result as Fields & { [MADE]?: ShownFile[] };
             const answer = {
-              ...result,
+              ...said,
               ...(turn.clip && { clip: turn.clip }),
               ...(turn.available && { available: turn.available }),
             };
@@ -1260,6 +1268,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
                 { type: "text" as const, text: JSON.stringify(answer) },
                 ...(spec.words?.(result) ?? []).map((text) => ({ type: "text" as const, text })),
                 ...(shown ? [shown] : []),
+                ...(made ?? []),
                 ...turn.content,
               ],
               structuredContent: answer,
@@ -1278,6 +1287,8 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               refusal.error !== "sensitive-text" &&
               refusal.error !== "world-full" &&
               refusal.error !== "name-taken" &&
+              refusal.error !== "personal-details" &&
+              refusal.error !== "personal-details-unavailable" &&
               refusal.error !== "player-removed"
             ) {
               try {

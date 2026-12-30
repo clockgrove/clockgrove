@@ -2,6 +2,7 @@
 // reach the wall clock, entropy, the environment, timers or I/O. One TypeScript program resolves
 // every value reference with the type checker, so an alias or a lookalike resolves to the
 // declaration it reaches, and a local name that shadows a global does not.
+import { contents, prove } from "./rule-proofs.mjs";
 import "./feature-lists.mjs";
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
@@ -273,8 +274,7 @@ function symbolRules(program, checker, symbol, isMember, name) {
     );
     return rule !== undefined && ambient ? [{ rule, global: symbol.name }] : [];
   }
-  const qualified = checker.getFullyQualifiedName(symbol);
-  if (/^(?:global\.)?[^.]+$/u.test(qualified) && !isMember) {
+  if (!isMember && /^(?:global\.)?[^.]+$/u.test(checker.getFullyQualifiedName(symbol))) {
     const rule = forbiddenGlobals.get(symbol.name);
     return rule === undefined ? [] : [{ rule, global: symbol.name }];
   }
@@ -529,7 +529,12 @@ async function assertNegativeFixtureIsRejected(root) {
  * There is no allowance list: an allowed use would be a reviewed entry here naming its file and reason.
  */
 export async function checkDeterminism(root) {
-  await assertNegativeFixtureIsRejected(root);
+  await prove(
+    import.meta.url,
+    "ambient",
+    contents([negativeFixture, shadowFixture, "tsconfig.base.json"]),
+    () => assertNegativeFixtureIsRejected(root),
+  );
   const files = [];
   for (const packageName of deterministicPackages) {
     files.push(...(await typeScriptSources(path.join(root, "packages", packageName, "src"))));

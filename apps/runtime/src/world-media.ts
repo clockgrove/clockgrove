@@ -3,6 +3,7 @@ import { bandText, decodeAnswer } from "@clockgrove/client";
 import {
   type ClientPresents,
   DEFAULT_READER,
+  fitCaption,
   MAX_SHOWN_BYTES,
   MEDIA_REFUSAL_SENTENCES,
   type MediaKind,
@@ -11,6 +12,7 @@ import {
   paintingKey,
   paintingScene,
 } from "@clockgrove/contracts";
+import { turnNarrator } from "@clockgrove/contracts/client";
 import { broughtObjectId } from "@clockgrove/kernel";
 import { readCapped } from "./player-media.js";
 import { type Recordings, sendWithSounds, splitSounds } from "./sound-shelf.js";
@@ -63,7 +65,27 @@ const kinds = {
   radio: "voice",
 } as const;
 const text = (text: string) => ({ type: "text" as const, text });
+/** The players a turn's words name, wherever they are, as a recording spells them. */
+function namedIn(turn: object, players: readonly string[]) {
+  const plain = (words: string) => words.normalize("NFC").replace(/\s+/gu, " ");
+  const words: string[] = [];
+  JSON.stringify(turn, (_, value: unknown) => {
+    if (typeof value === "string") words.push(value);
+    return value;
+  });
+  const said = plain(words.join("\n"));
+  const { display } = turnNarrator([]);
+  const names = new Set(players.flatMap((name) => [name, display(name, "")]).map(plain));
+  return [...names].filter((name) => name !== "" && said.includes(name)).sort();
+}
 type Grant = { allowed: readonly MediaKind[]; granted: readonly MediaKind[] | undefined };
+/** The moments with captions the factory can letter. A cut one never holds part of a player's name. */
+const lettered = (moments: readonly object[], players: readonly string[]) =>
+  moments.map((moment) =>
+    "caption" in moment
+      ? { ...moment, caption: fitCaption(String(moment.caption), players) }
+      : moment,
+  );
 type Turn = {
   scope: RuntimeScope;
   holder: string;
@@ -80,9 +102,13 @@ type Turn = {
   memory?: object;
   clip?: string;
   pending?(id: string): void;
+  /** The answer holds a picture, or its description, made from `before`. */
+  pictured?(): void;
   story(): Promise<
     readonly object[] | { moments: readonly object[]; sourceEvents: readonly string[] } | undefined
   >;
+  /** Players' names, which the factory keeps from its models. */
+  players?(): Promise<readonly string[]>;
   privateGame?: boolean;
   shelfPrivacy?: ShelfPrivacy;
   automatic: boolean;
@@ -271,7 +297,12 @@ const freeCommandMs = 10_000;
 const pictureAnswer = (value: object) => decodeAnswer(JSON.parse(JSON.stringify(value)));
 
 /** Author artwork is independent of shelf privacy. Never accept a link or a holder from the manifest. */
-export async function shippedPainting(factory: WorldMedia, answer: object, grant: Turn["grant"]) {
+export async function shippedPainting(
+  factory: WorldMedia,
+  scope: RuntimeScope,
+  answer: object,
+  grant: Turn["grant"],
+) {
   const { shipped, pictureLookDigest } = factory.settings;
   const assets = factory.assets;
   if (!shipped || !pictureLookDigest || !assets || !gate("painting", await grant()).allowed) return;
@@ -282,23 +313,25 @@ export async function shippedPainting(factory: WorldMedia, answer: object, grant
   async function checked(digest: string, suffix = "") {
     if (!/^[a-f0-9]{64}$/u.test(digest)) throw new Error("Invalid scene digest");
     const file = await assets?.get("scenes/" + digest + suffix);
-    if (!file) throw new Error("Missing shipped scene asset");
+    if (!file) return;
     const bytes = await file.arrayBuffer();
     if (Buffer.from(await crypto.subtle.digest("SHA-256", bytes)).toString("hex") !== digest)
       throw new Error("Wrong shipped scene digest");
     return new Uint8Array(bytes);
   }
-  const manifest = JSON.parse(new TextDecoder().decode(await checked(shipped.digest, ".json")));
+  const manifestBytes = await checked(shipped.digest, ".json");
+  if (!manifestBytes) return;
+  const manifest = JSON.parse(new TextDecoder().decode(manifestBytes));
   const entry = manifest[key];
   if (!entry) return;
-  const blocks = blocksFor(
-    { ...entry, painted: true },
-    await checked(entry.sha256),
-    false,
-    false,
-    true,
-  );
+  const bytes = await checked(entry.sha256);
+  if (!bytes) {
+    await factory.store(scope).shipped("painting", null);
+    return;
+  }
+  const blocks = blocksFor({ ...entry, painted: true }, bytes, false, false, true);
   if (!blocks || !gate("painting", await grant()).allowed) return [text("Painting unavailable.")];
+  await factory.store(scope).shipped("painting", entry.spentMicrousd);
   return [...blocks, text("Band description: " + bandText(view))];
 }
 
@@ -345,6 +378,12 @@ async function render(
         : undefined;
   if (form === "strip" && (!moments || moments.length < 3))
     return missing("A strip needs at least three moments you perceived.");
+  const spoken =
+    form === "radio" && !turn.memory && !turn.board
+      ? (turn.radio ?? { answer, before: turn.before })
+      : undefined;
+  const named = spoken ? namedIn(spoken, (await turn.players?.()) ?? []) : [];
+  const visitors = moments && !turn.privateGame ? ((await turn.players?.()) ?? []) : [];
   const verb = audio ? "sound" : free ? "draw" : "paint";
   const sources = new Set(turn.shelfPrivacy?.things);
   const input =
@@ -361,10 +400,23 @@ async function render(
             : moments
               ? turn.privateGame
                 ? { panels: moments }
-                : { chain: { world: scope.worldId, visitor: holder, moments } }
+                : {
+                    chain: {
+                      world: scope.worldId,
+                      visitor: holder,
+                      moments: lettered(moments, visitors),
+                      visitors,
+                    },
+                  }
               : form === "radio" && turn.radio
                 ? turn.radio
-                : { answer, ...(!audio && { before: turn.before }) })),
+                : {
+                    answer,
+                    ...(!audio && { before: turn.before }),
+                    // Others share a painting, so what is new to this player stays out of it.
+                    ...(form === "pictures" && { seen: turn.seen }),
+                  })),
+        ...(named.length > 0 && { visitors: named }),
         ...(audio && turn.door && { door: true }),
         ...(!turn.privateGame &&
           (form === "painting" || form === "pictures") &&
@@ -520,6 +572,7 @@ async function render(
   const content = result?.content;
   if (form === "painting" && result?.painted && content) painted?.();
   if (!content) return missing(failure);
+  if (form === "sound") await factory.store(scope).shipped("sound", 0);
   if (turn.privateGame && turn.clip && !show) return content.slice(0, 1);
   return show
     ? content
@@ -535,7 +588,13 @@ export async function paintWhy(
 ) {
   const work = render(
     factory,
-    { ...visitor, answer: {}, presents: "pictures", automatic: false, story: async () => moments },
+    {
+      ...visitor,
+      answer: {},
+      presents: "pictures",
+      automatic: false,
+      story: async () => moments,
+    },
     "strip",
     new AbortController(),
   );
@@ -591,6 +650,9 @@ async function turnBand(factory: WorldMedia, turn: Turn) {
   if (!gate("painting", await turn.grant()).allowed) return;
   return image ? [description, image] : [description];
 }
+
+const drawn = (content: Awaited<ReturnType<typeof render>>) =>
+  content.some((part) => part.type === "text" && part.text.startsWith("Picture description: "));
 
 /** One local slot, so related jobs run in order. A stalled command cannot strand play. */
 export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "both") {
@@ -667,12 +729,19 @@ export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "
           ),
         ]);
         content.push(...result);
-        if (fallback.some((block) => block.type === "image")) content.push(...fallback);
+        if (fallback.some((block) => block.type === "image")) {
+          turn.pictured?.();
+          content.push(...fallback);
+        }
       } else if (painted && !controller.signal.aborted) {
         const band = await turnBand(factory, turn);
         if (!band) return { content: [text("Painting unavailable.")] };
+        turn.pictured?.();
         content.push(...result, ...band);
-      } else content.push(...result);
+      } else {
+        if ((form === "pictures" || form === "painting") && drawn(result)) turn.pictured?.();
+        content.push(...result);
+      }
     }
     return { content };
   } finally {

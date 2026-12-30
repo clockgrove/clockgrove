@@ -9,7 +9,7 @@ import {
 } from "./play.js";
 import { inWorld, playerHome, playerWorlds } from "./player-worlds.js";
 import { enterWorld } from "./private-world.js";
-import { FILE_WORDS, type Fields, text } from "./schema.js";
+import { FILE_WORDS, type Fields, text, ticket } from "./schema.js";
 import { join } from "./shared-join.js";
 import { sharedScope } from "./shared-play.js";
 
@@ -26,8 +26,9 @@ definePlayTool({
     worldId: text,
     worldName: text,
     allowSkip: { type: "boolean" },
+    ticket,
   },
-  optional: ["name", "token", "invitation", "worldId", "worldName", "allowSkip"],
+  optional: ["name", "token", "invitation", "worldId", "worldName", "allowSkip", "ticket"],
   programProperties,
   run: async (shared, { guest, token, worldName, ...way }, context) => {
     if (way.invitation !== undefined && way.worldId !== undefined)

@@ -18,7 +18,7 @@ const making = {
   reader: { maxMicrousd: 30000 },
   sound: { model: "elevenlabs/eleven-text-to-sound-v3", maxMicrousd: 20000 },
   speech: { maxMicrousd: 5000 },
-  check: { maxMicrousd: 544 },
+  check: { maxMicrousd: 20000 },
 };
 const paid = { making, limitMicrousd: 360000 };
 const policy = {
@@ -164,6 +164,13 @@ const cases = [
         [true, true],
       );
       assert.equal(strip.meta.spentMicrousd, 86000);
+      const chain = {
+        world: "w",
+        visitor: "v",
+        moments: Array.from({ length: 3 }, () => ({ caption: "tide ".repeat(60) })),
+      };
+      const long = await invoke("paint", { chain, ...paid }, undefined, "clear");
+      assert.deepEqual([long.meta.why, long.meta.spentMicrousd, long.calls], ["failed", 0, []]);
       const wrong = await invoke("paint", { answer, ...paid }, undefined, "wrong");
       assert.equal(wrong.meta.painted, false);
       assert.ok(wrong.meta.why);

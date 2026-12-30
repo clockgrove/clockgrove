@@ -11,6 +11,7 @@ import { holderKey } from "./ownership.js";
 import { goneTo, withContents } from "./relocation.js";
 import type { SemanticPose } from "./spatial.js";
 import {
+  carriedFrom,
   clearExposure,
   type Holder,
   holderSchema,
@@ -846,13 +847,21 @@ export function reducePersonEvent(
       if (event.type === "lift.raised") {
         const raised = fitPart(state, objectId, false);
         const thing = findEntity(raised.entities, objectId);
-        if (!thing || (!thing.leftOnDeparture && !thing.containment?.containerId)) return raised;
+        const visitor = bearers.find((one) => one.kind === "persona");
+        if (!thing || (!visitor && !thing.leftOnDeparture && !thing.containment?.containerId))
+          return raised;
         const { leftOnDeparture: _left, ...lifted } = thing;
-        const { containerId: _from, ...containment } = thing.containment!;
-        return {
-          ...raised,
-          entities: withEntities(raised.entities, [[objectId, { ...lifted, containment }]]),
+        const { containerId, ...containment } = thing.containment ?? {
+          kind: "object",
+          capacity: 0,
         };
+        const borne = {
+          ...lifted,
+          ...(thing.containment && { containment }),
+          // Whoever bore it off can be asked for it back, as one who carried it alone can.
+          ...(visitor && { carriage: carriedFrom(thing, visitor, containerId) }),
+        };
+        return { ...raised, entities: withEntities(raised.entities, [[objectId, borne]]) };
       }
       if (event.type === "lift.carried")
         return afterSharedCarry(leaveTracks(state, event.payload.tracks), event.payload);

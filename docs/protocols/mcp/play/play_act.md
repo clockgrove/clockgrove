@@ -2,9 +2,9 @@
 
 [Guest play](../guest-play.md) · Pass the player’s `token`.
 
-`play_act {words, toolId?, targetId?}` or `{action}`, with `key?`, `turnMedia?` and `presents?`
+`play_act {words, toolId?, targetId?, confirm?}` or `{action}`, with `key?`, `turnMedia?` and `presents?`
 
-One act, in the player's own [words](../../visitor-anchors.md) or as data. Named operands restrict strikes to that tool, target or pair and exclude discoveries.
+One act, in the player's own [words](../../visitor-anchors.md) or as data. Named operands restrict strikes to that tool, target or pair and exclude discoveries. If others change what the player can do while the words are judged, they are judged again, up to three times. After a warning about a blow, send the same words with its `confirm`. A warning naming an act in `ruling` is confirmed by that act.
 
 ## Acting
 
@@ -54,9 +54,10 @@ of `text` for later worlds. Use the offered `gameId`. Once someone writes, the o
 ## Returning a shared thing
 
 From the entry after another player joins, send `play_act` with
-`{kind: "carry", act: "recall", thingId}` to return a thing another player holds or that a departed
-player carried last. Its contents go with it. It returns to its original room, inside its original
-container if that still lies there unheld with room. Joint loads and unknown finds cannot be called.
+`{kind: "carry", act: "recall", thingId}` to return a thing another player holds or that a player who
+left or stepped out of play carried last. Its contents go with it. It returns to its original room, inside its original
+container if that still lies there unheld with room. Joint loads, unknown finds and what
+someone holds for another cannot be called. Its holder and whoever sees it go or return are told.
 The usual undo and time rules apply.
 
 [word-budget]: # (100)
@@ -83,6 +84,7 @@ Send `ask-hold` with the `objectId` you carry and the `personId` of someone here
 A resident answers immediately. A player replies with `accept-hold` or `decline-hold`
 and the request’s `holdId`. Either participant can use `end-hold` with that id.
 If the asker is away or cannot carry the thing, it stays where the helper stands.
+Others there see it change hands, but not the request or a refusal.
 
 ## Helping at a way
 

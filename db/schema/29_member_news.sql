@@ -66,9 +66,10 @@ ALTER TABLE clockgrove.member_news_signals FORCE ROW LEVEL SECURITY;
 -- The caller's agreement, held until the transaction ends; `opening` makes its row first. No row: they
 -- hold no membership of the world. The share lock keeps that membership until then, so whoever ends it
 -- finds the agreement. `used`: signals sent or waiting. `for_one`: the world was started for its
--- keeper alone, so nobody else ever acts there.
+-- keeper alone, so nobody else ever acts there. `kept`: it is a private world, whose players may be asked to
+-- take something back or start over.
 CREATE FUNCTION clockgrove.hold_member_news(t text, w text, tl text, opening boolean)
-RETURNS TABLE(version integer, agreement jsonb, used integer, for_one boolean)
+RETURNS TABLE(version integer, agreement jsonb, used integer, for_one boolean, kept boolean)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
   person text := clockgrove.runtime_principal_id();
@@ -90,7 +91,8 @@ BEGIN
     (SELECT count(*)::integer FROM clockgrove.member_news_signals s
       WHERE s.tenant_id = t AND s.world_id = w AND s.timeline_id = tl AND s.principal_id = person
         AND s.decision ->> 'status' <> 'rejected'),
-    EXISTS (SELECT FROM clockgrove_birth.kept_worlds k WHERE k.tenant_id = t AND k.world_id = w AND k.entry = 'one');
+    EXISTS (SELECT FROM clockgrove_birth.kept_worlds k WHERE k.tenant_id = t AND k.world_id = w AND k.entry = 'one'),
+    EXISTS (SELECT FROM clockgrove_birth.kept_worlds k WHERE k.tenant_id = t AND k.world_id = w);
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.hold_member_news(text,text,text,boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.hold_member_news(text,text,text,boolean) TO clockgrove_runtime;

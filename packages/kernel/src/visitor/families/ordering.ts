@@ -135,15 +135,24 @@ function takesExit(
   return !policy.carrying || !wayDenial(policy, state, kind, held, exit, ways, () => false);
 }
 
-/** The shortest way a body with what it holds can take; ties go to the exit the pack lists first. */
-function wayBetween(
+/**
+ * The shortest way a body with what it holds can take; ties go to the exit the pack lists first.
+ * An order goes no further than the place of the world it is given in. A walker finding their own
+ * way back (`beyond`) may leave it when the room they seek lies outside.
+ */
+export function wayBetween(
   policy: InstalledMap,
   state: WorldState,
   body: WorldEntity,
   held: readonly ObjectId[],
   from: string,
   to: string,
+  beyond = false,
 ): readonly Leg[] | undefined {
+  const here = (room: { frame?: { frameId: string } | undefined; id: string } | undefined) =>
+    !state.place ||
+    state.spatialFrames.some((frame) => frame.frameId === (room?.frame?.frameId ?? room?.id));
+  const outside = beyond && !here(policy.spaceDefinitions.find(({ id }) => id === to));
   const spaces = new Map(policy.spaces.map((space) => [space.id, space]));
   const open = new Map<string, { readonly at: bigint; readonly way: readonly Leg[] }>([
     [from, { at: 0n, way: [] }],
@@ -163,8 +172,7 @@ function wayBetween(
       const [room, ...others] = policy.spaceDefinitions.filter(({ id }) => id === exit.to);
       if (!into || into.denyEntry !== undefined || !room || others.length) continue;
       const frameId = (room.frame?.frameId ?? room.id) as SpatialFrameId;
-      // An order goes no further than the place of the world it is given in.
-      if (state.place && !state.spatialFrames.some((frame) => frame.frameId === frameId)) continue;
+      if (!outside && !here(room)) continue;
       if (!takesExit(policy, state, body, held, next, exit)) continue;
       const takesMs =
         exit.way?.minutes === undefined ? LATER_MS : BigInt(exit.way.minutes) * 60_000n;

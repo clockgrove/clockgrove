@@ -13,6 +13,8 @@ import {
   PLACE_MESSAGE_EVENTS,
   refusedDeparture,
   VISITOR_COMMONS,
+  VISITOR_ENDED,
+  VISITOR_TRANSITION,
 } from "@clockgrove/application";
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import type { PlaceDeparture } from "@clockgrove/domain";
@@ -54,6 +56,7 @@ const COLUMNS = `event.event_id, event.command_id, event.event_type, event.world
        AND undo.event_type = 'ClockPolicyChanged' AND undo.payload->>'reason' = 'Undo'
      ORDER BY undo.partition_sequence DESC LIMIT 1), event.payload) ELSE event.payload END AS payload,
   CASE WHEN event.event_type = 'place.departed' THEN ${KEPT_ON_WAY} END AS undo,
+  event.principal_id, event.attribution->>'personaId' AS persona_id,
   event.attribution->>'causalRootActionId' AS root_action`;
 
 function placeEvent(value: unknown): RecordedPlaceEvent {
@@ -76,6 +79,12 @@ function placeEvent(value: unknown): RecordedPlaceEvent {
     spaceId: text(row, "space_id"),
     simulationTime: BigInt(text(row, "simulation_time")),
     payload,
+    ...(row.event_type === VISITOR_TRANSITION && {
+      player: {
+        principalId: decodeOpaqueId(text(row, "principal_id"), "PrincipalId"),
+        personaId: decodeOpaqueId(text(row, "persona_id"), "WorldPersonaId"),
+      },
+    }),
     rootActionId: decodeOpaqueId(text(row, "root_action"), "ActionId"),
   };
 }
@@ -131,7 +140,7 @@ export function readPlaceEvents(
     const own = found.rows.map(placeEvent).filter(isForOtherPlaces);
     const crossings = own.filter(({ type }) => type.startsWith("place."));
     const events: { event: RecordedPlaceEvent; departed?: RecordedPlaceEvent }[] = own
-      .filter(({ type }) => type === VISITOR_COMMONS)
+      .filter(({ type }) => [VISITOR_COMMONS, VISITOR_TRANSITION, VISITOR_ENDED].includes(type))
       .map((event) => ({ event }));
     const inputs = own.filter((event) => WORLD_INPUTS.has(event.type));
     let next: bigint | undefined;

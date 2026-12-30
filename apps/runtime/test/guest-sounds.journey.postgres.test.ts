@@ -179,11 +179,22 @@ it("is answered by the resident it is made at, who is told a sound and not the p
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const WORDS = "sing a sea shanty to Bettany";
   const prompts: string[] = [];
-  const model = await growersModel((asked, prompt) => {
-    prompts.push(prompt);
-    const sung = asked.includes("(They are singing, toward you. It is a sound, with no words.)");
-    return { reply: [{ text: sung ? "A fine tune!" : "Good day." }], command: null };
-  }, onTestFinished);
+  const HEARD = "What was that sound of singing like?";
+  const MEMORY = "I heard you singing toward me.";
+  const model = await growersModel(
+    (asked, prompt) => {
+      prompts.push(prompt);
+      const key = prompt
+        .split('\\"key\\":\\"')
+        .find((record) => record.includes("singing toward me"))
+        ?.split("\\")[0];
+      if (asked.includes(HEARD)) return { reply: [{ text: MEMORY, source: key }], command: null };
+      const sung = asked.includes("(They are singing, toward you. It is a sound, with no words.)");
+      return { reply: [{ text: sung ? "A fine tune!" : "Good day." }], command: null };
+    },
+    onTestFinished,
+    ({ text }) => (text === MEMORY ? "supported_sound" : "no_claim") as "supported",
+  );
   const games = path.join(directory, "games");
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const script = { [WORDS]: pick("sing", "1") };
@@ -220,6 +231,16 @@ it("is answered by the resident it is made at, who is told a sound and not the p
         .toMatch(/I heard visitor Player_[a-f0-9]{32} singing toward me/u);
       expect(prompts.join()).not.toContain(singer.personaId);
       expect(prompts.join()).not.toContain(WORDS);
+      // The reply offers her memory of it to the one she told, in words where the world has no sound.
+      const asked = { token: singer.token, personId: bettany.id, text: HEARD };
+      const told = (await call("shared_talk", asked)).value.outcome.reply;
+      const { hear } = told.sources.find((source: { memory?: object }) => source.memory);
+      expect((await call("play_hear", { token: singer.token, ...hear })).content).toEqual([
+        "Clip transcript: wick.bettany’s memory of singing.",
+        "Media is off.",
+      ]);
+      const stranger = await call("play_hear", { token: other.token, ...hear });
+      expect(stranger.content).toEqual([]);
     });
   });
 });

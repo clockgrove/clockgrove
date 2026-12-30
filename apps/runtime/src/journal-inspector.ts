@@ -79,6 +79,12 @@ export interface JournalEventRow {
   /** Entry ID for the rule-firing inspector in this journal's scope. */
   readonly ruleFiringId: string | null;
   readonly decisionTraceId: string | null;
+  /** A player whose stay ended for good here, and who removed them when another did. */
+  readonly departure?: {
+    readonly personaId: string;
+    readonly forGood: true;
+    readonly by?: string;
+  };
   /** An undo put it out of play (`docs/protocols/undo.md`). */
   readonly takenBack?: true;
 }

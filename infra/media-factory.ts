@@ -26,7 +26,7 @@ const making = z
     reader: route.partial({ model: true }).refine(readerBudget, readerBudgetError),
     speech: z.strictObject({ maxMicrousd: amount }).optional(),
     // The factory's MIN_CHECK_MICROUSD for a 30 second line.
-    check: z.strictObject({ maxMicrousd: amount.min(544) }).optional(),
+    check: z.strictObject({ maxMicrousd: amount.min(20000) }).optional(),
   })
   .refine((m) => !!m.speech === !!m.check, "supply speech and check together")
   .refine(

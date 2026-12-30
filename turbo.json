@@ -5,6 +5,7 @@
     "pnpm-lock.yaml",
     "pnpm-workspace.yaml",
     "tsconfig.base.json",
+    "scripts/check-package.mjs",
     "mise.toml"
   ],
   "globalPassThroughEnv": [
@@ -28,7 +29,7 @@
       "outputs": []
     },
     "test": {
-      "dependsOn": ["check"],
+      "dependsOn": ["transit"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/db/**",
@@ -63,7 +64,7 @@
       ]
     },
     "@clockgrove/client#test": {
-      "dependsOn": ["check"],
+      "dependsOn": ["transit"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/db/**",
@@ -160,7 +161,7 @@
     },
     "@clockgrove/runtime#test": {
       "dependsOn": [
-        "check",
+        "transit",
         "@clockgrove/client#transit",
         "@clockgrove/media-factory#transit",
         "clockgrove#transit",
@@ -257,13 +258,13 @@
       "outputs": []
     },
     "@clockgrove/testkit#test": {
-      "dependsOn": ["check"],
+      "dependsOn": ["transit"],
       "cache": false,
       "outputs": [],
       "env": ["CLOCKGROVE_TEST_TIER", "CLOCKGROVE_TEST_DB_TRANSPORT"]
     },
     "test:long-run": {
-      "dependsOn": ["check"],
+      "dependsOn": ["transit"],
       "cache": false,
       "outputs": [],
       "passThroughEnv": [
@@ -356,7 +357,7 @@
     },
     "clockgrove#test": {
       "dependsOn": [
-        "check",
+        "transit",
         "@clockgrove/simulator#transit",
         "@clockgrove/client#transit",
         "@clockgrove/application#transit",
@@ -426,7 +427,7 @@
     },
     "create-clockgrove#test": {
       "dependsOn": [
-        "check",
+        "transit",
         "@clockgrove/simulator#transit",
         "@clockgrove/client#transit",
         "@clockgrove/application#transit",
@@ -500,7 +501,7 @@
       "outputs": []
     },
     "@clockgrove/media-factory#test": {
-      "dependsOn": ["check"],
+      "dependsOn": ["transit"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/db/**",
@@ -542,7 +543,7 @@
     },
     "@clockgrove/application#test": {
       "dependsOn": [
-        "check",
+        "transit",
         "@clockgrove/simulator#transit",
         "@clockgrove/runtime#transit",
         "@clockgrove/media-factory#transit"
@@ -583,7 +584,7 @@
     },
     "@clockgrove/domain#test": {
       "dependsOn": [
-        "check",
+        "transit",
         "@clockgrove/application#transit",
         "@clockgrove/kernel#transit",
         "@clockgrove/simulator#transit",
@@ -626,7 +627,7 @@
     },
     "@clockgrove/kernel#test": {
       "dependsOn": [
-        "check",
+        "transit",
         "@clockgrove/application#transit",
         "@clockgrove/simulator#transit",
         "@clockgrove/runtime#transit",
@@ -668,7 +669,7 @@
     },
     "@clockgrove/persistence#test": {
       "dependsOn": [
-        "check",
+        "transit",
         "@clockgrove/simulator#transit",
         "@clockgrove/runtime#transit",
         "@clockgrove/media-factory#transit"
@@ -709,7 +710,7 @@
     },
     "@clockgrove/simulator#test": {
       "dependsOn": [
-        "check",
+        "transit",
         "@clockgrove/application#transit",
         "@clockgrove/model-gateway#transit",
         "@clockgrove/runtime#transit",
@@ -751,7 +752,7 @@
     },
     "@clockgrove/world-pack-sdk#test": {
       "dependsOn": [
-        "check",
+        "transit",
         "@clockgrove/application#transit",
         "@clockgrove/kernel#transit",
         "@clockgrove/simulator#transit",

@@ -17,7 +17,9 @@ serve. Other uses still allow a loose tool within reach.
 
 Set `"irreversible": true` on a target to require confirmation for all its
 uses, or list a subset of `targetUses` in `irreversibleUses` (for example,
-`["consume"]`). Neither grants a use. The referee treats a mark as a strike.
+`["consume"]`). Neither grants a use. The referee treats a mark as a strike, and so is a hit.
+Eating, drinking or making the last of a thing asks first when it is marked either way for
+`consume`, is `protected` or is named in a game's ending or point. A vessel is never used up.
 Destruction always requires confirmation. A lethal strike also requires an
 irreversible strike target with a living lifecycle entry.
 

@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import ts from "typescript";
 import { parseSource } from "./boundary-run.mjs";
 import { sourceFiles } from "./check-browser-tests.mjs";
+import { contents, prove } from "./rule-proofs.mjs";
 
 const SOURCE = /^apps\/runtime\/src\/.+\.ts$/u;
 const CLOCK = "apps/runtime/src/clock.ts";
@@ -39,31 +40,38 @@ export function runtimeClockProblems(files) {
 }
 
 export async function checkRuntimeClock(root) {
-  // Negative control: `Date.now()`, a passed `Date.now`, `new Date()` and `new Date` are refused; a
-  // dated `new Date(at)`, comments, strings, the clock module and files outside the runtime are not.
-  assert.deepEqual(
-    runtimeClockProblems([
-      [
-        "apps/runtime/src/a.ts",
+  await prove(
+    import.meta.url,
+    "controls",
+    contents(["scripts/check-browser-tests.mjs"]),
+    async () => {
+      // Negative control: `Date.now()`, a passed `Date.now`, `new Date()` and `new Date` are refused; a
+      // dated `new Date(at)`, comments, strings, the clock module and files outside the runtime are not.
+      assert.deepEqual(
+        runtimeClockProblems([
+          [
+            "apps/runtime/src/a.ts",
+            [
+              "const a = Date.now();",
+              "const b = { now: Date.now };",
+              "const c = new Date();",
+              "const d = new Date;",
+              "const e = new Date(a); // Date.now()",
+              'const f = "new Date()";',
+            ].join("\n"),
+          ],
+          [CLOCK, "export const now = () => Date.now();"],
+          ["packages/kernel/src/b.ts", "Date.now();"],
+        ]),
         [
-          "const a = Date.now();",
-          "const b = { now: Date.now };",
-          "const c = new Date();",
-          "const d = new Date;",
-          "const e = new Date(a); // Date.now()",
-          'const f = "new Date()";',
-        ].join("\n"),
-      ],
-      [CLOCK, "export const now = () => Date.now();"],
-      ["packages/kernel/src/b.ts", "Date.now();"],
-    ]),
-    [
-      `apps/runtime/src/a.ts:1: ${PROBLEM}`,
-      `apps/runtime/src/a.ts:2: ${PROBLEM}`,
-      `apps/runtime/src/a.ts:3: ${PROBLEM}`,
-      `apps/runtime/src/a.ts:4: ${PROBLEM}`,
-    ],
-    "runtime clock negative control",
+          `apps/runtime/src/a.ts:1: ${PROBLEM}`,
+          `apps/runtime/src/a.ts:2: ${PROBLEM}`,
+          `apps/runtime/src/a.ts:3: ${PROBLEM}`,
+          `apps/runtime/src/a.ts:4: ${PROBLEM}`,
+        ],
+        "runtime clock negative control",
+      );
+    },
   );
   const files = await sourceFiles(root, (file) => SOURCE.test(file));
   const problems = runtimeClockProblems(files);

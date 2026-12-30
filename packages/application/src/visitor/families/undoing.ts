@@ -22,6 +22,7 @@ import {
 } from "../../timeline-clock.js";
 import type { WorldCommandAppend } from "../../world-command/types.js";
 import { refused, type VisitorAct } from "../act.js";
+import { stillEnded } from "../ending.js";
 import { VISITOR_COMMONS } from "../events.js";
 import { replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
@@ -75,10 +76,16 @@ export function undoActionOf(type: string, payload: unknown): UndoAction | undef
   );
 }
 
-function applyKept(state: WorldState, { kept, closures, discarded }: UndoneFact): WorldState {
-  return applyKeptClosures(
-    applyKeptPoints(forgetDiscardedOrders(state, discarded), kept),
-    closuresHere(state, closures),
+function applyKept(
+  state: WorldState,
+  { kept, closures, discarded, ended }: UndoneFact,
+): WorldState {
+  return stillEnded(
+    applyKeptClosures(
+      applyKeptPoints(forgetDiscardedOrders(state, discarded), kept),
+      closuresHere(state, closures),
+    ),
+    ended,
   );
 }
 
@@ -190,6 +197,7 @@ export const undoingFamily: VisitorFamily<"undoing"> = {
       kept,
       engine,
       ...(closures?.length && { closures }),
+      ...(back.ended?.length && { ended: back.ended }),
     };
     const next = createWorldState({
       ...applyKept(state, fact),

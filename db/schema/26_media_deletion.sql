@@ -626,19 +626,26 @@ END $$;
 REVOKE ALL ON FUNCTION clockgrove.forget_media_thing(text,text,text,text) FROM PUBLIC;
 
 -- The same, to complete a deletion its caller has begun. An item that never became a thing has nothing to
--- forget; one whose deletion they never began is refused, so nothing is taken for done that isn't.
+-- forget; one whose deletion they never began is refused, so nothing is taken for done that isn't. The
+-- thing is queued to be taken out wherever it stands, for whomever deleted it: the caller's own command
+-- reaches only the place they ask from.
 CREATE FUNCTION clockgrove.forget_brought_media(t text, w text, item text) RETURNS TABLE(storage_key text)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
   thing text;
   bringer text;
+  deleter text;
 BEGIN
   SELECT e.payload ->> 'objectId', e.principal_id INTO thing, bringer FROM clockgrove.journal_events AS e
    WHERE e.tenant_id = t AND e.world_id = w AND e.event_type = 'visitor.brought' AND e.payload ->> 'mediaId' = item LIMIT 1;
   IF thing IS NULL THEN RETURN; END IF;
-  IF clockgrove.begun_deletion_as(t, w, item, bringer) IS NULL THEN
+  deleter := clockgrove.begun_deletion_as(t, w, item, bringer);
+  IF deleter IS NULL THEN
     RAISE EXCEPTION 'media deletion not begun' USING ERRCODE = '42501';
   END IF;
+  INSERT INTO clockgrove.media_gone AS gone (tenant_id, world_id, item_id, principal_id, deletes_as)
+    VALUES (t, w, item, bringer, deleter)
+    ON CONFLICT (tenant_id, world_id, item_id) DO UPDATE SET next_at = least(gone.next_at, statement_timestamp());
   RETURN QUERY SELECT erased.storage_key FROM clockgrove.forget_media_thing(t, w, item, thing) AS erased;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.forget_brought_media(text,text,text) FROM PUBLIC;

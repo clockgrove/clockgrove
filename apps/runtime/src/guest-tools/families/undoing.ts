@@ -8,12 +8,19 @@ declare module "../family.js" {
   interface GuestLook {
     /** The question open to this world's players: whose last act is to be taken back. */
     readonly undo?: unknown;
+    /** The keeper's question whether to start this world again, while it waits for this player. */
+    readonly restart?: unknown;
   }
 }
 
 export const undoingGuestFamily: GuestFamily<"undoing"> = {
   id: "undoing",
-  look: { fields: { undo: { order: 900, value: ({ undo }) => undo } } },
+  look: {
+    fields: {
+      undo: { order: 900, value: ({ undo }) => undo },
+      restart: { order: 901, value: ({ restart }) => restart },
+    },
+  },
   answered({ value }) {
     if (value.saved === true) return { text: "Point saved.", saved: true };
     const undone = message(value.undone);

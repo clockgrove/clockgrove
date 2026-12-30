@@ -312,9 +312,12 @@ async function lived(
     const named = heard.map(({ draft: { payload } }) => payload.perceived as { targetId?: string });
     expect(named.filter((what) => what?.targetId === "jar")).toEqual([]);
   }
-  // One next door who knows the jar by its sound is told no more by the sound of a deed.
+  // One next door who knows the jar by its sound is told no more by the sound of a deed, only by its
+  // crash when it breaks in a fall.
+  const crashes = page.filter(({ payload }) => "notice" in (payload as object));
+  const crashed = new Set<unknown>(crashes.map(({ eventId }) => eventId));
   for (const { draft } of live)
-    if (draft.actorId === "porter")
+    if (draft.actorId === "porter" && !crashed.has(draft.payload.sourceEventId))
       expect(draft.payload.perceived ?? {}).not.toHaveProperty("recognizedId");
   const history: BeliefHistoryRevision[] = [];
   const revised = reviseWorldBeliefs(live, {
@@ -895,10 +898,10 @@ it("sees an act by the light it leaves, as a visitor there does", async () => {
   };
   const lamp = { objectId: "lamp", containerId: "bag" };
   const burning = ["lamp"] as never[];
-  // The room's one light is brought out of an open bag, which shows it, or put away in it.
+  // The room's one light is brought out of an open bag, which shows it, or put away in it, still in view.
   for (const [step, start, acts] of [
     [move({ kind: "removeFromContainer", ...lamp }, []), lampIn("bag"), [["picked-up lamp bag"]]],
-    [move({ kind: "placeInContainer", ...lamp }, ["lamp"]), lampIn(), []],
+    [move({ kind: "placeInContainer", ...lamp }, ["lamp"]), lampIn(), [["put-away lamp bag"]]],
   ] as const) {
     const { known, page, state, perception } = await lived(
       true,

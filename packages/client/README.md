@@ -273,6 +273,8 @@ Start with `{ turnMedia: "available" }` for the player's list. Choose
 Optional `presents` defaults to `both`. Read the current `answer` and ordered
 `content` with descriptions, transcripts, notices and inline base64 files.
 For pending radio, ask again with `{ turnMedia: "radio", clip }`.
+`WorldClient.keepTurnMedia` keeps a shared visitor's `pictures` and `sound` switches,
+which `{ turnMedia: "preferred" }` follows. `WorldClient.searchMedia` finds brought media by words.
 
 [word-budget]: # (74)
 

@@ -29,6 +29,8 @@ export interface GuestToolContext extends PrivateAnswers {
     bind(world: Fields): Promise<string>;
   };
   readonly shared: SharedPlay;
+  /** What the player's app can show, for a tool that `makes` media. */
+  readonly presents?: unknown;
   /** The caller's key for a keyed action. */
   readonly key?: string;
   readonly claim?: Claim;

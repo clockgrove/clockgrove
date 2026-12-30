@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 5
-// test-claim: A resident plays from remembered words but cannot read another resident's whisper.
+// test-claim: A resident plays from remembered words but cannot read another resident's whisper or a player's name.
 // test-reason: Exercise committed perceptions, actor-scoped recall and the answer receipt in PostgreSQL.
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
@@ -14,7 +14,7 @@ it("plays from a remembered whisper and sees another whisper without its words",
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     const actorId = "beacon.master";
     const prompts: string[] = [];
-    const { submit, sql } = await visitorFixture(
+    const { submit, sql, identity, visitors } = await visitorFixture(
       fixture,
       "planted",
       undefined,
@@ -87,7 +87,8 @@ it("plays from a remembered whisper and sees another whisper without its words",
         },
       }),
     );
-    await submit("join");
+    Object.assign(visitors, { playerNameSkeleton: (name: string) => name });
+    await submit("join", { name: "Marigold" }, null, undefined, "visitor.join");
     const whisper = (key: string, characterId: string, text: string) =>
       submit(
         key,
@@ -97,7 +98,7 @@ it("plays from a remembered whisper and sees another whisper without its words",
         "visitor.whisper",
       );
     await whisper("past", actorId, "red kite");
-    await whisper("heard", actorId, "blue heron");
+    await whisper("heard", actorId, "blue heron, says Marigold");
     await whisper("seen", "beacon.pilot", "silver bittern");
     const act = (key: string, action: object) =>
       submit(key, { action }, null, undefined, "visitor.commons");
@@ -122,12 +123,14 @@ it("plays from a remembered whisper and sees another whisper without its words",
     expect(prompts).toHaveLength(1);
     const { state, options } = JSON.parse(prompts[0]!);
     expect(JSON.parse(state).memory.filter((m: Json) => m.event === "VisitorSpeech")).toEqual([
-      expect.objectContaining({ modality: "sound", words: "blue heron" }),
+      expect.objectContaining({ modality: "sound", words: "blue heron, says visitor 1" }),
       expect.objectContaining({ modality: "sight" }),
     ]);
     expect(JSON.parse(state).memory.at(-1)).toMatchObject({
-      handling: { act: "picked up", thing: "Axe" },
+      handling: { act: "picked up", name: "visitor 1", thing: "Axe" },
     });
+    for (const known of ["Marigold", identity.personaId, identity.principalId])
+      expect(prompts[0]).not.toContain(known);
     expect(prompts[0]).not.toContain("red kite");
     expect(prompts[0]).not.toContain("silver bittern");
     expect(prompts[0]).not.toContain(PLANTED.found);

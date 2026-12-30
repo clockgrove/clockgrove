@@ -1,8 +1,11 @@
 # Fastenings in a living world
 
 The visitor policy's `fastenings` use the [pack rules](../../world-pack-sdk/docs/visitor-policy/single-player-game.md#fastenings).
-A visitor names an exit here or a reachable thing with `visitor.fasten {target}`,
+A visitor names an exit here or a reachable thing with `visitor.fasten {target, word?}`,
 `visitor.unfasten {target}` or `visitor.force {target, toolId?}`. The key must be carried.
+An exit's whole name is the exit, whatever a thing here is called. A lock with a `word`
+fastens again when `word` matches it as spoken. A wrong or missing word gets the
+clue. The record never keeps the word.
 A carried tool with `pry` doubles the push. `visitor.brace {objectId, exit}` sets down
 a carried thing against a way. Picking it up, putting it inside something,
 lifting it together, moving it away or removing it clears the brace. Returning

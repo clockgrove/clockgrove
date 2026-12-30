@@ -244,7 +244,7 @@ const operationDescriptions: Partial<Record<WorldMcpOperationTool, string>> = {
   world_enter:
     "Enter a private world by its invitation, or by privateWorldId when it is yours, open to anyone, or one you were let into. The scope names the town. On a play invitation, ask the player skipQuestion and pass their answer as allowSkip on visitor.join.",
   play_remove:
-    "Remove another player by persona id. Only the leader of a private world or the owner of a town may do so. The player leaves their belongings behind and existing invitations expire.",
+    "Remove another player, or someone who only watches, by persona id. Only the leader of a private world or the owner of a town may do so. The player leaves their belongings behind and existing invitations expire.",
   world_invite:
     "Invite people to the world you lead to play (default) or watch until validUntil (UTC). Each invitation stays open independently. Set singleUse for one admission. To readmit a removed player, pass their persona id as personId for a single-use play invitation only they can use. Set withdraw to end all invitations of this kind.",
 };

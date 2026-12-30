@@ -103,6 +103,7 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
     const seen = await play(ada, photo.thing);
     expect(seen.media.words).toBe(TOLD);
     expect(seen.perceived.join()).toContain(LAMP);
+    expect(seen.perceived.join()).toContain(" writes on ");
     const journal = `SELECT count(*) FROM clockgrove.command_receipts AS r LEFT JOIN clockgrove.events AS e
       USING (tenant_id,command_id) WHERE concat(convert_from(r.command_bytes,'UTF8'),r::text,e::text) ~ '${LAMP}|${OIL}'`;
     expect(await sql(journal)).toBe("0");

@@ -28,6 +28,8 @@ declare module "../family.js" {
     readonly elementFacts: readonly (ExaminedFact & { subject: string })[];
     readonly waterLevels: readonly import("@clockgrove/contracts").WaterReading[];
     readonly fireCues: readonly { cue: "firelight" | "smoke" | "crackling"; exit?: string }[];
+    /** Water heard from the next room; what is here is among `elementCues`. */
+    readonly waterCues: readonly { cue: "floodwater" | "splashing"; exit?: string }[];
     readonly elementCues: readonly import("@clockgrove/contracts").ElementCue[];
     readonly self: { wetness: number; warm: boolean; cold: boolean };
     readonly elements: readonly Reading[];
@@ -80,9 +82,11 @@ export const elementsLookFamily: LookFamily<"elements"> = {
           dark,
           senses,
         }).get(observerId);
+        const waterCues = impression?.waterCues.filter(({ exit }) => exit);
         const ambient = {
           ...self,
           ...(impression?.fireCues.length && { fireCues: impression.fireCues }),
+          ...(waterCues?.length && { waterCues }),
           ...(impression?.cues.length && { elementCues: impression.cues }),
           ...(impression?.waterLevels.length && { waterLevels: impression.waterLevels }),
         };

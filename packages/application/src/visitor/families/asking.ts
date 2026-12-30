@@ -26,13 +26,15 @@ import {
 } from "@clockgrove/kernel";
 import { answeredNo, heldBy, refused, settling, stayingToHelp, type VisitorAct } from "../act.js";
 import { causedEvents, followed } from "../causing.js";
-import { confirmFalls, confirming, withoutConfirmation } from "../confirming.js";
+import { confirmFalls, confirming, confirmMove, withoutConfirmation } from "../confirming.js";
+import { beforeDamage, damageNotices, recordedDamage } from "../damage.js";
 import { actsOfMove, askerAppearance, deedOfUse, perceivingActs, perceivingUse } from "../deeds.js";
 import { VISITOR_MOBILITY, VISITOR_SENSE, VISITOR_TRANSITION, VISITOR_USE } from "../events.js";
 import { endExchanges } from "../exchanges.js";
 import type { VisitorFamily, VisitorPayload } from "../family.js";
 import {
   afterSupportChange,
+  damageContact,
   frameOf,
   giftDiscovery,
   giftPasses,
@@ -170,10 +172,18 @@ function judge(
       : undefined;
   if (way && !way.ok) return { decided: way };
   const { roles } = act.request.authorityDecision.inputs;
+  const { contact } = damageContact(act);
   const decided = decideAskedAct(
     map,
     current,
-    { spaceId, personaId, senses, roles, presentPersonas },
+    {
+      spaceId,
+      personaId,
+      senses,
+      roles,
+      presentPersonas,
+      ...(contact && { contact: { ...contact, actor: { objectId: characterId } } }),
+    },
     characterId,
     asked,
     eventId,
@@ -382,6 +392,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
         deadline: decided.deadline,
         task: {
           kind: "go",
+          exit: decided.exit,
           spaceId: way!.spaceId,
           frameId: frameOf(installed, way!.spaceId),
           carried: decided.carried,
@@ -422,16 +433,28 @@ export const askingFamily: VisitorFamily<"asking"> = {
         },
       });
     }
-    const result = afterSupportChange(
-      act,
-      decided.state,
-      decided.outcome === "used" ? act.current.possessions : decided.possessions,
-      act.eventId,
-      decided.outcome === "used" && decided.transition.condition?.broken
-        ? decided.transition.targetId
-        : undefined,
-    );
+    const effects = decided.outcome === "moved" ? decided.effects : undefined;
+    const map = installedMap(installed);
+    const result = effects
+      ? ({
+          ok: true,
+          state: decided.state,
+          notices: damageNotices(map, state, decided.state, effects.changes, act.senses, act),
+        } as const)
+      : afterSupportChange(
+          act,
+          decided.state,
+          decided.outcome === "used" ? act.current.possessions : decided.possessions,
+          act.eventId,
+          decided.outcome === "used" && decided.transition.condition?.broken
+            ? decided.transition.targetId
+            : undefined,
+        );
     if (!result.ok) return refused(result);
+    const dropped = effects && named.asked.kind === "drop" && named.asked.objectId;
+    const broken = dropped
+      ? result.notices.find(({ change }) => change.objectId === dropped && change.to === "broken")
+      : undefined;
     const requested = act.request.command.payload as VisitorPayload;
     const confirmed = "confirmCommandId" in requested;
     const warning =
@@ -442,7 +465,9 @@ export const askingFamily: VisitorFamily<"asking"> = {
             { use: decided.transition.use },
             result.notices,
           )
-        : confirmFalls(act, result.notices);
+        : effects
+          ? confirmMove(act, result.notices, broken?.change.objectId)
+          : confirmFalls(act, result.notices);
     if (warning) return warning;
     const next = createWorldState({ ...result.state, revision: state.revision + 1n });
     const person = characterHolder(characterId);
@@ -508,7 +533,12 @@ export const askingFamily: VisitorFamily<"asking"> = {
         state.structure?.some((p) => p.build && p.id === action.objectId) && { fitPart: true }),
       ...stamp,
       action,
-      ...mobilityWitnesses(act, next, spaceId, action),
+      ...(broken && { prior: broken.prior }),
+      ...(effects &&
+        (effects.harm || effects.changes.length || decided.state.structure !== state.structure) && {
+          damage: recordedDamage(effects, act),
+        }),
+      ...mobilityWitnesses(act, broken ? beforeDamage(next, broken) : next, spaceId, action),
       spaceId,
       personaId,
     };

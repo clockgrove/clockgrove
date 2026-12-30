@@ -1,5 +1,6 @@
 import {
   AuthorizationRefusedError,
+  departureOf,
   homeOf,
   placesPolicyOf,
   ReadingOrderError,
@@ -91,6 +92,7 @@ export function journalRow(
   places: Places,
   takenBack: boolean,
 ): JournalEventRow {
+  const departure = departureOf(event);
   return {
     placeId: places?.get(spaceId) ?? spaceId,
     spaceId,
@@ -107,6 +109,7 @@ export function journalRow(
     causalRootActionId: event.attribution.causalRootActionId,
     ruleFiringId: event.ruleFiringId ?? null,
     decisionTraceId: event.decisionTraceId ?? null,
+    ...(departure && { departure }),
     ...(takenBack && { takenBack: true as const }),
   };
 }

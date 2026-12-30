@@ -22,7 +22,7 @@ function paint(limitMicrousd: number) {
     reader: { maxMicrousd: 26000 },
     sound: { model: "elevenlabs/eleven-text-to-sound-v3", maxMicrousd: 20000 },
     speech: { maxMicrousd: 5000 },
-    check: { maxMicrousd: 544 },
+    check: { maxMicrousd: 20000 },
   };
   const frame = execFileSync(
     process.execPath,

@@ -26,8 +26,8 @@ import { withClient } from "./world-fixture.js";
 const VISITORS = "policies/visitors.json";
 export type Body = Record<string, unknown>;
 
-/** The shared lighthouse, whose visitors may bring what `bringing` says. */
-async function lighthouse(bringing: object, mobility?: object): Promise<string> {
+/** The shared lighthouse with its visitor policy changed by `edit`. */
+export async function lighthousePack(edit: object): Promise<string> {
   const pack = await mkdtemp(path.join(tmpdir(), "media-world-"));
   onTestFinished(() => rm(pack, { recursive: true, force: true }));
   const source = path.resolve(
@@ -37,7 +37,7 @@ async function lighthouse(bringing: object, mobility?: object): Promise<string> 
   await cp(source, pack, { recursive: true });
   const file = path.join(pack, "resources", VISITORS);
   const policy = decodeResource(await readFile(file), VISITORS) as Body;
-  const bytes = encodeResource({ ...policy, bringing, ...(mobility && { mobility }) });
+  const bytes = encodeResource({ ...policy, ...edit });
   await writeFile(file, bytes);
   const manifest = JSON.parse(await readFile(path.join(pack, "manifest.json"), "utf8"));
   manifest.policies.find((entry: { path: string }) => entry.path === VISITORS).sha256 = createHash(
@@ -121,7 +121,7 @@ export async function mediaWorld(
   options: Partial<LocalWorldOptions> = {},
   mobility?: object,
 ): Promise<void> {
-  const pack = await lighthouse(bringing, mobility);
+  const pack = await lighthousePack({ bringing, ...(mobility && { mobility }) });
   const games = await mkdtemp(path.join(tmpdir(), "media-world-games-"));
   onTestFinished(() => rm(games, { recursive: true, force: true }));
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {

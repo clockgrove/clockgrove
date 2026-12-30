@@ -9,6 +9,7 @@ import {
   string,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import { guestTurnContext, spokenSession } from "./guest-talk.js";
 import { notebookPlace } from "./notebook.js";
 import type { RouteServer } from "./routes/group.js";
 import type { RuntimeScope } from "./types.js";
@@ -82,15 +83,14 @@ export async function recollection(
     });
     const observer = await conversationReader();
     const { personaId } = observer;
-    if (
-      !personaId ||
-      personaId !== context.personaId ||
-      !observer.privacyCeiling.allowedCategories.includes("conversation")
-    )
-      return reply([]);
+    if (!personaId || personaId !== context.personaId) return reply([]);
+    // Whoever may not read conversations still heard what was said aloud to them.
+    const aloud = !observer.privacyCeiling.allowedCategories.includes("conversation");
+    const participant = { ...(aloud ? guestTurnContext(observer) : observer), personaId };
     const page = await server.bindings.conversations?.((store) =>
-      store.read({ ...observer, personaId }, scope, sessionId, afterSequence, 1),
+      store.read(participant, scope, sessionId, afterSequence, 1),
     );
+    if (aloud && page && !spokenSession(page.session)) return reply([]);
     const message = page?.messages[0];
     const cue =
       message?.role === "actor" &&

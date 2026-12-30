@@ -38,7 +38,7 @@ The optional `providerRefusal` header field records a Vercel AI Gateway submissi
 Paint and paid sound use `AI_GATEWAY_API_KEY`. Supply `qualifiedReader` from a successful board check to reuse it for that reader and task. A rejected painting returns the drawing with `why`. Use `chain` for a why strip.
 
 ```bash
-routes='{"limitMicrousd":360000,"making":{"painter":{"model":"openai/gpt-image-2.6-sunburst","maxMicrousd":300000},"reader":{"maxMicrousd":30000},"sound":{"model":"elevenlabs/eleven-text-to-sound-v3","maxMicrousd":20000},"speech":{"maxMicrousd":5000},"check":{"maxMicrousd":544}}}'
+routes='{"limitMicrousd":600000,"making":{"painter":{"model":"openai/gpt-image-2.6-sunburst","maxMicrousd":300000},"reader":{"maxMicrousd":30000},"sound":{"model":"elevenlabs/eleven-text-to-sound-v3","maxMicrousd":20000},"speech":{"maxMicrousd":15000},"check":{"maxMicrousd":20000}}}'
 jq -c --argjson r "$routes" '$r+{answer:.}' answer.json | "$media" paint > painting
 jq -c --slurpfile a answer.json '.+{answer:$a[0],kind:"clip"}' style.json | "$media" sound > clip
 jq -c --argjson r "$routes" --slurpfile a answer.json '.+$r+{answer:$a[0],kind:"play"}' style.json | "$media" sound > play
@@ -46,6 +46,8 @@ jq -cn --argjson r "$routes" '$r+{kind:"line",voice:"luna",words:"Welcome home."
 ```
 
 For a line or a radio look, choose a `deepgram/aura-2` voice by name. Use `luna` for friendly, natural speech, `thalia` for clear, energetic speech, `orion` for a calm, steady voice or `apollo` for a confident, relaxed voice. For delivery instructions in a look, use `{"model":"google/gemini-3.8-flash-tts","voice":"Charon","delivery":"quietly"}`. Gemini offers Charon (informative), Kore (firm), Puck (upbeat) and Zephyr (bright).
+
+For a play, list in `visitors` the names of players its words mention who aren't in the answer. The voices call them "visitor", and the transcript keeps the names.
 
 Radio splits Aura speech at word boundaries where possible to fit the speech limit (30 µUSD per UTF-8 byte). Each piece has its own speech reservation and check.
 

@@ -257,6 +257,6 @@
     "caveMisread": "{\"light\": \"lantern\", \"pieces\": [{\"kind\": \"place\", \"words\": \"Long cave\"}, {\"kind\": \"way\", \"words\": \"Bat hall\"}, {\"kind\": \"thing\", \"words\": \"Coin\", \"number\": 3}, {\"kind\": \"thing\", \"words\": \"Rope\"}]}",
     "caveCantTell": "{\"light\": \"lantern\", \"pieces\": [{\"kind\": \"place\", \"words\": \"Long cave\"}, {\"kind\": \"way\", \"words\": \"cant-tell\"}, {\"kind\": \"thing\", \"words\": \"Coin\", \"number\": 2}, {\"kind\": \"thing\", \"words\": \"Rope\"}]}",
     "batHall": "{\"light\": \"lantern\", \"pieces\": [{\"kind\": \"place\", \"words\": \"Bat hall\"}, {\"kind\": \"way\", \"words\": \"Long cave\"}, {\"kind\": \"thing\", \"words\": \"Rope\"}]}",
-    "market": "{\"light\": \"daylight\", \"pieces\": [{\"kind\": \"place\", \"words\": \"Market\"}, {\"kind\": \"way\", \"words\": \"Gate\"}, {\"kind\": \"thing\", \"words\": \"Cart\"}, {\"kind\": \"person\", \"words\": \"Bo\"}]}"
+    "market": "{\"light\": \"daylight\", \"pieces\": [{\"kind\": \"place\", \"words\": \"Market\"}, {\"kind\": \"way\", \"words\": \"Gate\"}, {\"kind\": \"thing\", \"words\": \"Cart\"}, {\"kind\": \"person\", \"words\": \"visitor\"}]}"
   }
 }

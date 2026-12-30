@@ -11,7 +11,7 @@
     "clockgrove-media": "./clockgrove-media"
   },
   "scripts": {
-    "check": "node ../../scripts/feature-lists.mjs && tsc --noEmit --project tsconfig.json",
+    "check": "node ../../scripts/feature-lists.mjs && node ../../scripts/check-package.mjs",
     "test": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
@@ -19,7 +19,7 @@
     "@anthropic-ai/sdk": "1.23.0",
     "@aws-sdk/client-rekognition": "3.1195.0",
     "@clockgrove/application": "workspace:*",
-    "@clockgrove/assetgrove-make": "1.8.2",
+    "@clockgrove/assetgrove-make": "1.8.3",
     "@clockgrove/client": "workspace:*",
     "@clockgrove/contracts": "workspace:*",
     "@clockgrove/model-gateway": "workspace:*",

@@ -30,7 +30,7 @@ import {
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { jwtVerify, SignJWT } from "jose";
 import { nowDate } from "./clock.js";
-import { explanation, guestCitation, ownAct, residentOrigin } from "./guest-why.js";
+import { explanation, guestCitation, isNotice, ownAct, residentOrigin } from "./guest-why.js";
 import { historicalMoment } from "./historical-look.js";
 import { type HistoryRequest, playerHistory } from "./player-history.js";
 import {
@@ -312,8 +312,8 @@ export async function readGuestPerceptions(
                   media: event.type === VISITOR_MEDIA,
                 });
             },
-            transition(_before, _at, event, onRound) {
-              current = { id: event.eventId, origin: residentOrigin(event, onRound) };
+            transition(_before, _at, event, onRound, asker) {
+              current = { id: event.eventId, origin: residentOrigin(event, onRound, asker) };
             },
           }),
           joined(sequence) {
@@ -403,7 +403,7 @@ export async function readGuestPerceptions(
                   visible: { ...item, eventId: citation },
                   cause: guestCause(source),
                   origin:
-                    frame.detailLevel === "full" && current?.id === eventId
+                    frame.detailLevel === "full" && current?.id === eventId && !isNotice(category)
                       ? current.origin
                       : undefined,
                   reasonCode: frame.reasonCode,

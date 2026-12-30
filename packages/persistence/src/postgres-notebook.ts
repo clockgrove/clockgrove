@@ -39,6 +39,8 @@ export function visitorAttempts(
        LEFT JOIN clockgrove.undo_lines u ON u.tenant_id=d.tenant_id AND u.timeline_id=d.timeline_id
        WHERE d.tenant_id=$1 AND d.world_id=$2 AND d.timeline_id=$3
          AND evidence IS NOT NULL
+         -- Each of these was asked again under its own id, or never asked.
+         AND coalesce(evidence#>>'{refusal,code}', '') NOT IN ('scene-changed','options-unchanged')
          AND (u.line IS NULL OR u.line=0 OR (
            NOT EXISTS (
              SELECT FROM generate_series(1, cardinality(u.out_of_play), 2) AS bounds(i)

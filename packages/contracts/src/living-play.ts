@@ -1,3 +1,4 @@
+import { decodeNarrator } from "./narrator.js";
 import { decodeNotebookChange, decodeNotebookPage } from "./notebook.js";
 import { array, ContractDecodeError, integer, literal, record, string } from "./validation.js";
 import { decodeVisitorPlaces } from "./visitor-map.js";
@@ -45,12 +46,14 @@ export interface LivingInputs {
     operation?: "restart" | "give-up";
     privateWorldId?: string;
     confirmation?: string;
+    ticket?: string;
   };
   play_join: Entry & {
     invitation?: string;
     worldId?: string;
     worldName?: string;
     allowSkip?: boolean;
+    ticket?: string;
   };
   play_worlds: { token?: string };
   play_invite: Player & {
@@ -71,6 +74,8 @@ export interface LivingInputs {
     action?: LivingAction;
     words?: string;
     toolId?: string;
+    /** The warned command these words confirm. */
+    confirm?: string;
     targetId?: string;
     retry?: string;
     ticket?: string;
@@ -84,6 +89,7 @@ export interface LivingInputs {
     thing?: string;
     damage?: boolean;
     before?: string;
+    strip?: boolean | string;
   };
   play_hint: Player & {
     assists?: boolean;
@@ -102,7 +108,13 @@ export interface LivingInputs {
     key?: string;
   };
   play_recap: Player & { beforeAct?: string; before?: string; at?: string; map?: boolean };
-  play_notebook: Player & { about?: string; before?: string; beforeAct?: string };
+  play_notebook: Player & {
+    about?: string;
+    before?: string;
+    beforeAct?: string;
+    board?: boolean;
+    gameId?: string;
+  };
   make_pass: Player;
   use_pass: { pass: string; endOld?: boolean };
 }
@@ -168,8 +180,21 @@ const look = fields({
   speech: maybe(list(speech)),
   things: list(named),
   people: list(named),
+  residents: maybe(
+    list(
+      fields({
+        id: string,
+        name: string,
+        kind: choice("inhabitant"),
+        proper: maybe(flag),
+        article: maybe(string),
+        silent: maybe(flag),
+      }),
+    ),
+  ),
   exits: list(named),
   inventory: maybe(list(string)),
+  narrator: maybe(decodeNarrator),
 });
 const item = fields({
   eventIds: maybe(list(string)),
@@ -226,6 +251,7 @@ const joined = {
   token: string,
   personaId: maybe(string),
   howTo: maybe(string),
+  narrator: maybe(nullable(decodeNarrator)),
   look,
 };
 const world = fields({ worldId: string, timelineId: string, spaceId: string });
@@ -403,6 +429,7 @@ export const livingAnswers = {
         worldId: string,
         keeper: flag,
         lastVisit: nullable(string),
+        watching: maybe(flag),
         people: nullable(list(string)),
       }),
     ),
@@ -417,7 +444,7 @@ export const livingAnswers = {
   play_look: fields({
     ...view,
     look,
-    roster: maybe(list(fields({ id: string, name: string, leader: flag }))),
+    roster: maybe(list(fields({ id: string, name: string, leader: flag, watching: maybe(flag) }))),
   }),
   play_act: turn,
   play_why: fields({
@@ -427,6 +454,10 @@ export const livingAnswers = {
     entries: maybe(list(record)),
     changes: maybe(list(decodeNotebookChange)),
     shows: maybe(string),
+    captions: maybe(list(string)),
+    key: maybe(string),
+    alt: maybe(string),
+    reason: maybe(string),
     score: maybe(nullable(score)),
   }),
   play_hint(value: unknown, path: string) {
@@ -493,12 +524,25 @@ export const livingAnswers = {
   use_pass: joinAnswer,
 } satisfies Record<keyof LivingInputs, ReadField<object>>;
 
-/** A tool error may include the token needed to resume without creating a second identity. */
+/**
+ * A tool error may include the token needed to resume without creating a second identity. A name
+ * held for personal details carries its tickets. One refused after `play_start` made the world
+ * carries that world, to go on in it with `play_join`.
+ */
 const refusal = fields({
   error: string,
   reason: maybe(string),
   status: maybe(integer),
   token: maybe(string),
+  why: maybe(string),
+  outcome: maybe(string),
+  kinds: maybe(list(string)),
+  confirmation: maybe(string),
+  correction: maybe(string),
+  world: maybe(world),
+  worldName: maybe(string),
+  invitation: maybe(string),
+  validUntil: maybe(string),
 });
 
 export function livingRefusal(value: unknown, path: string) {

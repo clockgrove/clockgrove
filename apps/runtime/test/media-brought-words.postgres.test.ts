@@ -107,11 +107,10 @@ it("characters who perceive a brought thing recall its words quoted, and its ord
 
       const post = (path: string, fields: object) =>
         owner.request(path, { version: 1, ...owner.scope, ...fields });
-      const ask = async (actorId: string) => {
+      const ask = async (actorId: string, text = "What do you remember of the beacon?") => {
         const created = await post("/v1/runtime/conversations/create", { actorId });
         expect(created.status, JSON.stringify(created.body)).toBe(200);
         const { sessionId } = created.body as { sessionId: string };
-        const text = "What do you remember of the beacon?";
         const talk = await post("/v1/runtime/talk", { sessionId, messageId: "ask", text });
         expect(talk.status, JSON.stringify(talk.body)).toBe(200);
         const receipt = talk.body as TalkReceipt;
@@ -136,6 +135,8 @@ it("characters who perceive a brought thing recall its words quoted, and its ord
         `. I heard a recording a visitor brought; its words, ${MARKER} ${JSON.stringify(TAPE)}`,
       );
       expect(pilot.quotes).toEqual([1, 1]);
+      // Asked about it as anyone would, with no word of the place.
+      expect((await ask("beacon.master", "Did you see that photo?")).quotes).toEqual([1, 0]);
       // Once the words are erased, a character who saw the photo has none of them to recall.
       await owner.sql(
         `UPDATE clockgrove.media_items SET state='erased', words=NULL WHERE item_id='${photo}'`,

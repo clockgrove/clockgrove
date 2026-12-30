@@ -14,6 +14,7 @@ import {
 import type { JournalExecuteRequest } from "../journal.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
 import { CLOCK_POLICY_CHANGED, clockChange, UNDO, undoneClockPolicy } from "../timeline-clock.js";
+import { stillEnded } from "../visitor/ending.js";
 import { resumedContinuation } from "../world-continuation.js";
 import { placeMessageCommand, placeMessages } from "./place-message.js";
 import { appendControl, headOf } from "./record.js";
@@ -79,9 +80,13 @@ export function undoneElsewhere(
         const kept = keptThroughUndo(games, state.games, left.facts ?? []);
         const edits = discardedOrders(state.games, left.facts ?? []);
         const local = closuresHere(state, closures);
-        const restored = applyKeptClosures(
-          applyKeptPoints(forgetDiscardedOrders(state, edits.discarded), kept),
-          local,
+        const { ended } = back;
+        const restored = stillEnded(
+          applyKeptClosures(
+            applyKeptPoints(forgetDiscardedOrders(state, edits.discarded), kept),
+            local,
+          ),
+          ended,
         );
         const changed = createWorldState({ ...restored, revision });
         const fact = {
@@ -92,6 +97,7 @@ export function undoneElsewhere(
           engine: back.engine,
           kept,
           ...(local.length && { closures: local }),
+          ...(ended?.length && { ended }),
         };
         const append = appendControl(
           request,
@@ -100,7 +106,7 @@ export function undoneElsewhere(
           {
             ...clockChange(UNDO, left.clock, clockPolicy),
             revision: revision.toString(),
-            ...((kept.length || local.length || edits.discarded) && { fact }),
+            ...((kept.length || local.length || edits.discarded || ended?.length) && { fact }),
           },
           {
             changed,

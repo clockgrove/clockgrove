@@ -63,14 +63,17 @@ CREATE TRIGGER separate_attempt_words BEFORE INSERT ON clockgrove.authority_deci
   FOR EACH ROW WHEN (NEW.inputs#>>'{referee,action}' IS NOT NULL)
   EXECUTE FUNCTION clockgrove.separate_attempt_words();
 
--- A choice can leave a receipt under its own id or that of the act it chose.
+-- A choice can leave a receipt under its own id or that of the act it chose, and is asked up to three
+-- times, each under the last ask's id with ':again'.
 CREATE FUNCTION clockgrove.forget_attempt_words() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE
+  root text := regexp_replace(OLD.act_id, '(:again){0,2}(:act)?$', '');
 BEGIN
   DELETE FROM clockgrove.player_attempt_words a
     WHERE (a.tenant_id, a.world_id, a.timeline_id, a.principal_id) =
           (OLD.tenant_id, OLD.world_id, OLD.timeline_id, OLD.principal_id)
-      AND a.command_id IN (OLD.act_id, regexp_replace(OLD.act_id, ':act$', ''));
+      AND a.command_id IN (OLD.act_id, root, root||':again', root||':again:again');
   RETURN NULL;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.forget_attempt_words() FROM PUBLIC;

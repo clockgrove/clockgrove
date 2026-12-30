@@ -42,6 +42,7 @@ import {
   type GameTable,
   GameTableForgottenError,
   isClockCommand,
+  isPlaced,
   isRuleControlCommand,
   isVisitorCommand,
   JournalRevisionConflictError,
@@ -65,6 +66,7 @@ import {
   VISITOR_ANSWER,
   VISITOR_JOIN,
   VISITOR_MOVE,
+  type VisitorBody,
   visitorKey,
   visitorsJudged,
   visitorsOf,
@@ -80,6 +82,7 @@ import {
   type SpaceId,
 } from "@clockgrove/contracts";
 import { nextStepAt, passesOrder } from "./place-deadline.js";
+import { playerMentions } from "./postgres-actor-documents.js";
 import { PostgreSqlChangesetApplications } from "./postgres-changeset-applications.js";
 import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
 import type { JournalFailureStage } from "./postgres-journal.js";
@@ -1024,6 +1027,15 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             // Their body and what it carries can be taken out only where they are, and whoever is in no
             // place only where players come in, so nobody joins meanwhile.
             const home = locked.document.state.place;
+            let away = departing
+              ? undefined
+              : visitorsOf(locked.document.state)
+                  .all()
+                  .filter((p) => p.principalId === removing)
+                  .reduce<VisitorBody | undefined>(
+                    (a, b) => (a && a.turn > b.turn ? a : b),
+                    undefined,
+                  );
             if (home && !departing) {
               const { at, present, last } = await readPlayersElsewhere(
                 this.client,
@@ -1039,14 +1051,34 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 );
               }
               if (present || !home.first) throw new AuthorizationRefusedError("removal refused");
+              away ??= last;
             }
             // A voluntary leave ends presence only. An absent member still holds
-            // a right to return, but there is no second transition to record.
+            // a right to return, and what they owned, until this.
             visiting = {
               ...visiting,
               departing: departing ?? null,
+              ...(away && { away }),
               visitorAnchor: departing?.steppedOut?.returnTo ?? departing?.spaceId ?? null,
             };
+          }
+          if (permanent && caller) {
+            const { principalId, worldMembershipId, personaId } = caller;
+            const theirs = visitorsOf(locked.document.state)
+              .all()
+              .filter((p) => p.principalId === principalId);
+            const here = theirs.some((p) => isPlaced(p) || p.steppedOut);
+            // The membership lock taken first holds off a return from another place meanwhile.
+            const { present, last } =
+              here || !locked.document.state.place
+                ? { present: here, last: undefined }
+                : await readPlayersElsewhere(this.client, place, principalId);
+            if (!present && (theirs.length || last))
+              visiting = {
+                ...visiting,
+                departing: null,
+                away: { principalId, worldMembershipId, personaId },
+              };
           }
           const taken = back?.takenBack;
           let returned: { memberRoom: SpaceId; anchor: SpaceId } | undefined;
@@ -1292,10 +1324,15 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               )
             )
               throw error;
-            if (error instanceof CharactersPrepared && !physicalBranch && error.remember?.length) {
+            if (error instanceof CharactersPrepared) {
               // Resolve outside the transaction with the same private snapshot as the menu.
-              const memory = await readCharacterMemory(this.client, place, error.remember);
-              return new CharactersPrepared(error.recorded, () => error.resolve(memory));
+              const memory =
+                !physicalBranch && error.remember?.length
+                  ? await readCharacterMemory(this.client, place, error.remember)
+                  : undefined;
+              // A memory can name a player who is now in another place of the world.
+              const players = await playerMentions(this.client, place);
+              return new CharactersPrepared(error.recorded, () => error.resolve(memory, players));
             }
             return error;
           }
@@ -1893,6 +1930,27 @@ async function readDeedEvidence(
     if (error instanceof ContractDecodeError || error instanceof TypeError) return "malformed-row";
     throw error;
   }
+}
+
+/**
+ * The deeds and ties one resident holds now, for its own answer to who speaks to it. Read as the
+ * world owner: the caller tells the visitor only what the resident says.
+ */
+export async function readResidentDeeds(
+  client: PostgreSqlClient,
+  authorization: RuntimeAuthorizationContext,
+  key: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
+  actorId: string,
+) {
+  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
+    const branch = await client.query(
+      "SELECT 1 FROM clockgrove.fork_manifests WHERE tenant_id = $1 AND world_id = $2 AND branch_timeline_id = $3",
+      [key.tenantId, key.worldId, key.timelineId],
+    );
+    return asWorldOwner(client, authorization, key, () =>
+      readDeedEvidence(client, key, [actorId], branch.rows.length > 0),
+    );
+  });
 }
 
 async function learnedVersions(

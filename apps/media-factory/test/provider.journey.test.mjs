@@ -1,9 +1,10 @@
 // test-tier: 0
 // test-seconds: 3
-// test-claim: Only refused submissions are free, including a refusal partway through a voice job.
+// test-claim: Only refused submissions are free, even partway through a voice job, and finished media drops provider metadata.
+import sharp from "sharp";
 import { afterEach, expect, test, vi } from "vitest";
 import wavefile from "wavefile";
-import { assetgroveMaker } from "../src/adapters/assetgrove.ts";
+import { assetgroveMaker, localMixer } from "../src/adapters/assetgrove.ts";
 import { budget } from "../src/budget.ts";
 import { run } from "../src/jobs.ts";
 import { makingJobs } from "../src/making.ts";
@@ -15,7 +16,7 @@ const making = {
   reader: { maxMicrousd: 30000 },
   sound: { model: "elevenlabs/eleven-text-to-sound-v3", maxMicrousd: 20000 },
   speech: { maxMicrousd: 5000 },
-  check: { maxMicrousd: 544 },
+  check: { maxMicrousd: 20000 },
 };
 const paid = { making, limitMicrousd: 360000 };
 const credit = {
@@ -125,7 +126,7 @@ test("the first line stays billed when the next line or its check is refused", a
         }),
       );
     vi.stubGlobal("fetch", send);
-    const account = budget(10000);
+    const account = budget(check ? 21000 : 10000);
     const desk = jobs(account);
     const spoken = await desk.speak(check ? [line] : [line, line], options);
     const result = check ? await desk.checkLine(spoken.value[0], options) : spoken;
@@ -134,4 +135,29 @@ test("the first line stays billed when the next line or its check is refused", a
     expect(account.spent()).toBe(1000);
     expect(account.bill).toEqual({ providerRefusal: "credit" });
   }
+});
+
+test("a finished picture or sound carries the AI mark but not the prompt its provider wrote in it", async () => {
+  const prompt = "Paint Ann hiding the key.";
+  const blank = sharp({ create: { width: 8, height: 8, channels: 3, background: "red" } });
+  const xmp = `<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="">${prompt}</rdf:Description></rdf:RDF></x:xmpmeta>`;
+  for (const type of ["png", "jpeg", "webp"]) {
+    const image = blank.clone().withExif({ IFD0: { ImageDescription: prompt } });
+    const bytes = await image.withXmp(xmp).toFormat(type).toBuffer();
+    expect(bytes.includes(prompt)).toBe(true);
+    const media = { bytes, mediaType: "image/" + type };
+    const desk = jobs(budget(300000), async () => ({ requestId: "r", costUsd: 0.04, media }));
+    const made = await desk.make({ kind: "image", prompt }, options);
+    const finished = Buffer.from(made.value.bytes);
+    expect((await sharp(finished).metadata()).format).toBe(type);
+    expect(finished.includes(prompt)).toBe(false);
+    expect(finished.includes("trainedAlgorithmicMedia")).toBe(true);
+  }
+  const wav = new wavefile.WaveFile();
+  const samples = Int16Array.from({ length: 24000 }, (_, i) => 3000 * Math.sin(i / 10));
+  wav.fromScratch(1, 24000, "16", samples);
+  wav.set_PMX(xmp);
+  const parts = [{ id: "a", file: "a", role: "effect", start: 0, name: "Rain" }];
+  const mixed = await localMixer().mix(parts, new Map([["a", wav.toBuffer()]]), options);
+  expect(Buffer.from(mixed.bytes).includes(prompt)).toBe(false);
 });

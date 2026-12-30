@@ -50,7 +50,6 @@ import {
   clashOf,
   findEntity,
   gameFactOf,
-  parseHoldFact,
   parseVisitorAmountFact,
   parseWayFact,
   reduceWorldEvent,
@@ -68,7 +67,7 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import type { SceneFeedRequest } from "./scene-feed.js";
-import { claimedThing, contactOf } from "./scene-friends.js";
+import { claimedThing, contactOf, friendFact } from "./scene-friends.js";
 
 const physical = new Set<string>(WORLD_KERNEL_EVENT_TYPES);
 
@@ -251,18 +250,23 @@ export async function* sceneHistory(
   onComplete?.(state);
 }
 
-/** The sources of a burn or pour, including those nested in a visitor act. */
+/** The sources of a burn, pour or recipe, including those nested in a visitor act. */
 function spentFuel(event: StoredEvent, physical?: WorldEvent): readonly string[] {
   if (physical?.type === "amount.settled" && physical.payload.change === "use")
     return [physical.payload.objectId];
   if (physical?.type === "amount.joined" || physical?.type === "resource.transferred")
     return [physical.payload.fromObjectId];
+  if (physical?.type === "amount.made") return physical.payload.used.map((each) => each.objectId);
   if (event.type !== VISITOR_COMMONS) return [];
   const { fact } = event.payload as { fact?: { action?: string } };
   if (fact?.action !== "amounts") return [];
   return (
     parseVisitorAmountFact(fact)?.changes.flatMap(({ type, payload }) =>
-      type === "amount.joined" || type === "resource.transferred" ? [payload.fromObjectId] : [],
+      type === "amount.joined" || type === "resource.transferred"
+        ? [payload.fromObjectId]
+        : type === "amount.made"
+          ? payload.used.map((each) => each.objectId)
+          : [],
     ) ?? []
   );
 }
@@ -299,12 +303,12 @@ const isShown = ({ type, payload }: StoredEvent) =>
   (type === VISITOR_COMMONS &&
     ((payload as { fact?: { kind?: string } }).fact?.kind === "gift" ||
       parseWayFact((payload as { fact?: unknown }).fact) !== undefined ||
-      parseHoldFact((payload as { fact?: unknown }).fact)?.action === "release-holds" ||
       recallFactOf((payload as { fact?: unknown }).fact) !== undefined ||
       gameEndingOf(payload) !== undefined ||
       roundNewsOf(payload) !== undefined ||
       turnOpening(payload) !== undefined ||
       contactOf(payload) !== undefined ||
       claimedThing(payload) !== undefined ||
+      friendFact(payload) !== undefined ||
       clashOf(payload) !== undefined)) ||
   (type === VISITOR_REFEREE && (payload as VisitorRefereePayload).effect.transition !== undefined);

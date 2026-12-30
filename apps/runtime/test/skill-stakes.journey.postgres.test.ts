@@ -4,13 +4,13 @@
 // test-claim: A living client sees skill stakes, a warning and a missing piece without confirming the act.
 import { expect, expectTypeOf, it } from "vitest";
 import { LivingWorldClient } from "../../../packages/client/src/index.js";
-import { guestWorlds } from "./guest-shared-world.js";
+import { guestWorlds, journalOf } from "./guest-shared-world.js";
 
 it("previews a warned strike with one result blocked by a private hand", async ({
   onTestFinished,
 }) => {
   const pieces = ["secret-elm", "secret-ash"];
-  const { client, call } = await (await guestWorlds(onTestFinished))("stakes", true, undefined, {
+  const world = await (await guestWorlds(onTestFinished))("stakes", true, undefined, {
     time: "play",
     policy: ({ entities }) => ({
       entities: entities.map((item) =>
@@ -69,6 +69,7 @@ it("previews a warned strike with one result blocked by a private hand", async (
       ],
     }),
   });
+  const { client, call } = world;
   const { token } = (await call("play_join")).value;
   const started = (await call("play_act", { token, action: { kind: "game-start", game: "craft" } }))
     .value;
@@ -80,6 +81,25 @@ it("previews a warned strike with one result blocked by a private hand", async (
     targetId: "beacon.desk",
     use: "strike",
   };
+  const { head } = journalOf(world);
+  const before = await head();
+  expect(before).toBeDefined();
+  for (const [name, args, reason] of [
+    ["shared_try", { ...strike, result: "fair", exit: "up" }, "use does not take exit."],
+    ["shared_order", { act: "hear", place: "beacon.gallery" }, "hear does not take place."],
+    [
+      "shared_carry",
+      { act: "pickup", thingId: strike.thingId, toId: "beacon.master" },
+      "pickup does not take toId.",
+    ],
+  ] as const) {
+    expect(await call(name, { token, ...args })).toMatchObject({
+      error: true,
+      value: { status: 422, error: "invalid_tool_input", reason },
+    });
+  }
+  expect(await head()).toEqual(before);
+
   const living = new LivingWorldClient(client);
   const preview = await living.act(token, {
     action: { kind: "try", ...strike, result: "preview" },

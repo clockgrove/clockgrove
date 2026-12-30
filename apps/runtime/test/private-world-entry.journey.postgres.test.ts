@@ -107,7 +107,6 @@ it("starts a world by /mcp and HTTP, and lets in only whom its entry says", asyn
     ["shared_say", { text: "May I?" }],
     ["shared_go", { exit: "north" }],
     ["shared_attempt", { text: "Open the door." }],
-    ["shared_leave", {}],
   ] as const)
     expect(await call(tool, { token: watching, ...args }), tool).toMatchObject({ error: true });
   const said = await post(
@@ -116,6 +115,8 @@ it("starts a world by /mcp and HTTP, and lets in only whom its entry says", asyn
     watching,
   );
   expect(said.ok).toBe(false);
+  expect(await call("shared_leave", { token: watching })).toMatchObject({ error: false });
+  expect(await call("shared_look", { token: watching })).toMatchObject({ error: true });
 
   // Leaving gives up the place, and a player may come back.
   const left = await call("shared_leave", { token: friend.value.token });
@@ -180,6 +181,6 @@ it("starts a world by /mcp and HTTP, and lets in only whom its entry says", asyn
   });
   expect(await signedIn("world_enter", { invitation })).toMatchObject({
     code: "authorization_refused",
-    reason: "That invitation is not to a world you can enter now.",
+    reason: "That invitation was withdrawn. Ask for a new one.",
   });
 }, 120_000);

@@ -45,10 +45,14 @@ for (const name of ["fasten", "unfasten", "force"]) {
       name === "force"
         ? "Force a way or thing, optionally with a pry tool."
         : name === "fasten"
-          ? "Fasten a way or thing."
+          ? "Fasten a way or thing, with its word when a word fastens it."
           : "Unfasten a way or thing.",
-    properties: { target: text, ...(name === "force" && { toolId: text }) },
-    optional: name === "force" ? ["toolId"] : [],
+    properties: {
+      target: text,
+      ...(name === "force" && { toolId: text }),
+      ...(name === "fasten" && { word: { ...text, maxLength: 512 } }),
+    },
+    optional: name === "force" ? ["toolId"] : name === "fasten" ? ["word"] : [],
     run: (shared, { token, ...fields }) => shared.act(String(token), name, fields),
   });
 }
@@ -146,20 +150,23 @@ definePlayTool({
   keyed: true,
   opens: true,
   turns: true,
-  description: `Do one thing, in words or as data. words: what the player says they do, in their exact words; a unique phrase from look.care or look.holdChoices runs directly, otherwise an AI picks the one act this world allows that fits, or none does and nothing happens. With words, toolId or targetId from a look limits the choice to strikes using that tool or on that target. Pass both to fix the pair. action: send a complete choice from \`may.act\` unchanged, or fill a form from optional \`may.inputs\` with the player's choices. Optional \`may.refused\` lists senses to try for an authored refusal. Pass either words or action. Use the list to choose and check an act. As a storyteller, do not read out a use the player hasn't thought of unless they ask for help. For confirmation-required, tell the player the reason and only on their yes repeat the action with its confirm. ${inPlay(COMMONS)} Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, and what the player perceived since your last call. A \`waiting\` outcome is for an act that starts once an earlier one ends: it is done then, once, so never send it again; \`look.acts\` says how its \`id\` turned out. A \`pending\` outcome was not answered: pass its retry alone to ask again, or a talk's words again with its talkId; the world acts at most once. After a personal-details refusal, tell the player what it says and send nothing more, unless they choose to share the detail or say the refusal was wrong: then send the same again with its confirmation or correction as ticket.${OPENS}`,
+  description: `Do one thing, in words or as data. words: what the player says they do, in their exact words; a unique phrase from look.care or look.holdChoices runs directly, otherwise an AI picks the one act this world allows that fits, or none does and nothing happens. With words, toolId or targetId from a look limits the choice to strikes using that tool or on that target. Pass both to fix the pair. action: send a complete choice from \`may.act\` unchanged, or fill a form from optional \`may.inputs\` with the player's choices. Optional \`may.refused\` lists senses to try for an authored refusal. Pass either words or action. Use the list to choose and check an act. As a storyteller, do not read out a use the player hasn't thought of unless they ask for help. For confirmation-required, tell the player the reason and only on their yes repeat the action with its confirm, or the same words with confirm beside them. ${inPlay(COMMONS)} Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, and what the player perceived since your last call. A \`waiting\` outcome is for an act that starts once an earlier one ends: it is done then, once, so never send it again; \`look.acts\` says how its \`id\` turned out. A \`pending\` outcome was not answered: pass its retry alone to ask again, or a talk's words again with its talkId; the world acts at most once. After a personal-details refusal, tell the player what it says and send nothing more, unless they choose to share the detail or say the refusal was wrong: then send the same again with its confirmation or correction as ticket.${OPENS}`,
   properties: {
     token: text,
     words: text,
     action: { oneOf: actSchemas },
     toolId: text,
     targetId: text,
+    confirm: text,
     retry: text,
     ticket,
   },
-  optional: ["words", "action", "toolId", "targetId", "retry", "ticket"],
-  async run(shared, { token, words, action, toolId, targetId, retry }, context) {
+  optional: ["words", "action", "toolId", "targetId", "confirm", "retry", "ticket"],
+  async run(shared, { token, words, action, toolId, targetId, confirm, retry }, context) {
     if ([words, action, retry].filter((given) => given !== undefined).length !== 1)
       throw refuse("Pass words, an action or a retry: one of them.");
+    if (confirm !== undefined && words === undefined)
+      throw refuse("Pass confirm beside words, or inside the action it confirms.");
     if (toolId !== undefined || targetId !== undefined) {
       if (words === undefined) throw refuse("Pass toolId or targetId only with words.");
       return shared.act(token, "referee", {
@@ -167,17 +174,19 @@ definePlayTool({
         onlyNamed: true,
         ...(toolId !== undefined && { toolId }),
         ...(targetId !== undefined && { targetId }),
+        ...(confirm !== undefined && { confirmCommandId: confirm }),
       });
     }
     if (retry !== undefined) return sharedRetry(shared, token, retry, context.member?.subject);
     const unavailable = action && (await unavailableCare(shared, token, action));
     if (unavailable) return unavailable;
     const choice = action ??
-      (words
+      (words && confirm === undefined
         ? ((await holdWords(shared, token, words)) ?? (await careWords(shared, token, words)))
         : undefined) ?? {
         kind: "attempt",
         text: words,
+        ...(confirm !== undefined && { confirm }),
       };
     const { kind: name, ...fields } = choice;
     if (typeof name !== "string") throw refuse("Unknown act.");

@@ -15,17 +15,19 @@ person may keep and when an idle one is deleted: [kept worlds](kept-worlds.md).
 ## Over HTTP
 
 Each body has `version: 1`, a scope and the fields below. The caller needs `runtime:world-command` in
-the scope. For `list`, `start` and `enter` alone, `runtime:private-world-entry` suffices. For `list`, `start`, `enter` and `rule` the scope is the town's; for `invite` and `carryover`, the private world's. For `remove`, name the world the player is leaving.
+the scope. For `list`, `start` and `enter` alone, `runtime:private-world-entry` suffices. For `list`, `start`, `enter` and `rule` the scope is the town's; for `invite` and `carryover`, the private world's. For `roster`, `remove` and `leave`, name the world concerned.
 
 | `POST /v1/runtime/private-worlds/…` | Fields | Answer |
 | --- | --- | --- |
-| `list` | none | `worlds` with name, worldId, timelineId, spaceId, keeper and lastVisit |
+| `list` | none | `worlds` with name, worldId, timelineId, spaceId, keeper, lastVisit and `watching: true` for a watcher |
+| `roster` | none | `roster` with id, name and leader in join order. The leader also gets watchers, with `watching: true` |
 | `start` | `key`, `entry?`, `time?` | `world` (its scope), `worldName`, `as`, `entry`, `invitation` and `validUntil` unless alone |
 | `start` | `operation`, `privateWorldId`, `confirmation?` | See below |
 | `enter` | `invitation` or `privateWorldId` | `world`, `worldName`, `as`, `entry` |
 | `carryover` | `gameId`, `text` | `ok` |
 | `invite` | `kind?`, `withdraw?` | `kind`, plus `invitation` and `validUntil` or `withdrawn: true` |
 | `remove` | `personId` | `removed` |
+| `leave` | none | `left`. Ends the caller's own watch and needs `runtime:world-observe`. Players send `visitor.leave` |
 | `rule` | `worldsPerPerson`, `guestIdleDays?`, `personIdleDays?`, `guestLimit?` | `ok` |
 
 - `entry` says who may enter: `anyone` with entry rights, those `invited` (the default), or `one`
@@ -38,10 +40,18 @@ the scope. For `list`, `start` and `enter` alone, `runtime:private-world-entry` 
   Withdrawal ends all of that kind. Existing members stay. A full world refuses new play invitations
   (`world-full`). A stopped game refuses both kinds (`world-over`). Earlier invitations still work and
   joining players see `over` and `gameOver`. A refused join, including a name rejected before recording the command, cancels a newcomer's membership and releases any single-use reservation.
-  Retry with the invitation and town token.
+  Retry with the invitation and town token. Whoever reserved a single-use invitation can finish an interrupted join with it.
+  A refused `invitation` says `why`: `lapsed`, `withdrawn`, `used`, `cancelled` by a removal, `addressed` to someone else or `unknown`.
+  Ended invitations are kept for this until a day after their 24 hours, then deleted when the next is issued.
 - A player can send `permanent: true` on `visitor.leave` to give up return rights across all places. Another player must remain to lead.
   Even with `anyone`, only a play invitation issued after departure admits that person again.
-  Their token still identifies them when presenting the new invitation.
+  Their token still identifies them when presenting the new invitation. Someone already away can send it too.
+- Leaving for good and being removed end the stay in every place. Whoever returns keeps their name and persona
+  id and starts with nothing learned, no tiredness and fresh needs. What they held lies where they stood. What
+  they owned is nobody's, and permissions they gave or got, their skip permission, hint setting, media agreement
+  and saved point end. The owner's journal rows show it as `departure {personaId, forGood, by?}`, with `by` the
+  remover's persona id. An ordinary leave keeps all of this.
+  A starter who left for good and repeats the start key is refused with `world-left`.
 - Only the leader may invite or remove another player by persona id. The starter leads until leaving.
   Then the earliest remaining joiner leads, counting from each player's latest join. Stepping out
   preserves that place. The original keeper still spends the quota slot. A player's look gives
@@ -49,8 +59,8 @@ the scope. For `list`, `start` and `enter` alone, `runtime:private-world-entry` 
   Town removal stays with the owner. Removal ends all invitations. Even in an open world the removed player needs a later single-use play invitation addressed to their persona with `personId`.
 - `rule` is the town owner's. Until it is set, nobody may start a world.
 
-Refusals: 409 `world-start-rule-unset`, `world-limit-reached`, `time-not-offered`, `key-used` or `one-person`; 403 `not-invited`, which
-doesn't say why, or `not-yours`.
+Refusals: 409 `world-start-rule-unset`, `world-limit-reached`, `time-not-offered`, `key-used`, `world-left` or `one-person`; 403 `not-invited`, which
+doesn't say why of a `privateWorldId`, or `not-yours`; 409 `not-watching`.
 
 ## Starting again or giving up
 
@@ -67,7 +77,9 @@ A stale confirmation or an unauthorized request gets 409 `change-refused`.
 - If the keeper gets `status: "waiting"`, each other player must ask for restart on the same
   world and confirm with their own answer. This returns `agreed`. The keeper repeats their
   confirmation to finish. Further play, including conversation, or a change of players requires a fresh question.
-  Watchers and overseeing owners have no vote.
+  Watchers and overseeing owners have no vote. Until they agree, each player's look shows
+  `restart: { askedBy, privateWorldId, answer }`, and one who is away and agreed to `skip`
+  [news](world-news.md#what-a-world-offers) gets one signal.
 - Give-up returns `given-up`. Only the keeper confirms. Everyone loses access immediately.
   The [expiry sweep](kept-worlds.md#expiry) deletes the contents.
 
@@ -128,7 +140,8 @@ The town's owners oversee it from the start: they have their views of the town t
 it, and act or talk there only once invited or if `anyone` may enter.
 
 A watcher stands at the pack's entry place and perceives what anyone standing there would. They can
-do no act and talk to nobody, are not seen, and take no player's place. An owner who watches keeps
+do no act and talk to nobody, are not seen, and take no player's place. Only the leader learns who watches, and can remove them like a player.
+A watcher's `play_leave` ends their watch. An open watch invitation lets them back. An owner who watches keeps
 their views. An invitation to play makes either a player.
 
 A play invitation asks `skipQuestion` at entry. Where time moves with play, ask the player whether

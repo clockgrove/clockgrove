@@ -1,10 +1,28 @@
 // test-tier: 1
 // test-seconds: 47.1
-// test-claim: Guest why distinguishes resident acts, protects cues and identifies the player's causes.
+// test-claim: Guest why distinguishes resident acts, tells who asked for one only to those who heard, protects cues and identifies the player's causes.
 // test-reason: Uses the guest MCP server, recorded events and PostgreSQL scene replay.
 import { expect, it } from "vitest";
-import { guestWorlds, journalOf } from "./guest-shared-world.js";
-import { hall, keeper } from "./living-play.js";
+import { guestWorlds, journalOf, visitor } from "./guest-shared-world.js";
+import { gallery, hall, hammer, keeper } from "./living-play.js";
+
+// Leave the keeper free for rounds instead of seeking food.
+const still = {
+  hungerWeight: 0,
+  utility: {
+    schemaVersion: 1,
+    scorer: "clockgrove.routine-utility",
+    scorerVersion: 1,
+    biteQuantity: 1,
+    expectationWeight: 0,
+    hungerReliefPerUnit: 1000,
+    perceptionRange: 5000n,
+    thirstReliefPerUnit: 1000,
+    thirstWeight: 0,
+    travelWeight: 2000,
+    unitsPerSecond: 1000n,
+  },
+};
 
 it("explains only the acts and reasons this player could notice", async ({ onTestFinished }) => {
   const start = await guestWorlds(onTestFinished);
@@ -14,23 +32,7 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
     modelsOff: true,
     bell: true,
     decisionAndTideIntervalMs: 600000n,
-    // Leave the keeper free for rounds instead of seeking food.
-    behavior: {
-      hungerWeight: 0,
-      utility: {
-        schemaVersion: 1,
-        scorer: "clockgrove.routine-utility",
-        scorerVersion: 1,
-        biteQuantity: 1,
-        expectationWeight: 0,
-        hungerReliefPerUnit: 1000,
-        perceptionRange: 5000n,
-        thirstReliefPerUnit: 1000,
-        thirstWeight: 0,
-        travelWeight: 2000,
-        unitsPerSecond: 1000n,
-      },
-    },
+    behavior: still,
     policy: {
       livingOnly: true,
       carrying: true,
@@ -133,4 +135,103 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
   });
   expect(await open(token, departure[0].eventId)).toEqual(departure);
   expect(await open(token, await last("character.arrived"))).toEqual([]);
+});
+
+it("tells who asked a resident only to those who heard, and a seated one's own move", async (ctx) => {
+  const axe = "beacon.axe-01";
+  const { call } = await (await guestWorlds(ctx.onTestFinished))("asked", true, undefined, {
+    time: "play",
+    behavior: still,
+    modelsOff: true,
+    policy: ({ entities, spaces }) => ({
+      livingOnly: true,
+      entities: entities.map((item) => ({
+        ...item,
+        ...(item.id === hammer && { media: { kind: "film", description: "A gull." } }),
+        ...(item.id === axe && { light: true }),
+        ...(item.id === keeper && { manner: { heeds: ["go", "light", "take"] } }),
+      })),
+      spaces: spaces.map((room) => (room.id === gallery ? { ...room, dark: true } : room)),
+      games: [
+        {
+          id: "film",
+          name: "Film",
+          about: "Leave the film.",
+          start: { on: "world" },
+          players: { min: 1, max: 2 },
+          turns: {
+            pieces: [hammer],
+            acts: ["take", "drop"],
+            leaveOnExit: false,
+            characters: [
+              {
+                actorId: keeper,
+                fallback: ["take", "drop"],
+                moves: [
+                  {
+                    type: "visitor.mobility",
+                    payload: { action: { kind: "drop", objectId: hammer } },
+                  },
+                ],
+              },
+            ],
+            phases: [{ id: "duel", rule: "ordered", end: { count: 2 } }],
+          },
+          endings: [
+            {
+              id: "broken",
+              name: "Broken",
+              how: "Break it.",
+              says: "Broken.",
+              when: { is: "thing-state", thing: hammer, state: "broken" },
+              result: "win",
+              others: "loss",
+            },
+          ],
+        },
+      ],
+    }),
+  });
+  const run = async (name: string, args: object) => (await call(name, { ...args })).value;
+  const ada = await run("play_start", {});
+  const { token } = ada;
+  const gameId = (await run("shared_games", { token })).playing[0].id;
+  const why = async (
+    token: string,
+    text: string,
+    items: { text: string; eventIds: string[] }[],
+  ) => {
+    const eventIds = items.find((item) => item.text === text)?.eventIds;
+    expect(eventIds, JSON.stringify(items)).toBeDefined();
+    return (await run("play_why", { token, eventIds })).events[0].why.explanation;
+  };
+  const { items } = await run("shared_commons", { token, gameId, kind: "game-pass" });
+  expect(await why(token, "Keeper drops Hammer.", items)).toBe("It was their choice.");
+  expect(await run("play_why", { token, thing: hammer })).toMatchObject({
+    by: { id: keeper, name: "Keeper", kind: "inhabitant" },
+  });
+  const join = (name: string) => run("play_join", { invitation: ada.invitation, name });
+  const bo = await join("Bo"),
+    cy = await join("Cy");
+  await run("play_act", { token: cy.token, action: { kind: "go", exit: "north" } });
+  const ask = async (fields: object) => {
+    const action = { kind: "ask", characterId: keeper, ...fields };
+    const { outcome, items } = await run("play_act", { token, action });
+    expect(outcome, JSON.stringify(outcome)).toMatchObject({
+      status: "committed",
+      answer: { outcome: "done" },
+    });
+    return items;
+  };
+  await ask({ act: "light", thingId: axe });
+  const taken = await ask({ act: "take", thingId: axe });
+  await ask({ act: "go", exit: "north" });
+  const seen = async (token: string) => (await run("play_look", { token })).items;
+  expect(await why(token, "Keeper takes Axe.", taken)).toBe("You asked them to.");
+  expect(await why(bo.token, "Keeper takes Axe.", await seen(bo.token))).toBe(
+    `${visitor(ada.personaId).name} asked them to.`,
+  );
+  // Cy sees the light come in, from a room where the asking was not heard.
+  const light = "Keeper carries a light in. Light reaches you now.";
+  expect(await why(cy.token, light, await seen(cy.token))).toBeUndefined();
 });

@@ -67,6 +67,15 @@ export function cancelWaits(
   );
 }
 
+/** Whoever left for good asks for nothing and permits nothing any more. */
+export function forgetChoices(clock: TimelineClockPolicy, principalId: string) {
+  if (!clock.skip?.some((vote) => vote.principalId === principalId)) return clock;
+  return updated(
+    clock,
+    clock.skip.filter((vote) => vote.principalId !== principalId),
+  );
+}
+
 /** A permission change alone never proposes a destination. It can release an existing request. */
 export function proposeSkip(
   clock: TimelineClockPolicy,

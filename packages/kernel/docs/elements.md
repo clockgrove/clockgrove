@@ -68,6 +68,7 @@ spilled. Scene replay resolves each witness separately, including the last
 lit view before extinction. Interval changes such as burnout reach everyone
 who perceives them, including the actor, through the scene feed.
 A witness with sight gets a room light change once even when the contact is hidden.
+Part of a divided amount keeps the material, dampness, heat and burning of the whole.
 Resolve broken pieces by their current individual handles. Record sun and cold
 effects before fire spreads. A holder can feel drying, warming and cooling.
 Freezing and the loss of visible soaking also show to local witnesses.
@@ -88,7 +89,9 @@ or internal burn counters.
 ## What reaches a witness
 
 An active, exposed material fire lights its room and the direct neighbours in
-`lights`, like a visitor's lamp. Contained flames do not light a room. Shallow
+`lights`, like a visitor's lamp. A contained flame lights the room of its outermost
+holder only while every container around it stands open. Its smoke and crackling
+reach that room even through a shut lid. Shallow
 or deep standing water counts as a flooded place even without tracked things.
 Spilling a measure does not change the water level.
 
@@ -96,18 +99,19 @@ When a hold ignites fuel and at each `elements.changed` boundary the audience re
 source pose and water at the room origin. Firelight uses sight,
 the smell of smoke uses smell, and crackling and splashing use sound. Water is
 visible in lit rooms. A fire consumed during that interval still gives
-a final impression. Sound can cross an open exit at reduced detail. Each sense
-uses its own range, weather, occlusion, attention and access checks.
+a final impression. A resident hears through an open exit at reduced detail. A visitor
+senses the glow, smoke and crackling of a fire through it in full, and hears splashing.
+Each sense uses its own range, weather, occlusion, attention and access checks.
 
 Each actor gets at most one perception per event. Only full observations name
 cues. A visitor's look lists current `elementCues` and scene replay describes
-the event through the visitor's available senses. Without a perception policy
-a visitor senses fire through one open way as in the turn game, and hears
-splashing through one open way. No cue names a fuel, its owner or its setter.
+the event through the visitor's available senses, with or without a perception
+policy. No cue names a fuel, its owner or its setter.
 
 A visitor's `fireCues` pair each full cue with the first open local exit toward
 its source, omitted for a fire here. Several fires through the same way share
-a cue. Joining starts a fresh impression. Walking resets the comparison for
+a cue. `waterCues` name the exit of splashing heard from the next room.
+Joining starts a fresh impression. Walking resets the comparison for
 all fires except those the visitor carries. Each subsequent event reports only
 cues new to this observer since the preceding state, including when a fire
 moves or a way opens. Looks continue to show all current cues.

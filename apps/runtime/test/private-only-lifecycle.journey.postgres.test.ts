@@ -36,10 +36,17 @@ it("restarts with consent and gives up the replacement while town is closed", as
   expect(confirmation).toBeTruthy();
   const yes = { ...restart, confirmation };
   expect((await play(yes)).status).toBe("waiting");
+  const asked = async (token: string) => (await call("play_look", { token })).value.look.restart;
+  expect(await asked(first.token)).toBeUndefined();
+  expect(await asked(friend.token)).toMatchObject({ askedBy: expect.any(String), privateWorldId });
+  const { invitation } = (await call("play_invite", { token: first.token, kind: "watch" })).value;
+  const watcher = (await call("play_join", { invitation })).value;
+  expect(await asked(watcher.token)).toBeUndefined();
   const ticket = (await play(vote)).confirmation;
   expect(ticket).toBeTruthy();
   expect(ticket).not.toBe(confirmation);
   expect((await play({ ...vote, confirmation: ticket })).status).toBe("agreed");
+  expect(await asked(friend.token)).toBeUndefined();
   const fresh = await play(yes);
   expect(fresh.world.worldId).not.toBe(privateWorldId);
   expect((await play(yes)).world).toEqual(fresh.world);

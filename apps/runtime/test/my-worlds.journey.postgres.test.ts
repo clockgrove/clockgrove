@@ -37,6 +37,14 @@ it("finds and carries only the player's worlds by name", async () => {
   const guest = "reader";
   const friend = await text("play_join", { guest, invitation: first.invitation, name: "Ben" });
   const mine = async (token: string) => play("play_worlds", { token });
+  // Whoever only watches finds the world too, until they leave it.
+  const { invitation } = await play("play_invite", { token, kind: "watch" });
+  const { token: watcher } = await play("play_join", { invitation });
+  const watched = { worldId: first.world.worldId, keeper: false, watching: true };
+  expect((await mine(watcher)).worlds).toMatchObject([watched]);
+  expect((await play("play_leave", { token: watcher })).outcome.status).toBe("committed");
+  expect((await mine(watcher)).worlds).toEqual([]);
+  expect((await call("play_look", { token: watcher })).error).toBe(true);
   const listed = await mine(second.token);
   expect(listed).toMatchObject({
     private: true,

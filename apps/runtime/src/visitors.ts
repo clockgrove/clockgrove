@@ -1,5 +1,5 @@
 import { AuthorizationRefusedError, type InstalledVisitorPolicy } from "@clockgrove/application";
-import type { BringingPolicy, MediaKind } from "@clockgrove/contracts";
+import type { BringingPolicy, MediaKind, Narrator } from "@clockgrove/contracts";
 import {
   type VisitorBody,
   type VisitorCrossing,
@@ -143,6 +143,10 @@ export function installedVisitors(
   }
   throw new AuthorizationRefusedError(VISITOR_DENIED);
 }
+
+/** The voices the pack offers its players, as a look and a turn tell them. */
+export const narratorOf = (policy: VisitorMap): { readonly narrator?: Narrator } =>
+  "narrator" in policy ? { narrator: policy.narrator as Narrator } : {};
 
 /** A map read sees only the local room afresh. The rest comes from the visitor's own history. */
 export function visitorPlaces(

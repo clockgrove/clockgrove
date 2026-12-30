@@ -73,7 +73,7 @@ and returns `waitingFor`, the persona ids whose word is missing. It moves no tim
 word takes everyone to the earliest requested end still ahead, consuming all waits. Acting
 withdraws that player's wait, even when the act takes no time. Nobody consents by being quiet.
 Each principal, membership and persona combination votes separately, even when people share
-a persona. A watcher has no vote. Leaving ends participation and releases a pending wait if
+a persona. A watcher has no vote. Leaving for good also ends the skip permission. Leaving ends participation and releases a pending wait if
 the remaining players agree.
 
 Send `allowSkip` alone on `visitor.wait` (the act `sleep`) to give (`true`) or withdraw (`false`)

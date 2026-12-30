@@ -5,6 +5,7 @@
 //  always, its file only in the answer to their own request while it is kept, and who left it and when.
 // Issue 1931. Real dev:world: PostgreSQL, workerd, HTTP and /mcp; recorded check slot and bucket.
 import { expect, it } from "vitest";
+import { decodeVisitorReceipt, type VisitorAction } from "../../../packages/client/src/index.js";
 import { type Body, lighthouseWorld, PAINTED, TAPED } from "./lighthouse-world.js";
 
 const DOOR = "A red door with the number nine.";
@@ -331,7 +332,9 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
 }, 60_000);
 
 it("requires the bringer's current notice even when the previous one allowed finders", async () => {
-  await lighthouseWorld(DOOR, async ({ tool, move, post, live, sql }) => {
+  await lighthouseWorld(DOOR, async ({ tool, move, post, send, live, sql }) => {
+    const act = async (token: string, action: VisitorAction) =>
+      decodeVisitorReceipt(JSON.parse((await send(token, action)).text));
     const ada = await tool("shared_join", {});
     const bo = await tool("shared_join", {});
     const { version } = (await tool("shared_media", { token: ada.token })).notice;
@@ -341,9 +344,10 @@ it("requires the bringer's current notice even when the previous one allowed fin
       kind: "photo",
       upload: btoa("a photo"),
     });
-    const { thingId } = (await tool("shared_bring", { token: ada.token, item: upload.item }))
-      .outcome;
+    await act(ada.token, { kind: "bring", item: upload.item });
+    const [thingId] = (await tool("shared_look", { token: ada.token })).inventory;
     expect(await move(ada.token, "drop", thingId)).toBe(200);
+    await act(bo.token, { kind: "play", target: thingId });
     const { outcome } = await tool("shared_play", { token: bo.token, target: thingId });
     const scope = { version: 1, ...live.scope };
     const request = { ...scope, event: outcome.eventId, presents: "pictures" };

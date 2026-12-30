@@ -30,7 +30,7 @@ erased with the world or ended by an irreversible change. Saving takes no turn.
 
 The point is the moment before the caller's last act. Everything the world did since goes back with
 it: what others did, what characters learned and said, and the time that passed. What a guest
-says to a character is one act with the answer to those very words. Coming in and leaving are no acts to take back, but whoever came or left since the point must agree. Who came since then comes in again with the invitation. A hundred acts are
+says to a character is one act with the answer to those very words. Coming in and leaving are no acts to take back, but whoever came or left since the point must agree. Whoever left for good is not asked: their stay stays ended, and what the undo restores of them is dropped or nobody's again. Who came since then comes in again with the invitation. A hundred acts are
 kept to go back through (decision: twice the fifty a player is promised). Joining, leaving and settling do not count. A seat’s latest edit counts only after settlement.
 
 Undo is recorded as `visitor.commons` with the fact `undone` (`acts`, `players`, `kept`, `engine`), then
@@ -73,7 +73,8 @@ Until then the answer is `agreement-needed` with `undoId` and `waiting`, the per
 and everyone's look shows `undo: { undoId, askedBy, needsYou }`. A yes covers the acts there were when
 it was said: whoever acts after must say it again. No timer and no silence counts as a yes. The last
 yes takes the acts back. Each player appears once under their persona in the room of the reply
-when they have one there. One no ends the question.
+when they have one there. One no ends the question. A player who is away and agreed to `skip`
+[news](world-news.md#what-a-world-offers) gets one signal while their yes is missing.
 
 During a [sealed round](../../packages/domain/docs/sealed-rounds.md) every seated player must agree,
 even before anyone orders. A seat alone adds no name to `waiting` or `players`. A seated asker stays

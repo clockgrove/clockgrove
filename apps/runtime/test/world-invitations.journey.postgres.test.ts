@@ -33,9 +33,10 @@ it("withdraws one invitation and requires a new one after leaving an open world 
   const withdrawn = await ok("play_invite", { ...leader, withdraw: true });
   expect(withdrawn).toMatchObject({ kind: "play", withdrawn: true });
   expect(withdrawn).not.toHaveProperty("invitation");
-  expect((await call("play_join", { invitation: host.invitation })).value.error).toBe(
-    "not-invited",
-  );
+  expect((await call("play_join", { invitation: host.invitation })).value).toMatchObject({
+    error: "not-invited",
+    why: "withdrawn",
+  });
   expect((await ok("play_join", { invitation: watch.invitation })).as).toBe("watch");
   const before = await ok("play_invite", leader);
   expect((await ok("play_leave", { token, permanent: true })).outcome.status).toBe("committed");

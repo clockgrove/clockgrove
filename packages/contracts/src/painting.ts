@@ -5,7 +5,7 @@
 export const DEFAULT_READER = "google/gemini-3-flash";
 
 // Bump whenever the painting request or its acceptance rules change.
-export const PAINTING_RECIPE = 1;
+export const PAINTING_RECIPE = 2;
 
 interface Named {
   readonly id: string;
@@ -41,6 +41,7 @@ export interface PaintingScene {
   readonly light: "daylight" | "lantern";
   readonly ways: readonly string[];
   readonly things: readonly SceneThing[];
+  /** A visitor is named by a neutral label: a player's name never reaches a model. */
   readonly people: readonly { name: string; kind: "visitor" | "inhabitant"; piece?: string }[];
 }
 
@@ -49,6 +50,42 @@ function compare(a: unknown, b: unknown) {
   const x = JSON.stringify(a),
     y = JSON.stringify(b);
   return x < y ? -1 : x > y ? 1 : 0;
+}
+
+/** Labels for `count` visitors, none of them a name the author has `taken`. */
+export function visitorLabels(count: number, taken: Iterable<string>): string[] {
+  const used = new Set([...taken].map((name) => clean(name).toLowerCase()));
+  if (count === 1 && !used.has("visitor")) return ["visitor"];
+  const labels: string[] = [];
+  for (let n = 1; labels.length < count; n++)
+    if (!used.has(`visitor ${n}`)) labels.push(`visitor ${n}`);
+  return labels;
+}
+
+/** Decision: a longer caption can't be lettered legibly in one of six panels. */
+export const MAX_CAPTION = 200;
+
+/** One caption a comic can letter, cut between words and never inside one of the `whole` words. */
+export function fitCaption(text: string, whole: Iterable<string> = []): string {
+  const spaced = (words: string) => clean(words).replace(/\s+/gu, " ");
+  const flat = spaced(text);
+  if (flat.length <= MAX_CAPTION) return flat;
+  const cut = flat.slice(0, MAX_CAPTION);
+  const space = cut.lastIndexOf(" ");
+  // One very long word, or a script without spaces, is cut between characters.
+  let end = space > MAX_CAPTION / 2 ? space : MAX_CAPTION - 1;
+  const names = [...whole].map(spaced).filter((name) => name !== "");
+  const divided = () =>
+    names
+      .map((name) => flat.lastIndexOf(name, end - 1))
+      .find((start, n) => start > 0 && start + names[n]!.length > end);
+  for (let start = divided(); start !== undefined; start = divided()) end = start;
+  return (
+    flat
+      .slice(0, end)
+      .replace(/[\uD800-\uDBFF]$/u, "")
+      .trimEnd() + "…"
+  );
 }
 
 /** Only what is visible and lettered, independent of handles except for selecting artwork. */
@@ -75,22 +112,41 @@ export function paintingScene(
     const prior = groups.get(key);
     groups.set(key, prior ? { ...thing, count: (prior.count ?? 1) + 1 } : thing);
   }
+  const place = clean(look.name);
+  // A shipped scene is shared across visitors who remember different destinations.
+  const ways = look.exits
+    .map((exit) => clean(edition === "shipped" ? exit.name : (exit.destination ?? exit.name)))
+    .sort();
+  const things = [...groups.values()].sort(compare);
+  const others = people.filter((p) => p.id !== guestId && p.id !== look.selfId);
+  const pieceOf = ({ id }: Named) => {
+    const piece = `person:${id}`;
+    return named.has(piece) ? { piece } : {};
+  };
+  const residents = others
+    .filter((p) => p.kind === "inhabitant")
+    .map((p) => ({ name: clean(p.name), kind: p.kind, ...pieceOf(p) }));
+  // In piece order, so that the same portraits get the same labels whoever is listed first.
+  const visitors = others
+    .filter((p) => p.kind === "visitor")
+    .map(pieceOf)
+    .sort(compare);
+  const labels = visitorLabels(visitors.length, [
+    place,
+    ...ways,
+    ...things.flatMap(({ name, holder }) => [name, holder ?? name]),
+    ...residents.map(({ name }) => name),
+  ]);
   return {
-    place: clean(look.name),
+    place,
     ...(tile && named.has(tile) && { placePiece: tile }),
     light,
-    // A shipped scene is shared across visitors who remember different destinations.
-    ways: look.exits
-      .map((exit) => clean(edition === "shipped" ? exit.name : (exit.destination ?? exit.name)))
-      .sort(),
-    things: [...groups.values()].sort(compare),
-    people: people
-      .filter((p) => p.id !== guestId && p.id !== look.selfId)
-      .map(({ id, name, kind }) => {
-        const piece = `person:${id}`;
-        return { name: clean(name), kind, ...(named.has(piece) && { piece }) };
-      })
-      .sort(compare),
+    ways,
+    things,
+    people: [
+      ...residents,
+      ...visitors.map((piece, n) => ({ name: labels[n]!, kind: "visitor" as const, ...piece })),
+    ].sort(compare),
   };
 }
 

@@ -257,7 +257,12 @@ export async function readPlayersElsewhere(
   const { rows } = await client.query(
     `WITH placed AS (
        SELECT DISTINCT ON (event.principal_id) event.principal_id, body.partition_id, event.event_id,
-              home.space_id, body.value, event.payload->>'crossing' = 'departs' AS leaving
+              home.space_id, body.value, event.payload->>'crossing' = 'departs' AS leaving,
+              -- An undo that took the departure back does not begin the stay again.
+              EXISTS (SELECT FROM clockgrove.journal_events AS ended
+                WHERE (ended.tenant_id, ended.timeline_id, ended.principal_id) = ($1, $3, event.principal_id)
+                  AND ended.event_type IN ('VisitorTransition', 'visitor.ended') AND ended.payload ? 'forGood'
+                  AND ended.journal_position >= event.journal_position) AS ended
          FROM clockgrove.partition_state_rows AS body
          JOIN clockgrove.timeline_partitions AS home USING (tenant_id, timeline_id, partition_id)
         CROSS JOIN LATERAL jsonb_array_elements(body.value->1) AS field
@@ -266,7 +271,7 @@ export async function readPlayersElsewhere(
         WHERE body.tenant_id = $1 AND home.world_id = $2 AND body.timeline_id = $3
           AND body.collection = 'visitor' AND field->>0 = 'placedBy'
         ORDER BY event.principal_id, event.journal_position DESC)
-     SELECT principal_id, space_id, value, coalesce(leaving, false) AS leaving,
+     SELECT principal_id, space_id, value, ended, coalesce(leaving, false) AS leaving,
             clockgrove.visitor_authorized($1,$2,$3,partition_id,space_id,NULL,NULL,NULL,event_id) AS admitted
        FROM placed WHERE partition_id <> $4 OR leaving`,
     [tenantId, worldId, timelineId, partitionId],
@@ -277,19 +282,40 @@ export async function readPlayersElsewhere(
     const row = record(value, "player elsewhere");
     const body = decodeCanonicalNode(row.value) as VisitorBody;
     const leaving = row.leaving === true;
-    const present = leaving || isPlaced(body) || body.steppedOut !== undefined;
+    const present =
+      row.ended !== true && (leaving || isPlaced(body) || body.steppedOut !== undefined);
     if (row.principal_id !== person) {
       if (present && !body.needs?.diedBy && row.admitted === true) players += 1;
       continue;
     }
     theirs = {
       present,
-      last: body,
+      last: row.ended === true ? endedBody(body) : body,
       ...(present && !leaving && { at: decodeOpaqueId(text(row, "space_id"), "SpaceId") }),
     };
   }
   return { ...theirs, players };
 }
+
+/** A new stay takes only the name from the one that ended. */
+const endedBody = ({
+  principalId,
+  worldMembershipId,
+  personaId,
+  playerName,
+  placedBy,
+  turn,
+}: VisitorBody): VisitorBody => ({
+  principalId,
+  worldMembershipId,
+  personaId,
+  ...(playerName && { playerName }),
+  spaceId: null,
+  placedBy,
+  turn,
+  discoveries: [],
+  crossings: [],
+});
 
 /** Whoever is to be removed is in another place of the world, whose owner alone can take them out. */
 export class PlayerElsewhereError extends Error {

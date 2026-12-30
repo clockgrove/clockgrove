@@ -91,9 +91,9 @@ Moving a slow test nightly does not answer these questions.
 
 ## Running one test file
 
-Name the package and package-relative path: `pnpm --filter @clockgrove/runtime test test/material-scene.journey.contract.test.ts`. Root `pnpm test <file>` fails with "Could not find task": Turborepo interprets paths as task names.
+Run `pnpm run test:one tests/ci/tier-headers.test.mjs -t "reads a test"` from the repository root. Omit `-t "reads a test"` to run the whole file.
 
-`pnpm run test:runtime apps/runtime/test/<name>.postgres.test.ts` runs on half the CPUs, then `alone` files serially. Tier 1 and `alone` files reuse one local Worker build. Tests copy a shared PostgreSQL baseline. Visitor journal copies a private cluster’s baseline for snapshot xmin. Other files stopping PostgreSQL or asserting server-wide state call [`needsOwnDatabaseServer("<why>")`](database.md#one-shared-server-per-test-run).
+`pnpm run test:runtime apps/runtime/test/<name>.postgres.test.ts` runs on half the CPUs, or fewer where memory is short, then `alone` files serially. Tier 1 and `alone` files reuse one local Worker build. Tests copy a shared PostgreSQL baseline. Visitor journal copies a private cluster’s baseline for snapshot xmin. Other files stopping PostgreSQL or asserting server-wide state call [`needsOwnDatabaseServer("<why>")`](database.md#one-shared-server-per-test-run).
 
 [word-budget]: # (82)
 
@@ -109,11 +109,13 @@ The harness drives Miniflare from Node, not Cloudflare's Vitest integration (`@c
 
 Run `pnpm check:repo` before each commit. `pnpm check` runs these rules before package checks. Separate Turbo configuration excludes package globals from rule hashes. Push and merge-group CI force all rules. Declare inputs in `scripts/repository-checks.mjs` and plant violations in `scripts/test-repository-checks.mjs`.
 
-Run `pnpm run check:affected` locally. It compares the working tree (including untracked files) with the merge base of `origin/main` (fallback `main`), follows Turbo dependencies, includes shared-file readers and runs repository checks. Without a base it runs everything. CI keeps `pnpm check`. Compare both with `node scripts/test-check-affected.mjs`.
+Local `pnpm run check:affected` compares the tree (including untracked files) with the merge base of `origin/main` (fallback `main`), follows Turbo dependencies, includes shared-file readers and runs repository checks. Without a base it runs everything. CI keeps `pnpm check`. Compare both with `node scripts/test-check-affected.mjs`.
+
+Both group compatible TypeScript projects, caching state in `.turbo/cache/types`. Run tests alone with `pnpm exec turbo run test --filter=@clockgrove/domain` or check alone with `pnpm --filter @clockgrove/domain check`.
 
 Package tasks in `turbo.json`:
 
-- Keep default inputs and `transit` for workspace dependencies. Add other packages’ transit edges to the reading task. Tests inherit checks.
+- Keep default inputs and `transit` for workspace dependencies. Declare extra reads separately for tests and checks.
 - Reserve globals for common inputs. List exact shared paths for compilation and check scripts. Keep runtime fixtures on test tasks.
 - Never cached: `@clockgrove/testkit#test` (its secret scan reads the whole checkout), `test:db`, `test:runtime`, `test:long-run`, `test:replay`, and any failed task.
 - In CI, a pull request's `checks` share only reads the cache main's last push saved (`TURBO_CACHE=local:r`). Test shares use none: `affectedTests` (`scripts/ci/affected.mjs`) picks their packages.

@@ -509,8 +509,15 @@ async function currentWaits(
   stored: Stored,
 ) {
   const { principalId, personaId, worldMembershipId } = context;
-  const waits = new Set<string>();
-  if (!personaId || !worldMembershipId) return waits;
+  if (!personaId || !worldMembershipId) return new Set<string>();
+  const { rows } = await withClientTransaction(client, { authorization }, () =>
+    client.query("SELECT clockgrove.asked_waits($1, $2, $3) AS asked", [
+      scope.worldId,
+      scope.timelineId,
+      scope.spaceId,
+    ]),
+  );
+  const waits = new Set((rows[0] as { asked: string[] }).asked);
   const reader = { principalId, personaId, worldMembershipId };
   const {
     document: { state },

@@ -64,6 +64,16 @@ function spare(entity: WorldEntity): number {
   return acts ? Math.max(0, count - 1) : count;
 }
 
+/** Things no recipe may use up: one unit of each stays. A vessel is still there when empty. */
+export type KeptThings = ReadonlySet<string>;
+
+/** How many units a recipe may take of a source. */
+function takeable(source: WorldEntity, kept?: KeptThings): number {
+  const free = spare(source);
+  if (!kept?.has(source.objectId) || source.resource?.capacity !== undefined) return free;
+  return Math.max(0, Math.min(free, (source.resource?.quantity ?? 0) - 1));
+}
+
 /**
  * The most things made by dividing and making that a world holds at once. Decision: under a tenth of
  * `WORLD_MAX_THINGS`, so nobody who keeps dividing takes the room that births and buildings need.
@@ -205,12 +215,14 @@ export function makeAmount(
     times,
     sources,
     into,
+    kept,
   }: {
     readonly actorId: string;
     readonly recipeId: string;
     readonly times: number;
     readonly sources: readonly WorldEntity[];
     readonly into?: WorldEntity | undefined;
+    readonly kept?: KeptThings;
   },
 ): Ruled<"amount.made"> {
   const recipe = policy.amounts?.recipes?.find((entry) => entry.id === recipeId);
@@ -227,7 +239,7 @@ export function makeAmount(
     for (const source of sources) {
       if (lacking === 0) break;
       if (source.resource?.kind !== need.kind || isAsh(state, source.objectId)) continue;
-      const taken = Math.min(lacking, spare(source));
+      const taken = Math.min(lacking, takeable(source, kept));
       if (taken === 0) continue;
       used.push({ objectId: source.objectId, kind: need.kind, quantity: taken });
       lacking -= taken;
@@ -270,6 +282,7 @@ export function mostTimes(
   { uses, makes }: AmountRecipe,
   sources: readonly WorldEntity[],
   into?: WorldEntity,
+  kept?: KeptThings,
 ): number {
   const room =
     (into?.resource?.capacity ?? Number.MAX_SAFE_INTEGER) - (into?.resource?.quantity ?? 0);
@@ -277,7 +290,7 @@ export function mostTimes(
     Math.floor(room / makes.quantity),
     ...uses.map(({ kind, quantity }) => {
       const held = sources.reduce(
-        (sum, source) => (source.resource?.kind === kind ? sum + spare(source) : sum),
+        (sum, source) => (source.resource?.kind === kind ? sum + takeable(source, kept) : sum),
         0,
       );
       return Math.floor(Math.min(held, Number.MAX_SAFE_INTEGER) / quantity);

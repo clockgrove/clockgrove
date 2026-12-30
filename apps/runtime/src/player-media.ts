@@ -104,6 +104,9 @@ export interface MediaItem extends MediaReceipt {
 // A receipt lives 7 days from before its item's erase; the marker outlives it, with a day to spare.
 const ERASED_MARKER_DAYS = 8;
 
+/** How long the world holds an upload its sender neither collects nor brings, as the notice says. */
+const COLLECT_WITHIN_H = 24;
+
 /** What the world keeps of a sender's items: id, kind and words, never the file. */
 export interface MediaItems {
   /**
@@ -125,6 +128,15 @@ export interface MediaItems {
     scope: RuntimeScope,
     item: string,
   ): Promise<MediaItem | undefined>;
+  /**
+   * Queues the caller's own item, by its id, its thing's or its upload's, to be erased though they are
+   * no longer of the world; the item, or undefined for any other and for a member.
+   */
+  eraseFormer?(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeScope,
+    key: string,
+  ): Promise<string | undefined>;
   /**
    * Records thin the world erased an item's file: `words` keeps the words of a `kept` or absent
    * item and leaves a `words` or `erased` one as it is, `erased` replaces whatever the world had
@@ -242,7 +254,7 @@ export class PostgreSqlMediaItems implements MediaItems {
     await this.client.query(
       `INSERT INTO clockgrove.media_items
            (tenant_id,world_id,item_id,principal_id,kind,words,state,times,collect_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,CASE WHEN $9 THEN statement_timestamp()+interval '24 hours' END) ON CONFLICT DO NOTHING`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,CASE WHEN $9 THEN statement_timestamp()+make_interval(hours => ${COLLECT_WITHIN_H}) END) ON CONFLICT DO NOTHING`,
       [
         scope.tenantId,
         scope.worldId,
@@ -298,6 +310,17 @@ export class PostgreSqlMediaItems implements MediaItems {
         ...(row.closed && { closed: true as const }),
       }
     );
+  }
+
+  async eraseFormer(authorization: RuntimeAuthorizationContext, scope: RuntimeScope, key: string) {
+    const { rows } = await withClientTransaction(this.client, { authorization }, () =>
+      this.client.query("SELECT clockgrove.erase_former_media($1,$2,$3) AS item", [
+        scope.tenantId,
+        scope.worldId,
+        key,
+      ]),
+    );
+    return (rows[0] as { item: string | null }).item ?? undefined;
   }
 
   // The runtime role can't change a row, so each is a delete and an insert in one transaction.
@@ -426,7 +449,9 @@ export async function mediaNotice(
         ? [
             "What you bring stays in this game: when the game expires, its files and words are erased.",
           ]
-        : []),
+        : [
+            `An upload you neither collect nor bring into the world within ${COLLECT_WITHIN_H} hours is erased by itself.`,
+          ]),
       `Erase anything you brought whenever you like (media erase): the world deletes the file and forgets its description. If you brought it into the world, it is taken out, and characters forget it. The world's owner can delete it too.${torn} Deleting can't undo copies in your own messages or saved by you or anyone who opened it, a line a character has already said about it, or your saved chat until it ends. A file that fails a check is deleted at once and nothing of it is kept. Taking back your yes stops new uploads, and others opening your files from then on; erase what you brought to remove that too.`,
     ].join(" "),
   };
@@ -841,7 +866,7 @@ export interface PlayerMediaAccess {
 export interface PlayerMediaPort extends PlayerMediaAccess {
   take?(input: Upload): Promise<{ appealToken?: string }>;
   expiresWithWorld?(scope: RuntimeScope, context: TrustedExecutionContext): Promise<boolean>;
-  searchable?(scope: RuntimeScope): boolean;
+  searchable?(scope: RuntimeScope, context: TrustedExecutionContext): Promise<boolean>;
   /** `open` when the world's space is open to strangers, else `invited`. */
   mode(scope: RuntimeScope, context: TrustedExecutionContext): Promise<WorldMode>;
   /** The pack's bringing rules as the deployment's cap lowers them; undefined, none. */
@@ -1021,6 +1046,8 @@ export interface MediaAnswer {
   readonly body: Record<string, unknown>;
   /** An erased item's thing that still stands in this place: the caller's `visitor.withdraw` takes it out. */
   readonly withdraw?: string;
+  /** An erased item's thing that stands in another place, queued for the world to take out there. */
+  readonly queued?: string;
 }
 
 const refused = (status: number, error: string): MediaAnswer => ({ status, body: { error } });
@@ -1189,7 +1216,7 @@ export async function answerMedia(
     const notice = await mediaNotice(
       bringing,
       port.expires,
-      port.searchable?.(scope),
+      await port.searchable?.(scope, context),
       privateWorld,
     );
     if (route === "consent") {
@@ -1218,7 +1245,12 @@ export async function answerMedia(
     const kind = input.kind as MediaKind;
     const view = await port.bringing(scope, context);
     // Nothing is taken before the player said yes to the notice as it stands now.
-    const notice = await mediaNotice(view, port.expires, port.searchable?.(scope), privateWorld);
+    const notice = await mediaNotice(
+      view,
+      port.expires,
+      await port.searchable?.(scope, context),
+      privateWorld,
+    );
     const agreed = await port.uploads((store) => store.agreed(authorization, scope));
     if (agreed !== notice.version) return notTaken("media_consent_needed");
     // Only a kind the world's bringing rules let members bring is taken, and the world's request
@@ -1326,6 +1358,7 @@ function erasedItem(brought: DeletableMedia | undefined): MediaAnswer {
   return {
     status: 200,
     body: { erased: true, thing: elsewhere ? "elsewhere" : "withdrawn" },
+    ...(elsewhere && { queued: thing }),
     ...(here && { withdraw: thing }),
   };
 }

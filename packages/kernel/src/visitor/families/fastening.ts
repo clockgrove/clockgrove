@@ -62,7 +62,8 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
 };
 
 export type FasteningAct =
-  | { kind: "fasten" | "unfasten"; target: string }
+  | { kind: "fasten"; target: string; word?: string }
+  | { kind: "unfasten"; target: string }
   | { kind: "force"; target: string; toolId?: string }
   | { kind: "bar"; objectId: string; targetId: string }
   | { kind: "brace"; objectId: string; exit: string };
@@ -401,6 +402,7 @@ export function decideFastening(
   let obstruction: string | undefined;
   const result = changeFastening(hold, action.kind, {
     carries,
+    ...(action.kind === "fasten" && action.word !== undefined && { word: action.word }),
     liesHere(key) {
       if (liesHere(key)) return true;
       obstruction = closedAround(policy, current, visitor, key);

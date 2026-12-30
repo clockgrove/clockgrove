@@ -12,6 +12,7 @@ import path from "node:path";
 import ts from "typescript";
 import { parseSource } from "./boundary-run.mjs";
 import { sourceFiles } from "./check-browser-tests.mjs";
+import { contents, prove } from "./rule-proofs.mjs";
 import { startProblems } from "./test-starts.mjs";
 import {
   root as checkout,
@@ -191,112 +192,126 @@ export function tierDescriptions(testFiles, base = checkout) {
 }
 
 export async function checkTestFileLimit(root) {
-  // Negative controls: a config block without the module (a long-run config's included), a raised
-  // limit and a limit module whose long-run pattern differs from this one are refused; a workspace's
-  // projects block, a constant and a scripts session config are not.
-  assert.deepEqual(
-    configLimitProblems([
-      [
-        "vitest.workspace.ts",
-        `const limit = "x/${MODULE}";\nexport default { test: { projects: [{ test: { setupFiles: [limit] } }, { test: {} }] } };`,
-      ],
-      ["packages/kernel/vitest.long-run.config.ts", "export default { test: {} };"],
-      ["scripts/record-scene-messages.vitest.config.ts", "export default { test: {} };"],
+  await prove(
+    import.meta.url,
+    "controls",
+    contents([
+      "scripts/test-starts.mjs",
+      "scripts/test-tiers.mjs",
+      "scripts/check-browser-tests.mjs",
     ]),
-    [
-      `vitest.workspace.ts:2: test does not load ${MODULE}; ${RULE}`,
-      `packages/kernel/vitest.long-run.config.ts:1: test does not load ${MODULE}; ${RULE}`,
-    ],
-    "per-file limit config negative control",
-  );
-  assert.deepEqual(
-    moduleExemptionProblems("export const LONG_RUN_FILE = /\\.long-run\\.test\\./u;"),
-    [
-      `${MODULE}: does not declare \`${LONG_RUN_DECLARATION}\`, the class ${LIST} is checked against`,
-    ],
-    "per-file limit long-run pattern negative control",
-  );
-  assert.deepEqual(
-    tierListProblems(
-      ["a/test/x.test.ts", "a/test/y.test.ts"],
-      [
-        ["a/test/x.test.ts", { tier: 1, seconds: 2, claim: "Keeps x whole" }],
-        ["a/test/z.test.ts", { tier: 0, seconds: 1, claim: " " }],
-        ["a/test/name.long-run.test.ts", { tier: 0, seconds: 1, claim: "Name.long-run.test.ts" }],
-        ["a/test/v.test.ts", { tier: 0, seconds: 1, claim: "Shared" }],
-        ["a/test/w.test.ts", { tier: 0, seconds: 1, claim: "Shared" }],
-      ],
-    ),
-    [
-      "a/test/y.test.ts: no tier; give it a test-tier, test-seconds and test-claim header (docs/runbooks/testing.md)",
-      "a/test/x.test.ts: tier 1 needs a reason",
-      `a/test/z.test.ts: listed in a ${TIER_LIST}, but no such test file`,
-      "a/test/z.test.ts: no claim",
-      `a/test/name.long-run.test.ts: listed in a ${TIER_LIST}, but no such test file`,
-      "a/test/name.long-run.test.ts: its claim repeats the file name; state what it protects",
-      `a/test/v.test.ts: listed in a ${TIER_LIST}, but no such test file`,
-      "a/test/v.test.ts: its claim is also a/test/w.test.ts's; state what this file protects",
-      `a/test/w.test.ts: listed in a ${TIER_LIST}, but no such test file`,
-      "a/test/w.test.ts: its claim is also a/test/v.test.ts's; state what this file protects",
-    ],
-    "tier list negative control",
-  );
-  assert.deepEqual(
-    tierListProblems(
-      ["a/test/h.test.ts", "a/test/both.test.ts", "a/test/bare.test.ts", "a/test/ok.test.ts"],
-      [["a/test/both.test.ts", { tier: 0, seconds: 1, claim: "Keeps both" }]],
-      [
-        ["a/test/h.test.ts", { tier: 2, seconds: 3 }, ["its header gives test-tier twice"]],
-        ["a/test/both.test.ts", { tier: 0, seconds: 1, claim: "Keeps both" }],
-        ["a/test/bare.test.ts", { claim: "Keeps bare" }],
-        ["a/test/ok.test.ts", { tier: 1, seconds: 9, claim: "Keeps ok", reason: "Real git" }],
-      ],
-    ),
-    [
-      "a/test/h.test.ts: its header gives test-tier twice",
-      `a/test/both.test.ts: described both in its header and in its package's ${TIER_LIST}; keep one`,
-      "a/test/h.test.ts: no claim",
-      "a/test/h.test.ts: tier 2 needs a reason",
-      "a/test/bare.test.ts: no tier",
-      "a/test/bare.test.ts: no measured seconds",
-    ],
-    "tier header negative control",
-  );
-  assert.deepEqual(
-    limitProblems({ limitSeconds: 60, tierSeconds: { 0: 61 } }),
-    [`${LIST}: tierSeconds of tier 0 61 is over limitSeconds 60`],
-    "tier budget over the per-file limit negative control",
-  );
-  assert.deepEqual(
-    limitProblems(
-      {
-        limitSeconds: 60,
-        tierSeconds: { 2: 60 },
-        fileSeconds: { "missing.test.ts": 75, "x.test.ts": 0 },
-      },
-      [["x.test.ts", { tier: 2 }]],
-    ),
-    [
-      `${LIST}: fileSeconds names an unlisted or exempt file: missing.test.ts`,
-      `${LIST}: x.test.ts needs an integer allowance above its tier limit`,
-    ],
-    "named limits must apply to a listed test and remain finite",
+    async () => {
+      // Negative controls: a config block without the module (a long-run config's included), a raised
+      // limit and a limit module whose long-run pattern differs from this one are refused; a workspace's
+      // projects block, a constant and a scripts session config are not.
+      assert.deepEqual(
+        configLimitProblems([
+          [
+            "vitest.workspace.ts",
+            `const limit = "x/${MODULE}";\nexport default { test: { projects: [{ test: { setupFiles: [limit] } }, { test: {} }] } };`,
+          ],
+          ["packages/kernel/vitest.long-run.config.ts", "export default { test: {} };"],
+          ["scripts/record-scene-messages.vitest.config.ts", "export default { test: {} };"],
+        ]),
+        [
+          `vitest.workspace.ts:2: test does not load ${MODULE}; ${RULE}`,
+          `packages/kernel/vitest.long-run.config.ts:1: test does not load ${MODULE}; ${RULE}`,
+        ],
+        "per-file limit config negative control",
+      );
+      assert.deepEqual(
+        moduleExemptionProblems("export const LONG_RUN_FILE = /\\.long-run\\.test\\./u;"),
+        [
+          `${MODULE}: does not declare \`${LONG_RUN_DECLARATION}\`, the class ${LIST} is checked against`,
+        ],
+        "per-file limit long-run pattern negative control",
+      );
+      assert.deepEqual(
+        tierListProblems(
+          ["a/test/x.test.ts", "a/test/y.test.ts"],
+          [
+            ["a/test/x.test.ts", { tier: 1, seconds: 2, claim: "Keeps x whole" }],
+            ["a/test/z.test.ts", { tier: 0, seconds: 1, claim: " " }],
+            [
+              "a/test/name.long-run.test.ts",
+              { tier: 0, seconds: 1, claim: "Name.long-run.test.ts" },
+            ],
+            ["a/test/v.test.ts", { tier: 0, seconds: 1, claim: "Shared" }],
+            ["a/test/w.test.ts", { tier: 0, seconds: 1, claim: "Shared" }],
+          ],
+        ),
+        [
+          "a/test/y.test.ts: no tier; give it a test-tier, test-seconds and test-claim header (docs/runbooks/testing.md)",
+          "a/test/x.test.ts: tier 1 needs a reason",
+          `a/test/z.test.ts: listed in a ${TIER_LIST}, but no such test file`,
+          "a/test/z.test.ts: no claim",
+          `a/test/name.long-run.test.ts: listed in a ${TIER_LIST}, but no such test file`,
+          "a/test/name.long-run.test.ts: its claim repeats the file name; state what it protects",
+          `a/test/v.test.ts: listed in a ${TIER_LIST}, but no such test file`,
+          "a/test/v.test.ts: its claim is also a/test/w.test.ts's; state what this file protects",
+          `a/test/w.test.ts: listed in a ${TIER_LIST}, but no such test file`,
+          "a/test/w.test.ts: its claim is also a/test/v.test.ts's; state what this file protects",
+        ],
+        "tier list negative control",
+      );
+      assert.deepEqual(
+        tierListProblems(
+          ["a/test/h.test.ts", "a/test/both.test.ts", "a/test/bare.test.ts", "a/test/ok.test.ts"],
+          [["a/test/both.test.ts", { tier: 0, seconds: 1, claim: "Keeps both" }]],
+          [
+            ["a/test/h.test.ts", { tier: 2, seconds: 3 }, ["its header gives test-tier twice"]],
+            ["a/test/both.test.ts", { tier: 0, seconds: 1, claim: "Keeps both" }],
+            ["a/test/bare.test.ts", { claim: "Keeps bare" }],
+            ["a/test/ok.test.ts", { tier: 1, seconds: 9, claim: "Keeps ok", reason: "Real git" }],
+          ],
+        ),
+        [
+          "a/test/h.test.ts: its header gives test-tier twice",
+          `a/test/both.test.ts: described both in its header and in its package's ${TIER_LIST}; keep one`,
+          "a/test/h.test.ts: no claim",
+          "a/test/h.test.ts: tier 2 needs a reason",
+          "a/test/bare.test.ts: no tier",
+          "a/test/bare.test.ts: no measured seconds",
+        ],
+        "tier header negative control",
+      );
+      assert.deepEqual(
+        limitProblems({ limitSeconds: 60, tierSeconds: { 0: 61 } }),
+        [`${LIST}: tierSeconds of tier 0 61 is over limitSeconds 60`],
+        "tier budget over the per-file limit negative control",
+      );
+      assert.deepEqual(
+        limitProblems(
+          {
+            limitSeconds: 60,
+            tierSeconds: { 2: 60 },
+            fileSeconds: { "missing.test.ts": 75, "x.test.ts": 0 },
+          },
+          [["x.test.ts", { tier: 2 }]],
+        ),
+        [
+          `${LIST}: fileSeconds names an unlisted or exempt file: missing.test.ts`,
+          `${LIST}: x.test.ts needs an integer allowance above its tier limit`,
+        ],
+        "named limits must apply to a listed test and remain finite",
+      );
+      for (const [kind, call] of Object.entries({
+        server: "http.createServer()",
+        world: "startWorld()",
+        database: "withDisposableDatabase(use)",
+        browser: "browserType.launch()",
+        package: 'execFileSync("npm", ["install", tarball])',
+      })) {
+        assert.deepEqual(startProblems(root, [["sample.test.ts", { tier: 0 }]], call), [
+          `sample.test.ts: starts a ${kind}; set test-tier: 1 and add test-reason`,
+        ]);
+      }
+    },
   );
   const configs = await sourceFiles(root, (file) => CONFIG.test(file));
   const testFiles = (await sourceFiles(root, (file) => TEST_FILE.test(file))).map(([file]) => file);
   const list = JSON.parse(await readFile(path.join(root, LIST), "utf8"));
   const { listed, headed } = tierDescriptions(testFiles, root);
-  for (const [kind, call] of Object.entries({
-    server: "http.createServer()",
-    world: "startWorld()",
-    database: "withDisposableDatabase(use)",
-    browser: "browserType.launch()",
-    package: 'execFileSync("npm", ["install", tarball])',
-  })) {
-    assert.deepEqual(startProblems(root, [["sample.test.ts", { tier: 0 }]], call), [
-      `sample.test.ts: starts a ${kind}; set test-tier: 1 and add test-reason`,
-    ]);
-  }
   const problems = [
     ...moduleExemptionProblems(await readFile(path.join(root, MODULE), "utf8")),
     ...configLimitProblems(configs),

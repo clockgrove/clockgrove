@@ -328,6 +328,7 @@ import {
 } from "./qualification-services.js";
 import { REPLY_JUDGE } from "./reply-claims.js";
 import { runningTalkStep, storeTalkSource } from "./rerun-source.js";
+import { readTalkRegard } from "./resident-regard.js";
 import { ownerObjectName, runtimeRouteName } from "./routing.js";
 import type { RulePassState, RulePassTarget } from "./rule-firings.js";
 import { type SceneAuthorityFacts, sceneAuthorityFacts } from "./scene-audience.js";
@@ -4175,10 +4176,11 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
    */
   private async stanceResponse(
     participant: ConversationParticipant,
-    { scope, actorId, principalId, personaId, sessionId, messageId }: TurnFiber,
+    fiber: TurnFiber,
     heard: NonNullable<ReturnType<typeof stancesInPrompt>>,
     referral: string | undefined,
   ): Promise<NonNullable<Awaited<ReturnType<NonNullable<TurnFiberHost["authoredResponse"]>>>>> {
+    const { scope, actorId, principalId, personaId, sessionId, messageId } = fiber;
     const name = await runtimeRouteName("space", scope);
     const speaker = { principalId, personaId };
     const lines = await callWorldOwner(async () => {
@@ -4189,16 +4191,42 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     });
     const usage = { inputTokens: 0, outputTokens: 0, costMicrousd: 0, calls: 0 };
     if (referral !== undefined) return { text: referral, usage };
-    const text =
-      lines ??
-      (await withActorCapabilityClient(this.environment, (client) =>
-        readPlainLine(client, participant, scope, actorId),
-      ));
+    const text = lines ?? (await this.unansweredLine(participant, fiber));
     return {
       text,
       sources: authoredSources(text, actorId),
       usage,
     };
+  }
+
+  /** What a resident holds against the visitor speaking aloud to it; nothing in any other turn. */
+  private async talkRegard(
+    participant: ConversationSessionParticipant,
+    aloud: boolean,
+    scope: BrowserScope,
+    actorId: string,
+  ) {
+    const context = this.#talkContexts.get(participant);
+    if (!aloud || context === undefined) return undefined;
+    return withActorCapabilityClient(this.environment, (client) =>
+      readTalkRegard(client, context, scope as RuntimeScope, actorId),
+    );
+  }
+
+  /** What a resident says with no other answer: what it holds against them, else the plain line. */
+  private async unansweredLine(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    referred = false,
+  ): Promise<string> {
+    const { scope, actorId } = fiber;
+    const regard = referred
+      ? undefined
+      : await this.talkRegard(participant, spokenTurn(fiber), scope, actorId);
+    if (regard !== undefined && regard.kind !== "clear") return regard.line;
+    return withActorCapabilityClient(this.environment, (client) =>
+      readPlainLine(client, participant, scope, actorId),
+    );
   }
 
   /** Whether a turn's answer is its author's own, which no model wrote and none need judge. */
@@ -5664,6 +5692,8 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
         );
       },
       perceive: this.perceive,
+      regard: (participant, session) =>
+        this.talkRegard(participant, spokenSession(session), session.scope, session.actorId),
       bindCall: async (participant, session, runId, callId, trace) => {
         const context = this.#talkContexts.get(participant);
         if (context === undefined) return;
@@ -5825,19 +5855,30 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
   protected responder(): ConversationResponder {
     const deps = this.actorModelDeps();
     if (deps !== undefined) return actorResponder(deps);
-    return async (session, caretakerMessages, input, prompt) => {
+    return async (session, caretakerMessages, input, prompt, _turn, steering) => {
       // A guest hears personal memories or the resident’s plain line.
       if (
         spokenSession(session) ||
         session.participants.some(({ principalId }) => isGuestPrincipal(principalId))
-      )
+      ) {
+        const { participants, scope, actorId } = session;
+        const speaker = participants[0];
+        const regard =
+          speaker && steering === undefined
+            ? await this.talkRegard(speaker, spokenSession(session), scope, actorId)
+            : undefined;
+        const remembered =
+          regard?.kind === "refuse"
+            ? undefined
+            : transferAnswer(prompt, input, String(speaker?.personaId ?? ""));
         return (
-          transferAnswer(prompt, input, String(session.participants[0]?.personaId ?? "")) ?? {
+          remembered ?? {
             text: "Model unavailable. I could not finish this turn.",
             outcomeCode: "model_unavailable",
             plainReason: "models off",
           }
         );
+      }
       const { stale, ...reply } = scriptedConversationReply(
         session,
         caretakerMessages,
@@ -6323,12 +6364,13 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
         this.submitCommand(participant, fiber, proposal, call),
       executeSelf: (participant, fiber, proposal, definition, input) =>
         this.executeSelf(participant, fiber, proposal, definition, input),
-      plainLine: async (participant, fiber) =>
+      plainLine: async (participant, fiber, referred) =>
         spokenTurn(fiber) || isGuestPrincipal(participant.principalId)
-          ? withActorCapabilityClient(this.environment, (client) =>
-              readPlainLine(client, participant, fiber.scope, fiber.actorId),
-            )
+          ? this.unansweredLine(participant, fiber, referred)
           : undefined,
+      turnsAway: async (participant, fiber) =>
+        (await this.talkRegard(participant, spokenTurn(fiber), fiber.scope, fiber.actorId))
+          ?.kind === "refuse",
       capabilityRevision: () => this.recovery?.capabilityRevision ?? 0,
       admit: (participant, fiber, category, resource, source) =>
         this.admit(participant, fiber, category, resource, source),
@@ -6346,9 +6388,23 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
       },
       authoredResponse: async (participant, fiber, input) => {
         const heard = stancesInPrompt(input.prompt);
-        if (heard !== undefined)
+        const scripted = this.scriptedAnswer(input.prompt);
+        if (heard === undefined && scripted === undefined) return undefined;
+        const regard =
+          input.referral === undefined
+            ? await this.talkRegard(participant, spokenTurn(fiber), fiber.scope, fiber.actorId)
+            : undefined;
+        // It asks of a wrong before it speaks of its promise, but after what it was asked and knows.
+        const held =
+          regard?.kind === "refuse" ||
+          (regard?.kind === "question" &&
+            heard === undefined &&
+            regard.promise.includes(scripted ?? ""))
+            ? regard.line
+            : undefined;
+        if (heard !== undefined && held === undefined)
           return this.stanceResponse(participant, fiber, heard, input.referral);
-        const text = this.scriptedAnswer(input.prompt);
+        const text = held ?? scripted;
         if (text === undefined) return undefined;
         return {
           text,

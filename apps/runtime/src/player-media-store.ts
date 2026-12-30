@@ -1,4 +1,4 @@
-import { decodeOpaqueId, mediaProviderMessage } from "@clockgrove/contracts";
+import { decodeOpaqueId, mediaProviderMessage, type PaintingScene } from "@clockgrove/contracts";
 import {
   installAuthorization,
   joinsWorldCommandGroup,
@@ -9,19 +9,36 @@ import {
 type Connect = <T>(run: (client: PostgreSqlClient) => Promise<T>) => Promise<T>;
 type Decision = "upheld" | "overturned";
 type Status = "open" | Decision;
+interface MediaTotals {
+  shipped: number;
+  shelf: number;
+  joined: number;
+  made: number;
+  failed: number;
+  madeMicrousd: number;
+  failedMicrousd: number;
+  savedMicrousd: number;
+}
 interface Report {
+  paintings: MediaTotals & {
+    missing: number;
+    reasons: Record<"first" | "differs" | "look-changed" | "private", number>;
+  };
+  sounds: MediaTotals;
+  scenes: { place: string; light: string; scene: PaintingScene; asks: number }[];
   counts: Record<string, number>;
   chargedMicrousd: number;
   appeals: {
     id: string;
+    worldId: string;
     sender: string;
     category: string;
     mode: string;
     at: string;
     status: Status;
   }[];
-  withdrawals: { item: string; attempts: number; next_at: string }[];
-  removals: { job: string; attempts: number; next_at: string }[];
+  withdrawals: { item: string; worldId: string; attempts: number; next_at: string }[];
+  removals: { job: string; worldId: string; attempts: number; next_at: string }[];
 }
 
 type Answer =

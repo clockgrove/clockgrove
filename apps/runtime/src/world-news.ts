@@ -47,12 +47,14 @@ const residents = z.object({
 });
 
 /**
- * The rules of the world `policies` are installed in; `forOne`, it was started for its keeper alone.
+ * The rules of the world `policies` are installed in; `forOne`, it was started for its keeper alone; `kept`, it is
+ * a private world.
  */
 export function worldNewsRules(
   policies: readonly unknown[],
   forOne: boolean,
   play: boolean,
+  kept: boolean,
 ): WorldNewsRules {
   const policy = visitorPolicyOf(policies);
   const others = policy !== undefined && !forOne && (policy.maximumPlayers ?? Infinity) > 1;
@@ -61,7 +63,7 @@ export function worldNewsRules(
     turns:
       policy?.games?.some((game) => game.turns?.phases.some(({ rule }) => rule !== "free")) ??
       false,
-    skips: play && others,
+    asks: (play || kept) && others,
     others,
     residents: policies.some((value) => residents.safeParse(value).success),
     lapses:
@@ -158,7 +160,7 @@ export function mayStillSend(
 }
 
 type WithClient = <T>(operation: (client: PostgreSqlClient) => Promise<T>) => Promise<T>;
-type Held = KeptNews & { readonly forOne: boolean };
+type Held = KeptNews & { readonly forOne: boolean; readonly kept: boolean };
 
 /** The caller's agreement, held until the transaction ends; undefined when they are no member. */
 export async function holdNews(
@@ -167,7 +169,7 @@ export async function holdNews(
   opening: boolean,
 ): Promise<Held | undefined> {
   const { rows } = await client.query(
-    `SELECT version, agreement, used, for_one AS "forOne" FROM clockgrove.hold_member_news($1, $2, $3, $4)`,
+    `SELECT version, agreement, used, for_one AS "forOne", kept FROM clockgrove.hold_member_news($1, $2, $3, $4)`,
     [...scope, opening],
   );
   const [row] = rows as (Omit<Held, "agreement"> & {
@@ -212,14 +214,16 @@ export function worldNews(
         return withClientTransaction(client, { authorization }, async () => {
           const held = await holdNews(client, at, change !== undefined);
           if (held === undefined) return undefined;
-          const { forOne } = held;
+          const { forOne, kept } = held;
           let { used } = held;
           const clock = await readTimelineClockPolicy(client, {
             tenantId,
             timelineId,
             partitionId,
           });
-          const offered = offeredWorldNews(worldNewsRules(policies, forOne, clock.time === "play"));
+          const offered = offeredWorldNews(
+            worldNewsRules(policies, forOne, clock.time === "play", kept),
+          );
           let { agreement } = held;
           if (change) {
             const next = changedNews(agreement, change, offered, used, "world");

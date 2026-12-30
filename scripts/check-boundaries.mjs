@@ -33,6 +33,7 @@ import { checkWorldBoundaries } from "./check-world-boundaries.mjs";
 import { assertCloudflareBoundary } from "./cloudflare-boundaries.mjs";
 import { checkContractDrift } from "./contract-drift.mjs";
 import { checkContractVocabulary } from "./contract-vocabulary.mjs";
+import { contents, prove } from "./rule-proofs.mjs";
 import {
   checkDependencyPolicy,
   checkProvenanceInventory,
@@ -165,6 +166,7 @@ function fixtureCruise() {
       cliFixture,
     ],
     {
+      maxDepth: 1,
       validate: true,
       ruleSet: { forbidden },
       doNotFollow: { path: "node_modules" },
@@ -613,6 +615,12 @@ async function sourceFiles(directory) {
   return files;
 }
 
+async function fixtureFiles(directory) {
+  return (await readdir(path.join(repositoryRoot, directory)))
+    .sort()
+    .map((name) => directory + "/" + name);
+}
+
 async function assertAuthenticationBoundaries() {
   // The engine verifies tokens from trusted issuers and runs no account system (issue 669), so no
   // file anywhere imports Better Auth.
@@ -651,23 +659,25 @@ async function assertAuthenticationBoundaries() {
       }
     }
   }
-  for (const source of [
-    'import type { User as Renamed } from "better-auth";',
-    'type Renamed = import("better-auth").Session;',
-    'const provider = await import("better-auth/minimal");',
-    'const provider = require("@better-auth/core");',
-    'import Renamed = require("better-auth");',
-    'export * from "@better-auth/api-key";',
-    '/// <reference types="better-auth" />',
-  ]) {
-    let rejected = false;
-    try {
-      assertNoAuthenticationSdk(source, "apps/runtime/src/negative.ts");
-    } catch {
-      rejected = true;
+  await prove(import.meta.url, "authentication", [], async () => {
+    for (const source of [
+      'import type { User as Renamed } from "better-auth";',
+      'type Renamed = import("better-auth").Session;',
+      'const provider = await import("better-auth/minimal");',
+      'const provider = require("@better-auth/core");',
+      'import Renamed = require("better-auth");',
+      'export * from "@better-auth/api-key";',
+      '/// <reference types="better-auth" />',
+    ]) {
+      let rejected = false;
+      try {
+        assertNoAuthenticationSdk(source, "apps/runtime/src/negative.ts");
+      } catch {
+        rejected = true;
+      }
+      if (!rejected) throw new Error("authentication SDK negative boundary fixture was accepted");
     }
-    if (!rejected) throw new Error("authentication SDK negative boundary fixture was accepted");
-  }
+  });
   for (const packageName of ["contracts", "domain", "kernel"]) {
     for (const sourcePath of await sourceFiles(
       path.join(repositoryRoot, "packages", packageName, "src"),
@@ -675,22 +685,37 @@ async function assertAuthenticationBoundaries() {
       assertAuthProviderNeutral(await readFile(sourcePath, "utf8"), sourcePath);
     }
   }
-  for (const name of [
-    "provider-subject.txt",
-    "provider-type.txt",
-    "provider-import.txt",
-    "provider-subject-id.txt",
-  ]) {
-    const location = path.join(repositoryRoot, "tests/dependency-boundaries/authentication", name);
-    const source = await readFile(location, "utf8");
-    let rejected = false;
-    try {
-      assertAuthProviderNeutral(source, location);
-    } catch {
-      rejected = true;
-    }
-    if (!rejected) throw new Error(`${location}: authentication boundary fixture was not rejected`);
-  }
+  await prove(
+    import.meta.url,
+    "provider",
+    contents([
+      "scripts/auth-boundaries.mjs",
+      ...(await fixtureFiles("tests/dependency-boundaries/authentication")),
+    ]),
+    async () => {
+      for (const name of [
+        "provider-subject.txt",
+        "provider-type.txt",
+        "provider-import.txt",
+        "provider-subject-id.txt",
+      ]) {
+        const location = path.join(
+          repositoryRoot,
+          "tests/dependency-boundaries/authentication",
+          name,
+        );
+        const source = await readFile(location, "utf8");
+        let rejected = false;
+        try {
+          assertAuthProviderNeutral(source, location);
+        } catch {
+          rejected = true;
+        }
+        if (!rejected)
+          throw new Error(`${location}: authentication boundary fixture was not rejected`);
+      }
+    },
+  );
   for (const sourcePath of await sourceFiles(path.join(repositoryRoot, "apps/runtime/src"))) {
     const source = await readFile(sourcePath, "utf8");
     if (
@@ -762,42 +787,53 @@ async function assertCapabilityBoundaries() {
   }
   const manifestPath = path.join(repositoryRoot, "packages/application/package.json");
   assertCapabilityManifestNeutral(JSON.parse(await readFile(manifestPath, "utf8")), manifestPath);
-  let aliasRejected = false;
-  try {
-    assertCapabilityManifestNeutral(
-      { dependencies: { "@clockgrove/contracts": "npm:openai@0.0.0" } },
-      "provider-alias",
-    );
-  } catch {
-    aliasRejected = true;
-  }
-  if (!aliasRejected) throw new Error("provider SDK alias negative fixture was not rejected");
-  const fixtureDirectory = path.join(repositoryRoot, "scripts/fixtures/capability-boundaries");
-  for (const name of await readdir(fixtureDirectory)) {
-    const source = await readFile(path.join(fixtureDirectory, name), "utf8");
-    let rejected = false;
-    try {
-      assertCapabilitySourceNeutral(source, name);
-    } catch {
-      rejected = true;
-    }
-    if (!rejected) throw new Error(`${name}: provider boundary negative fixture was not rejected`);
-  }
-  for (const field of [
-    "dependencies",
-    "optionalDependencies",
-    "peerDependencies",
-    "devDependencies",
-  ]) {
-    let rejected = false;
-    try {
-      assertCapabilityManifestNeutral({ [field]: { openai: "0.0.0" } }, field);
-    } catch {
-      rejected = true;
-    }
-    if (!rejected)
-      throw new Error(`${field}: provider dependency negative fixture was not rejected`);
-  }
+  await prove(
+    import.meta.url,
+    "capability",
+    contents([
+      "scripts/capability-boundaries.mjs",
+      ...(await fixtureFiles("scripts/fixtures/capability-boundaries")),
+    ]),
+    async () => {
+      let aliasRejected = false;
+      try {
+        assertCapabilityManifestNeutral(
+          { dependencies: { "@clockgrove/contracts": "npm:openai@0.0.0" } },
+          "provider-alias",
+        );
+      } catch {
+        aliasRejected = true;
+      }
+      if (!aliasRejected) throw new Error("provider SDK alias negative fixture was not rejected");
+      const fixtureDirectory = path.join(repositoryRoot, "scripts/fixtures/capability-boundaries");
+      for (const name of await readdir(fixtureDirectory)) {
+        const source = await readFile(path.join(fixtureDirectory, name), "utf8");
+        let rejected = false;
+        try {
+          assertCapabilitySourceNeutral(source, name);
+        } catch {
+          rejected = true;
+        }
+        if (!rejected)
+          throw new Error(`${name}: provider boundary negative fixture was not rejected`);
+      }
+      for (const field of [
+        "dependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "devDependencies",
+      ]) {
+        let rejected = false;
+        try {
+          assertCapabilityManifestNeutral({ [field]: { openai: "0.0.0" } }, field);
+        } catch {
+          rejected = true;
+        }
+        if (!rejected)
+          throw new Error(`${field}: provider dependency negative fixture was not rejected`);
+      }
+    },
+  );
 }
 
 async function assertCloudflareBoundaries() {
@@ -812,68 +848,84 @@ async function assertCloudflareBoundaries() {
       const location = path.relative(repositoryRoot, file);
       const source = await readFile(file, "utf8");
       if (location === kernelFixture) {
-        let rejected = false;
-        try {
-          assertCloudflareBoundary(source, location);
-        } catch {
-          rejected = true;
-        }
-        if (!rejected)
-          throw new Error(`${location}: committed Cloudflare fixture was not rejected`);
+        await prove(
+          import.meta.url,
+          "cloudflare-import",
+          [source, contents(["scripts/cloudflare-boundaries.mjs"])],
+          async () => {
+            let rejected = false;
+            try {
+              assertCloudflareBoundary(source, location);
+            } catch {
+              rejected = true;
+            }
+            if (!rejected)
+              throw new Error(`${location}: committed Cloudflare fixture was not rejected`);
+          },
+        );
       } else {
         assertCloudflareBoundary(source, location);
       }
     }
   }
-  const negativeSources = [
-    'import type { DurableObjectState as State } from "cloudflare:workers";',
-    'export type { WorkflowStep } from "./cloudflare-adapters.js";',
-    'type Alias = import("@cloudflare/workers-types").Queue;',
-    'import Native = require("cloudflare:workers");',
-    'const provider = await import("cloudflare:workers");',
-    'const provider = require("cloudflare:workers");',
-    "interface DurableObjectNamespace<T> { get(id: string): T }",
-    "type Input = MessageBatch<string>;",
-    "type Event = WorkflowEvent<unknown>;",
-    "type Step = WorkflowStep;",
-    "interface Renamed { idFromName(name: string): unknown; get(id: unknown): unknown }",
-    "interface ExecutionContext { waitUntil(task: Promise<unknown>): void }",
-    "type Binding = QueueBinding;",
-    "type State = CloudflareState;",
-    'export * from "@clockgrove/runtime/cloudflare";',
-    'export * from "./cloudflare-entry.js";',
-    'declare module "cloudflare:workers" {}',
-    '/// <reference types="@cloudflare/workers-types" />',
-    '/// <reference path="./cloudflare-adapter-types.d.ts" />',
-  ];
-  for (const location of [
-    "apps/runtime/src/worker.ts",
-    "packages/application/src/port.ts",
-    "packages/contracts/src/provider.ts",
-  ]) {
-    for (const source of negativeSources) {
-      let rejected = false;
-      try {
-        assertCloudflareBoundary(source, location);
-      } catch {
-        rejected = true;
+  await prove(
+    import.meta.url,
+    "cloudflare",
+    contents(["scripts/cloudflare-boundaries.mjs"]),
+    async () => {
+      const negativeSources = [
+        'import type { DurableObjectState as State } from "cloudflare:workers";',
+        'export type { WorkflowStep } from "./cloudflare-adapters.js";',
+        'type Alias = import("@cloudflare/workers-types").Queue;',
+        'import Native = require("cloudflare:workers");',
+        'const provider = await import("cloudflare:workers");',
+        'const provider = require("cloudflare:workers");',
+        "interface DurableObjectNamespace<T> { get(id: string): T }",
+        "type Input = MessageBatch<string>;",
+        "type Event = WorkflowEvent<unknown>;",
+        "type Step = WorkflowStep;",
+        "interface Renamed { idFromName(name: string): unknown; get(id: unknown): unknown }",
+        "interface ExecutionContext { waitUntil(task: Promise<unknown>): void }",
+        "type Binding = QueueBinding;",
+        "type State = CloudflareState;",
+        'export * from "@clockgrove/runtime/cloudflare";',
+        'export * from "./cloudflare-entry.js";',
+        'declare module "cloudflare:workers" {}',
+        '/// <reference types="@cloudflare/workers-types" />',
+        '/// <reference path="./cloudflare-adapter-types.d.ts" />',
+      ];
+      for (const location of [
+        "apps/runtime/src/worker.ts",
+        "packages/application/src/port.ts",
+        "packages/contracts/src/provider.ts",
+      ]) {
+        for (const source of negativeSources) {
+          let rejected = false;
+          try {
+            assertCloudflareBoundary(source, location);
+          } catch {
+            rejected = true;
+          }
+          if (!rejected)
+            throw new Error(
+              `${location}: Cloudflare boundary regression was not rejected: ${source}`,
+            );
+        }
+        assertCloudflareBoundary("interface ExecutionContext { requestId: string }", location);
+        assertCloudflareBoundary(
+          "interface RuntimeLocalStorage { read(): Promise<unknown> } // DurableObjectState",
+          location,
+        );
       }
-      if (!rejected)
-        throw new Error(`${location}: Cloudflare boundary regression was not rejected: ${source}`);
-    }
-    assertCloudflareBoundary("interface ExecutionContext { requestId: string }", location);
-    assertCloudflareBoundary(
-      "interface RuntimeLocalStorage { read(): Promise<unknown> } // DurableObjectState",
-      location,
-    );
-  }
-  for (const location of [
-    "apps/runtime/src/cloudflare-entry.ts",
-    "apps/runtime/src/cloudflare-adapters.ts",
-    "apps/runtime/src/cloudflare-adapter-types.d.ts",
-  ]) {
-    for (const source of negativeSources) assertCloudflareBoundary(source, location);
-  }
+      for (const location of [
+        "apps/runtime/src/cloudflare-entry.ts",
+        "apps/runtime/src/cloudflare-adapters.ts",
+        "apps/runtime/src/cloudflare-adapter-types.d.ts",
+      ]) {
+        for (const source of negativeSources) assertCloudflareBoundary(source, location);
+      }
+    },
+  );
 }
 
 const postgresModules = /^(?:pg|postgres)(?:\/|$)|(?:^|\/)hyperdrive-postgres(?:\.[cm]?[jt]s)?$/u;
@@ -920,35 +972,38 @@ async function assertPostgresBoundaries() {
       assertPostgresBoundary(await readFile(file, "utf8"), path.relative(repositoryRoot, file));
     }
   }
-  const negatives = [
-    'import postgres from "postgres";',
-    'export type { Sql } from "postgres";',
-    'type Client = import("pg").Client;',
-    'const driver = require("postgres");',
-    'const driver = await import("postgres");',
-    'import Driver = require("pg");',
-    'export * from "./hyperdrive-postgres.js";',
-    "type Binding = Hyperdrive;",
-    "interface HyperdriveBinding { connectionString: string }",
-    '/// <reference types="postgres" />',
-  ];
-  for (const location of [
-    "apps/runtime/src/worker.ts",
-    "packages/persistence/src/adapter.ts",
-    "packages/testkit/src/fixture.ts",
-  ]) {
-    for (const source of negatives) {
-      let rejected = false;
-      try {
-        assertPostgresBoundary(source, location);
-      } catch {
-        rejected = true;
+  await prove(import.meta.url, "postgres", [], async () => {
+    const negatives = [
+      'import postgres from "postgres";',
+      'export type { Sql } from "postgres";',
+      'type Client = import("pg").Client;',
+      'const driver = require("postgres");',
+      'const driver = await import("postgres");',
+      'import Driver = require("pg");',
+      'export * from "./hyperdrive-postgres.js";',
+      "type Binding = Hyperdrive;",
+      "interface HyperdriveBinding { connectionString: string }",
+      '/// <reference types="postgres" />',
+    ];
+    for (const location of [
+      "apps/runtime/src/worker.ts",
+      "packages/persistence/src/adapter.ts",
+      "packages/testkit/src/fixture.ts",
+    ]) {
+      for (const source of negatives) {
+        let rejected = false;
+        try {
+          assertPostgresBoundary(source, location);
+        } catch {
+          rejected = true;
+        }
+        if (!rejected)
+          throw new Error(`${location}: PostgreSQL boundary negative fixture accepted`);
       }
-      if (!rejected) throw new Error(`${location}: PostgreSQL boundary negative fixture accepted`);
     }
-  }
-  for (const location of postgresLocations)
-    for (const source of negatives) assertPostgresBoundary(source, location);
+    for (const location of postgresLocations)
+      for (const source of negatives) assertPostgresBoundary(source, location);
+  });
 }
 
 function assertRandomAdapterBoundary(source, location) {
@@ -975,19 +1030,21 @@ async function assertRandomAdapterBoundaries() {
   for (const file of await sourceFiles(path.join(repositoryRoot, "packages"))) {
     assertRandomAdapterBoundary(await readFile(file, "utf8"), path.relative(repositoryRoot, file));
   }
-  for (const source of [
-    'import { xoroshiro128plus } from "pure-rand/generator/xoroshiro128plus";',
-    'export * from "pure-rand/generator/xoroshiro128plus";',
-    'type Alias = import("pure-rand/types/RandomGenerator").RandomGenerator;',
-  ]) {
-    assert.throws(() => assertRandomAdapterBoundary(source, "packages/domain/src/negative.ts"));
-  }
-  assert.throws(() =>
-    assertRandomAdapterBoundary(
+  await prove(import.meta.url, "random", [], async () => {
+    for (const source of [
+      'import { xoroshiro128plus } from "pure-rand/generator/xoroshiro128plus";',
       'export * from "pure-rand/generator/xoroshiro128plus";',
-      "packages/kernel/src/random.ts",
-    ),
-  );
+      'type Alias = import("pure-rand/types/RandomGenerator").RandomGenerator;',
+    ]) {
+      assert.throws(() => assertRandomAdapterBoundary(source, "packages/domain/src/negative.ts"));
+    }
+    assert.throws(() =>
+      assertRandomAdapterBoundary(
+        'export * from "pure-rand/generator/xoroshiro128plus";',
+        "packages/kernel/src/random.ts",
+      ),
+    );
+  });
 }
 
 function assertDocumentationLinkFixturesAreRejected() {

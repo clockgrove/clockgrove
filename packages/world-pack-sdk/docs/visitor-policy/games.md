@@ -75,6 +75,10 @@ An optional `games` list declares up to 16 [games](../../../domain/docs/games.md
   and a find checks every sense in the `found` rule's actions, including `smell` and `taste`.
   If none is listed, the find uses `discoverBy`. A physical hit alone makes a strike need
   usable. The build checks physical needs again after fact proposals.
+  Asking a character to take or drop a thing needs what the asker's own act would. Everyone who
+  raises a thing together needs its `pickup`, and whoever lets go its `drop`. Raising it together
+  counts as a friend's help. Eating or drinking from a thing is `use: "consume"`. Dividing, joining,
+  giving or making from an amount needs the `pickup` of each source, and making its `consume` too.
   Declare a matching discovery, standing sound for listening, or light for lighting and
   extinguishing. The pack checks targets and tools before play.
 - `tests` lists the game's [tests of skill](#tests-of-skill-in-a-game), at most 32.
@@ -126,8 +130,9 @@ Each of `tests` is `{id, act, does, good, fair, poor}`, as in a single-player ga
 ## Protecting a delivery
 
 Set `protected: true` on a visitor entity to keep its heat and wetness fixed
-and prevent fire, blows, wear and impacts from damaging it. This leaves
-lamp fuel use and deliberate consumption alone.
+and prevent fire, blows, wear and impacts from damaging it. It can't be torn up,
+spent on a repair or wholly used by a recipe. This leaves lamp fuel use and
+deliberate consumption alone.
 
 A winning delivery to a room or container, a drop at a destination, or
 holding a thing while in a particular room protects that thing from the

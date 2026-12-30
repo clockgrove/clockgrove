@@ -45,6 +45,7 @@ import {
 } from "./deeds.js";
 import { guessRulesOf, reviseGuesses } from "./guesses.js";
 import {
+  addMarksInNewLight,
   addWayNotices,
   cognitionTime,
   declaredActors,
@@ -390,8 +391,8 @@ export function perceiveVisitorSpeech(
   ];
 }
 
-/** Keep the visitor's own sensory evidence when the same act ends an agreement. */
-export function withWayNotices(
+/** Keep the visitor's own sensory evidence when the same act ends an agreement or lights a room. */
+export function withNotices(
   before: WorldState,
   state: WorldState,
   source: { eventId: string; commandId: string; type: string },
@@ -399,10 +400,12 @@ export function withWayNotices(
   options: PerceiveOptions,
   recorded: readonly PerceivedCognition[],
 ) {
-  if (before.waySupport === state.waySupport) return recorded;
+  if (before === state) return recorded;
   const perceptions = recorded.filter((one) => one.draft.type === "PerceptionRecorded");
   const episodes = recorded.filter((one) => one.draft.type !== "PerceptionRecorded");
-  addWayNotices(before, state, source, policy, perceptions, episodes);
+  if (before.waySupport !== state.waySupport)
+    addWayNotices(before, state, source, policy, perceptions, episodes);
+  addMarksInNewLight(before, state, source, policy, perceptions, episodes);
   return [
     ...perceptions.map((one) => withSeekingFood(state, one, options.seekingFood === true)),
     ...episodes,

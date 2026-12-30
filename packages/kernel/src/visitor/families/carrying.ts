@@ -1,6 +1,6 @@
 import type { ObjectId } from "@clockgrove/contracts";
 
-import { giftDenial } from "../characters.js";
+import { giftDenial, personName } from "../characters.js";
 import type { VisitorFamily } from "../family.js";
 import {
   bodyKind,
@@ -113,7 +113,10 @@ function give(act: PossessionAct, action: MobilityAction & { readonly kind: "giv
       actor.containment?.containerId ||
       held.has(actor.objectId)
     )
-      return refuse("gift-refused", "That character cannot accept this gift here.");
+      return refuse(
+        "gift-refused",
+        `${actor && local(actor) ? personName(policy, actor.objectId) : "They"} cannot accept this gift here.`,
+      );
     const declined = action.hold ? undefined : giftDenial(policy, state, actor, object);
     if (declined) return refuse("gift-refused", declined);
   } else if (

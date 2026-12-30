@@ -79,6 +79,8 @@ stays an `allow`.
 
 "Later" is a [promise](tell.md#deadline-promises) with a `task`: `social.promised` at once and, at the deadline,
 `social.promise-kept`, which moves the character, what it carries and whoever is still on its lead.
+The task remembers the requested exit. Its tracks point that way, unless the way has since
+been held shut and the character takes another open way to the same room.
 The promise expires if it can no longer go: it is inside something that stays, someone who stays
 shelters in or is on the way to what it would take, or the world has since put something in it or in
 what goes with it. Until then it and those it leads take on
@@ -86,7 +88,7 @@ nothing else, no rule sends them away, and visitors put nothing in them.
 
 Whoever crosses has their needs settled under the shelter they leave.
 
-[word-budget]: # (288)
+[word-budget]: # (320)
 
 ## Rules
 

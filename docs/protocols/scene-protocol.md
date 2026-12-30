@@ -421,6 +421,10 @@ Discover forms with `{turnMedia: "available"}`. Choose `pictures`, `sound`, `bot
 `painting`, `strip` or `radio`. The SDK defaults `presents` to `both`. Turns return
 `answer` and ordered `content` (descriptions, transcripts, inline files or notices).
 Collect pending radio with `{turnMedia: "radio", clip}` for content alone.
+`keepTurnMedia` saves the visitor's `pictures` and `sound` switches. Request
+`{turnMedia: "preferred"}` to follow them. `searchMedia` posts words to
+`/v1/runtime/visitors/media-search` for the brought media the visitor can see.
+Living looks may carry the pack's `narrator`.
 
 Shared visitors can also request content alone for a notebook `board` (optional
 `before` and `gameId`), `memory` (`sessionId`, reply `sequence`, zero-based `source`)
@@ -432,7 +436,7 @@ Silent windows return empty content.
 returns firsthand steps and captions immediately. Await `strip` for the AI image
 or a reason. Omit `draw` for words alone.
 
-[word-budget]: # (140)
+[word-budget]: # (166)
 
 ### Recovery and disconnect
 
@@ -654,8 +658,8 @@ Identical retries replay stored receipts.
 ### Say
 
 `POST /v1/runtime/say` makes an actor speak a scripted public line; it is not private Talk. Body:
-`version` `1`, the four scope IDs, `messageId` (1 to 1024 UTF-8 bytes, no outer whitespace, fresh),
-`actorId` (must declare a conversation mode), `text` (not blank, at most 1024 UTF-8 bytes), and
+`version` `1`, the four scope IDs, `messageId` (fresh, trimmed, 1–1024 UTF-8 bytes per `MAX_ID_OCTETS`),
+`actorId` (declares a conversation mode), `text` (not blank, at most 1024 UTF-8 bytes), and
 optional `channel` (opaque), `threadId`, `ingress` (channel adapters).
 
 `200` answers `{type: "public_say", speech, attribution, audience?}`:

@@ -212,11 +212,17 @@ console.log(
 
 /** Edits that leave a part of a feature out, each with what the compiler must name. */
 const leftOut = [
-  ["domain", "sections", "  reduce,\n", "", "'reduce'"],
-  ["domain", "sections", `state: "${FIRST}";`, "", `"${FIRST}"`],
-  ["domain", "sections", `export const ${FIRST}Section`, "const other", `${FIRST}Section`],
-  ["world-pack-sdk", "declarations", `policy: "${FIRST}"`, "", `"${FIRST}"`],
-  ["world-pack-sdk", "declarations", / {2}policy: .*\n/u, "", "'policy'"],
+  ["noreducer", "domain/src/sections", "  reduce,\n", "", "'reduce'"],
+  ["nostate", "domain/src/sections", 'state: "nostate";', "", '"nostate"'],
+  [
+    "noexport",
+    "domain/src/sections",
+    "export const noexportSection",
+    "const other",
+    "noexportSection",
+  ],
+  ["nofield", "world-pack-sdk/src/declarations", 'policy: "nofield"', "", '"nofield"'],
+  ["noreader", "world-pack-sdk/src/declarations", / {2}policy: .*\n/u, "", "'policy'"],
 ];
 
 export async function checkFeatureMerges(root) {
@@ -247,17 +253,8 @@ export async function checkFeatureMerges(root) {
       await writeFile(path.join(clone, file), text);
     }
   };
-  /** What the compiler says of a package of the clone, empty when it compiles. */
-  const compile = async (name) => {
-    const project = path.join(clone, "packages", name, "merged.json");
-    await writeFile(
-      project,
-      JSON.stringify({
-        extends: "../../tsconfig.base.json",
-        compilerOptions: { noEmit: true, types: ["node"] },
-        include: ["src/**/*.ts"],
-      }),
-    );
+  const project = path.join(clone, "merged.json");
+  const compile = () => {
     return run(path.join(root, "node_modules/.bin/tsc"), ["--project", project], {
       cwd: clone,
       maxBuffer: 64 * 1024 * 1024,
@@ -323,12 +320,18 @@ export async function checkFeatureMerges(root) {
         );
       });
     await write({ "packages/kernel/src/merged.ts": typed });
-    const compiled = await Promise.all(["kernel", "world-pack-sdk"].map(compile));
-    assert.deepEqual(
-      compiled,
-      ["", ""],
-      `the merged features do not compile:\n${compiled.join("")}`,
+    await writeFile(
+      project,
+      JSON.stringify({
+        extends: "./tsconfig.base.json",
+        compilerOptions: { noEmit: true, types: ["node"] },
+        include: ["kernel", "world-pack-sdk", "domain"].map(
+          (name) => `packages/${name}/src/**/*.ts`,
+        ),
+      }),
     );
+    const compiled = await compile();
+    assert.equal(compiled, "", `the merged features do not compile:\n${compiled}`);
 
     await write({ "packages/kernel/probe.mjs": probe });
     const bundle = path.join(scratch, "probe.mjs");
@@ -386,22 +389,23 @@ export async function checkFeatureMerges(root) {
     }
     await write({ [first]: feature(FIRST)[first] });
 
-    const refuse = async (name) => {
-      for (const [, directory, before, after, naming] of leftOut.filter(([of]) => of === name)) {
-        const file = `packages/${name}/src/${directory}/${FIRST}.ts`;
-        const text = feature(FIRST)[file];
-        const cut = text.replace(before, after);
-        assert.notEqual(cut, text, `${file}: the planted defect needs ${before}`);
-        await write({ [file]: cut });
-        const said = await compile(name);
-        assert(
-          said.includes(naming),
-          `leaving ${before} out must be refused by name, not: ${said}`,
-        );
-        await write({ [file]: text });
-      }
-    };
-    await Promise.all(["domain", "world-pack-sdk"].map(refuse));
+    // Distinct feature names keep one diagnostic from satisfying another omission.
+    for (const [id, directory, before, after] of leftOut) {
+      const file = `packages/${directory}/${id}.ts`;
+      const text = feature(id)[file];
+      const cut = text.replace(before, after);
+      assert.notEqual(cut, text, `${file}: the planted defect needs ${before}`);
+      await write({ [file]: cut });
+    }
+    await run(process.execPath, [path.join(clone, "scripts/feature-lists.mjs")]);
+    const said = await compile();
+    const diagnostics = said.split(/\r?\n(?=packages\/)/u);
+    for (const [id, , before, , naming] of leftOut) {
+      assert(
+        diagnostics.some((message) => message.includes(id) && message.includes(naming)),
+        `${id}: leaving ${before} out must be refused by name, not: ${said}`,
+      );
+    }
     console.log(
       `feature merges: ${FIRST} and ${SECOND} merge with no conflict and work together; ${leftOut.length} left-out parts refused by name`,
     );

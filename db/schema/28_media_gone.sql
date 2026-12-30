@@ -5,6 +5,8 @@ CREATE TABLE clockgrove.media_gone (
   principal_id text NOT NULL,
   tries integer NOT NULL DEFAULT 0,
   next_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+  -- Whom the thing's withdrawal names.
+  deletes_as text NOT NULL DEFAULT 'world' CHECK (deletes_as IN ('bringer', 'owner', 'world')),
   PRIMARY KEY (tenant_id, world_id, item_id),
   FOREIGN KEY (tenant_id, world_id) REFERENCES clockgrove.worlds(tenant_id, world_id) ON DELETE CASCADE
 );
@@ -91,17 +93,45 @@ END $$;
 REVOKE ALL ON FUNCTION clockgrove.gone_media_done(text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.gone_media_done(text,text,text) TO clockgrove_runtime;
 
--- Whether the world itself, by its system principal, may take a thing out: its item is queued for deletion, and its words are forgotten.
-CREATE FUNCTION clockgrove.world_withdraws(t text, w text, thing text) RETURNS boolean
+-- For whom the world itself, by its system principal, may take a thing out: its item is queued for
+-- deletion, and its words are forgotten. NULL if it may not.
+CREATE FUNCTION clockgrove.world_withdraws(t text, w text, thing text) RETURNS text
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  SELECT clockgrove.has_runtime_context(t) AND clockgrove.runtime_principal_id() = 'system:world:' || w
-    AND NOT clockgrove.brought_media_held(t, w, thing)
-    AND EXISTS (SELECT 1 FROM clockgrove.journal_events AS e JOIN clockgrove.media_gone AS gone
-        ON (gone.tenant_id, gone.world_id, gone.item_id) = (t, w, e.payload ->> 'mediaId')
-      WHERE e.tenant_id = t AND e.world_id = w AND e.event_type = 'visitor.brought' AND e.payload ->> 'objectId' = thing)
+  SELECT gone.deletes_as FROM clockgrove.journal_events AS e JOIN clockgrove.media_gone AS gone
+      ON (gone.tenant_id, gone.world_id, gone.item_id) = (t, w, e.payload ->> 'mediaId')
+   WHERE clockgrove.has_runtime_context(t) AND clockgrove.runtime_principal_id() = 'system:world:' || w
+     AND NOT clockgrove.brought_media_held(t, w, thing)
+     AND e.tenant_id = t AND e.world_id = w AND e.event_type = 'visitor.brought' AND e.payload ->> 'objectId' = thing
+   LIMIT 1
 $$;
 REVOKE ALL ON FUNCTION clockgrove.world_withdraws(text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.world_withdraws(text,text,text) TO clockgrove_runtime;
+
+-- Queues the deletion of the caller's own item, named by its id, its thing's or its upload's, once no
+-- membership of theirs in the world is in force: whoever left or was removed may still erase what they
+-- sent. The item, or NULL, which says nothing of why.
+CREATE FUNCTION clockgrove.erase_former_media(t text, w text, key text) RETURNS text
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE
+  queued text;
+BEGIN
+  IF clockgrove.has_runtime_context(t) IS NOT TRUE OR EXISTS (
+    SELECT 1 FROM clockgrove.world_memberships AS m
+     WHERE m.tenant_id = t AND m.world_id = w AND m.principal_id = clockgrove.runtime_principal_id()
+       AND clockgrove.membership_in_force(m)) THEN RETURN NULL; END IF;
+  INSERT INTO clockgrove.media_gone AS gone (tenant_id, world_id, item_id, principal_id, deletes_as)
+    SELECT t, w, own.item_id, own.principal_id, 'bringer' FROM clockgrove.media_items AS own
+     WHERE own.tenant_id = t AND own.world_id = w AND own.principal_id = clockgrove.runtime_principal_id()
+       AND own.state <> 'erased'
+       AND (key IN (own.item_id, 'brought.' || left(encode(sha256(convert_to(own.item_id, 'UTF8')), 'hex'), 32))
+         OR EXISTS (SELECT 1 FROM clockgrove.media_uploads AS sent WHERE sent.tenant_id = t AND sent.world_id = w
+           AND sent.item_id = own.item_id AND sent.principal_id = own.principal_id AND sent.upload_id = key))
+    ON CONFLICT (tenant_id, world_id, item_id) DO UPDATE SET next_at = least(gone.next_at, statement_timestamp())
+    RETURNING gone.item_id INTO queued;
+  RETURN queued;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.erase_former_media(text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.erase_former_media(text,text,text) TO clockgrove_runtime;
 
 -- The forgotten things an archived branch never records as withdrawn: it takes no more commands, yet its
 -- history can still be read. Nothing for any other timeline, whose own withdrawals say what left it.

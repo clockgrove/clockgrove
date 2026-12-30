@@ -331,6 +331,19 @@ export interface EnteredWorld {
   readonly entry: WorldEntry;
 }
 
+/** Why someone may not enter: how their invitation ended or their own stay did. */
+export const ENTRY_REFUSALS = [
+  "lapsed",
+  "withdrawn",
+  "used",
+  "cancelled",
+  "addressed",
+  "unknown",
+  "left",
+  "removed",
+] as const;
+export type EntryRefusal = (typeof ENTRY_REFUSALS)[number];
+
 /** A private world as an owner of its town sees it whom nobody let in. */
 export type OverseenWorld = Omit<EnteredWorld, "as"> & { readonly as: "oversee" };
 
@@ -361,13 +374,16 @@ export type WorldTime = (typeof WORLD_TIMES)[number];
 export type WorldStartRefusal =
   | "WORLD_LIMIT_REACHED"
   | "WORLD_START_RULE_UNSET"
-  | "TIME_NOT_OFFERED";
+  | "TIME_NOT_OFFERED"
+  | "WORLD_LEFT";
 
 const START_REFUSALS: Readonly<Record<WorldStartRefusal, string>> = {
   WORLD_LIMIT_REACHED: "You already keep as many worlds as this town allows one person.",
   WORLD_START_RULE_UNSET:
     "This town's operator has not said how many worlds one person may keep, so none can start.",
   TIME_NOT_OFFERED: "Time doesn't run that way in worlds started here. Leave out time.",
+  WORLD_LEFT:
+    "That key started a world you have since left for good. Use a new key to start another, or come back by a new invitation.",
 };
 
 /** This person can't start this world. The message is for them. */

@@ -95,7 +95,8 @@ it("keeps each friend's view of the hall through darkness and undo", { timeout: 
   await doAct(a, "play_act", {
     action: { kind: "put", objectId: hammer, containerId: "beacon.chest" },
   });
-  const put = `${name(a)} puts Hammer in Chest. It is dark here now.`;
+  // An open chest lets the lamp shine on.
+  const put = `${name(a)} puts Hammer in Chest.`;
   expect((await look()).perceived).toEqual([
     `${name(a)} offers Hammer to ${name(b)}.`,
     `${name(b)} accepts Hammer from ${name(a)}. ${name(a)} gives Hammer to ${name(b)}.`,

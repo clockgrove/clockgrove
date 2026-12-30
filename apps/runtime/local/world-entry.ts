@@ -28,7 +28,7 @@ import {
 import { WebCryptoKeyring } from "@clockgrove/persistence";
 import worker, {
   composeRuntime,
-  drainExpiredPlay,
+  expireKeptWorlds,
   guestCitations,
   guestGazette,
   guestMcpCharge,
@@ -42,6 +42,7 @@ import worker, {
   recoverPlayerMedia,
   runtimeBindingManifest,
   signalNews,
+  sweepDeletedMedia,
   syncWithdrawals,
 } from "../src/cloudflare-entry.js";
 import { clientOrigins, withCors } from "../src/cors.js";
@@ -124,14 +125,19 @@ if (workerEnv.LOCAL_REFEREE_SCRIPT) {
     const code = proposal.refused as keyof typeof refusals;
     return Object.hasOwn(refusals, code) ? { code, reason: refusals[code] } : undefined;
   };
-  const wordsAlias = privateRefereeAlias({ alias: "local.words", provider: "scripted" });
+  // A ruling may wait for what a test does meanwhile (`during`).
+  const wordsAlias = {
+    ...privateRefereeAlias({ alias: "local.words", provider: "scripted" }),
+    timeoutMs: 25_000,
+  };
   installLocalReferee({
     alias,
     words: decisionWords(wordsAlias, ({ action, proposal }) => {
       const ruled = ruling(action, true);
       if (!ruled || "code" in ruled) return ruled;
       // A recorded act names its kind and operands; a strike or find is written as it is proposed.
-      const written = ruled.proposal as {
+      const { during, ...written } = ruled.proposal as {
+        during?: string;
         kind?: unknown;
         act?: unknown;
         answers?: Readonly<Record<string, string>>;
@@ -142,6 +148,7 @@ if (workerEnv.LOCAL_REFEREE_SCRIPT) {
       return {
         scripted: true,
         async decide({ question, questions = {} }) {
+          if (during) await fetch(during);
           if ("refused" in ruled.proposal) throw new Error("Scripted referee failure");
           const usage = {
             inputTokens: 0,
@@ -353,13 +360,14 @@ function snapshotsDue(env: LocalEnvironment) {
 
 export default {
   ...worker,
-  /** Nothing fires a cron here: `world.ts` runs this for crossings, expiry, media recovery and news. */
+  /** Nothing fires a cron here: `world.ts` runs this for crossings, media recovery, expiry and news. */
   async scheduled(_controller: unknown, env: LocalEnvironment) {
     await compose(env);
     const results = await Promise.allSettled([
       env.LOCAL_PLACE_RECOVERY && processWorldReactionDispatches(env),
-      drainExpiredPlay(env),
+      sweepDeletedMedia(env),
       recoverPlayerMedia(env),
+      expireKeptWorlds(env),
       syncWithdrawals(env),
       signalNews(env),
     ]);
