@@ -1,7 +1,7 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
 // test-seconds: 10
-// test-claim: A living guest gets actionable advice and the owner retains the model outcome and exact refusal, even when admission throws or a mode, hook or copy stops the call.
+// test-claim: A living guest gets actionable advice and the owner retains the model outcome and exact refusal, even when admission throws or a mode or hook stops the call.
 import { AiSdkDecisionAdapter, decisionAlias, installLocalSpend } from "@clockgrove/model-gateway";
 import { expect, it } from "vitest";
 import { localSpend } from "../local/spend.js";
