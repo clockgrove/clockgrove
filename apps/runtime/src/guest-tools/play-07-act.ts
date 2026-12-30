@@ -123,7 +123,7 @@ definePlayedAct("restore", {
 defineCare();
 registerPlayerActs();
 
-const actSchemas = [...playedActs].map(([name, { description, properties, optional }]) => {
+export const actSchemas = [...playedActs].map(([name, { description, properties, optional }]) => {
   const { token: _token, ...fields } = properties;
   return {
     ...(object({ kind: kind(name), ...fields }, optional) as object),

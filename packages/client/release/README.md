@@ -2,53 +2,49 @@
 
 # @clockgrove/client
 
-Connect apps and games to a running Clockgrove world.
+## Start and play a living world
 
-## Quick start
-
-Watch a local world's scene change in real time. In a new directory, run:
+Start a private world, look around and say hello. Use Node.js 24 or newer and the origin of a [Clockgrove world with guest play](https://github.com/clockgrove/clockgrove/blob/main/docs/protocols/mcp/guest-play.md).
 
 ```sh
-npm install @clockgrove/client
+npm install @clockgrove/client @modelcontextprotocol/client
 ```
 
-Save this as `watch.mts`:
+Save the first turn as `play.mts`. Keep each player's token private and show them only what they perceive.
 
 ```ts
-import { decodeBrowserScope, SceneProjectionClient, sceneSocket } from "@clockgrove/client";
+import type { LivingWorldClient } from "@clockgrove/client";
 
-export async function watch(ready: {
-  origin: string;
-  scope: unknown;
-  player: { credential: string };
-}) {
-  const scope = decodeBrowserScope(ready.scope);
-  const scene = new SceneProjectionClient(
-    scope,
-    () => sceneSocket(scope, async () => ready.player.credential, ready.origin),
-    (status, view) => console.log(status, view?.revision, view?.entities.length),
-  );
-  await scene.connect();
-  return scene;
+export async function firstTurn(play: LivingWorldClient) {
+  const start = await play.start();
+  if (!start.ok) throw new Error(start.reason);
+  const { token } = start.value;
+  const here = await play.look(token);
+  if (!here.ok) throw new Error(here.reason);
+  const turn = await play.act(token, { action: { kind: "say", text: "Hello." } });
+  if (!turn.ok) throw new Error(turn.reason);
+  return { place: here.value.look.place, outcome: turn.value.outcome };
 }
 ```
 
-Start [a local world](https://github.com/clockgrove/clockgrove/blob/main/packages/world-toolchain/docs/distribution.md#local-play).
-Run this command, paste its `clockgrove.world.ready` JSON line and press Enter:
+Save the connection as `run.mjs` and run `node run.mjs https://your-world.example` with your world's origin.
 
-```sh
-node --input-type=module -e '
-import { createInterface } from "node:readline";
-import { watch } from "./watch.mts";
-const input = createInterface({ input: process.stdin });
-input.once("line", async line => {
-  input.close();
-  await watch(JSON.parse(line));
-});'
+```js
+import { LivingWorldClient } from "@clockgrove/client";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { firstTurn } from "./play.mts";
+
+const client = new Client({ name: "reader", version: "1.0.0" });
+await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", process.argv[2])));
+try {
+  const { place, outcome } = await firstTurn(new LivingWorldClient(client));
+  console.log(place.name, outcome.status === "refused" ? outcome.reason : outcome.status);
+} finally {
+  await client.close();
+}
 ```
 
-Look for `ready`, a revision and an entity count. Press Ctrl-C to stop.
-Keep the ready line private. In a deployed app, supply a fresh player token on each connection.
+For another turn, keep the token and connection. Choose from `here.value.may?.act` or complete an offer in `may.inputs` with the player's choices. A waiting act runs once. Look for its result in `look.acts` instead of sending it again.
 
 ## Test a client in any language
 
@@ -76,7 +72,7 @@ Read them from `node_modules` or through `import.meta.resolve`.
 ## What's in the box
 
 - Scene snapshots, patches and automatic reconnection.
-- HTTP commands, conversations, private games and owner APIs.
+- HTTP commands, conversations, living worlds and owner APIs.
 - Dependency-free ES modules with TypeScript declarations and protocol decoders.
 
 ## Requirements
