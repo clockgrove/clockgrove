@@ -106,13 +106,12 @@ it("fires the keeper's sight rule but not the pilot's in the next room", async (
       action: { kind: "pickup", objectId: "beacon.hammer" },
     });
   }
-  // A brief pickup precedes the keeper's next scheduled work. Ten seconds
-  // also reaches an autonomous move forbidden by this fixture's mobility policy.
-  const taken = await lift(1);
-  expect(taken.position?.rules?.cooldowns.map((c) => c.ruleId)).toEqual([
-    "beacon.master-picked-up",
-  ]);
-  expect(await lift(10000)).toMatchObject({
-    stopped: "world.advance refused: containment.mobility",
-  });
+  // A brief pickup precedes the keeper's next scheduled work. Ten seconds also
+  // reaches the keeper's own step across the room, which stops neither world nor rule.
+  for (const taken of [await lift(1), await lift(10000)]) {
+    expect(taken).not.toHaveProperty("stopped");
+    expect(taken.position?.rules?.cooldowns.map((c) => c.ruleId)).toEqual([
+      "beacon.master-picked-up",
+    ]);
+  }
 });

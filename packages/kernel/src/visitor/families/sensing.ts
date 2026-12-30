@@ -27,10 +27,14 @@ export function replayVisitorSense(senses: VisitorSenses, fact: VisitorSenseFact
   switch (fact.kind) {
     case "hid":
       return senses;
-    case "moved":
+    case "moved": {
+      // What they felt lies in the room they left.
+      const { felt, ...left } = senses;
+      const kept = felt ? left : senses;
       return remembersPassage(visitor, fact.fromSpaceId, fact.spaceId, fact.exit)
-        ? senses
-        : { ...senses, crossings: [...senses.crossings, fact] };
+        ? kept
+        : { ...kept, crossings: [...senses.crossings, fact] };
+    }
     case "discovered":
       if (fact.felt)
         return senses.felt?.includes(fact.objectId)

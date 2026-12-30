@@ -5,6 +5,7 @@
 import {
   type ArtifactStore,
   AuthorizationRefusedError,
+  VISITOR_MEDIA,
   VISITOR_TRANSITION,
 } from "@clockgrove/application";
 import { NO_SCENE_INTEREST } from "@clockgrove/contracts";
@@ -82,6 +83,8 @@ type PerceivedEvent = Perception & { eventId: string };
 interface OwnCause {
   text: string;
   cause: string | undefined;
+  /** A view or hearing of media, told by its own account or, once withdrawn, not at all. */
+  media: boolean;
 }
 
 interface Evidence {
@@ -113,7 +116,7 @@ function openEvents(
   for (const id of new Set(ids.map(guestCitation))) {
     const event = evidence.get(id);
     const did = own.get(id);
-    if (!event && !did) continue;
+    if (!event && (!did || did.media)) continue;
     const cause = event ? event.cause : did?.cause;
     const causes: OwnedEvent[] = [];
     const seen = new Set([id]);
@@ -306,6 +309,7 @@ export async function readGuestPerceptions(
                 own.set(guestCitation(event.eventId), {
                   text: mine,
                   cause: guestCause(event),
+                  media: event.type === VISITOR_MEDIA,
                 });
             },
             transition(_before, _at, event, onRound) {
