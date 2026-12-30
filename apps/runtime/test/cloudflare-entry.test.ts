@@ -328,7 +328,7 @@ it("charges ordinary guest bearer requests to the verified guest subject", async
   const env = {
     RUNTIME_ORIGIN: "https://world.test",
     REQUEST_LIMIT: { limit },
-    PRIVATE_GAMES: {
+    LIVING_GUESTS: {
       fetch: async () =>
         Response.json({
           issuer,
