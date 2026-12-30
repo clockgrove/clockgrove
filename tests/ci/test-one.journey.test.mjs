@@ -7,6 +7,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { it } from "vitest";
+import { parse } from "yaml";
 
 const cwd = path.resolve(import.meta.dirname, "../..");
 const file = "tests/ci/tier-headers.test.mjs";
@@ -71,4 +72,17 @@ it("shows the focused command in the testing guide", () => {
       `pnpm run test:one ${file} -t "reads a test"`,
     ),
   );
+});
+
+it("registers the focused command once in each Pendulum validation list", () => {
+  const workflow = readFileSync(path.join(cwd, ".github/workflows/pendulum.yml"), "utf8");
+  const { env } = parse(workflow);
+  for (const key of ["PENDULUM_VALIDATION", "PENDULUM_LOCAL_VALIDATION"]) {
+    const commands = env[key].split(",").map((command) => command.trim());
+    assert.deepEqual(
+      commands.filter((command) => command === "pnpm run test:one"),
+      ["pnpm run test:one"],
+      key,
+    );
+  }
 });
