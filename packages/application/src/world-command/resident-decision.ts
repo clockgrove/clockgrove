@@ -99,9 +99,9 @@ function answer(
         gameCharacters: [await pick().catch(() => ({ key, modelStatus: "unavailable" as const }))],
       };
     };
-    throw new CharactersPrepared({ revision, keys: [key] }, resolve, [
+    throw new CharactersPrepared({ revision, keys: [key] }, resolve, [actorId], () =>
       memoryFocus(acting, step, actorId),
-    ]);
+    );
   }
   const saved = locked.characterAnswers;
   const selected =

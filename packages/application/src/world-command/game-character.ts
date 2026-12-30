@@ -38,7 +38,8 @@ export class CharactersPrepared extends Error {
       memory?: CharacterMemory,
       players?: readonly VisitorMention[],
     ) => Promise<CharacterAnswers>,
-    readonly remember?: readonly ReturnType<typeof memoryFocus>[],
+    readonly remember?: readonly string[],
+    readonly focus?: (actorId: string) => ReturnType<typeof memoryFocus>,
   ) {
     super("Game characters ready to play");
   }
@@ -125,7 +126,8 @@ export function characterChoices<T>(
   revision: string,
   model: CharacterModel | undefined,
   answers: CharacterAnswers | undefined,
-  remember: () => ReturnType<typeof memoryFocus>[],
+  remember: () => string[],
+  focus: (actorId: string) => ReturnType<typeof memoryFocus>,
 ): T {
   let step = turns.next();
   if (!step.done && model && !answers) {
@@ -149,6 +151,7 @@ export function characterChoices<T>(
         return { revision, gameCharacters };
       },
       remember(),
+      focus,
     );
   }
   const saved = new Map(

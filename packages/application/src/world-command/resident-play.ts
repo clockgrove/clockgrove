@@ -448,8 +448,9 @@ export function playResidents(
           )
             actors.add(seat.actorId);
       }
-      return [...actors].map((actorId) => memoryFocus(acting, step, actorId));
+      return [...actors];
     },
+    (actorId) => memoryFocus(acting, step, actorId),
   );
 }
 

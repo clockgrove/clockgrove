@@ -35,7 +35,7 @@ export function memoryFocus(acting: Acting, step: WorldCommandAppend, actorId: s
       subjects.push("id:" + seen.targetId);
     if (subjects.length > (space ? 1 : 0)) break;
   }
-  return { actorId, people, subjects };
+  return { people, subjects };
 }
 
 /** Earlier acts in this command have no committed episode yet. Within a tier they win. */

@@ -29,6 +29,7 @@ import { utilityDriver } from "../src/decision-shadow.js";
 import { enableLocalModelLog } from "../src/local-model-log.js";
 import { readScenePerceptions } from "../src/scene-perceptions.js";
 import { PostgreSqlCommandOwner } from "../src/world-commands.js";
+import { busyResident } from "./busy-resident.js";
 import { testPlayerCaller } from "./trusted-context.js";
 import { putResource, settledReactions, visitorFixture } from "./visitor-fixture.js";
 import { type DatabaseFixture, withClient } from "./world-fixture.js";
@@ -199,6 +200,9 @@ it("keeps a resident's reason private and replays the escape without inference",
     });
     const cursor = (await read("")).cursor ?? "";
     await submit("named", { text: `I am ${identity.personaId}.` }, null, identity, "visitor.say");
+    // More recent anonymous arrivals here and elsewhere must follow
+    // recognized speech. The more recent of those two is in another room.
+    await sql(busyResident("arrivals"));
     const fled = await corner("escape");
     expect(await inspect(fled)).toMatchObject({
       actorId: "beacon.master",
@@ -226,7 +230,9 @@ it("keeps a resident's reason private and replays the escape without inference",
       { words: action.label },
       { event: "VisitorSpeech", words: "I am visitor 1." },
       ...["bad", "failed", "spent"].map(() => ({ words: action.label })),
-      { event: "VisitorTransition", passage: { direction: "arrival" } },
+      { event: "VisitorTransition", spaceId: "beacon.hall", passage: { direction: "arrival" } },
+      { event: "VisitorTransition", spaceId: "beacon.hall", passage: { direction: "arrival" } },
+      { event: "VisitorTransition", spaceId: "beacon.gallery", passage: { direction: "arrival" } },
     ]);
     expect(calls[1]?.state).not.toContain(identity.personaId);
     expect(calls[1]?.question).toMatchObject({

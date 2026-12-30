@@ -1347,7 +1347,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               // Resolve outside the transaction with the same private snapshot as the menu.
               const memory =
                 !physicalBranch && error.remember?.length
-                  ? await readCharacterMemory(this.client, place, error.remember)
+                  ? await readCharacterMemory(this.client, place, error.remember, error.focus)
                   : undefined;
               // A memory can name a player who is now in another place of the world.
               const players = await playerMentions(this.client, place);
@@ -1802,7 +1802,8 @@ export const stillRemembered = (event: string) =>
 async function readCharacterMemory(
   client: PostgreSqlClient,
   key: WorldPartitionScope,
-  actors: NonNullable<CharactersPrepared["remember"]>,
+  actors: readonly string[],
+  focus: CharactersPrepared["focus"],
 ) {
   const result = await client.query(
     `SELECT actor."actorId" AS actor_id, recent.priority, p.payload,
@@ -1830,10 +1831,10 @@ async function readCharacterMemory(
            ORDER BY r.actor_sequence DESC LIMIT $5
          ) candidate
          GROUP BY candidate.event_id, candidate.actor_sequence
-         ORDER BY priority, candidate.actor_sequence DESC
        ) recent
-       JOIN clockgrove.cognitive_events episode
-         ON episode.tenant_id=$1 AND episode.event_id=recent.event_id
+       CROSS JOIN LATERAL (
+         SELECT episode.payload FROM clockgrove.cognitive_events episode
+         WHERE episode.tenant_id=$1 AND episode.event_id=recent.event_id
         AND episode.world_id=$2 AND episode.timeline_id=$3 AND episode.actor_id=actor."actorId"
         AND NOT EXISTS (
           SELECT FROM clockgrove.cognitive_events a
@@ -1842,17 +1843,31 @@ async function readCharacterMemory(
              AND a.payload->>'episodeId'=episode.payload->>'episodeId'
              AND a.payload->>'accessibility'='inaccessible')
         ${stillRemembered("episode.event_id")}
-       JOIN clockgrove.cognitive_events p
-         ON p.tenant_id=$1 AND p.world_id=$2 AND p.timeline_id=$3 AND p.actor_id=actor."actorId"
+        OFFSET 0
+       ) episode
+       CROSS JOIN LATERAL (
+         SELECT p.payload FROM clockgrove.cognitive_events p
+         WHERE p.tenant_id=$1 AND p.world_id=$2 AND p.timeline_id=$3 AND p.actor_id=actor."actorId"
         AND p.event_type='PerceptionRecorded' AND p.schema_version=2
         AND p.event_id=episode.payload#>>'{perceptionIds,0}'
         AND p.payload->>'sourceEventId'=episode.payload->>'sourceEventId'
-       LEFT JOIN clockgrove.events e
-         ON e.tenant_id=$1 AND e.world_id=$2 AND e.timeline_id=$3
+        OFFSET 0
+       ) p
+       LEFT JOIN LATERAL (
+         SELECT e.payload,e.event_type FROM clockgrove.events e
+         WHERE e.tenant_id=$1 AND e.world_id=$2 AND e.timeline_id=$3
         AND e.event_id=p.payload->>'sourceEventId' AND e.event_type IN ('VisitorSpeech','visitor.commons','visitor.media')
         AND p.payload->>'detailLevel'='full' AND e.event_type=p.payload->>'sourceEventType' AND e.privacy_class='public_scene'
+        OFFSET 0
+       ) e ON true
       ORDER BY actor."actorId", recent.priority, recent.actor_sequence DESC`,
-    [key.tenantId, key.worldId, key.timelineId, JSON.stringify(actors), LEARNED_READ_LIMIT],
+    [
+      key.tenantId,
+      key.worldId,
+      key.timelineId,
+      JSON.stringify(actors.map((actorId) => ({ actorId, ...focus?.(actorId) }))),
+      LEARNED_READ_LIMIT,
+    ],
   );
   const memories = new Map<
     string,

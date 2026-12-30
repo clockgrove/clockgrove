@@ -1,7 +1,7 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
-// test-seconds: 12
-// test-claim: Residents remember questions, answers and requests for silence after restart by their own senses.
+// test-seconds: 25
+// test-claim: Residents recall only witnessed dialogue across a busy interval, restart, replay and undo.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +11,7 @@ import { expect, it } from "vitest";
 import { type Json, sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
 import { writePack } from "../../../packages/simulator/test/fixtures/winnability.js";
+import { busyResident } from "./busy-resident.js";
 import { advanceCommand } from "./world-fixture.js";
 import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
 import {
@@ -219,25 +220,7 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
 
       // Seed unrelated speech at the storage boundary. Each episode points
       // to its own observation, with no recognized speaker or available words.
-      await sql(`CREATE TEMP TABLE busy AS SELECT c.* FROM clockgrove.cognitive_events c
-        WHERE actor_id='beacon.pilot' AND command_id='secret' AND event_type IN ('EpisodeRecorded','PerceptionRecorded');
-        WITH seed AS (DELETE FROM busy RETURNING *),
-        copies AS (SELECT c.*, n, event_type='EpisodeRecorded' AS episode FROM seed c CROSS JOIN generate_series(1,640) n)
-        INSERT INTO busy SELECT tenant_id,world_id,timeline_id,actor_id,
-          (SELECT max(actor_sequence) FROM clockgrove.cognitive_events)+2*n+episode::int,
-          CASE WHEN episode THEN 'busy-' ELSE 'sight-' END||n,event_type,schema_version,
-          simulation_time,recorded_at,privacy_class,
-          replace(replace(replace(payload::text,payload->>'sourceEventId','line-'||n),
-            coalesce(payload#>>'{perceptionIds,0}',payload->>'perceptionId'),'sight-'||n),
-            coalesce(payload->>'episodeId','unused'),'busy-'||n)::jsonb,
-          payload_hash,principal_id,command_id,authority_decision_id FROM copies;
-        UPDATE busy SET payload_hash='sha256:'||encode(sha256(convert_to(payload::text,'UTF8')),'hex');
-        INSERT INTO clockgrove.cognitive_events SELECT * FROM busy;
-        INSERT INTO clockgrove.cognitive_search
-          (tenant_id,world_id,timeline_id,actor_id,event_id,actor_sequence,source_kind,source_id,
-           revision,epistemic,content,byte_length,source_hash,principal_id)
-          SELECT * FROM clockgrove.cognitive_search_journal WHERE event_id LIKE 'busy-%';
-        ANALYZE clockgrove.resident_recall; ANALYZE clockgrove.cognitive_search;`);
+      await sql(busyResident("speech"));
       expect(
         await sql("SELECT count(*) FROM clockgrove.cognitive_search WHERE event_id LIKE 'busy-%'"),
       ).toBe("640");
@@ -253,7 +236,7 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
         WHERE actor_id='beacon.lamp' AND subject IN ('id:persona-runtime','name:Ada')`),
       ).toBe("0");
       const { tenantId, worldId, timelineId } = scope;
-      const plan = await sql(`BEGIN;
+      const plan = await sql(`ANALYZE clockgrove.resident_recall; BEGIN;
         SET LOCAL ROLE clockgrove_runtime;
         SET LOCAL app.tenant_id='${tenantId}';
         SET LOCAL app.principal_id='system:world:${worldId}';
