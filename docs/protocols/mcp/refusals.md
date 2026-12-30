@@ -297,7 +297,9 @@ error arrived. Check the status and any retry hint before trying again.
 
 | Code | Meaning | What to do |
 | --- | --- | --- |
+| `carry-on-takes-no-credential` | The transfer included an Authorization header | Remove the header and send the pass alone with optional `endOld` |
 | `change-refused` | Restart or surrender confirmation no longer applies | Ask for a fresh prompt before confirming |
+| `changesets_unavailable_until_wave_7` | The connector cannot prepare or apply changesets | Leave the world unchanged and wait for changeset support |
 | `command_id_reused` | Command ID already bound to different input | Use a new ID for a new command |
 | `command_rate_limited` | Command allowance exhausted | Wait before submitting more commands |
 | `command_refused` | Runtime rejected the command | Check input and current state |
@@ -306,9 +308,17 @@ error arrived. Check the status and any retry hint before trying again.
 | `database_unavailable` | Durable store unreachable | Wait for recovery and preserve the original request |
 | `day_not_finished` | Edition day still open | Choose a completed day |
 | `durable_state_corrupt` | Stored state failed validation | Stop and report the failure to the operator |
+| `file_not_last` | The file arrived before the end of the tool arguments | Send identity, destination, kind and all other fields before the file |
+| `file_refused` | The connector stopped the upload without a more specific error | Check the size limit and file encoding, then check upload status before retrying |
+| `forbidden` | The event subscription cannot access the visitor or stream (−32024) | Check membership and reconnect with the current visitor credential |
 | `gazette-unavailable` | Paper unavailable | Try reading later |
 | `guests_unavailable` | Guest admission service unavailable | Try joining later |
+| `https_required` | The endpoint refused an insecure request | Use the runtime’s HTTPS address |
+| `inspector_unavailable` | The runtime could not record the inspection | Check the result before retrying and ask the operator to restore the inspection service |
 | `invalid-body` | Guest endpoint could not decode the body | Send a valid JSON object |
+| `invalid-call` | The optional `Clockgrove-Call` header failed validation | Omit it on carry-on or correct the encoded call details |
+| `invalid-destination` | The destination token is invalid for this member | Select the world again as the signed-in player and use the returned token |
+| `invalidParams` | The event request or cursor is invalid (−32602) | Check the subscription arguments and use the cursor from this stream |
 | `invalid_file` | File input invalid | Check the file and upload fields |
 | `invalid_guest_join_request` | Join fields or scope invalid | Use the scope issued for this visitor |
 | `invalid_inspection_request` | Read request malformed | Check the selector and scope |
@@ -321,21 +331,28 @@ error arrived. Check the status and any retry hint before trying again.
 | `mcp_request_refused` | MCP exchange rejected | Check the JSON-RPC method and parameters |
 | `mcp_unavailable` | MCP endpoint unavailable | Check the configured runtime origin |
 | `media_appeal_not_found` | No accessible appeal for this token | Use the token from this sender's refusal |
+| `media_consent_needed` | The player has yet to agree to the current upload notice | Show the latest notice and submit its version only with the player’s agreement |
 | `media_file_missing` | Upload has no file body | Send the selected file as the body |
 | `media_file_refused` | This viewer cannot fetch the bytes | Use the available description |
 | `media_item_not_found` | No matching item available | Refresh the sender's list |
+| `media_not_allowed` | This world does not accept that kind of file | Check the world’s media rules and choose an allowed kind |
 | `media_not_opened` | Item unavailable to open | Check the current look before requesting it |
 | `media_notice_changed` | The consent notice changed | Show it again and obtain agreement |
 | `media_owner_refused` | Owner credential rejected | Check the media owner authorization |
+| `media_player_limit` | The player has filled their allowance for this kind of file | Review existing uploads and free space before sending more |
+| `media_player_muted` | A moderator has suspended the player’s uploads | Wait for the mute to end or contact a moderator |
 | `media_still_checking` | Review still in progress | Wait for the result before erasing |
 | `media_too_large` | File exceeds the limit for its kind | Choose a smaller file |
 | `media_unavailable` | File service unavailable | Use the description and try later |
 | `media_upload_not_found` | Upload unavailable to this sender | Check the upload ID and sender |
 | `media_uploads_off` | World has uploads disabled | Use text or contact the owner |
+| `media_world_limit` | The world has filled its allowance for this kind of file | Wait for space or ask the owner about capacity |
 | `method-not-allowed` | Wrong guest HTTP method | Use the method for the route |
 | `method_refused` | Unsupported MCP method | Use a supported POST exchange |
 | `news-refused` | News preferences conflict with delivery rules | Correct the field named by the reason |
+| `no-notebook` | This world offers no player notebook | Skip notebook calls here and use the player’s current look |
 | `no_day_length` | World has no calendar days | Use recent observations instead of a daily edition |
+| `not-a-guest` | A signed-in player requested a guest pass | Sign in to the other app with the same account |
 | `not-watching` | Only watchers leave this way | Check your role and use its leave option |
 | `not_a_visitor` | Signed-in identity lacks visitor membership | Join with an eligible account |
 | `not_found` | Requested resource absent | Check the endpoint and identifier |
@@ -350,12 +367,14 @@ error arrived. Check the status and any retry hint before trying again.
 | `pack-changed` | Original world pack unavailable | Check which starts remain available |
 | `private-game-definition-mismatch` | Published definition failed verification | Have the operator verify the deployed pack |
 | `private-games-not-served` | Guest definition unavailable on this deployment | Check the deployment and whether it serves guests |
+| `rate_limited` | The caller has exhausted the request allowance | Wait for the interval in `Retry-After` before sending more requests |
 | `read_rate_limited` | Read allowance reached | Space out reads |
 | `read_refused` | Read rejected | Check scope and selection |
 | `read_unavailable` | Read service unavailable | Repeat the read later |
 | `removal-refused` | Caller cannot remove this player | Check the roster and ask the leader |
 | `request-too-large` | Guest HTTP body too large | Reduce the body |
 | `request_too_large` | Runtime or MCP envelope too large | Reduce the envelope |
+| `resourceExhausted` | The event request hit a service limit (−32025) | Pause requests and reuse an existing subscription where possible |
 | `space_not_found` | Space cannot be located | Check the world and space IDs |
 | `time-not-offered` | Requested clock mode unavailable | Omit the time option |
 | `timeout` | Webhook deadline elapsed | Check that the receiver answers promptly |
@@ -368,3 +387,38 @@ error arrived. Check the status and any retry hint before trying again.
 | `world_command_failed` | Command result uncertain | Check the original receipt before retrying |
 | `world_continuation_pending` | Earlier world work still pending | Wait for it to finish |
 | `world_not_ready` | World has yet to become available | Check the world selection and try later |
+
+## Upload outcomes
+
+Even when the request succeeds, check `upload.state`. For `refused` or `unchecked`,
+read `upload.outcome` below and show the player the returned `reason`. Keep the
+upload ID for status checks.
+
+| Code | Meaning | What to do |
+| --- | --- | --- |
+| `bad-language` | The words violate the world’s language rules | Choose a file with permitted language |
+| `bank-card` | A bank card is visible | Choose a photo without financial details |
+| `budget` | The world has exhausted its file budget | Continue without the upload or ask the owner about the budget |
+| `busy` | Too many files are being checked | Wait before trying again |
+| `check-failed` | The file check failed | Try again later or use another file |
+| `child` | The world disallows photos showing children | Choose another photo |
+| `edited` | The recording could not be cleaned after editing | Save a fresh recording |
+| `erased` | The player deleted the file | Stop polling for an item |
+| `expired` | The check has yet to answer after its deadline | Check the upload again or delete it to prevent a late result |
+| `hate` | The file contains hateful material | Choose another file |
+| `id-document` | An identity document is visible | Choose a photo without personal documents |
+| `no-words` | Speech could not be understood | Record clear speech in a quieter place |
+| `not-accepted` | The photo failed review | Choose another photo or use the appeal token if supplied |
+| `not-allowed` | The world stopped accepting this kind before saving the file | Check the current rules |
+| `personal-text` | The photo shows readable personal details | Choose a photo without private text |
+| `photos-off` | Photo checks are unavailable | Continue without a photo and try later |
+| `player-limit` | The player’s allowance filled before the file was saved | Review earlier uploads and free space first |
+| `player-muted` | A moderator muted the player before the file was saved | Wait until uploads are allowed again |
+| `sexual-content` | The file shows or describes nudity or sexual content | Choose another file |
+| `timeout` | The file check took too long | Check the upload status before trying again |
+| `too-large` | The file exceeds the size limit | Use a smaller photo or shorter recording |
+| `unreachable` | The checking service did not receive the complete file | Check connectivity and try later |
+| `unsupported-type` | The format cannot be accepted | Select a supported photo or voice recording |
+| `violence` | The world disallows the violence shown or described | Choose another file |
+| `words` | The file’s words contain personal details | Choose a file without private information |
+| `world-limit` | The world filled its allowance before the file was saved | Wait for space or contact the owner |

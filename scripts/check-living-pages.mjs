@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { globSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { marked } from "marked";
+import ts from "typescript";
 import { checkFeatureLists } from "./check-feature-lists.mjs";
 
 // A feature merge fixture runs checkFeatureLists alone with just the play directory.
@@ -48,6 +49,103 @@ function sections(tokens) {
     }
   }
   return entries;
+}
+
+// Follow the wire fields and refusal helpers in living handlers. Two modules also
+// serve unrelated APIs, so inspect just their pass and command entry points.
+function serviceRefusals(root) {
+  const runtime = path.join(root, "apps/runtime/src");
+  const codes = new Set();
+  const uploads = new Set();
+  const maps = new Map([
+    ["SEND_REFUSALS", codes],
+    ["CHECK_REFUSED", uploads],
+    ["NOT_CHECKED", uploads],
+    ["NOT_KEPT", uploads],
+  ]);
+  function collect(value) {
+    if (!value) return;
+    value = ts.skipOuterExpressions(value);
+    if (
+      ts.isCallExpression(value) &&
+      ts.isIdentifier(value.expression) &&
+      value.expression.text === "String"
+    )
+      collect(value.arguments[0]);
+    if (ts.isStringLiteralLike(value)) codes.add(value.text);
+    if (ts.isConditionalExpression(value)) {
+      collect(value.whenTrue);
+      collect(value.whenFalse);
+    }
+    if (
+      ts.isBinaryExpression(value) &&
+      value.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken
+    )
+      collect(value.right);
+  }
+  function visit(node) {
+    if (ts.isPropertyAssignment(node) && ["error", "code"].includes(node.name.text))
+      collect(node.initializer);
+    if (
+      ts.isNewExpression(node) &&
+      ["EventsError", "EditionRefusedError"].includes(node.expression.text)
+    )
+      collect(node.arguments?.[0]);
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+      const name = node.expression.text;
+      if (["refused", "refuse", "refusal"].includes(name)) collect(node.arguments[1]);
+      // MCP file refusals put the message after the request ID and status.
+      if (name === "failure" || name === "refusal") collect(node.arguments[2]);
+      if (["leaderRefusal", "notTaken"].includes(name)) collect(node.arguments[0]);
+    }
+    // Upload capacity refusals are composed as media_${refusal} at runtime.
+    if (ts.isVariableDeclaration(node) && maps.has(node.name.text)) {
+      const map = ts.skipOuterExpressions(node.initializer);
+      assert(ts.isObjectLiteralExpression(map));
+      const target = maps.get(node.name.text);
+      for (const property of map.properties) target.add(property.name.text);
+      maps.delete(node.name.text);
+    }
+    ts.forEachChild(node, visit);
+  }
+  const handlers = new Map([
+    ["private-games.ts", ["issuePass", "carryOn", "refusedPass"]],
+    ["worker.ts", ["route", "worldCommand", "submitWorldCommand", "worldCommandFailure"]],
+  ]);
+  const files = globSync(
+    [
+      "guest-tools/*.ts",
+      "routes/groups/{away,commands,games,left,looking,media,models,news,notebook,perceiving,plots,privateworlds,search,talking,turns}.ts",
+      "{gazette,guest-admission,guest-mcp*,guest-shared,guest-talk,living-*,mcp-file,member-play*,notebook,personal-details,player-media*,private-worlds,request-admission,sensitive-text,visitor-*,world-mcp-*,world-news,world-passes}.ts",
+    ],
+    { cwd: runtime },
+  );
+  for (const file of [...files, ...handlers.keys()]) {
+    const source = ts.createSourceFile(
+      file,
+      readFileSync(path.join(runtime, file), "utf8"),
+      ts.ScriptTarget.Latest,
+    );
+    if (!handlers.has(file)) {
+      visit(source);
+      continue;
+    }
+    const pending = new Set(handlers.get(file));
+    function find(node) {
+      if (
+        (ts.isFunctionDeclaration(node) ||
+          ts.isMethodDeclaration(node) ||
+          ts.isVariableDeclaration(node)) &&
+        pending.delete(node.name?.text)
+      )
+        visit(node);
+      else ts.forEachChild(node, find);
+    }
+    find(source);
+    assert.equal(pending.size, 0, `Check living handlers in ${file}: ${[...pending]}`);
+  }
+  assert.equal(maps.size, 0, `Missing media refusal maps: ${[...maps.keys()]}`);
+  return { codes, uploads };
 }
 
 async function checkLivingPages(root) {
@@ -125,17 +223,18 @@ async function checkLivingPages(root) {
   );
   for (const call of calls) assert(http.get(call), `Missing http.md instructions for ${call}`);
 
-  const codes = new Set();
-  for (const table of protocol("mcp/refusals").tokens.filter((t) => t.type === "table"))
-    for (const [code, meaning, action] of table.rows)
-      if (meaning?.text.trim() && action?.text.trim()) codes.add(code.text.replaceAll("`", ""));
-  const missing = [
-    ...livingRefusalCodes,
-    "news-refused",
-    "media_notice_changed",
-    "untrusted-host",
-    "request_too_large",
-  ].filter((code) => !codes.has(code));
+  const service = serviceRefusals(root);
+  const codes = new Set([...livingRefusalCodes, ...service.codes]);
+  let required = codes;
+  for (const token of protocol("mcp/refusals").tokens) {
+    if (token.type === "heading" && token.depth === 2)
+      required = token.text === "Upload outcomes" ? service.uploads : codes;
+    if (token.type !== "table") continue;
+    for (const [code, meaning, action] of token.rows)
+      if (meaning?.text.trim() && action?.text.trim())
+        required.delete(code.text.replaceAll("`", ""));
+  }
+  const missing = [...codes, ...service.uploads].sort();
   assert.deepEqual(missing, [], "Missing refusal, meaning or recovery: " + missing.join(", "));
 
   for (const name of [
