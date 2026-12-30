@@ -63,15 +63,5 @@ BEGIN
     access_decision, access_reason_code, access_subject, access_entry_id,
     coalesce(current_setting('app.inspector_event_check', true) = 'on', false)
   );
-  DELETE FROM clockgrove.inspector_accesses AS expired
-   WHERE expired.tenant_id = tenant
-     AND expired.access_id IN (
-       SELECT candidate.access_id FROM clockgrove.inspector_accesses AS candidate
-        WHERE candidate.tenant_id = tenant
-          AND candidate.accessed_at < statement_timestamp() - interval '90 days'
-        ORDER BY candidate.accessed_at
-        LIMIT 100
-        FOR UPDATE SKIP LOCKED
-     );
 END;
 $$;

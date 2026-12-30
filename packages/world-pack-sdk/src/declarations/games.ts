@@ -32,6 +32,13 @@ export const gamesDeclaration: VisitorDeclaration<"games"> = {
           knownIds(policy, "standingSounds", policy.standingSounds),
           report,
           new Set(policy.spaces.flatMap((room) => room.exits.map((exit) => exit.name))),
+          policy.uses,
+          new Map(
+            policy.commons?.settings.map(({ id, options }) => [
+              id,
+              new Set(options.map((option) => option.id)),
+            ]),
+          ),
         ),
     },
   },

@@ -251,6 +251,7 @@ import {
 } from "./decision-shadow.js";
 import { engineSpan } from "./engine-telemetry.js";
 import { type RuntimeIngestionPorts, UnrecordedGraphProviderRefusal } from "./graph-extraction.js";
+import { runWithGuestCitations } from "./guest-citations.js";
 import { isGuestPrincipal } from "./guest-shared.js";
 import { readPlainLine, spokenSession, spokenTurn } from "./guest-talk.js";
 import { guestCommands } from "./guest-tools/listed-families.js";
@@ -1832,7 +1833,10 @@ export class SpaceDO extends OwnerAdapter {
     const { scope } = input;
     for (;;)
       try {
-        return await owner.submit(input, context, () => this.now(), generation, place, inLine);
+        // The space owner runs outside the HTTP request's citation context.
+        return await runWithGuestCitations(this.environment, () =>
+          owner.submit(input, context, () => this.now(), generation, place, inLine),
+        );
       } catch (error) {
         // This attempt will return at its turn. It has no refusal to settle.
         if (error instanceof VisitorBusyError) throw error;

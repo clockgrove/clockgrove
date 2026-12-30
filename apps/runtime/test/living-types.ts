@@ -6,8 +6,10 @@ import type { LivingWorldClient } from "../../../packages/client/src/living-worl
 import { livingAnswers } from "../../../packages/contracts/src/living-play.js";
 // @ts-expect-error -- the repository's generation script has no declarations.
 import { actionUnion } from "../../../scripts/living-actions.mjs";
+import "../src/guest-tools/index.js";
 import { guestFamilies } from "../src/guest-tools/listed-families.js";
 import { lookedAct } from "../src/guest-tools/outcomes.js";
+import { actSchemas } from "../src/guest-tools/play-07-act.js";
 
 // Only names go into the compiler, including names within arrays. Never copy player text or ids.
 function structure(value: unknown): unknown {
@@ -98,10 +100,13 @@ export async function checkLivingTypes(client: Client, initial: InitialLook, end
     const deadline: string | undefined = look.claims?.[0]?.lapsesAt;
     const sound: string | undefined = look.heard?.[0]?.sound;
     const light: "illuminated" | "dark" | "ambient" | undefined = look.light;
-    type Registered = ${actionUnion(schema.oneOf)};
+    type Registered = ${actionUnion(actSchemas)};
+    // A world lists only the acts it can take.
+    type Listed = ${actionUnion(schema.oneOf)};
     type Action = NonNullable<Parameters<typeof play.act>[1]["action"]>;
     type Equal<A,B> = (<T>()=>T extends A ? 1 : 2) extends (<T>()=>T extends B ? 1 : 2) ? true : false;
     const same: Equal<Action,Registered> = true;
+    const listed: Listed extends Action ? true : false = true;
     const fields: Equal<{[K in keyof LivingInputs]: keyof LivingInputs[K]}, {${inputs.join(";")}}> = true;
     const shown: Equal<LivingTurnMedia, ${media.enum.map((one) => JSON.stringify(one)).join("|")}> = true;
     play.act("token", {words:"Climb down.",confirm:"warned",turnMedia:"painting",presents:"pictures"});

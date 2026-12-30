@@ -306,8 +306,13 @@ is not offered over HTTP.
   2100) and authentication refusals write no row; a denial naming no stored tenant writes none. If the row
   cannot be written, the request fails. The runtime role writes only through
   `clockgrove.record_inspector_access` and cannot read the table.
-- **Retention.** 90 days per tenant, matching the Analytics Engine metrics. Each access retires up to
-  100 of its tenant's expired rows in the same transaction. No role holds DELETE.
+- **Retention.** Allowed and denied accesses and inspection outcomes survive branch retirement.
+  Keep them until 90 days after the target world is deleted, or 90 days after access if no world
+  resolves. Physical branch removal, world deletion and unresolved accesses redact admission
+  space, command and entry details except fixed agent-runs operation tags.
+  Scheduled snapshot maintenance calls `clockgrove.expire_inspections()` to drain due rows,
+  skipping locked rows. It checks a one-second budget after each batch of up to 100 per table.
+  Reads never run cleanup.
 
 Public Why/flashback preserve observation scope/journal IDs; [64 KiB budgets](../protocols/shared-contracts.md#living-yard-observation-vocabulary)
 bound audit inputs. Oversize returns unaudited 413 `invalid_inspection_request`.

@@ -1,6 +1,8 @@
 // A world's look file: `picture/look.json` in the world's own directory, read only by the factory.
+
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join, normalize, sep } from "node:path";
+import { pictureRules } from "../../../../infra/media-factory.js";
 import {
   isVoiceStyle,
   MAX_DELIVERY_CHARS,
@@ -68,6 +70,9 @@ export interface LookRadio {
 }
 
 export interface Look {
+  readonly facts?: readonly string[];
+  readonly families?: Readonly<Record<string, string>>;
+  readonly spots?: Readonly<Record<string, Point>>;
   readonly kind: LookKind;
   readonly style: string;
   readonly size: Size;
@@ -95,26 +100,27 @@ export interface Look {
 /** The pieces every look file must give: the place by its light, a neighbour, and every token. */
 export const REQUIRED_PIECES = [
   "place.daylight",
-  "place.lantern",
+  "place.illuminated",
   "place.dark",
   "place.near",
   "you",
   "person.visitor",
   "person.inhabitant",
   "thing",
-  "thing.lit",
   "new",
 ] as const;
 
 /** Decision: a painted piece is a small token or tile; a bigger one is a mistake, not art. */
 export const MAX_PIECE_BYTES = 256 * 1024;
+// Six MiB for 1536 × 1024 RGBA, plus encoding overhead.
+export const MAX_BACKDROP_BYTES = 8 * 1024 * 1024;
 /** Decision: the largest picture a chat message shows at full size. */
 export const MAX_SIDE = 2048;
 
 export const LOOK_FILE = "look.json";
 
 /** The light beds a look file with any sound gives, so every clip has a ten-second bed. */
-export const BED_SOUNDS = ["light.daylight", "light.lantern", "light.dark"] as const;
+export const BED_SOUNDS = ["light.daylight", "light.illuminated", "light.dark"] as const;
 /** The other facts a sound can stand for, besides `thing:<id>`. */
 export const EFFECT_SOUNDS = ["person.visitor", "person.inhabitant", "new"] as const;
 /** Decision: ten seconds of 24 kHz sound is far under 2 MiB in any format the mixer reads. */
@@ -214,10 +220,16 @@ export async function parseLook(
     "sign",
     "places",
     "slots",
+    "facts",
+    "families",
+    "spots",
     "pieces",
     "sounds",
     "radio",
   ]);
+  const rules = pictureRules.safeParse(root);
+  if (!rules.success) throw new LookError("look.json " + rules.error.message);
+  const { facts, families, spots } = rules.data;
   const kind = root.kind;
   if (kind !== "board" && kind !== "map" && kind !== "card")
     fail("kind", "must be board, map or card");
@@ -236,8 +248,11 @@ export async function parseLook(
     text(key, `pieces key`, 128);
     const { path: file, clean } = inside(path, `pieces.${key}`);
     const bytes = new Uint8Array(await read(clean));
-    if (bytes.length === 0 || bytes.length > MAX_PIECE_BYTES)
-      fail(`pieces.${key}`, `must be 1 byte to ${MAX_PIECE_BYTES} bytes`);
+    const limit = /^place[:@]|^place\.(daylight|illuminated|dark)$/.test(key)
+      ? MAX_BACKDROP_BYTES
+      : MAX_PIECE_BYTES;
+    if (bytes.length === 0 || bytes.length > limit)
+      fail(`pieces.${key}`, `must be 1 byte to ${limit} bytes`);
     pieces.set(key, { key, path: file, type: pieceType(file, bytes), bytes });
   }
   for (const key of REQUIRED_PIECES) if (!pieces.has(key)) fail(`pieces.${key}`, "is missing");
@@ -282,6 +297,9 @@ export async function parseLook(
   const slotSource = object(root.slots, "slots");
   exact(slotSource, "slots", ["you", "things", "people", "carried"]);
   return {
+    facts,
+    ...(families && { families }),
+    ...(spots && { spots }),
     kind: lookKind,
     style,
     size,

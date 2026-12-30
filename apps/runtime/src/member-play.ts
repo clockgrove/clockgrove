@@ -8,6 +8,7 @@ import { accepted, SharedRefusal } from "./guest-tools/accepted.js";
 import { guestTools } from "./guest-tools/index.js";
 import { privateAnswers } from "./guest-tools/private-play.js";
 import type { Fields } from "./guest-tools/schema.js";
+import { listedFeatures } from "./guest-tools/shared-features.js";
 import { retrySubject, sharedPlay, sharedScope } from "./guest-tools/shared-play.js";
 
 export type MemberPlay = Pick<GuestMcp, "apps" | "citations"> & {
@@ -42,7 +43,7 @@ export function memberPlay(
       .sign(key);
   }
   async function destination(token: string) {
-    if (token === "town") return home();
+    if (token === "world") return home();
     try {
       const { payload } = await jwtVerify(token, key, {
         algorithms: ["HS256"],
@@ -57,10 +58,22 @@ export function memberPlay(
   const shared = sharedPlay({ ...port, member: { credential, destination, subject } }, origin, 0);
   return {
     shared,
+    async discover(body: string) {
+      let method: unknown;
+      try {
+        method = JSON.parse(body)?.method;
+      } catch {
+        return undefined;
+      }
+      if (method !== "tools/list" && method !== "server/discover") return undefined;
+      const response = await port.games(new Request(new URL("/internal/guest-narrator", origin)));
+      return listedFeatures(response.ok ? ((await response.json()) as Fields).sharedFeatures : []);
+    },
     register(
       server: McpServer,
       fail: (text: string) => void,
       sent: Response | undefined,
+      sharedFeatures: ReadonlySet<string> | undefined,
       playOnly = false,
     ) {
       for (const tool of guestTools) {
@@ -72,6 +85,7 @@ export function memberPlay(
           continue;
         tool.register({
           server,
+          sharedFeatures,
           fail,
           shared,
           member: { home, bind, subject },

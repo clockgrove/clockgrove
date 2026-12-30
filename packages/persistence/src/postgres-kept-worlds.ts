@@ -7,6 +7,7 @@ import type {
   PackBirth,
   ProvisionedWorld,
   RuntimeAuthorizationContext,
+  RuntimeAuthorizationScope,
   RuntimeMetrics,
   StoredPackBirth,
   WorldEntry,
@@ -208,7 +209,7 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
       );
       if (!(opened.rows[0] as { opened: boolean }).opened)
         throw new AuthorizationRefusedError(
-          "Only someone who may act in the town may start a world from it.",
+          "Only someone who may act in the shared world may start a world from it.",
         );
     }
     const { packId, version, contentHash } = input.pack.genesis.artifact;
@@ -242,7 +243,9 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
       );
     } catch (error) {
       if ((error as { code?: unknown }).code === "42501")
-        throw new AuthorizationRefusedError("Only an owner of the town may set its world rule.");
+        throw new AuthorizationRefusedError(
+          "Only an owner of the shared world may set its world rule.",
+        );
       throw error;
     }
   }
@@ -287,7 +290,7 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
       }[];
       const genesis = journal.find(({ event_type }) => event_type === WORLD_GENESIS_CREATED);
       if (pack === undefined || genesis === undefined)
-        throw new TypeError("the town's stored birth is not readable");
+        throw new TypeError("the world's stored birth is not readable");
       return {
         birth,
         artifact: {
@@ -402,6 +405,20 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
     return (rows[0] as { unattended: boolean | null }).unattended;
   }
 
+  async markCopyRead(
+    authorization: RuntimeAuthorizationContext,
+    { worldId, timelineId, spaceId }: Omit<RuntimeAuthorizationScope, "tenantId">,
+  ): Promise<void> {
+    await withClientTransaction(this.client, { authorization }, () =>
+      this.client.query("SELECT clockgrove.mark_copy_read($1,$2,$3,$4)", [
+        authorization.tenantId,
+        worldId,
+        timelineId,
+        spaceId,
+      ]),
+    );
+  }
+
   async markPlayed(
     authorization: RuntimeAuthorizationContext,
     worldId: string,
@@ -424,7 +441,7 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
       "SELECT private_deal_cursor FROM clockgrove.worlds WHERE tenant_id=$1 AND world_id=$2 FOR NO KEY UPDATE",
       key,
     );
-    if (!rows.length) throw new AuthorizationRefusedError("Unknown town.");
+    if (!rows.length) throw new AuthorizationRefusedError("Unknown world.");
     const { start, next } = input.deal(
       (rows[0] as { private_deal_cursor: string | null }).private_deal_cursor,
     );

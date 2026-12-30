@@ -132,6 +132,43 @@ Before storing a clean file, the world records a cleanup obligation. Committing 
 
 The pack can describe its pictures in `picture/look.json`. The world supplies the factory with the answer it gave the player for that [turn](../world-and-play.md#words-with-no-special-meaning).
 
+A look lists visible fact names in `facts` (empty if omitted). For example,
+`"facts": ["lid", "sky", "pose", "lit"]` selects only readings the visitor
+received for the place, things and people in view. A game's explicit burning flag
+supplies `lit` or `unlit` if there is no caption for that fact. Plain maps without
+a look use all visible readings. Darkness reveals no visual readings. Carried
+things appear separately in the inventory band.
+
+In `pieces`, try each scope in order. At each scope try `@fact=value` suffixes
+in lexical order (encode each part with `encodeURIComponent`), then the bare
+key. Letter all readings by subject, including simultaneous conditions and
+states with no matching art.
+
+- For a thing use `thing:<id>`, then `family:<name>`, then `thing`. For example,
+  `"families": {"box": "chests"}` allows `family:chests@lid=open`.
+- For a person use `person:<id>`, then their family, then `person.visitor` or
+  `person.inhabitant`. Use only ids the look can see.
+- For a place use `place:<id>` (for example `place:hill@sky=rain`), then
+  `place@fact=value`, then `place.daylight` or `place.illuminated`.
+  In darkness always use `place.dark`, even for a remembered place with named art.
+  Use `place.near` for nearby places. Sound beds use
+  `light.daylight`, `light.illuminated` and `light.dark`.
+
+Backdrops may use 8 MiB each. Other pieces have a 256 KiB limit.
+`"spots": {"box": [40, -20]}` fixes a room token 40 pixels right and 20 up
+from the place centre. Check all pack values with
+`clockgrove pack visible --pack pack --look picture/look.json`.
+
+For scenes without states or conditions, the painting key and request retain
+the original game lighting and reference labels. Look files and reader forms
+use `illuminated` for artificial light.
+
+A painting or comic panel must read back exactly the requested captions on
+each piece. A mismatch uses the drawing. The factory reports `overflow` and
+draws the scene before any paid call if it needs over 15 piece references plus
+the layout, a name over 64 characters, over 8192 bytes of painter text or over
+4096 bytes for the compact reading.
+
 Use `play_media` with either or both booleans `pictures` and `sound` to change the player's defaults for `play_look` and `play_act`. Both start off. The world stores each player's switches separately per timeline. An explicit `turnMedia` overrides one turn. On the turn route, `turnMedia: "choices"` reads the pair or updates the supplied switches, and `"preferred"` renders with those choices. Permissions and `presents` still apply.
 
 In a living world, send `{scope, turnMedia, presents: "pictures"}` to `POST /v1/runtime/visitors/turn` or use the same media options on `play_look` or `play_act`. Request `painting` for the current scene (permission `picture`) or `strip` for a private comic (`comic_strip`). The latter uses the latest three to six consumed guest perceptions or the member's latest notebook page, oldest first. The world returns checked art inline with its description or explains what is missing. A slow paid job can finish after the words arrive. A strip stays with its player. The town keeps a verified painting for everyone who perceives the same scene, even across private worlds and timelines. A scene showing another visitor, a brought or made thing or a personal find stays with the viewer in that world. The world checks permission before lookup and delivery. The inventory band is drawn separately for each look. No image or speech model is sent a player's name, whether that player is there or not: paintings, comics and radio plays call them "visitor", or "visitor 1", "visitor 2". Captions and transcripts keep names.

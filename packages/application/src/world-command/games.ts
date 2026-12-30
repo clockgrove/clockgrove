@@ -430,6 +430,7 @@ export function withGames(
       earnRound: (length) => {
         earned = length;
       },
+      commons: found.commons,
       elements: found.elements,
       thing,
       visitors,

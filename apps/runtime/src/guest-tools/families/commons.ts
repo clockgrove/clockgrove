@@ -18,6 +18,12 @@ declare module "../family.js" {
       readonly lapsesAt: unknown;
       readonly notice?: unknown;
     }[];
+    readonly settings?: readonly {
+      readonly settingId: unknown;
+      readonly name: unknown;
+      readonly optionId: unknown;
+      readonly label: unknown;
+    }[];
     readonly proposals?: readonly {
       readonly id: unknown;
       readonly settingId: unknown;
@@ -48,6 +54,18 @@ export const commonsGuestFamily: GuestFamily<"commons"> = {
                 name,
                 lapsesAt,
                 ...(notice !== undefined && { notice }),
+              }))
+            : undefined,
+      },
+      settings: {
+        order: 49,
+        value: ({ settings }) =>
+          Array.isArray(settings)
+            ? list(settings).map(({ settingId, name, optionId, label }) => ({
+                settingId,
+                name,
+                optionId,
+                label,
               }))
             : undefined,
       },
@@ -87,6 +105,6 @@ export const commonsGuestFamily: GuestFamily<"commons"> = {
       admit: { type: "array", items: text },
     },
     description:
-      " claim a plot or a room no one owns, tend the claim you stand in (`keep`), give one up (`release`), build rooms on its lots from a space you own, describe them and set who may enter, make things from the town's materials by recipe and name them, propose and vote on settings such as the market's hours",
+      " claim a plot or a room no one owns, tend the claim you stand in (`keep`), give one up (`release`), build rooms on its lots from a space you own, describe them and set who may enter, make things from the world's materials by recipe and name them, propose and vote on settings",
   },
 };

@@ -9,6 +9,7 @@ import {
   type MediaKind,
   mediaEntitlements,
   mediaProviderRefusal,
+  type PictureArt,
   paintingKey,
   paintingScene,
 } from "@clockgrove/contracts";
@@ -21,13 +22,11 @@ import type { RuntimeScope } from "./types.js";
 import type { MediaRequest, Outcome, ShelfPrivacy, worldMediaStore } from "./world-media-store.js";
 
 /** Trusted settings only. Files are the relative assets referenced by the author's look and sound set. */
-export interface WorldMediaSettings {
+export interface WorldMediaSettings extends PictureArt {
   digest?: string;
   shipped?: { digest: string; painter: string };
   shippedOnly?: boolean;
   pictureLookDigest?: string;
-  thingIds?: readonly string[];
-  namedPieces?: readonly string[];
   look?: object;
   set?: Record<string, string>;
   files?: Record<string, string>;
@@ -149,8 +148,10 @@ function unpack(frame: Uint8Array, audio: boolean, clip: boolean, painting = fal
   let content: ReturnType<typeof blocksFor>;
   if (!audio && Array.isArray(panels)) {
     if (panels.length < 3 || panels.length > 6) throw new Error("Invalid strip size");
-    // A refused panel has a valid bill but no verified strip to keep.
-    const refused = panels.find((panel) => panel.why);
+    // Only an assembled fallback can stand in for a rejected panel.
+    const refused = panels.find(
+      (panel) => panel.why && (panel.painted !== false || !hasDrawing(panel.why)),
+    );
     if (refused)
       return {
         spentMicrousd,
@@ -167,7 +168,16 @@ function unpack(frame: Uint8Array, audio: boolean, clip: boolean, painting = fal
       const blocks = blocksFor(panel, bytes.subarray(offset, offset + length), false);
       if (!blocks) throw new Error("Missing strip panel");
       offset += length;
-      return blocks;
+      return panel.why
+        ? [
+            text(
+              panel.why === "overflow"
+                ? overflowMessage
+                : "Painting unavailable. The world couldn't verify the result.",
+            ),
+            ...blocks,
+          ]
+        : blocks;
     });
     if (offset !== bytes.length) throw new Error("Unexpected strip bytes");
   } else content = blocksFor(header, bytes, audio, clip, painting);
@@ -323,18 +333,23 @@ export async function mediaBill(
   if (painting && (!painted || !content || why)) {
     if (!providerRefusal && why === "budget" && spentMicrousd === 0)
       return { ...qualification, spentMicrousd, rejection: "budget" as const };
-    failed("The world couldn't verify the result.");
+    failed(checkFailure === "overflow" ? overflowMessage : "The world couldn't verify the result.");
     return {
       spentMicrousd,
       ...qualification,
       rejection: "verification" as const,
-      ...((!why || providerRefusal) && content && !painted && { drawing: frame }),
+      ...((!why || hasDrawing(why) || providerRefusal) &&
+        content &&
+        !painted && { drawing: frame }),
     };
   }
   if (why === "budget") failed(MEDIA_REFUSAL_SENTENCES.budget_spent);
   else if (why) failed("The world couldn't verify the result.");
   return { made, ...qualification, spentMicrousd, ...(content && !why && { frame }) };
 }
+const hasDrawing = (why: unknown) =>
+  why === "overflow" || why === "mismatch" || why === "cant-tell";
+const overflowMessage = "This scene is too large to paint or read back in full.";
 const paintingPending = "The world is still painting this scene. Look again to see it.";
 const foregroundMs = 2000;
 // Cold command bound for a free draw or clip, including a fallback drawing.
@@ -378,7 +393,10 @@ export async function shippedPainting(
   const blocks = blocksFor({ ...entry, painted: true }, bytes, false, false, true);
   if (!blocks || !gate("painting", await grant()).allowed) return [text("Painting unavailable.")];
   await factory.store(scope).shipped("painting", entry.spentMicrousd);
-  return [...blocks, text("Band description: " + bandText(view))];
+  return [
+    ...blocks,
+    text("Band description: " + bandText(view, undefined, undefined, factory.settings.facts)),
+  ];
 }
 
 async function render(
@@ -676,6 +694,7 @@ async function turnBand(factory: WorldMedia, turn: Turn) {
     pictureAnswer(answer),
     before === undefined ? undefined : pictureAnswer(before),
     seen,
+    factory.settings.facts,
   );
   const description = text("Band description: " + words);
   const { look, files, digest } = factory.settings;

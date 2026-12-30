@@ -29,6 +29,7 @@ import {
   type PostgreSqlClient,
   PostgreSqlInspectorAudit,
   PostgreSqlJournalRangeSource,
+  PostgreSqlKeptWorldStore,
   PostgreSqlObjectHistoryReader,
   PostgreSqlRuntimeStateReader,
   PostgreSqlSnapshotStore,
@@ -203,6 +204,19 @@ export class PostgreSqlJournalInspector {
   }
 
   async inspect(input: JournalInput, context: TrustedExecutionContext): Promise<JournalPage> {
+    const page = await this.readPage(input, context);
+    if (input.scope.timelineId.startsWith("branch:"))
+      await new PostgreSqlKeptWorldStore(this.client).markCopyRead(
+        worldAuthorization(context),
+        input.scope,
+      );
+    return page;
+  }
+
+  private async readPage(
+    input: JournalInput,
+    context: TrustedExecutionContext,
+  ): Promise<JournalPage> {
     try {
       assertWorldCommandContext(context, input.scope, INSPECT_GRANT);
       if (!context.privacyCeiling.allowedCategories.includes("operator_evidence"))

@@ -1,10 +1,10 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a world
 // test-seconds: 4
-// test-claim: A resident chooses a legal card from its own view and gives sealed orders, replaying both.
+// test-claim: A resident reads the elected course, chooses a legal card from its own view and gives sealed orders, replaying both.
 import { expect, it } from "vitest";
 import { createTimelineClockPolicy } from "../src/index.js";
-import { living } from "./living-lighthouse.js";
+import { living, PLAYERS } from "./living-lighthouse.js";
 
 const actorId = "beacon.master";
 const gameId = "game-1";
@@ -26,12 +26,27 @@ const base = {
   ],
 };
 const start = { action: { kind: "game-start", game: "contest" } };
-it("offers only legal lays from the resident's hand in a together turn and replays the selected lay", async () => {
+it("shows the elected course, offers only legal lays from the resident's hand in a together turn and replays the selected lay", async () => {
   const prompts: string[] = [];
   const cards = ["ruby", "jade", "pearl", "amber", "opal", "onyx"];
   const world = await living(
     (policy) => ({
       ...policy,
+      commons: {
+        quorum: 2,
+        settings: [
+          {
+            kind: "choice",
+            id: "course",
+            name: "Ship’s course",
+            initial: "sol",
+            options: [
+              { id: "sol", label: "Sol" },
+              { id: "luna", label: "Lunar orbit" },
+            ],
+          },
+        ],
+      },
       holdings: [
         {
           id: "deck",
@@ -49,6 +64,16 @@ it("offers only legal lays from the resident's hand in a together turn and repla
       games: [
         {
           ...base,
+          score: {
+            name: "Navigation",
+            points: [
+              {
+                id: "orbit",
+                worth: 2,
+                when: { is: "all", of: [{ is: "setting", settingId: "course", optionId: "luna" }] },
+              },
+            ],
+          },
           actRules: [
             { id: "locked", act: "lay", pile: "blocked", when: { is: "elapsed", ms: 500000 } },
           ],
@@ -72,7 +97,7 @@ it("offers only legal lays from the resident's hand in a together turn and repla
       ],
     }),
     [],
-    {},
+    { [PLAYERS.ada]: ["world-member"], [PLAYERS.bo]: ["world-member"] },
     undefined,
     undefined,
     false,
@@ -98,12 +123,27 @@ it("offers only legal lays from the resident's hand in a together turn and repla
     }),
   );
   await world.join("ada");
+  await world.join("bo");
+  await world.act("ada", "visitor.commons", {
+    action: { kind: "propose", settingId: "course", optionId: "luna" },
+  });
+  expect(world.state().commons?.settings).toEqual([{ settingId: "course", optionId: "sol" }]);
+  const vote = { action: { kind: "vote", proposalId: "proposal-1", choice: "yes" } };
+  await world.act("ada", "visitor.commons", vote);
+  expect(world.state().commons?.proposals[0]?.yes).toEqual([PLAYERS.ada]);
+  await world.act("bo", "visitor.commons", vote);
+  expect(world.state().commons?.settings).toEqual([{ settingId: "course", optionId: "luna" }]);
   await world.act("ada", "visitor.commons", start);
   const deck = world.state().privateHoldings![0]!;
   const [other, mine] = deck.hands;
   expect(mine?.personaId).toBe(actorId);
   await world.act("ada", "visitor.commons", { action: { kind: "game-pass", gameId } });
+  expect(world.state().games!.open[0]!.players.map((p) => p.score)).toEqual([2, 2]);
   expect(prompts).toHaveLength(3);
+  expect(JSON.parse(JSON.parse(prompts[0]!).state).memory[0]).toEqual({
+    setting: "Ship’s course",
+    option: "Lunar orbit",
+  });
   expect(new Set(prompts.map((prompt) => JSON.parse(prompt).callId)).size).toBe(3);
   expect(world.state().privateHoldings![0]!.pile).toEqual([]);
   for (const piece of deck.pile) {

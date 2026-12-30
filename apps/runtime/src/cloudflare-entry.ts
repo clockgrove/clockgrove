@@ -5961,6 +5961,7 @@ export async function sweepPartitionSnapshots(
       }
     }
     // Preserve the live snapshot pass even when an expired branch cannot yet drain.
+    await client.query("SELECT clockgrove.expire_inspections()");
     await client.query("SELECT clockgrove.expire_preview_installation_denials()");
     await client.query("SELECT clockgrove.close_idle_copies(NULL,NULL)");
     await composeBranchTimelines(env, client).retireNextArchived();

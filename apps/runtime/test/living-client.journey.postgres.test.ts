@@ -71,9 +71,14 @@ it("wins the singing stone together through the living client", async ({ onTestF
       expect(
         check({ kind: "stand", instruction: { kind: "work", type: "try", payload: {}, count: 0 } }),
       ).toMatchObject({ ok: false, field: "/instruction/count" });
+      expect(check({ kind: "injure", agree: ["no"] })).toMatchObject({
+        ok: false,
+        field: "/agree/0",
+      });
+      // Only a world with games lists an order.
       expect(
         check({ kind: "game-orders", gameId: "g", round: 1, orders: [{ type: "", payload: {} }] }),
-      ).toMatchObject({ ok: false, field: "/orders/0/type" });
+      ).toMatchObject({ ok: false, field: "/kind" });
       expect(check({ kind: "shove", characterId: "p", objectId: "rock" })).toMatchObject({
         ok: false,
         field: "/objectId",

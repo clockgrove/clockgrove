@@ -16,6 +16,7 @@ import {
   type PostgreSqlWorldOwnerReader,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
+import { guestCitation } from "./guest-citations.js";
 import { readNotebook } from "./notebook.js";
 import type { RuntimeScope } from "./types.js";
 import { visitorPolicyOf } from "./visitors.js";
@@ -102,7 +103,19 @@ export async function accountEvidence(
     }
     record.push({ answer: value, causes: root?.causes ?? [] });
   }
-  const ids = citations ?? record.flatMap((r) => r.causes);
+  // Notebook pages expose signed citations, while receipts can supply journal ids.
+  // Resolve only causes of these claims and still require a personal notebook entry.
+  const submitted = new Set(citations);
+  const signed = citations?.some((id) => id.startsWith("perceived:"));
+  const references = new Map<string, string[]>();
+  for (const { causes } of record) {
+    for (const id of causes) {
+      const refs = signed ? [id, guestCitation(id)] : [id];
+      const matching = citations ? refs.filter((ref) => submitted.has(ref)) : refs;
+      if (matching.length) references.set(id, matching);
+    }
+  }
+  const ids = [...references.keys()];
   const positions = (await keepsNotebook(client, authorization, scope, policy?.notebook))
     ? await eventPlaces(client, authorization, place, ids, 0n)
     : new Map<string, bigint>();
@@ -116,5 +129,11 @@ export async function accountEvidence(
       for (const entry of page.entries)
         if (positions.has(entry.eventId)) learned.add(entry.eventId);
   }
-  return { head, claims, learned: [...learned], record };
+  const refsFor = (id: string) => references.get(id) ?? [];
+  return {
+    head,
+    claims,
+    learned: [...learned].flatMap(refsFor),
+    record: record.map(({ answer, causes }) => ({ answer, causes: causes.flatMap(refsFor) })),
+  };
 }

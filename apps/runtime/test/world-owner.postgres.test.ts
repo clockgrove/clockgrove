@@ -309,22 +309,33 @@ describe("authenticated native physical owner", () => {
         expect(await audit()).toBe(
           [
             accessRow(scope.tenantId, "native-first", "deny|runtime-grant-missing"),
-            accessRow("foreign-tenant", "native-first", "deny|world-participation-absent"),
+            accessRow(
+              "foreign-tenant",
+              "[redacted]",
+              "deny|world-participation-absent",
+              "[redacted]",
+            ),
             accessRow(scope.tenantId, "native-first", "allow|served"),
             accessRow(scope.tenantId, "native-unknown", "allow|not-found"),
             accessRow(scope.tenantId, "native-first", "allow|not-found", "space-other"),
           ].join(","),
         );
-        // Retention: the next access retires the tenant's rows older than 90 days and keeps newer ones.
+        // Retention: an unresolved target ages from access. Only maintenance retires it.
         await sql(
           `INSERT INTO clockgrove.inspector_accesses (tenant_id, principal_id, world_id, timeline_id, space_id, command_id, decision, reason_code, accessed_at) SELECT '${scope.tenantId}', 'principal-aged', 'w', 't', 's', aged.id, 'allow', 'served', statement_timestamp() - aged.age FROM (VALUES ('aged-91', interval '91 days'), ('aged-89', interval '89 days')) AS aged (id, age)`,
         );
         expect(await chain("native-first")).toMatchObject({ status: 200 });
         expect(
           await sql(
-            "SELECT string_agg(command_id, ',') FROM clockgrove.inspector_accesses WHERE principal_id = 'principal-aged'",
+            "SELECT count(*) FROM clockgrove.inspector_accesses WHERE principal_id='principal-aged'",
           ),
-        ).toBe("aged-89");
+        ).toBe("2");
+        await sql("SELECT clockgrove.expire_inspections()");
+        expect(
+          await sql(
+            "SELECT command_id, current_date - accessed_at::date FROM clockgrove.inspector_accesses WHERE principal_id = 'principal-aged'",
+          ),
+        ).toBe("[redacted]|89");
 
         const beforeRefusal = (await inspect()).partition;
         const refusalResponse = await owner.submit(advance("native-kernel-refusal", 0n));

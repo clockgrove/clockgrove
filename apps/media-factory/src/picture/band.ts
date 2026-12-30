@@ -1,16 +1,19 @@
 import { buildView, decodeAnswer, decodeSeen, describeBand } from "@clockgrove/client";
+import { picturePiece, pictureStates } from "@clockgrove/contracts";
 import { base64, label, svg, wrap } from "./draw.js";
 import type { Look } from "./look.js";
 
 /** One labelled token per carried thing, light reading and change summary. */
 export function drawBand(answer: unknown, before: unknown, seen: unknown, look?: Look) {
+  let view;
   let band: ReturnType<typeof describeBand>;
   try {
     const current = decodeAnswer(answer);
-    const view = buildView(
+    view = buildView(
       current,
       before === undefined ? undefined : decodeAnswer(before),
       decodeSeen(seen),
+      look?.facts,
     );
     if (!view) return "nothing";
     band = describeBand(view, current.lightLeft, current.changes);
@@ -21,8 +24,22 @@ export function drawBand(answer: unknown, before: unknown, seen: unknown, look?:
   const x = look ? 60 : 16;
   const body: string[] = [];
   let top = 8;
-  for (const { words, key, fallback } of band.rows) {
-    const piece = look?.pieces.get(key) ?? (fallback && look?.pieces.get(fallback));
+  const keys = new Set(look?.pieces.keys());
+  for (const { words, key } of band.rows) {
+    const id = key.slice("thing:".length);
+    const item =
+      key.startsWith("thing:") && [...view.carried, ...view.things].find((e) => e.id === id);
+    const piece = look?.pieces.get(
+      item
+        ? picturePiece(
+            keys,
+            "thing",
+            id,
+            pictureStates(view.visibleFacts?.filter((s) => s.subject === id) ?? [], item.lit),
+            look.families?.[id],
+          )
+        : key,
+    );
     if (piece)
       body.push(
         `<image x="12" y="${top + 4}" width="36" height="36" href="data:${piece.type};base64,${base64(piece.bytes)}"/>`,

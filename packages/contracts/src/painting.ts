@@ -18,7 +18,12 @@ interface PaintingAnswer {
   readonly guestId: string;
   readonly light: PictureLight;
   readonly lightWords?: string;
-  readonly visibleFacts?: readonly { readonly subject: string; readonly words: string }[];
+  readonly visibleFacts?: readonly {
+    readonly subject: string;
+    readonly words: string;
+    readonly fact: string;
+    readonly value: string;
+  }[];
   readonly look:
     | { readonly ok: false }
     | {
@@ -38,7 +43,7 @@ interface States {
 
 interface SceneThing extends States {
   readonly name: string;
-  readonly lit?: boolean;
+  readonly spot?: readonly [number, number];
   readonly holder?: string;
   readonly piece: string;
   readonly count?: number;
@@ -102,37 +107,86 @@ export function fitCaption(text: string, whole: Iterable<string> = []): string {
   );
 }
 
+export interface PictureArt {
+  readonly facts?: readonly string[];
+  readonly families?: Readonly<Record<string, string>>;
+  readonly spots?: Readonly<Record<string, readonly [number, number]>>;
+  readonly thingIds?: readonly string[];
+  readonly namedPieces?: readonly string[];
+}
+
+type State = { readonly fact: string; readonly value: string; readonly words: string };
+
+/** A game answer can report burning directly. Prefer the observer's own caption when present. */
+export function pictureStates(states: readonly State[], lit?: boolean): readonly State[] {
+  if (lit === undefined || states.some((state) => state.fact === "lit")) return states;
+  return [...states, { fact: "lit", value: lit ? "lit" : "unlit", words: lit ? "lit" : "not lit" }];
+}
+
+/** First matching scope wins. Within it, use the first declared variant in lexical order. */
+export function picturePiece(
+  keys: ReadonlySet<string>,
+  kind: "thing" | "visitor" | "inhabitant" | "place",
+  id: string,
+  states: readonly Pick<State, "fact" | "value">[],
+  family?: string,
+  light = "daylight",
+): string {
+  if (kind === "place" && light === "dark") return "place.dark";
+  const person = kind === "visitor" || kind === "inhabitant";
+  const common = person ? `person.${kind}` : kind;
+  const variants = states
+    .map(({ fact, value }) => `@${encodeURIComponent(fact)}=${encodeURIComponent(value)}`)
+    .sort();
+  const scopes = [
+    ...(id ? [`${person ? "person" : kind}:${id}`] : []),
+    ...(typeof family === "string" ? [`family:${family}`] : []),
+    common,
+  ];
+  for (const scope of scopes) {
+    for (const suffix of variants) if (keys.has(scope + suffix)) return scope + suffix;
+    if (scope !== "place" && keys.has(scope)) return scope;
+  }
+  return kind === "place" ? `place.${light}` : common;
+}
+
 /** Only what is visible and lettered, independent of handles except for selecting artwork. */
 export function paintingScene(
   answer: PaintingAnswer,
-  art: readonly string[] | { thingIds?: readonly string[]; namedPieces?: readonly string[] } = [],
+  art: readonly string[] | PictureArt = [],
   edition: "turn" | "shipped" = "turn",
 ): PaintingScene | undefined {
   const { look, light, guestId, people } = answer;
   if (!look.ok || light === "dark") return;
-  const { thingIds, namedPieces } =
-    "length" in art ? { thingIds: art, namedPieces: undefined } : art;
-  const own = new Set(thingIds);
-  const named = new Set(namedPieces);
-  const tile = look.spaceId && `place:${look.spaceId}`;
-  const visible = new Map<string, string[]>();
-  for (const { subject, words } of answer.visibleFacts ?? []) {
-    const states = visible.get(subject) ?? [];
-    states.push(clean(words));
-    visible.set(subject, states);
+  const { thingIds, namedPieces, facts, families, spots }: PictureArt =
+    "length" in art ? { thingIds: art } : art;
+  const keys = new Set([...(thingIds ?? []).map((id) => "thing:" + id), ...(namedPieces ?? [])]);
+  const visible = new Map<string, State[]>();
+  for (const entry of answer.visibleFacts ?? []) {
+    if (facts && !facts.includes(entry.fact)) continue;
+    const states = visible.get(entry.subject) ?? [];
+    states.push(entry);
+    visible.set(entry.subject, states);
   }
-  const statesOf = (id: string) => {
-    const states = visible.get(id);
-    return states ? { states: states.sort() } : {};
-  };
+  const captions = (states: readonly State[]) =>
+    states.length ? { states: states.map((s) => clean(s.words)).sort() } : {};
+  const conditions = visible.get("here") ?? [];
+  const lighting = light === "lantern" ? "illuminated" : light;
+  const category = lighting === "ambient" ? "daylight" : lighting;
+  const tile = picturePiece(keys, "place", look.spaceId ?? "", conditions, undefined, category);
   const groups = new Map<string, SceneThing>();
   for (const { id, name, lit, container } of look.entities) {
+    const states = pictureStates(
+      visible.get(id) ?? [],
+      !facts || facts.includes("lit") ? lit : undefined,
+    );
+    const spot = spots && Object.hasOwn(spots, id) ? spots[id] : undefined;
     const thing = {
       name: clean(name),
-      ...statesOf(id),
-      ...(lit !== undefined && { lit }),
+      ...captions(states),
+      ...(spot && { spot }),
       ...(container && { holder: clean(container.name) }),
-      piece: own.has(id) ? `thing:${id}` : lit ? "thing.lit" : "thing",
+      piece: picturePiece(keys, "thing", id, states, families?.[id]),
     };
     const key = JSON.stringify(thing);
     const prior = groups.get(key);
@@ -145,17 +199,18 @@ export function paintingScene(
     .sort();
   const things = [...groups.values()].sort(compare);
   const others = people.filter((p) => p.id !== guestId && p.id !== look.selfId);
-  const pieceOf = ({ id }: Named) => {
-    const piece = `person:${id}`;
-    return named.has(piece) ? { piece } : {};
+  const pieceOf = ({ id, kind }: (typeof people)[number]) => {
+    const states = visible.get(id) ?? [];
+    const piece = picturePiece(keys, kind, id, states, families?.[id]);
+    return { ...(piece !== `person.${kind}` && { piece }), ...captions(states) };
   };
   const residents = others
     .filter((p) => p.kind === "inhabitant")
-    .map((p) => ({ name: clean(p.name), kind: p.kind, ...pieceOf(p), ...statesOf(p.id) }));
+    .map((p) => ({ name: clean(p.name), kind: p.kind, ...pieceOf(p) }));
   // In piece order, so that the same portraits get the same labels whoever is listed first.
   const visitors = others
     .filter((p) => p.kind === "visitor")
-    .map((p) => ({ ...pieceOf(p), ...statesOf(p.id) }))
+    .map((p) => ({ ...pieceOf(p) }))
     .sort(compare);
   const labels = visitorLabels(visitors.length, [
     place,
@@ -163,12 +218,18 @@ export function paintingScene(
     ...things.flatMap(({ name, holder }) => [name, holder ?? name]),
     ...residents.map(({ name }) => name),
   ]);
+  // Stateless requests retain the exact light supplied by the game in their hashed scene.
+  const hasStates =
+    conditions.length ||
+    things.some((t) => t.states) ||
+    residents.some((p) => p.states) ||
+    visitors.some((p) => p.states);
   return {
     place,
-    ...(tile && named.has(tile) && { placePiece: tile }),
-    light,
+    ...(tile !== `place.${category}` && { placePiece: tile }),
+    light: hasStates ? lighting : light,
     ...pictureLighting(answer),
-    ...statesOf("here"),
+    ...captions(conditions),
     ways,
     things,
     people: [

@@ -36,13 +36,10 @@ it("saves and replays a market win and a travelling friend's win", async ({ onTe
       commons: {
         builderRoles: ["world-member"],
         residentRoles: ["world-member"],
-        lots: ["beacon.store"],
-        claimable: [],
-        materials: [],
-        recipes: [],
         quorum: 2,
         settings: [
           {
+            kind: "hours",
             id: "hours",
             name: "Hours",
             spaceId: "beacon.gallery",
@@ -133,9 +130,15 @@ it("saves and replays a market win and a travelling friend's win", async ({ onTe
       });
       const [offer] = (await run(2, "play_look", { plot: {} })).plot.offers;
       await act(2, "trade-accept", { tradeId: offer.id });
-      await act(1, "propose", { settingId: "hours", optionId: "night" });
+      const proposed = await act(1, "propose", { settingId: "hours", optionId: "night" });
+      expect(proposed.look.settings).toEqual([
+        { settingId: "hours", name: "Hours", optionId: "day", label: "day" },
+      ]);
       const [proposal] = (await run(2, "play_look")).look.proposals;
-      await act(2, "vote", { proposalId: proposal.id, choice: "yes" });
+      const voted = await act(2, "vote", { proposalId: proposal.id, choice: "yes" });
+      expect(voted.look.settings).toEqual([
+        { settingId: "hours", name: "Hours", optionId: "night", label: "night" },
+      ]);
       const { hint } = await run(1, "play_hint", { gameId, level: "pointer" });
       expect(hint.cost).toBe(1);
       await act(1, hint.action.kind, hint.action);

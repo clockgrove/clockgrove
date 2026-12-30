@@ -1,5 +1,5 @@
 import { decodePerceptionRecorded, type PerceptionRecordedPayload } from "@clockgrove/contracts";
-import { findEntity, guestLabel } from "@clockgrove/domain";
+import { commonsSettings, findEntity, guestLabel } from "@clockgrove/domain";
 import { VISITOR_SPEECH } from "../visitor/events.js";
 import { isRecord } from "../visitor/reading.js";
 import type { Acting } from "./acting.js";
@@ -15,7 +15,14 @@ export type CharacterMemory = ReadonlyMap<
   }[]
 >;
 
-export function memoryFocus(acting: Acting, step: WorldCommandAppend, actorId: string) {
+type MemoryContext = Pick<Acting, "locked" | "perception" | "request"> &
+  Partial<Pick<Acting, "installed">>;
+
+export function memoryFocus(
+  acting: Pick<Acting, "request">,
+  step: WorldCommandAppend,
+  actorId: string,
+) {
   const state = step.after?.state;
   const person = acting.request.authorityDecision?.inputs.personaId;
   const visitor = state?.visitors?.find((v) => v.personaId === person);
@@ -40,13 +47,17 @@ export function memoryFocus(acting: Acting, step: WorldCommandAppend, actorId: s
 
 /** Earlier acts in this command have no committed episode yet. Within a tier they win. */
 export function residentMemory(
-  acting: Acting,
+  acting: MemoryContext,
   step: WorldCommandAppend,
   actorId: string,
   stored?: CharacterMemory,
 ) {
   const { locked, perception, request } = acting;
-  if (!perception || !step.state || !perception.policy.actors.includes(actorId)) return [];
+  // Public decisions are current knowledge. Only pack words enter the bounded model context.
+  const settings = commonsSettings(acting.installed?.policy.commons, step.after?.state.commons).map(
+    ({ name, label }) => ({ setting: name, option: label }),
+  );
+  if (!perception || !step.state || !perception.policy.actors.includes(actorId)) return settings;
   const { people, subjects } = memoryFocus(acting, step, actorId);
   const memory: object[][] = [[], [], []];
   function add(p: PerceptionRecordedPayload, words?: string, priority?: number) {
@@ -141,5 +152,5 @@ export function residentMemory(
   }
   for (const { perception, words, priority } of stored?.get(actorId) ?? [])
     add(perception, words, priority);
-  return memory.flat().slice(0, LEARNED_READ_LIMIT);
+  return [...settings, ...memory.flat().slice(0, LEARNED_READ_LIMIT)];
 }

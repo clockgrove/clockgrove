@@ -68,14 +68,28 @@ export const deployedFactory = factorySettings.safeExtend({
 const sha256 = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
 const byKey = ([a]: [string, unknown], [b]: [string, unknown]) => (a < b ? -1 : 1);
 
-export function picturePieces(keys: Iterable<string>) {
+const name = z.string().trim().min(1).max(256);
+export const pictureRules = z.object({
+  facts: z.array(name).default([]),
+  families: z.record(name, name.regex(/^[^@]+$/)).optional(),
+  spots: z.record(name, z.tuple([z.int(), z.int()])).optional(),
+});
+
+export function picturePieces(keys: Iterable<string>, look?: object) {
   const thingIds: string[] = [];
   const namedPieces: string[] = [];
   for (const key of keys) {
-    if (key.startsWith("thing:")) thingIds.push(key.slice("thing:".length));
-    if (key.startsWith("place:") || key.startsWith("person:")) namedPieces.push(key);
+    if (key.startsWith("thing:") && !key.includes("@")) thingIds.push(key.slice("thing:".length));
+    else if (/^(place|person|family):/.test(key) || key.includes("@")) namedPieces.push(key);
   }
-  return { thingIds, ...(namedPieces.length && { namedPieces }) };
+  const rules = look && pictureRules.parse(look);
+  return {
+    thingIds,
+    ...(namedPieces.length && { namedPieces }),
+    ...(rules && { facts: rules.facts }),
+    ...(rules?.families && { families: rules.families }),
+    ...(rules?.spots && { spots: rules.spots }),
+  };
 }
 
 /** Identify the picture inputs before deployment strips the look and files from world settings. */
@@ -89,7 +103,7 @@ export function pictureSettings(look?: Record<string, unknown>, files?: Record<s
     if (typeof data !== "string") throw new Error(`Missing picture file: ${path}`);
     return [key, sha256(Buffer.from(data, "base64"))];
   });
-  return { pictureLookDigest: pictureDigest(look, pieces), ...picturePieces(keys) };
+  return { pictureLookDigest: pictureDigest(look, pieces), ...picturePieces(keys, look) };
 }
 
 /** Raw settings and the factory's resolved look must identify the same painting inputs. */
@@ -98,7 +112,15 @@ export function pictureDigest(look: object | undefined, pieces: readonly (readon
   const { style, kind, size, cell, tile, token, sign, places, slots } = look as Record<string, unknown>;
   const picture = JSON.stringify(
     {
-      style, pieces, kind, size, cell, tile, token, sign,
+      style,
+      // Stable digest identifiers for the original light tile and burning token.
+      // Selecting a variant, spot or caption is already part of scene identity.
+      pieces: pieces.map(([key, hash]): [string, unknown] => {
+        if (key === "place.illuminated") return ["place.lantern", hash];
+        if (key === "thing@lit=lit") return ["thing.lit", hash];
+        return [key!, hash];
+      }).sort(byKey),
+      kind, size, cell, tile, token, sign,
       places: places instanceof Map ? Object.fromEntries(places) : places,
       slots,
     },

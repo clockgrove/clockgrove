@@ -59,9 +59,11 @@ The manifest-returning author API still requires private cognition.
 
 `WorldClient.closeCopy` posts the live scope, `version: 1` and `branchTimelineId`
 to `/v1/runtime/previews/close`. Closing archives the copy and returns its scope.
-After seven days without new journal events a copy is archived on the snapshot tick
-or before admitting another branch. This gives owners a week to resume an experiment
-and reuses the archive retention interval. Paired previews keep their own lifecycle.
+After 14 days without use, the snapshot tick or admission of another branch archives
+the copy. A new journal event counts immediately. A successful look, map, journal
+or other player read by any authorized reader counts for the copy alone. Refusals
+do not count. Reads within one minute of recorded activity share that timestamp
+to avoid rewriting it on every poll. Paired previews keep their own lifecycle.
 
 PostgreSQL keeps transaction snapshots in `fork_points` until timeline deletion.
 Opening a fork restores each changed input from its first later before-image in

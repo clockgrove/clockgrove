@@ -1,6 +1,6 @@
 # Living HTTP calls
 
-Use these paths on the world's runtime origin for a town or a private world. Send JSON
+Use these paths on the world's runtime origin for a shared world or a private world. Send JSON
 with `Content-Type: application/json` and `Authorization: Bearer <credential>` unless
 specified otherwise. Keep the player's trusted bearer or guest credential private.
 
@@ -34,7 +34,7 @@ scope, town, narrator`. A revoked or invalid token gives 401, guests disabled 40
 
 ## POST /v1/private-games/passes
 
-Send `{}` with the guest bearer for the current town or private world. A
+Send `{}` with the guest bearer for the current shared world or private world. A
 [pass](../../../apps/runtime/src/guest-tools/pass.ts) returns `{pass,expiresAt}`
 with an ISO expiry. Show the five words only to this player. They work once for
 ten minutes and replace any previous pass. Invalid tokens give 401. Nonguests,
@@ -260,7 +260,7 @@ for departure. Invalid [reports](../../../apps/runtime/src/living-reports.ts) gi
 
 ## POST /v1/runtime/private-worlds/list
 
-Use `runtime:private-world-entry` and town scope. Returns `worlds` with names,
+Use `runtime:private-world-entry` and shared world scope. Returns `worlds` with names,
 destination IDs, keeper, last visit and any watcher flag. The [private world
 routes](../../../apps/runtime/src/private-worlds.ts) from list through rule take
 at most 4,096 bytes. Keys, invitation strings and individual IDs in their extra
@@ -268,16 +268,16 @@ fields take 1–256 characters.
 
 ## POST /v1/runtime/private-worlds/start
 
-Use `runtime:private-world-entry` and town scope plus a stable `key`, optional
+Use `runtime:private-world-entry` and shared world scope plus a stable `key`, optional
 `entry` (`invited` by default, `anyone` or `one`) and optional `time` (`own` or `play`).
 Returns `world, worldName, as, entry` and possibly `invitation, validUntil`. Conflicting
-key reuse gives 409. To [restart or give up](../private-worlds.md), send town scope
+key reuse gives 409. To [restart or give up](../private-worlds.md), send shared world scope
 plus `operation` (`restart` or `give-up`) and `privateWorldId`. When `status` is
 `confirm`, show the question before repeating with `confirmation`. A refused change gives 409.
 
 ## POST /v1/runtime/private-worlds/enter
 
-Use `runtime:private-world-entry` and town scope with exactly one of `invitation`
+Use `runtime:private-world-entry` and shared world scope with exactly one of `invitation`
 or `privateWorldId`. Returns `world, worldName, as, entry`. A denied entry gives
 403 `player-removed` or `not-invited`. Check any `why` before retrying.
 
@@ -296,7 +296,7 @@ full, ended or one-person world.
 
 ## POST /v1/runtime/private-worlds/remove
 
-Send scope plus `personId` as leader or town owner. Returns `{removed:true}` or
+Send scope plus `personId` as leader or shared world owner. Returns `{removed:true}` or
 403 `removal-refused`. Removal ends the player's stay and outstanding invitations.
 
 ## POST /v1/runtime/private-worlds/leave
@@ -312,13 +312,13 @@ digits). The writing can reach later players. Returns `{ok:true}` or 409
 
 ## POST /v1/runtime/private-worlds/rule
 
-As town owner send town scope plus `worldsPerPerson` and optional `guestLimit,
+As shared world owner send shared world scope plus `worldsPerPerson` and optional `guestLimit,
 guestIdleDays, personIdleDays`. Use integers from 1 to 100,000. Returns `{ok:true}`.
 Invalid counts give 400.
 
 ## POST /v1/runtime/private-worlds/inspect
 
-Use `runtime:world-inspect` and `operator_evidence` in every town space. Send town
+Use `runtime:world-inspect` and `operator_evidence` in every shared world space. Send shared world
 scope with optional `limit` (1–100, default 50) and `cursor` from `nextCursor`.
 Returns [worlds and activity](../private-worlds.md#inspecting-worlds-started-here).
 Stop at null. For [owner events](../../../apps/runtime/src/owner-worlds.ts) replace
@@ -379,7 +379,7 @@ Unknown appeals give 404.
 ## POST /v1/runtime/media/owner
 
 Use the dedicated [media owner](../../../apps/runtime/src/player-media-owner.ts)
-bearer on the server. It selects the town and its private worlds. Send `version: 1`
+bearer on the server. It selects the shared world and its private worlds. Send `version: 1`
 and `op` without scope. Invalid credentials give 401 and malformed input 400.
 
 - `report` returns the [media report](../player-media.md) including paintings,

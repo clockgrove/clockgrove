@@ -99,16 +99,6 @@ BEGIN
     access_decision, access_reason_code, access_subject, access_entry_id,
     coalesce(current_setting('app.inspector_event_check', true) = 'on', false)
   );
-  DELETE FROM clockgrove.inspector_accesses AS expired
-   WHERE expired.tenant_id = tenant
-     AND expired.access_id IN (
-       SELECT candidate.access_id FROM clockgrove.inspector_accesses AS candidate
-        WHERE candidate.tenant_id = tenant
-          AND candidate.accessed_at < statement_timestamp() - interval '90 days'
-        ORDER BY candidate.accessed_at
-        LIMIT 100
-        FOR UPDATE SKIP LOCKED
-     );
 END;
 $$;
 
@@ -210,6 +200,7 @@ CREATE TABLE clockgrove.inspector_accesses (
     accessed_at timestamp with time zone DEFAULT statement_timestamp() NOT NULL,
     subject text DEFAULT 'causal-chain'::text NOT NULL,
     entry_id text,
+    expires_at timestamptz,
     event_check boolean DEFAULT false NOT NULL,
     CONSTRAINT inspector_accesses_command_id_check CHECK ((octet_length(command_id) >= 1)),
     CONSTRAINT inspector_accesses_decision_check CHECK ((decision = ANY (ARRAY['allow'::text, 'deny'::text]))),
