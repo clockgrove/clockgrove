@@ -308,9 +308,8 @@ export function decideOrder(
   const carried = heldByCharacter(possessions, characterId);
   if (onLead(state, spaceId, carried).length)
     return declined(`${who} is leading someone, and will not leave them.`);
-  // A place nobody can get to is no more known than one there is not.
-  // A route is not knowledge of a build. Away from a room, a guest can use
-  // the name they saw, even if an owner has since changed it.
+  // Guests can name a built room they saw, even after a rename. Match
+  // remembered names but check both legs against current entry rules.
   const commons = state.commons;
   const known = commons?.rooms.length
     ? policy.spaces.flatMap((room) => {

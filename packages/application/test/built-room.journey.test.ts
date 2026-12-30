@@ -7,8 +7,8 @@ import type { VisitorAct } from "../src/visitor/act.js";
 import { living } from "./living-lighthouse.js";
 
 it("examines a built room and sends the pilot by the name a visitor saw", async () => {
-  expectTypeOf<VisitorMap>().not.toExtend<VisitorAct["policy"]>();
-  expectTypeOf<VisitorMap>().not.toExtend<VisitorAct["installed"]["policy"]>();
+  expectTypeOf<VisitorMap["spaces"]>().not.toExtend<VisitorAct["policy"]["spaces"]>();
+  expectTypeOf<VisitorMap["spaces"]>().not.toExtend<VisitorAct["installed"]["policy"]["spaces"]>();
 
   const lot = "beacon.store";
   const pilot = "beacon.pilot";
@@ -72,7 +72,11 @@ it("examines a built room and sends the pilot by the name a visitor saw", async 
   expect((await move("down")).refusal).toBeUndefined();
   expect((await move(name)).refusal).toBeUndefined();
   expect((await move("down")).refusal).toBeUndefined();
-  expect((await send()).refusal).toBeUndefined();
+  const access = (entry: string) => build({ kind: "access", spaceId: name, entry });
+  expect((await access("invited")).refusal).toBeUndefined();
+  expect((await send()).code).toBe("unknown-space");
+  expect((await access("open")).refusal).toBeUndefined();
+  expect(await send()).toMatchObject({ answer: { reason: "Pilot sets out for the sail loft." } });
   const targetTime = world.state().orders![0]!.nextAt;
   const step = await world.act("bo", "world.advance", {
     targetTime,

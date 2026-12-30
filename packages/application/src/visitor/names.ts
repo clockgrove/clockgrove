@@ -185,11 +185,12 @@ export function namedAct(act: VisitorAct, decision: Decision) {
       if (item && !item.discoverBy && !item.group) return word;
     }
     const found = exact.length ? exact : visitorMatches(candidates, word);
-    const matches: Choice[] = [...found];
+    let matches: Choice[] = found;
     if (family === "examine") {
+      if (word === "here") return word;
       const room = visitorSpace(policy, spaceId);
       if (room && visitorRoomSight(policy, spaceId, state, act.senses).visible)
-        matches.push(...visitorMatches([{ id: spaceId, name: room.name }], word));
+        matches = visitorMatches([...candidates, { id: spaceId, name: room.name }], word);
     }
     if (matches.length > 1) question = visitorQuestion(matches);
     const one = matches[0];
