@@ -13,7 +13,6 @@ import {
 } from "@clockgrove/contracts";
 import { broughtObjectId } from "@clockgrove/kernel";
 import { readCapped } from "./player-media.js";
-import { lettered } from "./turn-art.js";
 import type { RuntimeScope } from "./types.js";
 import type { MediaRequest, Outcome, ShelfPrivacy, worldMediaStore } from "./world-media-store.js";
 
@@ -60,6 +59,21 @@ const kinds = {
 } as const;
 const text = (text: string) => ({ type: "text" as const, text });
 type Grant = { allowed: readonly MediaKind[]; granted: readonly MediaKind[] | undefined };
+// The factory letters no longer caption.
+const CAPTION = 200;
+
+/** One caption the factory can letter, cut between words. */
+export function lettered(text: string) {
+  const flat = text.normalize("NFC").trim().replace(/\s+/gu, " ");
+  if (flat.length <= CAPTION) return flat;
+  const cut = flat.slice(0, CAPTION);
+  const end = cut.lastIndexOf(" ");
+  // One very long word, or a script without spaces, is cut between characters.
+  const kept =
+    end > CAPTION / 2 ? cut.slice(0, end) : cut.slice(0, -1).replace(/[\uD800-\uDBFF]$/u, "");
+  return kept + "…";
+}
+
 type Turn = {
   scope: RuntimeScope;
   holder: string;
