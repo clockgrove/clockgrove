@@ -28,12 +28,17 @@ function problem(errors: Issue[]) {
   const mismatches = errors
     .filter((issue) => issue.schemaPath.endsWith("/properties/kind/const"))
     .map((issue) => issue.schemaPath.slice(0, -"/properties/kind/const".length));
+  const relevant = errors.filter(
+    (item) =>
+      item.keyword !== "oneOf" &&
+      !mismatches.some((path) => item.schemaPath.startsWith(`${path}/`)),
+  );
+  // Prefer a bad supplied value over missing keys from another valid shape.
   const issue =
-    errors.find(
-      (item) =>
-        item.keyword !== "oneOf" &&
-        !mismatches.some((path) => item.schemaPath.startsWith(`${path}/`)),
+    relevant.find(
+      (item) => item.keyword !== "required" && item.keyword !== "additionalProperties",
     ) ??
+    relevant[0] ??
     errors.find((item) => item.instancePath.endsWith("/kind")) ??
     errors[0];
   const key = issue?.params.missingProperty ?? issue?.params.additionalProperty;

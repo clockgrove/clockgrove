@@ -33,7 +33,7 @@ export async function withParentTrace(
   parent: string | null,
   work: () => Promise<Response>,
   host?: EngineHost,
-) {
+): Promise<Response> {
   const { traceId, flags, parentSpanId } = readParent(parent);
   const spanId = freshTraceId().slice(-16);
   const startMs = now();

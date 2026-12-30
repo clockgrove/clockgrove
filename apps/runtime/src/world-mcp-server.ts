@@ -371,6 +371,7 @@ export async function handleWorldMcpRequest(
                 : operationSchemas[name],
             ),
             annotations: {
+              ...(name === "play_remove" && { destructiveHint: true }),
               readOnlyHint:
                 name !== "runtime_action" &&
                 name !== "play_remove" &&

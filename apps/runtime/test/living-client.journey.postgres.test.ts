@@ -76,6 +76,10 @@ it("wins the singing stone together through the living client", async ({ onTestF
         ok: false,
         field: "/objectId",
       });
+      expect(check({ kind: "shove", objectId: 0 })).toMatchObject({
+        ok: false,
+        field: "/objectId",
+      });
       const one = new LivingWorldClient(connection);
       const two = await app("two");
       const first = await read(one.start());
