@@ -86,7 +86,7 @@ it("answers an act that waits at once, and does it once at its turn", async ({
       expect((await controlClock(world, scope, "ResumeWorld")).status).toBe(200);
       const first = await send(world, body);
       const second = await plot(call, "plot-release");
-      const third = await plot(call, "plot-fill", { sourceObjectId: "wick.well", quantity: 1 });
+      const third = await plot(call, "plot-fill", { sourceObjectId: "wick.well" });
       expect(Date.now() - sent).toBeLessThan(20_000);
       const doing = { act: "plot-claim", until: claimed.nextFreeAt };
       expect(first).toEqual({
