@@ -1,5 +1,6 @@
+import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve as resolvePath } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -848,6 +849,8 @@ async function readGoldens(pack) {
 export async function replayLooks(pack, capture, script, launcher) {
   const all = await readGoldens(pack);
   if (!all.length) return;
+  const rulings = resolvePath(pack, "playtest-rulings.json");
+  if (!script && existsSync(rulings)) script = rulings;
   const args = script ? ["--referee-script", script] : [];
   if (
     !(await replayIn(

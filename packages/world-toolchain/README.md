@@ -77,7 +77,7 @@ npx clockgrove media line "Welcome home." --limit-microusd 10000
 
 The lighthouse example prints “You are in Chart gallery, in daylight.” Sound saves `sound.mp3` with a printed transcript. Without a look you get a plain map. Without sounds or radio you hear wind. Pick fresh filenames with `--out`.
 
-Scenes paints empty-handed newcomer views and playtest goldens under one limit. Use zero for an offline inventory, the world's `--media-file` or `WORLD_MEDIA` for its look and routes, and `--referee-script FILE` for recorded rulings. Review pairs in `picture/scenes/`. Rerun to fill gaps or pass `--repaint "Chart gallery"` or `--repaint KEY` to replace one. Remove both files of an obsolete or damaged pair together.
+Scenes paints empty-handed newcomer views and playtest goldens under one limit. Use zero for an offline inventory, the world's `--media-file` or `WORLD_MEDIA` for its look and routes, and `--referee-script FILE` for recorded rulings. For ruled plays, commit the script as `playtest-rulings.json` at the pack root. Scenes, the deploy plan and deployment read it automatically. An explicit `--referee-script` overrides it for painting. Review pairs in `picture/scenes/`. Rerun to fill gaps or pass `--repaint "Chart gallery"` or `--repaint KEY` to replace one. Remove both files of an obsolete or damaged pair together.
 
 Paid scenes, paint and line require `AI_GATEWAY_API_KEY` and a limit each time ($0.36 and $0.01 above, a painting usually bills about $0.12). Review [route prices](https://github.com/clockgrove/clockgrove/blob/main/docs/protocols/settings.md) first.
 Keep the full limit reserved if spending is unknown. If the limit is too low, `paint` returns the same drawing shown above for `draw`.

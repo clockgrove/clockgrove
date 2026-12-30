@@ -170,10 +170,25 @@ it("checks local pairs and serves only matching scenes from the selected release
             const local = await files.sceneAssets(await files.sceneInputs(pack));
             const goldens = join(pack, "playtest-goldens");
             await mkdir(goldens);
+            const text = "Count the tiles.";
+            await writeFile(
+              join(pack, "playtest-rulings.json"),
+              JSON.stringify({ [text]: { kind: "none" } }),
+            );
             await writeFile(
               join(goldens, "find.json"),
               JSON.stringify({
                 steps: [
+                  {
+                    player: 1,
+                    seated: 1,
+                    town: true,
+                    action: { kind: "words", text },
+                    ruled: true,
+                    changed: false,
+                    outcome: "playing",
+                    state: { place: hall.place, carried: [], score: null },
+                  },
                   {
                     player: 1,
                     seated: 1,
