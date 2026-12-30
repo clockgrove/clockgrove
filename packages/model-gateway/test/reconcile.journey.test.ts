@@ -25,6 +25,37 @@ function run(drift: boolean, unsettled = false) {
     inputTokens: unsettled ? 155 : drift ? 151 : 150,
     outputTokens: unsettled ? 42 : 40,
   };
+  const daily =
+    drift || unsettled
+      ? { days: [{ day, total }] }
+      : {
+          days: [
+            {
+              day,
+              total: {
+                calls: 3,
+                unknownCalls: 1,
+                knownCostMicrousd: 1819,
+                inputTokens: 163,
+                outputTokens: 47,
+              },
+            },
+          ],
+          clientReports: {
+            days: [
+              {
+                day,
+                total: {
+                  calls: 2,
+                  unknownCalls: 1,
+                  knownCostMicrousd: "17",
+                  inputTokens: 13,
+                  outputTokens: 7,
+                },
+              },
+            ],
+          },
+        };
   const calls = [
     {
       feature: "talk",
@@ -110,7 +141,7 @@ function run(drift: boolean, unsettled = false) {
     globalThis.fetch = async (url, options) => {
       const {origin, pathname, searchParams} = new URL(url);
       console.error(JSON.stringify([origin + pathname, options.method, options.body ? JSON.parse(options.body) : Object.fromEntries(searchParams)]));
-      if (pathname === "/v1/runtime/model-costs/query") return Response.json(${JSON.stringify({ days: [{ day, total }] })});
+      if (pathname === "/v1/runtime/model-costs/query") return Response.json(${JSON.stringify(daily)});
       return Response.json(responses.shift());
     };
   `;

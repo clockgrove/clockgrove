@@ -129,7 +129,7 @@ accounts without overlapping BYOK charges, since reports include unrelated
 account traffic too.
 
 Once per timeline, the command checks settled play calls across all configured
-spaces against the daily totals above. Both sides exclude preview reruns.
+spaces against the daily totals above after subtracting the `clientReports` subset. Both sides exclude preview reruns.
 A difference in call counts, unknown costs,
 input or output tokens, or known cost adds an `unattributed` row marked `UNKNOWN`.
 It shows daily totals minus settled evidence in tokens and known microdollars.
