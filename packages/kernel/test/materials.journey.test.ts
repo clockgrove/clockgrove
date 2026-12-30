@@ -6,6 +6,7 @@ import { type AmountsPolicy, livingPhysics, type PhysicsState } from "@clockgrov
 import { encodeResource, validateWorldPack } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { blowSteps, fallSteps, loadSteps, mendRefusal, wearSteps } from "../src/breakage.js";
+import { stepElements } from "../src/elements.js";
 import { actOnElements, initialWorldElements, worldElementRules } from "../src/world/elements.js";
 import {
   buildFixtureSource,
@@ -54,6 +55,49 @@ async function pack(
   });
   return validateWorldPack(next, packPorts);
 }
+
+function elementScene(id: string) {
+  const where = new Map([[id, { spaceId: "bay" }]]);
+  return {
+    actor: "crew",
+    where,
+    was: where,
+    broken: new Set<string>(),
+    pieces: new Map<string, string>(),
+    mass: () => 1000,
+    placedBy: () => undefined,
+    spared: () => false,
+    upholds: () => false,
+  };
+}
+
+it("rain wets oak with only a material fact and no classification records", () => {
+  const start = initialWorldElements(
+    {
+      entities: [{ id: "crate" }],
+      facts: [{ subject: "crate", fact: "material", value: "oak", status: "confirmed" }],
+    },
+    0n,
+    1000n,
+  );
+  expect(start).toBeDefined();
+  const step = stepElements(worldElementRules(start!), start!, elementScene("crate"), undefined, {
+    rain: true,
+    sun: false,
+  });
+  expect(step).toMatchObject({ ok: true, elements: { things: { crate: { wetness: "damp" } } } });
+
+  expect(
+    initialWorldElements(
+      {
+        entities: [{ id: "crate", material: "oak" }],
+        elementClasses: [{ material: "iron", class: "hard" }],
+      },
+      0n,
+      1000n,
+    ),
+  ).toBeUndefined();
+});
 
 it("uses common materials even when a manifest omits oak and labels iron as wood", () => {
   const elements = initialWorldElements(
@@ -135,7 +179,6 @@ it("a ship spills coolant, wets the lining and puts out a fire while fuel sustai
     ],
   });
   if (!built.ok) throw new Error(JSON.stringify(built.error));
-  const where = new Map([["panel", { spaceId: "bay" }]]);
   for (const value of ["coolant", "fuel"]) {
     const start = initialWorldElements(
       {
@@ -159,17 +202,7 @@ it("a ship spills coolant, wets the lining and puts out a fire while fuel sustai
       1000n,
     )!;
     const rules = worldElementRules(start);
-    const scene = {
-      actor: "crew",
-      where,
-      was: where,
-      broken: new Set<string>(),
-      pieces: new Map<string, string>(),
-      mass: () => 1000,
-      placedBy: () => undefined,
-      spared: () => false,
-      upholds: () => false,
-    };
+    const scene = elementScene("panel");
     const lit = actOnElements(rules, start, scene, {
       kind: "hold",
       objectId: "torch",

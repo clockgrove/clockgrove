@@ -5,6 +5,7 @@ import {
   type Elements,
   type Holder,
   hasCharacter,
+  hasMaterial,
   holderKey,
   pourRules,
   type WorldBehaviorPolicy,
@@ -111,11 +112,14 @@ function compileElements(
   };
   // Physics alone does not schedule exposure in a world without elements.
   const exposed = !!(
-    source.elementClasses?.length ||
     source.amounts?.materials?.length ||
     dynamic ||
     source.fire ||
-    source.facts?.some(({ fact }) => ["sky", "water", "wetness", "heat", "capacity"].includes(fact))
+    source.facts?.some(({ fact, value }) =>
+      fact === "material"
+        ? typeof value === "string" && hasMaterial(value, source.amounts)
+        : ["sky", "water", "wetness", "heat", "capacity"].includes(fact),
+    )
   );
   if (!exposed) return;
   const rules = elementRules(source, undefined, protectedThings);

@@ -562,7 +562,6 @@ function withSections(pack: ValidatedWorldPack, state: WorldState, facts: Source
           ...(physics && { material: physics.material }),
         })),
       facts: pack.facts ?? [],
-      elementClasses: pack.elementClasses ?? [],
       ...(policy.amounts && { amounts: policy.amounts }),
       ...(facts.fire && { fire: true }),
     },
