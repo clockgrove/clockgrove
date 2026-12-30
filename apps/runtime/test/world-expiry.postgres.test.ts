@@ -202,7 +202,7 @@ it("starts a world only within the rule a town's owner set, and says why not", a
         '{"version":1,"allowedCategories":["public_scene"]}'::jsonb, now()
       FROM clockgrove.timeline_partitions WHERE world_id IN ('${town.worldId}', '${kept.worldId}')`);
   await expect(born("ana-1", "ana")).rejects.toThrow(
-    "This town's operator has not said how many worlds one person may keep",
+    "This world's operator has not said how many worlds one person may keep",
   );
 
   const { authorization } = await partitionOf(fixture, world, town);
@@ -231,7 +231,7 @@ it("starts a world only within the rule a town's owner set, and says why not", a
 
   const first = await born("ana-1", "ana");
   await expect(born("ana-2", "ana")).rejects.toThrow(
-    "You already keep as many worlds as this town allows one person.",
+    "You already keep as many worlds as this world allows one person.",
   );
   expect(await born("ana-1", "ana")).toEqual(first);
   await expect(born("ana-1", "ben")).rejects.toThrow(ProvisioningCaseConflictError);

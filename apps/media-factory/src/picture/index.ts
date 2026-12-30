@@ -57,6 +57,7 @@ export function createPictures(look: Look | undefined, captionChanges = false): 
           decodeAnswer(answer),
           before === undefined ? undefined : decodeAnswer(before),
           decodeSeen(seen),
+          look?.facts,
         );
       } catch {
         return "invalid";

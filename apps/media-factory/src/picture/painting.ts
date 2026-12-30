@@ -19,6 +19,7 @@ import {
   type Form,
   factBoard,
   factsOf,
+  fitsPainting,
   paintRequest,
   readRequest,
 } from "./paint.js";
@@ -34,7 +35,7 @@ export const DARK_ALT = "It is dark.";
 /** Why the visitor asked: they looked around, or came back. A move asks only for the drawn picture. */
 export type Asked = "look" | "return";
 /** Why a drawn picture was sent instead of a painting. */
-export type Unpainted = "unchanged" | Unmade;
+export type Unpainted = "unchanged" | "overflow" | Unmade;
 
 export type Shown =
   | {
@@ -109,7 +110,7 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
   const { factory, look, shelf } = deps;
   // A painting for another style is another painting: the style and every piece name the look.
   const lookDigest = digestOf(look);
-  const art = picturePieces(look?.pieces.keys() ?? []);
+  const art = picturePieces(look?.pieces.keys() ?? [], look);
   const check = createCheck<Form>({
     ...(deps.qualification && { qualification: deps.qualification }),
     factory,
@@ -150,8 +151,9 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
     try {
       facts = factsOf(scene);
     } catch {
-      return drawn(view, "failed");
+      return drawn(view, "overflow");
     }
+    if (!fitsPainting(scene, look, facts)) return drawn(view, "overflow");
     const key = await paintingKey(scene, lookDigest, factory.makers()?.painter ?? "");
     const name = sha256(
       JSON.stringify([holder.world, holder.holder, answer.gameId, answer.guestId, key]),
@@ -161,7 +163,7 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
       name,
       {
         request: () => paintRequest(scene, look),
-        reading: readRequest,
+        reading: (media) => readRequest(media, facts),
         verdict: (form) => compare(facts, form),
       },
       signal,
@@ -170,15 +172,8 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
   }
 
   function painted(media: MadeMedia, view: View, scene: PaintingScene): Shown {
-    const things = scene.things.map(({ name, count, holder, lit }) =>
-      [
-        name,
-        count && `×${count}`,
-        holder && `held by ${holder}`,
-        lit === undefined ? "" : lit ? "lit" : "not lit",
-      ]
-        .filter(Boolean)
-        .join(" "),
+    const things = scene.things.map(({ name, count, holder }) =>
+      [name, count && `×${count}`, holder && `held by ${holder}`].filter(Boolean).join(" "),
     );
     // A world keeps this text with the painting, which is the same whoever the visitors are.
     const people = scene.people.map(({ name, kind }) =>
@@ -194,7 +189,7 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
       madeBy: "ai",
       type: media.mediaType,
       image: Buffer.from(media.bytes).toString("base64"),
-      alt: `${AI_LABEL} You are in ${scene.place}, ${scene.lightWords ?? LIGHT[scene.light]}. Ways out: ${scene.ways.join(", ") || "none"}. Here: ${things.join(", ") || "nothing"}. With you: ${people.join(", ") || "no one"}.${states.length ? ` ${states.join(" ")}` : ""}`,
+      alt: `${AI_LABEL} You are in ${scene.place}, ${view.lightWords ?? LIGHT[view.light]}. Ways out: ${scene.ways.join(", ") || "none"}. Here: ${things.join(", ") || "nothing"}. With you: ${people.join(", ") || "no one"}.${states.length ? ` ${states.join(" ")}` : ""}`,
       view,
     };
   }
@@ -210,6 +205,7 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
           answer,
           body.before === undefined ? undefined : decodeAnswer(body.before),
           decodeSeen(body.seen),
+          look?.facts,
         );
       } catch {
         return "invalid";
@@ -224,7 +220,7 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
     },
 
     async strip(holder, body, signal) {
-      const moments = stripMoments(body);
+      const moments = stripMoments(body, look?.facts);
       if (typeof moments === "string") return moments;
       return alone(JSON.stringify([holder.world, holder.holder, "strip"]), signal, async (mine) => {
         const panels: Shown[] = [];
@@ -245,7 +241,10 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
   };
 }
 
-export function stripMoments(body: { panels: unknown; before?: unknown }) {
+export function stripMoments(
+  body: { panels: unknown; before?: unknown },
+  facts?: readonly string[],
+) {
   const moments: { answer: PrivateGameAnswer; view: View }[] = [];
   try {
     if (!Array.isArray(body.panels) || body.panels.length < 1 || body.panels.length > MAX_PANELS)
@@ -263,7 +262,7 @@ export function stripMoments(body: { panels: unknown; before?: unknown }) {
           last.turn >= answer.turn)
       )
         return "invalid";
-      const view = buildView(answer, last, history.add(answer, last));
+      const view = buildView(answer, last, history.add(answer, last), facts);
       if (view === undefined) return "nothing";
       moments.push({ answer, view });
       last = answer;

@@ -94,7 +94,7 @@ export function recordedFactory({
     return record(stdout);
   };
   const sounds = Object.fromEntries(
-    ["dark", "daylight", "lantern"].map((light) => ["light." + light, "place.wav"]),
+    ["dark", "daylight", "illuminated"].map((light) => ["light." + light, "place.wav"]),
   );
 
   const factory = {

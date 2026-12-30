@@ -75,7 +75,7 @@ it("remembers a touch find in darkness only for its finder and offers it again",
 
 it("points to an offered examination and shows the carried light's actual reading beside the painting", async (ctx) => {
   const reading = JSON.stringify({
-    light: "lantern",
+    light: "illuminated",
     pieces: [
       {
         kind: "place",

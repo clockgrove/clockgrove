@@ -57,7 +57,7 @@ writeFileSync("gullet.png", stdout.subarray(end + 1));
 It saves a map of the turn as `gullet.png` and prints its description:
 
 ```text
-You are in The Gullet, by lantern light. Ways out: up to The Rim, down to The Shingle. Here: Rope. You carry: Lantern (lit). With you: no one.
+You are in The Gullet, in the light. Ways out: up to The Rim, down to The Shingle. Here: Rope. You carry: Lantern (lit). With you: no one.
 ```
 
 Add your game's look, described below, to draw it in your own style.

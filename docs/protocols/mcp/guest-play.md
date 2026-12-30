@@ -1,12 +1,12 @@
 # Guest play
 
 A **storyteller** is the AI between a [player](../../world-and-play.md#player) and a world. It plays over the
-world's `/mcp` with one set of tools, the same in a town, in a [private world](../private-worlds.md)
+world's `/mcp` with one set of tools, the same in a shared world, in a [private world](../private-worlds.md)
 and in a [game](../../../packages/domain/docs/games.md) in either.
 
 ## Connect
 
-Connect to `RUNTIME_ORIGIN/mcp` anonymously or with a trusted issuer’s bearer. Keep issuer credentials in headers. Signed-in players pass the returned destination token with the same bearer. The [policy](../../../packages/world-pack-sdk/docs/visitor-policy/guests.md) controls guest town entry with `sharedGuests` and private worlds with `privateGuests`.
+Connect to `RUNTIME_ORIGIN/mcp` anonymously or with a trusted issuer’s bearer. Keep issuer credentials in headers. Signed-in players pass the returned destination token with the same bearer. The [policy](../../../packages/world-pack-sdk/docs/visitor-policy/guests.md) controls guest shared world entry with `sharedGuests` and private worlds with `privateGuests`.
 
 ## The tools
 
@@ -79,7 +79,7 @@ On `play_start`, `play_worlds` and `play_join`, use a stable `guest` string (1�
 in place of `token`. The same name identifies the same guest for that program alone.
 Store the name. Keep the returned token in memory for subsequent acts. A caller the world does not trust is refused 401 `untrusted-host` even if it omits `guest`.
 
-After a pack version change, `play_worlds` checks the player’s memberships in each town served by the installation. Joining a listed world uses its original tenant and entry policy.
+After a pack version change, `play_worlds` checks the player’s memberships in each shared world served by the installation. Joining a listed world uses its original tenant and entry policy.
 
 ## Guest credentials
 
@@ -97,7 +97,7 @@ world-specific personas (`persona-guest-…`), never identity-linked. Use a play
 
 Guests have visitor commands only, a `public_scene`
 ceiling, 512-character speech, 64 KiB arguments, [MCP budgets](world-tools.md#input-and-principal-limits), one
-IP-budget unit a request, and a default of 1,024 guests per town timeline (`world-full`).
+IP-budget unit a request, and a default of 1,024 guests per shared world timeline (`world-full`).
 The [owner rule](../private-worlds.md) sets `guestLimit` (1–100,000) and `guestIdleDays` (default 14).
 After that many 24-hour days of world time without guest activity, the place opens.
 Returning needs room again. Identity, history and bans persist. [Refusals](refusals.md) are

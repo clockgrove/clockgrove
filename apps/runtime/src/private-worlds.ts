@@ -166,7 +166,7 @@ function townPack(client: PostgreSqlClient, town: RuntimeScope): Promise<PackBir
       const authorization = await new PostgreSqlWorldOwnerReader(client).autonomousAuthorization(
         town,
       );
-      if (authorization === undefined) throw new Error("the town is not ready");
+      if (authorization === undefined) throw new Error("the world is not ready");
       const stored = await new PostgreSqlKeptWorldStore(client).readTown(authorization, {
         worldId,
         timelineId,

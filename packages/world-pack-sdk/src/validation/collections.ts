@@ -281,11 +281,12 @@ export function parseRule(
   entry: ResourceEntry,
   loc: string,
   catalog: WorldPackPorts["commandCatalog"],
+  settings: ReadonlySet<string> | undefined,
 ): RuleDefinition {
   return readTogether<RuleDefinition>((attempt, report) => {
     const rule = attempt(() => {
       try {
-        return deepFreeze(validateRuleDefinition(decoded, catalog ?? [], "rule"));
+        return deepFreeze(validateRuleDefinition(decoded, catalog ?? [], "rule", settings));
       } catch (error) {
         if (error instanceof RuleValidationError)
           return refuseEach<DomainValidationError>(error, ({ path, message }) => ({

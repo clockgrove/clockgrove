@@ -8,7 +8,7 @@ const id = z.string().min(1).max(1024);
 const scope = z.strictObject({ tenantId: id, worldId: id, timelineId: id, spaceId: id });
 const idle = scope.extend({ idleMs: z.int().positive() });
 const kinds = {
-  started: "A private world started in this town.",
+  started: "A private world started in this world.",
   won: "A player won a game in a private world.",
   ended: "A private game ended without a human winner.",
   idle: "A private world went idle for idleMs milliseconds.",

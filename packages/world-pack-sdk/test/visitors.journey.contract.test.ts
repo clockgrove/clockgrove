@@ -841,6 +841,64 @@ it("reads a declared proper name or article and refuses a malformed declaration"
   }
 });
 
+it("checks a crew voting on course, a guild with roles and a town with lots", async () => {
+  const settings = [
+    {
+      kind: "choice",
+      id: "course",
+      name: "Course",
+      initial: "mars",
+      options: [
+        { id: "mars", label: "Mars" },
+        { id: "venus", label: "Venus" },
+      ],
+    },
+  ];
+  const crew = { settings, quorum: 3 };
+  const guild = { residentRoles: ["weaver"] };
+  for (const commons of [crew, guild]) {
+    expect((await validateWorldPack(await source({ ...policy, commons }), ports)).ok).toBe(true);
+    expect(parseVisitorPolicy({ ...policy, commons }).commons).toEqual({
+      builderRoles: ["world-member"],
+      residentRoles: ["world-member"],
+      lots: [],
+      claimable: [],
+      recipes: [],
+      materials: [],
+      settings: [],
+      quorum: 2,
+      ...commons,
+    });
+  }
+  const lot = { ...hall, id: "square", name: "Square", denyEntry: "Empty." };
+  const town = { claimable: [hall.id], lots: [lot.id] };
+  expect(
+    parseVisitorPolicy({ ...policy, spaces: [hall, lot], commons: town }).commons,
+  ).toMatchObject(town);
+  const recipes = [
+    {
+      id: "rope",
+      name: "Rope",
+      description: "Twisted.",
+      inputs: [{ material: "flax", quantity: 1 }],
+    },
+  ];
+  for (const [commons, field, message] of [
+    [{ settings }, "quorum", "settings need a voting quorum"],
+    [{ lots: [lot.id] }, "claimable", "lots and claim rules need a claimable space"],
+    [{ claims: { standing: "stays" } }, "claimable", "lots and claim rules need a claimable space"],
+    [
+      { recipes },
+      "recipes[0].inputs[0].material",
+      "declare flax in commons.materials before using it in a recipe",
+    ],
+  ] as const) {
+    expect(() => parseVisitorPolicy({ ...policy, spaces: [hall, lot], commons })).toThrowError(
+      expect.objectContaining({ path: `visitorPolicy.commons.${field}`, message }),
+    );
+  }
+});
+
 it("refuses opening hours on the entry space, where a fresh visitor joins", () => {
   const lot = {
     id: "beacon.lot",
@@ -852,12 +910,13 @@ it("refuses opening hours on the entry space, where a fresh visitor joins", () =
   const hours = (spaceId: string) => ({
     builderRoles: ["builder"],
     residentRoles: ["resident"],
-    claimable: [],
+    claimable: [hall.id],
     lots: [lot.id],
     materials: [],
     recipes: [],
     settings: [
       {
+        kind: "hours",
         id: "hours",
         name: "hours",
         spaceId,
@@ -872,7 +931,10 @@ it("refuses opening hours on the entry space, where a fresh visitor joins", () =
   const parse = (commons: object, spaces: object[]) =>
     parseVisitorPolicy({ ...policy, spaces: [hall, lot, ...spaces], commons });
   const shop = { id: "beacon.shop", name: "Shop", description: "Shelves.", exits: [] };
-  expect(parse(hours(shop.id), [shop]).commons?.settings[0]?.spaceId).toBe(shop.id);
+  expect(parse(hours(shop.id), [shop]).commons?.settings[0]).toMatchObject({
+    kind: "hours",
+    spaceId: shop.id,
+  });
   expect(() => parse(hours(hall.id), [])).toThrowError(
     expect.objectContaining({
       code: "INVALID_POLICY",

@@ -65,13 +65,17 @@ export function commonsVisitorMap<P extends VisitorMap>(
   }
   const closed = new Map<string, string>();
   for (const setting of rules.settings) {
-    const option = setting.options.find((entry) => entry.id === currentOption(state, setting));
+    if (setting.kind !== "hours") continue;
+    const selected = currentOption(state, setting);
+    const option = setting.options.find((entry) => entry.id === selected);
     const day = BigInt(setting.dayLengthMs);
     const at = Number((((simulationTime % day) + day) % day) as bigint);
     if (option && !(at >= option.opensAtMs && at < option.closesAtMs))
       closed.set(setting.spaceId, setting.closedReason);
   }
   const source = sources.get(policy.spaces) ?? policy.spaces;
+  if (!closed.size && !state.rooms.length && !rules.lots.length && source === policy.spaces)
+    return policy;
   const spaces = source.map((space) => {
     const room = state.rooms.find((entry) => entry.spaceId === space.id);
     const added = state.rooms

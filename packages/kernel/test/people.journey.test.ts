@@ -560,7 +560,7 @@ it("takes nobody through a way that leads them elsewhere, is shut to them, or th
     },
     commons: {
       lots: [cellar, kiln],
-      settings: [{ id: "hours", spaceId: "market", options: [never], ...day }],
+      settings: [{ kind: "hours", id: "hours", spaceId: "market", options: [never], ...day }],
     },
   };
   const { ask, accept, carries } = await workshop(more);

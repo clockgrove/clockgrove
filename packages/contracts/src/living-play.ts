@@ -459,6 +459,9 @@ const look = fields({
       }),
     ),
   ),
+  settings: maybe(
+    list(fields({ settingId: string, name: string, optionId: string, label: string })),
+  ),
   proposals: maybe(
     list(fields({ id: string, settingId: string, optionId: string, yes: integer, no: integer })),
   ),

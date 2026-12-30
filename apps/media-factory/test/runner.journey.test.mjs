@@ -22,7 +22,7 @@ test("local and private container jobs preserve the command frame", async () => 
   const header = JSON.parse(local.subarray(0, split));
   assert.equal(
     header.alt,
-    "You are in Long cave, by lantern light. Ways out: north to Bat hall. Here: Coin, Coin, Rope. You carry: Lantern (lit). With you: no one.",
+    "You are in Long cave, in the light. Ways out: north to Bat hall. Here: Coin, Coin, Rope. You carry: Lantern (lit). With you: no one.",
   );
   assert.equal(header.length, local.length - split - 1);
   assert.equal((await sharp(local.subarray(split + 1)).metadata()).format, "png");

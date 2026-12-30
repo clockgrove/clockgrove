@@ -1,5 +1,5 @@
 import { sentenceName } from "@clockgrove/contracts";
-import { commonsClaimsOf } from "@clockgrove/domain";
+import { commonsClaimsOf, commonsSettings } from "@clockgrove/domain";
 import { commonsVisitorMap, visitorRoomSight } from "@clockgrove/kernel";
 import { lapseNotice } from "@clockgrove/simulator";
 import { livingLook } from "../../visitor-look.js";
@@ -19,7 +19,8 @@ declare module "../family.js" {
     }[];
     /** In a world with commons: the objects visitors made in this space, by id. */
     readonly made: readonly { id: string; name: string; description: string }[];
-    /** In a world with commons: the open proposals, town-wide, with the ids a vote names. */
+    readonly settings: ReturnType<typeof commonsSettings>;
+    /** Open proposals across the world, with the ids a vote names. */
     readonly proposals: readonly {
       id: string;
       settingId: string;
@@ -32,16 +33,32 @@ declare module "../family.js" {
 
 export const commonsLookFamily: LookFamily<"commons"> = {
   id: "commons",
-  acts({ installed: { policy }, state, visitor: { personaId } }) {
-    if (!policy.commons) return [];
-    const mine = commonsClaimsOf(state, personaId).map(({ id }) => id);
+  acts({ installed: { policy }, state, visitor: { personaId }, roles }) {
+    const rules = policy.commons;
+    if (!rules) return [];
+    const builder = roles.some((role) => rules.builderRoles.includes(role));
+    const resident = roles.some((role) => rules.residentRoles.includes(role));
+    // Even without the builder role, a co-owner may release their share.
+    const mine = (state.commons?.owners ?? []).filter(({ personaIds }) =>
+      personaIds.includes(personaId),
+    );
+    const rooms = new Set(state.commons?.rooms.map(({ spaceId }) => spaceId));
     return [
-      ...actsOf("claim", "make", "name", "propose"),
-      ...(mine.length > 0 ? actsOf("keep", "build") : []),
-      ...mine.flatMap((spaceId) =>
-        ["release", "describe", "share", "access"].map((kind) => ({ kind, spaceId })),
+      ...(builder && rules.claimable.length ? actsOf("claim") : []),
+      ...(builder && mine.length ? actsOf("keep") : []),
+      ...(builder && mine.length && rules.lots.length ? actsOf("build") : []),
+      ...mine.flatMap(({ spaceId }) =>
+        [
+          "release",
+          ...(builder ? ["share"] : []),
+          ...(builder && rooms.has(spaceId) ? ["describe", "access"] : []),
+        ].map((kind) => ({ kind, spaceId })),
       ),
-      ...(state.commons?.proposals ?? []).map(({ proposalId }) => ({ kind: "vote", proposalId })),
+      ...(resident && rules.recipes.length ? actsOf("make", "name") : []),
+      ...(resident && rules.settings.length ? actsOf("propose") : []),
+      ...(resident
+        ? (state.commons?.proposals ?? []).map(({ proposalId }) => ({ kind: "vote", proposalId }))
+        : []),
     ];
   },
   // Built rooms, their exits and closures, as this persona's moves read them.
@@ -81,7 +98,7 @@ export const commonsLookFamily: LookFamily<"commons"> = {
     {
       order: 60,
       show({ state, sight: { policy } }) {
-        // Proposals are the town's business, open to every resident wherever they stand.
+        const settings = commonsSettings(policy.commons, state.commons);
         const proposals = policy.commons
           ? (state.commons?.proposals ?? []).map(
               ({ proposalId, settingId, optionId, yes, no }) => ({
@@ -93,7 +110,10 @@ export const commonsLookFamily: LookFamily<"commons"> = {
               }),
             )
           : [];
-        return proposals.length > 0 ? { proposals } : {};
+        return {
+          ...(settings.length > 0 && { settings }),
+          ...(proposals.length > 0 && { proposals }),
+        };
       },
     },
   ],

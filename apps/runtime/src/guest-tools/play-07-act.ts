@@ -4,7 +4,7 @@ import { careWords, defineCare, unavailableCare } from "./play-care.js";
 import { definePlayedAct, playedActs } from "./played-acts.js";
 import { registerPlayerActs } from "./player-acts.js";
 import { kind, OPENS, object, text, ticket } from "./schema.js";
-import { COMMONS } from "./shared-commons.js";
+import { COMMONS, listedHelp, listedPlay } from "./shared-commons.js";
 import { sharedRetry } from "./shared-retry.js";
 
 for (const kind of ["light", "extinguish"])
@@ -111,7 +111,7 @@ for (const name of ["hit", "mend"]) {
 
 definePlayedAct("restore", {
   description:
-    "Starter or town owner only. Preview returning a broken, burned or fallen thing by targetId. Only after agreement repeat with confirm.",
+    "Starter or world owner only. Preview returning a broken, burned or fallen thing by targetId. Only after agreement repeat with confirm.",
   properties: { targetId: text, confirm: text },
   optional: ["confirm"],
   run: (shared, { token, targetId, confirm }) =>
@@ -123,18 +123,41 @@ definePlayedAct("restore", {
 defineCare();
 registerPlayerActs();
 
-export const actSchemas = [...playedActs].map(([name, { description, properties, optional }]) => {
+const actNames = [...playedActs.keys(), "shove"];
+function actSchema(name: string, features?: ReadonlySet<string>) {
+  const { description, properties, optional } = playedActs.get(name)!;
   const { token: _token, ...fields } = properties;
+  if (features && fields.help) fields.help = listedHelp(features);
   return {
     ...(object({ kind: kind(name), ...fields }, optional) as object),
     ...(description !== undefined && { description: inPlay(description) }),
   } as JsonSchemaType;
-});
+}
+export const actSchemas = [...playedActs.keys()].map((name) => actSchema(name));
 
 // The two shove targets are mutually exclusive, with one dispatch by kind.
 actSchemas.push(object({ kind: kind("shove"), objectId: text }));
 definePlayTool({
   name: "play_act",
+  discover(features, description, properties) {
+    const { allows, description: shared } = listedPlay(features);
+    return {
+      description: description.replace(inPlay(COMMONS) + " ", () =>
+        shared ? inPlay(shared) + " " : "",
+      ),
+      properties: {
+        ...properties,
+        action: {
+          oneOf: actSchemas.flatMap((schema, i) => {
+            const name = actNames[i]!;
+            if (!allows(name)) return [];
+            if (name !== "accept" && name !== "decline") return [schema];
+            return [actSchema(name, features)];
+          }),
+        },
+      },
+    };
+  },
   destructive: true,
   commands: [
     "visitor.care",

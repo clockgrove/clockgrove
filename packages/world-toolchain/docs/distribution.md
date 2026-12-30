@@ -317,10 +317,20 @@ Repeat `--client-origin` for browser origins or `--safety-rule` for additional s
 
 In `look.json`, give the current place or a visible person a PNG or SVG in `pieces`,
 just as for `thing:<id>`. For example, `"place:beacon.hall": "pieces/hall.svg"`
-replaces the daylight or lantern tile and `"person:keeper": "pieces/keeper.svg"`
+replaces the daylight or illuminated tile and `"person:keeper": "pieces/keeper.svg"`
 replaces the kind token for the person with ID `keeper`. Keep the common pieces
 for other scenes. Changing a file changes the picture look. Run `clockgrove media scenes`
 with a zero limit to list outdated paintings.
+
+Run `clockgrove pack visible --pack pack --look picture/look.json` to check piece
+selection offline. For each fact listed in `facts`, `result.coverage` shows every
+value in the pack's visible vocabulary by subject, including states absent at
+the start. Each row checks one value in isolation. Read `piece` for the selected
+key, `fallback: true` when only the caption shows this value, and
+`illuminated` when a place uses a different
+piece by lamplight. For example, a chest in the `boxes` family might use
+`family:boxes@lid=open` when open and `thing` when closed. The check reads
+piece keys without opening image files.
 
 From the directory containing your trusted `look.json`, build `style.json` with the look and all its
 assets. Each key in `files` is the relative path used in `pieces` or `sounds`.

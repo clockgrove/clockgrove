@@ -22,6 +22,7 @@ import {
   type WorldPackIssue,
 } from "@clockgrove/world-pack-sdk";
 import { readPackDirectory, sdkSource } from "../../../packages/simulator/cli/pack-source.js";
+import { sharedFeatures } from "../src/guest-tools/shared-features.js";
 import { seedProvisioningBirth } from "../src/provisioning-birth.js";
 import { rewriteFixture, showcaseVariant } from "./showcase.js";
 
@@ -177,12 +178,18 @@ export async function privateGameDefinition(
     );
     if (!validated.ok) throw new WorldRefusal(`the pack is invalid: ${validated.error.code}`);
     const parsed = parseVisitorPolicy(policy);
-    const definition: PrivateGameDefinition = {
+    const definition: PrivateGameDefinition & { policy: { sharedFeatures: readonly string[] } } = {
       state: seeded.state,
       // Only a game with holdings deals from the recorded state, so only its digest names it.
       ...(parsed.game?.holdings && { randomState: seeded.randomState }),
       policy: {
         ...parsed,
+        sharedFeatures: sharedFeatures(
+          parsed,
+          validated.value.behaviorPolicy,
+          seeded.state.elements !== undefined,
+          parsed.privateGuests ?? parsed.sharedGuests ?? false,
+        ),
         spaceDefinitions: validated.value.spaces,
         ...(validated.value.facts ? { facts: validated.value.facts } : {}),
         ...(validated.value.elementClasses
