@@ -285,7 +285,7 @@ export const tradesFamily: VisitorFamily<"trades"> = {
           return open({ kind: "trade-withdraw", tradeId }, `withdraw your offer of ${goods}`);
         const from = byVisitor
           ? (names.get(trade.personaId) ?? "another visitor")
-          : (names.get(trade.actorId) ?? "a grower");
+          : (names.get(trade.actorId) ?? "a resident");
         return [
           ...open({ kind: "trade-accept", tradeId }, `accept the offer of ${goods} from ${from}`),
           ...open({ kind: "trade-decline", tradeId }, `decline the offer of ${goods} from ${from}`),

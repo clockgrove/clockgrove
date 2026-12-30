@@ -1,8 +1,12 @@
 import {
+  type AmountsPolicy,
   DEFAULT_MATERIAL_CLASS,
+  hasMaterial,
   isMaterialClass,
   MATERIAL_CLASS_NAMES,
   type MaterialClass,
+  materialSurface,
+  type SurfaceNumbers,
 } from "@clockgrove/domain";
 import { fail, type Report, readAll, readTogether } from "./errors.js";
 import type {
@@ -58,7 +62,7 @@ export function parseMaterialClasses(
   return entries;
 }
 
-type Classes = ReadonlyMap<string, MaterialClass>;
+type Classes = ReadonlyMap<string, MaterialClass | SurfaceNumbers>;
 
 /** The physics state with `surface` filled from `classes`, or the same state when none applies. */
 function classed(state: Record<string, unknown>, classes: Classes): Record<string, unknown> {
@@ -76,8 +80,15 @@ function classedComponent(component: unknown, classes: Classes): unknown {
   return state === component.state ? component : { ...component, state };
 }
 
-const classesOf = (record: readonly MaterialClassRecord[]): Classes =>
-  new Map(record.filter((entry) => entry.classified).map((entry) => [entry.material, entry.class]));
+function classesOf(record: readonly MaterialClassRecord[], amounts?: AmountsPolicy): Classes {
+  const result = new Map<string, MaterialClass | SurfaceNumbers>(
+    record
+      .filter((entry) => entry.classified && !hasMaterial(entry.material))
+      .map((entry) => [entry.material, entry.class]),
+  );
+  for (const { id } of amounts?.materials ?? []) result.set(id, materialSurface(id, amounts)!);
+  return result;
+}
 
 /**
  * Fills `surface` from each classified entry into trait and archetype documents (as validated or as
@@ -86,8 +97,9 @@ const classesOf = (record: readonly MaterialClassRecord[]): Classes =>
 export function applyMaterialClasses<T extends { readonly components: Record<string, unknown> }>(
   documents: readonly T[],
   record: readonly MaterialClassRecord[],
+  amounts?: AmountsPolicy,
 ): T[] {
-  const classes = classesOf(record);
+  const classes = classesOf(record, amounts);
   return documents.map((document) => {
     const component = document.components[PHYSICS];
     const next = classedComponent(component, classes);
@@ -101,8 +113,9 @@ export function applyMaterialClasses<T extends { readonly components: Record<str
 export function applyMaterialOverrides(
   overrides: readonly unknown[],
   record: readonly MaterialClassRecord[],
+  amounts?: AmountsPolicy,
 ): unknown[] {
-  const classes = classesOf(record);
+  const classes = classesOf(record, amounts);
   return overrides.map((override) =>
     isRecord(override) && override.type === PHYSICS
       ? classedComponent(override, classes)

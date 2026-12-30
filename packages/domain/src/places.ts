@@ -276,7 +276,7 @@ export function splitIntoPlaces(
     placeNamedBy(`policy.shops.playerOffers[${index}]`, [
       offer.actorId,
       offer.tillId,
-      "service" in offer ? offer.targetId : "receiveId" in offer ? offer.receiveId : undefined,
+      "receiveId" in offer ? offer.receiveId : undefined,
     ]);
   for (const { id, objectId, to, fastened } of state.elements?.ties ?? [])
     if (fastened) placeNamedBy(`state.elements.ties[${id}]`, [objectId, to]);

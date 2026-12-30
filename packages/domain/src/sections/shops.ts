@@ -156,6 +156,60 @@ export function parseStallFact(value: unknown): StallFact | undefined {
   return stallFact.safeParse(value).data;
 }
 
+const work = z.discriminatedUnion("is", [
+  z.strictObject({ is: z.literal("acted"), act: id, thing: id.optional() }),
+  z.strictObject({ is: z.literal("dropped"), thing: id, space: id.optional() }),
+  z.strictObject({ is: z.literal("thing-in"), thing: id, space: id }),
+  z.strictObject({ is: z.literal("thing-inside"), thing: id, container: id }),
+  z.strictObject({
+    is: z.literal("thing-state"),
+    thing: id,
+    state: z.enum(["broken", "opened", "consumed", "burning", "gone"]),
+  }),
+  z
+    .strictObject({
+      is: z.literal("amount"),
+      thing: id,
+      atLeast: materialQuantitySchema.optional(),
+      atMost: materialQuantitySchema.optional(),
+    })
+    .refine(
+      ({ atLeast, atMost }) =>
+        (atLeast !== undefined || atMost !== undefined) &&
+        (atLeast ?? 0) <= (atMost ?? Number.MAX_SAFE_INTEGER),
+    ),
+  z.strictObject({ is: z.literal("player-in"), space: id }),
+  z.strictObject({ is: z.literal("player-holds"), thing: id }),
+]);
+type WorkCondition =
+  | z.infer<typeof work>
+  | { readonly is: "all" | "any"; readonly of: readonly WorkCondition[] }
+  | { readonly is: "not"; readonly of: WorkCondition };
+const condition: z.ZodType<WorkCondition> = z.lazy(() =>
+  z.union([
+    work,
+    z.strictObject({ is: z.enum(["all", "any"]), of: z.array(condition).min(1).max(MAX_STALLS) }),
+    z.strictObject({ is: z.literal("not"), of: condition }),
+  ]),
+);
+// Bound the whole tree by the same scan budget as the offers before descending into pack data.
+const boundedWork = z
+  .unknown()
+  .refine((root) => {
+    const todo = [root];
+    for (let left = MAX_STALLS; todo.length; left--) {
+      if (!left) return false;
+      const node = todo.pop();
+      if (node && typeof node === "object" && "of" in node) {
+        const parts = Array.isArray(node.of) ? node.of : [node.of];
+        if (parts.length >= left) return false;
+        todo.push(...parts);
+      }
+    }
+    return true;
+  }, "expected a bounded wage condition")
+  .pipe(condition);
+
 const paymentTerms = {
   id,
   name: id,
@@ -168,8 +222,7 @@ const playerOffer = z
     z.strictObject({
       ...paymentTerms,
       purpose: z.literal("wages"),
-      service: z.enum(["mend", "plot-water"]),
-      targetId: id,
+      when: boundedWork,
     }),
     z.strictObject({ ...paymentTerms, purpose: z.literal("rent") }),
     z.strictObject({ ...paymentTerms, purpose: z.enum(["purchase", "wages"]), receiveId: id }),
@@ -313,10 +366,10 @@ export const shopsSection: WorldSection<"shops"> = {
             if (offerIds.has(offer.id))
               bad(`.playerOffers.${index}.id`, "expected a unique player offer");
             offerIds.add(offer.id);
-            if (!("service" in offer)) continue;
-            const job = `${offer.service}:${offer.targetId}`;
+            if (!("when" in offer)) continue;
+            const job = JSON.stringify([offer.actorId, offer.when]);
             if (services.has(job))
-              bad(`.playerOffers.${index}.targetId`, "expected one wage per service and target");
+              bad(`.playerOffers.${index}.when`, "expected one wage per resident and condition");
             services.add(job);
           }
           const stock = new Set<string>();

@@ -1,7 +1,7 @@
 import {
   canBraceAt,
   isBorne,
-  materialKind,
+  materialRules,
   type WorldEntity,
   type WorldState,
   withInside,
@@ -121,7 +121,7 @@ export function barRoles(
     return;
   const matter = substance(policy, thing);
   return {
-    board: !!matter && matter.step !== "broken" && canBar(matter),
+    board: !!matter && matter.step !== "broken" && canBar(matter, policy.amounts),
     target:
       !held &&
       (!!policy.mobility?.archetypes.find((a) => a.id === archetype(thing))?.container ||
@@ -201,7 +201,7 @@ export function decideFastening(
       const matter = substance(policy, source.entity);
       if (!roles || matter?.step === "broken")
         return no("unavailable", "That cannot be set in place.");
-      if (matter && ["cloth", "loose"].includes(materialKind(matter.material)))
+      if (matter && !materialRules(matter.material, policy.amounts).rigid)
         return no("unavailable", "That is too soft to serve as a bar.");
       return no("unavailable", "That is too small to serve as a bar.");
     }

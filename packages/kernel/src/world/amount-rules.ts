@@ -122,7 +122,7 @@ export function divideAmount(
     return refuse("payload.quantity", "Take a whole number, and fewer than there are.");
   if (!roomBeside(state, entity, nth))
     return refuse("payload.objectId", "There is no room there to divide it.");
-  const physics = entity.physics === undefined ? substanceOf(kind) : undefined;
+  const physics = entity.physics === undefined ? substanceOf(kind, policy.amounts) : undefined;
   return {
     ok: true,
     change: {
@@ -268,7 +268,7 @@ export function makeAmount(
   if (!roomBeside(state, beside))
     return refuse("payload.fromObjectIds", "There is no room there to make it.");
   const objectId = madeAmountId(state, kind);
-  const physics = substanceOf(declared);
+  const physics = substanceOf(declared, policy.amounts);
   const { archetypeId } = declared;
   const made = { objectId, kind, quantity, archetypeId, ...(physics && { physics }) };
   return {
