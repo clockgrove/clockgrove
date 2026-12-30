@@ -9,6 +9,8 @@ import {
 } from "./adapter.js";
 import {
   ACTOR_MAX_OUTPUT_TOKENS,
+  cacheWritePremium,
+  generationCost,
   type ModelAliasDefinition,
   type ModelRoute,
   requestCostCeilingMicrousd,
@@ -486,7 +488,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
     const scope = `${request.attribution.tenantId}/${request.attribution.worldId}`;
     const reservation = options.budget.reserve(
       scope,
-      requestCostCeilingMicrousd(alias, inputTokens),
+      requestCostCeilingMicrousd(alias, inputTokens, cacheWriteBound(request, jsonSchema)),
     );
     const refused = async (code: ModelFailureCode): Promise<ModelOutcome<T>> => {
       const record: ModelCallRecord = {
@@ -516,7 +518,12 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
     let admissionFailed: { readonly error: unknown } | undefined;
     for (const route of alias.routes) {
       if (results.length > 0 && request.admitFallback !== undefined) {
-        const reserveMicrousd = routeCostCeilingMicrousd(alias, route, inputTokens);
+        const reserveMicrousd = routeCostCeilingMicrousd(
+          alias,
+          route,
+          inputTokens,
+          cacheWriteBound(request, jsonSchema),
+        );
         let admitted: boolean;
         try {
           admitted = await request.admitFallback({ routeId: route.id, reserveMicrousd });
@@ -662,7 +669,10 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
       (options.decisionSpend || hasLocalSpend()) && route.provider === "vercel-ai-gateway"
         ? await reserveLocal(
             route.model,
-            inputBound,
+            inputBound +
+              Math.ceil(
+                (cacheWriteBound(request, jsonSchema) * cacheWritePremium(route.model, 4)) / 4,
+              ),
             alias.maxOutputTokens,
             options.decisionSpend,
             request.spendFor,
@@ -782,8 +792,14 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
             inputTokens === null || outputTokens === null
               ? null
               : Math.round(
-                  inputTokens * route.priceUsdPerMTok.input +
-                    outputTokens * route.priceUsdPerMTok.output,
+                  generationCost(
+                    route.model,
+                    route.priceUsdPerMTok,
+                    inputTokens,
+                    outputTokens,
+                    finish?.cachedInputTokens ?? 0,
+                    finish?.cacheWriteInputTokens ?? 0,
+                  ),
                 ),
           reportedCostUsd: finish?.reportedCostUsd ?? null,
           responseModel: finish?.responseModel ?? null,
@@ -878,6 +894,20 @@ export function inputTokenBound(
     request.messages.reduce((sum, message) => sum + bytes(message.text) + 8, 0) +
     (jsonSchema === undefined ? 0 : bytes(JSON.stringify(jsonSchema))) +
     16
+  );
+}
+
+/** Cold writes can include the structured output schema and system text before the mark. */
+export function cacheWriteBound(
+  request: Pick<ModelRequest, "system" | "messages">,
+  jsonSchema?: Readonly<Record<string, unknown>>,
+) {
+  const first = request.messages[0];
+  const end = first?.cachePrefixLength;
+  if (first?.role !== "user" || !end || end <= 0 || end >= first.text.length) return 0;
+  return inputTokenBound(
+    { system: request.system, messages: [{ role: "user", text: first.text.slice(0, end) }] },
+    jsonSchema,
   );
 }
 

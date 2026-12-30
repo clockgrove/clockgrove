@@ -86,7 +86,23 @@ export class AiSdkRouteAdapter implements RouteAdapter {
     const result = streamText({
       model,
       system: call.system,
-      messages: call.messages.map((message) => ({ role: message.role, content: message.text })),
+      messages: call.messages.map(({ role, text, cachePrefixLength: end }, index) => {
+        if (index !== 0 || role !== "user" || !end || end <= 0 || end >= text.length)
+          return { role, content: text };
+        return {
+          role,
+          content: [
+            {
+              type: "text" as const,
+              text: text.slice(0, end),
+              providerOptions: {
+                anthropic: { cacheControl: { type: "ephemeral" } },
+              },
+            },
+            { type: "text" as const, text: text.slice(end) },
+          ],
+        };
+      }),
       maxOutputTokens: call.maxOutputTokens,
       maxRetries: 0,
       abortSignal: call.signal,
