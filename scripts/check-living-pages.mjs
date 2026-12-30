@@ -52,7 +52,7 @@ function sections(tokens) {
 }
 
 // Follow the wire fields and refusal helpers in living handlers. Two modules also
-// serve unrelated APIs, so inspect just their pass and command entry points.
+// serve unrelated APIs, so inspect just their living handlers and refusal helpers.
 function serviceRefusals(root) {
   const runtime = path.join(root, "apps/runtime/src");
   const codes = new Set();
@@ -110,7 +110,19 @@ function serviceRefusals(root) {
   }
   const handlers = new Map([
     ["private-games.ts", ["issuePass", "carryOn", "refusedPass"]],
-    ["worker.ts", ["route", "worldCommand", "submitWorldCommand", "worldCommandFailure"]],
+    [
+      "worker.ts",
+      [
+        "addressed",
+        "freeTextSafety",
+        "guestTalk",
+        "observationRefusal",
+        "route",
+        "submitWorldCommand",
+        "worldCommand",
+        "worldCommandFailure",
+      ],
+    ],
   ]);
   const files = globSync(
     [
@@ -134,7 +146,7 @@ function serviceRefusals(root) {
     function find(node) {
       if (
         (ts.isFunctionDeclaration(node) ||
-          ts.isMethodDeclaration(node) ||
+          (ts.isMethodDeclaration(node) && node.body) ||
           ts.isVariableDeclaration(node)) &&
         pending.delete(node.name?.text)
       )

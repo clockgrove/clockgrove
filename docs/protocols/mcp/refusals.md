@@ -305,6 +305,8 @@ error arrived. Check the status and any retry hint before trying again.
 | `command_refused` | Runtime rejected the command | Check input and current state |
 | `command_unavailable` | Command service unavailable | Check the receipt before retrying |
 | `connection_refused` | Webhook destination refused or unreachable | Check the allowed origin and HTTPS endpoint |
+| `conversation_not_active` | The resident has died and cannot start this conversation (409) | Look again and choose another resident who offers Talk |
+| `conversation_unavailable` | The runtime lacks a service needed for guest talk (503) | Ask the operator to restore talk, then retry with the same `messageId` |
 | `database_unavailable` | Durable store unreachable | Wait for recovery and preserve the original request |
 | `day_not_finished` | Edition day still open | Choose a completed day |
 | `durable_state_corrupt` | Stored state failed validation | Stop and report the failure to the operator |
@@ -314,6 +316,7 @@ error arrived. Check the status and any retry hint before trying again.
 | `gazette-unavailable` | Paper unavailable | Try reading later |
 | `guests_unavailable` | Guest admission service unavailable | Try joining later |
 | `https_required` | The endpoint refused an insecure request | Use the runtime’s HTTPS address |
+| `inspection_failed` | The runtime failed while inspecting the world or handling a media request (500) | Check upload status before repeating a write. Retry reads later and report persistent failures to the operator |
 | `inspector_unavailable` | The runtime could not record the inspection | Check the result before retrying and ask the operator to restore the inspection service |
 | `invalid-body` | Guest endpoint could not decode the body | Send a valid JSON object |
 | `invalid-call` | The optional `Clockgrove-Call` header failed validation | Omit it on carry-on or correct the encoded call details |
@@ -375,9 +378,14 @@ error arrived. Check the status and any retry hint before trying again.
 | `request-too-large` | Guest HTTP body too large | Reduce the body |
 | `request_too_large` | Runtime or MCP envelope too large | Reduce the envelope |
 | `resourceExhausted` | The event request hit a service limit (−32025) | Pause requests and reuse an existing subscription where possible |
+| `safety_claim_missing` | A free-text safety rule rejected the caller (403). The response names the `rule` and missing `claim` | Ask the issuer to verify eligibility and renew the credential with the required claim before resubmitting |
+| `safety_rules_invalid` | The world cannot apply its configured free-text safety rules (503) | Ask the operator to correct `SAFETY_RULES` before retrying |
+| `selection_unavailable` | The requested entity cannot be selected in the current view (409) | Look again and choose a target available to this player |
 | `space_not_found` | Space cannot be located | Check the world and space IDs |
+| `talk_unavailable` | The selected entity has no conversation mode (409) | Choose a resident who offers Talk |
 | `time-not-offered` | Requested clock mode unavailable | Omit the time option |
 | `timeout` | Webhook deadline elapsed | Check that the receiver answers promptly |
+| `turn_interrupted` | Guest talk stopped before the turn finished (503) | Retry the same request with the original `messageId` to resume without repeating speech |
 | `untrusted-host` | World does not trust the caller | Use the world's trusted host |
 | `visitor-absent` | Visitor has no current presence | Rejoin before asking about a thing |
 | `world-left` | Start key points to a world permanently left | Request a new invitation or start anew with a fresh key |
