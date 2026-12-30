@@ -111,6 +111,8 @@ Run `pnpm check:repo` before each commit. `pnpm check` runs these rules before p
 
 Run `pnpm run check:affected` locally. It compares the working tree (including untracked files) with the merge base of `origin/main` (fallback `main`), follows Turbo dependencies, includes shared-file readers and runs repository checks. Without a base it runs everything. CI keeps `pnpm check`. Compare both with `node scripts/test-check-affected.mjs`.
 
+Both commands check compatible TypeScript projects together, keeping incremental state in `.turbo/cache/types`. Run `pnpm --filter @clockgrove/domain check` to check one package independently.
+
 Package tasks in `turbo.json`:
 
 - Keep default inputs and `transit` for workspace dependencies. Add other packages’ transit edges to the reading task. Tests inherit checks.

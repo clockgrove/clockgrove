@@ -5,6 +5,7 @@
     "pnpm-lock.yaml",
     "pnpm-workspace.yaml",
     "tsconfig.base.json",
+    "scripts/check-package.mjs",
     "mise.toml"
   ],
   "globalPassThroughEnv": [
