@@ -1,5 +1,6 @@
 import type { SimTimeMs } from "@clockgrove/contracts";
 import {
+  deriveComfort,
   deriveEnvironmentState,
   type EnvironmentPolicy,
   type PlayerNeeds,
@@ -273,7 +274,9 @@ function wellbeingRun(config: WellbeingSystemConfig) {
     fatalAt?: bigint,
   ) {
     const thresholds = previous && { ...previous };
-    let enteredCritical = false;
+    let firstCritical:
+      | { at: bigint; signs: ReturnType<typeof deriveComfort>["causes"] }
+      | undefined;
     let current = state;
     let at = from;
     while (at < to) {
@@ -308,11 +311,6 @@ function wellbeingRun(config: WellbeingSystemConfig) {
             ),
             interval,
           );
-      if (
-        health.health < wellbeing.criticalHealth &&
-        numberOf(current, "health") >= wellbeing.criticalHealth
-      )
-        enteredCritical = true;
       // Within this weather and comfort segment each value moves in one direction.
       // Search only lines actually crossed, even if another need already caused discomfort.
       if (thresholds) {
@@ -328,6 +326,19 @@ function wellbeingRun(config: WellbeingSystemConfig) {
             after < line ? (value: number) => value < line : (value: number) => value >= line;
           if (crossed(before)) return;
           const time = first(view, (t) => crossed(valueAt(t)), end)!;
+          if (key === "critical" && after < line && !firstCritical) {
+            // Read the interval that caused the loss, before simultaneous changes or relief.
+            const prior = time - 1n;
+            const signs =
+              time === fatalAt
+                ? []
+                : deriveComfort(environment, wellbeing, {
+                    hunger: hungerAt(view, prior),
+                    thirst: thirstAt(view, prior),
+                    wetness: wetnessAt(view, prior),
+                  }).causes;
+            firstCritical = { at: time, signs };
+          }
           thresholds[key] = { entered: below ? after < line : after >= line, at: time };
         };
         track("hungry", view.needs.hunger, next.hunger, wellbeing.urgentHunger, (t) =>
@@ -370,7 +381,8 @@ function wellbeingRun(config: WellbeingSystemConfig) {
     }
     const { rain, until } = settle(current, at);
     return {
-      enteredCritical,
+      enteredCritical: firstCritical !== undefined,
+      firstCritical,
       thresholds,
       state: wellbeingSystemState({
         ...wellbeingSnapshotOf(current),
