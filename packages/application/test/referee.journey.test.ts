@@ -633,7 +633,11 @@ it("confirms a lethal blow, cancels the decision and replays death and successio
   });
   const marked = {
     ...policy,
-    entities: policy.entities.map((e) => ({ ...e, irreversible: true, light: e.id === objectId })),
+    entities: policy.entities.map((e) => ({
+      ...e,
+      irreversible: true,
+      ...(e.id === objectId && { light: { flame: true, heat: true } }),
+    })),
     standingSounds: [
       {
         id: "hum",

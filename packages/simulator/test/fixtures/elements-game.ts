@@ -76,7 +76,7 @@ export async function elementSource(
     entities: policy.entities.map((entity) => ({
       ...entity,
       ...((names[entity.id] ?? NAMES[entity.id]) && { name: names[entity.id] ?? NAMES[entity.id] }),
-      ...(entity.id === "beacon.hammer" && { light: true }),
+      ...(entity.id === "beacon.hammer" && { light: { flame: true, heat: true } }),
     })),
     mobility: {
       ...policy.mobility!,

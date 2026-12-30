@@ -64,7 +64,7 @@ function factsOf(
   };
   const sensed = (fact: string) =>
     FACT_SENSES.filter((sense) => (THING_FACTS_SENSED[sense] as readonly string[]).includes(fact));
-  const { ash, condition, injury, burning } = visitorCondition(policy, state, thing);
+  const { ash, condition, injury, burning, lit } = visitorCondition(policy, state, thing);
   if (ash)
     return [
       ...tell("mass", sensed("mass"), feltMass(policy, state, thing.objectId)),
@@ -104,13 +104,13 @@ function factsOf(
       by: ["sight", "touch"] as const,
       ...change,
     })),
-    ...(burning
+    ...(lit
       ? [
           {
             fact: "condition",
-            by: ["sight", "touch"] as const,
-            value: "burning",
-            words: "It is burning.",
+            by: burning ? (["sight", "touch"] as const) : (["sight"] as const),
+            value: burning ? "burning" : "lit",
+            words: burning ? "It is burning." : "It is lit.",
           },
         ]
       : []),

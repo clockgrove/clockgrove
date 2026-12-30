@@ -73,7 +73,7 @@ function scopeOf(game: GameDeclaration, read: SightedRead) {
     conditions.has("sound-returned") ||
     conditions.has("thing-state") ||
     conditions.has("acted");
-  const dark = policy.spaces.some((s) => s.dark);
+  const dark = policy.spaces.some((s) => s.dark || s.darkWhen);
   for (const item of policy.entities)
     if (all || bridge || item.toolUses || (dark && item.light)) things.add(item.id);
   for (const entity of read.state.entities)

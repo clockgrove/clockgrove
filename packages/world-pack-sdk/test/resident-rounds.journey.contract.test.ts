@@ -384,7 +384,7 @@ it("protects required residents even when only another character names them", as
     [{ toolUses: ["strike"] }, "a tool"],
     [{ targetUses: ["strike"], visitorUses: ["strike"] }, "something a visitor uses"],
     [{ targetUses: ["consume"] }, "consumed"],
-    [{ light: true }, "a light"],
+    [{ light: { flame: true, heat: true } }, "a light"],
     [{ media: { kind: "recording", transcript: "Words." } }, "media a visitor can carry"],
   ] as const)
     expect(await check(fields)).toMatchObject({
@@ -417,7 +417,7 @@ it("protects required residents even when only another character names them", as
 
 it("checks resident roles against visitor actions, movement and seeded mobility", async () => {
   for (const fields of [
-    { light: true },
+    { light: { flame: true, heat: true } },
     { toolUses: ["strike"] },
     { targetUses: ["consume"] },
     { media: { kind: "recording", transcript: "Words." } },
@@ -533,7 +533,10 @@ it("checks object roles for required lights, promises, trades and retrieval", as
     },
     policy.spaces[1],
   ];
-  const light = describeEntity("port.pin", { light: true, toolUses: ["strike"] });
+  const light = describeEntity("port.pin", {
+    light: { flame: true, heat: true },
+    toolUses: ["strike"],
+  });
   refusal({ spaces }, "spaces[0].exits[0].requires.entityId");
   expect(parseVisitorPolicy({ ...policy, spaces, entities: light }).spaces).toEqual(spaces);
   const promise = { want: "port.pin", ask: "A pin?", kept: "Thanks." };
@@ -709,7 +712,7 @@ it("reports together the conflicting fields in a game, round and placed cast", a
         },
       ],
       entities: describeEntity("port.courier", {
-        light: true,
+        light: { flame: true, heat: true },
         manner: {
           home: "port.missing",
           trusts: [

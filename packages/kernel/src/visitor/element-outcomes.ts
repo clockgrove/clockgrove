@@ -116,7 +116,13 @@ export function elementOutcomes(
       }
     }
   }
-  if (target && was && is) {
+  if (
+    target &&
+    findEntity(before.entities, target)?.burning &&
+    !findEntity(after.entities, target)?.burning
+  )
+    flame(target, false);
+  else if (target && was && is) {
     if ((was.heat === "burning") !== (is.heat === "burning")) flame(target, is.heat === "burning");
     else if (contact.kind === "hold") {
       if (now.fuels.some((f) => f.id === target && f.material === "wax")) softened(target);

@@ -562,6 +562,8 @@ export function commonSeeds(input: WorldKernelInput, seeds: PlaceSeeds): PlaceSe
   if (input.passages?.fastenings) seeds = { ...seeds, fastenings: input.passages.fastenings };
   const policy: WorldBehaviorPolicy = input.pack.pack.policy;
   const referenced = [...(seeds.referenced ?? [])];
+  for (const room of input.passages?.spaces ?? input.search?.map.spaces ?? [])
+    for (const when of room.darkWhen ?? []) if ("thing" in when) referenced.push(when.thing);
   // The queue is checked whole, so each thing a scheduled item names is read.
   for (const item of Array.isArray(input.schedules)
     ? (input.schedules as readonly unknown[])

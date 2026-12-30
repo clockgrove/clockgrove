@@ -154,7 +154,8 @@ it("answers talk from what the character perceived, changes nothing and replays 
 // hears, carried with the axe and stilled by a flame where it rings.
 const sounding = [
   [pilot],
-  (entity: Entity) => (entity.id === hammer ? { ...entity, light: true } : entity),
+  (entity: Entity) =>
+    entity.id === hammer ? { ...entity, light: { flame: true, heat: true } } : entity,
 ] as const;
 const sounds = {
   standingSounds: [

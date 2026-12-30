@@ -31,7 +31,7 @@ it("names who acted in sight and in thing history", async ({ onTestFinished }) =
         actLengths: { move: 0, pickup: 0, drop: 0, pour: 0, light: 0, hold: 0 },
         entities: entities.map((item) =>
           item.id === hammer
-            ? { ...item, light: true }
+            ? { ...item, light: { flame: true, heat: true } }
             : item.id === keeper
               ? { ...item, manner: { heeds: ["take", "drop", "light", "extinguish"] } }
               : item,

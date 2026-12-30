@@ -21,7 +21,7 @@ import {
 } from "@clockgrove/domain";
 import { destinationHeld } from "../visitor/fastenings.js";
 import { tiredDenial, workDone } from "../visitor/know-how.js";
-import { darkFrom } from "../visitor/light.js";
+import { ambientDark, darkFrom } from "../visitor/light.js";
 import { movable } from "./belief-acts.js";
 import { needRoom } from "./executing.js";
 import type { OrderFacts, WorldKernelInput } from "./input.js";
@@ -181,7 +181,9 @@ function tried(
   const target = task.objectId === undefined ? undefined : entityOf(state, task.objectId);
   if (task.kind !== "tell" && facts) {
     const sources = facts.dark.find(({ spaceId }) => spaceId === place)?.litFrom;
-    if (darkFrom(state, facts.burning, passages, sources)) return "too-dark";
+    const room = sources && passages?.spaces.find((room) => room.id === place);
+    if ((!room || ambientDark(room, state)) && darkFrom(state, facts.burning, passages, sources))
+      return "too-dark";
   }
   // In someone's hands or inside something, it is not lying there to be found.
   if (

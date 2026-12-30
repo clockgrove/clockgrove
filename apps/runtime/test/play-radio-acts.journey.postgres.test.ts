@@ -70,7 +70,9 @@ it("sounds typed and spoken fastenings and reports the light that changed", asyn
       },
       allowedMedia: ["picture", "voice", "ambient_sound"],
       guestMedia: ["picture", "voice", "ambient_sound"],
-      entities: policy.entities.map((item) => (item.id === lamp ? { ...item, light: true } : item)),
+      entities: policy.entities.map((item) =>
+        item.id === lamp ? { ...item, light: { flame: true, heat: true } } : item,
+      ),
       fastenings: [
         { id: "desk-latch", kind: "latch", on: { entityId: "beacon.desk" }, withstands: 60 },
         {

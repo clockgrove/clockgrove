@@ -37,7 +37,7 @@ async function crossing(gapMm: number) {
     entities: policy.entities.map((item) => ({
       ...item,
       name: names.get(item.id) ?? item.name,
-      ...(item.id === "beacon.desk" && { light: true }),
+      ...(item.id === "beacon.desk" && { light: { flame: true, heat: true } }),
       ...(item.id === hammer && { toolUses: ["pry", "strike"] }),
     })),
     spaces: policy.spaces.map(({ denyEntry: _closed, ...room }) => ({

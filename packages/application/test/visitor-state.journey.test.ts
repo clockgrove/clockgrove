@@ -67,8 +67,8 @@ const policy = {
   ],
   entities: [
     item("hammer", uses),
-    item("lamp", { light: true }),
-    item("candle", { light: true }),
+    item("lamp", { light: { flame: true, heat: true } }),
+    item("candle", { light: { flame: true, heat: true } }),
     item("stone", uses),
     item("bag"),
     item("coin", { discoverBy: "touch" }),

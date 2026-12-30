@@ -88,7 +88,7 @@ async function visitorRead({
     ],
     entities: entities.map(({ objectId: id }) => ({
       ...label(id),
-      ...(id === "lamp" && { light: true }),
+      ...(id === "lamp" && { light: { flame: true, heat: true } }),
       ...(brought && id === "stone" && { media: { mediaId: "photo" } }),
       ...(id === "secret" && { discoverBy: "listen" }),
     })),

@@ -58,7 +58,7 @@ const policy = {
   spaces,
   spaceDefinitions: spaces.map(({ id }) => ({ id, version: 1, parent: null })),
   entities: [
-    { ...label("lamp"), light: true },
+    { ...label("lamp"), light: { flame: true, heat: true } },
     { ...label("ruby"), name: "gem", discoverBy: "listen" },
     { ...label("key"), discoverBy: "touch" },
     { ...label("red"), group: "stones" },

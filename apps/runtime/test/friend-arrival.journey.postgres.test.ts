@@ -25,7 +25,9 @@ it("hears and sees a laden arrival across places", { timeout: 60000 }, async ({
     policy: ({ spaces, entities }) => ({
       carrying: true,
       spaces: spaces.map((room) => (room.id === "beacon.tower" ? { ...room, dark: true } : room)),
-      entities: entities.map((item) => (item.id === hammer ? { ...item, light: true } : item)),
+      entities: entities.map((item) =>
+        item.id === hammer ? { ...item, light: { flame: true, heat: true } } : item,
+      ),
     }),
     facts: [{ subject: hammer, fact: "mass", value: 15000 }],
   });

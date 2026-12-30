@@ -64,7 +64,7 @@ export async function engineFixture(
     name: name === "stone" ? stone : name === "slate" ? "grey stone" : name,
     description: name,
     ...(name === "glim" && { name: "glow jar", description: "glow jar" }),
-    ...(name === lamp && { light: true }),
+    ...(name === lamp && { light: { flame: true, heat: true } }),
     ...((name === "stone" || name === "slate") && { group: "stone" }),
   }));
   const cave = {

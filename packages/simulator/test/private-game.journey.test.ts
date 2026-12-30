@@ -214,7 +214,7 @@ it("keeps distinct placement causes when light groups the objects after resume",
     entities: policy.entities.map((item) =>
       item.id === hammer || item.id === "beacon.axe-01"
         ? { ...item, group: "tools", discoverBy: "touch" as const }
-        : { ...item, light: item.id === containerId },
+        : { ...item, ...(item.id === containerId && { light: { flame: true, heat: true } }) },
     ),
     game: {
       points: [
@@ -248,7 +248,7 @@ it("lists each carried thing once even when light groups them under one handle",
     entities: policy.entities.map((item) =>
       item.id === hammer || item.id === "beacon.axe-01"
         ? { ...item, group: "tools", discoverBy: "touch" as const }
-        : { ...item, light: item.id === containerId },
+        : { ...item, ...(item.id === containerId && { light: { flame: true, heat: true } }) },
     ),
   }));
   const game = world.start(issuer);
@@ -266,7 +266,12 @@ it("says a grouped light burns under the group's handle once it lights the room"
     spaces: policy.spaces.map((space) => ({ ...space, dark: space.id === "beacon.hall" })),
     entities: policy.entities.map((item) =>
       item.id === hammer || item.id === "beacon.axe-01"
-        ? { ...item, group: "tools", discoverBy: "touch" as const, light: item.id === hammer }
+        ? {
+            ...item,
+            group: "tools",
+            discoverBy: "touch" as const,
+            ...(item.id === hammer && { light: { flame: true, heat: true } }),
+          }
         : item,
     ),
   }));
@@ -299,7 +304,8 @@ it("restores a discovered light, remembers crossed exits and undoes placement in
     ...policy,
     spaces: policy.spaces.map((space) => ({ ...space, dark: space.id === "beacon.hall" })),
     entities: policy.entities.map((item) => {
-      if (item.id === hammer) return { ...item, discoverBy: "touch", light: true };
+      if (item.id === hammer)
+        return { ...item, discoverBy: "touch", light: { flame: true, heat: true } };
       if (item.id === "beacon.chest") return { ...item, discoverBy: "listen" };
       return item;
     }),
@@ -369,7 +375,7 @@ it("replays discoveries, remembered passages and a score caused by hearing the h
     })),
     entities: policy.entities.map((item) => ({
       ...item,
-      ...(item.id === hammer ? { light: true } : {}),
+      ...(item.id === hammer ? { light: { flame: true, heat: true } } : {}),
       ...(item.id === "beacon.axe-01" ? { discoverBy: "listen" as const } : {}),
       ...(["beacon.desk", "beacon.chair"].includes(item.id) ? { group: "shapes" } : {}),
     })),
@@ -501,7 +507,7 @@ it("follows a sounding object through carrying, daylight, dropping and placement
       })),
     })),
     entities: policy.entities.map((item) =>
-      item.id === containerId ? { ...item, light: true } : item,
+      item.id === containerId ? { ...item, light: { flame: true, heat: true } } : item,
     ),
     standingSounds: [
       {
@@ -564,7 +570,9 @@ it("follows a sounding object through carrying, daylight, dropping and placement
 it("scores actions by weight and restores the previous rank on undo", async () => {
   const { issuer, world } = await lighthouse((policy) => ({
     ...policy,
-    entities: policy.entities.map((item) => (item.id === hammer ? { ...item, light: true } : item)),
+    entities: policy.entities.map((item) =>
+      item.id === hammer ? { ...item, light: { flame: true, heat: true } } : item,
+    ),
     game: {
       points: [
         ...["listen", "touch", "light", "extinguish"].map((sense) => ({
@@ -692,7 +700,9 @@ it.each([
       room.id === "beacon.tower" ? { ...room, name: "Lighthouse hall" } : room,
     ),
     entities: policy.entities.map((item) =>
-      item.id === hammer ? { ...item, discoverBy: "touch", light: true } : item,
+      item.id === hammer
+        ? { ...item, discoverBy: "touch", light: { flame: true, heat: true } }
+        : item,
     ),
     game: {
       points: [{ id: "next", when }],
@@ -930,7 +940,7 @@ it("plays a cave through start, resume and replay, refusing one with non-cave ru
   const { world, issuer } = await lighthouse((policy) => ({
     ...policy,
     entities: policy.entities.map((entity) =>
-      entity.id === "beacon.lamp" ? { ...entity, light: true } : entity,
+      entity.id === "beacon.lamp" ? { ...entity, light: { flame: true, heat: true } } : entity,
     ),
     game: {
       cave: {

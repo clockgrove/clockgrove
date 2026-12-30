@@ -8,5 +8,5 @@ export const words: FamilyWords = {
     picks: act("light", { target: "beacon.glass" }),
     records: [{ type: "visitor.sense", payload: { kind: "light-changed", burning: true } }],
   },
-  things: { "beacon.glass": { light: true } },
+  things: { "beacon.glass": { light: { flame: true, heat: true } } },
 };

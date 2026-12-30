@@ -217,7 +217,8 @@ export function usesVisitorSenses(
     readonly standingSounds?: readonly unknown[];
   },
 ): boolean {
-  if (policy.standingSounds?.length || policy.spaces.some((room) => room.dark)) return true;
+  if (policy.standingSounds?.length || policy.spaces.some((room) => room.dark || room.darkWhen))
+    return true;
   const { hides, lights } = indexedItems(policy);
   return hides || lights;
 }

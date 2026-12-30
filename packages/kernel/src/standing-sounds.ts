@@ -3,7 +3,7 @@
 import type { CommandId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
 import type { ThingLookup } from "./live-world/world-rows.js";
-import { lightTargets } from "./visitor/light.js";
+import { ambientDark, lightTargets } from "./visitor/light.js";
 import type { VisitorMap } from "./visitor/map.js";
 import { openRooms, type Rooms, routes } from "./visitor/routes.js";
 import { openings } from "./visitor/spans.js";
@@ -59,11 +59,15 @@ function silent(
   sound: StandingSound,
   origin: string,
   burning: ReadonlySet<string>,
+  state?: WorldState | ThingLookup,
 ) {
   if (sound.silentWhenBurningIn?.some((id) => burning.has(id))) return true;
   return (
     sound.silentWhenLit === true &&
-    (!policy.spaces.find((space) => space.id === origin)?.dark ||
+    (!ambientDark(
+      policy.spaces.find((space) => space.id === origin),
+      state,
+    ) ||
       reachesLight(policy, origin, burning))
   );
 }
@@ -88,7 +92,7 @@ export function standingSoundActive(
   const sound = policy.standingSounds?.find((sound) => sound.id === id);
   if (!sound) return false;
   const origin = source(sound, state, policy.livingSounds);
-  return origin !== undefined && !silent(openings(policy, state), sound, origin, burning);
+  return origin !== undefined && !silent(openings(policy, state), sound, origin, burning, state);
 }
 
 /** A standing sound as heard from a place, with the exit it is heard through. */
@@ -115,7 +119,7 @@ export function heardStandingSounds(
   const rooms = openRooms(policy);
   return sounds.flatMap((sound) => {
     const origin = source(sound, state, policy.livingSounds);
-    if (!origin || silent(policy, sound, origin, burning)) return [];
+    if (!origin || silent(policy, sound, origin, burning, state)) return [];
     const route = routes(rooms, origin, sound.radius).get(spaceId);
     if (!route) return [];
     heard?.(sound.id);
@@ -207,12 +211,12 @@ export function standingSoundChanges(
     // Turn games compare silence at the source and deliver at its final position.
     if (!states?.trackSource && (!previous || !origin)) continue;
     const was =
-      previous && !silent(prior, sound, previous, before)
+      previous && !silent(prior, sound, previous, before, states?.before)
         ? states?.trackSource
           ? previous
           : origin
         : undefined;
-    const now = origin && !silent(next, sound, origin, after) ? origin : undefined;
+    const now = origin && !silent(next, sound, origin, after, states?.after) ? origin : undefined;
     if (was && !now) states?.stopped?.(sound.id);
     if (was === now) continue;
     // Listeners who crossed with an audible source never lost it, even at radius zero.

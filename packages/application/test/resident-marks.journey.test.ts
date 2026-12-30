@@ -185,7 +185,9 @@ it.each(["lit", "carried"])(
       (policy) => ({
         ...policy,
         spaces: policy.spaces.map((room) => (room.id === hall ? { ...room, dark: true } : room)),
-        entities: policy.entities.map((one) => (one.id === lamp ? { ...one, light: true } : one)),
+        entities: policy.entities.map((one) =>
+          one.id === lamp ? { ...one, light: { flame: true, heat: true } } : one,
+        ),
         fastenings: [{ id: "lid", kind: "latch", on: { entityId: chest }, withstands: 1 }],
       }),
       [],

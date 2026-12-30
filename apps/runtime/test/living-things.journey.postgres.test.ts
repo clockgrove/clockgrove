@@ -16,7 +16,7 @@ it("burns lamp fuel only while lit and sets the desk on fire", async (ctx) => {
       fire: true,
       actLengths: { pickup: 0, light: 0, hold: 0 },
       entities: entities.map((item) =>
-        item.id === lamp ? { ...item, name: "Lamp", light: true } : item,
+        item.id === lamp ? { ...item, name: "Lamp", light: { flame: true, heat: true } } : item,
       ),
     }),
     // The Expedition wick consumes one unit per minute of burning.
