@@ -38,7 +38,7 @@ export async function sendWithSounds(
   input: string,
   recordings: Recordings | undefined,
   send: (body: string) => Promise<Response>,
-) {
+): Promise<Response> {
   if (!recordings?.size) return send(input);
   const body = JSON.parse(input);
   const full = soundInput(body, recordings, recordings.keys());
