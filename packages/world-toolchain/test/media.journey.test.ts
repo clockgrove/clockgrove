@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 23
-// test-claim: An installed author can follow the illustrated media guide with a real pack and capped spending.
+// test-claim: An installed author previews the gallery and a text-only living pack with capped spending.
 // test-reason: Install both release archives and exercise native drawing, mixing and upload checks through npx.
 import { execFile } from "node:child_process";
 import { cp, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -11,7 +11,7 @@ import { expect, it, onTestFinished } from "vitest";
 import { installToolchain } from "./installed-runtime.js";
 import { mediaRegistry } from "./media-registry.js";
 
-it("previews the Chart gallery and reports player refusals and spending from the packed guide", async () => {
+it("previews Chart gallery and a text world with drawing, sound and capped painting", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "media-guide-"));
   onTestFinished(() => rm(cwd, { recursive: true, force: true }));
   const root = resolve(import.meta.dirname, "../../..");
@@ -43,6 +43,29 @@ it("previews the Chart gallery and reports player refusals and spending from the
       encoding: "utf8",
     });
   }
+  const zero = "Spent 0 micro-USD\n";
+  const { calls } = JSON.parse(
+    await readFile(join(root, "packages/create-clockgrove/test/fixtures/text-world.json"), "utf8"),
+  );
+  await writeFile(join(cwd, "draft.json"), JSON.stringify(calls[1].response));
+  await promisify(execFile)(
+    "npx",
+    ["clockgrove", "pack", "from-text", "--brief", "draft.json", "--out", "text-pack"],
+    { cwd, env: { PATH: process.env.PATH, HOME: cwd, ...registry } },
+  );
+  const textPack = ["--pack", "text-pack", "--out"];
+  const draw = await run(["draw", "Brass roller", ...textPack, "roller.png"], "unused");
+  expect(draw.stdout).toContain("You are in Brass roller");
+  const sound = await run(["sound", "press.drum", ...textPack, "roller.mp3"], "unused");
+  expect(sound.stdout).toContain("You are in Brass roller");
+  expect((await readFile(join(cwd, "roller.mp3"))).subarray(0, 3).toString()).toBe("ID3");
+  const paint = await run(
+    ["paint", "Brass roller", ...textPack, "painted.png", "--limit-microusd", "1"],
+    "unused",
+  );
+  expect(paint.stdout).toContain(zero + "Showing drawing instead: budget");
+  expect(await readFile(join(cwd, "painted.png"))).toEqual(await readFile(join(cwd, "roller.png")));
+
   const place = "Chart gallery";
   const here = "You are in Chart gallery, in daylight.";
   expect
@@ -52,7 +75,7 @@ it("previews the Chart gallery and reports player refusals and spending from the
     );
   expect((await run(["draw", place, "--out", "gallery.png"])).stdout).toBe(
     here +
-      " Ways out: south to Lighthouse hall, up to Lantern room. Here: nothing you can see. You carry: nothing. With you: no one.\nSaved gallery.png\n",
+      " Ways out: south, up. Here: nothing you can see. You carry: nothing. With you: no one.\nSaved gallery.png\n",
   );
   const picture = await readFile(join(cwd, "gallery.png"));
   expect(picture.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
@@ -61,7 +84,6 @@ it("previews the Chart gallery and reports player refusals and spending from the
   const audio = await readFile(join(cwd, "sound.mp3"));
   expect(audio.subarray(0, 3).toString()).toBe("ID3");
   expect(audio.length).toBeGreaterThan(100000);
-  const zero = "Spent 0 micro-USD\n";
   expect((await run(["check", "gallery.png"])).stdout).toBe(
     zero + "Photos can't be accepted right now, so nothing was kept.\n",
   );

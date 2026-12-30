@@ -5,7 +5,6 @@
 //   held light act on its things as turns of its own, a fatal one asks first, its light and
 //   treasure never burn, and it is won as before
 import { expect, it } from "vitest";
-import { checkWinnability } from "../cli/winnability.js";
 import {
   bucket,
   expeditionSource,
@@ -86,7 +85,7 @@ it("a held lantern softens wax and fire burns, spreads its cues and goes out in 
 });
 
 it("pours conserve every measure in an expedition, a fatal one asks first, and it is won as before", async () => {
-  const { act, matter, session, world, definition } = await playIn(
+  const { act, matter, session, world } = await playIn(
     await expeditionSource(
       [
         ["ledge", "water", "deep"],
@@ -146,13 +145,6 @@ it("pours conserve every measure in an expedition, a fatal one asks first, and i
   );
   expect(act(go("hut")).outcome).toBe("won");
   expect(world.replay(session.snapshot().journal)).toEqual(session.snapshot());
-
-  // The search finds the same wins as with nothing written of any material.
-  const { facts: _facts, elementClasses: _classes, ...bare } = definition.policy;
-  const { fire: _fire, ...game } = bare.game!;
-  const plain = checkWinnability({ ...definition, policy: { ...bare, game } });
-  expect(plain.status).toBe("ok");
-  expect(checkWinnability(definition)).toEqual(plain);
 });
 
 it("a fire already burning when an expedition begins reaches a visitor who stays one exit away", async () => {

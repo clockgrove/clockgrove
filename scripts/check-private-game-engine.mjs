@@ -30,6 +30,7 @@ const STORE = `${HOST}private-game-store.ts`;
 const INDEX = `${ENGINE}index.ts`;
 const SIMULATOR = "@clockgrove/simulator";
 const DIRECTORIES = [ENGINE, HOST, "apps/runtime/local/"];
+const TOOLS = ["packages/simulator/cli/", "packages/world-toolchain/"];
 const CODE = /\.[cm]?[jt]sx?$/u;
 const INSTEAD =
   "the private-game engine only shrinks; a new rule for games goes in the living path (CONTRIBUTING.md)";
@@ -610,6 +611,53 @@ function sourceOf(value, depth = 0) {
   return of && [of, ...inside].join(".");
 }
 
+// An author tool must survive deletion of the engine. Follow whole modules here:
+// even a named import evaluates the other exports of a mixed barrel.
+async function toolProblems(root, files, engine) {
+  const graph = new Map(files);
+  const names = git(root, [
+    "ls-files",
+    "-z",
+    "--cached",
+    "--others",
+    "--exclude-standard",
+    "--",
+    ...TOOLS,
+    "packages/simulator/test/conformance/",
+  ]);
+  for (const file of names.split("\0").filter((name) => CODE.test(name))) {
+    const source = await readFile(path.join(root, file), "utf8").catch((error) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    if (source !== undefined) graph.set(file, source);
+  }
+  const parents = new Map();
+  for (const [file, source] of graph) {
+    for (const { fileName } of ts.preProcessFile(source).importedFiles) {
+      const target = targetOf(file, fileName);
+      if (!target) continue;
+      const resolved = graph.has(target)
+        ? target
+        : path.posix.join(path.posix.dirname(file), fileName);
+      if (!graph.has(resolved)) continue;
+      if (!parents.has(resolved)) parents.set(resolved, []);
+      parents.get(resolved).push(file);
+    }
+  }
+  const routes = new Map([...engine].map((file) => [file, file]));
+  const problems = [];
+  for (const [child, route] of routes) {
+    for (const file of parents.get(child) ?? []) {
+      if (routes.has(file)) continue;
+      const chain = file + " -> " + route;
+      routes.set(file, chain);
+      if (TOOLS.some((dir) => file.startsWith(dir)))
+        problems.push(chain + "; author tools must use the living engine");
+    }
+  }
+  return problems;
+}
+
 async function checkoutFiles(root) {
   const files = new Map();
   for (const directory of DIRECTORIES)
@@ -673,7 +721,8 @@ export async function privateGameEngineProblems(root) {
   const known = Object.keys(list);
   const files = await checkoutFiles(root);
   const before = filesAt(root, base);
-  const { found, gone } = declared(files, engineFiles(files, known, before));
+  const engine = engineFiles(files, known, before);
+  const { found, gone } = declared(files, engine);
   const now = plain(found);
   const was = plain(declared(before, new Set(known.filter((file) => before.has(file)))).found);
   const recorded = before.has(LIST) ? JSON.parse(before.get(LIST)) : list;
@@ -684,6 +733,7 @@ export async function privateGameEngineProblems(root) {
     return fresh.length ? [[file, name, fresh]] : [];
   });
   const problems = [
+    ...(await toolProblems(root, files, engine)),
     ...renamed.map(
       ([file, name, fresh]) =>
         `${file}: ${name} is gone and ${fresh.join(", ")} is new; keep the name ${name}, by which this check finds acts and stored fields`,

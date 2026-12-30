@@ -5,12 +5,9 @@ import { loopbackTransport, type SceneProjection, SceneProjectionClient } from "
 import { buildWorldPack } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { parseReference } from "../cli/reference.js";
-import {
-  createInMemoryWorldHost,
-  createSimulatorPackPorts,
-  runScenario,
-  seedGenesis,
-} from "../src/index.js";
+import { createSimulatorPackPorts, seedGenesis } from "../src/genesis.js";
+import { createInMemoryWorldHost } from "../src/host.js";
+import { runScenario } from "../src/scenario/index.js";
 import { loadPack, REPO_ROOT } from "./conformance/pack-source.js";
 
 const ports = {

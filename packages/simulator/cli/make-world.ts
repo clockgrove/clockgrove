@@ -20,7 +20,7 @@ import {
   WORLD_GENERATOR_TYPE,
   type WorldGenerator,
 } from "@clockgrove/world-pack-sdk";
-import { previewSeedProjection, type SeedGenesisValue, seedGenesis } from "../src/index.js";
+import { previewSeedProjection, type SeedGenesisValue, seedGenesis } from "../src/genesis.js";
 import type { Outcome, Refusal } from "./envelope.js";
 import type { SdkSource } from "./pack-source.js";
 import { packPorts, ports } from "./ports.js";

@@ -40,7 +40,8 @@ refuse `DUPLICATE_IDENTITY`.
 
 The limits are decisions, not measurements. Each attempt runs a full winnability search, so 64
 attempts bound one make at 64 searches. The search grows with the number of places, and 32 places
-keep a made tree well inside `WINNABILITY_POSITION_LIMIT`. Each made thing is one more fact subject
+keep a made tree well inside the living search’s default of 1,000 positions
+([`WINNABILITY_POSITION_LIMIT`](../../world-toolchain/src/living-checks.ts)). Each made thing is one more fact subject
 to check, which is why a place holds at most 8.
 
 ## Words written earlier

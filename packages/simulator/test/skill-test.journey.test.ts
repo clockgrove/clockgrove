@@ -7,7 +7,6 @@ import {
   validateWorldPack,
 } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
-import { checkWinnability } from "../cli/winnability.js";
 import {
   createPrivateGameWorld,
   createSimulatorPackPorts,
@@ -225,7 +224,7 @@ it("the rules settle every result first; the app's claim only picks one, recorde
 });
 
 it("without an app the player gets the fair result and the game can still be won", async () => {
-  const { world, issuer, definition } = await lighthouse(game());
+  const { world, issuer } = await lighthouse(game());
   const session = world.start(issuer);
   expect(session.act(swing)).toMatchObject({
     score: 1,
@@ -245,11 +244,6 @@ it("without an app the player gets the fair result and the game can still be won
   session.act(north);
   expect(session.act(up)).toMatchObject({ outcome: "won" });
 
-  // The check counts the good result's point as reachable and walks the fair play.
-  expect(checkWinnability(definition)).toMatchObject({
-    status: "ok",
-    result: { walkthrough: [north, up] },
-  });
   // A win only a good try reaches, or a fair try that does nothing, is refused when the pack is
   // read: a player without an app could never finish such a game, so none is ever started.
   await expect(
@@ -262,22 +256,6 @@ it("without an app the player gets the fair result and the game can still be won
   expect(
     parsedGame({ skillTests: [{ ...swingTest, fair: { happens: false, words: "Missed." } }] }),
   ).toThrow("a fair try must let the act happen");
-
-  // A tested act the win does not otherwise name is still tried: listening earns its bonus.
-  const ear = {
-    id: "ear",
-    act: { kind: "sensed", sense: "listen" },
-    does: "Listen for the bell.",
-    good: { happens: true, words: "You hear the bell." },
-    fair: { happens: true, words: "You hear something." },
-    poor: { happens: false, words: "Only the wind." },
-  };
-  const listening = await lighthouse({
-    points: [{ id: "bell", when: { kind: "skill", test: "ear", result: "good" } }],
-    win: { kind: "moved", spaceId: "beacon.gallery" },
-    skillTests: [ear],
-  });
-  expect(checkWinnability(listening.definition)).toMatchObject({ status: "ok" });
 });
 
 it("a preview counts what an act's sounds cause, and a try that came to nothing is remembered so", async () => {

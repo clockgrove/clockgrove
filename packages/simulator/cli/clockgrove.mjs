@@ -4,7 +4,10 @@ import { fileURLToPath } from "node:url";
 
 // Run the living toolchain as a separate executable. Its application dependencies
 // cannot load in the headless simulator.
-if (process.argv[2] === "pack" && process.argv[3] === "from-text") {
+if (
+  process.argv[2] === "pack" &&
+  ["from-text", "winnability", "winnability-worst-case"].includes(process.argv[3])
+) {
   const child = spawnSync(
     process.execPath,
     [

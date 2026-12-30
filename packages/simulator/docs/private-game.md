@@ -16,7 +16,7 @@ Only the host needs the full world state. Send each player the answers from thei
 
 Use the state from a successful `seedGenesis`, the parsed [visitor policy](../../world-pack-sdk/docs/visitors.md)
 and the validated spaces of that same pack. Declare points and the win in the policy’s `game` field.
-The example uses the [lighthouse rules below](#check-winnability).
+The example uses the lighthouse rules below.
 
 ```ts
 import { createPrivateGameWorld } from "@clockgrove/simulator";
@@ -82,10 +82,9 @@ In the example, the journal starts with the guest at position 1. The two moves a
 2 and 4 cause point entries at 3 and 5. After undo at 6, `why()` returns just the charts
 point with `cause: 2` and `event: { kind: "moved", spaceId: "beacon.gallery" }`.
 
-## Check winnability
+## Lighthouse rules
 
-Run `clockgrove pack winnability --pack <dir>` on a source pack with a
-[visitor policy](../../world-pack-sdk/docs/visitor-policy/single-player-game.md). Set its `game.win` to an event or a list
+In the [visitor policy](../../world-pack-sdk/docs/visitor-policy/single-player-game.md), set `game.win` to an event or a list
 of required point IDs under `points`. For example, to require both lighthouse visits, use this
 value for `game`.
 
@@ -99,155 +98,7 @@ value for `game`.
 }
 ```
 
-The check seeds the pack and explores moves, pickups, drops, placements, uses, light changes
-and senses relevant to discovery, scoring or winning, a found condition's own `actions`
-included, and every discovery the referee could rule, from visitor entry without calling a model. A win ends play. Every declared point must be attainable on
-some play before or at victory, including optional points. Every reachable position must
-allow a win within the [turn limit](#turns-and-history) when reached by its shortest route.
-Walking back, repeating an action or any other cycle only spends turns, so it never traps
-the player. Where characters with [days](#word-of-deeds) can help or teach, the search also lets a
-turn pass where the visitor stands, with a `listen`, a `touch` or a `hush`, to meet one as it comes. Undo and restart are outside the check.
-
-With [tests of skill](#tests-of-skill), the search also claims a good and a poor try of every act,
-so a point only a good try earns counts as attainable and no result may trap the player. It then
-searches fair results alone, as a player without an app plays: that play must win, with no trap,
-or the check fails with `UNREACHABLE_GOAL` or `TRAPPED` at path `game.skillTests`. The
-walkthrough is that fair play, and so is every hint. The shared search plays fair results. Every act a
-test covers is a candidate action of both searches, a listen or touch included, even where no
-hidden thing asks for it.
-
-The check treats two positions as the same when nothing that can still affect winning differs.
-The kernel remembers the passages a visitor walked through for one reason. It lets the visitor
-take an unlit exit of a dark room they crossed before. The check keeps only the set of such exits
-remembered. It ignores which way a passage was crossed, every other passage walked and the
-order of all of them. The order in which lights were lit or things were found doesn't matter
-either. Reported routes are still the shortest real routes.
-
-`--max-positions <n>` limits how many positions each search checks, in both `pack winnability`
-and `pack winnability-worst-case`. This covers the ordinary, expedition and cave searches. For a cave, it also covers the worst-case search, the shared
-boards and the recovery after a shared recall. The default is 2,000,000. The largest world known to finish is a
-23-place cave at 1,682,497 positions. A value that is not a positive integer exits 2 with a
-usage refusal.
-
-On success (exit 0), pass each action in `result.walkthrough` to `act` in order. If the
-only available actions are to go north to the gallery and then up to the tower, the
-command returns this shortest solution. `result.routes` lists every route to each goal
-([below](#routes-traps-and-seals)).
-
-```json
-{ "walkthrough": [{ "kind": "move", "exit": "north" }, { "kind": "move", "exit": "up" }] }
-```
-
-A failed proof exits 1. Use `refusal.code` to interpret the evidence.
-
-- `UNREACHABLE_GOAL` identifies the entry in `result.spaceId`, with `step: "start"` and
-  `route: []`. Each missing goal in `goals` gives its `id` and `when` event. A direct
-  winning event has ID `win`. If required points are individually reachable but cannot be
-  combined, the list contains the whole required set. `routes` lists the routes there are, and
-  the routes seals close ([below](#routes-traps-and-seals)), even when a seal closed the last one.
-- `TRAPPED` gives the `spaceId` of a position where victory has become impossible, the
-  `step` that led there and the shortest `route` of actions from entry. The `goals` array is empty.
-  `how` says what that step did, `traps` lists every act that loses the game, and `routes` lists
-  the routes ([below](#routes-traps-and-seals)).
-- `TOO_LARGE` at path `game` means the search reached `--max-positions` before it finished.
-  `result.positions` gives the number of positions checked. Such a world is never reported as
-  winnable. Raise `--max-positions` or make the world smaller.
-- `TRAPPED` at path `game.visitors` comes from the shared search below.
-- `INVALID_GAME` indicates invalid game rules.
-- `MISSING_VISITOR_POLICY` indicates that the pack has no visitor policy.
-
-### Routes, traps and seals
-
-`result.routes` shows the author every way the rules let a player win. `goals` has one entry
-per declared point (`kind: "point"`, `goal` its id), then the win (`kind: "win"`, `goal: "win"`).
-A point named `win` is still a point. Caves and expeditions have only the win. Each goal lists
-its `routes`. A route is a set of `ways` past what holds the player back, with `turns`, the
-fewest turns it takes to reach the goal. A route is not listed when another route of the same
-goal takes only some of its ways in no more turns. So a forced shortcut is listed beside a
-longer way round that needs nothing. Every route listed ends within the turn limit. Each way
-gives:
-
-- `past`: a fastening's id, or a cave guard as `place/exit`.
-- `by`: `key`, `word`, `hand` or `force` for a [fastening](#fastenings). In a cave, `key`,
-  `tool` or `load`.
-- `with`: the key or tool, if one is used.
-- `written` and `words`.
-
-A way is `written` when it is a way the pack wrote: the fastening's key, its word, or a hand from
-its inside. Forcing comes from the general rules, so the author never wrote it. A route is
-written only when every one of its ways is. With the lock on the way north opening to the
-Hammer, and an Axe that pries, the gallery has two routes:
-
-```json
-[
-  { "written": true, "words": "The lock on the way north from Lighthouse hall opens with its key, the Hammer." },
-  { "written": false, "words": "The lock on the way north from Lighthouse hall can be forced with the Axe." }
-]
-```
-
-To close a route you did not write, give its fastening `sealed: true`. When a pack seals
-fastenings, the check searches the same world again with every seal lifted. `routes.closed`
-then lists each route found only without the seals, as `{ goal, kind, route, sealedBy }`.
-`sealedBy` names each sealed fastening the route passes other than by its key. That is the way
-the seal refuses.
-
-On `TRAPPED`, `how` describes the step's effect. `lost` names the goals the step puts out of
-reach; the ones it leaves within reach are not listed. `lasting` gives, in words, what the step
-changed that no later play changes back, such as "You can never get back to Gate.". `words`
-joins them. The search tries every action on a fastening, fastening it again too, so a door
-fastened behind the player is found. A step that loses only on the turn limit says "After it, too few turns remain to
-win.". `traps` lists each such act once per place, with its `spaceId` (an ordinary game
-only), `step`, a `route` that takes it and `how`.
-
-The route search counts against `--max-positions`, and so does the second search for seals.
-If either one reaches the limit, `routes.complete` is `false` and `words` says so. Every route
-it lists is real, but there may be others it never reached, and `closed` stays empty when the
-first search stopped. `routes.checked` gives the number of steps both searches took. The
-check always finishes on the cave, on the cave engine fixture and on the solver test’s nine-room graph.
-Orchard itself plays in a private living world. Its game is `orchard`.
-
-The private Lighthouse fixture uses `--game climb`. North wins one point in the gallery game.
-North then up wins two in the tower game. Taking the hammer first earns the tool point
-instead of the gallery point in the hammer game. The living walkthrough identifies player 1
-on each move because the checker also supports joint play. Guest moves use `go` and pickup
-uses `carry`. The world clock replaces turn counts, and `play_games` reports the ending
-and each player's score. With no referee, the three free-form attempts before the gallery
-move return `unavailable` from the living command instead of `referee-off` from the old engine.
-
-When `game.visitors.maximum` is above 1, a passing solo check is followed by a shared search.
-Visitors named `guest-1` to `guest-N` join at the entry while seats are free, leave while two
-remain and take every action, recall (of a thing another holds, or one a visitor who left carried last), every gift of a carried thing to a visitor beside them,
-every discovery a found condition allows and every referee ruling included. Joining and leaving take no turn. From every position reached by its
-cheapest arrival, the visitors present must still win by their own actions within the turn limit.
-Positions that differ only by who is who count as one. A persona a mobility binding names keeps
-its identity: it may start or join, and a route it starts begins with `{ visitor, start: true }`. The search
-may include positions play cannot reach, but it misses none. `--max-positions` covers it too.
-Success adds `visitors` (the maximum) and `positions` to `result`. A trap exits 1 with `TRAPPED`
-at `game.visitors`, a `message` that names the position and route, and a `result` like this
-one, its route shortened. `how` says what the last act lost: the win, and in `lasting` the rooms
-each thing could be in (held or loose), how it could lie or be held, and the rooms each remaining
-visitor could reach, by the actions of the visitors present before it, and never after. A visitor
-left holding the gift lantern gets "guest-2 can never reach mouth.".
-
-```json
-{
-  "position": {
-    "visitors": [{ "visitor": "guest-2", "spaceId": "cave.hut", "holding": [] }],
-    "things": [{ "id": "cave.stone", "spaceId": "cave.ledge" }],
-    "turns": 8
-  },
-  "how": {
-    "lost": [{ "goal": "win", "kind": "win" }],
-    "lasting": ["The stone can never again be in gallery, hut, mouth, seep or stairs, nor be held by guest-1 or guest-2."],
-    "words": "After it, the win can no longer be reached. The stone can never again be in gallery, hut, mouth, seep or stairs, nor be held by guest-1 or guest-2."
-  },
-  "route": [
-    { "visitor": "guest-2", "join": true },
-    { "visitor": "guest-1", "action": { "kind": "move", "exit": "mouth" } },
-    { "visitor": "guest-1", "leave": true }
-  ]
-}
-```
+For living games, see [checking a living game](../../world-toolchain/docs/distribution.md#checking-a-living-game).
 
 ## Tests of skill
 
@@ -432,8 +283,7 @@ Caves (played alone or together) and expeditions play by the same rules without 
 fire is off there too until `game.fire` is `true` beside `cave` or `expedition`. The game's own rules
 for a thing win. A cave's light, treasures, fork, trinkets, keys, tools and their targets, and an
 expedition's light and treasure, get wet, warm and hot but never burn (declared `burning`, they
-start `hot`), so `pack winnability`
-gives the same answer with or without element facts. The contents of an expedition's light are what
+start `hot`). The contents of an expedition's light are what
 `lightLeft` counts, so no fact tells them and pouring from it or into it is refused `sealed`.
 
 `pour`, and `hold` with a `targetId`, take a whole turn, as `wait` does: the collector walks, a lit
@@ -501,8 +351,8 @@ memories hold "I heard a crash from the way north.".
 While the place is lit, answers carry `fastenings`: each fastening on an exit here or a thing
 shown, and each thing set against an exit here, as `{ target, kind, condition, words }`, `condition`
 being `fastened`, `open`, `broken` or `braced`, for example "The lock on the Chest is broken.".
-Snapshots keep `latches` (each changed condition by fastening id) and `braces`, and undo, replay
-and the winnability search follow them. Fastening events earn no points.
+Snapshots keep `latches` (each changed condition by fastening id) and `braces`, and undo and replay
+follow them. Fastening events earn no points.
 
 A cave's key guard is the same rule's sealed lock: only its key passes it.
 
@@ -740,8 +590,7 @@ text }`, the thing by this visitor's handle, or "something" with no `objectId` w
 found it. `asked` is
 an ask waiting on them, `asking` is their own, and `with` is help in force ("You carry the Chest
 with Ada."). A pickup that is too much, where nothing else would work, names someone there who
-could lift it with them: "You could ask Bo to help lift it." The win search tries a leg up, a
-steadied way, a lift of what is too much for one, a yes and letting go, with whoever is there.
+could lift it with them: "You could ask Bo to help lift it."
 
 ## Find a way back or list actions
 
@@ -1001,7 +850,7 @@ they refuse a start without a deal, a malformed one, one more than 2^24 draws pa
 state, or one whose words are not where the stream stands at its draw, before any new shuffle.
 A world deals new games only within those 2^24 draws. A visitor's `history()` leaves `deal`
 out, as it would let them work out every hand. Undo and start over restore hands with the turn.
-The winnability check and walkthrough hints do not model holdings or their `needs`.
+Walkthrough hints do not model holdings or their `needs`.
 The host's journal and state name every piece: the world's owner sees every holding.
 
 ## Word of deeds
@@ -1188,19 +1037,6 @@ append records. Replay recomputes and checks each record, including control targ
 pending prompts. It checks consistency only. A host with an earlier journal can start
 a separate game from it, so never accept visitor-supplied history as authority.
 
-## Expedition winnability
-
-The old engine test runs `pack winnability` on its own generated map. It explores every
-reachable physical position, accepting every fatal turn. Cancelling, undoing and restoring
-only revisit positions. The check follows edges backwards from wins to verify that every
-position, including every return to the hut after death, has a route to victory.
-
-On success, `walkthrough` is a shortest winning route, `positions` counts distinct positions,
-`deaths` counts fatal transitions by action and `recoveries` counts distinct positions immediately
-after death. Exit 1 means no win exists (`UNREACHABLE_GOAL`) or a reachable position has no
-winning continuation (`TRAPPED`, with its `state` and a shortest `route` to it). It also
-exits 1 with `TOO_LARGE` when the search reaches `--max-positions`.
-
 ## Cave turns
 
 A cave uses the visitor map and the active, uncontained actors in the seeded world.
@@ -1242,47 +1078,6 @@ visitor acts. Away from home and the choir, he exchanges the first eligible loos
 humming or ringing object in item order for his next trinket. Held tools and lights,
 returned and deposited objects, and previous acquisitions are ineligible. Once out
 of trinkets he only walks. Both characters use their fixed decisions without a model.
-
-The single-player search uses the same command menu and complete turns. Its position
-key includes visitor locations, each item's location or owner or deposit credit,
-lantern state, open passages, walk phase, ordered exchanges and victory. Command
-history and elapsed time cannot affect later moves. The only cache is home, so the
-number of possible item locations stays bounded even on a long route. Winning
-positions have no successors. The position count and shortest walkthrough describe solo play.
-
-Run `clockgrove pack winnability-worst-case --pack <dir> [--max-positions <n>]` for the separate solo
-proof against live decisions. It checks every reachable position, including
-those reached when the tinker passes or picks another legal exchange. The
-visitor uses explicit names. Speech, corner responses and inspections have
-the same physical outcomes regardless of the answer. No model is called.
-A won position needs zero turns. A move guarantees victory only if every
-response leads to a guaranteed win. Its cost is one turn plus the longest
-such continuation, and the visitor can choose the least costly move.
-Success reports the number of distinct `positions` and the guaranteed
-`turns` from entry. A `TRAPPED` refusal gives the first unproven `state`
-and a shortest visitor `route` to it under some legal responses. This includes
-loops the tinker can sustain forever. Other game types give `INVALID_GAME`.
-The ordinary `pack winnability` checks fixed decisions and shared play.
-
-A cave can be played by several visitors (`game.visitors`), so for contested items a search of
-play together starts from the same seed. It keeps distinct inventories,
-numbering their holders by first item. Every holder and one empty-handed
-visitor can act. The latter covers any number of visitors without holdings.
-The checker allows each to be anywhere, so it includes extra combinations
-but cannot miss a reachable one. Travel, listening and conversation have
-the same effect on the cave as waiting. It runs the actual turns at home, at loose
-items and where tools or the fork can be used, including each tinker step.
-The result reports the count of positions played together (`shared.boards`), those with
-several holders (`simultaneous`) and representative turns from them on which the tinker trades
-(`simultaneousExchanges`).
-
-From any such position a new visitor at home can recall each holding and wait
-for walk phase zero. The search includes these turns. It checks a solo winning
-continuation for every resulting position, preserving the locations of spent
-trinkets so the tinker cannot trade them twice. It ignores credit identity
-and treats passages as closed. A refusal
-`UNPROVEN_RECOVERY` gives the conservative position where this strategy failed
-and does not claim it is a reachable trap.
 
 ### Host a cave session
 
@@ -1415,6 +1210,5 @@ gates, the tinker's walk and the score. The lantern burns only for its holder. E
 visitor in the place perceives a visitor's arrival, departure, words and visible acts, and the
 hermit's speech and the tinker's acts. `recall` works at home only once someone joined
 (`policy-denied` before), and also returns a thing a visitor who left was holding, wherever
-it lies loose. The tinker never trades for such a thing until someone moves it, so a departure
-leads only to positions `pack winnability` already checks. A pack character's reply is heard by every visitor in its room; once someone
+it lies loose. The tinker never trades for such a thing until someone moves it. A pack character's reply is heard by every visitor in its room; once someone
 joined, it remembers each visitor by name.

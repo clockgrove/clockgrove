@@ -126,9 +126,9 @@ byte-exact. `goldens/*.actual.json` review copies are ignored.
   scripted quest scenario and its conformance reference. Validation and field paths match `brief check`.
   Existing directories remain unchanged (exit 2). No media generation or paid calls.
 - [`pack from-text --brief <draft.json> --out <dir>`](../../world-toolchain/docs/distribution.md) checks living winnability before saving text worlds.
-- [`pack winnability --pack <dir> [--max-positions <n>]`](private-game.md#check-winnability), covering shared [play](../../../docs/world-and-play.md#several-players) when a pack declares several visitors, [expeditions](private-game.md#expedition-winnability)
-  and [caves played together](private-game.md#cave-turns). Use [`pack winnability-worst-case --pack <dir> [--max-positions <n>]`](private-game.md#cave-turns)
-  to check solo play against every legal cave decision.
+- [`pack winnability --pack <dir> [--game <id>] [--max-positions <n>]`](../../world-toolchain/docs/distribution.md#checking-a-living-game)
+  checks a living [game](../../../docs/world-and-play.md#game). Use `pack winnability-worst-case` with the same options to require a forced win.
+  Name the game when the pack declares more than one.
 - [`pack make --pack <dir> (--seed <n> | --record <file>) --out <dir>`](made-worlds.md) makes a
   checked world from a generator pack and a seed, with no model, or replays a made world's record.
   Only the world toolchain's `clockgrove` has it.

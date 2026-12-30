@@ -15,7 +15,8 @@ import {
   valueHash,
 } from "../../cli/reference.js";
 import { runNamedScenario } from "../../cli/scenario.js";
-import { createSimulatorPackPorts, referencedBundle, runScenario } from "../../src/index.js";
+import { createSimulatorPackPorts } from "../../src/genesis.js";
+import { referencedBundle, runScenario } from "../../src/scenario/index.js";
 import {
   FIXTURE_SCENARIO,
   type FixturePackOptions,

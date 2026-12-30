@@ -5,9 +5,9 @@ import {
   SCENARIO_KIND,
   SCENARIO_SCHEMA_VERSION,
   type ScenarioBundle,
-  verifyGenesisBundle,
-} from "../src/index.js";
+} from "../src/scenario/index.js";
 import { isRecord } from "../src/scenario/support.js";
+import { verifyGenesisBundle } from "../src/verify.js";
 import { type PackArtifact, readPackArtifact } from "./artifact.js";
 import { checkIntegrity } from "./commands/pack-checks.js";
 import type { Refusal } from "./envelope.js";

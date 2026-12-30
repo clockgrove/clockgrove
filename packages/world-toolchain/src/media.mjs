@@ -6,12 +6,11 @@ import { parseArgs } from "node:util";
 import { runCheck, runMedia } from "../../../apps/media-factory/runner.mjs";
 import { factorySettings } from "../../../infra/media-factory.ts";
 import { mediaProviderMessage } from "../../contracts/src/media.ts";
-import { privateGameCommand } from "../../simulator/cli/commands/winnability.ts";
-import { succeed } from "../../simulator/cli/envelope.ts";
-import { createPrivateGameWorld } from "../../simulator/src/index.ts";
+import { newcomerTurns } from "../../kernel/src/visitor/living-turn.ts";
 import { resolveMediaFactory } from "./media-factory.mjs";
 import { defaultPainter, style } from "./media-style.mjs";
 import { paintScenes } from "./scenes.mjs";
+import { visitorPack } from "./visitor-pack.ts";
 
 // The routes from docs/protocols/settings.md. Only the caller can set the total.
 const making = {
@@ -24,22 +23,16 @@ const making = {
 
 /** @param {string} pack @param {string | undefined} place */
 async function world(pack, place) {
-  const result = await privateGameCommand(({ policy, state }) => {
-    if (!place) {
-      const f = policy.bringing?.filters;
-      return succeed(f && { violence: f.violence, hate: f.hate, words: f.badLanguage });
-    }
-    const matches = policy.spaces.filter((s) => s.name === place || s.id === place);
-    if (matches.length !== 1) throw new Error("Use a unique place name or id from " + pack);
-    const issuer = { issue: () => ({ gameId: "media-preview", guestId: "preview-visitor" }) };
-    const game = createPrivateGameWorld(
-      { state, policy: { ...policy, entrySpaceId: matches[0].id } },
-      issuer,
-    );
-    return succeed(game.start(issuer).read());
-  }).run({ "--pack": pack });
-  if (result.refusal) throw new Error(result.refusal.message);
-  return result.result;
+  const { policy, state } = await visitorPack(pack);
+  if (!place) {
+    const f = policy.bringing?.filters;
+    return f && { violence: f.violence, hate: f.hate, words: f.badLanguage };
+  }
+  const matches = policy.spaces.filter((s) => s.name === place || s.id === place);
+  if (matches.length !== 1) throw new Error("Use a unique place name or id from " + pack);
+  const turn = newcomerTurns(state, policy, matches[0].id).next().value;
+  if (!turn?.ok) throw new Error(turn?.reason ?? "No view for " + place);
+  return turn.answer;
 }
 
 /** @param {string[]} args */
