@@ -6,6 +6,8 @@
 
 Starts, enters a [private world](../../private-worlds.md) and gives its `invitation`; repeating `token` and `key` gives the same one; `key` alone gives a token.
 
+A [trusted program](../guest-play.md#programs) names its player with `guest` in place of `token`.
+
 A name can be refused after the world was made. The refusal still carries `world`, `worldName`, `invitation`,
 `validUntil` and a `token` for that world. Go on there with `play_join {token, name}`. For a name
 [held for personal details](../../personal-details.md), add its `confirmation` or `correction` as `ticket`.

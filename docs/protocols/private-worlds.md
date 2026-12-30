@@ -110,6 +110,23 @@ New play can move a world ahead of the cursor. Each row gives
 - `scope` for [model costs](model-costs.md) or the owner's `/v1/runtime/journal`.
   Both check the reader's rights again in that world.
 
+## The owner's calls
+
+Each takes the scope that the list above gives for a world, and the owner's bearer. The page linked gives its
+fields, answers, refusals and limits. Reads count toward the run inspector's rate limit.
+
+| `POST /v1/runtime/…` | What it does |
+| --- | --- |
+| `private-worlds/inspect` | Lists the worlds started here, [above](#inspecting-worlds-started-here). [`private.*` events](mcp/owner-events.md) tell of a start, an ending and a quiet world. |
+| `journal`, `causal-chain`, `why/counterfactual` | [The record](living-yard-observation.md), an act's receipt with its rule and inner ids, and what would have happened otherwise |
+| `runs/search`, `runs/inspect`, `model-calls/search` | [Runs, model calls and app reports](runs.md) with their text, or why it is withheld |
+| `model-costs/query` | [Costs](model-costs.md) by feature, day and world |
+| `model-calls/rerun`, `model-calls/rerun-budget` | [Trying a recorded call again](model-costs.md#preview-a-recorded-model-call), within a limit |
+| `previews/point`, `previews/fork`, `previews/close` | [A copy at an earlier point](timelines.md#opening-an-earlier-point), for whoever started the world |
+| `world-mode` | [Pausing or restricting](usage.md#world-modes) |
+| `usage/query`, `usage/budget`, `usage/admission-hook`, `usage/webhook` | [Usage, budgets and the hook](usage.md), set on the town |
+| `usage/referee` | [The allowance for free-form words](visitor-anchors.md) |
+
 ## Leaving a writing
 
 After a [declared ending](../../packages/world-pack-sdk/docs/visitor-policy/games.md), offer the

@@ -197,8 +197,29 @@ async function checkLivingPages(root) {
     play.map((name) => [name, `mcp/play/${name}.md`]),
     "List each play tool once in mcp.md, by name and page",
   );
+  const inputs = new Map();
+  for (const tool of guestTools)
+    if (tool.names.some((name) => name.startsWith("play_")))
+      tool.register({
+        server: { registerTool: (name, { inputSchema }) => inputs.set(name, inputSchema) },
+        shared: {},
+        program: {},
+      });
   for (const name of play) {
     const { tokens } = protocol(`mcp/play/${name}`);
+    const code = [
+      ...tokens
+        .map((t) => t.raw)
+        .join("")
+        .matchAll(/`[^`]+`/gu),
+    ].join(" ");
+    const { properties = {} } = inputs
+      .get(name)
+      ["~standard"].jsonSchema.input({ target: "draft-2020-12" });
+    const unnamed = Object.keys(properties).filter(
+      (field) => !new RegExp(`\\b${field}\\b`, "u").test(code),
+    );
+    assert.deepEqual(unnamed, [], `Name each field of ${name} on its page`);
     assert.equal(tokens[0].text, name, `Wrong title for ${name}`);
     assert(
       tokens.filter((t) => t.type === "paragraph").length > 1,
@@ -235,6 +256,18 @@ async function checkLivingPages(root) {
     "Document each living method and route in http.md",
   );
   for (const call of calls) assert(http.get(call), `Missing http.md instructions for ${call}`);
+
+  const ownerCalls = sections(protocol("private-worlds").tokens).get("The owner's calls");
+  for (const { path: address } of routes)
+    if (
+      /^\/v1\/runtime\/(?:journal|causal-chain|why\/|runs\/|model-c|usage\/|world-mode|previews\/(?:point|fork|close)$)/u.test(
+        address,
+      )
+    )
+      assert(
+        ownerCalls?.includes("`" + address.replace("/v1/runtime/", "") + "`"),
+        `Missing owner call in private-worlds.md: ${address}`,
+      );
 
   const service = serviceRefusals(root);
   const codes = new Set([...livingRefusalCodes, ...service.codes]);

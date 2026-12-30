@@ -2,8 +2,10 @@
 
 [Guest play](../guest-play.md) · Pass the player’s `token`.
 
-`play_invite {kind?, withdraw?}`
+`play_invite {kind?, singleUse?, personId?}` or `{kind?, withdraw}`
 
-The leader issues a new invitation, to `play` or to `watch`, in place of the last of its kind.
-The answer includes `validUntil` with the [terms](../../private-worlds.md). Send `withdraw: true`
-to cancel that kind without replacing it. The answer gives `withdrawn: true`.
+The leader issues an invitation to `play` (the default) or to `watch`. Earlier ones stay open.
+The answer includes `validUntil` with the [terms](../../private-worlds.md). `singleUse: true` admits
+one person. To let a removed player back in, pass their `personId` for a single-use play
+invitation that only they can use. Send `withdraw: true` to end all invitations of that kind.
+The answer gives `withdrawn: true`.
