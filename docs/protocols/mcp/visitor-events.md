@@ -22,5 +22,3 @@ Speech, arrivals, departures and places allow signed visitor webhooks, to verifi
 25 seconds or cancel (`events/unsubscribe`). Resubscribe after isolate eviction.
 
 Apps can [wait for items](play/play_view_perceptions.md) without events.
-
-[word-budget]: # (135)

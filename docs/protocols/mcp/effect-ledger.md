@@ -13,8 +13,6 @@ and binding authority alone never authorize a call.
 - Non-live timelines cannot enqueue external calls
   ([preview effect policy](../../runbooks/database.md#preview-effect-policy)).
 
-[word-budget]: # (114)
-
 ## Attempt persistence
 
 `PostgreSqlEffects` (`packages/persistence/src/postgres-effects.ts`, ledger-write authority) runs
@@ -26,8 +24,6 @@ attempt. Known and unknown cost are counted apart.
 An operator retry of an uncertain effect opens a new session in the voice of the effect's session
 (`clockgrove.conversation-mode`). An effect with no session for its actor retries in the `cognitive`
 voice.
-
-[word-budget]: # (95)
 
 ## Read-execution transport
 
@@ -51,8 +47,6 @@ and metadata and annotations are dropped. Unsupported, malformed or oversized
 results are refused before the model sees them. Echo screening uses the exact Authorization token
 sent. Results are untrusted evidence and never reach policy, catalog or grants.
 
-[word-budget]: # (160)
-
 ## Intent and outbox persistence
 
 `PostgreSqlEffects.reserve` atomically writes admitted intents and `external-effects` outbox rows.
@@ -61,8 +55,6 @@ Each executable call needs its own conversation event in scope, supplying the pa
 
 Identical retries return recorded effects. Changed hashes, identities, attribution, reservations
 or dispatches fail closed. Missing or inconsistent dispatches stay unrepaired to avoid requeuing old work.
-
-[word-budget]: # (66)
 
 ## Queue execution boundary
 
@@ -75,8 +67,6 @@ The consumer claims the attempt before calling the adapter; only the winner exec
 duplicate reconciles without a call; a started one fails visibly. Results are encrypted artifacts
 before success is recorded; failures record fixed codes. A storage failure retries recovery, never
 the call. Dead-letter and exhausted-publication diagnostics settle unsent effects and resume turns.
-
-[word-budget]: # (106)
 
 ## Canonical read admission
 
@@ -105,5 +95,3 @@ Less remaining capacity refuses a new call. Global, world and installation kill 
 at reservation and before execution; a revocation or switch refuses the next admission, never a
 call already sent. Switches need a privileged operator connection, with no actor capability or
 HTTP endpoint.
-
-[word-budget]: # (209)

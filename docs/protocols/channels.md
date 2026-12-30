@@ -3,8 +3,6 @@
 A channel is an opaque handle the client chooses, at most 256 bytes; the engine reads no meaning
 into it. All share HTTP routes, actors and participant-set sessions.
 
-[word-budget]: # (33)
-
 ## Implemented surface
 
 The [CLI](../runbooks/runtime.md#developer-conversation-cli) calls authenticated
@@ -13,8 +11,6 @@ grants, and routes Talk to its session owner. Callers cannot assert principals o
 
 `talk` (private session) and `say` (public speech) are explicit; neither falls back to the other.
 Each channel thread has its own session and transcript.
-
-[word-budget]: # (55)
 
 ## Inbound envelope
 
@@ -67,16 +63,12 @@ Bindings are immutable, protected by tenant/world/timeline/participant RLS, and 
 interrupted after artifact creation can leave an orphan artifact. Envelopes share conversation
 retention and privacy.
 
-[word-budget]: # (417)
-
 ## Deterministic fake adapter
 
 `FakeConversationAdapter` (`apps/runtime/src/channel-adapters.ts`) takes an authenticated POST
 transport and a scope. `create(actorId, threadId)`, `talk(sessionId, messageId, text, ingress?)` and
 `say(actorId, threadId, messageId, text)` call the same HTTP routes on the `fake` channel. It owns
 no actor, credential or transcript store.
-
-[word-budget]: # (42)
 
 ## Governed outbound delivery
 
@@ -125,8 +117,6 @@ reply's reservation, decision and receipt commit with its messages. Text delta f
 after that commit; an interrupted stream resumes the committed turn with no new model call or
 receipt.
 
-[word-budget]: # (449)
-
 ## Recipient consent HTTP surface
 
 `POST /v1/runtime/deliveries/consent`, version 1:
@@ -145,8 +135,6 @@ session participation. The recipient is always the caller. A session for another
 timeline is refused. The answer is the stored consent with its version and cumulative reservations.
 There is no CLI consent command.
 
-[word-budget]: # (140)
-
 ## Delivery evidence
 
 | Proof (`apps/runtime/test/`) | Covers |
@@ -159,8 +147,6 @@ There is no CLI consent command.
 | `proactive-delivery.journey.postgres.test.ts`, `delayed-delivery.journey.postgres.test.ts` | Proactive production and delayed recovery. |
 | `delivery-consent.journey.postgres.test.ts` | Authenticated consent. |
 
-[word-budget]: # (87)
-
 ## Promise reminders and causes
 
 A scheduled intention may name an own `promiseId`; its configured `nextWakeAt` defines risk.
@@ -170,5 +156,3 @@ Requests use reason `promise` with that ID, or `subscription` with the triggerin
 Activation dedupe, reservations and authorization still apply, including delayed resumption.
 The causal inspector returns at most 64 matching operational delivery receipts (the activation
 journal page bound), under inspection authorization, conversation privacy and recipient RLS.
-
-[word-budget]: # (87)

@@ -26,8 +26,6 @@ The bundle is the canonical document hashed into `bundleHash`. Every field is al
 - `randomState`: kernel `serializeNamedRandomState` of the pack random streams after seeding.
 - `bundleHash`: SHA-256 of the canonical bytes of the bundle without this field.
 
-[word-budget]: # (215)
-
 ## Initial state
 
 The initial state has revision 0 and simulation time equal to the [clock](../../../docs/world-and-play.md#time) policy epoch. It has a frame for
@@ -79,8 +77,6 @@ refuses `INVALID_COGNITIVE_SEED` at the entry's `attributedTo` path. An attribut
 `effectiveAt` is after the attributing actor's death is never effective (kernel
 [utility decisions](../../kernel/docs/utility-decisions.md)).
 
-[word-budget]: # (508)
-
 ## Seeding
 
 `seedGenesis` runs these steps in order and stops at the first refusal:
@@ -98,8 +94,6 @@ refuses `INVALID_COGNITIVE_SEED` at the entry's `attributedTo` path. An attribut
 7. The seed projection is computed and compared with `expectedSeedProjectionHash`.
 8. The bundle is assembled, hashed and encoded.
 
-[word-budget]: # (134)
-
 ## Seed projection
 
 The seed projection hash is the SHA-256 of `canonicalBytes` of:
@@ -116,5 +110,3 @@ The seed projection hash is the SHA-256 of `canonicalBytes` of:
 
 A pack records the hash in `expectedSeedProjectionHash`; seeding refuses when it differs. Get the value
 with `previewSeedProjection` or from a conformance failure ([conformance](conformance.md#authoring-values-from-failures)).
-
-[word-budget]: # (73)

@@ -35,5 +35,3 @@ An amount names a whole stock and its expected positive count. Allocate each thi
 across all games and keep `atOnce` at one for physical allocations. Beliefs are private
 statements. A private holding has a distinct piece id, a name and an optional description.
 Keep the pack with the host. Only choice ids are suitable for a public menu.
-
-[word-budget]: # (225)

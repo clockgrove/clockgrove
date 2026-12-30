@@ -32,5 +32,3 @@ allow 66 requests total. Raising limits requires code changes.
 Candidates start `enabled: false` with `effectClass: external-write` regardless of server hints.
 Tool schemas must fit a bounded subset. Remote references, executable keywords or regex keywords
 fail discovery. SHA-256 hashes cover key-sorted JSON, including tool input and output schemas.
-
-[word-budget]: # (259)

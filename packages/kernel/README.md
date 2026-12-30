@@ -5,8 +5,6 @@ registered commands, events, reducers, preconditions and invariants into an exec
 pure subsystems on it. It reads no clock, entropy or environment, and returns refusals
 instead of throwing.
 
-[word-budget]: # (44)
-
 ## Usage
 
 Import from `@clockgrove/kernel` (`src/index.ts`):
@@ -20,11 +18,7 @@ Import from `@clockgrove/kernel` (`src/index.ts`):
 | `evaluateRules` | Turns a transition into typed command intents. |
 | `initializeNamedRandomStreams` and siblings | Initialize, draw, serialize and restore random state. |
 
-[word-budget]: # (76)
-
 ## Subsystem contracts
 
 Each subsystem's contract is a file in [docs](docs/), named by subject. Compiled skill policies, which
 need no model call, are in [learning](../../docs/protocols/learning.md).
-
-[word-budget]: # (25)

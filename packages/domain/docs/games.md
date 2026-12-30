@@ -8,8 +8,6 @@ hold many at once, and a farm needs none. Which pack fields declare one:
 Code: `src/games.ts` (state and facts), `packages/kernel/src/visitor/families/games.ts` (rules and the
 view), `packages/application/src/world-command/games.ts` (what follows from an act).
 
-[word-budget]: # (66)
-
 ## State and events
 
 `WorldState.games` is absent until a game starts. It holds how often each declared game has started, the
@@ -26,8 +24,6 @@ Each game change is a `visitor.commons` event whose `fact` has an action, and `a
 replays it without the pack. An ending holds each player's result (`win`, `loss` or `neither`) and score,
 and the words it is told in, so a later pack never rewrites it.
 
-[word-budget]: # (161)
-
 ## Battle losses
 
 A declared battle charges each losing body once at the ending. Missing agreement
@@ -35,8 +31,6 @@ refuses the visitor act. An automatic ending still settles but withholds harm.
 Private `battleHarm` beside the ending fact records the refusal or the health
 changes and critical threshold for replay. Only the affected player learns
 their own injury.
-
-[word-budget]: # (60)
 
 ## Knowledge after play
 
@@ -48,8 +42,6 @@ When the pack offers opening alternatives, `shared_games` includes
 `ended[].knowledge.opening`. Compare `actual` with the chosen entry in
 `alternatives` by id. Its `outcome` shows positions, containment, quantities,
 latches and beliefs at arrival. A null `firstDifference` means nothing changed.
-
-[word-budget]: # (100)
 
 ## An ending in the world
 
@@ -65,8 +57,6 @@ the world's own due work. A town always goes on, whatever its pack says.
 An act that ends a game for its player returns `outcome.endings` with each `gameId`, `game`,
 `ending`, the author's `says` and the player's own `result` and `score`. Each player gets a
 private `game` item even across places or while stepped out. It names no other player.
-
-[word-budget]: # (170)
 
 ## Reading and acting
 
@@ -91,8 +81,6 @@ Players act with `visitor.commons`: `game-start {game}`, `game-invite {gameId, p
 `game-give-up` and `game-agree` with `{gameId}`. Refusals: `unknown-game`, `not-allowed`, `already-playing`,
 `game-running`, `not-invited`, `game-full`, `not-playing`, `absent`.
 
-[word-budget]: # (98)
-
 ## Finding an option
 
 Each file in [game-options](../src/game-options) has a matching `game-<filename>.md` here.
@@ -105,5 +93,3 @@ After the common identity checks, `finish` supplies late checks and defaults. Sa
 extend the strict open game, seat or player schemas in place. An act uses the existing
 commons path after membership checks. Its fact schema and reducer also serve journal replay.
 See `scripts/check-feature-merges.mjs` for a complete example.
-
-[word-budget]: # (118)

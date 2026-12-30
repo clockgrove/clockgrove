@@ -20,8 +20,6 @@ Recovery returns the recorded outcome without consuming approval, capacity or ou
 read adapter cannot execute a write admission. Proof:
 `apps/runtime/test/mcp-write-admission.postgres.test.ts`.
 
-[word-budget]: # (130)
-
 ## Uncertainty resolution
 
 `PostgreSqlEffectResolutions` stores one immutable operator finding (`done` or `failed`) per settled
@@ -32,8 +30,6 @@ it. Exclude responses, arguments, free text and credentials.
 Identical submissions return the record; changes conflict. Intent and attempt stay uncertain with
 unknown cost; nothing is enqueued or retried. Proofs:
 `apps/runtime/test/effect-resolutions.postgres.test.ts` and `tests/database/effect-resolutions.sql`.
-
-[word-budget]: # (72)
 
 ## Governed writes and human controls
 
@@ -85,5 +81,3 @@ Models and tool results cannot set this or decide approval or resolution. The co
 pending approvals with their preview and the session's unresolved uncertainty, even if the model
 fails; the operator view shows routed approvals and uncertainty. The actor's reply cites its tool
 call, uncertain or not.
-
-[word-budget]: # (431)

@@ -6,8 +6,6 @@ together. This page covers what a pack declares, how a round closes and settles,
 Code: `src/game-options/sealed.ts` (rules, state and acts), `packages/kernel/src/visitor/sealed-rounds.ts`
 (when it closes, lots and choices), `packages/application/src/world-command/rounds.ts` (the settlement).
 
-[word-budget]: # (55)
-
 ## Declaring one
 
 ```json
@@ -34,8 +32,6 @@ Code: `src/game-options/sealed.ts` (rules, state and acts), `packages/kernel/src
 - `missing`: whoever gave nothing keeps their seat (`hold`, the default) or gives the game up (`leave`).
 - `deadlineMs`, wall time from opening. `remindMs` after opening, whoever still owes orders is reminded once.
 
-[word-budget]: # (147)
-
 ## Giving orders
 
 `game-orders {gameId, round, orders}`, `game-choose {gameId, round, option}` and
@@ -57,8 +53,6 @@ to the next request or alarm. Settlement uses scheduled time even when late.
 A waiting round writes nothing, and its world
 [does not expire](../../../docs/protocols/kept-worlds.md#expiry).
 
-[word-budget]: # (152)
-
 ## Settling
 
 The world's own `world.game-deadline` command settles a closed round in one commit. First everyone's first
@@ -71,8 +65,6 @@ game, round, step and everything given, so the same orders on the same state set
 
 A tied vote, equal highest bids or the same pick are conflicts too. What was chosen is kept for the
 [condition](../../world-pack-sdk/docs/visitor-policy/games.md) `chosen`.
-
-[word-budget]: # (153)
 
 ## Who learns what
 
@@ -90,5 +82,3 @@ account of whoever owes orders, marked private and told even while they are step
 
 An account entry clips a long result. The game's view (`shared_games`) tells `chosen` and `lastRound` whole,
 also once the game has ended.
-
-[word-budget]: # (148)

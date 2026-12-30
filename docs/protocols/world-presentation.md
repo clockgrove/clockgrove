@@ -4,15 +4,11 @@ A world gives the engine two inputs: its pack and an optional `runtime.json`. Ne
 authority; observation, conversation and command grants still apply. How the world looks and
 sounds (theme, art, audio, materials and their review) belongs to the client that draws it.
 
-[word-budget]: # (46)
-
 ## The pack
 
 A world pack declares the world's simulation: spaces, archetypes, actors, capabilities, rules,
 policies and seeds ([world pack SDK](../../packages/world-pack-sdk/docs/source-and-compatibility.md)).
 Its `assets` entries are identities only ([asset ids](shared-contracts.md#asset-ids)).
-
-[word-budget]: # (29)
 
 ## Dependency direction
 
@@ -22,8 +18,6 @@ The boundary checks inspect imports, package dependency declarations and resolve
 The world-identifier check fails the build when platform source, JSON included, contains a world
 identifier listed in `scripts/world-boundaries.json`. The platform's own `clockgrove.` namespace is
 allowed. Only `worlds/fixture` and `worlds/playground` are platform world inputs.
-
-[word-budget]: # (64)
 
 ## External local session
 
@@ -51,8 +45,6 @@ Inside a Clockgrove checkout the command is `pnpm dev:world`.
 
 This is a development session, not a production deployment.
 
-[word-budget]: # (165)
-
 ## Surface state in the scene
 
 A world keeps what its actors do to it as graded surface state: pack-declared zones whose channels
@@ -74,8 +66,6 @@ live scene and a flashback frame. Its wire shape is in the
   scene does not project the marking actor.
 
 Every value is a function of state, so replay and catch-up give a client the same facts.
-
-[word-budget]: # (208)
 
 ## Runtime inputs
 
@@ -99,5 +89,3 @@ references resolved by provider adapters; they never go in world JSON.
 `{"principal":"<id>"}` or `{"role":"<role>"}`. Absent, such a write is refused
 `approver_unconfigured` ([runtime runbook](../runbooks/runtime.md)). Any other value refuses the
 composition.
-
-[word-budget]: # (238)

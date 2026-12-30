@@ -14,5 +14,3 @@ takes no turn. Sending the same action again confirms it; any other action cance
 first, a refused one (a referee action answered `referee-off` included) or undo too, and the
 journal keeps that cancellation for resume and replay. Only accepted actions count as active turns, up to the
 simulator's limit; dropped things show in `look.entities` where they lie. Answers carry the hazard's warnings in `sounds`; `score` is 1 once the treasure is home.
-
-[word-budget]: # (234)
