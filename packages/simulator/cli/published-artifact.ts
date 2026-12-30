@@ -5,12 +5,12 @@ import { decodeCanonicalBytes } from "../src/canonical-decode.js";
 import { encodePackArtifact, readPackArtifact } from "./artifact.js";
 
 /** Every string in a JSON document, its keys included. */
-function* strings(value: unknown): Generator<string> {
-  if (typeof value === "string") yield value;
+function* strings(value: unknown, at: string): Generator<[string, string]> {
+  if (typeof value === "string") yield [value, at];
   else if (typeof value === "object" && value !== null)
     for (const [key, item] of Object.entries(value)) {
-      yield key;
-      yield* strings(item);
+      yield [key, at];
+      yield* strings(item, Array.isArray(value) ? `${at}[${key}]` : `${at}.${key}`);
     }
 }
 
@@ -36,21 +36,22 @@ function publishedArtifact(
     ...Object.entries(sidecars),
   ];
   for (const [name, bytes] of documents) {
-    const said = [name, ...strings(JSON.parse(new TextDecoder().decode(bytes)))];
+    const said: [string, string][] = [
+      [name, name],
+      ...strings(JSON.parse(new TextDecoder().decode(bytes)), name),
+    ];
     for (const { thing, assetId, file: media, words } of withheld) {
-      // A look already gives the thing's own name and description.
-      const looked = [thing.name, thing.description].some((text) => String(text).includes(words));
-      const told = said.some((text) => text.includes(assetId))
-        ? "asset id"
-        : said.some((text) => text.includes(path.posix.basename(media)))
-          ? "file name"
-          : !looked && said.some((text) => text.includes(words))
-            ? "words"
-            : undefined;
-      if (told)
-        throw new Error(
-          `"${thing.id}" has a file whose ${told} ${name} also tells: the page would give it to anyone. Change one of them.`,
-        );
+      for (const [label, secret] of [
+        ["asset id", assetId],
+        ["file name", path.posix.basename(media)],
+        ["words", words],
+      ] as const) {
+        const match = said.find(([text]) => text.includes(secret));
+        if (match)
+          throw new Error(
+            `"${thing.id}" has a file whose ${label} ${match[1]} also tells: the page would give it to anyone. Change one of them.`,
+          );
+      }
     }
   }
   return encodePackArtifact(file.artifact, { ...file, resources }).bytes;

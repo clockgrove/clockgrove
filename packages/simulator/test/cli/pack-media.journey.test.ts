@@ -18,6 +18,7 @@ import {
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { readPackDirectory, sdkSource } from "../../cli/pack-source.js";
 import { packPorts } from "../../cli/ports.js";
+import { publishPack } from "../../cli/published-artifact.js";
 import { referenceBytes, scenarioReference } from "../../cli/reference.js";
 import { runNamedScenario } from "../../cli/scenario.js";
 import { checkExternalPack } from "../conformance/external.js";
@@ -115,6 +116,35 @@ it("carries exactly the files its things name, and its artifact tells nothing of
   const spell = (policy: unknown) =>
     latin(JSON.stringify(policy).replace("clockgrove.visitor", "clockgrove\\u002evisitor"));
   expect((await build(media, files, spell)).envelope.refusal).toBeNull();
+});
+
+it("refuses publication when a name or description repeats a carried file's words", async () => {
+  for (const [field, media, words, file, bytes] of [
+    ["name", photograph, photograph.description, "moons.jpg", JPEG],
+    ["description", recording, recording.transcript, "tide.m4a", SOUND],
+  ] as const) {
+    const built = await build(
+      { "beacon.lamp": { ...media, file } },
+      { [file]: bytes },
+      (policy) => {
+        const { entities } = policy as { entities: { id: string }[] };
+        Object.assign(entities.find((one) => one.id === "beacon.lamp")!, {
+          [field]: `Look: ${words}`,
+        });
+        return encodeResource(policy);
+      },
+    );
+    expect(built.envelope.refusal).toBeNull();
+    const page = built.out + ".page";
+    for (const sidecar of ["map.json", "presentation.json"])
+      await writeFile(join(built.pack, sidecar), "{}");
+    await expect(publishPack(page, { pack: built.pack, artifact: built.out }, [])).rejects.toThrow(
+      `"beacon.lamp" has a file whose words policies/visitors.json.entities[4].${field} also tells`,
+    );
+    await expect(readFile(join(page, "pack/artifact.json"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  }
 });
 
 it("refuses a file the pack doesn't carry or one of the wrong kind, naming the thing and the file", async () => {

@@ -402,6 +402,7 @@ export async function proposeFacts(
   subjects: readonly FactSubject[],
   record: readonly PlainFactRecord[],
   port: FactProposalPort | undefined,
+  missing: Pick<FactSubject, "subject" | "facts">[],
 ): Promise<PlainFactRecord[]> {
   if (port && !(Number.isSafeInteger(port.budget) && port.budget >= 0))
     fail("MALFORMED_SOURCE", "ports.factProposal.budget", "expected a nonnegative integer");
@@ -421,7 +422,10 @@ export async function proposeFacts(
     ]);
     let outcome = outcomes.get(key);
     if (!outcome) {
-      if (calls >= port.budget) continue;
+      if (calls >= port.budget) {
+        missing.push({ subject: subject.subject, facts: subject.facts });
+        continue;
+      }
       calls += 1;
       outcome = proposeOne(port, subject);
       outcomes.set(key, outcome);

@@ -22,6 +22,8 @@ export function gitEnvironment(environment = process.env) {
   return Object.fromEntries(
     Object.entries(environment).filter(
       ([key]) =>
+        key !== "GH_TOKEN" &&
+        key !== "GITHUB_TOKEN" &&
         !localVariables.has(key) &&
         !/^GIT_CONFIG_(KEY|VALUE)_/u.test(key) &&
         !/^GIT_TRACE/u.test(key) &&
