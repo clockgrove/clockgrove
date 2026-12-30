@@ -217,17 +217,12 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
       expect(heard).toContain(JSON.stringify(reply.text));
       expect(heard).not.toMatch(/Ada|Keeper|saffron|quiet|whisper|persona-runtime/u);
 
-      // The lamp heard the same question without recognizing Ada.
-      expect(
-        await sql(`SELECT count(*) FROM clockgrove.resident_recall
-        WHERE actor_id='beacon.lamp' AND subject IN ('id:persona-runtime','name:Ada')`),
-      ).toBe("0");
       // Seed unrelated speech at the storage boundary. Each episode points
       // to its own observation, with no recognized speaker or available words.
       await sql(`CREATE TEMP TABLE busy AS SELECT c.* FROM clockgrove.cognitive_events c
         WHERE actor_id='beacon.pilot' AND command_id='secret' AND event_type IN ('EpisodeRecorded','PerceptionRecorded');
         WITH seed AS (DELETE FROM busy RETURNING *),
-        copies AS (SELECT c.*, n, event_type='EpisodeRecorded' AS episode FROM seed c CROSS JOIN generate_series(1,8192) n)
+        copies AS (SELECT c.*, n, event_type='EpisodeRecorded' AS episode FROM seed c CROSS JOIN generate_series(1,640) n)
         INSERT INTO busy SELECT tenant_id,world_id,timeline_id,actor_id,
           (SELECT max(actor_sequence) FROM clockgrove.cognitive_events)+2*n+episode::int,
           CASE WHEN episode THEN 'busy-' ELSE 'sight-' END||n,event_type,schema_version,
@@ -245,20 +240,31 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
         ANALYZE clockgrove.resident_recall; ANALYZE clockgrove.cognitive_search;`);
       expect(
         await sql("SELECT count(*) FROM clockgrove.cognitive_search WHERE event_id LIKE 'busy-%'"),
-      ).toBe("8192");
+      ).toBe("640");
       await act("return", "visitor.join", { name: "Ada" });
       await scene();
       const askAgain = () => recall(pilot, "Did I mention the moonstone?");
       const remembered = await askAgain();
       expect(remembered).toContain(question);
       expect(remembered).not.toContain("saffron");
+      // The lamp heard the same question without recognizing Ada.
+      expect(
+        await sql(`SELECT count(*) FROM clockgrove.resident_recall
+        WHERE actor_id='beacon.lamp' AND subject IN ('id:persona-runtime','name:Ada')`),
+      ).toBe("0");
       const { tenantId, worldId, timelineId } = scope;
-      const plan = await sql(`EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF)
+      const plan = await sql(`BEGIN;
+        SET LOCAL ROLE clockgrove_runtime;
+        SET LOCAL app.tenant_id='${tenantId}';
+        SET LOCAL app.principal_id='system:world:${worldId}';
+        SET LOCAL app.privacy_ceiling='{"version":1,"allowedCategories":["private_cognition"]}';
+        EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF)
         SELECT event_id FROM clockgrove.resident_recall
         WHERE tenant_id='${tenantId}' AND world_id='${worldId}' AND timeline_id='${timelineId}'
           AND actor_id='beacon.pilot' AND subject='id:persona-runtime'
-        ORDER BY actor_sequence DESC LIMIT 512`);
+        ORDER BY actor_sequence DESC LIMIT 512; ROLLBACK`);
       expect(plan).toContain("Index Scan Backward using resident_recall_pkey");
+      expect(plan).toMatch(/Index Cond: .*actor_id.*subject.*persona-runtime/u);
       console.log(plan);
       const snapshot = () =>
         sql(

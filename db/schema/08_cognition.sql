@@ -208,25 +208,13 @@ CREATE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_sessi
   -- Search the witness's own labels before ranking. Keep them out of stored content and
   -- bound live perception reads as for heard words, independently of the speech window.
   WITH focused AS MATERIALIZED (
-    SELECT * FROM clockgrove.resident_window(row_tenant_id,row_session_id)
+    SELECT * FROM clockgrove.resident_window(row_tenant_id,row_session_id,row_query)
   ), passages AS MATERIALIZED (
-    SELECT i.event_id, i.source_id
-      FROM focused scope
-      JOIN clockgrove.cognitive_search i
-        ON i.tenant_id = row_tenant_id AND i.event_id = scope.event_id
-     WHERE i.source_kind = 'episode' AND i.epistemic = 'direct'
-       AND i.search_vector @@ clockgrove.actor_memory_query('VisitorTransition')
-       AND i.content LIKE 'episode VisitorTransition %'
-     ORDER BY scope.priority,i.actor_sequence DESC,i.event_id LIMIT 512
+    SELECT event_id,passage_id AS source_id FROM focused WHERE passage_id IS NOT NULL
+    ORDER BY priority,actor_sequence DESC,event_id LIMIT 512
   ), handled AS MATERIALIZED (
-    SELECT i.event_id, i.source_id
-      FROM focused scope
-      JOIN clockgrove.cognitive_search i
-        ON i.tenant_id = row_tenant_id AND i.event_id = scope.event_id
-     WHERE i.source_kind = 'episode' AND i.epistemic = 'direct'
-       AND i.search_vector @@ clockgrove.actor_memory_query('mobility commons use fastening brought')
-       AND (i.content LIKE 'episode visitor.mobility %' OR i.content LIKE 'episode visitor.commons %' OR i.content LIKE 'episode visitor.use %' OR i.content LIKE 'episode visitor.fastening %' OR i.content LIKE 'episode visitor.brought %')
-     ORDER BY scope.priority,i.actor_sequence DESC,i.event_id LIMIT 512
+    SELECT event_id,handling_id AS source_id FROM focused WHERE handling_id IS NOT NULL
+    ORDER BY priority,actor_sequence DESC,event_id LIMIT 512
   ), handling AS MATERIALIZED (
     -- A pack prefix shared by every room is not evidence of interest in a handled
     -- item. Recalling it would make an unrelated turn subject to media withdrawal.
@@ -259,9 +247,18 @@ CREATE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_sessi
      WHERE r.source_event_type = 'VisitorTransition'
     UNION ALL
     SELECT event_id, words FROM handling
+  ), heard AS MATERIALIZED (
+    SELECT * FROM clockgrove.actor_heard_words(row_tenant_id, row_session_id, row_query)
+  ), indexed AS (
+    SELECT event_id FROM focused WHERE lexical AND EXISTS (SELECT FROM focused WHERE priority IS NOT NULL)
+    UNION ALL
+    -- Sessions without a visitor retain ordinary lexical retrieval.
+    SELECT event_id FROM clockgrove.actor_memory_matches(row_tenant_id,row_session_id,row_query)
+      WHERE NOT EXISTS (SELECT FROM focused WHERE priority IS NOT NULL)
+    UNION ALL
+    SELECT event_id FROM heard
   ), matches AS (
-    SELECT event_id, NULL::integer AS passage_rank
-      FROM clockgrove.actor_memory_matches(row_tenant_id, row_session_id, row_query) indexed
+    SELECT event_id, NULL::integer AS passage_rank FROM indexed
      WHERE row_query IS NULL OR NOT EXISTS (SELECT 1 FROM handling h WHERE h.event_id = indexed.event_id)
     UNION ALL
     SELECT event_id, round(ts_rank(words, clockgrove.actor_memory_query(row_query)) * 1000000)::integer
@@ -273,10 +270,11 @@ CREATE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_sessi
            heard.rank, match.passage_rank) AS rank,
          coalesce(closeness.rank, 0) AS relationship
     FROM (SELECT event_id, max(passage_rank) AS passage_rank FROM matches GROUP BY event_id) AS match
-    LEFT JOIN clockgrove.actor_heard_words(row_tenant_id, row_session_id, row_query) AS heard
-      ON heard.event_id = match.event_id
-    JOIN clockgrove.cognitive_search AS item
-      ON item.tenant_id = row_tenant_id AND item.event_id = match.event_id
+    LEFT JOIN heard ON heard.event_id = match.event_id
+    CROSS JOIN LATERAL (
+      SELECT * FROM clockgrove.cognitive_search i
+       WHERE i.tenant_id = row_tenant_id AND i.event_id = match.event_id OFFSET 0
+    ) item
     LEFT JOIN focused ON focused.event_id=item.event_id
     JOIN clockgrove.conversation_sessions AS session
       ON session.tenant_id = item.tenant_id AND session.session_id = row_session_id
@@ -569,7 +567,7 @@ CREATE FUNCTION clockgrove.actor_heard_words(row_tenant_id text, row_session_id 
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
   WITH scope AS MATERIALIZED (
-    SELECT * FROM clockgrove.resident_window(row_tenant_id,row_session_id)
+    SELECT * FROM clockgrove.resident_window(row_tenant_id,row_session_id,NULL)
   ), heard AS MATERIALIZED (
     SELECT item.event_id, item.source_id
       FROM scope
