@@ -1,7 +1,7 @@
 // test-tier: 1 (30s)
 // test-reason: Starts an installed package
 // test-seconds: 3
-// test-claim: Living winnability explains alternative walks, seals, fair results, losses, optional scores, setbacks and bounds.
+// test-claim: Living winnability explains alternative walks, seals, fair results, losses, optional scores, setbacks, individual traps, temporary holds and bounds.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,6 +38,8 @@ it("explains living paths and their consequences", async () => {
       | "lock"
       | "sealed"
       | "skill"
+      | "friends"
+      | "tired"
       | "trap"
       | "missing"
       | "danger"
@@ -51,7 +53,7 @@ it("explains living paths and their consequences", async () => {
     const note = mode === "note" || mode === "shared-note";
     const word = note || mode === "word" || mode === "hidden";
     const lock = word || mode === "lock" || mode === "sealed";
-    const seats = mode === "shared-note" ? 3 : 1;
+    const seats = mode === "shared-note" ? 3 : mode === "friends" ? 2 : 1;
     const danger = mode === "danger";
     const source = await privateLighthouseSource();
     if (note)
@@ -80,6 +82,10 @@ it("explains living paths and their consequences", async () => {
         ...p,
         livingOnly: true,
         maximumPlayers: seats,
+        ...(mode === "tired" && {
+          tiredness: { limit: 1, restMs: 60000 },
+          actLengths: { pickup: 1000 },
+        }),
         ...(mode === "shared-note" && {
           knowHow: [{ id: "note", name: "the inscription", opens: [], writingIn: hammer }],
         }),
@@ -94,7 +100,7 @@ it("explains living paths and their consequences", async () => {
                   ? ["down"]
                   : mode === "loop"
                     ? ["south", "up"]
-                    : mode === "trap"
+                    : mode === "trap" || mode === "friends"
                       ? ["east"]
                       : []),
               ].includes(e.name),
@@ -106,7 +112,10 @@ it("explains living paths and their consequences", async () => {
           acceptsGifts: [],
           archetypes: p.mobility!.archetypes.map((a) => ({
             ...a,
-            mobility: lock && !word && a.id === "beacon.hammer-kind" ? "world" : "anchored",
+            mobility:
+              ((lock && !word) || mode === "tired") && a.id === "beacon.hammer-kind"
+                ? "world"
+                : "anchored",
           })),
         },
         ...(lock && {
@@ -291,6 +300,42 @@ it("explains living paths and their consequences", async () => {
       ],
     },
   ]);
+  await pack("friends");
+  const friends = (await run()).result;
+  const east = { ...north, exit: "east" };
+  expect(friends.playerTraps).toContainEqual(
+    expect.objectContaining({
+      player: 1,
+      persona: "guest-1",
+      step: east,
+      friends: [2],
+      lostWin: true,
+      confined: true,
+      walkthrough: [east],
+      removed: ["guest-1 in beacon.hall"],
+      added: ["guest-1 in beacon.store"],
+      lasting: "rest of game",
+    }),
+  );
+  const store = friends.routes.edges.find(
+    (e: { from: number; step: { player: number; exit: string } }) =>
+      e.from === 0 && e.step.player === 1 && e.step.exit === "east",
+  ).to;
+  expect(friends.routes.edges).toContainEqual(
+    expect.objectContaining({ from: store, step: { ...north, player: 2 } }),
+  );
+  expect((await run({ "--max-positions": "2" })).result).not.toHaveProperty("playerTraps");
+  await pack("tired");
+  const tired = (await run({ "--max-positions": "10" })).result;
+  expect(tired.holds).toContainEqual(
+    expect.objectContaining({
+      player: 1,
+      kind: "work",
+      durationMs: "59000",
+      step: { player: 1, kind: "pickup", objectId: hammer },
+    }),
+  );
+
   await pack("missing");
   expect(await run()).toMatchObject({
     status: "failed",

@@ -11,7 +11,7 @@ import type { Position } from "./play-world.js";
 // placement event is attribution only. Keep inventory, discoveries and scores.
 function positionParts(
   policy: VisitorPolicy,
-  { document, clock, words, seating }: Position,
+  { document, clock, words, accounts, seating }: Position,
   world: Position["document"]["state"],
 ) {
   const { simulationTime, revision, visitors, gifts, lifts, entities, ...state } = world;
@@ -21,6 +21,13 @@ function positionParts(
   return {
     seating,
     state,
+    accounts: accounts ?? {},
+    skip:
+      clock.skip?.map(({ personaId, allowed, until }) => ({
+        personaId,
+        allowed,
+        remaining: until === undefined ? null : until - simulationTime,
+      })) ?? [],
     words: words ?? {},
     fastenings: document.state.fastenings ?? null,
     ...(shared && {

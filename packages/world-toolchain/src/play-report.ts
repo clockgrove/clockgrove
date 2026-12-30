@@ -2,7 +2,13 @@ import { isDeepStrictEqual } from "node:util";
 import type { GameDeclaration } from "../../domain/src/index.js";
 import type { VisitorPolicy } from "../../world-pack-sdk/src/index.js";
 import type { Step } from "./play-actions.js";
-import { diagnoses, hazards, type Scene, snapshot } from "./play-diagnostics.js";
+import {
+  diagnoses,
+  hazards,
+  individualOutcomes,
+  type Scene,
+  snapshot,
+} from "./play-diagnostics.js";
 import { ordinaryWin, passed, paths } from "./play-routes.js";
 import type { Position } from "./play-world.js";
 
@@ -235,6 +241,7 @@ export function playReport(
       unforced: failureAt(unforced),
       deaths,
       ...hazards(edges),
+      ...individualOutcomes(scenes, visits, edges, route, complete),
       ...(fair !== undefined && {
         ordinary: { walkthrough: fair, canWin: fair ? true : complete ? false : null },
       }),
