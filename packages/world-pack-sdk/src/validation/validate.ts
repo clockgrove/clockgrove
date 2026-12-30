@@ -1987,12 +1987,6 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
   });
   visitorPolicy?.residentDecisions?.forEach((point, i) => {
     const at = visitorPolicyLoc + ".residentDecisions[" + i + "]";
-    if (clockPolicy && clockPolicy.time !== "play")
-      conflicts.report(
-        "INVALID_POLICY",
-        visitorPolicyLoc + ".residentDecisions",
-        "resident decisions require time to move with play",
-      );
     if (!actorIds.has(point.actorId))
       conflicts.report("INVALID_POLICY", at + ".actorId", "expected an actor");
     requireCharacter(point.actorId, at + ".actorId");
@@ -2005,12 +1999,6 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
         );
     });
   });
-  if (visitorPolicy?.residentRounds && clockPolicy && clockPolicy.time !== "play")
-    conflicts.report(
-      "INVALID_POLICY",
-      visitorPolicyLoc + ".residentRounds",
-      "resident rounds require time to move with play",
-    );
   const games = visitorPolicy?.games;
   const legacy = visitorPolicy?.game;
   if (
