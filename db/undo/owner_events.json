@@ -1,0 +1,4 @@
+{
+  "kind": "stays",
+  "reason": "Town owner observations survive undo and expire with the private world."
+}

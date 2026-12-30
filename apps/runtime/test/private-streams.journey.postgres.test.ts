@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 12
 // test-claim: Private worlds without any deck start with fresh draws, even for the same keeper.
 import { birthRandomState } from "@clockgrove/application";
