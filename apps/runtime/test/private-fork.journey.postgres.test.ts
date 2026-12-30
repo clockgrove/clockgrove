@@ -97,31 +97,7 @@ it("undoes live before materialization and unwinds only the copy's acts", async 
     await settleVisitorRules(fixture, world, cut);
     const { branchTimelineId } = await fork("copy");
     expect((await undo("undo-live", live)).value).toMatchObject({ undone: { acts: 1 } });
-    const timelineId = decodeOpaqueId(branchTimelineId, "TimelineId");
-    const scope = { tenantId, worldId, timelineId, partitionId: route.partitionId };
-    await withClient(fixture.environment, async (client) => {
-      const branches = new PostgreSqlBranchTimelines(client, {
-        artifacts: new PostgreSqlArtifactStore(client),
-        decodeResource,
-      });
-      await branches.materialize(
-        constructTrustedExecutionContext({
-          version: 1,
-          ...scope,
-          spaceId: route.spaceId,
-          ...identity,
-          ...testPlayerCaller,
-          roles: ["member"],
-          grants: ["runtime:world-command"],
-          privacyCeiling: authorization.privacyCeiling,
-          correlationId: "play",
-          requestId: "play",
-          codeVersion: "test",
-          protocolVersion: 1,
-        }),
-        scope,
-      );
-    });
+    const timelineId = await playCopy(fixture, world, branchTimelineId);
     const drop = (key: string) =>
       submit(key, { kind: "drop", objectId }, null, identity, undefined, timelineId);
     expect((await drop("branch-drop")).value).toMatchObject({ inventory: [] });
