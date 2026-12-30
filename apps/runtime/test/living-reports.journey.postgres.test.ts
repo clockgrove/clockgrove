@@ -239,9 +239,14 @@ it("reports entry, play and shared tools, appends once, and isolates watcher and
   expect(watcher.value.as).toBe("watch");
   const seen = report();
   expect(await play.look(watcher.value.token, { report: seen })).toMatchObject({ ok: true });
+  const late = { ...batch, reportId: seen.reportId };
+  for (const batchId of [late.batchId, crypto.randomUUID(), crypto.randomUUID(), late.batchId])
+    expect(await play.appendCalls(watcher.value.token, { ...late, batchId })).toMatchObject({
+      ok: true,
+    });
   expect(
-    await play.appendCalls(watcher.value.token, { ...batch, reportId: seen.reportId }),
-  ).toMatchObject({ ok: true });
+    await play.appendCalls(watcher.value.token, { ...late, batchId: crypto.randomUUID() }),
+  ).toMatchObject({ ok: false });
   expect(await play.look(watcher.value.token, { report: refused })).toMatchObject({ ok: true });
   expect(
     (
@@ -253,7 +258,7 @@ it("reports entry, play and shared tools, appends once, and isolates watcher and
   expect(
     (
       await sql(
-        `SELECT operation FROM clockgrove.living_reports WHERE report_id='${seen.reportId}' AND world_id='${home.value.world.worldId}' AND receipt->'modelCalls'->0->>'feature'='describe'`,
+        `SELECT operation FROM clockgrove.living_reports WHERE report_id='${seen.reportId}' AND world_id='${home.value.world.worldId}' AND jsonb_array_length(receipt->'modelCalls')=3 AND receipt->'modelCalls'->0->>'feature'='describe'`,
       )
     ).trim(),
   ).toBe("play_look");

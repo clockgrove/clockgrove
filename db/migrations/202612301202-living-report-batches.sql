@@ -19,6 +19,8 @@ BEGIN
     FOR UPDATE;
   IF NOT FOUND THEN RETURN false; END IF;
   IF NOT batch = ANY(batches) THEN
+    -- Bound owner reads to four request payloads per receipt, including the original.
+    IF cardinality(batches) >= 3 THEN RETURN false; END IF;
     UPDATE clockgrove.living_reports
       SET receipt=jsonb_set(receipt,'{modelCalls}',(receipt->'modelCalls') || calls),
           appended=array_append(appended,batch)

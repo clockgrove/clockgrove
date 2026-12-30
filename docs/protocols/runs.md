@@ -221,7 +221,9 @@ await play.act(token, { action: {kind: "go", exit: "north"}, report });
 
 To include calls made after receiving the answer, start with an empty
 `modelCalls` if necessary. Use the token for that world and the same report ID.
-Each new batch needs a fresh UUID. Reuse it on retries to count the calls once.
+A report accepts up to three additional batches. Give each a fresh UUID.
+Retries with an accepted UUID still succeed at the limit and count only once.
+A fourth distinct batch is refused in full.
 
 ```ts
 await play.appendCalls(token, {
