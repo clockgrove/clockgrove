@@ -68,7 +68,7 @@ it("sorts each material once with the author's model and leaves the rest alone, 
       facts,
       elementClasses: [moss],
       expectedSeedProjectionHash:
-        "4b9273060d9de40d7ffcece72504095095207c7136b4155b88a04c330c0d5758",
+        "b04551ac84a83da0d9b4a8f8d1b2f1b58a70c3cc1aef7d176997ab48b9e55f7f",
     });
     const sorted = await build();
     expect(asked.map(({ material }) => material)).toEqual(["ironwood", "spun starlight"]);

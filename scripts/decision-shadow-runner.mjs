@@ -242,7 +242,6 @@ export function referenceSituations(subjects) {
   // Decision: a reference-only range keeps the fixture shelter perceived in all three cases.
   const policy = {
     ...subject.fixturePolicy,
-    shelterWeight: 1,
     utility: { ...subject.fixturePolicy.utility, perceptionRange: 1000000000n, travelWeight },
   };
   return [
@@ -286,6 +285,7 @@ export function referenceSituations(subjects) {
                 meters: entity.actor.meters.map((m) => ({
                   ...m,
                   value: m.rain ? entry.wetness : 0,
+                  ...(m.relief === "shelter" && { weight: 1 }),
                 })),
               },
             }

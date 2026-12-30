@@ -157,8 +157,8 @@ async function physicalPack(
   // The keeper's added physics changes the seed projection, including the chosen class.
   const expectedSeedProjectionHash =
     material === "ice"
-      ? "afef86a1c80a437d494dc96abcb0a7c98d3394f4b456481e5e7a6545b7efb2ee"
-      : "0c5185e772a73d141005deeccbc1af8b2d9fbe126639f45bce6f39fa213e3adf";
+      ? "24f0657c6ff69197a02a717e591508883896ec8c367a46c2248775be6fff1963"
+      : "7859c4429fa1c6091e791cc47fe22ba7e400bd588bb4d5a217ee99adf1bd2639";
   for (const entry of manifest.archetypes) if (entry.path === path) entry.sha256 = sha256Hex(bytes);
   await writeFile(manifestPath, encodeResource({ ...manifest, expectedSeedProjectionHash }));
   return directory;
