@@ -515,7 +515,11 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     listener?: string,
     ticket?: string,
     claim?: Claim,
-    outran: { readonly attempt: number; readonly replaces?: string; readonly leaveId?: string } = {
+    outran: {
+      readonly attempt: number;
+      readonly replaces?: string;
+      readonly leaveId?: string | undefined;
+    } = {
       attempt: 1,
     },
   ): Promise<Fields> {

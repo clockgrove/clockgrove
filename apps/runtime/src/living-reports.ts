@@ -136,7 +136,13 @@ export async function storeLivingReport(
         ],
       );
       if (!inserted.rows.length) {
-        if (act.act === "leave" && act.commandId && act.status && act.status !== "departing")
+        if (
+          "act" in act &&
+          act.act === "leave" &&
+          act.commandId &&
+          act.status &&
+          act.status !== "departing"
+        )
           await client.query("SELECT clockgrove.finish_living_leave($1,$2,$3,$4,$5,$6,$7)", [
             worldId,
             timelineId,
