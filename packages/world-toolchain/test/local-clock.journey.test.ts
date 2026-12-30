@@ -5,6 +5,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -22,16 +23,13 @@ const minute = 60_000;
 
 // Give the installed Miniflare an offline HTTPS recipient. The SDK answers the
 // subscription challenge and checks the signature on the Worker's real POST.
-const recipient = `
+const recipient = (port: number) => `
   import { createRequire } from "node:module";
-  import { once } from "node:events";
   const require = createRequire(createRequire(import.meta.url).resolve("wrangler/package.json"));
   const mf = require("miniflare");
   const outboundService = async request => {
     if (request.url !== "${url}") throw new Error("Unexpected destination");
-    process.send({ headers: [...request.headers], body: await request.text() });
-    const [reply] = await once(process, "message");
-    return new Response(reply.body || null, { status: reply.status, headers: reply.headers });
+    return fetch("http://127.0.0.1:${port}", {method:"POST", headers:[...request.headers], body:await request.text()});
   };
   require.cache[require.resolve("miniflare")].exports = {
     ...mf,
@@ -52,12 +50,36 @@ it("delivers an away reminder to the player who still owes orders", async () => 
       games: [{ ...game, players: { min: 2, max: 2 } }],
     })),
   );
-  await writeFile(join(cwd, "recipient.mjs"), recipient);
+  const feed = new EventsClientExtension({ webhook: { url } });
+  const handle = feed.createWebhookHandler();
+  const posts: unknown[] = [];
+  const server = createServer(async (request, reply) => {
+    let body = "";
+    for await (const chunk of request) body += chunk;
+    const response = await handle(
+      new Request(url, {
+        method: "POST",
+        headers: request.headers as Record<string, string>,
+        body,
+      }),
+    );
+    if (response.ok && JSON.parse(body).name === "visitor.news") posts.push(JSON.parse(body));
+    reply
+      .writeHead(response.status, Object.fromEntries(response.headers))
+      .end(await response.text());
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  onTestFinished(() => {
+    server.close();
+  });
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Missing webhook address");
+  const preload = join(cwd, "recipient.mjs");
+  await writeFile(preload, recipient(address.port));
   const world = spawn(
     process.execPath,
     [
-      "--import",
-      "./recipient.mjs",
       "node_modules/.bin/clockgrove",
       "world",
       "dev",
@@ -69,24 +91,12 @@ it("delivers an away reminder to the player who still owes orders", async () => 
       "--client-origin",
       origin,
     ],
-    { cwd, env, stdio: ["pipe", "pipe", "pipe", "ipc"] },
+    { cwd, env: { ...env, NODE_OPTIONS: `--import="${preload}"` } },
   );
   const closed = once(world, "close");
   let errors = "";
   world.stderr.setEncoding("utf8").on("data", (chunk) => {
     errors += chunk;
-  });
-  const feed = new EventsClientExtension({ webhook: { url } });
-  const handle = feed.createWebhookHandler();
-  const posts: unknown[] = [];
-  world.on("message", async ({ headers, body }: { headers: [string, string][]; body: string }) => {
-    const response = await handle(new Request(url, { method: "POST", headers, body }));
-    if (response.ok && JSON.parse(body).name === "visitor.news") posts.push(JSON.parse(body));
-    world.send({
-      status: response.status,
-      headers: [...response.headers],
-      body: await response.text(),
-    });
   });
   const client = new Client(
     { name: "teller", version: "1.0.0" },
