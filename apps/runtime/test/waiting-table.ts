@@ -36,8 +36,12 @@ export function table(id: string, piece: string, deadlineMs?: number) {
   };
 }
 
-export async function atTables(finish: (handler: OnTestFinishedHandler) => void, games: object[]) {
-  const town = await nightTown(finish, 5, undefined, games);
+export async function atTables(
+  finish: (handler: OnTestFinishedHandler) => void,
+  games: object[],
+  time: "own" | "play" = "play",
+) {
+  const town = await nightTown(finish, 5, undefined, games, false, time);
   const { feed, register } = await town.teller(URL_);
   town.answers(feed.createWebhookHandler());
   await register(town.ada.token);

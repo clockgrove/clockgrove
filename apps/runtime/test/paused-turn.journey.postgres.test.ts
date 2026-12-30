@@ -8,9 +8,12 @@ import { atTables, table } from "./waiting-table.js";
 import { controlClock } from "./wickerfold-world.js";
 
 it("tells Ada of a playable turn past its paused deadline", async ({ onTestFinished }) => {
-  const { world, ada, bo, pass, sweep, decided } = await atTables(onTestFinished, [
-    table("tools", "beacon.hammer", HOUR),
-  ]);
+  const { world, ada, bo, pass, sweep, decided } = await atTables(
+    onTestFinished,
+    [table("tools", "beacon.hammer", HOUR)],
+    "own",
+  );
+  expect((await controlClock(world, { ...world.scope }, "ResumeWorld")).ok).toBe(true);
   await pass(bo.token, "game-1");
   expect((await controlClock(world, { ...world.scope }, "PauseWorld")).ok).toBe(true);
   expect(await sweep(15 * MINUTE)).toEqual([]);
