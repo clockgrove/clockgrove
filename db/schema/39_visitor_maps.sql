@@ -57,7 +57,11 @@ $$;
 CREATE FUNCTION clockgrove.keep_undone_places() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 BEGIN
-  PERFORM clockgrove.keep_places(NEW.tenant_id,NEW.world_id,NEW.timeline_id,NEW.partition_id);
+  -- Earlier places belong to the live world only.
+  IF EXISTS (SELECT FROM clockgrove.undo_lines u WHERE (u.tenant_id,u.timeline_id) =
+      (NEW.tenant_id,NEW.timeline_id) AND NOT u.branch) THEN
+    PERFORM clockgrove.keep_places(NEW.tenant_id,NEW.world_id,NEW.timeline_id,NEW.partition_id);
+  END IF;
   RETURN NEW;
 END $$;
 CREATE TRIGGER keep_undone_places AFTER INSERT ON clockgrove.taken_back
@@ -106,7 +110,7 @@ LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
   WHERE (e.tenant_id,e.world_id,e.space_id,e.principal_id,e.persona_id)=
     (t,w,s,clockgrove.runtime_principal_id(),v)
     AND (e.membership_id IS NULL OR e.membership_id=m)
-    AND EXISTS (SELECT FROM clockgrove.undo_lines u WHERE (u.tenant_id,u.world_id,u.timeline_id)=(t,w,tl))
+    AND EXISTS (SELECT FROM clockgrove.undo_lines u WHERE (u.tenant_id,u.world_id,u.timeline_id)=(t,w,tl) AND NOT u.branch)
     AND clockgrove.runtime_can_access(t,'public_scene')
     AND clockgrove.visitor_authorized(t,w,tl,p,s,m,v)
   ORDER BY e.position

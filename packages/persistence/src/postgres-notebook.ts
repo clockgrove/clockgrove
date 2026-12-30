@@ -113,7 +113,7 @@ export function keepsNotebook(
   if (declared !== undefined) return Promise.resolve(declared);
   return withClientTransaction(client, { authorization }, async () => {
     const { rows } = await client.query(
-      "SELECT 1 FROM clockgrove.undo_lines WHERE tenant_id=$1 AND world_id=$2",
+      "SELECT 1 FROM clockgrove.undo_lines WHERE tenant_id=$1 AND world_id=$2 AND NOT branch",
       [scope.tenantId, scope.worldId],
     );
     return rows.length !== 0;

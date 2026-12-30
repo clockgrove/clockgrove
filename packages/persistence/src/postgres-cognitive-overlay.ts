@@ -1,9 +1,24 @@
+/** A live undo can free a parent sequence for a different event. Prefer the
+ * archived original even when looking up the replacement by its new ID. */
+export const cutEventsCte = (timeline: string) => `
+  archived AS MATERIALIZED (
+    SELECT * FROM clockgrove.fork_archived_cognition($1,$2,${timeline})
+  ),
+  cut_events AS NOT MATERIALIZED (
+    SELECT e.* FROM clockgrove.cognitive_events e
+     WHERE NOT EXISTS (SELECT FROM archived a
+       WHERE (a.tenant_id,a.timeline_id,a.actor_id,a.actor_sequence) =
+             (e.tenant_id,e.timeline_id,e.actor_id,e.actor_sequence))
+    UNION ALL SELECT * FROM archived
+  )`;
+
 /**
  * The immutable fork cut is the only source of inherited cognition. Local sequences start at one;
  * the read stream places them after the actor's pinned parent head without copying either stream.
  * Keep these CTEs inside the caller's authorized transaction so ordinary cognition RLS still applies.
  */
 export const COGNITIVE_OVERLAY_CTE = `
+  ${cutEventsCte("$3")},
   cognitive_cut AS (
     SELECT parent_timeline_id, manifest
       FROM clockgrove.fork_manifests
@@ -20,7 +35,7 @@ export const COGNITIVE_OVERLAY_CTE = `
      WHERE event.tenant_id = $1 AND event.world_id = $2 AND event.timeline_id = $3
     UNION ALL
     SELECT event.*, event.actor_sequence AS read_sequence
-      FROM clockgrove.cognitive_events event
+      FROM cut_events event
       JOIN cognitive_cut cut ON cut.parent_timeline_id = event.timeline_id
       JOIN cognitive_heads head ON head.actor_id = event.actor_id
      WHERE event.tenant_id = $1 AND event.world_id = $2
@@ -33,7 +48,7 @@ export const COGNITIVE_OVERLAY_CTE = `
  */
 export const namedCognitiveEventsCte = (ids: string) => `${COGNITIVE_OVERLAY_CTE},
   named AS MATERIALIZED (
-    SELECT * FROM clockgrove.cognitive_events WHERE tenant_id = $1 AND event_id = ANY (${ids})
+    SELECT * FROM cut_events WHERE tenant_id = $1 AND event_id = ANY (${ids})
   ),
   named_events AS (
     SELECT named.*, named.actor_sequence

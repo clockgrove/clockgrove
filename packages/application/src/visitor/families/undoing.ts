@@ -62,7 +62,6 @@ const REASONS: Readonly<Record<string, string>> = {
   "undo-declined": "You said no, so nothing is taken back.",
   "agreement-needed":
     "Everyone whose play would change must agree before the act can be taken back. Silence is not agreement.",
-  previewed: "A preview was made of this world since that act, so it can't be taken back.",
 };
 
 /** The undo a visitor's command asks for, if it is one. */

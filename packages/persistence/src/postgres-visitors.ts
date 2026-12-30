@@ -62,8 +62,14 @@ export async function parentCut(client: PostgreSqlClient, scope: Route, required
 const readGrant = (scope: VisitorScope) =>
   scope.watching ? "runtime:world-observe" : "runtime:world-command";
 
-export const lineage = `FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND partition_id=$4
-      AND space_id=$5 AND (timeline_id=$3 OR (timeline_id=$6 AND partition_sequence<=$7))`;
+// A branch owns its opening omissions. A later live undo must not change
+// the evidence available to its visitors.
+export const lineage = `FROM clockgrove.journal_events AS events WHERE tenant_id=$1 AND world_id=$2 AND partition_id=$4
+      AND space_id=$5 AND (timeline_id=$3 OR (timeline_id=$6 AND partition_sequence<=$7))
+      AND NOT EXISTS (SELECT FROM clockgrove.taken_back gone
+        WHERE (gone.tenant_id,gone.timeline_id,gone.partition_id)=($1,$3,$4)
+          AND gone.after_sequence < events.partition_sequence
+          AND gone.through_sequence >= events.partition_sequence)`;
 
 const speakerHistory = `SELECT partition_sequence::text AS sequence, payload, payload_hash AS "payloadHash" ${lineage}
       AND principal_id=clockgrove.runtime_principal_id()

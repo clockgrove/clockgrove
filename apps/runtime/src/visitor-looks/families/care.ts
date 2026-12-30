@@ -111,7 +111,12 @@ export const careLookFamily: LookFamily<"care"> = {
         const question = harmQuestion(policy.playerNeeds);
         const fatalQuestion =
           condition.fatal && !body?.needs?.diedBy && !body?.steppedOut
-            ? await readFatalQuestion(look.client, authorization, fatalScene(state, act, look.head))
+            ? await readFatalQuestion(
+                look.client,
+                authorization,
+                fatalScene(state, act, look.head),
+                [state, act, look.head],
+              )
             : undefined;
         const personal = {
           condition: {

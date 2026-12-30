@@ -236,13 +236,13 @@ it("takes back fifty acts, keeps what the pack says, frees the busy, and refuses
         await say(still, "Hello?");
         await tryUndo(still);
         await tryUndo(still, "nothing-to-undo");
-        // A preview made since the act holds it.
+        // Opening a preview leaves the act available.
         await say(still, "Once more.");
         await sql(`SET session_replication_role = replica; INSERT INTO clockgrove.fork_manifests
           SELECT tenant_id, world_id, timeline_id, 'branch:held', 'held', 'trusted:fork:held', 1, '{}', repeat('0', 64),
             0, pg_current_snapshot(), '[]', 'private_cognition', principal_id, 'held'
           FROM clockgrove.undo_points WHERE world_id = '${still.scope.worldId}' AND NOT entry`);
-        await tryUndo(still, "previewed");
+        await tryUndo(still);
         // Its owner starts the town's clock, which a private world then follows.
         const { token } = (await call("shared_join")).value;
         const townsman = { token, personaId: "" };
