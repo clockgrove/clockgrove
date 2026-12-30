@@ -1,5 +1,6 @@
 import type { ObjectId, SpaceId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
+import { isAsh } from "./ash.js";
 import {
   type Body,
   type CarryingMap,
@@ -23,7 +24,7 @@ export function carrierDenial(
   way: { readonly bears?: number } = {},
 ) {
   const carriers = inventory.filter(
-    (id) => !state.elements?.things[id]?.ash && visitorFact(policy, id, "propulsion"),
+    (id) => !isAsh(state, id) && visitorFact(policy, id, "propulsion"),
   );
   if (!carriers.length) return;
   const id = carriers[0]!;

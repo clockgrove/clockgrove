@@ -191,6 +191,15 @@ it("keeps the account shut through play and opens it only to the players on surr
   }
   await act(a.token, "game-give-up", { gameId });
   await play("shared_games", { token: c.token });
+  // The outsider's own notebook cannot stand in for a game they never played.
+  const foreign = await sdk.readTurnMedia(
+    async () => c.token,
+    decodeBrowserScope(scope),
+    { turnMedia: "board", gameId, presents: "pictures" },
+    new AbortController().signal,
+  );
+  expect(foreign.content).toEqual([]);
+  expect(inputs).toHaveLength(0);
   for (const { token } of [a, b]) {
     const answer = await call("shared_games", { token });
     expect(answer.result.isError).not.toBe(true);

@@ -1,7 +1,7 @@
 import { GUEST_JOIN_ROUTE, GUEST_PATH } from "../guest-shared.js";
 import { gameGoals } from "./game-goals.js";
 import type { GuestToolContext } from "./registry.js";
-import { message, text } from "./schema.js";
+import { FILE_WORDS, message, text } from "./schema.js";
 import { defineSharedTool, type SharedPlay, SharedRefusal, sharedScope } from "./shared-play.js";
 
 /**
@@ -88,7 +88,8 @@ defineSharedTool({
   name: "shared_join",
   commands: ["visitor.join"],
   description:
-    "Join this world's shared space as a guest, beside its other visitors. Returns token (pass it to every later shared call), personaId, howTo, suggestions, the first look, `perceived`, quoted `speech` and ordered `items` with category, eventIds and either text or quoted speech (on a resume, what you perceived since your last call). Refused, with the world's reason, unless the world lets guests in; `outcome` is there only when your return waits for an act you gave before: it says which and when it can start; a refusal after you were admitted carries your token: pass it back as token to try again as the same guest.",
+    "Join this world's shared space as a guest, beside its other visitors. Returns token (pass it to every later shared call), personaId, howTo, suggestions, the first look, `perceived`, quoted `speech` and ordered `items` with category, eventIds and either text or quoted speech (on a resume, what you perceived since your last call). Refused, with the world's reason, unless the world lets guests in; `outcome` is there only when your return waits for an act you gave before: it says which and when it can start; a refusal after you were admitted carries your token: pass it back as token to try again as the same guest." +
+    FILE_WORDS,
   properties: { token: text },
   run: (shared, { token }) => join(shared, token),
   optional: ["token"],

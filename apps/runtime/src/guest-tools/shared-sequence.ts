@@ -1,6 +1,6 @@
 import { requestRefused, SharedRefusal } from "./accepted.js";
 import { guestTools } from "./registry.js";
-import { type Fields, KEY_REUSED, message, text } from "./schema.js";
+import { FILE_WORDS, type Fields, KEY_REUSED, message, text } from "./schema.js";
 import { defineSharedTool } from "./shared-play.js";
 
 // Only ordinary player acts. Adding a tool never implicitly makes it callable here.
@@ -26,7 +26,8 @@ type Sequence = { token: string; acts: (Fields & { tool: string })[] };
 defineSharedTool<Sequence>({
   name: "shared_sequence",
   description:
-    "For several acts in one message, send them in order with each tool's own fields and a fresh key per act. Use shared_attempt for the player's exact words. Report each numbered result, including skipped acts after a refusal or pending answer. An act that waits for an earlier one keeps its place. Never repeat completed acts with new keys.",
+    "For several acts in one message, send them in order with each tool's own fields and a fresh key per act. Use shared_attempt for the player's exact words. Report each numbered result, including skipped acts after a refusal or pending answer. An act that waits for an earlier one keeps its place. Never repeat completed acts with new keys." +
+    FILE_WORDS,
   properties: {
     token: text,
     // Bound serial trips and the number of complete looks returned in a single answer.

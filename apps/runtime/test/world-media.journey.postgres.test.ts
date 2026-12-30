@@ -89,7 +89,13 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
       expect(bands).toBe(3);
       const friend = await tool("play_join", { name: "Bo" });
       const forged = { ...request, answer: body.answer };
-      expect((await post(route, { scope, ...forged }, friend.token)).status).toBe(400);
+      const foreign = { ...scope, worldId: scope.worldId + "-other" };
+      for (const turnMedia of ["pictures", "painting", "strip", "sound", "radio"]) {
+        const ask = { scope, turnMedia, presents: "both" };
+        expect((await post(route, { ...ask, answer: body.answer }, friend.token)).status).toBe(400);
+        expect((await post(route, { ...ask, scope: foreign }, token)).status).toBe(403);
+      }
+      expect(await charge()).toBe("44000");
       const refused = await client.callTool({
         name: "play_look",
         arguments: { token: friend.token, ...forged },

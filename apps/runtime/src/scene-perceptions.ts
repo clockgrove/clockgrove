@@ -137,6 +137,7 @@ import {
 import {
   broughtMediaWords,
   type InstalledWorldResources,
+  openedMedia,
   type PostgreSqlClient,
   type PostgreSqlWorldOwnerReader,
   requireAbsentVisitor,
@@ -156,7 +157,9 @@ import {
 } from "@clockgrove/world-pack-sdk";
 import { now } from "./clock.js";
 import { withGameWritings } from "./game-carryover.js";
+import { isGuestPrincipal } from "./guest-shared.js";
 import { OBSERVE_GRANT } from "./inspector.js";
+import { MEDIUM_KINDS, OPEN_WITHIN_S } from "./player-media.js";
 import { type SceneCueHint, visitorSoundSource } from "./scene-cues.js";
 import {
   handlingName,
@@ -2786,6 +2789,19 @@ export async function readScenePerceptions(
       }
       const text = brought === undefined ? played.text! : perceivedWords(brought);
       const map = visitors ?? visitor?.policy;
+      // An observer may hear every word. Only the player who can still open this play
+      // can identify its asset, even when the client has its own copy.
+      const medium = MEDIUM_KINDS[kind];
+      const granted = isGuestPrincipal(principalId) ? visitors?.guestMedia : context.facts.media;
+      const opening =
+        assetId &&
+        !watching &&
+        context.grants.some((grant) => grant === OBSERVE_GRANT) &&
+        event.principalId === principalId &&
+        visitors?.allowedMedia?.includes(medium) &&
+        granted?.includes(medium)
+          ? await openedMedia(client, authorization, scope, event.eventId, OPEN_WITHIN_S, undefined)
+          : undefined;
       const item = map?.entities.find(({ id }) => id === objectId);
       // Name the object only as this listener's senses show it; the words reach them regardless.
       const shown =
@@ -2811,7 +2827,11 @@ export async function readScenePerceptions(
         detailLevel: "full",
         description: clipped(`${caption} ${brought === undefined ? text : quotation(text)}`),
         ...(shown === undefined ? {} : { targetId: shown }),
-        media: { kind, text, ...(assetId && { assetId }) },
+        media: {
+          kind,
+          text,
+          ...(opening?.assetId && !opening.late && { assetId: opening.assetId }),
+        },
       });
       continue;
     }
@@ -3027,7 +3047,10 @@ export async function readScenePerceptions(
       const { characterId, carrierId, word } = order;
       const tellerId = word === "letter" ? characterId : carrierId;
       const teller = visitors.entities.find(({ id }) => id === tellerId);
-      const text = orderReport(visitors, order);
+      const text = orderReport(
+        commonsVisitorMap(visitors, at.commons, personaId, at.simulationTime, spaceId),
+        order,
+      );
       await emit(
         event.partitionSequence,
         event,

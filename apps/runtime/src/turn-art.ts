@@ -34,21 +34,28 @@ export async function story(
 ) {
   if (context.callerKind === "person" && context.personaId && context.worldMembershipId) {
     const page = await reads.guestPerceptions?.(scope, context, { latest: PANELS });
-    return page?.items.map((item) =>
-      "speech" in item
-        ? {
-            caption: item.speech.text,
-            speaker: item.speech.speaker.name,
-            kind: item.speech.speaker.kind,
-          }
-        : { caption: item.text },
-    );
+    if (!page) return undefined;
+    return {
+      sourceEvents: page.items.flatMap((item) => item.eventIds),
+      moments: page.items.map((item) =>
+        "speech" in item
+          ? {
+              caption: item.speech.text,
+              speaker: item.speech.speaker.name,
+              kind: item.speech.speaker.kind,
+            }
+          : { caption: item.text },
+      ),
+    };
   }
   const page = await reads.notebook?.(scope, context, {});
-  if (page && "entries" in page)
-    return page.entries.slice(-PANELS).map((entry) => ({
+  if (!page || !("entries" in page)) return undefined;
+  const entries = page.entries.slice(-PANELS);
+  return {
+    sourceEvents: entries.map((entry) => entry.eventId),
+    moments: entries.map((entry) => ({
       caption: entry.text,
       ...(entry.kind === "told" && { speaker: entry.by.name, kind: entry.by.kind }),
-    }));
-  return undefined;
+    })),
+  };
 }

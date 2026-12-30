@@ -2327,7 +2327,8 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
     elementClasses,
     factSubjects,
     ...(ports.factProposal?.budget &&
-      castPolicy?.games?.some((game) => game.needs?.length) && {
+      (castPolicy?.tiredness?.easeOnEat ||
+        castPolicy?.games?.some((game) => game.needs?.length)) && {
         checkProposedFacts(record: readonly PlainFactRecord[]) {
           checkNeeds(record);
           conflicts.refuseIfAny();

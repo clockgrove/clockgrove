@@ -2,7 +2,7 @@ import { amountKind, materialKind, type WorldBehaviorPolicy } from "@clockgrove/
 import { forEachEntry, type PolicyConflicts } from "../errors.js";
 import { type PlainFactRecord, VISITOR_BODY } from "../facts.js";
 import type { VisitorPolicy } from "../visitor-policy.js";
-import type { RoleActor } from "./living-roles.js";
+import { carryingRules, type RoleActor } from "./living-roles.js";
 
 /** Physical uses depend on resolved actors and facts, independently of authored toolUses. */
 export function checkGameNeeds(
@@ -14,7 +14,8 @@ export function checkGameNeeds(
   behavior: WorldBehaviorPolicy | null,
   awaitingProposals = false,
 ) {
-  if (!policy.games?.some((game) => game.needs?.length)) return;
+  const needs = policy.games?.some((game) => game.needs?.length);
+  if (!needs && !policy.tiredness?.easeOnEat) return;
   const values = new Map(facts.map((row) => [`${row.subject}\n${row.fact}`, row]));
   const fact = (id: string, name: PlainFactRecord["fact"]) => values.get(`${id}\n${name}`)?.value;
   const material = (id: string) => {
@@ -95,8 +96,46 @@ export function checkGameNeeds(
         return true; // Authored tool uses were checked with the declaration.
     }
   }
+  if (policy.tiredness?.easeOnEat) {
+    const { canCarry } = carryingRules(policy, actors);
+    const hasMeal = policy.entities.some(({ id, visitorUses, heldToolUses }) => {
+      const actor = actors.get(id);
+      if (!actor?.space) return false;
+      if (policy.playerNeeds && actor.resourceKind === "food" && canCarry(id)) return true;
+      if (actor.character && usable("feed", id)) return true;
+      if (!actor.material || !visitorUses?.includes("consume")) return false;
+      const edible =
+        actor.resourceKind === "food" ||
+        (behavior && amountKind(behavior, actor.resourceKind)?.food) ||
+        fact(id, "food");
+      return (
+        edible &&
+        policy.entities.some(
+          (item) =>
+            item.id !== id &&
+            item.toolUses?.includes("consume") &&
+            actors.get(item.id)?.material &&
+            (!heldToolUses?.includes("consume") || canCarry(item.id)),
+        )
+      );
+    });
+    if (!hasMeal && !awaitingProposals)
+      report(
+        "INVALID_POLICY",
+        path + ".tiredness.easeOnEat",
+        "expected food that can be eaten, consumed or fed",
+      );
+  }
+  const { canCarry } = carryingRules(policy, actors);
   forEachEntry(policy.games, ({ needs }, i) => {
-    needs?.forEach(({ when }, j) => {
+    needs?.forEach((need, j) => {
+      const { when } = need;
+      if ("tool" in need && !canCarry(need.tool))
+        report(
+          "INVALID_POLICY",
+          `${path}.games[${i}].needs[${j}].tool`,
+          "expected a carryable tool",
+        );
       if (when.kind === "use" && !usable(when.use, when.targetId))
         report(
           "INVALID_POLICY",

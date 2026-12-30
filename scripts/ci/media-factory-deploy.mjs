@@ -101,13 +101,48 @@ export function factoryDeployment(config, declarations, env, root) {
   };
 }
 
+// Use the same catalog for the offline plan and the deployment that follows it.
+export async function planFactory(config, declarations, env, root, directory) {
+  const factory = factoryDeployment(config, declarations, env, root);
+  const { sceneInputs, sceneAssets, reportPaintings } = await import(
+    "../../packages/world-toolchain/src/shipped-scenes.mjs"
+  );
+  const inputs = await sceneInputs(directory, config.mediaFactory);
+  if (!inputs) return factory;
+  await import("../../packages/simulator/cli/typescript-hooks.mjs");
+  const { collectScenes } = await import("../../packages/world-toolchain/src/scenes.mjs");
+  const { picture, painter, paintings } = inputs;
+  const scenes = await collectScenes(
+    directory,
+    picture,
+    painter,
+    undefined,
+    path.join(root, "scripts/dev-world.mjs"),
+    () => {},
+  );
+  const reports = [];
+  reportPaintings(paintings, scenes, picture.pictureLookDigest, painter, (...words) =>
+    reports.push(words.join(" ")),
+  );
+  const assets = await sceneAssets(inputs, scenes);
+  return {
+    ...factory,
+    plan: { ...factory?.plan, sceneManifest: assets?.settings.shipped.digest, reports },
+    settings: assets
+      ? { ...(factory?.settings ?? { shippedOnly: true }), ...assets.settings }
+      : factory?.settings,
+    objects: assets?.objects,
+  };
+}
+
 export function bindFactory(wrangler, deployment) {
   // Keep the class history across disable and re-enable, including keep_vars redeployments.
   const class_name = "MediaFactoryDO";
   wrangler.migrations.push({ tag: "world-media", new_sqlite_classes: [class_name] });
   wrangler.durable_objects.bindings.push({ name: "MEDIA_CONTAINERS", class_name });
-  wrangler.vars.WORLD_MEDIA = deployment ? JSON.stringify(deployment.settings) : "";
-  if (deployment) wrangler.containers = [...(wrangler.containers ?? []), deployment.container];
+  wrangler.vars.WORLD_MEDIA = deployment?.settings ? JSON.stringify(deployment.settings) : "";
+  if (deployment?.container)
+    wrangler.containers = [...(wrangler.containers ?? []), deployment.container];
 }
 
 export async function publishFactoryAssets(
@@ -133,6 +168,7 @@ export async function publishFactoryAssets(
       "--remote",
     ]);
   }
+  for (const { key, bytes, type } of deployment?.objects ?? []) await put(key, bytes, type);
   if (deployment?.assets)
     await put(`factory/${deployment.settings.digest}.json`, deployment.assets, "application/json");
   for (const asset of media) await put(`media/${asset.assetId}`, asset.bytes, asset.mediaType);

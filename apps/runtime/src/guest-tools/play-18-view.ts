@@ -1,13 +1,14 @@
 import { tell } from "./play.js";
 import { sharedRun } from "./played-acts.js";
-import { type Fields, list, message, orderedJson, text } from "./schema.js";
+import { FILE_WORDS, type Fields, list, message, orderedJson, text } from "./schema.js";
 import { defineSharedTool, SharedRefusal } from "./shared-play.js";
 
 defineSharedTool<{ token: string }>({
   name: "play_view_state",
   appOnly: true,
   description:
-    "Read the player's look and complete choices in may.act without generating pictures.",
+    "Read the player's look and complete choices in may.act without generating pictures." +
+    FILE_WORDS,
   properties: { token: text },
   readOnly: true,
   async run(shared, args, context) {
@@ -28,7 +29,8 @@ defineSharedTool<{ token: string }>({
 defineSharedTool<{ token: string; action: Fields }>({
   name: "play_view_act",
   appOnly: true,
-  description: "Take one complete action exactly as offered in play_view_state's may.act.",
+  description:
+    "Take one complete action exactly as offered in play_view_state's may.act." + FILE_WORDS,
   properties: { token: text, action: { type: "object" } },
   keyed: true,
   async run(shared, { token, action }, context) {

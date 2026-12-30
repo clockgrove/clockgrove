@@ -1,5 +1,6 @@
+import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve as resolvePath } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -406,8 +407,9 @@ function gameOperand(kind) {
 
 /** Play in a fresh world, joining visitors when they first entered the recording.
  * @param {Client} client @param {any[]} steps @param {Route} [route]
+ * @param {(result:any)=>Promise<void>} [capture]
  */
-export async function play(client, steps, route) {
+export async function play(client, steps, route, capture) {
   /** @type {boolean[]} */
   const matched = [];
   const fail = (/** @type {number} */ index, /** @type {string} */ difference) => ({
@@ -443,6 +445,7 @@ export async function play(client, steps, route) {
       invitation ??= joined.value.invitation;
       const visitor = visitorOf(joined.value);
       visitors.push(visitor);
+      await capture?.(joined.value);
       if (joined.value.look) livingLook(joined.value.look, visitor.known);
     }
     return undefined;
@@ -502,6 +505,7 @@ export async function play(client, steps, route) {
         visitor.crossing = false;
       }
       if (look.error) return fail(index, look.error);
+      await capture?.(look.value);
       const here = livingLook(look.value.look, known);
       remember(visitor, look.value, 0);
       let action;
@@ -564,6 +568,7 @@ export async function play(client, steps, route) {
     }
     if (acted.error)
       return fail(index, `outcome expected ${step.outcome ?? "receipt"}, got ${acted.error}`);
+    await capture?.(acted.value);
     const { outcome, look: after } = acted.value ?? {};
     if (returning && !acted.value?.token)
       return fail(index, "expected a rejoined player, got no token");
@@ -681,50 +686,12 @@ export async function replayGoldens(args) {
     return 2;
   }
   const repeats = live ? Number(values.repeats) : 1;
-  /** @type {{name: string, steps: Step[], live: boolean}[]} */
-  const all = [];
-  /** @type {string[]} */
-  let files = [];
+  let all;
   try {
-    files = (await readdir(goldens(pack))).filter((file) => file.endsWith(".json")).sort();
+    all = await readGoldens(pack);
   } catch (error) {
-    if (error?.code !== "ENOENT") {
-      console.error(`Could not read the playtest goldens in ${goldens(pack)}.`);
-      return 1;
-    }
-  }
-  for (const file of files) {
-    const path = join(goldens(pack), file);
-    let steps;
-    try {
-      ({ steps } = JSON.parse(await readFile(path, "utf8")));
-    } catch {}
-    if (
-      !Array.isArray(steps) ||
-      steps.some(
-        (step) =>
-          !step?.state ||
-          typeof step.action?.kind !== "string" ||
-          (step.player !== undefined &&
-            (!Number.isSafeInteger(step.player) ||
-              step.player < 1 ||
-              !Number.isSafeInteger(step.seated) ||
-              step.seated < step.player ||
-              (step.afterJoin !== undefined &&
-                (!Number.isSafeInteger(step.afterJoin) || step.afterJoin < step.seated)))),
-      )
-    ) {
-      console.error(`Could not read the playtest golden ${path}.`);
-      return 1;
-    }
-    const name = file.slice(0, -".json".length);
-    all.push({
-      name,
-      steps,
-      live: steps.some(
-        (/** @type {Step} */ step) => step.ruled || step.action.kind === "game-hint",
-      ),
-    });
+    console.error(error.message);
+    return 1;
   }
   if (all.length === 0) {
     console.error(`No playtest goldens in ${goldens(pack)}.`);
@@ -770,9 +737,10 @@ export async function replayGoldens(args) {
  * Starts a local world and plays `chosen` in it, a live golden `repeats` times.
  * @param {string} pack @param {{name: string, steps: Step[], live: boolean}[]} chosen
  * @param {number} repeats @param {string[]} args @param {NodeJS.ProcessEnv} env
- * @param {AbortController} interrupt @returns {Promise<boolean>} whether every golden passed
+ * @param {AbortController} interrupt @param {(result:any)=>Promise<void>} [capture] @param {string} [launcher]
+ * @returns {Promise<boolean>} whether every golden passed
  */
-async function replayIn(pack, chosen, repeats, args, env, interrupt) {
+async function replayIn(pack, chosen, repeats, args, env, interrupt, capture, launcher) {
   /** @type {Awaited<ReturnType<typeof openWorld>> | undefined} */
   let world;
   /** @type {Client | undefined} */
@@ -784,13 +752,13 @@ async function replayIn(pack, chosen, repeats, args, env, interrupt) {
     if (!client || (town && townUsed)) {
       await client?.close();
       await world?.close();
-      world = await openWorld(pack, interrupt.signal, { args, env });
+      world = await openWorld(pack, interrupt.signal, { args, env, ...(launcher && { launcher }) });
       client = new Client({ name: "clockgrove-playtest-replay", version: "1.0.0" });
       await client.connect(new StreamableHTTPClientTransport(new URL(world.ready.mcpUrl)));
       townUsed = false;
     }
     if (town) townUsed = true;
-    return play(client, steps);
+    return play(client, steps, undefined, capture);
   }
   try {
     let passed = true;
@@ -800,6 +768,7 @@ async function replayIn(pack, chosen, repeats, args, env, interrupt) {
       for (let repeat = 0; repeat < (ruled ? repeats : 1); repeat++) results.push(await run(steps));
       const failed = results.find((result) => result.failure);
       if (failed) passed = false;
+      if (launcher) continue; // The deploy plan emits a single JSON document.
       if (!ruled) {
         console.log(
           `${name}: ${failed?.failure ? at(failed.failure) : `passed, ${steps.length} steps`}`,
@@ -826,4 +795,76 @@ async function replayIn(pack, chosen, repeats, args, env, interrupt) {
       await world?.close();
     }
   }
+}
+
+/** @param {string} pack */
+async function readGoldens(pack) {
+  /** @type {{name: string, steps: Step[], live: boolean}[]} */
+  const all = [];
+  /** @type {string[]} */
+  let files = [];
+  try {
+    files = (await readdir(goldens(pack))).filter((file) => file.endsWith(".json")).sort();
+  } catch (error) {
+    if (error?.code !== "ENOENT") {
+      throw new Error(`Could not read the playtest goldens in ${goldens(pack)}.`);
+    }
+  }
+  for (const file of files) {
+    const path = join(goldens(pack), file);
+    let steps;
+    try {
+      ({ steps } = JSON.parse(await readFile(path, "utf8")));
+    } catch {}
+    if (
+      !Array.isArray(steps) ||
+      steps.some(
+        (step) =>
+          !step?.state ||
+          typeof step.action?.kind !== "string" ||
+          (step.player !== undefined &&
+            (!Number.isSafeInteger(step.player) ||
+              step.player < 1 ||
+              !Number.isSafeInteger(step.seated) ||
+              step.seated < step.player ||
+              (step.afterJoin !== undefined &&
+                (!Number.isSafeInteger(step.afterJoin) || step.afterJoin < step.seated)))),
+      )
+    ) {
+      throw new Error(`Could not read the playtest golden ${path}.`);
+    }
+    const name = file.slice(0, -".json".length);
+    all.push({
+      name,
+      steps,
+      live: steps.some(
+        (/** @type {Step} */ step) => step.ruled || step.action.kind === "game-hint",
+      ),
+    });
+  }
+  return all;
+}
+
+/** @param {string} pack @param {(result:any)=>Promise<void>} capture @param {string} [script] @param {string} [launcher] */
+export async function replayLooks(pack, capture, script, launcher) {
+  const all = await readGoldens(pack);
+  if (!all.length) return;
+  const rulings = resolvePath(pack, "playtest-rulings.json");
+  if (!script && existsSync(rulings)) script = rulings;
+  const args = script ? ["--referee-script", script] : [];
+  if (
+    !(await replayIn(
+      pack,
+      all,
+      1,
+      args,
+      { WORLD_MEDIA: "", AI_GATEWAY_API_KEY: "" },
+      new AbortController(),
+      capture,
+      launcher,
+    ))
+  )
+    throw new Error(
+      "Playtest golden did not replay. Check the steps and any referee script before painting.",
+    );
 }

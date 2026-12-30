@@ -19,8 +19,9 @@ integration time. A bounded continuation resumes from that time.
 Positive rain intensity wets exposed things. In dry weather the world's bright light band dries
 and warms them, unless the temperature band is cold or freezing. Cold takes heat down one step
 toward cold, freezing one step toward frozen. Rain can coincide with cold. A container or a
-covered place shields its contents from the sky. The world ignores private game rain and sun
-facts. Standing water still acts in a covered place.
+covered place shields its contents from the sky. A clear or unspecified sky follows the world.
+Local rain wets even on bright days. Local sun dries and warms even in cold rain. Standing
+water still acts in a covered place. Only classified materials respond to weather or fire.
 
 Rain and immersion quench unsealed fires before heat spreads. A surviving fire heats its neighbours and can ignite a dry fuel in contact. A newly spread fire
 waits until the next interval to spread again. Tinder, cloth and wood burn through in one, two

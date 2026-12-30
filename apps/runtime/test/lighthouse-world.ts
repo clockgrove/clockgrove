@@ -179,8 +179,12 @@ export async function lighthouseWorld(
     games: tables,
     testOwner,
     factory,
+    paintings,
     uploads = !factory,
   }: {
+    paintings?: (
+      pack: string,
+    ) => Promise<import("../local/world.js").LocalWorldOptions["paintings"]>;
     uploads?: boolean;
     hum?: boolean;
     effects?: boolean;
@@ -199,6 +203,7 @@ export async function lighthouseWorld(
   const checks = await standInMedia(() => words);
 
   const pack = await lighthouse(hum, effects, hearing, art, darkTower, witnesses, tables);
+  const scenes = await paintings?.(pack);
   const logged: string[] = [];
   const games = await mkdtemp(path.join(tmpdir(), "lighthouse-games-"));
   onTestFinished(() => rm(games, { recursive: true, force: true }));
@@ -222,6 +227,7 @@ export async function lighthouseWorld(
           },
         }),
         ...factory,
+        ...(scenes && { paintings: scenes }),
         ...(uploads && {
           playerMedia: checks.playerMedia,
         }),

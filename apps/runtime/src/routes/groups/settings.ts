@@ -74,12 +74,9 @@ async function settings(
         : decodeSettingsTargetRequest(body);
     const metadata = readMetadata(identified.correlationHeader);
     note.ids = { ...input, ...metadata };
-    const context = await server.authenticator.authorize(
-      identified,
-      metadata,
-      right.grant,
-      right.access,
-    );
+    const authorize = () =>
+      server.authenticator.authorize(identified, metadata, right.grant, right.access);
+    const context = await authorize();
     assertContextScope(context, input);
     note.authorization = "authorized";
     let result: object;
@@ -144,6 +141,16 @@ async function settings(
         result = { ...target, muted: await read(target, context) };
       }
     }
+    // A policy or settings read can outlive the membership that authorized it.
+    const current = await authorize();
+    if (
+      current.worldMembershipId !== context.worldMembershipId ||
+      current.personaId !== context.personaId ||
+      !context.privacyCeiling.allowedCategories.every((category) =>
+        current.privacyCeiling.allowedCategories.includes(category),
+      )
+    )
+      throw new AuthorizationRefusedError("settings access changed");
     note.outcome = "read";
     return jsonResponse(result);
   } catch (error) {

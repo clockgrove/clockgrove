@@ -25,6 +25,7 @@ import {
   requestSuccessorIntent,
   resolveVisitorTarget,
   thingName,
+  usableProperty,
   type VisitorMap,
   type VisitorObserver,
   validSpeechText,
@@ -46,7 +47,7 @@ import { deedOfUse, perceiveUse, type RecordedDeed } from "../deeds.js";
 import type { PerceiveRecorded, RecordedVisitorEvent, VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
 import { afterSupportChange, settlingGone } from "../mobility.js";
-import { missingPiece } from "../needs.js";
+import { missingRequirement } from "../needs.js";
 import {
   type Named,
   type VisitorOffer,
@@ -137,11 +138,13 @@ function selectionMenu(context: Context, hints: Hints) {
   const items = candidates(context);
   const tools = items.filter(
     ({ item, objectId }) =>
-      item.toolUses?.includes("strike") && (!hints.toolId || hints.toolId === objectId),
+      usableProperty(current.state, item, "toolUses")?.includes("strike") &&
+      (!hints.toolId || hints.toolId === objectId),
   );
   const targets = items.filter(
     ({ item, objectId }) =>
-      item.targetUses?.includes("strike") && (!hints.targetId || hints.targetId === objectId),
+      usableProperty(current.state, item, "targetUses")?.includes("strike") &&
+      (!hints.targetId || hints.targetId === objectId),
   );
   const objects = new Map<ObjectId, string>();
   for (const target of targets) {
@@ -973,7 +976,7 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     const settled = settleVisitorReferee(context, prepared, answer.reply, act.eventId);
     const { transition } = settled.effect;
     const discovery = "discovery" in settled ? settled.discovery : undefined;
-    const denial = missingPiece(
+    const denial = missingRequirement(
       act,
       transition
         ? { kind: "use", use: "strike", targetId: transition.targetId }

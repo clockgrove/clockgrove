@@ -172,6 +172,19 @@ try {
   );
   run(tasks, tasks);
   run(tasks, []);
+  plant("scripts/cache.mjs", violations.browser[1], () =>
+    plant("untracked.txt", violations.secrets[1], () => {
+      for (const command of ["check:repo", "check"]) {
+        const result = spawnSync("pnpm", [command], { env, encoding: "utf8" });
+        const log = result.stdout + result.stderr;
+        assert(result.status > 0, log.slice(-5000));
+        for (const name of tasks) assert(log.includes("repo:" + name + ": cache "), name);
+        assert(log.includes(violations.browser[2]), log.slice(-5000));
+        assert(log.includes("untracked.txt: " + violations.secrets[2]), log.slice(-5000));
+        assert.doesNotMatch(log, /@clockgrove\/[^:]+:check:/u);
+      }
+    }),
+  );
   plant("README.md", append("<!-- test -->"), () =>
     run(tasks, ["links", "pages", "secrets", "terms"]),
   );

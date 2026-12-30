@@ -2,7 +2,7 @@ import { fromJsonSchema } from "@modelcontextprotocol/server";
 import type { observation } from "../first-moves.js";
 import { guestActions } from "./private-play.js";
 import { defineGuestTool } from "./registry.js";
-import { type Fields, game, object, presents, turnMedia } from "./schema.js";
+import { FILE_WORDS, type Fields, game, object, presents, turnMedia } from "./schema.js";
 import { turnContent } from "./turn-content.js";
 
 defineGuestTool({
@@ -12,7 +12,8 @@ defineGuestTool({
       "look",
       {
         description:
-          "Everything you can act on now: the place, exits, visible things and your inventory (id, name, description), the people here (id, name, kind) and the typed actions accepted now.",
+          "Everything you can act on now: the place, exits, visible things and your inventory (id, name, description), the people here (id, name, kind) and the typed actions accepted now." +
+          FILE_WORDS,
         inputSchema: fromJsonSchema(
           object(
             {

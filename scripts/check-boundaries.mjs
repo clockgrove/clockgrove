@@ -503,9 +503,19 @@ async function assertInPageDependencies() {
       `${source} -> ${target} must be rejected by ${name}`,
     );
   }
-  // These packages are installed transitively by pnpm, rather than direct workspace dependencies.
+  // Resolve the fixtures through their consumers. A copied pnpm store can have
+  // stale hoisted links even when the consumers' own dependencies resolve.
+  const wrangler = createRequire(import.meta.url).resolve("wrangler/package.json");
+  const unenv = createRequire(wrangler).resolve("unenv/package.json");
+  const pg = createRequire(new URL("../apps/runtime/package.json", import.meta.url)).resolve(
+    "pg/package.json",
+  );
+  const pgTypes = createRequire(pg).resolve("pg-types/package.json");
   const installedPackages = {
-    modules: ["node_modules", path.join(repositoryRoot, "node_modules/.pnpm/node_modules")],
+    modules: [
+      "node_modules",
+      ...[wrangler, unenv, pgTypes].map((manifest) => path.dirname(path.dirname(manifest))),
+    ],
   };
   for (const resolution of [options, declarationOptions]) {
     const external = await cruise(

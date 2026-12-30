@@ -33,12 +33,13 @@ export function walkMarks(
   function mark(spaceId: string, direction: Track["direction"], exit?: string) {
     if (visitorFact(policy, spaceId, "footing") !== "soft") return;
     const sky = visitorFact(policy, spaceId, "sky");
-    if (sky === "rain" || (sky !== "covered" && state.weather.rainIntensity > 0)) return;
+    const sheltered = sky === "covered" || sky === "sun";
+    if (sky === "rain" || (!sheltered && state.weather.rainIntensity > 0)) return;
     tracks.push({
       spaceId,
       direction,
       ...(exit && { exit }),
-      ...(sky === "covered" && { covered: true as const }),
+      ...(sheltered && { covered: true as const }),
       size: height === "tall" ? "large" : height === "short" ? "small" : "medium",
     });
   }

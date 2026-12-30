@@ -87,9 +87,11 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
       const look = (await tool("look", { turnMedia: "available" })).structuredContent;
       expect(look.available).toEqual(available);
       const other = await call(origin, "", undefined, {});
-      await turn("pictures", {}, 403, other.token);
-      for (const extra of [{ answer }, { scene: {} }, { lines: ["mine"] }])
-        await turn("pictures", extra, 400);
+      for (const form of available) {
+        await turn(form, {}, 403, other.token);
+        for (const extra of [{ answer }, { scene: {} }, { lines: ["mine"] }])
+          await turn(form, extra, 400);
+      }
       expect(inputs).toHaveLength(0);
       const picture = await turn("pictures");
       expect(picture.content[1].mimeType).toBe("image/png");

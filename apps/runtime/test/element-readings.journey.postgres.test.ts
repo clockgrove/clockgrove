@@ -38,7 +38,7 @@ it("sees softened wax and an empty holder, smells char, senses rain and depth an
       { subject: wax, fact: "heat", value: "hot", status: "sealed" },
       { subject: wax, fact: "material", value: "beeswax" },
       { subject: wax, fact: "wetness", value: "damp", status: "sealed" },
-      { subject: "beacon.hall", fact: "sky", value: "rain" },
+      { subject: "beacon.hall", fact: "sky", value: "clear" },
       { subject: "beacon.hall", fact: "water", value: "shallow" },
       { subject: wood, fact: "heat", value: "charred", status: "sealed" },
       { subject: wood, fact: "material", value: "oak" },
