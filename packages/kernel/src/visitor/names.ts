@@ -41,8 +41,8 @@ export function visitorQuestion(choices: readonly Named[]) {
  * inputs, but project a distinct handle through every reader of this map.
  */
 // package-export
-export function visitorNames(
-  policy: VisitorMap,
+export function visitorNames<P extends VisitorMap>(
+  policy: P,
   current: MobilityState,
   visitor: VisitorObserver,
   spaceId: SpaceId,

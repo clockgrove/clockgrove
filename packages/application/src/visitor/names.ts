@@ -127,14 +127,7 @@ export function namedAct(act: VisitorAct, decision: Decision) {
   ) => {
     if (question) return word;
     if (field === "exit" && part.kind !== "build") {
-      const map = commonsVisitorMap(
-        policy,
-        state.commons,
-        act.personaId,
-        state.simulationTime,
-        spaceId,
-      );
-      const room = lookAsVisitor(map, spaceId, state, current.possessions, act);
+      const room = lookAsVisitor(policy, spaceId, state, current.possessions, act);
       if (!room.ok) return word;
       const ways = exitMatches(room.exits, word);
       if (ways.length > 1) question = visitorQuestion(ways);

@@ -40,10 +40,12 @@ import {
   promisedDenial,
   staysInRoom,
 } from "../characters.js";
+import { ownersOf } from "../commons-map.js";
 import type { VisitorFamily } from "../family.js";
 import { passageHeld } from "../fastenings.js";
 import { seenHidden } from "../knowledge.js";
 import { bearingDenial } from "../lifts.js";
+import { visitorRoomSight } from "../light.js";
 import { bodyKind, bodyOf, thingName, wayDenial } from "../loads.js";
 import type { VisitorMap } from "../map.js";
 import { decideVisitorMobility } from "../mobility.js";
@@ -307,7 +309,22 @@ export function decideOrder(
   if (onLead(state, spaceId, carried).length)
     return declined(`${who} is leading someone, and will not leave them.`);
   // A place nobody can get to is no more known than one there is not.
-  const places = visitorMatches(policy.spaces, asked.place).filter(
+  // A route is not knowledge of a build. Away from a room, a guest can use
+  // the name they saw, even if an owner has since changed it.
+  const commons = state.commons;
+  const known = commons?.rooms.length
+    ? policy.spaces.flatMap((room) => {
+        if (
+          !commons.rooms.some(({ spaceId }) => spaceId === room.id) ||
+          ownersOf(commons, room.id).includes(personaId) ||
+          (room.id === spaceId && visitorRoomSight(policy, spaceId, state, visitor.senses).visible)
+        )
+          return [room];
+        const memory = visitor.senses?.places?.find(({ spaceId }) => spaceId === room.id);
+        return memory ? [{ ...room, name: memory.name }] : [];
+      })
+    : policy.spaces;
+  const places = visitorMatches(known, asked.place).filter(
     (place) =>
       place.id === spaceId ||
       (wayBetween(policy, state, character, carried, spaceId, place.id) &&
@@ -418,7 +435,7 @@ export function decideOrder(
   return {
     ok: true,
     order,
-    says: `${who} ${when} for ${placeName(policy, placeId)}${purpose}.`,
+    says: `${who} ${when} for ${placeName({ ...policy, spaces: known }, placeId)}${purpose}.`,
   } as const;
 }
 

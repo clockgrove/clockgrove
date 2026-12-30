@@ -3,7 +3,6 @@ import type { WorldBehaviorPack, WorldState } from "@clockgrove/domain";
 import {
   ASH_DESCRIPTION,
   ceilingOf,
-  commonsVisitorMap,
   hidesVisitorItems,
   identifiableItem,
   lookAsVisitor,
@@ -172,14 +171,7 @@ export function visitorScene(
   surroundings: VisitorSurroundings,
 ): VisitorScene | undefined {
   const { state, current, spaceId, personaId } = act;
-  // The rooms visitors build, and the town's hours, are part of where one can go.
-  const policy = commonsVisitorMap(
-    act.policy,
-    state.commons,
-    personaId,
-    state.simulationTime,
-    spaceId,
-  );
+  const { policy } = act;
   const look = lookAsVisitor(policy, spaceId, state, current.possessions, act);
   if (!look.ok) return undefined;
   const { lit, describe } = visitorSight(policy, state, act);

@@ -10,7 +10,6 @@ import {
 import {
   type AskedAct,
   bodyKind,
-  commonsVisitorMap,
   DEFAULT_RELATIONSHIP_POLICY,
   decideAskedAct,
   decideVisitorAction,
@@ -147,16 +146,13 @@ function findNamed(act: VisitorAct, character: ObjectId, asked: AskedAct) {
   return missing ?? ({ ok: true, asked: named } as const);
 }
 
-const builtMap = ({ policy, state, personaId, spaceId }: VisitorAct) =>
-  commonsVisitorMap(policy, state.commons, personaId, state.simulationTime, spaceId);
-
 /** The act as the world's rules and the character decide it, all it names found. */
 function judge(
   act: VisitorAct,
   presentPersonas: readonly WorldPersonaId[],
   characterId: ObjectId,
   asked: AskedAct,
-  map = { ...installedMap(act.installed), spaces: builtMap(act).spaces },
+  map = installedMap(act.installed),
 ) {
   const { installed, current, personaId, spaceId, senses, eventId } = act;
   // The way must be one the asker could take: dark, closed and missing ones are refused as to them.
