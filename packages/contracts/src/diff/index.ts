@@ -1,3 +1,4 @@
+import { MAX_ID_OCTETS } from "../bounded-id.js";
 import {
   type BrowserScope,
   decodeBrowserScope,
@@ -408,7 +409,7 @@ export function decodePreviewDecisionComparison(value: unknown): PreviewDecision
 
 function boundedComparisonIds(ids: readonly string[]) {
   const encoder = new TextEncoder();
-  if (ids.some((id) => encoder.encode(id).length > 1024))
+  if (ids.some((id) => encoder.encode(id).length > MAX_ID_OCTETS))
     throw new ContractDecodeError("comparison", "ID exceeds the journal bound");
 }
 

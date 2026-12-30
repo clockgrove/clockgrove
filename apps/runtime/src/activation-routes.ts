@@ -8,7 +8,12 @@ import type {
   ConversationParticipant,
 } from "@clockgrove/application";
 import { MAX_REVOKED_CAPABILITIES } from "@clockgrove/application";
-import { type BrowserScope, ContractDecodeError, decodeBrowserScope } from "@clockgrove/contracts";
+import {
+  type BrowserScope,
+  ContractDecodeError,
+  decodeBrowserScope,
+  MAX_ID_OCTETS,
+} from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 
 export const ACTIVATION_ROUTES = [
@@ -67,7 +72,7 @@ function object(value: unknown, field: string): Record<string, unknown> {
 function keys(value: Record<string, unknown>, allowed: readonly string[]): void {
   if (Object.keys(value).some((key) => !allowed.includes(key))) invalid("fields");
 }
-function text(value: unknown, field: string, max = 1024, empty = false): string {
+function text(value: unknown, field: string, max = MAX_ID_OCTETS, empty = false): string {
   if (
     typeof value !== "string" ||
     (!empty && value.length === 0) ||

@@ -78,6 +78,7 @@ import {
   type PartitionId,
   REPLY_MESSAGE_ID_SUFFIX,
   type ReplySource,
+  replyMessageId,
   resolveDocumentPath,
   type SpaceId,
   type TalkCommandOutcome,
@@ -186,8 +187,9 @@ const SESSION_COLUMNS = `session_id, tenant_id, world_id, timeline_id, partition
 const HAS_SOURCES = `EXISTS (SELECT 1 FROM clockgrove.artifact_references AS sources
     WHERE sources.tenant_id = conversation_messages.tenant_id AND sources.erased_at IS NULL
       AND sources.artifact_id = conversation_messages.content_artifact_id || '${SOURCES_SUFFIX}')`;
+const REPLY_INPUT_ID = `left(conversation_messages.message_id,-${REPLY_MESSAGE_ID_SUFFIX.length})`;
 const REPLY_FIBER = `f.tenant_id=conversation_messages.tenant_id AND f.session_id=conversation_messages.session_id
-      AND f.message_id=left(conversation_messages.message_id,-${REPLY_MESSAGE_ID_SUFFIX.length}) AND conversation_messages.role='actor'
+      AND f.message_id=${REPLY_INPUT_ID} AND conversation_messages.role='actor'
       AND right(conversation_messages.message_id,${REPLY_MESSAGE_ID_SUFFIX.length})='${REPLY_MESSAGE_ID_SUFFIX}'`;
 const MESSAGE_COLUMNS = `session_id, sequence, message_id, role, author_id, voice_mode, grounding,
   content_artifact_id, ${HAS_SOURCES} AS has_sources, ${timestamp("created_at")},
@@ -585,7 +587,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     });
     const commandOf = new Map<string, TalkCommandOutcome>();
     for (const row of commandRows)
-      commandOf.set(`${row.input_message_id}${REPLY_MESSAGE_ID_SUFFIX}`, {
+      commandOf.set(replyMessageId(String(row.input_message_id)), {
         capability: String(row.tool),
         commandId: nullable(row.command_id),
         status: row.status === "succeeded" ? "committed" : "refused",
@@ -1149,7 +1151,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
                      FROM generate_series(1, cardinality(turn.spoken_claims)) AS at)))], 0) END AS heard
               FROM clockgrove.conversation_turn_fibers AS turn
              WHERE turn.tenant_id = $1 AND turn.session_id = $2 AND turn.spoken_sentences IS NOT NULL
-               AND turn.message_id = left(conversation_messages.message_id, -6)) AS aloud ON true
+               AND turn.message_id = ${REPLY_INPUT_ID}) AS aloud ON true
           WHERE tenant_id = $1 AND session_id = $2 AND role = 'actor' AND ${HAS_SOURCES}
             AND message_id NOT IN (SELECT clockgrove.media_forgotten_replies($1, $2))
             AND aloud.heard IS DISTINCT FROM 0
@@ -3159,7 +3161,7 @@ export class PostgreSqlConversationStore implements ConversationStore {
     checkpoint: () => Promise<TurnFiber | undefined>,
   ): Promise<TurnFiber | undefined> {
     const { scope, sessionId, messageId } = request;
-    const replyId = `${messageId}${REPLY_MESSAGE_ID_SUFFIX}`;
+    const replyId = replyMessageId(messageId);
     const sequence = count + 1;
     const replyArtifact = attempt.replyArtifact;
     return this.transaction(participant, async () => {
@@ -3348,9 +3350,14 @@ export class PostgreSqlConversationStore implements ConversationStore {
     const rows = await this.transaction(participant, async () => {
       const found = await this.client.query(
         `SELECT ${MESSAGE_COLUMNS} FROM clockgrove.conversation_messages
-          WHERE tenant_id = $1 AND session_id = $2 AND message_id IN ($3, $3 || '${REPLY_MESSAGE_ID_SUFFIX}')
+          WHERE tenant_id = $1 AND session_id = $2 AND message_id IN ($3, $4)
           ORDER BY sequence`,
-        [request.scope.tenantId, request.sessionId, request.messageId],
+        [
+          request.scope.tenantId,
+          request.sessionId,
+          request.messageId,
+          replyMessageId(request.messageId),
+        ],
       );
       const turn = await this.client.query(
         `SELECT ${TURN_COLUMNS} FROM clockgrove.conversation_turns AS turn
