@@ -216,6 +216,7 @@ export interface LocalWorldOptions {
   readonly playerMedia?:
     | {
         settings: import("../src/player-media-intake.js").PlayerMediaSettings;
+        executable?: string;
         slot?: { fetch(request: Request): Promise<Response> };
         bucket?: R2BucketLike & R2ObjectEraser;
         asset?: (id: string) => Promise<Response>;
@@ -480,6 +481,7 @@ export async function runLocalWorld(
                 reserve: () => spend?.reserveMedia(files.settings.limitMicrousd),
               }
             : undefined,
+          files.executable,
         ),
       });
     const assets = files && !files.asset ? await packMediaFiles(pack) : [];
