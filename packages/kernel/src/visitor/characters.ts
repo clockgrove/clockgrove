@@ -283,10 +283,13 @@ export function residentWay(
   },
 ) {
   const from = character.spaceId;
+  const leader = walkers[0];
+  if (!leader) return undefined;
+  // The lead holder supplies the required item. Empty hands count everything crossing.
   const takes = (exit: Exit) =>
-    walkers.every(({ body, cargo, own }) => {
+    !exitDenial(state, from, exit, exit.way?.emptyHanded ? (all ?? leader.cargo) : leader.own) &&
+    walkers.every(({ body, cargo }) => {
       if (climbDenial(policy, body, exit)) return false;
-      if (exitDenial(state, from, exit, exit.way?.emptyHanded ? cargo : own)) return false;
       if (!policy.carrying) return true;
       // They bear it already, so only the way is judged, with all that crosses it at once.
       const bearer = { ...bodyOf(policy, bodyKind(body)), hands: Number.POSITIVE_INFINITY };
