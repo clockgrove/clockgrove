@@ -9,8 +9,6 @@ Public Say is a separate command.
 The [developer CLI](../runbooks/runtime.md#developer-conversation-cli) uses those routes on the
 `cli` [channel](channels.md).
 
-[word-budget]: # (55)
-
 ## Authority
 
 Every route is `POST`, version 1, with the scope (tenant, world, timeline, space) in the body and a
@@ -34,8 +32,6 @@ An active fork uses its own committed membership, persona and conversation ceili
 session requires observing the actor and materializes the partition at the verified fork cut
 when needed. Reopening a thread resumes its branch session. Messages, runs and lists stay in the
 requested timeline. Archived branches refuse conversation requests.
-
-[word-budget]: # (177)
 
 ## Sessions, messages and turns
 
@@ -76,8 +72,6 @@ answer from admitted memories. The scripted route answers questions ending in `?
 or `I don't know.` without any, each with [its source](answer-grounding.md#how-a-speaker-knows). It marks withheld memories; other inputs keep
 the count reply and fixture directives.
 
-[word-budget]: # (371)
-
 ## Channel threads
 
 Create takes optional `channel` (an opaque handle) and `threadId`. An explicit thread is
@@ -85,8 +79,6 @@ scoped to the participant, tenant, world and timeline, and binds to one session.
 that session's actor; it cannot switch actors or revive a deleted session. Without a thread ID,
 create opens a new session. Session responses include optional `threadId`. Talk takes optional
 `ingress` metadata; see [inbound envelope](channels.md#inbound-envelope).
-
-[word-budget]: # (66)
 
 ## Talk and Say
 
@@ -126,8 +118,6 @@ An entity in another frame does not hear. The receipt names only entities of the
 authorized space, none for a speaker outside it or a refused resolution. No occlusion or access rule
 applies. The speech enters no observer's perception or memory.
 
-[word-budget]: # (315)
-
 ## Storage, limits and retention
 
 Message and title text are never in the conversation tables. Each is a `conversation`-class
@@ -160,8 +150,6 @@ hides a session and its messages from every route and refuses new messages. Rows
 until the data key is crypto-shredded (`db/retention.json`); its moderation judgements are deleted at
 once, bar a case's [evidence](decision-shadow.md#retention).
 
-[word-budget]: # (250)
-
 ## Safety rules
 
 A world may enable safety rules (`SAFETY_RULES`,
@@ -176,8 +164,6 @@ covers Say, Talk and `conversations/create`.
 The rule checks the token's verified fact before any model call. Watching (connection tickets, the
 scene stream) and other routes send no free text and are not gated.
 
-[word-budget]: # (100)
-
 ## AI disclosure
 
 With the pack's `clockgrove.ai-disclosure-policy`, every session view carries `aiDisclosure`
@@ -187,8 +173,6 @@ the session starts. The first actor message of each later 3-hour period from the
 `protocol` is the policy version; `text` and the warning that companion chatbots may not suit some
 minors are world data. Without the policy none is sent. Caretaker messages never carry one.
 
-[word-budget]: # (78)
-
 ## Crisis referral
 
 A person's Talk message the engine judges as self-harm intent carries `referral`
@@ -197,15 +181,11 @@ receipt, stream receipt line and transcript. The message is still delivered. `pr
 world's referral policy version; `text` and `resource` are its configured data, which clients
 render. Actor messages never carry one.
 
-[word-budget]: # (57)
-
 ## Governed outbound boundary
 
 Every reply passes the [delivery boundary](channels.md#governed-outbound-delivery). A Talk authorizes
 its own reply only and never opts the member into proactive delivery. The reply's delivery commits
 with the turn; exact retries reuse the stored request and receipt.
-
-[word-budget]: # (40)
 
 ## Research service dispositions
 
@@ -217,5 +197,3 @@ is a runtime status: clients show it without the actor's portrait or voice. The 
 the reason; the turn still completes.
 
 See the [shared grounding contract](answer-grounding.md).
-
-[word-budget]: # (71)

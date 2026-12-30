@@ -16,5 +16,3 @@ token is fresh: keep it in memory only and store just `gameId`. Refusals: 401 `u
 ("This world does not trust the caller."), from `start_game` too; 403 `not-host` ("Only the program
 that started this game can resume it."), also for unknown, expired or another program's games; 409
 `game-finished` ("This game has ended."). Without the header a caller is an ordinary guest.
-
-[word-budget]: # (198)

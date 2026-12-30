@@ -5,8 +5,6 @@ something true, or lie. Rules pick the stance and the line; no model decides to 
 Only the character's own words can be false. What the world shows a player never is. The rules are in
 `packages/domain/src/stances.ts` and the act is in `src/world/stances.ts`.
 
-[word-budget]: # (75)
-
 ## What a pack declares
 
 `stances` in the world behaviour policy holds `schemaVersion: 1`, `subjects` and `characters`.
@@ -41,8 +39,6 @@ closed. A character tells a subject it has no stance for and has a belief on: it
 claims it believes `say`, and its `closed` line, or a plain one, serves when the subject is closed. A
 subject it has no belief on is ordinary talk.
 
-[word-budget]: # (315)
-
 ## What a message says
 
 With models on, Talk asks the actor route once to match the message against numbered subjects and
@@ -60,8 +56,6 @@ counts. All a message says is heard; the reply speaks to the first four subjects
 their lines pass 1,500 characters. Other wordings raise nothing, and the character talks as it always
 does. A right guess is as good as knowledge.
 
-[word-budget]: # (125)
-
 ## What the character answers
 
 1. A true claim ends the stance if `ends.heard` is `"any"` or names it. It ends for that subject
@@ -76,8 +70,6 @@ with them. In a private world it closes to everyone. A falsehood said again in w
 to them too. Any of them may bring the truth and open it for all. No closing lapses: a world keeps up
 to 64 records for each character and subject, and past that they merge, so one person's truth may
 open it for others. Where none can merge, the subject closes to everyone.
-
-[word-budget]: # (190)
 
 ## The record
 
@@ -97,16 +89,12 @@ route’s model name for a model match.
 `unanswered` holds what it heard of subjects the reply left out. It never holds the player's own words. Command results and `why` say only who answered. The journal
 keeps the event whole.
 
-[word-budget]: # (145)
-
 ## Talk
 
 Talk answers a message that raises a subject with the author's lines, with or without a model. While
 a character keeps, dodges or lies, its memories about the subject's `about` reach no prompt, and it
 does not say that it holds something back. When a crisis referral is the reply, the character hears the
 message and says nothing, and the record says so. The simulator's questions follow the same rules.
-
-[word-budget]: # (80)
 
 ## What the pack check refuses
 
@@ -121,5 +109,3 @@ A pack is refused, with the path at fault, when:
 
 The check compares only what is declared. Whether a line's words say more, less or the opposite is the
 author's to get right.
-
-[word-budget]: # (140)

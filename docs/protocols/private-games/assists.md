@@ -34,5 +34,3 @@ keyed by hint and discovery state, so a repeat in the same state, resume, copy a
 ask again. Journal reads show the request as `{kind: "hint-request"}` only. With no decision
 model, a spent budget or a failed call, the name screen decides and nothing is recorded.
 Walkthrough suggestions are never asked about.
-
-[word-budget]: # (420)

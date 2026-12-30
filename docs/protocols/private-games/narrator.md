@@ -12,5 +12,3 @@ const voice = selectNarratorVoice(answer.narrator, preferredId);
 
 Keep the preference local to the [player](../../world-and-play.md#player). A missing or unknown ID selects the pack's
 default. Use the voice only for presentation. All facts come from the rest of the answer.
-
-[word-budget]: # (69)

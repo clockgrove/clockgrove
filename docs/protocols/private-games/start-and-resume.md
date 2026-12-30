@@ -20,5 +20,3 @@ restarts that interval, including a refused action. At the next authenticated pr
 access in that world, the server deletes expired games and their journals before serving
 the request. Inspection by another viewer does not extend the lifetime. Expired games
 receive the same responses as unknown games.
-
-[word-budget]: # (249)

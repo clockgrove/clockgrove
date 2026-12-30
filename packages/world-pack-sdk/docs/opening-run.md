@@ -25,5 +25,3 @@ Pack check repeats the runs. Authors cannot supply outcomes or memories.
 
 The declaration changes the pack's content hash. It leaves the seed projection at genesis.
 Omit `openingRun` for an ordinary birth. The visitor policy's `opening` text is independent.
-
-[word-budget]: # (225)

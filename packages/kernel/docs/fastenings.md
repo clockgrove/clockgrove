@@ -60,8 +60,6 @@ The last trail per space lasts one simulation day. A new walk replaces it.
 Rain washes exposed ground. Covered ground stays dry and a rainy sky never
 takes a print. The movement record carries the tracks so replay needs no pack.
 
-[word-budget]: # (116)
-
 Examining a place or thing can also reveal broken holds by touch. A place
 reading names only what the observer can identify and otherwise reports
 marks on something or on a passage.

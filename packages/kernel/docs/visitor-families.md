@@ -3,8 +3,6 @@
 What a visitor can do in a living world is a file per family of act (carrying, speech), so features
 merge side by side.
 
-[word-budget]: # (29)
-
 ## Where things are
 
 | File | What it holds |
@@ -23,16 +21,12 @@ The application's `act.ts` is one act's locked state and its answers. The kernel
 scenes. `world.ts`, `world-command.ts`, `visitor-command.ts` and
 `shared-play.ts` keep entry points and wiring.
 
-[word-budget]: # (148)
-
 ## Using a thing
 
 Check the resolved, reachable thing with `isAsh` before using its original properties.
 Both offers and decisions use `usableResource`, `usableCondition`, `usableProperty` and `usableFact`.
 The family check rejects raw reads. Only amounts can read the residue count for
 physical division. Replay carries the ash reading and fuel to each part.
-
-[word-budget]: # (54)
 
 ## Adding a family
 
@@ -50,13 +44,9 @@ physical division. Replay carries the ash reading and fuel to each part.
 Families that share a command or event type, as commons, plots and trades do, are asked by `order`,
 then by id.
 
-[word-budget]: # (88)
-
 ## What the check refuses
 
 `scripts/check-visitor-families.mjs`, part of `pnpm check`, names the file when it exports
 no family of its name, families share an id, a family is in one package only, a family reaches another
 or an entry file, an application family bypasses `offersFrom`, or a rule goes into an entry file
 or a look's builder.
-
-[word-budget]: # (52)

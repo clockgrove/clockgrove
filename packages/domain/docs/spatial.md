@@ -4,8 +4,6 @@ The domain owns the pure spatial vocabulary. Routing, the spatial index and comm
 in the kernel ([spatial movement](../../kernel/docs/spatial-movement.md)). All coordinates are
 fixed-point `bigint`.
 
-[word-budget]: # (28)
-
 ## Spatial encoding choices
 
 - Coordinates and transform coefficients are signed `bigint` values branded `FixedPoint`.
@@ -23,8 +21,6 @@ fixed-point `bigint`.
 
 Renderer nodes, tiles, navmesh polygons and provider placement are optional, non-canonical
 references. They never replace object, subject or actor-process IDs.
-
-[word-budget]: # (169)
 
 ## Regions, anchors and movement records
 
@@ -79,8 +75,6 @@ lineage disagrees. `movement.portal-crossed` and new portal steps need the porta
 
 Region and graph collections are optional state fields.
 
-[word-budget]: # (423)
-
 ## Semantic hierarchy and dwell
 
 The semantic place hierarchy is separate from containment, portals and region geometry. A region's
@@ -126,5 +120,3 @@ declares a dwell, the time is exactly one dwell after `enteredAt`, and `remainsI
 
 `isArrivalExit` names the exit a movement reports at completion for a region its last waypoint lies
 inside.
-
-[word-budget]: # (410)

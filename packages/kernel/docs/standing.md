@@ -22,5 +22,3 @@ For a two-person lift, name a different persona here and use the same object han
 The first rousing event takes precedence except for automatic follow during absence. The body retains the reason and ending event or command until replacement. Each response cites the instruction event as its cause. The transaction checks current membership and ordinary visitor rules again. A refusal ends the instruction.
 
 On either clock, the step considers instructions in visitor key order. Each successful follower can lead others once in that step. Responses cost no extra time and retain ordinary reactions, schedules and perception. Replay folds recorded facts without rerunning instructions.
-
-[word-budget]: # (400)

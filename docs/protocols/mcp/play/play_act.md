@@ -37,8 +37,6 @@ Each call delivers what the player perceived since the last: [descriptions](../.
 (`{category, text|speech, eventIds}`; joins and moves add `personId` and `placeId`). Acts that are not `committed`,
 recaps, hints and `play_why` consume none of it.
 
-[word-budget]: # (202)
-
 ## Acting without a model
 
 For `hide`, use the cover's `target`. For `shove`, use the resident's `characterId`
@@ -59,8 +57,6 @@ left or stepped out of play carried last. Its contents go with it. It returns to
 container if that still lies there unheld with room. Joint loads, unknown finds and what
 someone holds for another cannot be called. Its holder and whoever sees it go or return are told.
 The usual undo and time rules apply.
-
-[word-budget]: # (100)
 
 ## Acts given ahead
 
@@ -105,5 +101,3 @@ handle [amounts](../../../../packages/domain/docs/amounts.md#visitors), pour and
 [materials](../../../../packages/kernel/docs/elements.md), and say
 [whose a thing is](../../../../packages/domain/docs/ownership.md). `show`, `pass` and `play-piece` do what they
 say with a [private piece](../../../../packages/domain/docs/private-holdings.md#acts) the player holds.
-
-[word-budget]: # (26)

@@ -4,8 +4,6 @@ What a character believes someone did, how sure it is, who told it, and what it 
 held one way: as [beliefs](beliefs.md) in its private `BeliefRevised` records. There
 is no other store.
 
-[word-budget]: # (39)
-
 ## What a deed is
 
 `deedOfEvent` reads each committed event, [acts on beliefs](belief-acts.md) too, against the state
@@ -36,8 +34,6 @@ What goes along inside a moved thing, or is used up with another to
 [make something](../../domain/docs/amounts.md), is a deed of its own whose ID also hashes the
 thing's, seen only clearly, and not in a visitor's shut container. Dividing an amount is no deed.
 `part` marks some of a thing, the rest still there; `allowed`, that the owner had said yes, so regard does not move. A doer believes nothing of its own deed.
-
-[word-budget]: # (322)
 
 ## The belief
 
@@ -73,8 +69,6 @@ fact the surer account stands and keeps its own source, and an owner goes with t
 of, and a sound counts only if surer than any place held; a person replaces a height, and a height nobody. Of two people, the surer wins. A deed believed
 is never undone by a doubt. What repairs it is another deed.
 
-[word-budget]: # (381)
-
 ## Telling
 
 [`social.tell`](tell.md) carries a deed: `subjectId` is its ID, `relation` its kind, and `deed` what
@@ -83,8 +77,6 @@ deed and its doer no surer than `floor(min(testimonyConfidence, the teller's own
 / 10000)`, under the teller's name, and each fact the teller repeats no surer than the teller's own.
 Word worth 0, or not perceived in full, changes nothing. A teller that holds no such belief is as
 convincing as an honest one.
-
-[word-budget]: # (91)
 
 ## Regard
 
@@ -108,8 +100,6 @@ Both fade evenly over `fadesOverMs` from the first identification. `null` holds 
 
 An actor that keeps no relationships welcomes everyone.
 
-[word-budget]: # (151)
-
 ## Answers and choices
 
 - An `ask` or in-page `talk` naming who speaks (`from`) is met by `response`, and the character
@@ -119,8 +109,6 @@ An actor that keeps no relationships welcomes everyone.
 - `learnedCognition` treats a thing its actor believes taken or broken whole as `contradicted`, so a
   hungry character looks elsewhere, until it sees the thing returned or meets it. Being told
   its use does not undo it.
-
-[word-budget]: # (106)
 
 ## The policy resource
 
@@ -149,8 +137,6 @@ The defaults are the private game's rules for word of deeds (`packages/simulator
 - A week, 604800000 ms: that game eased 100 a turn, and a world has no turns. The default
   relationship policy decays weekly too.
 
-[word-budget]: # (220)
-
 ## Encounter choices
 
 In a deed policy, `encounters` enables any subset of these independent choices.
@@ -177,8 +163,6 @@ In a deed policy, `encounters` enables any subset of these independent choices.
 Speech respects promises of silence. Trust floors follow the reference game.
 Choices use simulation time.
 
-[word-budget]: # (235)
-
 ## Guarded pickups
 
 A guard can stop visitors and residents taking the guard’s belongings only
@@ -189,8 +173,6 @@ they have allowed can handle their belongings. Refusals reveal no belief or sour
 The command reads evidence under the partition lock, independently of scheduled
 decisions. Guarding begins after the owner remembers a wrong against their
 property, so it cannot prevent the original theft.
-
-[word-budget]: # (85)
 
 ## Requests for help
 
@@ -205,8 +187,6 @@ Authors may supply either or both lines on the deed policy, for example
 `"lines": {"refuse": "No, I cannot trust you.", "question": "Was that you earlier?"}`.
 Omitted questions refer to the kind of deed without naming anyone.
 
-[word-budget]: # (115)
-
 ## Asking for discretion
 
 A visitor can ask a visible resident here to keep quiet about the visitor's own
@@ -219,8 +199,6 @@ ordinary learned decision limit per resident. The resident agrees on a welcome a
 evidence. A `visitor.quiet` fact records agreement for the attributed persona
 on the resident. An agreement stands even if regard later changes. Player conversations
 withhold deeds attributed to that persona and their handling episodes.
-
-[word-budget]: # (108)
 
 ## Living meetings
 
@@ -241,8 +219,6 @@ told that" when someone else named the culprit, and calls a thing nobody can
 name "something". The resident's `warned` entry holds the latest such wrong of
 each culprit, so none is repeated. An older wrong learned later stays unsaid.
 
-[word-budget]: # (170)
-
 ## Reading force marks
 
 With a deed policy, a resident arriving by `character.go` can notice a broken
@@ -251,8 +227,6 @@ it, whether lit there or carried in. It suspects force at two thirds of sight co
 The belief dates from discovery and refers to the original event. A visible
 fresh trail suggests height, even as the resident's own steps replace it.
 Neither clue identifies a person.
-
-[word-budget]: # (85)
 
 ## Forced doors
 

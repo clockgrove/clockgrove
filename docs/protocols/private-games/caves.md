@@ -30,5 +30,3 @@ nothing to explain answers 404 `unknown-event`. A retried `actionId` the game al
 one still being chosen, answers 409 `duplicate-action` before any character is asked. When another turn is stored while
 a character chooses, the action is refused with `board-changed` and nothing changes. A
 character's speech and acts are perceived by every visitor in its place.
-
-[word-budget]: # (401)

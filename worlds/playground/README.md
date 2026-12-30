@@ -11,8 +11,6 @@ Under `pnpm dev:world --pack worlds/playground` the owner can Talk to the rock. 
 ceiling holds the `conversation` category. The pack declares no model, so the runtime's scripted
 conversation fixture answers and no model key is needed.
 
-[word-budget]: # (100)
-
 ## Contents
 
 - space `playground.plane` (one rectangular region);
@@ -29,8 +27,6 @@ conversation fixture answers and no model key is needed.
 
 The manifest lists no assets; a client that draws this world brings its own.
 
-[word-budget]: # (112)
-
 ## Scenario
 
 `scenarios/weathered-rock.json` (golden `goldens/weathered-rock.json`) submits one weather command
@@ -46,5 +42,3 @@ through the rock's `playground.voice` binding and two commands that binding refu
   units;
 - `playground.drizzle` fires at 120000 and its weather command commits;
 - replay reproduces the final state.
-
-[word-budget]: # (138)

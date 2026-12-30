@@ -4,8 +4,6 @@ Anything can come in an amount: twenty logs, forty sheep, a purse of coin. An am
 with a count, `resource: {kind, quantity}`, so it costs the same whatever the count. `food` and
 `water` are built in and follow the same rules. The engine names no other kind.
 
-[word-budget]: # (52)
-
 ## Declaring kinds
 
 Optional `WorldBehaviorPolicy.amounts` is `{schemaVersion: 1, kinds, recipes?}`, at most 64 of each.
@@ -27,8 +25,6 @@ Optional `WorldBehaviorPolicy.amounts` is `{schemaVersion: 1, kinds, recipes?}`,
 A recipe is `{id, name, uses: [{kind, quantity}], makes: {kind, quantity}}`. `validateAmounts` refuses
 an unknown kind or archetype at its field. A world that holds a kind it does not declare is refused
 (`amounts.state-matches-policy@1`).
-
-[word-budget]: # (204)
 
 ## Acts
 
@@ -52,8 +48,6 @@ kind. These are new, each by whole units:
   `lifecycle.died` says how many as `lost: {kind, quantity}`.
 - `resource.quantity-conservation@1` balances every kind against the journaled events.
 
-[word-budget]: # (220)
-
 ## Rules over world time
 
 A [declared process](ecology.md#declared-process-inventory-causes) may take a turn of `amount.settle`:
@@ -65,8 +59,6 @@ unit goes. The light stays out until refuelled and lit again. A rule takes what 
 `amount.settled.short` says how much was lacking. Only the process itself may send the command, at its
 own time, so a month settled at once equals one lived through.
 
-[word-budget]: # (87)
-
 A resource may declare a positive `capacity`. Joins leave the excess at the source (an
 indivisible amount must fit whole). A scheduled `make` fills only the remaining room.
 A burning resource may declare `lightNotices: {lowAt, low, out}`. Visitors who can see
@@ -74,8 +66,6 @@ the flame see `low` on the first burn at or below the positive threshold and `ou
 on extinction, which takes precedence. Pouring the last fuel into another holder
 extinguishes the flame immediately. Adding fuel clears `lowReported`. A visitor lit
 through an opening who cannot identify the lamp sees only dimming or the onset of darkness.
-
-[word-budget]: # (96)
 
 ## Visitors
 
@@ -93,15 +83,11 @@ does, and `consume` one. The group is never marked or broken. Consuming the last
 stays, empty, even if made. A `hit` instead [breaks or cracks one](../../kernel/docs/breakage.md#groups-and-stores).
 A cracked unit, or one mended heavier, joins no others and takes no more.
 
-[word-budget]: # (150)
-
 ## What a look says
 
 `amountInWords` says one, two, a few (3 to 5), several (6 to 9), the nearest ten, and from 100 too
 many to count. Only the holder is told the number (`counted`), if they can
 [count](../../kernel/docs/examining.md#what-is-told) it.
-
-[word-budget]: # (41)
 
 ## Clashes
 
@@ -134,5 +120,3 @@ for no draw.
 
 The receipt gives both losses with pressure, protection and the extra loss flag. Those who
 see or hear the clash learn the losses. Others can hear a witness tell it by ordinary speech.
-
-[word-budget]: # (235)

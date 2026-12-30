@@ -50,5 +50,3 @@ A Windows checkout needs git's `core.symlinks` for the links.
 ## Who changes skills
 
 Skill changes are maintainer pull requests. An agent may draft one from evidence, but a draft never governs its own review or a run already in progress.
-
-[word-budget]: # (440)

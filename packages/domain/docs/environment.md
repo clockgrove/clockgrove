@@ -28,5 +28,3 @@ Without one, encodings and hashes are unchanged.
 `weather.transitioned` update the record at its boundary; `weather.transitioned` also sets
 `weather.rainIntensity`. `exposure.threshold-crossed` changes no physical field. The kernel emits
 them.
-
-[word-budget]: # (240)

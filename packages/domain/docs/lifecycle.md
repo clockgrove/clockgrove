@@ -18,8 +18,6 @@ plus `archetypes`, a nonempty list of unique pinned archetype ids (`id@version`,
 `WorldEntity.archetypeId`). No archetype is in two kinds. An actor whose archetype is in no kind
 keeps an entry frozen at stage 0: it never ages, dies by lifecycle, gestates or conceives.
 
-[word-budget]: # (182)
-
 ## State
 
 `WorldState.lifecycle` exists exactly when policy enables lifecycle. Scenarios admit 12,800
@@ -28,8 +26,6 @@ back refused residents even when full and retain distinct household IDs after de
 
 Births alone create optional `lineage` (1 to 102,400 dead entries in object ID order,
 each with `archetypeId` and `death`, without `gestation`). Scenarios cannot supply it.
-
-[word-budget]: # (80)
 
 ## Functions
 
@@ -44,8 +40,6 @@ each with `archetypeId` and `death`, without `gestation`). Scenarios cannot supp
 | `removableLifecycleDead(state)` | the dead (death record, status `dead`) named nowhere else in the state but their own entity, wellbeing entry and lifecycle record |
 | `moveDeadToLineage(state)` | moves those dead from `entities`, wellbeing and `entries` into the lineage, then drops the earliest lineage dead that no entry names as parent or co-parent until it fits |
 
-[word-budget]: # (176)
-
 ## Events
 
 `reduceWorldEvent` applies six version-1 events; the kernel emits them.
@@ -58,5 +52,3 @@ each with `archetypeId` and `death`, without `gestation`). Scenarios cannot supp
 | `lifecycle.stage-changed` | `{objectId, stageIndex, stageName}` | sets the stage |
 | `lifecycle.died` | `{objectId, cause, health, lost?}` | empties a [group](amounts.md#acts) of the `lost` units, sets Lifecycle status `dead`, records the death, clears any gestation |
 | `lifecycle.successor-intended` | `{objectId, successorId, rule}` | nothing |
-
-[word-budget]: # (172)

@@ -22,8 +22,6 @@ fence; an adapter never deletes a tombstone or reactivates a reference. Keep old
 until their rows are retired or re-encrypted. Never compose a memory store in production, or put
 plaintext in events, run evidence, logs, traces, prompts, R2 keys or Durable Object names.
 
-[word-budget]: # (194)
-
 ## PostgreSQL secret provider
 
 `packages/persistence/src/postgres-mcp-secrets.ts` implements the storage port in its own schema.
@@ -36,5 +34,3 @@ The provider holds one pinned session and an exclusive scope lock; opening it fe
 reference in that scope, so operators reconnect credentials after a restart. Never open one per
 request. A competing provider fails while the lock is held; a connection error makes it unusable. Role
 provisioning is in the [database runbook](../../runbooks/database.md#mcp-secret-provider-prerequisite).
-
-[word-budget]: # (121)

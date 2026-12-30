@@ -16,13 +16,9 @@ interface WorldPackPorts {
 hostile data too, returns `{ ok: false, error: { code, path, message } }`.
 `buildWorldPack` validates the pack's source; `pack build` and a world's birth check the seeded world.
 
-[word-budget]: # (91)
-
 ## Subsystem contracts
 
 Each subsystem's contract is a file in [docs](docs/), named by subject.
-
-[word-budget]: # (14)
 
 ## Not done here
 
@@ -30,5 +26,3 @@ This package does not install packs, create worlds or apply migrations. Genesis 
 `seedGenesis` in `@clockgrove/simulator`. Runtime provisioning builds the pack here, runs genesis
 and records the installation
 ([Durable world provisioning and readiness](../../docs/runbooks/runtime.md#durable-world-provisioning-and-readiness)).
-
-[word-budget]: # (37)

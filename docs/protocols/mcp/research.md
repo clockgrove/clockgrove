@@ -24,5 +24,3 @@ and run steps link message, turn, run, call, grant, effect and result. See
 [run evidence](../runs.md#research-evidence) and the
 [operator procedure](../../runbooks/runtime.md#external-effects-recovery). CI and local proofs
 use scripted models only.
-
-[word-budget]: # (193)

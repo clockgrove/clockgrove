@@ -31,8 +31,6 @@
 - `BUNDLE_HASH_MISMATCH` at `bundle.bundleHash`: the recorded hash differs from the recomputed one.
 - `BUNDLE_FIELD_MISMATCH` at `bundle.<field>`: the field differs from a fresh re-seeding.
 
-[word-budget]: # (298)
-
 ## `runScenario`
 
 Input-shape paths are rooted at `input` (`input`, `input.<extra>`, `input.scenario`). Refusals inside the
@@ -65,5 +63,3 @@ A failing assertion or a non-equivalent variant is recorded in the bundle, never
 defect is rethrown, never reported as a refusal. `seedGenesis` flags one with `defect: true`, only on its
 `MALFORMED_INPUT` at `input` catch-all, and `runScenario` rethrows it. Never tell a defect from a refusal
 by its message.
-
-[word-budget]: # (322)

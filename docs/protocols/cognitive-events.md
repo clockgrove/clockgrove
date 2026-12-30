@@ -7,8 +7,6 @@
 Cognitive events record what one actor perceived, remembers, took as evidence or believes. They are
 actor-relative, never world truth: only physical events establish world facts.
 
-[word-budget]: # (46)
-
 ## Event types
 
 The journal registry (`JOURNAL_EVENT_REGISTRY`, `packages/application/src/event-registry.ts`) holds
@@ -33,8 +31,6 @@ refused (`cognitive-schema-version`), never read or converted.
 `JOURNAL_EVENT_TYPES`, the list an actor may subscribe to, excludes the cognitive types. Private
 cognition is never broadcast.
 
-[word-budget]: # (186)
-
 ## Required provenance
 
 `payload.provenance` has exactly these members:
@@ -49,8 +45,6 @@ cognition is never broadcast.
 | `modelVersion` | The model that proposed it, or `none` for a deterministic step |
 
 `decodeCognitiveProvenance` decodes it. `cognitiveEventProblem` names the first rule an event breaks.
-
-[word-budget]: # (108)
 
 ## PerceptionRecorded body (version 2)
 
@@ -95,8 +89,6 @@ share resolver version and event-time inputs.
 After command commit, the world's system principal records perceptions and resulting episodes
 ([runtime runbook](../runbooks/runtime.md)).
 
-[word-budget]: # (187)
-
 ## EpisodeRecorded body (version 2)
 
 | Member | Meaning |
@@ -113,8 +105,6 @@ After command commit, the world's system principal records perceptions and resul
 | `participants` | The event's actor and target, as perceived |
 
 `decodeEpisodeRecorded` decodes it; a malformed body is refused as `cognitive-provenance-missing`.
-
-[word-budget]: # (132)
 
 ### Formation and the salience policy
 
@@ -141,8 +131,6 @@ version 2 added the empty-arrival weight. So an actor arriving at the empty hold
 4 and forms a `direct` episode with the holder, which contradicts its belief that the holder
 relieves hunger ([evidence](../../packages/kernel/docs/beliefs.md#evidence)); a witness scores 2.
 
-[word-budget]: # (243)
-
 ### The episode validator
 
 `episodeRefusal` validates every episode in the transaction that writes it. A refusal throws
@@ -163,8 +151,6 @@ An episode of an experience the actor already remembers (same ID or same source 
 nothing. `PostgreSqlPerceptionStore.proposeEpisode` answers status `linked` with the first episode's
 ID, whatever ID that one was recorded under.
 
-[word-budget]: # (187)
-
 ### Rebuild
 
 `rebuildActorCognition` (`packages/application/src/world-perception.ts`) replays live from birth,
@@ -175,8 +161,6 @@ episodes and beliefs in stream order, then the relationship revisions in event-I
 the same revisions hash identically when the live pass appends them by command and the rebuild
 appends them by replay page. What consolidation revised is taken as recorded, not recomputed, after
 the last perception its actor had by then, so later revisions build on it.
-
-[word-budget]: # (106)
 
 ## BeliefRevised body (version 2)
 
@@ -202,8 +186,6 @@ ID and writes nothing. Two worlds built from one pack give different belief IDs.
 one world share a belief ID but differ in revision event IDs.
 
 `decodeBeliefRevised` decodes it; a malformed body is refused as `cognitive-provenance-missing`.
-
-[word-budget]: # (253)
 
 ### Recording revisions
 
@@ -233,8 +215,6 @@ its latest revision, event ID, confidence, status and payload. Its policies admi
 its own revision, in the same transaction, from the same principal. A trigger keeps the key fixed
 and lets the revision only move forward. No row is deleted. Taking each belief's highest revision
 from the journal rebuilds it.
-
-[word-budget]: # (246)
 
 ### The search projection
 
@@ -275,8 +255,6 @@ speech (with speaker), player names and ways JSON-quoted after a no-authority ma
 A whisper only seen or reduced detail gives none. [Brought words](player-media.md#its-words)
 stay erasable.
 
-[word-budget]: # (285)
-
 ### Pass failure and timing
 
 The physical world never waits on the pass: the command has committed before it starts.
@@ -305,8 +283,6 @@ belief policy as `beliefPolicyOf` does in the scenario engine:
   revision and runs no learned read.
 - A world with no perception policy records and reads no beliefs and runs no extra statement.
 
-[word-budget]: # (248)
-
 ## RelationshipRevised body (version 1)
 
 Relationships are directed subjective ties with a closed `RELATIONSHIP_TYPES` vocabulary. Objective
@@ -332,8 +308,6 @@ Event IDs prefix the SHA-256 of canonical `[relationshipId, timelineId, revision
 `cognitive-provenance-missing`. Ties grant no authorization. See the
 [kernel policy](../../packages/kernel/docs/relationships.md) for death and decay.
 
-[word-budget]: # (248)
-
 ### Recording relationships (issue 542)
 
 `recordWorldPerceptions` records revisions and current rows in the same transaction as the
@@ -351,15 +325,11 @@ page. Untouched overflow edges keep their current revision. Redelivery records n
 stream. Native parity compares revision values and IDs, with journal-derived evidence compared by
 kind.
 
-[word-budget]: # (148)
-
 ## ConsolidationRecorded body (version 1)
 
 See the [consolidation event](consolidation.md#consolidationrecorded-body-version-1),
 [episode accessibility](consolidation.md#episodeaccessibilitychanged-body-version-1), and
 [maintenance revision](consolidation.md#belief-maintenance-revisions) contracts.
-
-[word-budget]: # (15)
 
 ## Storage: the actor's cognitive stream
 
@@ -381,8 +351,6 @@ hash. Rows are immutable: no update, delete or truncate.
   decision. The insert policy requires that decision to allow the same world and timeline under a
   ceiling holding `private_cognition`.
 
-[word-budget]: # (168)
-
 ## Refusals
 
 A batch is checked whole before anything is written. The first refused event refuses the batch with
@@ -400,8 +368,6 @@ a `JournalDraftRefusedError` whose `reason` is:
 The shared journal checks class and provenance before `cognitive-event-route`, so a mistake gets the
 same code on either path. The database repeats the class and payload rules in a CHECK
 (`clockgrove.cognitive_event_payload_valid`), so a direct insert is refused too.
-
-[word-budget]: # (148)
 
 ## What a routine decision read
 
@@ -421,8 +387,6 @@ Each committed routine decision that read a belief or memory has one row in
 - The world owner writes it in the command's transaction. Rows are immutable.
 - Read and write need `runtime_can_access(tenant, privacy_class)`. A write must name the session
   principal and the command's allowing decision.
-
-[word-budget]: # (154)
 
 ### Learned beliefs at command start
 
@@ -448,8 +412,6 @@ that command's decisions with no learned cognition. The command still commits an
 The physical replay reads no decision record and no cognition row. A principal without
 `private_cognition` replays such a world to its live state hash.
 
-[word-budget]: # (187)
-
 ### Following a decision back
 
 `POST /v1/runtime/decision-cognition` follows one routine decision back to what its actor perceived.
@@ -468,14 +430,10 @@ perception, nor an act's `beliefRef`.
 | Errors | 404 `decision_not_found` (nothing in scope); 500 `inspection_failed` (a named row missing, malformed or duplicated); 400 `invalid_inspection_request`; 401; 429 `inspection_rate_limited`; 503 `inspector_unavailable` |
 | Audit | Under the inspector rate limit, one `inspector_accesses` row, subject `decision-cognition`, `entry_id` the JSON `[commandId, draftIndex]`, `runId` or `eventId`. Reason `served`, `not-found`, `failed` or `withheld`. |
 
-[word-budget]: # (307)
-
 ## Telemetry
 
 Logs, metrics and analytics name cognitive events by opaque IDs and safe categories only: type, class
 and counts. Raw perception, memory, belief or source text is never logged.
-
-[word-budget]: # (30)
 
 ## Before private arrival
 
@@ -487,5 +445,3 @@ use the new world and timeline for their revision chains. Rebuild starts with th
 same evidence before folding later physical events. The perception and rule cursors
 start at the birth head with rule cooldowns and depth preserved. The visitor gains
 no perception of the run.
-
-[word-budget]: # (96)

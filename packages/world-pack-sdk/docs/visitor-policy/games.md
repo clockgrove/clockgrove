@@ -138,5 +138,3 @@ A winning delivery to a room or container, a drop at a destination, or
 holding a thing while in a particular room protects that thing from the
 start. In a map with dark rooms this also protects things marked `light`.
 Set `protected: false` on any of them to allow normal damage.
-
-[word-budget]: # (85)
