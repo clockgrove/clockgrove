@@ -715,6 +715,7 @@
         "@clockgrove/application#transit",
         "@clockgrove/model-gateway#transit",
         "@clockgrove/runtime#transit",
+        "create-clockgrove#transit",
         "@clockgrove/media-factory#transit"
       ],
       "inputs": [
