@@ -11,7 +11,7 @@ import {
 import type { ElementWorld } from "../elements.js";
 import { settlingOrder } from "../structures.js";
 import { withAmounts } from "../visitor/amounts.js";
-import { visitorsOf } from "../visitor/bodies.js";
+import { sensesOf, visitorsOf } from "../visitor/bodies.js";
 import { settleExposure } from "../visitor/damage.js";
 import { visitorDark } from "../visitor/light.js";
 import type { InstalledMap, MobilityState } from "../visitor/possessions.js";
@@ -118,11 +118,21 @@ export function structuralExposure(
                   ...(prior.containment && { containment: prior.containment }),
                 }),
                 origin: prior.spaceId,
-                originLit: !visitorDark(map, prior.spaceId, before),
-                lit: !visitorDark(map, change.spaceId, {
-                  ...result.state,
-                  elements: { ...state.elements!, ...elements },
-                }),
+                originLit: !visitorDark(
+                  map,
+                  prior.spaceId,
+                  before,
+                  sensesOf(visitorsOf(before), undefined),
+                ),
+                lit: !visitorDark(
+                  map,
+                  change.spaceId,
+                  {
+                    ...result.state,
+                    elements: { ...state.elements!, ...elements },
+                  },
+                  sensesOf(visitorsOf(result.state), undefined),
+                ),
               }
             : undefined;
         return { ...source, change, ...(!index && { damage }), ...(notice && { notice }) };

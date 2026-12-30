@@ -6,7 +6,7 @@ import {
   withResourceQuantity,
 } from "@clockgrove/domain";
 import { burnedReason, isAsh, usableCondition, usableResource } from "../ash.js";
-import { heldAtBody, visitorsOf, withBody } from "../bodies.js";
+import { heldAtBody, sensesOf, visitorsOf, withBody } from "../bodies.js";
 import type { VisitorFamily } from "../family.js";
 import type { VisitorMap } from "../map.js";
 import { consentDenial } from "../owning.js";
@@ -96,9 +96,12 @@ export function decideBodyAction(
         return denied;
       // Replay has only the recorded serving and body rules. Live maps carry consent.
       if ("consent" in policy) {
-        const denied = consentDenial(policy, state, { ...actor, spaceId: body.spaceId }, [
-          action.objectId,
-        ]);
+        const denied = consentDenial(
+          policy,
+          state,
+          { ...actor, spaceId: body.spaceId, senses: sensesOf(visitorsOf(state), actor) },
+          [action.objectId],
+        );
         if (denied) return denied;
       }
       const value = Math.max(0, needs[key] - serving.relief);

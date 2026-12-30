@@ -396,6 +396,39 @@ it("deep water wears a soaked support through and drops its load", async () => {
   expect(run.events.reduce(reduceWorldEvent, start.state)).toEqual(run.world.state);
 });
 
+it("records the origin and landing of a collapse in a player's lamplight", async () => {
+  const start = await yard("water");
+  const spaces = [
+    { ...description("zone"), exits: [], dark: true },
+    { ...description("outside"), exits: [], lights: ["zone"] },
+  ];
+  const state = createWorldState({
+    ...start.state,
+    entities: start.state.entities.map((thing) =>
+      thing.objectId === "lamp"
+        ? {
+            ...thing,
+            spaceId: "outside" as SpaceId,
+            burning: true as const,
+            heldBy: { kind: "persona" as const, personaId: "ann" as WorldPersonaId },
+          }
+        : thing,
+    ),
+  });
+  const template = { ...start.template, search: { map: { ...map, spaces } } };
+  const run = runChain({ ...start, template, state }, "lamplit", 9000n);
+  expect(
+    run.events.flatMap((event) =>
+      event.type === "structure.damaged" && event.payload.change?.to === "fallen"
+        ? [event.payload.notice]
+        : [],
+    ),
+  ).toMatchObject([
+    { origin: "zone", originLit: true, lit: true },
+    { origin: "zone", originLit: true, lit: true },
+  ]);
+});
+
 it("keeps residents dry until their shelter breaks in rain", async () => {
   const run = runChain(await yard("storm"), "storm", 10000n);
   const resident = findEntity(run.world.state.entities, "witness")!;

@@ -56,14 +56,14 @@ export function decideVisitorOwning(
   visitor: {
     readonly personaId: WorldPersonaId;
     readonly spaceId: SpaceId;
-    readonly senses?: VisitorSenses;
+    readonly senses: VisitorSenses;
     readonly presentPersonas: readonly WorldPersonaId[];
   },
   action: VisitorOwningAction,
 ): VisitorOwningDecision {
   const { personaId, spaceId, senses, presentPersonas } = visitor;
   const objectId = action.objectId as ObjectId;
-  const seen = senses && { personaId, senses };
+  const seen = { personaId, senses };
   const unseen = visitorTargetDenial(policy, state, spaceId, objectId, seen);
   if (unseen) return unseen;
   const thing = state.entities.find((entity) => entity.objectId === objectId);

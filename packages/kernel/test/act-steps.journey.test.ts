@@ -309,9 +309,14 @@ it("an act, its undo, one replayed event and a look take the same steps at 128, 
     possessions = Object.freeze([...possessions, { objectId: given, holder } as Possession]);
     holders.set(given, holder);
     const look = measure(live, () =>
-      countListingSteps(() => lookAsVisitorOnLiveWorld(policy, "zone" as SpaceId, live, holders)),
+      countListingSteps(() =>
+        lookAsVisitorOnLiveWorld(policy, "zone" as SpaceId, live, holders, "public"),
+      ),
     );
-    same(look.result.result, lookAsVisitor(policy, "zone" as SpaceId, live.state, possessions));
+    same(
+      look.result.result,
+      lookAsVisitor(policy, "zone" as SpaceId, live.state, possessions, "public"),
+    );
 
     counted.push({
       act: act.steps,

@@ -169,7 +169,7 @@ it("rebuilds personal discoveries, passage memory and each hearing of a carried 
   const outside = identity(cal, "e");
   let anchor = gate;
   const journal: Recorded[] = [actor, second].map((attribution, index) => {
-    const payload = witnessedVisit({ kind: "joined", spaceId: gate }, state);
+    const payload = witnessedVisit({ kind: "joined", spaceId: gate }, state, "no-visitor-map");
     return {
       commandId: `join-${index}`,
       eventId: `join-${index}:event:0`,
@@ -191,7 +191,7 @@ it("rebuilds personal discoveries, passage memory and each hearing of a carried 
     const attribution = actor;
     const before = visitor();
     if (action.kind === "move") {
-      const payload = witnessedVisit(action.transition, current.state);
+      const payload = witnessedVisit(action.transition, current.state, "no-visitor-map");
       journal.push({
         commandId,
         attribution,
@@ -446,7 +446,7 @@ it("looks and indexes by what was brought alone, however many things the pack de
     const { result, steps } = countListingSteps(() => {
       // Each thing brought replaces the place's list, and a look follows it.
       for (const list of [brought.slice(0, 1), brought]) {
-        const look = lookAsVisitor(withBrought(pack, list as never), far, world);
+        const look = lookAsVisitor(withBrought(pack, list as never), far, world, [], "public");
         expect(look.ok && look.entities.map(({ id }) => id)).toEqual(
           list.map(({ objectId }) => objectId),
         );

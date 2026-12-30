@@ -109,18 +109,18 @@ The harness drives Miniflare from Node, not Cloudflare's Vitest integration (`@c
 
 Run `pnpm check:repo` before each commit. `pnpm check` runs these rules before package checks. Separate Turbo configuration excludes package globals from rule hashes. Push and merge-group CI force all rules. Declare inputs in `scripts/repository-checks.mjs` and plant violations in `scripts/test-repository-checks.mjs`.
 
-Package tasks in `turbo.json` follow these rules.
+Run `pnpm run check:affected` locally. It compares the working tree (including untracked files) with the merge base of `origin/main` (fallback `main`), follows Turbo dependencies, includes shared-file readers and runs repository checks. Without a base it runs everything. CI keeps `pnpm check`. Compare both with `node scripts/test-check-affected.mjs`.
 
-- A package's `check` and `test` hash its own files and, through the `transit` task, those of every workspace package it depends on. `test` depends on `check`.
-- Extra package reads, including through root scripts and dependencies’ production code, add the other package’s `transit` to `check.dependsOn`.
-- The edge goes on the reader's `check`, not its `transit`, to avoid cycles. For example `domain`, `kernel` and `world-pack-sdk` declare `application` on their `check`.
-- `globalDependencies` holds only inputs of every result. Root directories package code reads are `check` and `test` inputs; paths no task reads (workflows, skills, wave plans) are unhashed.
+Package tasks in `turbo.json`:
+
+- Keep default inputs and `transit` for workspace dependencies. Add other packages’ transit edges to the reading task. Tests inherit checks.
+- Reserve globals for common inputs. List exact shared paths for compilation and check scripts. Keep runtime fixtures on test tasks.
 - Never cached: `@clockgrove/testkit#test` (its secret scan reads the whole checkout), `test:db`, `test:runtime`, `test:long-run`, `test:replay`, and any failed task.
 - In CI, a pull request's `checks` share only reads the cache main's last push saved (`TURBO_CACHE=local:r`). Test shares use none: `affectedTests` (`scripts/ci/affected.mjs`) picks their packages.
 
 `scripts/check-task-inputs.mjs`, run by `pnpm check`, holds the rule. It refuses:
 
-- a root path a task's files name, directly or through root scripts, outside its inputs and the global ones;
+- missing or unused shared check inputs and uncovered test reads, including through scripts;
 - a package read outside a task's dependencies and inputs, including reads through a root script or a dependency's code.
 
 `node scripts/check-task-inputs.mjs --list` prints the problems alone.
