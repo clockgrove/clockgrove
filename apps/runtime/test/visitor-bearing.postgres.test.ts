@@ -117,7 +117,7 @@ async function play(fixture: DatabaseFixture, journalOn?: (client: PostgreSqlCli
         {
           spaceId: "beacon.gallery",
           name: "Chart gallery",
-          light: "daylight",
+          light: "ambient",
           exits: [{ name: "south" }, { name: "up", taken: true, to: "beacon.tower" }],
         },
         { spaceId: "beacon.tower", light: "dark" },

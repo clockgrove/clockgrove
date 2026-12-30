@@ -109,13 +109,16 @@ export function meetResidents(
   };
   const policy = perception.relationships ?? DEFAULT_RELATIONSHIP_POLICY;
   const nobody = new Set<string>();
-  const meeting = (holderId: string, listenerId: string) => ({
+  const perspective = (holderId: string) => ({
     beliefs: beliefs.get(holderId) ?? [],
     relationships: ties.get(holderId) ?? [],
     holderId,
     deeds,
     policy,
     at: Number(after.state.simulationTime),
+  });
+  const meeting = (holderId: string, listenerId: string) => ({
+    ...perspective(holderId),
     away: nobody,
     quiet: new Set<string>(resident(holderId)?.quietFor),
     listenerId,
@@ -178,13 +181,9 @@ export function meetResidents(
       );
       if (!away.size) continue;
       const { respondents } = encounterResponses({
-        ...evidence,
-        holderId: holder,
-        policy,
-        deeds,
-        at: Number(after.state.simulationTime),
+        ...perspective(holder),
         away,
-        quiet: new Set(),
+        quiet: nobody,
       });
       if (!respondents?.length) continue;
       const call = respond(holder, "character.call", {

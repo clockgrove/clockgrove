@@ -34,11 +34,17 @@ goods: `kinds` as in [amounts](../../domain/docs/amounts.md), starting `amounts`
 Declaring `playerNeeds` includes the generated world's mild environment and wellbeing rules.
 The draft's top-level `presentation` sets the
 visitor policy's `presentation` in the built pack and is copied to `presentation.json` for
-authors. Supply one game in `policy.games` with winning `endings` and `score.points`. A solo game
-starts on `world`. One for several players starts on `players`, and the policy's `maximumPlayers` is its
-`players.max`. Omit `game`. The compiler sets `livingOnly`, `sharedGuests`, a one-player limit unless
-the policy sets another, play time and baseline behavior. It checks
-[living winnability](#checking-a-living-game) with the declared game ID.
+authors. Top-level `time` selects `play` (the default, time moves with play), `own`
+(time runs independently) or `either` (choose at world start). The compiler sets
+`livingOnly`, `sharedGuests`, a one-player limit unless the policy sets another, and baseline behavior.
+
+Omit `policy.games` for a world without a goal. A guest joins and listens, and the command
+returns that walkthrough without searching for a win, even with `--search win`.
+For one or more games, supply `policy.games` with winning endings and set
+`maximumPlayers` high enough to seat the players. Each game goes through
+[living winnability](#checking-a-living-game) from the opening. One game returns its report
+directly. Several return `result.games` in declaration order, each with `game` (the ID)
+and `report`. The first failed check stops generation and identifies that game.
 These preferences grant no permission to generate assets. The compiler runs a
 genesis scenario that checks the opening clock and saves it with its matching golden
 reference for `pack check`. The command runs the check on the staged files, returns
@@ -104,7 +110,7 @@ The other player can carry the light without learning that handle.
 
 Both winnability commands select the only declared game when you omit `--game`.
 For example, run `clockgrove pack winnability --pack . --game race` for a game in a visitor pack
-with behavior and a play or either clock, without an opening run. The check seats the required
+with behavior and an explicit play, own or either clock, without an opening run. The check seats the required
 players as guests with both `world-member` and `world-guest` and explores optional arrivals,
 invitations and joins. For [games reserved for signed-in players](../../world-pack-sdk/docs/visitor-policy/games.md)
 it checks each listed membership. Read `scope.guests`, `scope.roles` (the roles used)

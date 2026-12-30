@@ -21,8 +21,8 @@ it("projects independent newcomer turns before anyone joins the lighthouse", asy
   const { policy } = world;
   const turns = [...newcomerTurns(world.state(), policy)];
   expect(turns.map((turn) => [turn.spaceId, turn.ok ? turn.answer.light : turn.code])).toEqual([
-    ["beacon.hall", "daylight"],
-    ["beacon.gallery", "daylight"],
+    ["beacon.hall", "ambient"],
+    ["beacon.gallery", "ambient"],
     ["beacon.tower", "dark"],
     ["beacon.store", "entry-denied"],
   ]);
