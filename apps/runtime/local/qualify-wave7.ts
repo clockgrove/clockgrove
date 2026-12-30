@@ -212,6 +212,7 @@ export async function localPreview(mode: Mode, runId: string) {
       pack: FIXTURE_PACK,
       scenario: "showcase",
       port: 0,
+      requestsPerMinute: 10_000,
       sessionMs: 300_000,
       onRuntimeLog: () => {},
     },

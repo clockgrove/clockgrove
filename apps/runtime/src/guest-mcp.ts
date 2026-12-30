@@ -5,7 +5,7 @@ import { guestTools } from "./guest-tools/index.js";
 import { privateAnswers } from "./guest-tools/private-play.js";
 import { game, list, message, object } from "./guest-tools/schema.js";
 import { guestFileTools } from "./guest-tools/send-file.js";
-import { NOT_SHARED, sharedPlay } from "./guest-tools/shared-play.js";
+import { NOT_SHARED, type SharedGuest, sharedPlay } from "./guest-tools/shared-play.js";
 import { type McpExchange, readMcpExchange } from "./mcp-file.js";
 import { guestEvents } from "./visitor-events.js";
 import type { NewsCall } from "./visitor-news.js";
@@ -38,10 +38,7 @@ export interface GuestMcp {
    * Charges one shared call (its exchange and `bodyBytes` of input) to the guest's own MCP budgets;
    * a refusal is answered as the tool's error.
    */
-  readonly charge?: (
-    token: string,
-    bodyBytes: number,
-  ) => Promise<{ readonly status: number; readonly error: string } | undefined>;
+  readonly charge?: SharedGuest["charge"];
   /**
    * Reads a finished day's edition of the world's live public feed, for the `gazette` tool; absent,
    * the tool answers unavailable.

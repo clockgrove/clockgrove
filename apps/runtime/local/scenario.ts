@@ -68,6 +68,8 @@ export interface ScenarioWorld {
     readonly spaceId: string;
   };
   readonly credentials: { readonly owner: string; readonly player: string };
+  /** Sent with every step, besides its own headers. */
+  readonly headers?: Readonly<Record<string, string>>;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -237,6 +239,7 @@ async function sendStep(
       const response = await fetch(new URL(step.post, world.origin), {
         method: "POST",
         headers: {
+          ...world.headers,
           authorization: `Bearer ${world.credentials[step.as]}`,
           "content-type": "application/json",
           accept: "application/x-ndjson, application/json",

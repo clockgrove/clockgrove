@@ -519,6 +519,12 @@ function sharedKey(value: string): Uint8Array {
   return base64url.decode(value);
 }
 
+const goneChecks = new WeakMap<VerifiedExternalIdentity, () => Promise<boolean>>();
+
+/** Whether the private world of the guest token behind `identity` no longer exists. */
+export const identityWorldGone = async (identity: VerifiedExternalIdentity): Promise<boolean> =>
+  (await goneChecks.get(identity)?.()) ?? false;
+
 /**
  * The runtime's authentication provider: the token's issuer must be one the world trusts, and the
  * verified (issuer, subject) must be linked to a Management identity. Refusals name their reason.
@@ -532,6 +538,7 @@ export class TrustedIssuers implements AuthProviderPort, TokenVerifierPort {
       issuer: string,
       subject: string,
     ) => Promise<ExternalIdentityId | undefined>,
+    private readonly gone?: TokenVerifierPort["worldGone"],
   ) {
     this.byIssuer = new Map(issuers.map((issuer) => [issuer.issuer, issuer]));
   }
@@ -541,6 +548,10 @@ export class TrustedIssuers implements AuthProviderPort, TokenVerifierPort {
     return issuer.callerKind === "service"
       ? Object.freeze({ ...token, callerKind: "service" })
       : token;
+  }
+
+  async worldGone(token: IssuedToken): Promise<boolean> {
+    return (await this.gone?.(token)) ?? false;
   }
 
   /** What the world reads of a token's mapped claims, its role say; no identity link required. */
@@ -563,8 +574,10 @@ export class TrustedIssuers implements AuthProviderPort, TokenVerifierPort {
     } catch {
       throw new TokenRefusedError("issuer-unavailable");
     }
-    if (externalIdentityId === undefined) throw new TokenRefusedError("unmapped-identity");
-    return Object.freeze({
+    const gone = () => this.worldGone(token);
+    if (externalIdentityId === undefined)
+      throw new TokenRefusedError((await gone()) ? "world-gone" : "unmapped-identity");
+    const identity: VerifiedExternalIdentity = Object.freeze({
       externalIdentityId,
       authentication: Object.freeze({
         issuer: token.issuer,
@@ -575,6 +588,8 @@ export class TrustedIssuers implements AuthProviderPort, TokenVerifierPort {
       ...(issuer.callerKind === "service" ? { callerKind: "service" as const } : {}),
       tokenSubject: token.subject,
     });
+    goneChecks.set(identity, gone);
+    return identity;
   }
 }
 
@@ -590,6 +605,8 @@ export type IdentityLinkResolver = (
  */
 export interface TokenVerifierPort {
   verifyToken(credential: string): Promise<IssuedToken>;
+  /** Whether a verified guest token plays in a private world that no longer exists. */
+  worldGone?(token: IssuedToken): Promise<boolean>;
 }
 
 export const refusingAuthenticationProvider: AuthProviderPort & TokenVerifierPort = {
@@ -615,6 +632,7 @@ export function composeTrustedIssuers(
   options: IssuerOptions & {
     /** The world's own private-game guest issuer, when it lets guests into its shared space. */
     readonly guest?: TrustedIssuerPort | undefined;
+    readonly worldGone?: TokenVerifierPort["worldGone"];
   } = {},
 ): AuthProviderPort & TokenVerifierPort {
   try {
@@ -632,7 +650,7 @@ export function composeTrustedIssuers(
     ];
     if (issuers.length === 0 || typeof identityLinks !== "function")
       return refusingAuthenticationProvider;
-    return new TrustedIssuers(issuers, identityLinks);
+    return new TrustedIssuers(issuers, identityLinks, options.worldGone);
   } catch {
     return refusingAuthenticationProvider;
   }

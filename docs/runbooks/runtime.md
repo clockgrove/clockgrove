@@ -21,8 +21,8 @@ after a CORS preflight is answered and before any route, passes `request-admissi
   budget answers `429 {"error":"rate_limited"}` with `retry-after: 60`. Each world has its own
   namespace and key prefix, so worlds never share budgets, and players behind one address are counted apart.
   A private-game guest token is verified, and charged, in its game's Durable Object, which holds its key.
-  Cloudflare counts per location, so the limit is approximate. Without the binding (`local`, `ci`)
-  nothing is limited.
+  Cloudflare counts per location, so the limit is approximate. `pnpm dev:world` counts the
+  same way, 60 requests a minute unless `--requests-per-minute` raises it.
 
 To give one program a higher budget, set `budgets.relay` in the world's environment file, for example
 `{"issuer":"https://game.example","subject":"storyteller","requestsPerMinute":240}`.
@@ -182,7 +182,8 @@ without CORS headers; `/mcp` refuses such browsers.
 `token-expired`, `token-not-yet-valid`, `unmapped-identity`, `issuer-unavailable` or
 `membership-banned`. The scene stream refuses a missing, foreign-scope or invalid ticket as
 `invalid-ticket`, a lapsed one as `ticket-expired`, and one whose link was revoked as
-`unmapped-identity`.
+`unmapped-identity`. A guest token whose private world no longer exists answers 410
+`{ "error": "world-gone", "reason" }`.
 
 Local worlds and tests use the built-in test issuer ([development runbook](development.md#trusted-issuers)).
 

@@ -38,7 +38,9 @@ export class WorldMcpAdmission {
         await this.ports.provider.authenticate(credential),
         this.ports.mapping,
       );
-    } catch {
+    } catch (error) {
+      // A verifier's own refusal says more, such as that a guest's world is gone.
+      if (error instanceof AuthenticationRefusedError) throw error;
       throw new AuthenticationRefusedError("authentication refused");
     }
   }
