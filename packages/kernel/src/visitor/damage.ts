@@ -300,7 +300,6 @@ function settleDamage<P extends WorldPersonaId | undefined>(
         ecology.plants.some(tracks))
     )
       return refuse("ecology-bound", "That must stay in place for the world's ecology.");
-    affected.add(id);
     removed.push(id);
     revised.delete(id);
     state = withoutThing(state, id);
@@ -506,7 +505,6 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       to: "whole",
       by: stuff.objectId,
     } as const;
-    affected.add(objectId);
     const spent = alone ? undefined : remove(stuff.objectId);
     if (spent) return spent;
     if (!complete) {
@@ -631,6 +629,8 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       if (denied) return refuse(denied.code, denied.reason);
       const mass = itself ? struck.mass : struck.mass + material.mass;
       if (!Number.isSafeInteger(mass)) return refuse("too-much", "That would weigh too much.");
+      // Reassembly can replace the target itself. Only a separate piece is spent.
+      if (!itself) affected.add(stuff.objectId);
       if (sibling) {
         const refused = rejoin(target, stuff, mass);
         if (refused) return refused;
@@ -638,7 +638,6 @@ function settleDamage<P extends WorldPersonaId | undefined>(
         const group = isGroup(policy, target);
         if (group && crowded(0, true))
           return refuse("world-full", "There is no room to set one apart.");
-        affected.add(targetId);
         const blocked = remove(stuff.objectId);
         if (blocked) return blocked;
         const now = get(targetId)!;
