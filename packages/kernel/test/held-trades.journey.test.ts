@@ -378,10 +378,7 @@ it.each([
     "fastened",
     "Not all of that is yours to do as you like with, and whoever it belongs to has not said you may.",
   ],
-  [
-    "open",
-    "The cup belongs to another player, who has not said you may. You could ask them first.",
-  ],
+  ["open", "Cup belongs to another player, who has not said you may. You could ask them first."],
 ] as const)(
   "names bag contents only when visible in gifts, offers and acceptance (%s)",
   async (lid, reason) => {

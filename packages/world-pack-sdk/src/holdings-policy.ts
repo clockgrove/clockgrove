@@ -115,10 +115,13 @@ export function parseHoldings(value: unknown, path: string): readonly HoldingDec
       `${at}.pieces`,
       MAX_HOLDING_PIECES,
       (one, inner): HoldingPiece => {
-        const piece = exact(one, ["id", "name"], ["description"], inner, CODE);
+        const piece = exact(one, ["id", "name"], ["article", "description"], inner, CODE);
         return {
           id: once(known, piece.id, `${inner}.id`),
           name: short(piece.name, `${inner}.name`, MAX_NAME),
+          ...(piece.article !== undefined && {
+            article: short(piece.article, `${inner}.article`, MAX_NAME),
+          }),
           ...(piece.description !== undefined && {
             description: short(piece.description, `${inner}.description`, MAX_DESCRIPTION),
           }),

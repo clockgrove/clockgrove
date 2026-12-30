@@ -12,6 +12,7 @@ type Visitor = { readonly id: string; readonly name: string; readonly kind: "vis
 type TurnAnswer = {
   gameId: WorldState["worldId"];
   guestId: WorldPersonaId;
+  living: true;
   turn: 0;
   moves: number;
   score: 0;
@@ -40,6 +41,7 @@ export function livingTurnAnswer(
   return {
     gameId: worldId,
     guestId: personaId,
+    living: true,
     turn: 0,
     moves,
     score: 0,

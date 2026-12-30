@@ -196,8 +196,7 @@ it("weighs a live visitor by the pack's facts on the ways they take and the gift
     refusal: {
       code: "too-laden",
       path: "payload",
-      reason:
-        "You are too heavily laden to squeeze through east. You could put down the glass first.",
+      reason: "You are too heavily laden to squeeze through east. You could put down glass first.",
     },
   });
   // Without them the glass weighs nothing and the tight way lets an ordinary body through.
@@ -231,7 +230,7 @@ it("weighs a live visitor by the pack's facts on the ways they take and the gift
     refusal: {
       code: "too-much",
       path: "payload",
-      reason: "They cannot carry the glass as well. You could keep it instead.",
+      reason: "They cannot carry glass as well. You could keep it instead.",
     },
   });
 });
