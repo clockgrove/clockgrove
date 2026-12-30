@@ -237,10 +237,10 @@ it("lets a pursuer go after others once another player takes whom it found out o
   expect(world.trail()).toMatchObject({ personaId: PLAYERS.ada, status: "found" });
 });
 
-const mortal = (policy: Pick<Policy, "game">) => ({
+const mortal = {
   playerNeeds: {},
-  game: { ...policy.game, harm: true },
-});
+  harm: true,
+} as const;
 
 async function die(world: Awaited<ReturnType<typeof living>>, who: Player) {
   world.critical(who);
@@ -253,7 +253,7 @@ async function die(world: Awaited<ReturnType<typeof living>>, who: Player) {
 it.each(["standing", "pending", "raised"])(
   "releases a %s lift when a player dies",
   async (phase) => {
-    const world = await living((policy) => ({ ...lifting(policy), ...mortal(policy) }), CARRIED);
+    const world = await living((policy) => ({ ...lifting(policy), ...mortal }), CARRIED);
     await world.join("ada");
     await world.join("bo");
     if (phase === "standing") {
@@ -288,7 +288,7 @@ it.each(["stepped out", "died"])(
     const rules = { start: { on: "players" }, players: { min: 1, max: 2 }, endings: [told] };
     const world = await living((policy) => ({
       ...policy,
-      ...(departure === "died" && mortal(policy)),
+      ...(departure === "died" && mortal),
       games: [{ ...about, ...rules }],
     }));
     const play = (who: Player, action: object) => world.act(who, "visitor.commons", { action });
@@ -554,6 +554,7 @@ const GLASS = {
   workedOutBy: { kind: "use", use: "strike", targetId: "beacon.desk" },
 };
 const USES: Record<string, object> = {
+  "beacon.pilot": { name: "pilot", article: "the" },
   "beacon.hammer": { toolUses: ["strike", "open"] },
   "beacon.desk": { targetUses: ["strike", "open"], visitorUses: ["strike", "open"] },
 };
@@ -831,7 +832,7 @@ it.each(["join", "leave", "fatal"])("grants pending warm rest on %s", async (rel
   const world = await living(
     (policy) => ({
       ...knowing({ tiredness: { limit: 3, restMs: 600000, warm: ["beacon.gallery"] } })(policy),
-      ...mortal(policy),
+      ...mortal,
     }),
     CARRIED,
   );

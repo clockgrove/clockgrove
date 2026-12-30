@@ -36,7 +36,7 @@ async function play(placement: "loose" | "held" | "inside") {
   const elements = initialWorldElements(
     {
       entities: policy.entities,
-      game: { fire: true },
+      fire: true,
       facts: [lamp, "stool"].map((subject) => ({
         subject,
         fact: "heat",

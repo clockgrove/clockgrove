@@ -65,14 +65,12 @@ async function game(
       carrying: true,
       actLengths: { use: 0, care: 0, pickup: 0, drop: 0, move: 0 },
       steppedOutBody: "live",
-      game: {
-        harm: true,
-        visitors: { maximum: 4 },
-        structure: [
-          { id: desk, part: "post", bears: 20000 },
-          { id: chest, part: "panel", restsOn: [desk], bears: 0 },
-        ],
-      },
+      harm: true,
+      maximumPlayers: 4,
+      structure: [
+        { id: desk, part: "post", bears: 20000 },
+        { id: chest, part: "panel", restsOn: [desk], bears: 0 },
+      ],
       playerNeeds:
         mode === "safe"
           ? {}

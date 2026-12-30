@@ -53,7 +53,7 @@ export function readPlaceDangerRules(
   const hasDangers = Object.hasOwn(row, "dangers");
   const hasSetback = Object.hasOwn(row, "setback");
   if (!hasDangers && !hasSetback) return {};
-  if (!policy.game?.harm) fail(code, path, "dangers and setbacks require game.harm");
+  if (!policy.harm) fail(code, path, "dangers and setbacks require harm");
   const seen = new Set<string>();
   const rules = hasDangers
     ? {

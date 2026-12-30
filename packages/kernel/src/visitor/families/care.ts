@@ -45,11 +45,7 @@ export interface Serving {
 
 export function decideBodyAction(
   state: WorldState,
-  policy:
-    | VisitorMap
-    | (Pick<VisitorMap, "playerNeeds"> & {
-        readonly game?: { readonly harm?: true };
-      }),
+  policy: VisitorMap | Pick<VisitorMap, "playerNeeds" | "harm">,
   actor: VisitorIdentity,
   action: BodyAction,
   cause: EventId,

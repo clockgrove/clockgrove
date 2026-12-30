@@ -27,7 +27,7 @@ const setback = {
 
 it("leaves undeclared policies unchanged", () => {
   expect(parseVisitorPolicy(policy)).toStrictEqual(policy);
-  const withNeeds = { ...policy, game: { harm: true }, playerNeeds: {} };
+  const withNeeds = { ...policy, harm: true, playerNeeds: {} };
   expect(parseVisitorPolicy(withNeeds)).toStrictEqual(withNeeds);
 });
 
@@ -37,7 +37,7 @@ it("binds danger and setback independently or together", () => {
     { setback: { ...setback, drop: "all" } },
     { dangers: [danger], setback },
   ]) {
-    const declared = { ...policy, game: { harm: true }, playerNeeds };
+    const declared = { ...policy, harm: true, playerNeeds };
     expect(parseVisitorPolicy(declared)).toStrictEqual(declared);
   }
 });
@@ -45,7 +45,7 @@ it("binds danger and setback independently or together", () => {
 it("rejects missing harm permission, unsafe warnings and invalid setback choices at their fields", () => {
   const rejects = (playerNeeds: unknown, field: string, harm = true) =>
     expect(() =>
-      parseVisitorPolicy({ ...policy, ...(harm && { game: { harm: true } }), playerNeeds }),
+      parseVisitorPolicy({ ...policy, ...(harm && { harm: true }), playerNeeds }),
     ).toThrow(expect.objectContaining({ path: "visitorPolicy.playerNeeds" + field }));
   rejects({ dangers: [danger] }, "", false);
   rejects({ setback }, "", false);

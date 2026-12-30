@@ -372,8 +372,8 @@ function readVisitorFacts(
     if (!isRecord(policy) || policy.type !== VISITOR_POLICY_TYPE) return;
     const at = `manifest.policies[${index}]`;
     const visitor = parseVisitorPolicy(policy, at);
-    structure = visitor.game?.structure ?? structure;
-    fire = visitor.game?.fire === true;
+    structure = visitor.structure ?? structure;
+    fire = visitor.fire === true;
     for (const item of visitor.entities) if (item.protected) protectedThings.add(item.id);
     covers = visitor.spaces.flatMap((space) =>
       space.exits.flatMap((exit) =>
@@ -546,7 +546,7 @@ function withSections(pack: ValidatedWorldPack, state: WorldState, facts: Source
         .map(({ objectId }) => ({ id: objectId, protected: facts.protectedThings.has(objectId) })),
       facts: pack.facts ?? [],
       elementClasses: pack.elementClasses ?? [],
-      ...(facts.fire && { game: { fire: true } }),
+      ...(facts.fire && { fire: true }),
     },
     epoch,
     policy.decisionIntervalMs,

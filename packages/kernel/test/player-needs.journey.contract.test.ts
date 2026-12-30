@@ -36,11 +36,11 @@ const player = person("player"),
 const room = "zone" as SpaceId;
 const coat = "coat" as ObjectId;
 const event = (id: string) => id as EventId;
-const map: VisitorMap & { game: { harm: true } } = {
+const map: VisitorMap & { harm: true } = {
   entrySpaceId: room,
   spaces: [{ id: room, name: "Room", description: "", exits: [] }],
   entities: [],
-  game: { harm: true },
+  harm: true,
   playerNeeds: { clothing: [coat], diagnosis: "aid" },
   knowHow: [{ id: "aid", name: "First aid", opens: [] }],
 };
@@ -282,10 +282,10 @@ it("withholds lasting harm and asks before the affected player's fatal step", as
       ...consent,
       ...(warning && { warning }),
     });
-  expect(
-    applyPlayerCare(critical, { ...map, game: {} }, player, player, "fatal", event("end"), consent)
-      .ok,
-  ).toBe(false);
+  const { harm: _harm, ...safe } = map;
+  expect(applyPlayerCare(critical, safe, player, player, "fatal", event("end"), consent).ok).toBe(
+    false,
+  );
   expect(applyPlayerCare(critical, map, healer, player, "fatal", event("end"), consent).ok).toBe(
     false,
   );

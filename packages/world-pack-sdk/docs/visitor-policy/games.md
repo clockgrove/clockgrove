@@ -3,8 +3,7 @@
 For a play or either clock, shared guests, a living-only policy or a policy with `games`, declare wins in
 `games[].endings` and points in `games[].score.points`. A win or points supplied only
 in `game` fail validation. The author command `pack validate` checks this even on
-packs without a declared living mode (`requireLivingObjectives`). Living fire and harm
-settings remain available.
+packs without a declared living mode (`requireLivingObjectives`). Set [fire and harm](objects.md#fire-and-harm) on the visitor policy.
 
 An optional `games` list declares up to 16 [games](../../../domain/docs/games.md). Omit it and the world has none.
 
@@ -19,30 +18,55 @@ An optional `games` list declares up to 16 [games](../../../domain/docs/games.md
   no `thing`. An event cannot be limited by `roles`.
 - `atOnce` is how many may run at the same time, 1 to 8, by default 1. One that starts with the world runs once.
 - `space` is where it is played: an event takes in the visitors there, and an ending is heard there.
-- `score` is `{name, points?, carry?, maximum?, shared?, ranks?}`. Each of `points` is `{id, worth?, when, undo?, says?, repeat?, group?, bank?}` and is earned once per
+- `turns` controls play with `acts`, `pieces`, `leaveOnExit` and `phases`, plus optional
+  `characters`. Omit it for play without turns. List 1 to 128 distinct acts and 1 to 128
+  pieces that no other game controls. Keep `atOnce` at 1. Leaving counts as giving up
+  with `leaveOnExit: true`, which requires `space`. Give 1 to 16 [phases](../../../domain/docs/game-turns.md)
+  in cycling order, each with an `id` and a `rule` of `free`, `ordered`, `together` or `sealed`.
+- `sides` assigns players to [teams](../game-sides.md). Omit it for individual play.
+  Use a player start and `atOnce` of 1. Give each side an `id`, `name`, `capacity`,
+  `holds` and `onAbandon`. Capacities must add up to `players.max`.
+- `abandonAfterMs` frees an inactive side seat after this many positive whole
+  [simulation milliseconds](../../../domain/docs/game-activity.md). By default inactivity keeps the seat.
+- `starts` gives each joining player an [individual start](../game-starts.md).
+  Omit it for no individual assignments. With a player start, set `allocation` by
+  `choice`, `order` or `seeded`, give between `players.min` and `players.max` entries in
+  `initial`, and set `late` to reserve starts or refuse late entry.
+- `actRules` lists 1 to 128 rules checked before acts. Their conditions share the
+  game’s limit of 128 with points and endings. Omit it for no extra
+  restrictions. Each rule has a distinct `id`, an `act` and a condition `when`.
+  A turn act, `lay` or `draw-card` must pass every matching rule. A [card rule](holdings.md)
+  can name a `pile`. The first failure refuses the act with `game-rule` and the rule id.
+- `question` asks for a [player account](../../../domain/docs/game-account.md) of 1 to 8 claims.
+  Enable `notebook` for evidence. Without a question there is no account to settle.
+- `revealKnowledge` lets players [review character knowledge](../../../domain/docs/games.md#knowledge-after-play)
+  after a begun game ends. It defaults to false.
+- `restoreCountsAsHelp` marks a restoring player as assisted without changing the score.
+  It defaults to false.
+- `score` is `{name, points?, carry?, maximum?, shared?, ranks?}`. List up to 32 points. Each is `{id, worth?, when, undo?, says?, repeat?, group?, bank?}` and is earned once per
   player. On a direct `acted` point, set `repeat: true` to score each matching act instead.
   Set `group: true` to pay only the first acting player who meets the condition in this game.
   A `thing-inside` point with `bank: true` implies group credit. Carry the thing and put it directly
   in that container to score. The pair stays locked even outside play. Neither option combines with
   `repeat` or `undo: "kept"`.
   The recent score breakdown stays bounded while the total includes every award. Repeated points are undoable. For other points, `"undo": "kept"` keeps it with a player who [takes back](../../../../docs/protocols/undo.md) the act that earned it. `carry` is `{points}` or `{games}`: when a score kept across games is complete.
-  Give a nonzero integer `worth` (default 1, negative for a loss) and the words to tell that player in `says` (default `id`).
+  Give a nonzero integer `worth` between −1,000,000 and 1,000,000 (default 1, negative for a loss) and the words to tell that player in `says` (default `id`).
   The personal `maximum` defaults to all positive points plus the largest ending bonus.
   Declare it for mutually exclusive objectives or positive repeat awards, which otherwise have no finite maximum.
   Set `shared: true` to also show the sum across players.
   Give up to 32 `ranks` of `{score, title}` with distinct nonnegative thresholds. Ranks require points, cannot exceed either the possible score or a declared maximum, and cannot accompany client tests of skill. Only the highest reached title is shown.
   A required score threshold must be reachable before the ending bonus. An `any` ending can still hold through another branch, such as elapsed time. A condition such as `not(score >= 2)` can hold even if only one point is available.
   When several game or resident declarations conflict, the refusal message lists each affected field.
-- Set `hintCosts` on the game, for example `{"pointer": 1, "answer": 3}`.
-  Give the score explanation by level in `hintCostSays`, for example `{"answer": "You paid for the solution."}`.
-  Each level costs zero to 1,000,000 points (default zero). Only
-  `allowNegativeHintScore: true` lets a hint take the score below zero.
+- `hintCosts` sets the price by level, for example `{"pointer": 1, "answer": 3}`.
+  Each level costs zero to 1,000,000 points (default zero).
+- `hintCostSays` gives the score explanation by level, for example `{"answer": "You paid for the solution."}`.
+- `allowNegativeHintScore` defaults to false. Set it to true to let a hint take the score below zero.
   [Buying help](../../../domain/docs/game-hints.md) survives undo.
 - `hints` lists 1 to 32 of `{point?, nudge, pointer, answer}`, in the order to give them: help a player asks for,
   each level saying more. Each point may be named by only one hint. One with a `point` is passed over once the player has earned it.
-  Give the game a plain `hintFallback` for hints the referee cannot clear and a `noHints` sentence
-  for when there is no hint. The referee checks `noHints` like a hint. Keep `hintFallback` safe even for a newcomer.
-- In place of `hints`, set `"walkthroughHints": {}` for [help from the shortest win](../../../domain/docs/game-hints.md).
+- `hintFallback` supplies a safe reply for hints the referee cannot clear.
+- `noHints` supplies a sentence for when there is no hint. The referee checks `noHints` like a hint.
+- `walkthroughHints` takes an object in place of `hints`. Use `{}` for [help from the shortest win](../../../domain/docs/game-hints.md).
   Inside it, set `unwinnable` to word the dead-end reply and `maxAttempts` to limit the search
   to 1–512 attempted acts (default 512). A search cut short gives `hintFallback`.
 - `endings` lists 1 to 16 of `{id, name, how, says, when, result, who?, others?, points?, world?, carryover?}`. `how` tells
@@ -82,7 +106,17 @@ An optional `games` list declares up to 16 [games](../../../domain/docs/games.md
   Declare a matching discovery, standing sound for listening, or light for lighting and
   extinguishing. The pack checks targets and tools before play.
 - `tests` lists the game's [tests of skill](#tests-of-skill-in-a-game), at most 32.
-- `givingUp` and `agreeing` are optional `{name, says, result?, others?, world?}` for the endings every game has.
+- `givingUp` describes the ending if giving up leaves too few players to continue.
+  By default the player giving up gets `loss` and the others get `neither`.
+  In a game without sides, play continues while at least the minimum remain.
+  Before play begins, one remaining player suffices. In [side games](../../../domain/docs/game-sides.md),
+  giving up frees the seat instead.
+- `agreeing` describes the ending when everyone still playing agrees to stop.
+  By default everyone still playing gets `neither`. Anyone who gave up keeps the giving-up result.
+
+Both [outcomes](../../../domain/docs/game-lifecycle.md) have defaults without a declaration.
+The world goes on by default. Override either with `{name, says, result?, others?, world?}`.
+An omitted outcome field keeps its default.
 
 A delivery to a room needs a movable thing. Combine `player-holds` and `player-in` with `all`
 to require arrival with it in hand. A standalone possession point may precede a permanent
@@ -103,6 +137,9 @@ A condition, at most 128 in a game, is one of:
 | `player-in` | `space` | the player is there |
 | `player-holds` | `thing` | the player has it in hand |
 | `player-holds-piece` | `piece` | the player holds that [piece](holdings.md) unseen |
+| `account-held` | none | the players established their account |
+| `player-laid` | `piece`, `pile` | the card that player laid remains on the pile |
+| `move-is` | `pieces` | the proposed `lay` has exactly these cards in any order, only in a rule for that act |
 | `sensed` | `thing` or `sound` | the player found, recognized or examined the thing, saw it individually on arrival, or heard the sound on arrival or by listening |
 | `sound-stopped`, `sound-returned` | `sound` | the player stopped the sound at its source, or heard it return, respectively |
 | `dropped` | `thing`, optional `space` | the player dropped it alone or with fellow bearers, here or anywhere if omitted |

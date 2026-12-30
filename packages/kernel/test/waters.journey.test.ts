@@ -95,7 +95,7 @@ it("opens the mill sluice and crosses three marks", async () => {
   const elements = initialWorldElements(
     {
       entities: map.entities,
-      game: { fire: true },
+      fire: true,
       elementClasses: [
         { material: "pine", class: "wood" },
         { material: "linen", class: "cloth" },

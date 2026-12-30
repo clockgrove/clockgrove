@@ -13,7 +13,7 @@ it("burns lamp fuel only while lit and sets the desk on fire", async (ctx) => {
     elementClasses: [{ material: "oak", status: "confirmed", class: "wood" }],
     policy: ({ entities }) => ({
       livingOnly: true,
-      game: { fire: true },
+      fire: true,
       actLengths: { pickup: 0, light: 0, hold: 0 },
       entities: entities.map((item) =>
         item.id === lamp ? { ...item, name: "Lamp", light: true } : item,

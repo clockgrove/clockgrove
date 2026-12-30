@@ -332,13 +332,10 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
         entities: visitors.entities.map((e) =>
           e.id === "beacon.hammer" ? { ...e, light: true } : e,
         ),
-        game: {
-          visitors: { maximum: 2 },
-          structure: [
-            { id: "beacon.chair", part: "post", bears: 30000 },
-            { id: "beacon.hammer", part: "panel", restsOn: ["beacon.chair"], bears: 0 },
-          ],
-        },
+        structure: [
+          { id: "beacon.chair", part: "post", bears: 30000 },
+          { id: "beacon.hammer", part: "panel", restsOn: ["beacon.chair"], bears: 0 },
+        ],
       }),
     });
   } else if (variant === "bearing" || variant === "dark-bearing") {

@@ -29,7 +29,7 @@ const hall = "beacon.hall";
 const gallery = "beacon.gallery";
 const full = (id: string) => `beacon.${id}`;
 async function building() {
-  const source = await buildingSource();
+  const source = await buildingSource("turn");
   const packPorts = createSimulatorPackPorts(ports);
   const built = await buildWorldPack(source, packPorts);
   if (!built.ok) throw new Error(JSON.stringify(built.error));

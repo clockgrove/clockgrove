@@ -15,7 +15,7 @@ async function workshop(service: "mend" | "plot-water") {
   const garden = service === "plot-water";
   const source = garden
     ? (await loadPack(join(WORLDS_ROOT, "wickerfold"))).source
-    : await chairSource({ visitors: { maximum: 2 } });
+    : await chairSource({ maximumPlayers: 2 });
   const { manifest, resources } = source;
   const read = (path: string) => decodeResource(resources[path]!, path) as Json;
   const path = "policies/behavior.json";

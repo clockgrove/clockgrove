@@ -33,7 +33,7 @@ const steps = {
   residents: true,
   battles: [{ gameId: "siege", loss: 3000 }],
 };
-const map = { game: { harm: true }, playerNeeds: { harmSteps: steps } } as const;
+const map = { harm: true, playerNeeds: { harmSteps: steps } } as const;
 const resident = { objectId: "exposed-weather" as ObjectId };
 const blow = { kind: "blow", actor: a, target: b, toolId } as const;
 const fall = { kind: "fall", spaceId: room, objectId: toolId } as const;

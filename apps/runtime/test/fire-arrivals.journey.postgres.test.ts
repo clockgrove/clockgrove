@@ -14,7 +14,7 @@ it("locates fire through an exit and tells each arriving or waiting player only 
     time: "play" as const,
     steadyWeather: true as const,
     decisionAndTideIntervalMs: 60_000n,
-    policy: { game: { fire: true }, actLengths: { move: 0, pickup: 0 } },
+    policy: { fire: true, actLengths: { move: 0, pickup: 0 } },
     elementClasses: [{ material: "oak", status: "confirmed", class: "wood" }],
     facts: [
       { subject: wood, fact: "heat", value: "burning", status: "sealed" },

@@ -114,7 +114,7 @@ function compileElements(
     return {
       integratedAt,
       intervalMs,
-      fire: source.game?.fire === true,
+      fire: source.fire === true,
       water: [...water],
       ...skies,
       fuels: [],

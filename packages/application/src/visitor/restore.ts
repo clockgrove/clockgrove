@@ -11,6 +11,7 @@ import {
   type RestoreEffect,
   replayRestore,
   restoreTargets,
+  visitorFactRecord,
   visitorInView,
   visitorItemById,
 } from "@clockgrove/kernel";
@@ -87,7 +88,11 @@ export function restore(act: VisitorAct, target: ObjectId, confirmation?: string
         : effect.from === "broken"
           ? `return where it broke${effect.thing.containment?.containerId ? " in its holder" : " on the ground"}. Remaining pieces will disappear, including carried ones. Used material stays used`
           : effect.from === "ash"
-            ? "come back as it was before it burned, but cold, dry and empty"
+            ? effect.thing.damage?.step === "whole" &&
+              !effect.thing.useCondition?.mark &&
+              !visitorFactRecord(act.installed, id, "condition")?.secret
+              ? "come back whole, cold, dry and empty"
+              : "come back as it was before it burned, but cold, dry and empty"
             : "stand again at its original site";
     return confirm.warn(
       `${name} will ${change}.${help ? " This counts as help in your game." : ""}`,

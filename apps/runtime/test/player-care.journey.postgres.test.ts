@@ -36,7 +36,7 @@ it("binds a fatal command to a persisted warning and rechecks the body", async (
     await editVisitorPolicy(source, (policy) => ({
       ...policy,
       playerNeeds: {},
-      game: { ...policy.game, harm: true },
+      harm: true,
     })),
   );
   await runNativeWorldOwnerJourney(directory, async (town) => {

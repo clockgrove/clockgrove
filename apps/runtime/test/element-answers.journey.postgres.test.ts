@@ -19,7 +19,7 @@ it("reports lighting, softening, catching, spilling, quenching, filling and burn
     steadyWeather: true,
     decisionAndTideIntervalMs: 60_000n,
     policy: ({ entities }) => ({
-      game: { fire: true },
+      fire: true,
       actLengths: { pickup: 0, light: 0, hold: 0, pour: 60_000, move: 0 },
       entities: entities.map((item) =>
         item.id === hammer
