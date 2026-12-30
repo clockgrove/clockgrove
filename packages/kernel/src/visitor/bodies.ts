@@ -159,6 +159,7 @@ const identityOf = ({ principalId, worldMembershipId, personaId }: VisitorIdenti
   personaId,
 });
 
+// package-export
 export function withBody(state: WorldState, body: VisitorBody): WorldState {
   const key = visitorKey(body);
   const visitors = [

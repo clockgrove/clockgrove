@@ -106,6 +106,7 @@ export {
   visitorView,
 } from "./visitor/bodies.js";
 export { visitorActsDone } from "./visitor/deeds.js";
+export { departureOf } from "./visitor/ending.js";
 export * from "./visitor/events.js";
 export { commonsReceipt } from "./visitor/facts.js";
 export * from "./visitor/families.list.js";

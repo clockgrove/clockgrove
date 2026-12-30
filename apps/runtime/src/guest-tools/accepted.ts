@@ -39,5 +39,6 @@ export async function accepted(response: Response): Promise<Fields> {
       Array.isArray(value.worlds) && { private: true, worlds: value.worlds }),
     ...(typeof value?.category === "string" && { category: value.category }),
     ...(value?.reason !== undefined && { reason: value.reason }),
+    ...(value?.error === "not-invited" && typeof value.why === "string" && { why: value.why }),
   });
 }

@@ -219,7 +219,8 @@ CREATE FUNCTION clockgrove.lost_its_answer(t text, event text) RETURNS boolean
 LANGUAGE sql STABLE SET search_path TO pg_catalog AS $$
   SELECT EXISTS (SELECT FROM clockgrove.events one
       JOIN clockgrove.events sent ON (sent.tenant_id, sent.command_id) = (one.tenant_id, one.command_id)
-       AND sent.event_type IN ('place.departed', 'place.refused', 'ClockPolicyChanged', 'weather.changed')
+       AND (sent.event_type IN ('place.departed', 'place.refused', 'ClockPolicyChanged', 'weather.changed', 'visitor.ended')
+         OR sent.event_type = 'VisitorTransition' AND sent.payload ? 'forGood')
       JOIN clockgrove.journal_events answer ON (answer.tenant_id, answer.causation_id) = (sent.tenant_id, sent.event_id)
        AND answer.partition_id <> sent.partition_id
      WHERE (one.tenant_id, one.event_id) = (t, event)
@@ -984,6 +985,11 @@ RETURNS TABLE(player text, persona text) LANGUAGE sql STABLE SET search_path TO 
        AND p.point_id > coalesce((agreed ->> p.principal_id)::bigint, 0)
        -- An agreement covers edits to pending orders. Settlement (entry) needs a fresh yes.
        AND NOT (p.secret AND NOT p.entry AND agreed ? p.principal_id)
+       -- Whoever left for good has no more say in what they did before.
+       AND NOT EXISTS (SELECT FROM clockgrove.journal_events gone
+         WHERE (gone.tenant_id, gone.timeline_id, gone.principal_id) = (p.tenant_id, p.timeline_id, p.principal_id)
+           AND gone.event_type IN ('VisitorTransition', 'visitor.ended') AND gone.payload ? 'forGood'
+           AND gone.transaction_id >= p.xid)
     UNION ALL
     SELECT seat.player, NULL FROM clockgrove.undo_seats(origin.tenant_id, origin.timeline_id) seat
       WHERE NOT (agreed ? seat.player)

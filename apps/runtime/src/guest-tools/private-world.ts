@@ -78,20 +78,21 @@ defineSharedTool({
       });
       if (started.status !== undefined) return { ...started, token };
       const { world, invitation } = started;
-      const joined = await join(
-        shared,
-        await inWorld(context, token, started),
-        undefined,
-        name,
-        context.member,
-      );
-      return {
+      const own = {
         world,
         worldName: started.worldName,
         entry: started.entry,
         ...(invitation !== undefined && { invitation, validUntil: started.validUntil }),
-        ...joined,
       };
+      const bound = await inWorld(context, token, started);
+      try {
+        return { ...own, ...(await join(shared, bound, undefined, name, context.member)) };
+      } catch (error) {
+        // The world stands without its starter: they go on in it, rather than start another.
+        if (error instanceof SharedRefusal)
+          throw new SharedRefusal({ ...own, token: bound, ...error.body });
+        throw error;
+      }
     });
   },
   optional: ["token", "entry", "time", "key", "operation", "privateWorldId", "confirmation"],
@@ -218,7 +219,7 @@ defineSharedTool<{
     permanent: { type: "boolean" },
   },
   optional: ["stepOut", "peer", "follow", "permanent"],
-  run: async ({ command, scopeOf }, { token, stepOut, peer, follow, permanent }, context) => {
+  run: async ({ command, scopeOf, ask }, { token, stepOut, peer, follow, permanent }, context) => {
     const scope = await scopeOf(token);
     const temporary = stepOut || peer !== undefined || follow !== undefined;
     if (permanent && (temporary || scope.worldId === (await playerHome(context)).worldId))
@@ -228,14 +229,31 @@ defineSharedTool<{
         error: "invalid-departure",
         reason: "Leave permanently only for yourself in a private world, without stepping out.",
       });
-    return {
-      outcome: temporary
-        ? await command(token, scope, "stand", {
-            stepOut: true,
-            ...(peer !== undefined && { peer }),
-            ...(follow !== undefined && { follow }),
-          })
-        : await command(token, scope, "leave", permanent ? { permanent } : {}),
-    };
+    if (temporary)
+      return {
+        outcome: await command(token, scope, "stand", {
+          stepOut: true,
+          ...(peer !== undefined && { peer }),
+          ...(follow !== undefined && { follow }),
+        }),
+      };
+    const outcome = await command(token, scope, "leave", permanent ? { permanent } : {}).catch(
+      (error: unknown) => {
+        if (error instanceof SharedRefusal) return error;
+        throw error;
+      },
+    );
+    // Someone who only watches has no body to take out, so no act does it.
+    if (
+      (outcome instanceof SharedRefusal || outcome.status === "refused") &&
+      (await ask("/v1/runtime/private-worlds/leave", token, { version: 1, ...scope })).status ===
+        200
+    )
+      return {
+        stoppedWatching: true,
+        outcome: { status: "committed", text: "You no longer watch this world." },
+      };
+    if (outcome instanceof SharedRefusal) throw outcome;
+    return { outcome };
   },
 });

@@ -5,6 +5,7 @@ import {
   type GamePerson,
   personaHolder,
   rememberedPlaces,
+  type StayEnding,
   samePerson,
   type Track,
   type VisitorBody,
@@ -31,6 +32,7 @@ import { computePayloadHash } from "../journal-verification.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
 
 import type { VisitorAct } from "./act.js";
+import { stayEndingOf } from "./ending.js";
 
 type WitnessedVisit = VisitorTransition &
   Pick<VisitorBody, "places"> & {
@@ -39,6 +41,8 @@ type WitnessedVisit = VisitorTransition &
     readonly playerNeeds?: true;
     /** How they were when they left the world from another of its places. */
     readonly from?: PersonAsLeft;
+    /** Present when the player gave up the right to come back, or was removed. */
+    readonly forGood?: StayEnding;
     readonly heardArrivals?: readonly string[];
     readonly heardDepartures?: readonly string[];
     readonly arrivals: readonly string[];
@@ -226,9 +230,16 @@ export function decodeVisitorTransition(event: unknown): WitnessedVisit {
   if (
     payload.kind === "left" &&
     arrivals.length === 0 &&
-    Object.keys(payload).length === 4 + Object.keys(details).length
+    Object.keys(payload).length === 4 + Object.keys(details).length + Number("forGood" in payload)
   )
-    return { kind: "left", spaceId, arrivals, departures, ...details };
+    return {
+      kind: "left",
+      spaceId,
+      arrivals,
+      departures,
+      ...details,
+      ...("forGood" in payload && { forGood: stayEndingOf(payload.forGood) }),
+    };
   if (
     payload.kind === "moved" &&
     "exit" in payload &&

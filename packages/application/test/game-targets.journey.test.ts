@@ -1,7 +1,7 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a world
 // test-seconds: 2
-// test-claim: Both bearers score the actual lift and drop. Directed acts score only against the resolved object or passage.
+// test-claim: Both bearers score the actual lift, crossing and drop, and a point for the group is its earner's. Directed acts score only against the resolved object or passage.
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { living, PLAYERS } from "./living-lighthouse.js";
@@ -54,6 +54,17 @@ it("scores a joint lift and set-down for exactly its bearers in their room", asy
         point("away", { is: "dropped", thing: hammer, space: hall }),
         point("down", { is: "dropped", thing: hammer, space: "beacon.gallery" }),
         { ...acted("drop", hammer), repeat: true },
+        point("crossed", { is: "acted", act: "move" }),
+        {
+          ...point("first", {
+            is: "all",
+            of: [
+              { is: "player-in", space: "beacon.gallery" },
+              { is: "player-holds", thing: "beacon.axe-01" },
+            ],
+          }),
+          group: true,
+        },
       ),
     }),
     [
@@ -75,13 +86,17 @@ it("scores a joint lift and set-down for exactly its bearers in their room", asy
     { kind: "accept", help: "lift", objectId: hammer, personId: PLAYERS.ada },
   ]);
   expect(scores()).toEqual([1, 1, 0]);
+  const held = (kind: string) =>
+    world.act("bo", "visitor.mobility", { action: { kind, objectId: "beacon.axe-01" } });
+  expect((await held("pickup")).refusal).toBeUndefined();
   await world.act("ada", "visitor.move", { exit: "north" });
-  expect(scores()).toEqual([2, 2, 0]);
+  // Bo was carried over the way with the axe, so the point for the group is Bo's.
+  expect(scores()).toEqual([3, 4, 0]);
   await world.play(["bo", { kind: "let-go" }]);
-  expect(scores()).toEqual([4, 4, 0]);
+  expect(scores()).toEqual([5, 6, 0]);
   expect(world.state().games!.open[0]!.players.map((player) => player.awarded)).toEqual([
-    ["lift", "heard", "down", "drop"],
-    ["lift", "heard", "down", "drop"],
+    ["lift", "heard", "crossed", "down", "drop"],
+    ["lift", "heard", "crossed", "first", "down", "drop"],
     [],
   ]);
 });

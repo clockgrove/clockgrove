@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 45
-// test-claim: Only the two friends see custody and its outcome, including a remote return request and a departure. A resident can take custody and undo restores it.
+// test-claim: Only the two friends see an ask and its refusal; whoever is there sees custody and its outcome, including a remote return request and a departure. A resident can take custody and undo restores it.
 // test-reason: Exercises model-free guest tools across town and private PostgreSQL journals.
 import { expect, it } from "vitest";
 import { guestWorlds, journalOf } from "./guest-shared-world.js";
@@ -106,6 +106,13 @@ it("holds for friends in a town and undoes a resident handoff in private", async
   expect(bystander.look.holdsFor).toBeUndefined();
   expect(JSON.stringify(bystander)).not.toContain(end.holdId);
   expect(bystander.items).not.toContainEqual(expect.objectContaining({ category: "holding" }));
+  // Whoever stands there sees it change hands, and never hears what the two asked or refused.
+  const saw = async (text: string) => expect((await look(c)).perceived).toContain(text);
+  expect(bystander.perceived).toContain("Bo is holding Hammer for Ada.");
+  expect(bystander.perceived.join(" ")).not.toMatch(/asks|declines/);
+  expect(
+    (await run("play_act", { token: c.token, action: { ...pickup, act: "recall" } })).outcome,
+  ).toMatchObject({ status: "refused", code: "unavailable" });
   expect(
     (
       await run("play_act", {
@@ -122,12 +129,14 @@ it("holds for friends in a town and undoes a resident handoff in private", async
   const back = await look(a);
   notice(back, "Bo gives Hammer back to Ada.");
   expect(back.look.inventory).toEqual([objectId]);
+  await saw("Bo gives Hammer back to Ada.");
   const remote = await agree();
   const away = await act(a, { kind: "go", exit: "north" });
   expect(away.may.act).toContainEqual(remote);
   const down = "Hammer is set down where Bo stands.";
   notice(await act(a, remote), down);
   notice(await look(b), down);
+  await saw(down);
   await act(a, { kind: "go", exit: "south" });
   await act(a, pickup);
   await agree();

@@ -98,6 +98,7 @@ it("lets two guests in Tallowmere build connected rooms, make and name a lamp an
     name: "the east plot",
     to: "tallowmere.east-plot",
   });
+  await go(a.token, "workshop door");
   const lofted = await commons(b.token, {
     kind: "build",
     exit: "loft ladder",
@@ -106,7 +107,8 @@ it("lets two guests in Tallowmere build connected rooms, make and name a lamp an
   });
   expect(lofted.outcome).toEqual(done("tallowmere.lot-1"));
   await go(b.token, "loft ladder");
-  await go(a.token, "workshop door");
+  const watched = (await call("shared_look", { token: a.token })).value.perceived;
+  expect(watched).toContain(`${visitor(b.personaId).name} builds ${loft.name}.`);
   const up = await go(a.token, "loft ladder");
   expect(up.look.place).toEqual({ id: "tallowmere.lot-3", ...loft });
   expect(up.look.exits).toEqual([{ id: "down", name: workshop.name, to: "tallowmere.lot-1" }]);
@@ -122,6 +124,10 @@ it("lets two guests in Tallowmere build connected rooms, make and name a lamp an
   );
   await commons(a.token, { kind: "name", objectId: "made-1", ...lamp });
   const seen = (await call("shared_look", { token: b.token })).value;
+  expect(seen.perceived).toEqual([
+    `${visitor(a.personaId).name} makes clay lamp.`,
+    `${visitor(a.personaId).name} gives clay lamp the name ${lamp.name}.`,
+  ]);
   expect(seen.made).toEqual([{ id: "made-1", ...lamp }]);
 
   // A proposes evening hours (her vote counts yes); B's yes passes it.

@@ -1,11 +1,18 @@
 import {
+  borneBy,
   type GamePerson,
   gameCharacterSeat,
   type PersonEventData,
   personOf,
   returnExit,
+  sameHolder,
 } from "@clockgrove/domain";
-import { type GameWorld, resolveVisitorTarget, visitorItemById } from "@clockgrove/kernel";
+import {
+  actingHolder,
+  type GameWorld,
+  resolveVisitorTarget,
+  visitorItemById,
+} from "@clockgrove/kernel";
 import { decodeCanonicalNode } from "../canonical-node.js";
 import type { JournalEventDraft } from "../journal.js";
 import { plainValue } from "../partition-state.js";
@@ -22,6 +29,7 @@ import {
   VISITOR_EXAMINED,
   VISITOR_FASTENING,
   VISITOR_MEDIA,
+  VISITOR_MOVE,
   VISITOR_WRITTEN,
 } from "../visitor/families.list.js";
 import { isRecord } from "../visitor/reading.js";
@@ -169,16 +177,32 @@ export function withActEvidence(
       });
     }
   }
-  evidence.push({
-    ...by,
-    ...(event && { eventId: event.eventId }),
-    is: "acted",
-    act,
-    ...(thing && { thing }),
-    ...(container && { container }),
-    space: actor.spaceId,
-  });
+  // Whoever bears the load along crosses the way with the one who leads.
+  const alongside = type === VISITOR_MOVE ? bearersWith(actor) : [];
+  for (const person of [by, ...alongside])
+    evidence.push({
+      ...person,
+      ...(event && { eventId: event.eventId }),
+      is: "acted",
+      act,
+      ...(thing && { thing }),
+      ...(container && { container }),
+      space: actor.spaceId,
+    });
   return { ...result, gameEvidence: evidence };
+}
+
+/** The others who bear a thing with the actor, as the way was taken. */
+function bearersWith({ state, locked, ...actor }: VisitorAct): GamePerson[] {
+  const self = actingHolder(actor);
+  return (borneBy(state, self)?.bearers ?? []).flatMap((bearer) => {
+    if (sameHolder(bearer, self)) return [];
+    if (bearer.kind === "character") return [personOf(gameCharacterSeat(bearer.objectId))];
+    const body = (locked.players ?? locked.visitorListeners)?.find(
+      ({ personaId }) => personaId === bearer.personaId,
+    );
+    return body ? [personOf(body)] : [];
+  });
 }
 
 /** A return is heard individually. Stopping a sound is credited at its source. */

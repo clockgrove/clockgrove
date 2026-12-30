@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 15
-// test-claim: Current players alone see join order and transfer their stay, with one owner receipt per transfer.
+// test-claim: Current players alone see join order, only the leader sees and removes watchers, and players transfer their stay, with one owner receipt per transfer.
 // test-reason: Multiple real guests cross MCP, the pass store and PostgreSQL membership and inspection.
 import { expect, it, onTestFinished } from "vitest";
 import { PrivateGameClient } from "../../../packages/client/src/index.js";
@@ -47,6 +47,17 @@ it("limits the roster and passes to current stays and records successful carry-o
     });
   };
   await noRoster(watcher.token);
+  // Only the leader learns who watches, and can end it.
+  const [, , , seen, ...others] = await roster(start.token);
+  expect(others).toEqual([]);
+  expect(seen).toMatchObject({ leader: false, watching: true });
+  expect(await roster(ben.token)).toEqual([leader, second, third]);
+  const remove = (token: string) => call("play_remove", { token, personId: seen.id });
+  expect((await remove(ben.token)).value.error).toBe("removal-refused");
+  expect((await remove(start.token)).value).toMatchObject({ removed: true });
+  expect((await call("play_look", { token: watcher.token })).value.error).toBe("player-removed");
+  expect(await roster(start.token)).toEqual([leader, second, third]);
+  start.invitation = (await play("play_invite", { token: start.token })).invitation;
   const town = await play("play_join", { name: "Pat" });
   expect(await roster(town.token)).toEqual([{ id: town.personaId, name: "Pat", leader: false }]);
   const bound = await poster(world.origin)(

@@ -125,14 +125,19 @@ if (workerEnv.LOCAL_REFEREE_SCRIPT) {
     const code = proposal.refused as keyof typeof refusals;
     return Object.hasOwn(refusals, code) ? { code, reason: refusals[code] } : undefined;
   };
-  const wordsAlias = privateRefereeAlias({ alias: "local.words", provider: "scripted" });
+  // A ruling may wait for what a test does meanwhile (`during`).
+  const wordsAlias = {
+    ...privateRefereeAlias({ alias: "local.words", provider: "scripted" }),
+    timeoutMs: 25_000,
+  };
   installLocalReferee({
     alias,
     words: decisionWords(wordsAlias, ({ action, proposal }) => {
       const ruled = ruling(action, true);
       if (!ruled || "code" in ruled) return ruled;
       // A recorded act names its kind and operands; a strike or find is written as it is proposed.
-      const written = ruled.proposal as {
+      const { during, ...written } = ruled.proposal as {
+        during?: string;
         kind?: unknown;
         act?: unknown;
         answers?: Readonly<Record<string, string>>;
@@ -143,6 +148,7 @@ if (workerEnv.LOCAL_REFEREE_SCRIPT) {
       return {
         scripted: true,
         async decide({ question, questions = {} }) {
+          if (during) await fetch(during);
           if ("refused" in ruled.proposal) throw new Error("Scripted referee failure");
           const usage = {
             inputTokens: 0,

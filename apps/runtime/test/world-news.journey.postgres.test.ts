@@ -48,7 +48,7 @@ it("keeps one agreement for each member and world beside the world, and decides 
       others: true,
       games: true,
       turns: true,
-      skips: true,
+      asks: true,
       lapses: true,
       residents: true,
     }),
@@ -178,7 +178,8 @@ it("keeps one agreement for each member and world beside the world, and decides 
     offered: [
       {
         kind: "skip",
-        description: "The others want to skip ahead and wait for your word.",
+        description:
+          "The others wait for your word: to skip ahead, take something back or start over.",
         staleAfterHours: 24,
       },
       ...offered,

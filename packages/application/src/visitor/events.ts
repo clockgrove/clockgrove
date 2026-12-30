@@ -10,5 +10,8 @@ export const VISITOR_MOBILITY = "visitor.mobility";
 export const VISITOR_USE = "visitor.use";
 export const VISITOR_COMMONS = "visitor.commons";
 export const VISITOR_TRANSITION = "VisitorTransition";
+/** A stay that ended for good while its player stood nowhere in the place. */
+export const VISITOR_ENDED = "visitor.ended";
+export const VISITOR_LEAVE = "visitor.leave";
 export const VISITOR_SPEECH = "VisitorSpeech";
 export const VISITOR_DECISION = "visitor.decision";

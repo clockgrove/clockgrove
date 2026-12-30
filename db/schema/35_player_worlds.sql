@@ -5,10 +5,11 @@ ALTER TABLE clockgrove.member_feed_cursors
   ADD COLUMN look_sequence bigint CHECK (look_sequence >= 0),
   ADD CONSTRAINT visitor_look_position CHECK ((look_partition_id IS NULL) = (look_sequence IS NULL));
 
+-- A watcher has no body: their membership alone lists the world.
 -- A visitor body survives leaving, as does permission to come back. Only a
 -- placed, travelling or temporarily stepped-out body counts as still playing.
 CREATE FUNCTION clockgrove.player_worlds(t text, town text)
-RETURNS TABLE(world_id text, timeline_id text, space_id text, keeper boolean, last_visit timestamptz)
+RETURNS TABLE(world_id text, timeline_id text, space_id text, keeper boolean, last_visit timestamptz, watching boolean)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
   WITH mine AS MATERIALIZED (
     SELECT m.tenant_id,m.world_id,m.timeline_id,m.space_id,m.principal_id,
@@ -36,16 +37,31 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
       AND CASE WHEN b.collection='visitor' THEN b.row_key::jsonb END
             =jsonb_build_array(m.principal_id,m.membership_id,m.persona_id)
     ORDER BY m.world_id, e.journal_position DESC
+  ), watched AS (
+    SELECT DISTINCT ON (m.world_id) m.*, k.person_id=m.principal_id AS keeper
+    FROM clockgrove.world_memberships m
+    JOIN clockgrove_birth.kept_worlds k USING (tenant_id,world_id)
+    JOIN clockgrove.timelines l USING (tenant_id,world_id,timeline_id)
+    WHERE m.tenant_id=t AND m.principal_id=clockgrove.runtime_principal_id()
+      AND clockgrove.membership_in_force(m) AND 'world-watcher'=ANY(m.roles)
+      AND k.town_world_id=town AND NOT k.surrendered AND l.kind='live' AND l.state='active'
+    ORDER BY m.world_id, m.space_id COLLATE "C"
+  ), listed AS (
+    SELECT m.tenant_id,m.world_id,m.timeline_id,m.space_id,m.principal_id,m.committed_at,m.keeper,false AS watching
+    FROM placed m
+    WHERE m.crossing='departs' OR EXISTS (SELECT FROM jsonb_array_elements(m.value->1) field
+        WHERE (field->>0='spaceId' AND field->1->>0='string') OR field->>0='steppedOut')
+    UNION ALL
+    SELECT m.tenant_id,m.world_id,m.timeline_id,m.space_id,m.principal_id,m.committed_at,m.keeper,true
+    FROM watched m WHERE clockgrove.has_runtime_context(t) AND clockgrove.world_is_ready(t,m.world_id)
   )
   SELECT m.world_id, m.timeline_id, m.space_id, m.keeper,
     greatest(m.committed_at, c.guest_seen_at, (
       SELECT max(d.decided_at) FROM clockgrove.authority_decisions d
        WHERE d.tenant_id=t AND d.world_id=m.world_id AND d.timeline_id=m.timeline_id
-         AND d.outcome='allow' AND d.inputs->>'principalId'=m.principal_id))
-  FROM placed m
+         AND d.outcome='allow' AND d.inputs->>'principalId'=m.principal_id)), m.watching
+  FROM listed m
   LEFT JOIN clockgrove.member_feed_cursors c USING (tenant_id,world_id,timeline_id,principal_id)
-  WHERE m.crossing='departs' OR EXISTS (SELECT FROM jsonb_array_elements(m.value->1) field
-      WHERE (field->>0='spaceId' AND field->1->>0='string') OR field->>0='steppedOut')
   ORDER BY 5 DESC, m.world_id COLLATE "C"
 $$;
 REVOKE ALL ON FUNCTION clockgrove.player_worlds(text,text) FROM PUBLIC;

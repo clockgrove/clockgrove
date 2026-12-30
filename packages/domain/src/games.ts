@@ -739,8 +739,11 @@ export interface UndoneFact {
   readonly players: readonly string[];
   readonly kept: readonly KeptPoints[];
   readonly closures?: StancesState["closed"] | undefined;
+  /** Whose stays had ended for good since: an undo brings nobody's back. */
+  readonly ended?: readonly EndedStay[] | undefined;
   readonly engine: EngineKept;
 }
+type EndedStay = Pick<GamePerson, "principalId" | "personaId">;
 
 const undoneSchema = z.strictObject({
   action: z.literal("undone"),
@@ -758,6 +761,10 @@ const undoneSchema = z.strictObject({
     }),
   ),
   closures: stanceClosures.optional(),
+  ended: z
+    .array(z.strictObject({ principalId: id, personaId: id }))
+    .min(1)
+    .optional(),
   engine: z.strictObject({ modelCalls: count, sent: count }),
 });
 

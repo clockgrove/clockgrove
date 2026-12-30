@@ -3,7 +3,7 @@
 // test-claim: Living invitations expire, admit only their recipients and leave no rights on refusal. Full and stopped worlds explain their limits.
 // test-reason: The real MCP guest binding, command receipt and PostgreSQL membership must agree.
 import { expect, it } from "vitest";
-import { guestScope, guestWorlds } from "./guest-shared-world.js";
+import { guestScope, guestWorlds, poster } from "./guest-shared-world.js";
 import { truthOf } from "./world-fixture.js";
 
 it("checks open invitations and settles membership only for a successful join", async ({
@@ -36,9 +36,13 @@ it("checks open invitations and settles membership only for a successful join", 
   await sql(
     `update clockgrove_birth.world_invitations set issued_at=clock_timestamp()-interval '24 hours' ${where}`,
   );
-  expect((await call("play_join", { invitation: host.invitation })).value.error).toBe(
-    "not-invited",
-  );
+  const why = async (invitation: string) => {
+    const { value } = await call("play_join", { invitation });
+    expect(value).toMatchObject({ error: "not-invited", reason: expect.any(String) });
+    return value.why;
+  };
+  expect(await why(host.invitation)).toBe("lapsed");
+  expect(await why("nonsense")).toBe("unknown");
   const everyone = await ok("play_invite", { token });
   const once = await ok("play_invite", { token, singleUse: true });
   const refused = async (invitation: string, name: string, code: string) => {
@@ -53,10 +57,14 @@ it("checks open invitations and settles membership only for a successful join", 
   expect(await members()).toBe(initial);
   await refused(once.invitation, "Ada", "name-taken");
   expect(await members()).toBe(initial);
-  const ben = await ok("play_join", { invitation: once.invitation, name: "Ben" });
-  expect((await call("play_join", { invitation: once.invitation })).value.error).toBe(
-    "not-invited",
-  );
+  // Ben's first try is cut off between entering and joining. Only he may finish it.
+  const { token: bens } = await ok("play_join", {});
+  const cut = { version: 1, ...world.scope, invitation: once.invitation };
+  const entered = await poster(world.origin)("/v1/runtime/private-worlds/enter", cut, bens);
+  expect(entered.status).toBe(200);
+  expect(await why(once.invitation)).toBe("used");
+  const ben = await ok("play_join", { token: bens, invitation: once.invitation, name: "Ben" });
+  expect(await why(once.invitation)).toBe("used");
   const cam = await ok("play_join", { invitation: everyone.invitation, name: "Cam" });
   expect((await call("play_invite", { token })).value).toMatchObject({
     error: "world-full",
@@ -68,6 +76,7 @@ it("checks open invitations and settles membership only for a successful join", 
   await ok("play_leave", { token: cam.token });
   await ok("play_join", { invitation: everyone.invitation, name: "Dee" });
   await ok("play_remove", { token, personId: ben.personaId });
+  expect(await why(everyone.invitation)).toBe("cancelled");
   const general = await ok("play_invite", { token });
   const targeted = await ok("play_invite", { token, personId: ben.personaId });
   for (const way of [
@@ -76,6 +85,7 @@ it("checks open invitations and settles membership only for a successful join", 
     { invitation: targeted.invitation },
   ])
     expect((await call("play_join", way)).error).toBe(true);
+  expect(await why(targeted.invitation)).toBe("addressed");
   // A refusal while attempting reinstatement must leave the removal in force.
   const replacement = await ok("play_join", { invitation: general.invitation, name: "Eve" });
   expect(

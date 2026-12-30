@@ -45,12 +45,14 @@ export interface LivingInputs {
     operation?: "restart" | "give-up";
     privateWorldId?: string;
     confirmation?: string;
+    ticket?: string;
   };
   play_join: Entry & {
     invitation?: string;
     worldId?: string;
     worldName?: string;
     allowSkip?: boolean;
+    ticket?: string;
   };
   play_worlds: { token?: string };
   play_invite: Player & {
@@ -71,6 +73,8 @@ export interface LivingInputs {
     action?: LivingAction;
     words?: string;
     toolId?: string;
+    /** The warned command these words confirm. */
+    confirm?: string;
     targetId?: string;
     retry?: string;
     ticket?: string;
@@ -410,6 +414,7 @@ export const livingAnswers = {
         worldId: string,
         keeper: flag,
         lastVisit: nullable(string),
+        watching: maybe(flag),
         people: nullable(list(string)),
       }),
     ),
@@ -424,7 +429,7 @@ export const livingAnswers = {
   play_look: fields({
     ...view,
     look,
-    roster: maybe(list(fields({ id: string, name: string, leader: flag }))),
+    roster: maybe(list(fields({ id: string, name: string, leader: flag, watching: maybe(flag) }))),
   }),
   play_act: turn,
   play_why: fields({
@@ -502,12 +507,25 @@ export const livingAnswers = {
   use_pass: joinAnswer,
 } satisfies Record<keyof LivingInputs, ReadField<object>>;
 
-/** A tool error may include the token needed to resume without creating a second identity. */
+/**
+ * A tool error may include the token needed to resume without creating a second identity. A name
+ * held for personal details carries its tickets. One refused after `play_start` made the world
+ * carries that world, to go on in it with `play_join`.
+ */
 const refusal = fields({
   error: string,
   reason: maybe(string),
   status: maybe(integer),
   token: maybe(string),
+  why: maybe(string),
+  outcome: maybe(string),
+  kinds: maybe(list(string)),
+  confirmation: maybe(string),
+  correction: maybe(string),
+  world: maybe(world),
+  worldName: maybe(string),
+  invitation: maybe(string),
+  validUntil: maybe(string),
 });
 
 export function livingRefusal(value: unknown, path: string) {

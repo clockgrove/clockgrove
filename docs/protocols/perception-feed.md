@@ -45,6 +45,10 @@ the feed; acknowledging a complete page starts no delivery.
 
 Other players see handling and changes to a flame by the names their own senses
 allow. Compare light before and after the act, including a carried flame crossing rooms.
+They see a friend write on, bring or answer with a photo or recording, claim, build, make or
+name something, tend a plot, handle amounts, trade, hold a thing for someone or call one back.
+Whoever such an act names, or whose hands or bag it empties, is told even out of sight.
+Undiscovered things stay unnamed, and written words untold.
 A player who perceives only the change learns no name. A laden crossing sounds at both
 ends and carries from the destination like a noise. In darkness a guest look lists
 companions recognised by full local hearing so the guest can whisper to them.

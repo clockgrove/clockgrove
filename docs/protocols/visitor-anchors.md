@@ -88,6 +88,9 @@ A body whose player [stepped out](mcp/play/play_leave.md#stepping-out-while-play
 ## Leaving
 
 A joined visitor sends `visitor.leave` with `{schemaVersion: 1}` to leave the world from any place.
+[Leaving a private world for good](private-worlds.md), or a removal, adds `forGood {by?, things?, spaces?, plots?}`
+to the event: who removed them, and what became nobody's. For someone already away, and in each other place of
+the world, `visitor.ended` records the same without witnesses. A later stay has another membership id.
 Without a place it is refused as `not-joined`. Nothing the visitor holds can make it refused, and it
 needs no `expected.partitionRevision`.
 
@@ -509,13 +512,19 @@ references. Only an explicit referee permission can offer discovery.
 
 Keep the prepared context private. Reject receipts for another call, world or
 visitor. A changed anchor, failed call or disallowed proposal leaves state unchanged.
-Marks and discoveries survive unrelated revisions when the same offer still applies. Recheck both the original offers and the current conditions,
+Others can act in the place during the call, except where time moves with play. A ruling of any kind counts
+if the acts and effects open to the player are the same at settlement as when it was asked. Otherwise
+the attempt is refused with `scene-changed` and the worker asks again on the new options, at most three
+times. Each ask is its own command (`<attempt>:again`), with its own reservation and receipt, so a
+repeated command asks nobody. A chosen act refused in its turn is asked again the same way if the
+options changed. Recheck both the original offers and the current conditions,
 since lighting can change without advancing the revision. Record the refusal
 cause in the outcome. A successful discovery records a private `visitor.sense`
 fact for the acting persona without a strike or revision change. A stronger non-breaking mark within the strike limit, permitted
 destruction or lethal blow advances the revision. The decision event ID identifies
 the damage cause. Pack strike warnings apply. Destruction and death always require
-confirmation. Recheck the saved ruling under lock without another inference.
+confirmation. It holds for the same words while the effect, the target and what falls with it are unchanged,
+whatever others did. Recheck the saved ruling under lock without another inference.
 The confirmed outcome and Why’s `visitorReferee` carry `confirmed: true`.
 
 A lethal blow requires a living target with an installed lifecycle kind. The pack

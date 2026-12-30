@@ -1,9 +1,10 @@
 // test-tier: 1
 // test-seconds: 9.9
-// test-claim: Only a player whose word is still needed gets a private skip or together turn signal, once after quiet hours. A guest can select speech, arrivals, acts and game endings independently.
+// test-claim: Only a player whose word is still needed gets a private skip or together turn signal, once after quiet hours. So does one whose yes an undo or a restart needs, until it is answered or superseded, and one who still owes a sealed round's orders at its reminder. A guest can select speech, arrivals, acts and game endings independently.
 // test-reason: Guest perceptions, the committed clock and game seats, and webhook decisions meet at the PostgreSQL sweep.
 import { expect, it } from "vitest";
 import { HOUR, MINUTE, nightTown, URL_ } from "./night-town.js";
+import { roundsGame } from "./rounds-game.js";
 
 const table = {
   id: "table",
@@ -192,4 +193,98 @@ it.concurrent("separates a visitor's knock from the keeper's spoken reply", asyn
        JOIN clockgrove.events ON event_id = item->>'eventId'`,
     ),
   ).toBe("act=visitor.sound,speech=character.called");
+});
+
+it.concurrent("asks an away friend once for each undo or restart that needs their yes", async ({
+  onTestFinished,
+}) => {
+  const { ada, bo, call, teller, sweep, say, ...town } = await nightTown(
+    onTestFinished,
+    9,
+    undefined,
+    [table],
+  );
+  const { feed, register } = await teller(URL_);
+  town.answers(feed.createWebhookHandler());
+  const { token, invitation, world } = (
+    await call("start_world", { token: bo.token, key: "ours", time: "play" })
+  ).value;
+  const friend = (await call("enter_world", { token: ada.token, invitation })).value.token;
+  const { quietHours } = (await call("news", { token: ada.token })).value;
+  await call("news", { token: friend, on: true, kinds: ["skip"], timeZone: "UTC", quietHours });
+  await register(friend);
+  const undo = async () =>
+    (await call("shared_commons", { token, kind: "undo" })).value.outcome.undoId;
+  const restart = (as: string, confirmation?: string) =>
+    call("play_start", {
+      ...{ token: as, privateWorldId: world.worldId, operation: "restart" },
+      ...(confirmation && { confirmation }),
+    });
+  await say(token, "Ready?");
+  await say(friend, "Ready.");
+  const undoId = await undo();
+  expect(undoId).toBeTruthy();
+  expect(await sweep(15 * MINUTE)).toEqual([]);
+  expect(await town.decided()).toBe("delayed:quiet_hours");
+  expect(await sweep(3 * HOUR)).toHaveLength(1);
+  expect(await undo()).toBe(undoId);
+  expect(await sweep(4 * HOUR)).toEqual([]);
+
+  // Declined before a failed post is tried again, it is not sent.
+  await call("shared_commons", { token: friend, kind: "undo-decline", undoId });
+  const second = await undo();
+  town.receives(async () => 503);
+  expect(await sweep(5 * HOUR)).toHaveLength(1);
+  town.receives(async () => 200);
+  await call("shared_commons", { token: friend, kind: "undo-decline", undoId: second });
+  expect(await sweep(6 * HOUR)).toEqual([]);
+
+  // Play since the question ends it; asking again is another.
+  await restart(token);
+  await say(token, "Not yet.");
+  expect(await sweep(7 * HOUR)).toEqual([]);
+  await restart(token);
+  await restart(token);
+  expect(await sweep(8 * HOUR)).toHaveLength(1);
+  await restart(token);
+  expect(await sweep(9 * HOUR)).toEqual([]);
+});
+
+it.concurrent("tells whoever still owes a round's orders again at its reminder", async ({
+  onTestFinished,
+  expect,
+}) => {
+  const DAY = 24 * HOUR;
+  const round = roundsGame("beacon.lamp", { deadlineMs: 20 * DAY, remindMs: 10_000 });
+  const game = { ...round, players: { min: 2, max: 2 } };
+  const { ada, bo, call, teller, sweep, ...town } = await nightTown(onTestFinished, 9, undefined, [
+    game,
+  ]);
+  const { feed, register } = await teller(URL_);
+  town.answers(feed.createWebhookHandler());
+  await register(ada.token);
+  await call("news", { token: ada.token, quietHours: null });
+  // The town's first round opened before anyone listened.
+  for (const { token } of [ada, bo]) {
+    const orders = [{ type: "visitor.move", payload: { exit: "north" } }];
+    const action = { kind: "game-orders", gameId: "game-1", round: 1, orders };
+    const { value, text } = await call("play_act", { token, action });
+    expect(value.outcome?.status, text).toBe("committed");
+  }
+  const told = () =>
+    town.sql(`SELECT string_agg(payload #>> '{fact,news}', ',' ORDER BY partition_sequence)
+      FROM clockgrove.events WHERE payload #>> '{fact,news}' IS NOT NULL`);
+  const look = async () => {
+    await call("shared_look", { token: bo.token });
+    return told();
+  };
+  const waits = (last: string) =>
+    expect
+      .poll(look, { timeout: 30_000, interval: 500 })
+      .toMatch(new RegExp(`opened,${last}$`, "u"));
+  await waits("opened");
+  expect(await sweep(HOUR)).toHaveLength(1);
+  await waits("reminder");
+  expect(await sweep(2 * HOUR)).toHaveLength(1);
+  expect(await sweep(3 * HOUR)).toEqual([]);
 });

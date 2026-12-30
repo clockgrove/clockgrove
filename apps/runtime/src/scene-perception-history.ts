@@ -50,7 +50,6 @@ import {
   clashOf,
   findEntity,
   gameFactOf,
-  parseHoldFact,
   parseVisitorAmountFact,
   parseWayFact,
   reduceWorldEvent,
@@ -68,7 +67,7 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import type { SceneFeedRequest } from "./scene-feed.js";
-import { claimedThing, contactOf } from "./scene-friends.js";
+import { claimedThing, contactOf, friendFact } from "./scene-friends.js";
 
 const physical = new Set<string>(WORLD_KERNEL_EVENT_TYPES);
 
@@ -304,12 +303,12 @@ const isShown = ({ type, payload }: StoredEvent) =>
   (type === VISITOR_COMMONS &&
     ((payload as { fact?: { kind?: string } }).fact?.kind === "gift" ||
       parseWayFact((payload as { fact?: unknown }).fact) !== undefined ||
-      parseHoldFact((payload as { fact?: unknown }).fact)?.action === "release-holds" ||
       recallFactOf((payload as { fact?: unknown }).fact) !== undefined ||
       gameEndingOf(payload) !== undefined ||
       roundNewsOf(payload) !== undefined ||
       turnOpening(payload) !== undefined ||
       contactOf(payload) !== undefined ||
       claimedThing(payload) !== undefined ||
+      friendFact(payload) !== undefined ||
       clashOf(payload) !== undefined)) ||
   (type === VISITOR_REFEREE && (payload as VisitorRefereePayload).effect.transition !== undefined);

@@ -42,6 +42,7 @@ import {
   type GameTable,
   GameTableForgottenError,
   isClockCommand,
+  isPlaced,
   isRuleControlCommand,
   isVisitorCommand,
   JournalRevisionConflictError,
@@ -65,6 +66,7 @@ import {
   VISITOR_ANSWER,
   VISITOR_JOIN,
   VISITOR_MOVE,
+  type VisitorBody,
   visitorKey,
   visitorsJudged,
   visitorsOf,
@@ -1025,6 +1027,15 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             // Their body and what it carries can be taken out only where they are, and whoever is in no
             // place only where players come in, so nobody joins meanwhile.
             const home = locked.document.state.place;
+            let away = departing
+              ? undefined
+              : visitorsOf(locked.document.state)
+                  .all()
+                  .filter((p) => p.principalId === removing)
+                  .reduce<VisitorBody | undefined>(
+                    (a, b) => (a && a.turn > b.turn ? a : b),
+                    undefined,
+                  );
             if (home && !departing) {
               const { at, present, last } = await readPlayersElsewhere(
                 this.client,
@@ -1040,14 +1051,34 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 );
               }
               if (present || !home.first) throw new AuthorizationRefusedError("removal refused");
+              away ??= last;
             }
             // A voluntary leave ends presence only. An absent member still holds
-            // a right to return, but there is no second transition to record.
+            // a right to return, and what they owned, until this.
             visiting = {
               ...visiting,
               departing: departing ?? null,
+              ...(away && { away }),
               visitorAnchor: departing?.steppedOut?.returnTo ?? departing?.spaceId ?? null,
             };
+          }
+          if (permanent && caller) {
+            const { principalId, worldMembershipId, personaId } = caller;
+            const theirs = visitorsOf(locked.document.state)
+              .all()
+              .filter((p) => p.principalId === principalId);
+            const here = theirs.some((p) => isPlaced(p) || p.steppedOut);
+            // The membership lock taken first holds off a return from another place meanwhile.
+            const { present, last } =
+              here || !locked.document.state.place
+                ? { present: here, last: undefined }
+                : await readPlayersElsewhere(this.client, place, principalId);
+            if (!present && (theirs.length || last))
+              visiting = {
+                ...visiting,
+                departing: null,
+                away: { principalId, worldMembershipId, personaId },
+              };
           }
           const taken = back?.takenBack;
           let returned: { memberRoom: SpaceId; anchor: SpaceId } | undefined;
