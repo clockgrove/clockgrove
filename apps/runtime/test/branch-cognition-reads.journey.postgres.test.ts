@@ -88,26 +88,6 @@ it.skipIf(!isNativeWorldOwnerChild())(
               ON CONFLICT (tenant_id,timeline_id,actor_id,relationship_id) DO UPDATE SET revision=excluded.revision,revision_event_id=excluded.revision_event_id,magnitude=excluded.magnitude,payload=excluded.payload;
             DROP TABLE relationship_seed`);
         };
-        await seedRelationship(live, 1, 3000);
-        // This turn needs one funded model call to retain a context manifest for inspection.
-        const { branchTimelineId: branch } = await forkAsFixtureMember(owner, "read-isolation", {
-          modelCallLimit: 1,
-        });
-        await owner.sql(`INSERT INTO clockgrove.world_memberships
-        SELECT (jsonb_populate_record(m, jsonb_build_object('timeline_id','${branch}',
-          'membership_id',membership_id || ':branch'))).*
-        FROM clockgrove.world_memberships m WHERE timeline_id='${live}'`);
-        const branchSession = await post(branch, "/v1/runtime/conversations/create", {
-          actorId: KEEPER,
-        });
-        expect(branchSession.status, JSON.stringify(branchSession.body)).toBe(200);
-        const branchSessionId = contracts.decodeConversationSession(branchSession.body).sessionId;
-        const revision = base.revision + 1;
-        const revisionId = (timeline: string) =>
-          kernel.beliefRevisionId(base.beliefId, timeline, revision);
-        const episodeId = (timeline: string) => `episode:${timeline}`;
-        const perceptionId = (timeline: string) => `perception:${timeline}`;
-        const hashes = new Map<string, string>();
         const seed = async (timeline: string, from: string, id: string, payload: object) => {
           await owner.sql(`CREATE TEMP TABLE seeded AS SELECT * FROM clockgrove.cognitive_events
           WHERE event_id='${from}';
@@ -128,6 +108,33 @@ it.skipIf(!isNativeWorldOwnerChild())(
           owner,
           `SELECT payload FROM clockgrove.cognitive_events WHERE event_id='${originalPerception}'`,
         );
+        await seedRelationship(live, 1, 3000);
+        await seed(live, originalPerception, "perception:cut", {
+          ...perception,
+          perceptionId: "perception:cut",
+        });
+        await owner.sql(`INSERT INTO clockgrove.undo_lines(tenant_id,world_id,timeline_id)
+          SELECT tenant_id,world_id,timeline_id FROM clockgrove.cognitive_events
+          WHERE event_id='perception:cut' ON CONFLICT DO NOTHING`);
+        // This turn needs one funded model call to retain a context manifest for inspection.
+        const { branchTimelineId: branch } = await forkAsFixtureMember(owner, "read-isolation", {
+          modelCallLimit: 1,
+        });
+        await owner.sql(`INSERT INTO clockgrove.world_memberships
+        SELECT (jsonb_populate_record(m, jsonb_build_object('timeline_id','${branch}',
+          'membership_id',membership_id || ':branch'))).*
+        FROM clockgrove.world_memberships m WHERE timeline_id='${live}'`);
+        const branchSession = await post(branch, "/v1/runtime/conversations/create", {
+          actorId: KEEPER,
+        });
+        expect(branchSession.status, JSON.stringify(branchSession.body)).toBe(200);
+        const branchSessionId = contracts.decodeConversationSession(branchSession.body).sessionId;
+        const revision = base.revision + 1;
+        const revisionId = (timeline: string) =>
+          kernel.beliefRevisionId(base.beliefId, timeline, revision);
+        const episodeId = (timeline: string) => `episode:${timeline}`;
+        const perceptionId = (timeline: string) => `perception:${timeline}`;
+        const hashes = new Map<string, string>();
         // These are deliberately recorded read witnesses, not a branch-learning writer proof.
         const seedTimeline = async (timeline: string) => {
           const id = revisionId(timeline);
@@ -175,8 +182,14 @@ it.skipIf(!isNativeWorldOwnerChild())(
             ),
           );
         };
-        await seedTimeline(live);
+        // Model take_back moving the last perception aside. The next live revision
+        // reuses its sequence, but the branch fold must still start at revision 1.
+        await owner.sql(`SET session_replication_role = replica;
+          WITH gone AS (DELETE FROM clockgrove.cognitive_events WHERE event_id='perception:cut' RETURNING *)
+          INSERT INTO clockgrove.taken_back_rows(tenant_id,world_id,timeline_id,store,held,line)
+            SELECT tenant_id,world_id,timeline_id,'cognitive_events',to_jsonb(gone),0 FROM gone`);
         await seedRelationship(live, 2, 9000);
+        await seedTimeline(live);
         const household = async (timelineId: string) => {
           const result = await owner.request("/v1/runtime/actors/household", {
             version: 1,

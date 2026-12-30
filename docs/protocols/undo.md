@@ -3,7 +3,7 @@
 In a [private world](private-worlds.md) a player may take back their last act
 ([the words used here](../world-and-play.md)). The world goes back to just before it and goes on from
 there on a new line of its history. The journal is never rewritten: what was taken back stays in it,
-out of play. A town has no undo.
+out of play. A town has no undo. Copies have their own undo history from the cut. Opening one leaves the original’s undo history intact.
 
 The act is a `visitor.commons` command: `{ kind: "undo" }`, `{ kind: "undo-agree", undoId }` or
 `{ kind: "undo-decline", undoId }`. Guests send it with
@@ -82,7 +82,6 @@ order, even on return to a save. Deadlines stand, so an overdue round ends at on
 | `world-goes-on` | Its time runs on its own and [anyone](private-worlds.md) may enter. |
 | `nothing-to-undo` | The caller has no act left to take back. |
 | `agreement-needed`, `undo-declined`, `no-such-undo` | See above. |
-| `previewed` | A [preview](preview.md) was made of the world since the point. |
 
 ## Reading what was taken back
 

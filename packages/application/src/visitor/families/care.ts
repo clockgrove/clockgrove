@@ -476,7 +476,11 @@ export const careFamily: VisitorFamily<"care"> = {
           fatalScene(state, act, act.locked.coveredHeadSequence),
         );
       }
-      if (!confirm.matches()) return confirm.mismatch();
+      if (
+        !confirm.matches() &&
+        act.locked.inheritedFatalScene !== fatalScene(state, act, act.locked.coveredHeadSequence)
+      )
+        return confirm.mismatch();
       warning = result.warning;
       // Recovery can refuse if retained possessions cannot travel to the wake room.
       if (recovery) {

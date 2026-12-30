@@ -129,6 +129,21 @@ class BarrierTimeout extends Error {}
 const TIMEOUT_CODES: readonly unknown[] = ["57014", "55P03"];
 const codeOf = (error: unknown) => (error as { readonly code?: unknown } | null)?.code;
 
+function publicationRefusal(error: unknown): ForkRefusalCode {
+  switch (codeOf(error)) {
+    case "CG026":
+      return "branch_limit";
+    case "CG034":
+      return "fork_membership_changed";
+    case "CG056":
+      return "fork_player_joined";
+    case "CG057":
+      return "fork_player_brought";
+    default:
+      throw error;
+  }
+}
+
 /**
  * Forks a world's live timeline into a branch (docs/protocols/timelines.md): a short barrier reads
  * the cut, base snapshots are written at its heads, then one transaction records the allowing
@@ -187,9 +202,7 @@ export class PostgreSqlTimelineForks {
         this.record(fork, manifest, barrier, options.failAt === "manifest"),
       );
     } catch (error) {
-      if (codeOf(error) === "CG034") return this.refuse(fork, "fork_membership_changed");
-      if (codeOf(error) === "CG026") return this.refuse(fork, "branch_limit");
-      throw error;
+      return this.refuse(fork, publicationRefusal(error));
     }
   }
 
@@ -399,9 +412,7 @@ export class PostgreSqlTimelineForks {
         return handles;
       });
     } catch (error) {
-      if (codeOf(error) === "CG034") return rejected("fork_membership_changed");
-      if (codeOf(error) === "CG026") return rejected("branch_limit");
-      throw error;
+      return rejected(publicationRefusal(error));
     }
   }
 
@@ -469,6 +480,7 @@ export class PostgreSqlTimelineForks {
       await this.client.query(
         `SELECT timeline.kind = 'live' AND timeline.state = 'active'
                   AND world.lifecycle_status = 'ready' AS live,
+                clockgrove.fork_journal_intact($1,$2,$3) AS intact,
                 (SELECT count(*) FROM clockgrove.timelines AS branch
                   WHERE branch.tenant_id = timeline.tenant_id AND branch.world_id = timeline.world_id
                     AND branch.kind = 'branch' AND branch.state <> 'archived')::integer AS branches,
@@ -484,6 +496,7 @@ export class PostgreSqlTimelineForks {
     const partitions = (live?.partitions ?? []) as readonly string[];
     if (live?.live !== true || partitions.length === 0) return "fork_not_live";
     if (Number(live.branches) + requiredSlots > MAX_BRANCHES_PER_WORLD) return "branch_limit";
+    if (live.intact !== true) return "fork_point_unavailable";
     const policies = [];
     for (const partitionId of partitions) {
       policies.push(

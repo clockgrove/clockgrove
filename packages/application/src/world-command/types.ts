@@ -188,6 +188,7 @@ export interface LockedPartitionState {
   /** Offline exploration only. Never decoded from a visitor command. */
   readonly exploreOutcome?: WorldKernelInput["exploreOutcome"];
   readonly warningActHash?: string;
+  readonly inheritedFatalScene?: string;
   readonly visitorSenses?: Settlement["senses"];
   /** Authorized players, including those whose bodies are temporarily out of play. */
   readonly players?: readonly VisitorBody[];
