@@ -3,9 +3,11 @@ import { AnswerHistory, decodeAnswer } from "@clockgrove/client";
 import {
   CLIENT_PRESENTS,
   ContractDecodeError,
+  decodeCanonicalNode,
   decodeGameMediaSettingsRequest,
   decodeOpaqueId,
   decodeRunInspectRequest,
+  encodeCanonicalNode,
   exactKeys,
   literal,
   type MediaKind,
@@ -700,6 +702,25 @@ const fingerprint = (text: string) => sha256Hex(new TextEncoder().encode(text));
 /** A keyed action's stored identity: a digest of its request, so no text a guest sent is kept. */
 const actionDigest = fingerprint;
 
+// A takeover needs the original envelope (including its command id and revision). The
+// request digest has already matched before we put the retrying player's words back.
+function attemptEnvelope(bytes: string, retry?: string) {
+  if (!bytes.includes("visitor.referee")) return bytes;
+  const envelope = JSON.parse(bytes);
+  const command = decodeCanonicalNode(envelope.command) as {
+    type: string;
+    payload: { action: string | null };
+  };
+  if (command.type !== "visitor.referee") return bytes;
+  const args = retry === undefined ? undefined : JSON.parse(retry);
+  const action = args?.text ?? args?.words ?? args?.action?.text ?? null;
+  if (retry !== undefined && typeof action !== "string") return "";
+  return JSON.stringify({
+    ...envelope,
+    command: encodeCanonicalNode({ ...command, payload: { ...command.payload, action } }),
+  });
+}
+
 function listPage(params: URLSearchParams) {
   const cursors = params.getAll("cursor");
   if (cursors.length > 1 || params.has("after")) return;
@@ -839,6 +860,7 @@ const PLAYED_GAMES = 8;
 const LOOKS: ReadonlySet<string> = new Set(["answer", "look", "resume", "score"]);
 
 export function openPrivateGames(options: {
+  registerPlay?: (worldId: string) => Promise<void>;
   /** The living world alone knows whether the verified guest still belongs. */
   playerStay?: (
     guest: Pick<IssuedToken, "issuer" | "subject">,
@@ -1244,6 +1266,7 @@ export function openPrivateGames(options: {
     const passSubject = member ? JSON.stringify({ subject, world, stay: member.stay }) : subject;
     if (member && world && world.worldId !== options.scope.worldId && !(await member.markPlayed()))
       return refusedPass();
+    if (member && world) await options.registerPlay?.(world.worldId);
     const issued = await store.issuePass(
       {
         viewer: await viewerId(verified),
@@ -1879,12 +1902,12 @@ export function openPrivateGames(options: {
         if (parsed && typeof parsed === "object") value = parsed as Record<string, unknown>;
       } catch {}
       let owner: string;
-      let digest: string;
+      let destination: string;
       if (path === "/internal/member-actions") {
         // Internal binding only. MCP has authenticated the principal and checked the destination.
         const scope = guestWorld(value.scope);
         if (!scope || typeof value.member !== "string") return json({ error: "invalid-body" }, 400);
-        digest = playDigest(scope.worldId);
+        destination = scope.worldId;
         owner = fingerprint(
           JSON.stringify([
             "member",
@@ -1902,7 +1925,7 @@ export function openPrivateGames(options: {
         // A key belongs to the guest in the world their token plays in: the same key in another world is
         // another act, and neither its answer nor its kept bytes cross over.
         const { tenantId, worldId, timelineId } = tokenScope(verified);
-        digest = playDigest(worldId);
+        destination = worldId;
         owner = fingerprint(
           JSON.stringify([await viewerId(verified), tenantId, worldId, timelineId]),
         );
@@ -1921,22 +1944,30 @@ export function openPrivateGames(options: {
       const sensitive = await screenSensitiveText([key], authoredValues);
       if (sensitive) return json(sensitiveTextRefusal(sensitive), SENSITIVE_TEXT_STATUS);
       const asked = actionDigest(sent);
+      const digest = playDigest(destination);
       const at = (step: GuestActionStep) =>
         store.guestAction(digest + ":" + owner, key, asked, step);
       const wake = `guest-action\n${owner}\n${key}`;
       const hook = options.onGuestAction ?? (() => undefined);
       if (step === "claim") {
+        await options.registerPlay?.(destination);
         const claim = crypto.randomUUID();
         const state = at({ claim });
         if (state.state !== "run") return json(state);
         await hook("claim", key);
         // A takeover changes the holder but keeps the original operation until the key expires.
         const operation = fingerprint(JSON.stringify([owner, key, asked, state.createdAt]));
-        return json({ ...state, holder: claim, operation });
+        return json({
+          ...state,
+          ...(state.bytes && { bytes: attemptEnvelope(state.bytes, sent) }),
+          holder: claim,
+          operation,
+        });
       }
       if (step === "bytes" && typeof holder === "string" && typeof bytes === "string") {
         const state = at({
-          ...{ holder, bytes },
+          holder,
+          bytes: attemptEnvelope(bytes),
           ...(typeof listener === "string" && { listener }),
           ...(typeof replaces === "string" && { replaces }),
         });

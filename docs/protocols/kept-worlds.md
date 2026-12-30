@@ -81,8 +81,10 @@ needs a line there; `pnpm run db:verify` names a missing one. The guards on appe
 (`clockgrove.expiring_worlds`). The pack's shared rows stay. PostgreSQL reuses the freed space; the
 files shrink when it is vacuumed.
 
-Deleting a kept world queues its digest in `clockgrove_birth.expired_play`. The scheduled Worker
-removes the world's keyed answers and unused passes from the games store in batches of 20 worlds.
-A failed call rolls back the dequeue so the next sweep can repeat it.
+Each hosted games store registers its definition digest against the kept world's digest in
+`clockgrove_birth.expired_play` when issuing a pass or claiming a key. Deletion queues those
+destinations, including superseded definitions. Local play uses one store. After bucket cleanup,
+the Worker removes keyed answers and unused passes in batches of 20 destinations. A failed
+call rolls back the dequeue so the next sweep can repeat it.
 
 Expiry and surrender queue the world's player files for [deletion](player-media.md#deleting-it). The world retries even after the world record is gone.

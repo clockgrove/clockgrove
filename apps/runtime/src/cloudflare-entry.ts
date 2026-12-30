@@ -829,18 +829,20 @@ export async function sweepDeletedMedia(env: RuntimeEnvironment) {
 }
 
 /** Internal requests go to the same definition store as the players' MCP calls. */
-function internalGames(env: RuntimeEnvironment, member = false) {
+function internalGames(env: RuntimeEnvironment, member = false, definition?: string) {
   const games = env.PRIVATE_GAME_DO;
   const local = (env as { PRIVATE_GAMES?: { fetch(request: Request): Promise<Response> } })
     .PRIVATE_GAMES;
   return local && (!member || hasMemberPlay(env))
     ? (inner: Request) => local.fetch(inner)
-    : games && (env as PrivateGameEnvironment).PRIVATE_GAME_DEFINITION
+    : games && (definition || (env as PrivateGameEnvironment).PRIVATE_GAME_DEFINITION)
       ? (inner: Request) => {
           const headers = new Headers(inner.headers);
           headers.set(ADMITTED_HEADER, "1");
-          return servePrivateGames(new Request(inner, { headers }), env, (digest) =>
-            ownerObject(env, games, digest),
+          return servePrivateGames(
+            new Request(inner, { headers }),
+            definition ? { ...env, PRIVATE_GAME_DEFINITION: definition } : env,
+            (digest) => ownerObject(env, games, digest),
           );
         }
       : undefined;
@@ -852,26 +854,31 @@ export async function drainExpiredPlay(
   client?: PostgreSqlClient,
 ): Promise<void> {
   if (!client) {
-    if (env.HYPERDRIVE?.connectionString && internalGames(env))
+    if (env.HYPERDRIVE?.connectionString && (env.PRIVATE_GAME_DO || internalGames(env)))
       await withHyperdrivePostgreSqlClient(env.HYPERDRIVE.connectionString, (connection) =>
         drainExpiredPlay(env, connection),
       );
     return;
   }
-  const games = internalGames(env);
-  if (games) {
-    await withClientTransaction(client, {}, async () => {
-      const { rows } = await client.query("SELECT clockgrove.take_expired_play(20) AS digest");
-      if (!rows.length) return;
+  if (!env.PRIVATE_GAME_DO && !internalGames(env)) return;
+  await withClientTransaction(client, {}, async () => {
+    const { rows } = await client.query("SELECT * FROM clockgrove.take_expired_play(20)");
+    const batches = Map.groupBy(
+      rows as { digest: string; definition: string }[],
+      (row) => row.definition,
+    );
+    for (const [definition, batch] of batches) {
+      const games = internalGames(env, false, definition);
+      if (!games) throw new Error("World play store unavailable");
       const response = await games(
         new Request("https://games/internal/retire-worlds", {
           method: "POST",
-          body: JSON.stringify(rows.map((row) => (row as { digest: string }).digest)),
+          body: JSON.stringify(batch.map((row) => row.digest)),
         }),
       );
       if (response.status !== 204) throw new Error("World play cleanup failed");
-    });
-  }
+    }
+  });
 }
 
 /**
@@ -886,11 +893,11 @@ export async function expireKeptWorlds(env: RuntimeEnvironment) {
     env.HYPERDRIVE.connectionString,
     async (client) => {
       const worlds = await expireIdleWorlds(client, 20);
-      await drainExpiredPlay(env, client);
       const bucket = env.ARTIFACTS_BUCKET && workersR2Eraser(env.ARTIFACTS_BUCKET);
       const objects = await deleteExpiredObjects(client, bucket, 100, (failed) =>
         reportObjectFailures("expired-world", failed),
       );
+      await drainExpiredPlay(env, client);
       return { worlds, objects };
     },
   );
