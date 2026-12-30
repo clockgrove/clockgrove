@@ -1,5 +1,5 @@
 import type { PolicyReading, VisitorDeclaration } from "../declaration.js";
-import { fail } from "../errors.js";
+import { fail, readAll, unreadIn } from "../errors.js";
 import { list, spokenLine, unique } from "../validation/policy-fields.js";
 import { exact, isRecord, nonNegativeInteger, text } from "../validation/shape.js";
 
@@ -80,9 +80,10 @@ function model(value: unknown, path: string) {
 function readDecisions(
   value: unknown,
   path: string,
-  { policy, entityIds }: PolicyReading,
+  { policy, entityIds, report }: PolicyReading,
 ): ResidentDecision[] {
-  if (!policy.livingOnly) fail("INVALID_POLICY", path, "resident decisions require livingOnly");
+  if (!policy.livingOnly && !unreadIn(policy).has("livingOnly"))
+    fail("INVALID_POLICY", path, "resident decisions require livingOnly");
   const points = list(value, path);
   if (!points.length) fail("INVALID_POLICY", path, "expected at least one decision");
   const ids = new Set<string>();
@@ -90,7 +91,7 @@ function readDecisions(
   const rooms = new Map(
     policy.spaces.map((room) => [room.id, new Set(room.exits.map((exit) => exit.name))]),
   );
-  return points.map((point, i) => {
+  return readAll(report, points, (point, i) => {
     const at = path + "[" + i + "]";
     const raw = exact(
       point,

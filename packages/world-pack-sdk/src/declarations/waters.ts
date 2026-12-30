@@ -1,5 +1,5 @@
 import type { VisitorDeclaration } from "../declaration.js";
-import { fail } from "../errors.js";
+import { fail, isFaulty, type KnownIds, knownIds, readAll } from "../errors.js";
 import { list, unique } from "../validation/policy-fields.js";
 import { exact, nonNegativeInteger, text } from "../validation/shape.js";
 
@@ -28,7 +28,7 @@ interface WaterBody {
 
 const code = "INVALID_POLICY";
 
-function readDriver(value: unknown, path: string, fastenings: ReadonlySet<string>): Driver {
+function readDriver(value: unknown, path: string, fastenings: KnownIds): Driver {
   if (value === "rise" || value === "fall" || value === "rain") return value;
   const row = exact(value, ["fasteningId"], [], path, code);
   const fasteningId = text(row.fasteningId, path + ".fasteningId", code);
@@ -40,13 +40,13 @@ export const watersDeclaration: VisitorDeclaration<"waters"> = {
   id: "waters",
   policy: {
     waters: {
-      read(value, path, { policy }) {
+      read(value, path, { policy, report }) {
         const spaces = new Map(policy.spaces.map((space) => [space.id, space]));
-        const fastenings = new Set(policy.fastenings?.map((item) => item.id));
+        const fastenings = knownIds(policy, "fastenings", policy.fastenings);
         const seen = new Set<string>();
         const bodies = list(value, path);
         if (!bodies.length) fail(code, path, "expected at least one body of water");
-        return bodies.map((item, i) => {
+        return readAll(report, bodies, (item, i) => {
           const at = `${path}[${i}]`;
           const row = exact(
             item,
@@ -78,7 +78,7 @@ export const watersDeclaration: VisitorDeclaration<"waters"> = {
             const loc = `${at}.closes[${j}]`;
             const way = exact(raw, ["exit", "above"], [], loc, code);
             const exit = unique(way.exit, loc + ".exit", named);
-            if (!exits.has(exit)) fail(code, loc + ".exit", "unknown exit");
+            if (!exits.has(exit) && !isFaulty(space)) fail(code, loc + ".exit", "unknown exit");
             const above = nonNegativeInteger(way.above, loc + ".above", code);
             if (above >= levels.length - 1)
               fail(code, loc + ".above", "water cannot rise above that mark");

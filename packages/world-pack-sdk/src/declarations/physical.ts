@@ -27,6 +27,8 @@ export const physicalDeclaration: VisitorDeclaration<"physical"> = {
     fire: { read: enabled },
     // Read before playerNeeds checks dangers, setbacks and harm steps.
     harm: { order: 130, read: enabled },
-    structure: { read: (value, at, { policy }) => parseStructure(value, at, policy) },
+    structure: {
+      read: (value, at, { policy, report }) => parseStructure(value, at, policy, report),
+    },
   },
 };

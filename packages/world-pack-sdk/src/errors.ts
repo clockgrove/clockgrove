@@ -10,6 +10,8 @@ export class WorldPackError extends Error {
     readonly code: string,
     readonly path: string,
     message: string,
+    /** Further faults found in the same record. */
+    readonly also: readonly WorldPackIssue[] = [],
   ) {
     super(message);
     this.name = "WorldPackError";
@@ -20,18 +22,74 @@ export function fail(code: string, path: string, message: string): never {
   throw new WorldPackError(code, path, message);
 }
 
+export type Report = (code: string, path: string, message: string) => void;
+
+function reportAll(report: Report, { code, path, message, also }: WorldPackError) {
+  report(code, path, message);
+  for (const issue of also) report(issue.code, issue.path, issue.message);
+}
+
 /** A failed read stops checks that need its value. Independent groups still run. */
-export function checkGroup<T>(
-  report: (code: string, path: string, message: string) => void,
-  read: () => T,
-): T | undefined {
+export function checkGroup<T>(report: Report, read: () => T): T | undefined {
   try {
     return read();
   } catch (error) {
     if (!(error instanceof WorldPackError)) throw error;
-    report(error.code, error.path, error.message);
+    reportAll(report, error);
     return undefined;
   }
+}
+
+/** Reads every item before the last fault among them stops whatever needs the whole list. */
+export function readAll<T>(
+  report: Report,
+  items: readonly unknown[],
+  read: (item: unknown, index: number) => T,
+): T[] {
+  let failed: WorldPackError | undefined;
+  const all: T[] = [];
+  items.forEach((item, index) => {
+    try {
+      all.push(read(item, index));
+    } catch (error) {
+      if (!(error instanceof WorldPackError)) throw error;
+      reportAll(report, error);
+      failed = error;
+    }
+  });
+  if (failed) throw failed;
+  return all;
+}
+
+const faulty = new WeakSet<object>();
+/** Marks an entry kept after a fault, so that what refers to it is not blamed as well. */
+export function markFaulty(entry: object) {
+  faulty.add(entry);
+}
+export const isFaulty = (entry: object | undefined) => entry !== undefined && faulty.has(entry);
+
+const unreadFields = new WeakMap<object, Map<string, unknown>>();
+/** What a policy or game says in the fields that could not be read: their absence is no fault. */
+export function unreadIn(policy: object): Map<string, unknown> {
+  let fields = unreadFields.get(policy);
+  if (!fields) unreadFields.set(policy, (fields = new Map()));
+  return fields;
+}
+
+export type KnownIds = Pick<ReadonlySet<string>, "has">;
+/** The ids an unread list gives its entries, or any at all where it is no list. */
+export function writtenIds(value: unknown): KnownIds {
+  if (!Array.isArray(value)) return { has: () => true };
+  return new Set(value.map((entry: { id?: string } | null) => entry?.id ?? ""));
+}
+/** The ids a policy's field declares, with those it gives when it could not be read. */
+export function knownIds(
+  policy: object,
+  field: string,
+  entries: readonly { readonly id: string }[] | undefined,
+): KnownIds {
+  const unread = unreadIn(policy);
+  return unread.has(field) ? writtenIds(unread.get(field)) : new Set(entries?.map(({ id }) => id));
 }
 
 // Keep the author's indices when a malformed entry is omitted from later checks.
@@ -49,6 +107,26 @@ export function readableEntries<T extends object>(entries: (T | undefined)[]): T
   });
 }
 
+/** Reads every entry on its own, keeps the author's indices and marks each entry with a fault. */
+export function readEntries<T extends object>(
+  report: Report,
+  items: readonly unknown[],
+  read: (item: unknown, index: number, report: Report) => T,
+): T[] {
+  return readableEntries(
+    items.map((item, index) => {
+      let sound = true;
+      const note: Report = (code, path, message) => {
+        sound = false;
+        report(code, path, message);
+      };
+      const entry = checkGroup(note, () => read(item, index, note));
+      if (entry && !sound) markFaulty(entry);
+      return entry;
+    }),
+  );
+}
+
 export function forEachEntry<T extends object>(
   entries: readonly T[] | undefined,
   check: (entry: T, index: number) => void,
@@ -61,17 +139,21 @@ export function forEachEntry<T extends object>(
 export class PolicyConflicts {
   private readonly fields = new Map<string, { code: string; messages: Set<string> }>();
 
-  readonly report = (code: string, path: string, message: string) => {
+  private readonly missing: string[] = [];
+
+  readonly report: Report = (code, path, message) => {
+    // Reading on past a missing field finds nothing more to say of it.
+    if (this.missing.some((at) => path === at || path.startsWith(at + "."))) return;
+    if (code === "MISSING_FIELD") this.missing.push(path);
     const field = this.fields.get(path);
     if (field) field.messages.add(message);
     else this.fields.set(path, { code, messages: new Set([message]) });
   };
 
   rethrow(error: unknown): never {
-    if (this.fields.size) {
-      if (error instanceof WorldPackError) this.report(error.code, error.path, error.message);
-      this.refuseIfAny();
-    }
+    if (error instanceof WorldPackError && (this.fields.size || error.also.length))
+      reportAll(this.report, error);
+    this.refuseIfAny();
     throw error;
   }
 
@@ -82,6 +164,7 @@ export class PolicyConflicts {
       message: [...messages].join(". "),
     }));
     this.fields.clear();
+    this.missing.length = 0;
     const first = issues[0];
     if (!first) return;
     const message =

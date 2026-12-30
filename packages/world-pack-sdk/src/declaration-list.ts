@@ -8,7 +8,7 @@ import type {
   VisitorDeclarationId,
 } from "./declaration.js";
 import * as listed from "./declarations.generated.js";
-import { checkGroup } from "./errors.js";
+import { checkGroup, type Report, unreadIn } from "./errors.js";
 import { compareText, type Rec } from "./validation/shape.js";
 import type {
   CoreEntityField,
@@ -62,10 +62,22 @@ function fieldsOf<Reading>(
     readers,
     keys: readers.map(({ key }) => key) as readonly string[],
     /** Adds to `into` the fields `raw` has: those with an order below zero, or the rest. */
-    read(raw: Rec, path: string, into: object, reading: Reading, early = false): void {
+    read(
+      raw: Rec,
+      path: string,
+      into: object,
+      reading: Reading,
+      report: Report,
+      early = false,
+    ): void {
       for (const { key, field, order } of readers)
         if (order < 0 === early && Object.hasOwn(raw, key))
-          (into as Record<string, unknown>)[key] = field.read(raw[key], `${path}.${key}`, reading);
+          if (
+            !checkGroup(report, () =>
+              Object.assign(into, { [key]: field.read(raw[key], `${path}.${key}`, reading) }),
+            )
+          )
+            unreadIn(into).set(key, raw[key]);
     },
   };
 }
@@ -81,10 +93,12 @@ const steps = [
   ...policyFields.readers.map(({ key, field, order }) => ({
     order,
     take(raw: Rec, reading: PolicyReading) {
-      if (Object.hasOwn(raw, key))
-        Object.assign(reading.policy, {
-          [key]: field.read(raw[key], `${reading.path}.${key}`, reading),
-        });
+      if (!Object.hasOwn(raw, key)) return;
+      unreadIn(reading.policy).set(key, raw[key]);
+      Object.assign(reading.policy, {
+        [key]: field.read(raw[key], `${reading.path}.${key}`, reading),
+      });
+      unreadIn(reading.policy).delete(key);
     },
   })),
   ...declarations.flatMap(({ agrees }) =>

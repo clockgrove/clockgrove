@@ -1,4 +1,5 @@
 import type { EntityReading, VisitorDeclaration } from "../declaration.js";
+import { unreadIn } from "../errors.js";
 import { uses } from "../game/acts.js";
 import { actionList, flag } from "../validation/policy-fields.js";
 
@@ -31,7 +32,7 @@ declare module "../visitor-policy.js" {
 type ObjectUse = (typeof uses)[number];
 
 const ofTarget = (value: unknown, at: string, { entity }: EntityReading) =>
-  actionList(value, at, entity.targetUses ?? []);
+  actionList(value, at, unreadIn(entity).has("targetUses") ? uses : (entity.targetUses ?? []));
 
 export const usesDeclaration: VisitorDeclaration<"uses"> = {
   id: "uses",

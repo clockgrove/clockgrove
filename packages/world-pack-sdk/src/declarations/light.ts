@@ -1,5 +1,5 @@
 import type { VisitorDeclaration } from "../declaration.js";
-import { forEachEntry } from "../errors.js";
+import { forEachEntry, knownIds } from "../errors.js";
 import { flag, roomList } from "../validation/policy-fields.js";
 import { text } from "../validation/shape.js";
 
@@ -49,7 +49,7 @@ export const lightDeclaration: VisitorDeclaration<"light"> = {
   agrees: {
     order: 166,
     check({ path, policy, report }) {
-      const lessons = new Set(policy.knowHow?.map(({ id }) => id));
+      const lessons = knownIds(policy, "knowHow", policy.knowHow);
       forEachEntry(policy.spaces, ({ exits }, i) => {
         forEachEntry(exits, ({ destinationLesson }, j) => {
           if (destinationLesson !== undefined && !lessons.has(destinationLesson))

@@ -41,7 +41,16 @@ import {
 } from "@clockgrove/domain";
 import { ECOLOGY_ENVELOPE_POLICY_TYPE, parseEcologyEnvelopePolicy } from "../ecology-envelopes.js";
 import { type ElementClassRecord, parseElementClasses } from "../elements.js";
-import { checkGroup, fail, forEachEntry, PolicyConflicts, WorldPackError } from "../errors.js";
+import {
+  checkGroup,
+  fail,
+  forEachEntry,
+  isFaulty,
+  markFaulty,
+  PolicyConflicts,
+  unreadIn,
+  WorldPackError,
+} from "../errors.js";
 import {
   collectFactSubjects,
   type FactSubject,
@@ -163,6 +172,26 @@ interface Located<T> {
   readonly loc: string;
 }
 type Ref = { id: string; version: number };
+
+const MENDED = "mended";
+/** Every path a check that stops at its first unknown reference names: each is mended in a copy. */
+function everyUnknown<T extends object>(
+  policy: T | undefined,
+  first: (policy: T) => string | undefined,
+): string[] {
+  if (!policy) return [];
+  const copy = structuredClone(policy);
+  const paths: string[] = [];
+  for (let path = first(copy); path !== undefined; path = first(copy)) {
+    paths.push(path);
+    const keys = path.match(/[^.[\]]+/gu)!;
+    const last = keys.pop()!;
+    const parent = keys.reduce((value, key) => value[key] as Rec, copy as Rec);
+    // A household is looked up in the policy itself, so its owner stops being one instead.
+    parent[last === "householdId" ? "kind" : last] = MENDED;
+  }
+  return paths;
+}
 
 /** Domain refusals keep their code and path, relocated under the owning manifest entry. */
 function relocate<T>(loc: string, run: () => T): T {
@@ -1007,6 +1036,11 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
   const expected = hash(manifest.expectedSeedProjectionHash, "manifest.expectedSeedProjectionHash");
 
   const bytesOf = new Map<string, Uint8Array>();
+  const unreadable = new Map<string, WorldPackError>();
+  const leaveOut = (path: string, fault: WorldPackError) => {
+    unreadable.set(path, fault);
+    conflicts.report(fault.code, fault.path, fault.message);
+  };
   // A published copy's visitor policy can't match its hash: the whole copy must build `builtAs`.
   let withheld:
     | { readonly mismatch: Error; readonly loc: string; readonly sha256: string }
@@ -1022,7 +1056,11 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
     ...migrationRefs,
   ]) {
     const bytes = resources.get(entry.path);
-    if (bytes === undefined) fail("MISSING_RESOURCE", `${loc}.path`, "resource bytes not supplied");
+    if (bytes === undefined) {
+      const message = "resource bytes not supplied";
+      leaveOut(entry.path, new WorldPackError("MISSING_RESOURCE", `${loc}.path`, message));
+      continue;
+    }
     const actual = await ports.sha256(bytes);
     if (actual !== entry.sha256) {
       const mismatch = new WorldPackError(
@@ -1030,17 +1068,29 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
         `${loc}.sha256`,
         `declared hash differs from the supplied bytes: expected ${entry.sha256}, actual ${actual}`,
       );
-      if (builtAs === undefined || withheld || !withholds(bytes, loc)) throw mismatch;
+      if (builtAs === undefined || withheld || !withholds(bytes, loc)) {
+        leaveOut(entry.path, mismatch);
+        continue;
+      }
       withheld = { mismatch, loc, sha256: actual };
     }
     bytesOf.set(entry.path, bytes);
   }
   for (const name of names)
     if (!claimed.has(name))
-      fail("UNREFERENCED_RESOURCE", `resources[${JSON.stringify(name)}]`, "no manifest reference");
+      conflicts.report(
+        "UNREFERENCED_RESOURCE",
+        `resources[${JSON.stringify(name)}]`,
+        "no manifest reference",
+      );
+  // Too much rests on a policy to go on without one. Any other file stops only its own checks.
+  if (policies.some(({ entry }) => unreadable.has(entry.path))) conflicts.refuseIfAny();
 
-  const decode = ({ entry, loc }: Located<ResourceEntry>) =>
-    decodeResource(bytesOf.get(entry.path)!, loc);
+  const decode = ({ entry, loc }: Located<ResourceEntry>) => {
+    const fault = unreadable.get(entry.path);
+    if (fault) throw fault;
+    return decodeResource(bytesOf.get(entry.path)!, loc);
+  };
 
   const clocks: ClockPolicy[] = [];
   let clockPolicySeen = false;
@@ -1249,7 +1299,13 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
             "no such world event",
           );
       });
-      forEachEntry(visitor.games, ({ starts }, i) => {
+      forEachEntry(visitor.games, ({ starts, start }, i) => {
+        if (start.on === "event" && ports.eventCatalog?.includes(start.type) === false)
+          conflicts.report(
+            "INVALID_POLICY",
+            `${policy.loc}.games[${i}].start.type`,
+            "no such world event",
+          );
         const allocation = starts?.allocation;
         if (
           allocation?.by === "seeded" &&
@@ -1268,8 +1324,8 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
           `${policy.loc}.game.holdings.stream`,
           "holdings stream is not declared in manifest.randomStreams",
         );
-      visitor.holdings?.forEach(({ stream }, i) => {
-        if (!randomStreams.some(({ name }) => name === stream))
+      forEachEntry(visitor.holdings, ({ stream }, i) => {
+        if (stream && !randomStreams.some(({ name }) => name === stream))
           conflicts.report(
             "INVALID_POLICY",
             `${policy.loc}.holdings[${i}].stream`,
@@ -1296,9 +1352,10 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       checkVisitorReferences(conflicts.report, visitor.entities, actors, `${policy.loc}.entities`);
       const mobilityOf = (objectId: string) => {
         const actor = actors.find((item) => item.entry.id === objectId);
-        const record = actor && decode(actor);
-        const archetypeId =
-          isRecord(record) && isRecord(record.archetype) ? record.archetype.id : undefined;
+        // Without a readable actor its own fault is told already.
+        const record = actor && checkGroup(conflicts.report, () => decode(actor));
+        if (!isRecord(record) || unreadIn(visitor).has("mobility")) return "unknown";
+        const archetypeId = isRecord(record.archetype) ? record.archetype.id : undefined;
         return visitor.mobility?.archetypes.find(({ id }) => id === archetypeId);
       };
       forEachEntry(visitor.games, ({ needs }, i) => {
@@ -1312,15 +1369,18 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
             return;
           const at = `${policy.loc}.games[${i}].needs[${j}].when`;
           const profile = mobilityOf(when.objectId);
-          if (!profile || profile.mobility === "anchored")
+          if (!profile || (profile !== "unknown" && profile.mobility === "anchored"))
             conflicts.report(
               "INVALID_POLICY",
               `${at}.objectId`,
               "expected a movable visitor object",
             );
+          if (when.kind !== "put" && when.kind !== "take") return;
+          const holder = mobilityOf(when.containerId);
           if (
-            (when.kind === "put" || when.kind === "take") &&
-            (when.containerId === when.objectId || !mobilityOf(when.containerId)?.container)
+            when.containerId === when.objectId ||
+            !holder ||
+            (holder !== "unknown" && !holder.container)
           )
             conflicts.report(
               "INVALID_POLICY",
@@ -1333,7 +1393,9 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       visitor.game?.characters?.forEach((character, i) => {
         const profile = mobilityOf(character.id);
         const entity = visitor.entities.find(({ id }) => id === character.id)!;
-        const why = characterEntityMovable(entity, visitor.mobility?.bindings, profile);
+        const why =
+          profile !== "unknown" &&
+          characterEntityMovable(entity, visitor.mobility?.bindings, profile);
         if (why)
           conflicts.report(
             "INVALID_POLICY",
@@ -1401,10 +1463,10 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       );
       behavior.amounts?.kinds.forEach((kind, i) => {
         const at = `${policy.loc}#policy.amounts.kinds[${i}]`;
-        checkGroup(conflicts.report, () => visitorNames.add(kind.one, `${at}.one`));
-        checkGroup(conflicts.report, () => visitorNames.add(kind.many, `${at}.many`));
+        visitorNames.add(kind.one, `${at}.one`, conflicts.report);
+        visitorNames.add(kind.many, `${at}.many`, conflicts.report);
         kind.names?.forEach((name, j) =>
-          checkGroup(conflicts.report, () => visitorNames.add(name, `${at}.names[${j}]`)),
+          visitorNames.add(name, `${at}.names[${j}]`, conflicts.report),
         );
       });
       for (const fight of behavior.amounts?.clashes ?? []) {
@@ -1432,24 +1494,25 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
             );
         }
       }
-      const unknown = ownershipDisagreement(behavior, {
-        thing: (id) => actorIds.has(id),
-        space: (id) => spaces.some(({ entry }) => entry.id === id),
-      });
-      if (unknown !== undefined)
+      const isActor = (id: string) => id === MENDED || actorIds.has(id);
+      const isSpace = (id: string) => id === MENDED || spaces.some(({ entry }) => entry.id === id);
+      for (const unknown of everyUnknown(behavior.ownership, (ownership) =>
+        ownershipDisagreement({ ...behavior, ownership }, { thing: isActor, space: isSpace }),
+      ))
         conflicts.report(
           "INVALID_POLICY",
           `${policy.loc}#policy.ownership.${unknown}`,
           "unknown reference",
         );
-      const absent = stancesDisagreement(behavior.stances, {
-        character: (id) => actorIds.has(id),
-        thing: (id) =>
-          actorIds.has(id) ||
-          spaces.some(({ entry }) => entry.id === id) ||
-          behavior.plots?.entries.some((plot) => plot.id === id) === true,
-      });
-      if (absent !== undefined)
+      for (const absent of everyUnknown(behavior.stances, (stances) =>
+        stancesDisagreement(stances, {
+          character: isActor,
+          thing: (id) =>
+            isActor(id) ||
+            isSpace(id) ||
+            behavior.plots?.entries.some((plot) => plot.id === id) === true,
+        }),
+      ))
         conflicts.report(
           "INVALID_POLICY",
           `${policy.loc}#policy.stances.${absent}`,
@@ -1522,10 +1585,10 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       "players enter a divided world by its first place",
     );
   const leavesPlace = (spaceId: string, exit: string) => {
-    const { to } = visitorPolicy!.spaces
-      .find(({ id }) => id === spaceId)!
-      .exits.find(({ name }) => name === exit)!;
-    return placeOf(spaceId) !== placeOf(to);
+    const to = visitorPolicy!.spaces
+      .find(({ id }) => id === spaceId)
+      ?.exits.find(({ name }) => name === exit)?.to;
+    return to !== undefined && placeOf(spaceId) !== placeOf(to);
   };
   // Each place keeps its own record, so a door between two would be shut in one and open in the other.
   visitorPolicy?.fastenings?.forEach(({ on }, i) => {
@@ -1602,10 +1665,13 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
   ) {
     const missingWin =
       (legacy.win || legacy.expedition || legacy.cave) &&
-      !games?.some((game) => game.endings.some((e) => e.result === "win" || e.others === "win"));
+      !games?.some(
+        (game) =>
+          isFaulty(game) || game.endings.some((e) => e.result === "win" || e.others === "win"),
+      );
     const missingPoints =
-      legacy.points?.length && !games?.some((game) => game.score?.points?.length);
-    if (missingWin || missingPoints)
+      legacy.points?.length && !games?.some((game) => isFaulty(game) || game.score?.points?.length);
+    if ((missingWin || missingPoints) && !unreadIn(visitorPolicy!).has("games"))
       conflicts.report(
         "INVALID_POLICY",
         visitorPolicyLoc + ".game",
@@ -1644,7 +1710,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       if (!("advance" in phase) || !phase.advance) return;
       if (
         games?.length !== 1 ||
-        game.start.on !== "world" ||
+        (game.start.on !== "world" && !isFaulty(game)) ||
         (clockPolicy && clockPolicy.time !== "play")
       )
         conflicts.report(
@@ -1673,7 +1739,8 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
     space: parseSpace(decode(item), item.entry, item.loc, limits),
     loc: item.loc,
   })).sort((left, right) => byIdentity(left.space, right.space));
-  checkGroup(conflicts.report, () => checkPlaceHierarchy(parsedSpaces));
+  if (parsedSpaces.length === spaces.length)
+    checkGroup(conflicts.report, () => checkPlaceHierarchy(parsedSpaces));
   const spaceEntries = parsedSpaces.map((item) => item.space);
   const spaceByKey = new Map(spaceEntries.map((item) => [commandKey(item.id, item.version), item]));
   const ruleList = checkedEntries(rules, (item) => ({
@@ -1685,7 +1752,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       compareText(left.rule.id, right.rule.id) || left.rule.version - right.rule.version,
   );
   for (const [i, choice] of (openingRun?.alternatives ?? []).entries())
-    if (!ruleList.some(({ rule }) => rule.id === choice.skipRule))
+    if (!rules.some(({ entry }) => entry.id === choice.skipRule))
       conflicts.report(
         "INVALID_RULE",
         "manifest.openingRun.alternatives[" + i + "].skipRule",
@@ -1721,6 +1788,8 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
     ...definition(decode(item), item.entry, item.loc, true),
     located: item,
   }));
+  // Actors whose place or components a reported fault leaves unknown.
+  const unsure = new Set<string>();
   const actorDefinitions = checkedEntries(actors, (item) => {
     const record = exact(
       decode(item),
@@ -1749,8 +1818,12 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       const key = commandKey(ref.id, ref.version);
       const at = `${item.loc}.capabilities[${index}]`;
       if (!capabilityKeys.has(key))
-        fail("UNKNOWN_CAPABILITY", at, "capability is not declared in manifest.capabilities");
-      if (boundKeys.has(key)) fail("DUPLICATE_IDENTITY", at, "capability bound twice");
+        conflicts.report(
+          "UNKNOWN_CAPABILITY",
+          at,
+          "capability is not declared in manifest.capabilities",
+        );
+      if (boundKeys.has(key)) conflicts.report("DUPLICATE_IDENTITY", at, "capability bound twice");
       boundKeys.add(key);
     });
     let placement: ActorPlacement | null = null;
@@ -1759,16 +1832,25 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       const raw = exact(record.placement, ["space", "coordinates"], [], at, "MALFORMED_RESOURCE");
       const [spaceRef] = refs([raw.space], `${at}.space`);
       const space = spaceByKey.get(commandKey(spaceRef!.id, spaceRef!.version));
-      if (space === undefined)
-        fail("UNKNOWN_SPACE", `${at}.space`, "space is not declared in manifest.spaces");
+      if (space === undefined) {
+        unsure.add(item.entry.id);
+        const { id, version } = spaceRef!;
+        if (!spaces.some(({ entry }) => entry.id === id && entry.version === version))
+          conflicts.report(
+            "UNKNOWN_SPACE",
+            `${at}.space`,
+            "space is not declared in manifest.spaces",
+          );
+      }
       const coordinates = resourceList(raw.coordinates, `${at}.coordinates`);
-      if (coordinates.length !== space.frame.dimensions)
+      if (space && coordinates.length !== space.frame.dimensions)
         fail("INVALID_PLACEMENT", `${at}.coordinates`, "coordinate count differs from the frame");
       coordinates.forEach((coordinate, index) => {
         if (typeof coordinate !== "bigint")
           fail("INVALID_PLACEMENT", `${at}.coordinates[${index}]`, "expected a bigint");
       });
       if (
+        space &&
         space.regions.length > 0 &&
         !space.regions.some((region) => regionContains(region, coordinates as bigint[]))
       )
@@ -1838,6 +1920,8 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       initialGoals,
     };
   });
+  const readActors = new Set(actorDefinitions.map(({ located }) => located.entry.id));
+  for (const id of actorIds) if (!readActors.has(id)) unsure.add(id);
 
   // A place reads only its own latches, so what drives its water stands in it.
   visitorPolicy?.waters?.forEach(({ spaceId, driver }, i) => {
@@ -1859,11 +1943,12 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
   const tills = new Set<string>();
   const receiving = new Set<string>();
   if (structural || behaviorPolicy?.shops) {
-    const placed = new Set(
-      actorDefinitions
+    const placed = new Set([
+      ...unsure,
+      ...actorDefinitions
         .filter((actor) => actor.placement !== null)
         .map((actor) => actor.located.entry.id),
-    );
+    ]);
     function playerTerms(path: string, actorId: string, tillId: string, receiveId?: string) {
       for (const [field, id] of Object.entries({ actorId, tillId, receiveId }))
         if (id !== undefined && !placed.has(id))
@@ -1879,7 +1964,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
           (offer.service === "plot-water" &&
             !behaviorPolicy?.plots?.entries.some((plot) => plot.plantId === offer.targetId)))
       )
-        fail(
+        conflicts.report(
           "INVALID_POLICY",
           `policy.shops.playerOffers.${index}.targetId`,
           "expected a placed service target and a plot plant for watering",
@@ -1955,6 +2040,10 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
     spatialFrames: [],
   };
   const registry = createDefinitionRegistry();
+  const keyOf = (ref: Ref) => JSON.stringify([ref.id, ref.version]);
+  // What builds on a definition with a reported fault is not blamed for it.
+  const unreadTraits = new Set(traits.map(({ entry }) => keyOf(entry)));
+  const unreadArchetypes = new Set(archetypes.map(({ entry }) => keyOf(entry)));
   for (const item of traitDefinitions)
     checkGroup(conflicts.report, () =>
       relocate(item.located.loc, () => {
@@ -1973,6 +2062,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
             },
             'components["clockgrove.physics"]',
           );
+        unreadTraits.delete(keyOf(item.located.entry));
       }),
     );
   for (const item of archetypeDefinitions)
@@ -2012,6 +2102,8 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       ...(archetypeTraits.get(JSON.stringify([archetype.id, archetype.version])) ?? []),
       ...traitRefs,
     ];
+    const traitClosure = closure(roots, traitEdges);
+    if (traitClosure.some((trait) => unreadTraits.has(keyOf(trait)))) return;
     return relocate(loc, () =>
       resolveEffectiveObject({
         components: componentRegistry,
@@ -2037,21 +2129,19 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
           ...validationContext,
           objectId,
           expectedArchetype: archetype,
-          expectedTraits: closure(roots, traitEdges),
+          expectedTraits: traitClosure,
         },
       } as unknown as Parameters<typeof resolveEffectiveObject>[0]),
     );
   };
-  for (const item of archetypeDefinitions)
-    checkGroup(conflicts.report, () =>
-      probe(
-        item.located.loc,
-        "pack-validation-object",
-        { id: item.located.entry.id, version: item.located.entry.version },
-        [],
-        [],
-      ),
+  for (const item of archetypeDefinitions) {
+    const { id, version } = item.located.entry;
+    const resolved = checkGroup(conflicts.report, () =>
+      probe(item.located.loc, "pack-validation-object", { id, version }, [], []),
     );
+    if (resolved) unreadArchetypes.delete(keyOf(item.located.entry));
+  }
+  const containers = new Map<string, { containerId: string; path: string }>();
   const inputs = new Set(
     behaviorPolicy?.shops?.listings.flatMap(({ pricing }) => (pricing ? [pricing.inputId] : [])),
   );
@@ -2064,18 +2154,26 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
     rounds.set(actorId, { startSpaceId, i });
   });
   for (const item of actorDefinitions) {
-    const resolved = checkGroup(conflicts.report, () =>
-      probe(
-        item.located.loc,
-        item.located.entry.id,
-        item.archetypeRef,
-        item.traitRefs,
-        item.overrides,
-      ),
-    );
-    // Only this actor’s component checks depend on a successful resolution.
-    if (!resolved) continue;
     const actorId = item.located.entry.id;
+    const resolved = unreadArchetypes.has(keyOf(item.archetypeRef))
+      ? undefined
+      : checkGroup(conflicts.report, () =>
+          probe(item.located.loc, actorId, item.archetypeRef, item.traitRefs, item.overrides),
+        );
+    if (!resolved) unsure.add(actorId);
+    const containment = resolved?.state.components["clockgrove.containment"]?.state;
+    const containerId = isRecord(containment) ? containment.containerId : undefined;
+    if (typeof containerId === "string") {
+      const index = item.overrides.findIndex(
+        (one) => isRecord(one) && one.type === "clockgrove.containment",
+      );
+      const component = index < 0 ? 'components["clockgrove.containment"]' : `overrides[${index}]`;
+      const path = `${item.located.loc}#${component}.state.containerId`;
+      if (actorIds.has(containerId)) containers.set(actorId, { containerId, path });
+      else conflicts.report("UNKNOWN_CONTAINER", path, "container is not an actor of the pack");
+    }
+    // Only this actor’s component checks depend on a successful resolution.
+    if (!resolved || unsure.has(actorId)) continue;
     const components = resolved.state.components;
     const character = !!(
       components["clockgrove.needs"] || components["clockgrove.conversation-mode"]
@@ -2158,7 +2256,23 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
     }
   }
 
+  for (const [actorId, { path }] of containers) {
+    const within = [actorId];
+    let next = containers.get(actorId)?.containerId;
+    while (next !== undefined && !within.includes(next)) {
+      within.push(next);
+      next = containers.get(next)?.containerId;
+    }
+    if (next === actorId)
+      conflicts.report(
+        "CONTAINER_CYCLE",
+        path,
+        `a thing cannot be inside itself: ${[...within, actorId].join(" in ")}`,
+      );
+  }
+
   const castPolicy = visitorPolicy;
+  castPolicy?.entities.filter(({ id }) => unsure.has(id)).forEach(markFaulty);
   const checkNeeds = (record: readonly PlainFactRecord[], pending = false) => {
     if (castPolicy)
       checkGameNeeds(
@@ -2191,6 +2305,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
     behaviorPolicy.shops.listings.forEach((listing, index) =>
       checkGroup(conflicts.report, () => {
         if (listing.tillId !== undefined) return;
+        if (unsure.has(listing.actorId) || unsure.has(listing.stockId)) return;
         const seller = positions.get(listing.actorId);
         const beside = (place: ActorPlacement | null | undefined) =>
           seller &&
@@ -2218,6 +2333,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
         if (
           !behaviorPolicy.ownership?.belongings?.some(({ owner, objectId }) => {
             const account = accounts.get(objectId);
+            if (unsure.has(objectId)) return true;
             return (
               owner?.kind === "character" &&
               owner.objectId === listing.actorId &&

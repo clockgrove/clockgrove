@@ -1,4 +1,4 @@
-import { fail } from "../errors.js";
+import { fail, type Report, WorldPackError, type WorldPackIssue } from "../errors.js";
 
 export type Rec = Record<string, unknown>;
 
@@ -15,20 +15,31 @@ export function compareText(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
-/** Exactly the listed keys: unknown fields first, then missing ones, in UTF-16 order. */
+/**
+ * Exactly the listed keys: unknown fields first, then missing ones, in UTF-16 order. Every one of
+ * them is refused together, or told to `report`, which lets the rest of the record be read.
+ */
 export function exact(
   value: unknown,
   required: readonly string[],
   optional: readonly string[],
   path: string,
   code = "MALFORMED_SOURCE",
+  report?: Report,
 ): Rec {
   if (!isRecord(value)) return fail(code, path, "expected a record");
+  const issues: WorldPackIssue[] = [];
   for (const key of Object.keys(value).sort(compareText))
     if (!required.includes(key) && !optional.includes(key))
-      fail("UNKNOWN_FIELD", `${path}.${key}`, "unknown field");
+      issues.push({ code: "UNKNOWN_FIELD", path: `${path}.${key}`, message: "unknown field" });
   for (const key of required)
-    if (!Object.hasOwn(value, key)) fail("MISSING_FIELD", `${path}.${key}`, "missing field");
+    if (!Object.hasOwn(value, key))
+      issues.push({ code: "MISSING_FIELD", path: `${path}.${key}`, message: "missing field" });
+  if (report) for (const issue of issues) report(issue.code, issue.path, issue.message);
+  else if (issues[0]) {
+    const [first, ...also] = issues;
+    throw new WorldPackError(first.code, first.path, first.message, also);
+  }
   return value;
 }
 

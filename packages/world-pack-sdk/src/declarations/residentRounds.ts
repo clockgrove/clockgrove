@@ -1,5 +1,5 @@
 import type { PolicyReading, VisitorDeclaration } from "../declaration.js";
-import { checkGroup, fail, readableEntries } from "../errors.js";
+import { checkGroup, fail, isFaulty, readableEntries, unreadIn } from "../errors.js";
 import { flag, list } from "../validation/policy-fields.js";
 import { exact, isRecord, nonNegativeInteger, text } from "../validation/shape.js";
 
@@ -78,7 +78,10 @@ function readStep(value: unknown, at: string, actorId: string, reading: PolicyRe
   }
   if (kind === "give") {
     const recipientId = other("recipientId");
-    if (recipientId === objectId || !reading.policy.mobility?.acceptsGifts.includes(recipientId))
+    const accepts =
+      unreadIn(reading.policy).has("mobility") ||
+      reading.policy.mobility?.acceptsGifts.includes(recipientId);
+    if (recipientId === objectId || !accepts)
       reading.report("INVALID_POLICY", at + ".recipientId", "expected a distinct gift recipient");
     return { kind, objectId, recipientId };
   }
@@ -93,7 +96,8 @@ function readStep(value: unknown, at: string, actorId: string, reading: PolicyRe
 
 function readRounds(value: unknown, path: string, reading: PolicyReading): ResidentRound[] {
   const { policy, entityIds, spaceIds } = reading;
-  if (!policy.livingOnly || !policy.carrying || !policy.mobility)
+  const unread = unreadIn(policy);
+  if ((["livingOnly", "carrying", "mobility"] as const).some((k) => !policy[k] && !unread.has(k)))
     fail("INVALID_POLICY", path, "resident rounds require livingOnly, carrying and mobility");
   const rounds = list(value, path);
   if (!rounds.length) fail("INVALID_POLICY", path, "expected at least one resident round");
@@ -104,6 +108,7 @@ function readRounds(value: unknown, path: string, reading: PolicyReading): Resid
       new Map(space.exits.map((exit) => [exit.name, exit.to])),
     ]),
   );
+  const broken = new Set(policy.spaces.filter(isFaulty).map(({ id }) => id));
   function readRound(entry: unknown, i: number): ResidentRound {
     const at = path + "[" + i + "]";
     const raw = exact(
@@ -137,29 +142,34 @@ function readRounds(value: unknown, path: string, reading: PolicyReading): Resid
         fail("INVALID_POLICY", field, "expected 1 to 10000 basis points");
     }
     let room = startSpaceId;
+    // After a step or a room with a fault, the route is unknown and no later exit is at fault.
+    let lost = !spaceIds.has(startSpaceId);
     const items = list(raw.steps, at + ".steps");
     if (!items.length) fail("INVALID_POLICY", at + ".steps", "expected at least one step");
-    const parsed = items.map((item, j) =>
-      checkGroup(reading.report, () => {
+    const parsed = items.map((item, j) => {
+      const step = checkGroup(reading.report, () => {
         const here = at + ".steps[" + j + "]";
         const step = readStep(item, here, actorId, reading);
-        if (step.kind === "go") {
+        lost ||= broken.has(room);
+        if (step.kind === "go" && !lost) {
           const to = exits.get(room)?.get(step.exit);
-          if (!to || to === room || !spaceIds.has(to))
+          if (!to || to === room || !spaceIds.has(to)) {
             reading.report(
               "INVALID_POLICY",
               here + ".exit",
               "expected an exit to another visitor space from " + room,
             );
-          else room = to;
+          } else room = to;
         }
         return step;
-      }),
-    );
+      });
+      if (!step) lost = true;
+      return step;
+    });
     const steps = readableEntries(parsed);
     if (learnFromDrops && parsed[0] && parsed[0].kind !== "inspect")
       reading.report("INVALID_POLICY", at + ".steps", "start a learned round with an inspection");
-    if (repeat && steps.length === items.length && room !== startSpaceId)
+    if (repeat && !lost && room !== startSpaceId)
       reading.report(
         "INVALID_POLICY",
         at + ".repeat",

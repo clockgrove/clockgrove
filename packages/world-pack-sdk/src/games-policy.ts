@@ -11,7 +11,15 @@ import {
   readGameStart,
   worldEventDeclaration,
 } from "@clockgrove/domain";
-import { checkGroup, fail, readableEntries } from "./errors.js";
+import {
+  checkGroup,
+  fail,
+  type KnownIds,
+  type Report,
+  readAll,
+  readEntries,
+  unreadIn,
+} from "./errors.js";
 import { exact, isRecord, nonNegativeInteger, text } from "./validation/shape.js";
 
 export type { GameDeclaration } from "@clockgrove/domain";
@@ -19,9 +27,6 @@ export type { GameDeclaration } from "@clockgrove/domain";
 const CODE = "INVALID_POLICY";
 /** The scene protocol's cap on spoken text: an ending is told aloud. */
 const MAX_TOLD = 512;
-
-const record = (value: unknown, path: string, needed: string[], optional: string[] = []) =>
-  exact(value, needed, optional, path, CODE);
 
 function told(value: unknown, path: string): string {
   const words = text(value, path, CODE);
@@ -40,19 +45,10 @@ function oneOf<const T extends string>(value: unknown, path: string, allowed: re
   return found ?? fail(CODE, path, `expected ${allowed.join(", ")}`);
 }
 
-function each<T>(
-  value: unknown,
-  path: string,
-  most: number,
-  parse: (item: unknown, path: string) => T,
-): T[] {
+function entries(value: unknown, path: string, most: number): readonly unknown[] {
   if (!Array.isArray(value) || !value.length || value.length > most)
     return fail(CODE, path, `expected 1 to ${most} entries`);
-  return value.map((item, i) => parse(item, `${path}[${i}]`));
-}
-
-function distinct(values: readonly string[], path: string) {
-  if (new Set(values).size !== values.length) fail(CODE, path, "expected distinct entries");
+  return value;
 }
 
 const required = [
@@ -73,13 +69,23 @@ export function parseGames(
   spaces: ReadonlySet<string>,
   things: ReadonlySet<string>,
   holdings: readonly HoldingDeclaration[] = [],
-  sounds: ReadonlySet<string> = new Set(),
-  report: NonNullable<GameReader["report"]> = fail,
+  sounds: KnownIds = new Set(),
+  tell: Report = fail,
   ways: ReadonlySet<string> = new Set(),
 ): readonly GameDeclaration[] {
+  // Each game's faults are told through its own report, which marks that game.
+  let report = tell;
+  const record: GameReader["record"] = (value, path, needed, optional = []) =>
+    exact(value, needed, optional, path, CODE, report);
+  const each: GameReader["each"] = (value, path, most, parse) =>
+    readAll(report, entries(value, path, most), (item, i) => parse(item, `${path}[${i}]`));
+  const distinct = (values: readonly string[], path: string) => {
+    if (new Set(values).size !== values.length) report(CODE, path, "expected distinct entries");
+  };
+  const attempt = <T>(read: () => T) => checkGroup(report, read);
   const space = (id: unknown, at: string) => {
     const known = text(id, at, CODE);
-    if (!spaces.has(known)) fail(CODE, at, "expected a listed visitor space");
+    if (!spaces.has(known)) report(CODE, at, "expected a listed visitor space");
     return known;
   };
   const thing = (id: unknown, at: string) => {
@@ -92,7 +98,8 @@ export function parseGames(
     record,
     text,
     fail,
-    report,
+    report: (...issue) => report(...issue),
+    attempt,
     isRecord,
     told,
     whole,
@@ -118,23 +125,33 @@ export function parseGames(
   const readers = gameOptions.flatMap((option) => (option.reader ? [option.reader(policy)] : []));
   function readGame(item: unknown, at: string): GameDeclaration {
     const raw = record(item, at, required, optional);
-    const name = told(raw.name, `${at}.name`);
-    const id = text(raw.id, `${at}.id`, CODE);
-    const people = record(raw.players, `${at}.players`, ["min", "max"], ["roles", "guests"]);
-    const guests = people.guests;
-    if (guests !== undefined && typeof guests !== "boolean")
-      return fail(CODE, `${at}.players.guests`, "expected a boolean");
-    const min = whole(people.min, `${at}.players.min`, 1, MAX_GAME_PLAYERS);
-    const max = whole(people.max, `${at}.players.max`, min, MAX_GAME_PLAYERS);
+    const name = attempt(() => told(raw.name, `${at}.name`)) ?? "";
+    const id = attempt(() => text(raw.id, `${at}.id`, CODE)) ?? "";
+    const people = attempt(() =>
+      record(raw.players, `${at}.players`, ["min", "max"], ["roles", "guests"]),
+    );
+    const guests = typeof people?.guests === "boolean" ? people.guests : undefined;
+    const guestsRead = people?.guests === guests;
+    if (!guestsRead) report(CODE, `${at}.players.guests`, "expected a boolean");
+    // A bound that could not be read allows every other rule its widest range.
+    const min =
+      (people && attempt(() => whole(people.min, `${at}.players.min`, 1, MAX_GAME_PLAYERS))) ?? 1;
+    const max =
+      (people && attempt(() => whole(people.max, `${at}.players.max`, min, MAX_GAME_PLAYERS))) ??
+      MAX_GAME_PLAYERS;
     const roles =
-      people.roles === undefined
+      people?.roles === undefined
         ? undefined
-        : each(people.roles, `${at}.players.roles`, MAX_GAME_PLAYERS, (role, inner) =>
-            text(role, inner, CODE),
+        : attempt(() =>
+            each(people.roles, `${at}.players.roles`, MAX_GAME_PLAYERS, (role, inner) =>
+              text(role, inner, CODE),
+            ),
           );
     if (roles) distinct(roles, `${at}.players.roles`);
 
-    if (guests === false) {
+    if (!guestsRead || (people?.roles !== undefined && !roles)) {
+      // Nothing to hold the roles to.
+    } else if (guests === false) {
       if (!roles || roles.includes("world-guest"))
         report(CODE, `${at}.players.roles`, `${id}: list signed-in roles without world-guest.`);
     } else if (roles && !roles.some((role) => GUEST_PLAYER_ROLES.includes(role))) {
@@ -152,18 +169,24 @@ export function parseGames(
     };
     const input = { ...policy, raw, at, name, players };
     const game: ReadingGame = { name, players, ...readGameStart(input) };
-    for (const read of readers) checkGroup(report, () => Object.assign(game, read(input, game)));
-    const about = told(raw.about, `${at}.about`);
+    for (const read of readers) attempt(() => Object.assign(game, read(input, game)));
+    const about = attempt(() => told(raw.about, `${at}.about`)) ?? "";
     for (const option of gameOptions)
-      checkGroup(report, () => Object.assign(game, option.finish?.(input, game)));
+      attempt(() => Object.assign(game, option.finish?.(input, game)));
     // A failed lifecycle has no endings to inspect during later role checks.
-    return { id, about, endings: [], ...game } as GameDeclaration;
+    const declared = { id, about, endings: [], ...game } as GameDeclaration;
+    for (const key of optional)
+      if (raw[key] !== undefined && declared[key] === undefined)
+        unreadIn(declared).set(key, raw[key]);
+    return declared;
   }
-  const games = readableEntries(
-    each(value, path, MAX_GAMES, (item, at) => checkGroup(report, () => readGame(item, at))),
-  );
+  const games = readEntries(tell, entries(value, path, MAX_GAMES), (item, i, note) => {
+    report = note;
+    return readGame(item, `${path}[${i}]`);
+  });
+  report = tell;
   distinct(
-    games.map(({ id }) => id),
+    games.flatMap(({ id }) => (id ? [id] : [])),
     path,
   );
   return games;

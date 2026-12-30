@@ -1,5 +1,5 @@
 import { COMMONS_TENDING, type CommonsPolicy, type CommonsTending } from "@clockgrove/domain";
-import { fail } from "./errors.js";
+import { fail, isFaulty } from "./errors.js";
 import { deepFreeze } from "./validation/collections.js";
 import { exact, nonNegativeInteger, text } from "./validation/shape.js";
 
@@ -79,7 +79,7 @@ export function parseCommonsPolicy(
   lots.forEach((id, i) => {
     const at = `${path}.lots[${i}]`;
     const lot = byId.get(id);
-    if (lot?.denyEntry === undefined)
+    if (!lot || (lot.denyEntry === undefined && !isFaulty(lot)))
       fail("INVALID_POLICY", at, "a lot must deny entry until it is built");
     if (lot.exits.length) fail("INVALID_POLICY", at, "a lot must have no exits");
     if (spaces.some((space) => space.exits.some((exit) => exit.to === id)))

@@ -1,5 +1,5 @@
 import type { VisitorDeclaration } from "../declaration.js";
-import { fail } from "../errors.js";
+import { fail, knownIds } from "../errors.js";
 import { type HarmSteps, readHarmSteps } from "../validation/harm-steps.js";
 import { type PlaceDangerRules, readPlaceDangerRules } from "../validation/place-danger.js";
 import { flag, list, unique } from "../validation/policy-fields.js";
@@ -51,7 +51,7 @@ export const playerNeedsDeclaration: VisitorDeclaration<"playerNeeds"> = {
         const diagnosis = Object.hasOwn(row, "diagnosis")
           ? text(row.diagnosis, `${path}.diagnosis`, "INVALID_POLICY")
           : undefined;
-        if (diagnosis !== undefined && !policy.knowHow?.some(({ id }) => id === diagnosis))
+        if (diagnosis !== undefined && !knownIds(policy, "knowHow", policy.knowHow).has(diagnosis))
           fail("INVALID_POLICY", `${path}.diagnosis`, "expected a declared know-how");
         return {
           ...(clothing !== undefined && { clothing }),

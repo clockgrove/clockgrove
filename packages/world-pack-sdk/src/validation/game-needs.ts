@@ -1,5 +1,5 @@
 import { amountKind, materialKind, type WorldBehaviorPolicy } from "@clockgrove/domain";
-import { forEachEntry, type PolicyConflicts } from "../errors.js";
+import { forEachEntry, type PolicyConflicts, unreadIn } from "../errors.js";
 import { type PlainFactRecord, VISITOR_BODY } from "../facts.js";
 import type { VisitorPolicy } from "../visitor-policy.js";
 import { carryingRules, type RoleActor } from "./living-roles.js";
@@ -16,6 +16,8 @@ export function checkGameNeeds(
 ) {
   const needs = policy.games?.some((game) => game.needs?.length);
   if (!needs && !policy.tiredness?.easeOnEat) return;
+  if (unreadIn(policy).has("mobility")) return;
+  const { canCarry, unsure } = carryingRules(policy, actors);
   const values = new Map(facts.map((row) => [`${row.subject}\n${row.fact}`, row]));
   const fact = (id: string, name: PlainFactRecord["fact"]) => values.get(`${id}\n${name}`)?.value;
   const material = (id: string) => {
@@ -97,7 +99,6 @@ export function checkGameNeeds(
     }
   }
   if (policy.tiredness?.easeOnEat) {
-    const { canCarry } = carryingRules(policy, actors);
     const hasMeal = policy.entities.some(({ id, visitorUses, heldToolUses }) => {
       const actor = actors.get(id);
       if (!actor?.space) return false;
@@ -119,14 +120,13 @@ export function checkGameNeeds(
         )
       );
     });
-    if (!hasMeal && !awaitingProposals)
+    if (!hasMeal && !awaitingProposals && !unsure.size)
       report(
         "INVALID_POLICY",
         path + ".tiredness.easeOnEat",
         "expected food that can be eaten, consumed or fed",
       );
   }
-  const { canCarry } = carryingRules(policy, actors);
   forEachEntry(policy.games, ({ needs }, i) => {
     needs?.forEach((need, j) => {
       const { when } = need;
@@ -136,7 +136,8 @@ export function checkGameNeeds(
           `${path}.games[${i}].needs[${j}].tool`,
           "expected a carryable tool",
         );
-      if (when.kind === "use" && !usable(when.use, when.targetId))
+      // A thing with a fault may be the tool or the target.
+      if (when.kind === "use" && !unsure.size && !usable(when.use, when.targetId))
         report(
           "INVALID_POLICY",
           `${path}.games[${i}].needs[${j}].when.use`,

@@ -1,10 +1,17 @@
 import type { VisitorDeclaration } from "../declaration.js";
-import { fail, forEachEntry } from "../errors.js";
+import {
+  fail,
+  forEachEntry,
+  isFaulty,
+  type KnownIds,
+  knownIds,
+  type Report,
+  readAll,
+} from "../errors.js";
 import { uses } from "../game/acts.js";
 import { actionList, flag, list, unique } from "../validation/policy-fields.js";
 import { exact, text } from "../validation/shape.js";
 import type { VisitorEntity } from "../visitor-policy.js";
-import type { StandingSound } from "./sounds.js";
 
 declare module "../declaration.js" {
   interface VisitorDeclarations {
@@ -50,12 +57,12 @@ function stateConditions(
   value: unknown,
   path: string,
   entities: readonly VisitorEntity[],
-  standingSounds: readonly StandingSound[],
+  soundIds: KnownIds,
+  report: Report,
 ): StateCondition[] {
   const targets = new Map(entities.map((entity) => [entity.id, entity]));
-  const soundIds = new Set(standingSounds.map((sound) => sound.id));
   const seen = new Set<string>();
-  return list(value, path).map((item, i) => {
+  return readAll(report, list(value, path), (item, i) => {
     const at = `${path}[${i}]`;
     const row = exact(
       item,
@@ -71,7 +78,7 @@ function stateConditions(
     if (!state) fail("INVALID_POLICY", `${at}.state`, "unknown visitor state");
     if (state === "picked-up" && Object.hasOwn(row, "actions"))
       fail("INVALID_POLICY", `${at}.actions`, "picked-up applies to pickup alone");
-    if (state === "found" && !target.discoverBy)
+    if (state === "found" && !target.discoverBy && !isFaulty(target))
       fail("INVALID_POLICY", `${at}.state`, "found requires discoverBy");
     unique(`${state}:${entityId}`, at, seen);
     const soundId = Object.hasOwn(row, "soundId")
@@ -127,8 +134,14 @@ export const conditionsDeclaration: VisitorDeclaration<"conditions"> = {
   policy: {
     stateConditions: {
       order: 120,
-      read: (value, at, { policy }) =>
-        stateConditions(value, at, policy.entities, policy.standingSounds ?? []),
+      read: (value, at, { policy, report }) =>
+        stateConditions(
+          value,
+          at,
+          policy.entities,
+          knownIds(policy, "standingSounds", policy.standingSounds),
+          report,
+        ),
     },
   },
 };

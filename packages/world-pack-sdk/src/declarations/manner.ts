@@ -1,5 +1,5 @@
 import type { PolicyReading, VisitorDeclaration } from "../declaration.js";
-import { checkGroup, fail, forEachEntry } from "../errors.js";
+import { checkGroup, fail, forEachEntry, isFaulty, unreadIn, writtenIds } from "../errors.js";
 import { actionList, list, spokenLine, unique } from "../validation/policy-fields.js";
 import { exact, nonNegativeInteger, text } from "../validation/shape.js";
 
@@ -140,7 +140,11 @@ function readDecline(value: unknown, path: string) {
 
 function checkManners({ policy, path, entityIds, spaceIds, report }: PolicyReading): void {
   const homes = new Set<string>();
-  const kinds = new Set(policy.mobility?.archetypes.map(({ id }) => id));
+  const mobility = unreadIn(policy).get("mobility");
+  const mobilityRead = mobility === undefined;
+  const kinds = mobilityRead
+    ? new Set(policy.mobility?.archetypes.map(({ id }) => id))
+    : writtenIds((mobility as { archetypes?: unknown } | null)?.archetypes);
   forEachEntry(policy.entities, ({ id, manner }, i) => {
     const home = manner?.home;
     if (home !== undefined) {
@@ -161,7 +165,9 @@ function checkManners({ policy, path, entityIds, spaceIds, report }: PolicyReadi
       const at = path + ".entities[" + i + "].manner.promise";
       if (unfasten !== undefined) {
         const latch = policy.fastenings?.find((item) => item.id === unfasten);
-        if (
+        if (latch ? isFaulty(latch) : unreadIn(policy).has("fastenings")) {
+          // Its own fault is told already.
+        } else if (
           !latch ||
           !("exit" in latch.on) ||
           latch.keyId !== undefined ||
@@ -173,7 +179,7 @@ function checkManners({ policy, path, entityIds, spaceIds, report }: PolicyReadi
             "expected an exit fastening that opens by hand",
           );
       }
-      if (!policy.mobility?.acceptsGifts.includes(id))
+      if (mobilityRead && !policy.mobility?.acceptsGifts.includes(id))
         report("INVALID_POLICY", at, "expected a resident who accepts gifts");
       if (
         want === id ||
