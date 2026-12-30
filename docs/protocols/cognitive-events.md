@@ -252,7 +252,8 @@ up to 512 passages by direction, local way and name seen. For live labels and he
 episode. Each live lookup takes up to 512 newest accessible postings. Stored lexical
 matches remain searchable across the scoped history, including outside those windows. Keyed reads under RLS keep 20 matches,
 preferring the participant, then the current place, then other matches. Talk keeps lexical and
-relationship ranking within tiers, with actor sequence breaking ties for visitor episodes. Lexical scores remain `ts_rank` in millionths.
+relationship ranking for admission within each tier. It presents selected visitor episodes
+newest first within their tier. Lexical scores remain `ts_rank` in millionths.
 
 Encounter and game decisions use the same priority for perceived people, then a perceived
 thing or local space, then other episodes. Current perceptions precede stored ones within

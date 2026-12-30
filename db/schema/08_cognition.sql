@@ -259,8 +259,12 @@ CREATE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_sessi
     UNION ALL
     SELECT event_id, round(ts_rank(words, clockgrove.actor_memory_query(row_query)) * 1000000)::integer
       FROM witnessed WHERE words @@ clockgrove.actor_memory_query(row_query)
-  )
-  SELECT item.source_kind, item.source_id, item.revision, item.event_id, item.content,
+  ), selected AS (
+  -- Keep lexical rank for admission within each tier. Present the selected
+  -- visitor episodes newest first, independently of term frequency.
+  SELECT coalesce(focus.priority,2) AS tier,
+         CASE WHEN focus.priority IS NOT NULL THEN item.actor_sequence END AS sequence_number,
+         item.source_kind, item.source_id, item.revision, item.event_id, item.content,
          item.byte_length, item.source_hash,
          greatest(round(ts_rank(item.search_vector, clockgrove.actor_memory_query(row_query)) * 1000000)::integer,
            heard.rank, match.passage_rank) AS rank,
@@ -299,9 +303,11 @@ CREATE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_sessi
            GROUP BY edge.to_actor_id
         ) AS subject
     ) AS closeness ON event.event_id IS NOT NULL
-   ORDER BY coalesce(focus.priority,2), rank DESC, relationship DESC,
-            CASE WHEN focus.priority IS NOT NULL THEN item.actor_sequence END DESC NULLS LAST, item.source_kind, item.source_id
+   ORDER BY tier, rank DESC, relationship DESC, item.source_kind, item.source_id
    LIMIT 20
+  )
+  SELECT source_kind,source_id,revision,event_id,content,byte_length,source_hash,rank,relationship
+  FROM selected ORDER BY tier,sequence_number DESC NULLS LAST,rank DESC,relationship DESC,source_kind,source_id
 $$;
 
 -- A conversation participant may read disclosed memory without the private-cognition ceiling.
