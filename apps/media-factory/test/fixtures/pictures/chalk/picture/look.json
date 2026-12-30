@@ -1,4 +1,5 @@
 {
+  "facts": ["light", "lit", "sky"],
   "kind": "map",
   "style": "Chalk on a slate board: soft white strokes on dark grey, signs in coloured chalk.",
   "size": [640, 420],
@@ -48,14 +49,14 @@
     "person.visitor": "pieces/person-visitor.svg",
     "place.dark": "pieces/place-dark.svg",
     "place.daylight": "pieces/place-daylight.svg",
-    "place.lantern": "pieces/place-lantern.svg",
+    "place.illuminated": "pieces/place-lantern.svg",
     "place.near": "pieces/place-near.svg",
     "sign.gallery": "pieces/sign-gallery.svg",
     "sign.hall": "pieces/sign-hall.svg",
     "sign.lantern": "pieces/sign-lantern.svg",
     "sign.store": "pieces/sign-store.svg",
     "thing": "pieces/thing.svg",
-    "thing.lit": "pieces/thing-lit.svg",
+    "thing@lit=lit": "pieces/thing-lit.svg",
     "you": "pieces/you.svg"
   }
 }

@@ -21,7 +21,7 @@ const sidecar = z.strictObject({
         z.strictObject({
           name,
           states: z.array(name).optional(),
-          lit: z.boolean().optional(),
+          spot: z.tuple([z.int(), z.int()]).optional(),
           holder: name.optional(),
           piece: name,
           count: z.number().int().positive().optional(),

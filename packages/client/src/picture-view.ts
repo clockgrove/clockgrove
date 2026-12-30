@@ -33,6 +33,7 @@ export interface Way {
 type VisibleFacts = NonNullable<PrivateGameAnswer["visibleFacts"]>;
 
 export interface View {
+  readonly spaceId?: string;
   readonly visibleFacts?: VisibleFacts;
   readonly place: string;
   readonly light: Light;
@@ -127,11 +128,13 @@ interface Now {
   people: PrivateGameAnswer["people"];
 }
 
-function now(answer: PrivateGameAnswer): Now | undefined {
+function now(answer: PrivateGameAnswer, facts?: readonly string[]): Now | undefined {
   const { look } = answer;
   if (!look.ok) return undefined;
   const self = new Set([answer.guestId, ...(look.selfId === undefined ? [] : [look.selfId])]);
   const people = answer.people.filter((person) => !self.has(person.id));
+  const entries = (items: readonly Entry[]) =>
+    facts && !facts.includes("lit") ? items.map(({ lit, ...item }) => item) : [...items];
   const subjects = new Set([
     "here",
     ...[...look.entities, ...answer.inventory, ...people].map(({ id }) => id),
@@ -140,12 +143,14 @@ function now(answer: PrivateGameAnswer): Now | undefined {
     visibleFacts:
       answer.light === "dark"
         ? []
-        : (answer.visibleFacts ?? []).filter(({ subject }) => subjects.has(subject)),
+        : (answer.visibleFacts ?? []).filter(
+            ({ subject, fact }) => subjects.has(subject) && (!facts || facts.includes(fact)),
+          ),
     place: look.name,
-    light: answer.light,
+    light: answer.light === "lantern" ? "illuminated" : answer.light,
     moves: answer.moves,
-    things: [...look.entities],
-    carried: [...answer.inventory],
+    things: entries(look.entities),
+    carried: entries(answer.inventory),
     people,
   };
 }
@@ -257,12 +262,13 @@ export function buildView(
   answer: PrivateGameAnswer,
   before?: PrivateGameAnswer,
   seen?: readonly string[],
+  facts?: readonly string[],
 ): View | undefined {
-  const current = now(answer);
+  const current = now(answer, facts);
   if (current === undefined || current.place.trim() === "") return undefined;
   if (before !== undefined && !sameVisitor(before, answer))
     throw new Error("The answer before belongs to another visitor or game");
-  const last = before === undefined ? undefined : now(before);
+  const last = before === undefined ? undefined : now(before, facts);
   const known =
     before === undefined || seen === undefined
       ? () => true
@@ -270,6 +276,7 @@ export function buildView(
   const isNew = (entry: { id: string }) => !known(entry);
   const look = answer.look as Extract<PrivateGameAnswer["look"], { ok: true }>;
   const view: View = {
+    ...(look.spaceId && { spaceId: look.spaceId }),
     place: current.place,
     light: current.light,
     ...pictureLighting(answer),

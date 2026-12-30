@@ -106,7 +106,7 @@ test("installed factory draws and mixes with licensed dependencies", () => {
     const [picture, png] = invoke("draw", { answer });
     assert.equal(
       picture.alt,
-      "You are in Long cave, by lantern light. Ways out: north to Bat hall. Here: Coin, Coin, Rope. You carry: Lantern (lit). With you: no one.",
+      "You are in Long cave, in the light. Ways out: north to Bat hall. Here: Coin, Coin, Rope. You carry: Lantern (lit). With you: no one.",
     );
     const wav = new wavefile.WaveFile();
     wav.fromScratch(
@@ -116,7 +116,7 @@ test("installed factory draws and mixes with licensed dependencies", () => {
       Int16Array.from({ length: 240000 }, (_, i) => Math.round(8000 * Math.sin(i / 10))),
     );
     const sounds = Object.fromEntries(
-      ["dark", "daylight", "lantern"].map((light) => ["light." + light, light + ".wav"]),
+      ["dark", "daylight", "illuminated"].map((light) => ["light." + light, light + ".wav"]),
     );
     const [clip, audio] = invoke("sound", {
       kind: "clip",
@@ -132,7 +132,7 @@ test("installed factory draws and mixes with licensed dependencies", () => {
         ),
       },
     });
-    assert.equal(clip.transcript[0].words, "You are in Long cave, by lantern light.");
+    assert.equal(clip.transcript[0].words, "You are in Long cave, in the light.");
     assert.ok(audio.length);
     // Only packing puts the client's modules in this order: a standing sound was once refused here.
     const { answer: _game, ...bed } = ambience;
