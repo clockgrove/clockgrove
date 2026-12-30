@@ -533,8 +533,19 @@ export function seededPlayWorld(
     payload: object,
     roles: readonly string[] = GUEST_PLAYER_ROLES,
     branches?: PlayBranches,
+    feedback?: Feedback,
   ) {
-    const first = await submit(before, player, type, payload, roles, branches);
+    const first = await submit(
+      before,
+      player,
+      type,
+      payload,
+      roles,
+      branches,
+      undefined,
+      undefined,
+      feedback,
+    );
     if (first.warning === undefined) return first;
     const confirmed = await submit(
       { ...before, sequence: before.sequence + 1 },
@@ -544,6 +555,8 @@ export function seededPlayWorld(
       roles,
       branches,
       first.warning,
+      undefined,
+      feedback,
     );
     if (confirmed.warning !== undefined) return { stopped: "confirmation unavailable" } as const;
     return confirmed;
@@ -660,17 +673,7 @@ export function seededPlayWorld(
       return views.get(position);
     },
     perform(position: Position, type: string, payload: object, feedback: Feedback) {
-      return submit(
-        position,
-        1,
-        type,
-        payload,
-        position.seating[0]!.roles,
-        undefined,
-        undefined,
-        undefined,
-        feedback,
-      );
+      return act(position, 1, type, payload, position.seating[0]!.roles, undefined, feedback);
     },
     hasWords: words.size > 0,
     genesis: { source, seed },

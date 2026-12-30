@@ -14,16 +14,16 @@ const gallery = await game.act(north);
 if (gallery.score !== 1 || gallery.points[0]?.id !== "charts") throw Error("Missing charts");
 const top = await game.act("go up");
 if (top.ending?.result !== "win" || !top.messages.includes("You made it.")) throw Error("No win");
-if (game.undo().place?.name !== "Chart gallery") throw Error("Wrong room");
+if ((await game.undo()).place?.name !== "Chart gallery") throw Error("Wrong room");
 if (game.startOver().score !== 0) throw Error("Score survived restart");
 ```
 
 Choose a game with `play(directory, { game: "climb" })`. The default is the first
-game. Await one act at a time. Use an object from the current menu, its `says`
+game. Await one act at a time. A scripted act automatically confirms a warning once on the same revision. Use an object from the current menu, its `says`
 line, a unique act kind, an exit name, `go north` or an encounter label.
 Use `say Hello` or `emote smiles` for speech and gestures.
 A failed act returns `refusal.code` and `refusal.reason` and leaves `current`
-unchanged. Undo restores up to a hundred previous turns. Restart restores the
+unchanged. Await `game.undo()` to restore up to a hundred previous turns. Paid hints, points marked `undo: "kept"` and kept stance closures survive undo. Restart restores the
 opening, including any arrival responses. Time is simulation milliseconds. An independent clock advances to the end of each act.
 Each point gives its id, worth and the words explaining it. The ending includes the
 result, the closing line and the declared explanation when present.

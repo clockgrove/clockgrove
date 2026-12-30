@@ -27,7 +27,7 @@ export interface Options {
 export interface Game {
   readonly current: Step;
   act(input: Act | string, choices?: Options["choices"]): Promise<Step>;
-  undo(): Step;
+  undo(): Promise<Step>;
   startOver(): Step;
 }
 export declare function play(directory: string, options?: Options): Promise<Game>;

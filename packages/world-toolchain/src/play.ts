@@ -1,5 +1,10 @@
 import { VISITOR_COMMONS, type VisitorOffer } from "../../application/src/index.js";
-import { samePerson } from "../../domain/src/index.js";
+import {
+  applyKeptClosures,
+  applyKeptPoints,
+  keptThroughUndo,
+  samePerson,
+} from "../../domain/src/index.js";
 import { validSpeechText } from "../../kernel/src/index.js";
 import type { Act, Game, Options, Step } from "./play-api.js";
 import { PlayBranches } from "./play-branches.js";
@@ -108,7 +113,8 @@ export async function play(directory: string, options: Options = {}): Promise<Ga
   const opening = await present(position, feedback);
   let current = opening;
   let busy = false;
-  const history: (typeof opening)[] = [];
+  const history: { before: typeof opening; facts: Feedback["facts"] }[] = [];
+  const retained = world.behavior.stances?.subjects.filter((subject) => subject.undo === "kept");
   function refuse(code: string, reason = code): Step {
     return {
       ...current.step,
@@ -141,7 +147,7 @@ export async function play(directory: string, options: Options = {}): Promise<Ga
             feedback.reason,
           );
         const next = await present(result.position, feedback);
-        history.push(current);
+        history.push({ before: current, facts: feedback.facts });
         // Private worlds retain the last hundred acts (docs/protocols/undo.md).
         if (history.length > 100) history.shift();
         current = next;
@@ -150,12 +156,54 @@ export async function play(directory: string, options: Options = {}): Promise<Ga
         busy = false;
       }
     },
-    undo() {
+    async undo() {
       if (busy) return refuse("busy", "Wait for the current act.");
-      const previous = history.pop();
+      const previous = history.at(-1);
       if (!previous) return refuse("nothing-to-undo", "There is no earlier act.");
-      current = previous;
-      return current.step;
+      const { before, facts } = previous;
+      const { document } = before.position;
+      const kept = keptThroughUndo(policy.games, document.state.games, facts);
+      const closures =
+        current.position.document.state.stances?.closed.filter(
+          (one) =>
+            retained?.some((subject) => subject.id === one.subjectId) &&
+            !document.state.stances?.closed.some((old) => old.id === one.id),
+        ) ?? [];
+      busy = true;
+      try {
+        if (kept.length || closures.length) {
+          const state = applyKeptClosures(applyKeptPoints(document.state, kept), closures);
+          const feedback = new Feedback();
+          const identity = person(1, before.position);
+          for (const point of kept) {
+            if (!samePerson(point, identity)) continue;
+            const says = point.credit?.says ?? point.points;
+            feedback.points.push({ id: point.points, worth: point.worth, says });
+            feedback.messages.push(says);
+          }
+          for (const closure of closures) {
+            const subject = retained?.find((s) => s.id === closure.subjectId);
+            feedback.messages.push(`The subject “${subject?.asked[0]}” stays closed.`);
+          }
+          current = await present(
+            { ...before.position, document: { ...document, state } },
+            feedback,
+          );
+          // A further undo crosses this receipt as well as the preceding act.
+          if (kept.length)
+            history.at(-2)?.facts.push({
+              action: "undone",
+              acts: 1,
+              players: [identity.principalId],
+              kept,
+              engine: { modelCalls: 0, sent: 0 },
+            });
+        } else current = before;
+        history.pop();
+        return current.step;
+      } finally {
+        busy = false;
+      }
     },
     startOver() {
       if (busy) return refuse("busy", "Wait for the current act.");

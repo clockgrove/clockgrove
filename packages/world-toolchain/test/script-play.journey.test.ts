@@ -36,6 +36,9 @@ it("plays the guide and living variants from the installed module", async () => 
     sharedGuests: true,
     maximumPlayers: 1,
     games: decodeGames(),
+    entities: p.entities.map((item) =>
+      item.id === "beacon.desk" ? { ...item, irreversibleUses: ["strike"] } : item,
+    ),
     residentDecisions: [
       {
         id: "corner",
@@ -93,7 +96,7 @@ it("plays the guide and living variants from the installed module", async () => 
           score: {
             ...game.score,
             points: game.score!.points.map((point) =>
-              point.id === "charts" ? { ...point, says: "Charts found." } : point,
+              point.id === "charts" ? { ...point, says: "Charts found.", undo: "kept" } : point,
             ),
           },
         })),
@@ -113,10 +116,10 @@ assert.deepEqual((await game.act("go east")).refusal, {
   reason: "Only lighthouse staff may enter the oil store.",
 });
 assert.equal(game.current, first);
-assert.equal(game.undo().refusal.code, "nothing-to-undo");
+assert.equal((await game.undo()).refusal.code, "nothing-to-undo");
 const greeting = await game.act("say Hello there");
 assert.ok(greeting.messages.includes("Hello there"));
-assert.equal(game.undo(), first);
+assert.equal(await game.undo(), first);
 for (const corner of ["warn", "Warn them", undefined, "unknown"]) {
   const picked = corner === "warn" || corner === "Warn them";
   const step = await game.act("Corner the keeper", corner ? { corner } : undefined);
@@ -129,8 +132,17 @@ for (const corner of ["warn", "Warn them", undefined, "unknown"]) {
     },
   ]);
   assert.equal(step.messages.includes("Watch out!"), picked);
-  assert.equal(game.undo(), first);
+  assert.equal(await game.undo(), first);
 }
+const hammer = first.acts.find(a => a.kind === "pickup" && a.terms.objectId === "beacon.hammer");
+assert.ok(hammer);
+const holding = await game.act(hammer);
+const strike = holding.acts.find(a => a.kind === "use" && a.terms.targetId === "beacon.desk" && a.terms.toolId === "beacon.hammer");
+assert.ok(strike);
+const struck = await game.act(strike);
+assert.equal(struck.refusal, undefined);
+assert.ok(struck.time > holding.time);
+assert.equal(await game.undo(), holding);
 for (const mode of ["opening", "own", "passive"]) {
   const climb = await play("./" + mode);
   assert.equal(climb.current.time, mode === "opening" ? 106000n : 100000n);
@@ -142,7 +154,12 @@ for (const mode of ["opening", "own", "passive"]) {
   assert.equal(win.score, 2);
   assert.equal(win.ending.id, "tower");
   assert.equal(win.ending.how, "Visit the gallery and lantern room.");
-  assert.equal(climb.undo().score, 1);
+  assert.equal((await climb.undo()).score, 1);
+  const back = await climb.undo();
+  assert.equal(back.score, 1);
+  assert.deepEqual(back.points, gallery.points);
+  assert.equal((await climb.act("go north")).points.length, 0);
+  assert.equal(climb.startOver().score, 0);
   assert.equal(climb.startOver().time, mode === "opening" ? 106000n : 100000n);
 }
  `,
