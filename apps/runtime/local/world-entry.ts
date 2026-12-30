@@ -338,6 +338,18 @@ let offsetMs = 0;
 installRuntimeClock(offsetClock(() => offsetMs));
 
 export class SpaceDO extends ProductionSpaceDO {
+  // Only the local fixture has a direct namespace binding. No HTTP gateway route.
+  override async fetch(request: Request): Promise<Response> {
+    if (new URL(request.url).pathname === "/internal/storage-counts") {
+      const storage = this.state.storage;
+      return Response.json({
+        keys: (await storage.list({ prefix: "" })).size,
+        alarm: await storage.getAlarm(),
+      });
+    }
+    return super.fetch(request);
+  }
+
   async advanceWallClock(_spanMs: number) {
     const storage = this.state.storage;
     if ((await storage.getAlarm()) === null) return;

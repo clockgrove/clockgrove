@@ -7,8 +7,14 @@ import { DatabaseSync } from "node:sqlite";
 import { discardUnpublishedWorld } from "../../../scripts/database/lib.mjs";
 import type { LocalWorldOptions } from "./world.js";
 
+export type SaveOptions = Pick<LocalWorldOptions, "seed" | "scenario" | "grantPlayerMoveObject">;
+
 /** The CLI alone opts in. The lookup key stays fixed when the author edits the pack. */
-export async function openLocalSave(pack: string, contentHash: string, options: LocalWorldOptions) {
+export async function openLocalSave(
+  pack: string,
+  contentHash: string | undefined,
+  options: SaveOptions,
+) {
   const variant = [pack, options.seed, options.scenario, !!options.grantPlayerMoveObject];
   const directory = path.resolve(
     process.env.XDG_STATE_HOME || path.join(homedir(), ".local", "state"),
@@ -16,7 +22,7 @@ export async function openLocalSave(pack: string, contentHash: string, options: 
     "worlds",
     createHash("sha256").update(JSON.stringify(variant)).digest("hex"),
   );
-  await mkdir(directory, { recursive: true, mode: 0o700 });
+  if (contentHash !== undefined) await mkdir(directory, { recursive: true, mode: 0o700 });
   const info = await lstat(directory);
   if (!info.isDirectory() || info.mode & 0o077 || info.uid !== process.getuid?.())
     throw new Error(`Local save needs an owner-private directory: ${directory}`);
@@ -36,6 +42,7 @@ export async function openLocalSave(pack: string, contentHash: string, options: 
       return undefined;
     });
     const resume = stored !== undefined;
+    if (!resume && contentHash === undefined) throw new Error(`No published save in ${directory}`);
     const secret = () => randomBytes(32).toString("hex");
     const keys = resume
       ? JSON.parse(stored)
@@ -47,7 +54,7 @@ export async function openLocalSave(pack: string, contentHash: string, options: 
           signing: secret(),
           webhook: secret(),
         };
-    if (keys.contentHash !== contentHash)
+    if (contentHash !== undefined && keys.contentHash !== contentHash)
       throw new Error(
         `Pack changed and is incompatible with the saved worlds in ${directory}. Restore the pack or use --ephemeral.`,
       );

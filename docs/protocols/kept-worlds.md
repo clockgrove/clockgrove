@@ -88,3 +88,14 @@ the Worker removes keyed answers and unused passes in batches of 20 destinations
 call rolls back the dequeue so the next sweep can repeat it.
 
 Expiry and surrender queue the world's player files for [deletion](player-media.md#deleting-it). The world retries even after the world record is gone.
+
+Deletion also removes private guests' town admission and identity after their last world. An
+account link, another world or participation in shared play keeps the identity. Before the
+timelines disappear, PostgreSQL queues their original and replacement owners. The Worker takes
+20 destinations per sweep, matching the play batch, and removes alarms and storage. A failed
+call leaves the batch for the next sweep.
+
+For a stopped local save, run `clockgrove world clear-private --pack DIR` with the same seed and
+scenario options as `world dev`. It prints the save and private world count, removes those worlds
+and invalidates their guest tokens and passes. The shared world and pack remain. The command
+takes the same exclusive lock as play. The Worker resumes queued cleanup when next started.

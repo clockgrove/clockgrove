@@ -1,7 +1,7 @@
 // test-tier: 1
 // test-seconds: 15
 // test-claim: At the limit a keeper can replace a world with everyone's consent or release it for expiry.
-//   Expiry removes its keyed answers and unused passes, preserving another world’s pass.
+//   Expiry clears owner storage, alarms, keyed answers and unused passes, preserving another world’s pass.
 //   The local Worker expires idle guests' worlds and startup refuses a retired media desk key.
 // test-reason: Guest identities and confirmations cross MCP, the Worker and real PostgreSQL admission and deletion.
 import { readdir } from "node:fs/promises";
@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { runLocalWorld } from "../local/world.js";
+import { stableRuntimeRouteName } from "../src/routing.js";
 import { adminSql } from "./admin-sql.js";
 import { guestWorlds, playground } from "./guest-shared-world.js";
 
@@ -135,12 +136,35 @@ it("starts afresh with friends' consent and gives the place back to the keeper",
     (SELECT count(*) FROM visitors.guest_actions WHERE key='old-act' AND answer IS NOT NULL) AS answers,
     (SELECT count(*) FROM guest_passes) AS passes`)
       .get();
+  const routes = await sql(`SELECT json_agg(ARRAY[tenant_id,world_id,timeline_id,space_id])
+    FROM clockgrove.timeline_partitions WHERE world_id='${privateWorldId}'`);
+  const spaces = JSON.parse(routes) as string[][];
+  const names = await Promise.all(spaces.map((ids) => stableRuntimeRouteName("space", ids)));
+  const owners = () => Promise.all(names.map((name) => fixture!.spaceStorage(name)));
+  expect((await owners()).some((owner) => owner.keys > 0)).toBe(true);
   expect(retained()).toEqual({ answers: 1, passes: 2 });
+  // A placement made before the upgrade has no corresponding seat history.
+  const seat = "00000000-0000-4000-8000-000000000001";
+  const [tenant, world, timeline, space] = spaces[0]!;
+  await sql(`INSERT INTO clockgrove.owner_placements
+    (tenant_id,world_id,timeline_id,kind,subject_id,route_name,seat,moved_at)
+    VALUES ('${tenant}','${world}','${timeline}','space','${space}','${names[0]}','${seat}',now())
+    ON CONFLICT (tenant_id,route_name) DO UPDATE SET seat=excluded.seat,moved_at=now();
+    DELETE FROM clockgrove_birth.expired_owners WHERE seat='${seat}'`);
   expect(await sql("SELECT clockgrove.expire_idle_worlds(20)")).toBe("1");
+  expect(
+    await sql(`SELECT count(*) FROM clockgrove_birth.expired_owners
+    WHERE ready AND seat='${seat}' AND kind='space' AND tenant_id='${tenant}'
+      AND route_ids=ARRAY['${world}','${timeline}','${space}']`),
+  ).toBe("1");
+  const pending = () => sql("SELECT count(*) FROM clockgrove_birth.expired_owners WHERE ready");
+  expect(Number(await pending())).toBeGreaterThanOrEqual(names.length);
   await fixture!.scheduled();
+  expect(await pending()).toBe("0");
   expect(
     await sql("SELECT count(*) FROM clockgrove.worlds WHERE world_id='" + privateWorldId + "'"),
   ).toBe("0");
+  expect(await owners()).toEqual(names.map(() => ({ keys: 0, alarm: null })));
   expect(retained()).toEqual({ answers: 0, passes: 1 });
   expect((await call("use_pass", { pass })).value.error).toBe("pass-refused");
   expect((await call("use_pass", { pass: otherPass })).error).toBe(false);
@@ -183,6 +207,7 @@ it("starts afresh with friends' consent and gives the place back to the keeper",
   await age(15);
   await fixture!.scheduled();
   expect(await remaining()).toBe("0");
+  expect(await pending()).toBe("0");
   expect(retained()).toEqual({ answers: 0, passes: 0 });
   expect((await call("use_pass", { pass: idlePass })).value.error).toBe("pass-refused");
 });

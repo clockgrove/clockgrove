@@ -230,9 +230,22 @@ GRANT EXECUTE ON FUNCTION clockgrove.expiring_worlds(text) TO clockgrove_runtime
 -- any the catalog has and this list lacks. The world's `kept_worlds` row goes with it.
 CREATE FUNCTION clockgrove.delete_kept_worlds(t text, doomed text[]) RETURNS void
 LANGUAGE plpgsql SET search_path TO pg_catalog AS $$
+DECLARE
+  guests text[];
+  towns text[];
 BEGIN
   -- Wait for in-flight foreign key references before taking the deletion snapshot.
   PERFORM 1 FROM clockgrove.worlds WHERE tenant_id = t AND world_id = ANY (doomed) FOR UPDATE;
+  PERFORM clockgrove.queue_expired_owners(t, doomed);
+  SELECT array_agg(DISTINCT k.town_world_id) FILTER (WHERE k.town_world_id IS NOT NULL)
+    INTO towns FROM clockgrove_birth.kept_worlds k WHERE k.tenant_id = t AND k.world_id = ANY (doomed);
+  SELECT array_agg(DISTINCT departing.principal_id) INTO guests FROM clockgrove.world_memberships departing
+    WHERE departing.tenant_id = t AND departing.world_id = ANY (doomed) AND departing.principal_id LIKE 'guest:%';
+  -- Serialize two last-world sweeps and wait for in-flight admissions and account links.
+  PERFORM FROM clockgrove_management.principals p WHERE p.principal_id = ANY (guests)
+    ORDER BY p.principal_id FOR UPDATE;
+  PERFORM FROM clockgrove.tenant_principals p WHERE p.tenant_id = t AND p.principal_id = ANY (guests)
+    ORDER BY p.principal_id FOR UPDATE;
   WITH d1 AS (DELETE FROM clockgrove.actor_activation_policies WHERE tenant_id = t AND world_id = ANY (doomed)),
   d2 AS (DELETE FROM clockgrove.actor_activations WHERE tenant_id = t AND world_id = ANY (doomed)),
   d3 AS (DELETE FROM clockgrove.actor_beliefs WHERE tenant_id = t AND world_id = ANY (doomed)),
@@ -417,6 +430,30 @@ BEGIN
   d147 AS (DELETE FROM clockgrove_mcp.credentials WHERE tenant_id = t AND world_id = ANY (doomed)),
   d148 AS (DELETE FROM clockgrove_birth.world_invitations WHERE tenant_id = t AND world_id = ANY (doomed))
   DELETE FROM clockgrove.worlds WHERE tenant_id = t AND world_id = ANY (doomed);
+
+  -- Private entry creates a town membership even when the guest never joined shared play.
+  -- Keep an actual shared stay, any other private world and anyone linked to an account.
+  SELECT array_agg(p.principal_id) INTO guests FROM clockgrove_management.principals p
+    WHERE p.principal_id = ANY (guests)
+      AND EXISTS (SELECT FROM clockgrove_management.identity_links l WHERE l.principal_id = p.principal_id
+        AND l.external_identity_id = 'identity-guest-' || substr(p.principal_id, 7))
+      AND NOT EXISTS (SELECT FROM clockgrove_management.identity_links l WHERE l.principal_id = p.principal_id
+        AND l.external_identity_id <> 'identity-guest-' || substr(p.principal_id, 7))
+      AND NOT EXISTS (SELECT FROM clockgrove_management.workspace_memberships a WHERE a.principal_id = p.principal_id)
+      AND NOT EXISTS (SELECT FROM clockgrove_birth.kept_worlds k WHERE k.tenant_id = t AND k.person_id = p.principal_id)
+      AND NOT EXISTS (SELECT FROM clockgrove.world_memberships remaining
+        WHERE remaining.tenant_id = t AND remaining.principal_id = p.principal_id
+          AND ((remaining.world_id = ANY (towns)) IS NOT TRUE OR EXISTS (
+            SELECT FROM clockgrove.journal_events e
+             WHERE (e.tenant_id,e.timeline_id,e.principal_id) = (remaining.tenant_id,remaining.timeline_id,remaining.principal_id)
+               AND e.event_type = 'VisitorTransition' AND e.payload->>'kind' = 'joined')));
+  DELETE FROM clockgrove_management.guest_places WHERE tenant_id = t AND principal_id = ANY (guests);
+  DELETE FROM clockgrove.world_memberships bootstrap WHERE tenant_id = t AND principal_id = ANY (guests);
+  DELETE FROM clockgrove.tenant_principals WHERE tenant_id = t AND principal_id = ANY (guests);
+  DELETE FROM clockgrove_management.identity_links l WHERE l.principal_id = ANY (guests)
+    AND NOT EXISTS (SELECT FROM clockgrove.tenant_principals a WHERE a.principal_id = l.principal_id);
+  DELETE FROM clockgrove_management.principals p WHERE p.principal_id = ANY (guests)
+    AND NOT EXISTS (SELECT FROM clockgrove.tenant_principals a WHERE a.principal_id = p.principal_id);
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.delete_kept_worlds(text,text[]) FROM PUBLIC;
 

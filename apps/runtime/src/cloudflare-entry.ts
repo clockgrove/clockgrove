@@ -360,6 +360,7 @@ import {
   ingestionWorkflowInstanceId,
   ownerObjectName,
   runtimeRouteName,
+  stableRuntimeRouteName,
   stableWorkflowInstanceId,
 } from "./routing.js";
 import {
@@ -872,6 +873,54 @@ function internalGames(env: RuntimeEnvironment, member = false, definition?: str
       : undefined;
 }
 
+/** As for play, roll back the dequeue if a destination fails. A moved owner must
+ * be reached by its own name, without following the redirect to its successor. */
+async function drainExpiredOwners(env: RuntimeEnvironment, client: PostgreSqlClient) {
+  if (!env.WORLD_DO && !env.SPACE_DO && !env.ACTOR_AGENT_DO) return;
+  const namespaces = {
+    world: env.WORLD_DO,
+    space: env.SPACE_DO,
+    "actor-agent": env.ACTOR_AGENT_DO,
+  };
+  await withClientTransaction(client, {}, async () => {
+    const { rows } = await client.query("SELECT * FROM clockgrove.take_expired_owners(20)");
+    const destinations = rows as {
+      kind: keyof typeof namespaces;
+      ids: string[];
+      seat: string | null;
+    }[];
+    const results = await Promise.allSettled(
+      destinations.map(async ({ kind, ids, seat }) => {
+        const route = await stableRuntimeRouteName(kind, ids);
+        const owner = durableObject<{ retireExpiredWorld?(): Promise<void> }>(
+          env,
+          namespaces[kind],
+          ownerObjectName(route, seat),
+        );
+        if (!owner.retireExpiredWorld) throw new Error("World owner cleanup unavailable");
+        await owner.retireExpiredWorld();
+      }),
+    );
+    for (const [index, result] of results.entries()) {
+      if (result.status === "rejected") {
+        // Agent.destroy() and the other owners abort their isolate only after deleting
+        // storage. That reset can reach the caller before the successful RPC reply.
+        const reason: unknown = result.reason;
+        const completed =
+          destinations[index]!.kind === "actor-agent" ? "destroyed" : "World expired";
+        if (
+          reason instanceof Error &&
+          "durableObjectReset" in reason &&
+          reason.durableObjectReset === true &&
+          reason.message === completed
+        )
+          continue;
+        throw reason;
+      }
+    }
+  });
+}
+
 /** Clears the games of worlds that have expired. */
 async function drainExpiredPlay(env: RuntimeEnvironment, client: PostgreSqlClient): Promise<void> {
   if (!env.PRIVATE_GAME_DO && !internalGames(env)) return;
@@ -912,6 +961,7 @@ export async function expireKeptWorlds(env: RuntimeEnvironment) {
         reportObjectFailures("expired-world", failed),
       );
       await drainExpiredPlay(env, client);
+      await drainExpiredOwners(env, client);
       return { worlds, objects };
     },
   );
@@ -2711,7 +2761,7 @@ export interface RuntimeEnvironment {
       WorldDO,
       "initialize" | "validateRequestEpochs" | "readVisitorLease" | "replaceVisitorLease"
     > &
-      Partial<Pick<WorldDO, "present">> &
+      Partial<Pick<WorldDO, "present" | "retireExpiredWorld">> &
       Partial<ReplaceableOwner>
   >;
   readonly SPACE_DO: DurableObjectNamespace<
@@ -2722,6 +2772,7 @@ export interface RuntimeEnvironment {
       Partial<
         Pick<
           SpaceDO,
+          | "retireExpiredWorld"
           | "qualificationLoad"
           | "qualificationPlacement"
           | "qualificationRoute"
@@ -2783,7 +2834,7 @@ export interface RuntimeEnvironment {
       | "moderationShadowReport"
       | "toolCompleted"
     > &
-      Partial<Pick<ActorAgentDO, "takeOver">> &
+      Partial<Pick<ActorAgentDO, "takeOver" | "retireExpiredWorld">> &
       Partial<ReplaceableOwner>
   >;
   readonly WORLD_REACTIONS_QUEUE: QueueBinding;
