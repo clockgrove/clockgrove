@@ -10,7 +10,6 @@ import {
 import {
   type AskedAct,
   bodyKind,
-  commonsVisitorMap,
   DEFAULT_RELATIONSHIP_POLICY,
   decideAskedAct,
   decideVisitorAction,
@@ -148,16 +147,13 @@ function findNamed(act: VisitorAct, character: ObjectId, asked: AskedAct) {
   return missing ?? ({ ok: true, asked: named } as const);
 }
 
-const builtMap = ({ policy, state, personaId, spaceId }: VisitorAct) =>
-  commonsVisitorMap(policy, state.commons, personaId, state.simulationTime, spaceId);
-
 /** The act as the world's rules and the character decide it, all it names found. */
 function judge(
   act: VisitorAct,
   presentPersonas: readonly WorldPersonaId[],
   characterId: ObjectId,
   asked: AskedAct,
-  map = { ...installedMap(act.installed), spaces: builtMap(act).spaces },
+  map = installedMap(act.installed),
 ) {
   const { installed, current, personaId, spaceId, senses, eventId } = act;
   // The way must be one the asker could take: dark, closed and missing ones are refused as to them.
@@ -208,7 +204,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
     const gifted = policy.mobility?.acceptsGifts ?? [];
     const { personaId, spaceId, current } = act;
     const lit = !visitorDark(policy, spaceId, current.state, act.senses);
-    const map = { ...installedMap(act.installed), spaces: policy.spaces };
+    const map = installedMap(act.installed);
     const present = people.map(({ id }) => decodeOpaqueId(id, "WorldPersonaId"));
     const loose = things.filter((thing) => thing.loose && !thing.held);
     const lying = loose.filter(({ entity }) => movable(policy, entity) && !isCharacter(entity));
