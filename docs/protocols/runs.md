@@ -221,6 +221,10 @@ await play.act(token, { action: {kind: "go", exit: "north"}, report });
 
 To include calls made after receiving the answer, start with an empty
 `modelCalls` if necessary. Use the token for that world and the same report ID.
+Use a fresh report ID for each request across all spaces in the timeline.
+After passage you can use the returned token while you still have command
+access in the departure space. Calls stay with the original receipt there.
+An ambiguous report ID is refused.
 A report accepts up to three additional batches. Give each a fresh UUID.
 Retries with an accepted UUID still succeed at the limit and count only once.
 A fourth distinct batch is refused in full.

@@ -4,7 +4,7 @@
 // test-reason: Requires guest MCP, Worker authorization and the real PostgreSQL inspector and cost queries.
 import { expect, it } from "vitest";
 import { LivingWorldClient } from "../../../packages/client/src/index.js";
-import { guestWorlds, poster } from "./guest-shared-world.js";
+import { guestScope, guestWorlds, poster } from "./guest-shared-world.js";
 import { truthOf } from "./world-fixture.js";
 
 it("separates storyteller receipts and protects misunderstood words", async ({
@@ -151,7 +151,19 @@ it("separates storyteller receipts and protects misunderstood words", async ({
 it("reports entry, play and shared tools, appends once, and isolates watcher and player refusals", async ({
   onTestFinished,
 }) => {
-  const { client, fixture, world } = await (await guestWorlds(onTestFinished))("batches", true);
+  const { client, fixture, world } = await (await guestWorlds(onTestFinished))(
+    "batches",
+    true,
+    undefined,
+    {
+      behavior: {
+        places: [
+          { placeId: "beacon.below", spaces: ["beacon.gallery", "beacon.hall", "beacon.store"] },
+          { placeId: "beacon.above", spaces: ["beacon.tower"] },
+        ],
+      },
+    },
+  );
   const play = new LivingWorldClient(client);
   const sql = truthOf(fixture as never);
   const report = () => ({
@@ -229,6 +241,23 @@ it("reports entry, play and shared tools, appends once, and isolates watcher and
   expect(
     await play.act(token, { action: { kind: "go", exit: "north" }, report: refused }),
   ).toMatchObject({ ok: true, value: { outcome: { status: "committed" } } });
+  const passage = report();
+  const moved = await play.act(token, { action: { kind: "go", exit: "up" }, report: passage });
+  if (!moved.ok || !moved.value.token) throw new Error("Expected a passage token");
+  const destination = moved.value.token;
+  expect(await guestScope(world.origin, destination)).toMatchObject({ spaceId: "beacon.tower" });
+  expect(await play.appendCalls(destination, { ...batch, reportId: passage.reportId })).toEqual({
+    ok: true,
+    value: { reportId: passage.reportId },
+  });
+  const departure = await post(
+    "/v1/runtime/model-calls/search",
+    { ...scope, clientReports: {}, limit: 1 },
+    world.owner.credential,
+  );
+  expect(await departure.json()).toMatchObject({
+    clientReports: { reports: [{ ...passage, operation: "play_act", modelCalls: [call] }] },
+  });
   const start = report();
   const home = await play.start({ token, report: start });
   if (!home.ok) throw new Error(home.reason);
