@@ -51,7 +51,7 @@ import type { VisitorFamily } from "../family.js";
 import { isHarmChoice } from "../harm-choice.js";
 import { keptDenial } from "../holding-for.js";
 import { frameOf } from "../mobility.js";
-import { offer, type VisitorOffer, type VisitorScene } from "../offers.js";
+import { offer, offersFrom, type VisitorOffer, type VisitorScene } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, isStringArray, joined } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
 import { rememberPlacement } from "../transitions.js";
@@ -283,7 +283,7 @@ export const careFamily: VisitorFamily<"care"> = {
   commands: [CARE],
   events: [CARE],
   perceived: true,
-  offers: careOffers,
+  offers: offersFrom(careOffers),
   decode({ payload }) {
     const care = read(payload.action);
     if (

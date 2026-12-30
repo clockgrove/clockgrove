@@ -12,6 +12,7 @@ import { VISITOR_COMMONS, VISITOR_MOBILITY, VISITOR_SENSE, VISITOR_USE } from ".
 import type { VisitorFamily } from "../family.js";
 import { type Work, work } from "../handling.js";
 import { doneBy, missingRequirement } from "../needs.js";
+import { offersFrom } from "../offers.js";
 import { holdsOnly, isRecord, isStringArray, joined } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
 import { notYours, takesFromAnother } from "../skill.js";
@@ -162,7 +163,7 @@ export const tryingFamily: VisitorFamily<"trying"> = {
     );
   },
   // A claim is the client's to make: a player's own words never become one.
-  offers: () => [],
+  offers: offersFrom(() => []),
   run(act, { claim }) {
     const { carried, locked, policy, state } = act;
     if (!carried) throw new TypeError("a try carries an act");

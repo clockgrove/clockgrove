@@ -13,7 +13,7 @@ import { visitorOf } from "../bodies.js";
 import { askerAppearance } from "../deeds.js";
 import type { VisitorFactEvent, VisitorFamily } from "../family.js";
 import { dialogue } from "../handling.js";
-import { offer } from "../offers.js";
+import { offer, offersFrom } from "../offers.js";
 import { holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
 import { witnessIds } from "../transitions.js";
@@ -97,7 +97,7 @@ export const discretionFamily: VisitorFamily<"discretion"> = {
   reads({ payload }, { world }) {
     return world.structure ? undefined : { named: textsIn(payload) };
   },
-  offers({ act, things }) {
+  offers: offersFrom(({ act, things }) => {
     if (!act.installed.spaceDefinitions) return [];
     return things.flatMap((character) =>
       isCharacter(character.entity) && canAskDiscretion(act.perception, character.objectId)
@@ -111,7 +111,7 @@ export const discretionFamily: VisitorFamily<"discretion"> = {
           ]
         : [],
     );
-  },
+  }),
   run(act, { askedResident: named }) {
     const held = heldBy(act);
     if (!held.ok) return held.refusal;

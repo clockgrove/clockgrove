@@ -15,7 +15,7 @@ import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
-import { offer } from "../offers.js";
+import { offer, offersFrom } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 
 declare module "../family.js" {
@@ -72,7 +72,7 @@ export const owningFamily: VisitorFamily<"owning"> = {
     );
     return owning && joined({ owning });
   },
-  offers({ act, things, people, personaId, words }) {
+  offers: offersFrom(({ act, things, people, personaId, words }) => {
     const others = [
       ...people.filter(({ id }) => id !== personaId).map(({ id, name }) => ({ id, name, who: id })),
       ...things
@@ -128,7 +128,7 @@ export const owningFamily: VisitorFamily<"owning"> = {
         });
     });
     return [...local, ...remote];
-  },
+  }),
   reads: ({ payload }, { policy }) => {
     const { action } = payload;
     const named = new Set(textsIn(payload));

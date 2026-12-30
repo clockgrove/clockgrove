@@ -4,7 +4,6 @@ import {
   actingHolder,
   afterFastening,
   barRoles,
-  canOfferMatter,
   consentDenial,
   decideFastening,
   type FasteningAct,
@@ -30,7 +29,7 @@ import { forcedEntry, perceiveDeeds } from "../deeds.js";
 import type { VisitorFamily } from "../family.js";
 import { type Work, witnessedWork, work } from "../handling.js";
 import { handsMap, moveThing } from "../mobility.js";
-import { offer, type VisitorOffer } from "../offers.js";
+import { offer, offersFrom, type VisitorOffer } from "../offers.js";
 import { holdsOnly, joined, textsIn } from "../reading.js";
 import { tooTired, worked } from "../working.js";
 
@@ -107,7 +106,7 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
     for (const brace of world.fastenings?.braces ?? []) named.add(brace.objectId);
     return { named, spaces };
   },
-  offers({ act, policy, spaceId, state, things, exits }) {
+  offers: offersFrom(({ act, policy, spaceId, state, things, exits }) => {
     const offers: VisitorOffer[] = [];
     const add = (act: FasteningAct, says: string) => {
       const { kind, ...payload } = act;
@@ -124,10 +123,8 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
       : [];
     const lit = !visitorDark(policy, spaceId, state, act.senses);
     const sensing = fasteningSense(map, lit);
-    const visibleMatter = things.filter(({ entity }) => canOfferMatter(map, entity));
-    const tools = visibleMatter.filter((thing) => thing.held);
     if (sensing) {
-      const roles = visibleMatter
+      const roles = things
         .filter((thing) => thing.loose && !consentDenial(map, state, act, [thing.objectId]))
         .map((thing) => ({ thing, roles: barRoles(map, state, thing.entity, thing.held) }));
       const targets = roles.filter((r) => r.roles?.target);
@@ -154,7 +151,7 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
         target,
         hold,
         lit,
-        tools,
+        held,
       )) {
         if (action.kind === "force" && tired) continue;
         add(action, tool ? `pry ${name} with ${tool.name}` : action.kind + " " + name);
@@ -180,7 +177,7 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
         thingFasteningHold(policy.fastenings ?? [], state.fastenings ?? {}, item.objectId, state),
       );
     return offers;
-  },
+  }),
   run(act, { fastening }) {
     const held = heldBy(act);
     if (!held.ok) return held.refusal;
