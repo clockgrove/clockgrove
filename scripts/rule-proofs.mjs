@@ -1,0 +1,44 @@
+// Keep the latest successful control per group in the cache CI saves on main.
+// The live scan is never inside this cache. A failed or interrupted proof cannot
+// publish a success for new inputs.
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(import.meta.dirname, "..");
+const cache = path.join(root, ".turbo/cache/proofs");
+const common = [
+  "scripts/rule-proofs.mjs",
+  "scripts/boundary-run.mjs",
+  "package.json",
+  "pnpm-lock.yaml",
+];
+
+export function contents(files) {
+  return files.map((file) => [file, readFileSync(path.join(root, file), "utf8")]);
+}
+
+const toolKey = createHash("sha256")
+  .update(JSON.stringify([process.version, contents(common)]))
+  .digest("hex");
+
+export async function prove(module, group, fixtures, check) {
+  const rule = path.relative(root, fileURLToPath(module));
+  const record = path.join(cache, path.basename(rule) + "-" + group);
+  const digest = createHash("sha256")
+    .update(JSON.stringify([toolKey, process.env.CHECK_COMPILER, contents([rule]), fixtures]))
+    .digest("hex");
+  if (
+    !["push", "merge_group"].includes(process.env.GITHUB_EVENT_NAME) &&
+    existsSync(record) &&
+    readFileSync(record, "utf8") === digest
+  )
+    return;
+  console.log("Proving", path.basename(record));
+  await check();
+  if (process.env.TURBO_CACHE !== "local:r") {
+    mkdirSync(cache, { recursive: true });
+    writeFileSync(record, digest);
+  }
+}

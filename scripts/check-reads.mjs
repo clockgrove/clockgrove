@@ -1,12 +1,12 @@
 // The compiler reads sources referenced by tests, but does not execute those tests.
 // Ask TypeScript which files entered the program, including through path aliases.
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import ts from "typescript";
 import "./feature-lists.mjs";
 
 export function compilerSurvey(root, readsOf) {
-  // Projects overlap heavily. Share parses only during this read-only survey.
-  const sources = new Map();
+  const tsc = path.join(root, "node_modules/.bin/tsc");
   return (directory, command) => {
     const reads = new Set();
     const relative = (file) => path.relative(root, file).split(path.sep).join("/");
@@ -23,21 +23,15 @@ export function compilerSurvey(root, readsOf) {
       );
       for (const file of config.options.configFile.extendedSourceFiles ?? [])
         reads.add(relative(file));
-      const host = ts.createCompilerHost(config.options);
-      const parse = host.getSourceFile;
-      host.getSourceFile = (file, options, ...rest) => {
-        const key = JSON.stringify([
-          file,
-          options.languageVersion,
-          options.impliedNodeFormat,
-          options.jsDocParsingMode,
-        ]);
-        if (!sources.has(key)) sources.set(key, parse(file, options, ...rest));
-        return sources.get(key);
-      };
-      const program = ts.createProgram(config.fileNames, config.options, host);
-      for (const source of program.getSourceFiles()) {
-        const file = relative(source.fileName);
+      // The native compiler resolves imports and project-specific ambient
+      // types. Its list omits the extends chain, collected above.
+      const listed = execFileSync(
+        tsc,
+        ["--listFilesOnly", "-p", path.resolve(root, directory, name)],
+        { cwd: root, encoding: "utf8" },
+      );
+      for (const source of listed.trimEnd().split(/\r?\n/u)) {
+        const file = relative(path.resolve(root, source));
         if (!file.startsWith("../") && !file.includes("node_modules/")) reads.add(file);
       }
     };

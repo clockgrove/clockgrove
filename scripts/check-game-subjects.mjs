@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+
 // What a pack can declare for a private game is a file per subject, so two features that each add
 // one merge side by side (packages/world-pack-sdk/docs/game-subjects.md). This holds the layout: the
 // list equals the directory, each file declares its own field, and game.ts holds no subject's rules.
@@ -9,6 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { parseSource } from "./boundary-run.mjs";
+import { prove } from "./rule-proofs.mjs";
 
 const source = "packages/world-pack-sdk/src";
 const composer = `${source}/game.ts`;
@@ -174,7 +176,15 @@ export async function checkGameSubjects(root) {
   }
   const problems = gameSubjectProblems(files);
   assert.deepEqual(problems, [], problems.join("\n"));
-  assertFixturesAreRejected(files);
+  const fixtures = new Map(
+    [...files].filter(
+      ([file]) =>
+        file === composer || file === contract || file === listFile || file.startsWith(directory),
+    ),
+  );
+  await prove(import.meta.url, "controls", [...fixtures], () =>
+    assertFixturesAreRejected(fixtures),
+  );
   const count = [...files.keys()].filter((file) => file.startsWith(directory)).length;
   console.log(`game subjects: ${count} files, each listed once; game.ts holds none of their rules`);
 }

@@ -67,6 +67,8 @@ const pass = [
   "pnpm_config_offline",
   "TMPDIR",
   "GITHUB_ACTIONS",
+  "GITHUB_EVENT_NAME",
+  "TURBO_CACHE",
   "GITHUB_STEP_SUMMARY",
 ];
 const tasks = {
@@ -107,7 +109,10 @@ const tasks = {
     [base],
   ],
   dependencies: [graph],
-  determinism: [[...pure, "packages/kernel/test/negative-boundaries/*.txt"]],
+  determinism: [
+    [...pure, "scripts/rule-proofs.mjs", "packages/kernel/test/negative-boundaries/*.txt"],
+    [compiler],
+  ],
   environment: [
     [
       ...infra,
@@ -130,8 +135,15 @@ const tasks = {
   infrastructure: [[...infra, "worlds/fixture/**/*.json", "infra/**/*.json"]],
   inpage: [graph],
   inputs: [
-    [code, "**/*.{json,jsonc}", "pnpm-workspace.yaml", "docs/protocols/realtime-projection.md"],
-    [names],
+    [
+      code,
+      "**/*.{json,jsonc}",
+      "pnpm-workspace.yaml",
+      "docs/protocols/realtime-projection.md",
+      ".github/workflows/cave-playtest.yml",
+      "docs/runbooks/testing.md",
+    ],
+    [names, compiler],
   ],
   kinds: [["{apps,packages}/*/src/**/*.ts", "scripts/world-kinds/**", browser, schema]],
   links: [["$TURBO_DEFAULT$"], [names]],
@@ -182,7 +194,10 @@ const tasks = {
   ],
   scripts: [["pnpm-workspace.yaml", "**/package.json", "**/*.mjs", "**/*.test.*"]],
   secrets: [["$TURBO_DEFAULT$"], ["CHECK_TREE", "CHECK_INDEX", names]],
-  syntax: [[code, "**/*.{json,css,txt}", schema], [base]],
+  syntax: [
+    [code, "**/*.{json,css,txt}", schema, "scripts/fixtures/capability-boundaries/**"],
+    [base, compiler],
+  ],
   terms: [["**/*.md"]],
   trusted: [[...graph, "docs/protocols/shared-contracts.md"]],
 };
@@ -232,7 +247,9 @@ function environment() {
     CHECK_TREE: git("rev-parse", "HEAD^{tree}").toString().trim(),
     CHECK_INDEX: digest(git("ls-files", "--stage", "-z")),
     CHECK_LICENSE: digest(readFileSync("node_modules/ajv/LICENSE")),
-    [compiler]: digest(Buffer.concat(toolFiles.map((file) => readFileSync(file)))),
+    [compiler]: digest(
+      Buffer.concat([Buffer.from(process.version), ...toolFiles.map((file) => readFileSync(file))]),
+    ),
   };
 }
 

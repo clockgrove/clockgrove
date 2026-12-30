@@ -8,6 +8,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import ts from "typescript";
 import { parseSource } from "./boundary-run.mjs";
+import { prove } from "./rule-proofs.mjs";
 
 const MATRIX = "scripts/ci/wave3-fault-matrix.json";
 const FIELDS = { tested: ["file", "test", "command"], deferred: ["wave"], hosted: ["item"] };
@@ -115,27 +116,29 @@ export async function checkFaultMatrix(root) {
       /"(apps\/runtime\/test\/[\w.-]+\.postgres\.test\.ts)"/gu,
     ),
   ].map((match) => match[1]);
-  // Negative control: a renamed test, a commented-out test, an unknown disposition and an unmapped
-  // row are each reported; a concurrent test is found.
-  const tested = { row: "a", case: "c", disposition: "tested", test: "x", command: "test" };
-  const control = faultMatrixProblems(
-    {
-      rows: [
-        { ...tested, file: "f.test.ts" },
-        { ...tested, file: "g.test.ts" },
-        { ...tested, file: "h.test.ts" },
-        { row: "a", case: "c", disposition: "proven" },
-      ],
-    },
-    ["a", "b"],
-    new Map([
-      ["f.test.ts", 'it("kept x", () => {});'],
-      ["g.test.ts", '// it("x", () => {});\n/* it("x", () => {}); */'],
-      ["h.test.ts", 'it.skipIf(slow).concurrent("x", () => {});'],
-    ]),
-    [],
-  );
-  assert.equal(control.length, 4, `fault matrix negative control: ${control.join("; ")}`);
+  await prove(import.meta.url, "controls", [], async () => {
+    // Negative control: a renamed test, a commented-out test, an unknown disposition and an unmapped
+    // row are each reported; a concurrent test is found.
+    const tested = { row: "a", case: "c", disposition: "tested", test: "x", command: "test" };
+    const control = faultMatrixProblems(
+      {
+        rows: [
+          { ...tested, file: "f.test.ts" },
+          { ...tested, file: "g.test.ts" },
+          { ...tested, file: "h.test.ts" },
+          { row: "a", case: "c", disposition: "proven" },
+        ],
+      },
+      ["a", "b"],
+      new Map([
+        ["f.test.ts", 'it("kept x", () => {});'],
+        ["g.test.ts", '// it("x", () => {});\n/* it("x", () => {}); */'],
+        ["h.test.ts", 'it.skipIf(slow).concurrent("x", () => {});'],
+      ]),
+      [],
+    );
+    assert.equal(control.length, 4, `fault matrix negative control: ${control.join("; ")}`);
+  });
   const problems = faultMatrixProblems(matrix, rows, sources, databaseFiles);
   assert.deepEqual(problems, [], problems.join("\n"));
   console.log(`fault matrix: ${matrix.rows.length} cases cover the ${rows.length} fault rows`);

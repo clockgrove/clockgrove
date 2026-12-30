@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { forbidden } from "../dependency-cruiser.config.mjs";
 import { scanDependencies as cruise, parseSource } from "./boundary-run.mjs";
+import { contents, prove } from "./rule-proofs.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dependencyFields = [
@@ -126,103 +127,134 @@ export async function checkWorldBoundaries(repositoryRoot = root) {
     const manifest = JSON.parse(await readFile(file, "utf8"));
     if (manifest.name) worldPackages.add(manifest.name);
   }
-  assert.equal(
-    worldNameProblems("packages/client/src/example.ts", "clockgrove.pack", config).length,
-    0,
-  );
-  assert.equal(
-    worldNameProblems("packages/client/src/example.ts", config.identifiers.join(" "), config)
-      .length,
-    config.identifiers.length,
-  );
-  assert.equal(
-    worldNameProblems("worlds/playground/example.ts", config.identifiers.join(" "), config).length,
-    0,
-  );
-  assert.equal(
-    worldNameProblems("worlds/fixture/example.ts", config.identifiers.join(" "), config).length,
-    0,
-  );
-  // A name inside another word or a generic word is not a world's content; the name itself is.
-  const [name] = config.identifiers;
-  const capital = name[0].toUpperCase() + name.slice(1);
-  assert.deepEqual(
-    worldNameProblems(
-      "packages/client/src/example.ts",
-      `courtyard vineyard yard ${capital}ish ${name}er grover.x`,
+  await prove(
+    import.meta.url,
+    "controls",
+    [
       config,
-    ),
-    [],
+      contents([
+        "dependency-cruiser.config.mjs",
+        "tests/dependency-boundaries/world-names/branding.json",
+      ]),
+    ],
+    async () => {
+      assert.equal(
+        worldNameProblems("packages/client/src/example.ts", "clockgrove.pack", config).length,
+        0,
+      );
+      assert.equal(
+        worldNameProblems("packages/client/src/example.ts", config.identifiers.join(" "), config)
+          .length,
+        config.identifiers.length,
+      );
+      assert.equal(
+        worldNameProblems("worlds/playground/example.ts", config.identifiers.join(" "), config)
+          .length,
+        0,
+      );
+      assert.equal(
+        worldNameProblems("worlds/fixture/example.ts", config.identifiers.join(" "), config).length,
+        0,
+      );
+      // A name inside another word or a generic word is not a world's content; the name itself is.
+      const [name] = config.identifiers;
+      const capital = name[0].toUpperCase() + name.slice(1);
+      assert.deepEqual(
+        worldNameProblems(
+          "packages/client/src/example.ts",
+          `courtyard vineyard yard ${capital}ish ${name}er grover.x`,
+          config,
+        ),
+        [],
+      );
+      for (const named of [
+        `use${capital}View`,
+        `${name.toUpperCase()}_WORLD`,
+        `${name}s-world`,
+        `${name}2.png`,
+        `${capital}2`,
+        `${name.toUpperCase()}2`,
+      ])
+        assert.equal(
+          worldNameProblems("packages/client/src/example.ts", named, config).length,
+          1,
+          named,
+        );
+      assert.equal(
+        worldImportProblems(
+          "packages/client/src/example.ts",
+          'import("../../worlds/example/pack.json")',
+          config,
+        ).length,
+        1,
+      );
+      assert.equal(
+        worldImportProblems(
+          "packages/client/src/example.ts",
+          'import("../../worlds/fixture/pack.json")',
+          config,
+        ).length,
+        0,
+      );
+      assert.equal(
+        worldImportProblems(
+          "packages/client/src/example.ts",
+          'import("../../worlds/playground/pack.json")',
+          config,
+        ).length,
+        0,
+      );
+      assert.equal(
+        worldImportProblems(
+          "packages/client/src/example.ts",
+          'require("@example/world")',
+          config,
+          new Set(["@example/world"]),
+        ).length,
+        1,
+      );
+      const negativeRoot = await mkdtemp(path.join(tmpdir(), "world-boundary-"));
+      try {
+        await mkdir(path.join(negativeRoot, "apps", "platform"), { recursive: true });
+        await mkdir(path.join(negativeRoot, "worlds", "forbidden"), { recursive: true });
+        await writeFile(
+          path.join(negativeRoot, "worlds", "forbidden", "presentation.json"),
+          "{}\n",
+        );
+        await writeFile(
+          path.join(negativeRoot, "apps", "platform", "example.ts"),
+          'import presentation from "../../worlds/forbidden/presentation.json"; export { presentation };\n',
+        );
+        const negative = await cruise(["apps/platform/example.ts"], {
+          baseDir: negativeRoot,
+          validate: true,
+          ruleSet: { forbidden },
+        });
+        assert(
+          negative.output.summary.violations.some(
+            (violation) => violation.rule.name === "no-platform-to-world",
+          ),
+          "depcruise must reject a resolved platform-to-world dependency",
+        );
+      } finally {
+        await rm(negativeRoot, { recursive: true, force: true });
+      }
+      assert.deepEqual(
+        await scanWorldNames(repositoryRoot, "tests/dependency-boundaries/world-names", {
+          ...config,
+          allowPaths: [],
+          allowSegments: [],
+          allowFilePattern: "$^",
+        }),
+        [`tests/dependency-boundaries/world-names/branding.json:1: ${config.identifiers[0]}`],
+        "JSON source must participate in the filesystem identifier scan",
+      );
+      assert.deepEqual(
+        worldNameProblems("scripts/world-boundaries.json", config.identifiers.join(" "), config),
+        [],
+      );
+    },
   );
-  for (const named of [
-    `use${capital}View`,
-    `${name.toUpperCase()}_WORLD`,
-    `${name}s-world`,
-    `${name}2.png`,
-    `${capital}2`,
-    `${name.toUpperCase()}2`,
-  ])
-    assert.equal(
-      worldNameProblems("packages/client/src/example.ts", named, config).length,
-      1,
-      named,
-    );
-  assert.equal(
-    worldImportProblems(
-      "packages/client/src/example.ts",
-      'import("../../worlds/example/pack.json")',
-      config,
-    ).length,
-    1,
-  );
-  assert.equal(
-    worldImportProblems(
-      "packages/client/src/example.ts",
-      'import("../../worlds/fixture/pack.json")',
-      config,
-    ).length,
-    0,
-  );
-  assert.equal(
-    worldImportProblems(
-      "packages/client/src/example.ts",
-      'import("../../worlds/playground/pack.json")',
-      config,
-    ).length,
-    0,
-  );
-  assert.equal(
-    worldImportProblems(
-      "packages/client/src/example.ts",
-      'require("@example/world")',
-      config,
-      new Set(["@example/world"]),
-    ).length,
-    1,
-  );
-  const negativeRoot = await mkdtemp(path.join(tmpdir(), "world-boundary-"));
-  try {
-    await mkdir(path.join(negativeRoot, "apps", "platform"), { recursive: true });
-    await mkdir(path.join(negativeRoot, "worlds", "forbidden"), { recursive: true });
-    await writeFile(path.join(negativeRoot, "worlds", "forbidden", "presentation.json"), "{}\n");
-    await writeFile(
-      path.join(negativeRoot, "apps", "platform", "example.ts"),
-      'import presentation from "../../worlds/forbidden/presentation.json"; export { presentation };\n',
-    );
-    const negative = await cruise(["apps/platform/example.ts"], {
-      baseDir: negativeRoot,
-      validate: true,
-      ruleSet: { forbidden },
-    });
-    assert(
-      negative.output.summary.violations.some(
-        (violation) => violation.rule.name === "no-platform-to-world",
-      ),
-      "depcruise must reject a resolved platform-to-world dependency",
-    );
-  } finally {
-    await rm(negativeRoot, { recursive: true, force: true });
-  }
   const rootManifest = JSON.parse(
     await readFile(path.join(repositoryRoot, "package.json"), "utf8"),
   );
@@ -234,31 +266,19 @@ export async function checkWorldBoundaries(repositoryRoot = root) {
       );
     }
   }
-  assert.deepEqual(
-    await scanWorldNames(repositoryRoot, "tests/dependency-boundaries/world-names", {
-      ...config,
-      allowPaths: [],
-      allowSegments: [],
-      allowFilePattern: "$^",
-    }),
-    [`tests/dependency-boundaries/world-names/branding.json:1: ${config.identifiers[0]}`],
-    "JSON source must participate in the filesystem identifier scan",
-  );
-  assert.deepEqual(
-    worldNameProblems("scripts/world-boundaries.json", config.identifiers.join(" "), config),
-    [],
-  );
   // A neutral world (the playground pack) is exempt from the platform scan above so platform code may
   // name it, but its own files are scanned with no exemption: it never carries another world's names.
   const strict = { ...config, allowPaths: [], allowSegments: [], allowFilePattern: "$^" };
-  assert.equal(
-    worldNameProblems(
-      "worlds/playground/resources/actors/rock.json",
-      config.identifiers.join(" "),
-      strict,
-    ).length,
-    config.identifiers.length,
-  );
+  await prove(import.meta.url, "neutral", strict, async () => {
+    assert.equal(
+      worldNameProblems(
+        "worlds/playground/resources/actors/rock.json",
+        config.identifiers.join(" "),
+        strict,
+      ).length,
+      config.identifiers.length,
+    );
+  });
   const neutral = [];
   for (const world of config.neutralWorlds ?? [])
     neutral.push(...(await scanWorldNames(repositoryRoot, world, strict)));

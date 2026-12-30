@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+
 // What a feature adds to a world's state is a file of `sections/`, and what a pack says for one a
 // file of `declarations/`, so two features that each add some merge side by side
 // (packages/domain/docs/sections.md). The compiler refuses a file whose section lacks a field, an
@@ -11,6 +12,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { parseSource } from "./boundary-run.mjs";
+import { prove } from "./rule-proofs.mjs";
 
 const world = "packages/domain/src/world.ts";
 const policy = "packages/world-pack-sdk/src/visitor-policy.ts";
@@ -253,7 +255,7 @@ export async function checkFeatureModules(root) {
   );
   const problems = featureModuleProblems(files);
   assert.deepEqual(problems, [], problems.join("\n"));
-  assertFixturesAreRejected(files);
+  await prove(import.meta.url, "controls", [...files], () => assertFixturesAreRejected(files));
   const counts = places.map(
     ({ directory }) =>
       `${names.filter((name) => name.startsWith(`${directory}/`)).length} in ${directory}`,
