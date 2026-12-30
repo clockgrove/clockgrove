@@ -90,16 +90,21 @@ export function placeElementFacts(
   available: readonly FactSense[],
 ): ExaminedFact[] {
   const { elements } = state;
-  const sky = visitorFact(policy, spaceId, "sky");
+  const sky =
+    visitorFact(policy, spaceId, "sky") ??
+    elements?.fixedSkies?.find(([id]) => id === spaceId)?.[1];
   const raining =
-    sky !== "covered" && !elements?.covered?.includes(spaceId) && state.weather?.rainIntensity > 0;
+    sky === "rain" ||
+    (sky !== "sun" &&
+      sky !== "covered" &&
+      !elements?.covered?.includes(spaceId) &&
+      state.weather?.rainIntensity > 0);
   const water =
     elements?.water.find(([id]) => id === spaceId)?.[1] ??
     (elements?.waters?.some((body) => body.spaceId === spaceId) ? "none" : undefined);
-  // Authored rain cannot supply a sky reading when live weather is dry.
-  const channels = sky === "rain" && !raining ? { water: EXPOSURE.water } : EXPOSURE;
+  const channels = sky === "sun" ? { ...EXPOSURE, sky: ["sight"] as const } : EXPOSURE;
   return declaredFacts(policy, spaceId, channels, available, {
-    sky: raining ? "rain" : undefined,
+    sky: raining ? "rain" : sky === "sun" ? "sun" : undefined,
     water,
   });
 }

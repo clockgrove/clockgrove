@@ -38,7 +38,7 @@ it("sees softened wax and an empty holder, smells char, senses rain and depth an
       { subject: wax, fact: "heat", value: "hot", status: "sealed" },
       { subject: wax, fact: "material", value: "beeswax" },
       { subject: wax, fact: "wetness", value: "damp", status: "sealed" },
-      { subject: "beacon.hall", fact: "sky", value: "rain" },
+      { subject: "beacon.hall", fact: "sky", value: "clear" },
       { subject: "beacon.hall", fact: "water", value: "shallow" },
       { subject: wood, fact: "heat", value: "charred", status: "sealed" },
       { subject: wood, fact: "material", value: "oak" },
@@ -117,4 +117,58 @@ it("sees softened wax and an empty holder, smells char, senses rain and depth an
   expect(JSON.stringify([look.elements, look.elementFacts, examined])).not.toMatch(
     /"amount"|measures/,
   );
+});
+
+it("plays local skies in a town and a private world", async ({ onTestFinished }) => {
+  const start = await guestWorlds(onTestFinished);
+  const hammer = "beacon.hammer";
+  for (const sky of ["rain", "sun", "clear"]) {
+    const { call } = await start(`sky-${sky}`, true, undefined, {
+      time: "play",
+      steadyWeather: true,
+      decisionAndTideIntervalMs: 60000n,
+      behavior: {
+        environment: {
+          schemaVersion: 1,
+          dayLengthMs: 86400000n,
+          phases: [{ name: "day", startMs: 0n, lightBand: "bright" }],
+          wetThreshold: 3000,
+          discomfortThreshold: 6000,
+          weatherSegments: [
+            { durationMs: 180000n, rainIntensity: 0, temperatureBand: "mild" },
+            { durationMs: 240000n, rainIntensity: 5000, temperatureBand: "freezing" },
+          ],
+        },
+      },
+      elementClasses: [{ material: "linen", class: "cloth", status: "confirmed" }],
+      facts: [
+        { subject: "beacon.hall", fact: "sky", value: sky },
+        { subject: hammer, fact: "material", value: "linen" },
+        { subject: hammer, fact: "wetness", value: "damp" },
+        { subject: "visitor", fact: "senses", value: ["sight", "touch", "hearing"] },
+      ],
+    });
+    for (const { token } of [
+      (await call("shared_join")).value,
+      (await call("start_world", { entry: "one", time: "play" })).value,
+    ]) {
+      const step = async (weather: string, wetness: string, heat: string) => {
+        await call("play_act", { token, action: { kind: "sleep", minutes: 1 } });
+        const { look } = (await call("play_look", { token })).value;
+        for (const [subject, fact, value] of [
+          ["here", "sky", weather],
+          [hammer, "wetness", wetness],
+          [hammer, "heat", heat],
+        ]) {
+          expect(look.elementFacts).toContainEqual(
+            expect.objectContaining({ subject, fact, value }),
+          );
+        }
+      };
+      if (sky === "rain") await step("rain", "soaked", "cold");
+      else await step(sky, "dry", "warm");
+      if (sky === "sun") await step("sun", "dry", "warm");
+      if (sky === "clear") await step("rain", "soaked", "cold");
+    }
+  }
 });

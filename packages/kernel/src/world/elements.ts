@@ -62,7 +62,7 @@ type WorldElementSource = Omit<Parameters<typeof elementRules>[0], "entities"> &
   readonly entities: readonly { readonly id: string; readonly protected?: boolean }[];
 };
 
-/** Compile pack data once. The sky contributes shelter only, never a weather cycle. */
+/** Compile pack data once, retaining local skies across exposure intervals. */
 export function initialWorldElements(
   source: WorldElementSource,
   integratedAt: bigint,
@@ -92,6 +92,14 @@ function compileElements(
   const protectedThings = new Set(
     source.entities.filter((item) => item.protected).map((item) => item.id),
   );
+  const covered: string[] = [];
+  const fixedSkies: [string, "rain" | "sun"][] = [];
+  for (const { subject, fact, value } of source.facts ?? []) {
+    if (fact !== "sky") continue;
+    if (value === "covered") covered.push(subject);
+    if (value === "rain" || value === "sun") fixedSkies.push([subject, value]);
+  }
+  const skies = { covered, ...(fixedSkies.length && { fixedSkies }) };
   const rules = elementRules(source, undefined, protectedThings);
   if (!rules) {
     // A flooded room can be heard even when the pack tracks no individual things.
@@ -108,7 +116,7 @@ function compileElements(
       intervalMs,
       fire: source.game?.fire === true,
       water: [...water],
-      covered: [],
+      ...skies,
       fuels: [],
       things: {},
       spilled: [],
@@ -119,7 +127,7 @@ function compileElements(
     integratedAt,
     intervalMs,
     fire: rules.fire,
-    covered: [...rules.sky].flatMap(([id, sky]) => (sky === "covered" ? [id] : [])),
+    ...skies,
     water: [...rules.water],
     fuels: rules.tracked.map((id) => ({
       id,
@@ -146,7 +154,10 @@ export function worldElementRules(value: WorldElements): ElementRules {
     declared: new Set(fuels.filter((f) => f.declared).map((f) => f.id)),
     sealed: { heat: sealed("heat"), wetness: sealed("wetness"), contents: sealed("contents") },
     unburnable: new Set(fuels.filter((f) => f.unburnable).map((f) => f.id)),
-    sky: new Map(value.covered.map((id) => [id, "covered"])),
+    sky: new Map([
+      ...value.covered.map((id) => [id, "covered"] as const),
+      ...(value.fixedSkies ?? []),
+    ]),
     water: new Map(value.water),
     ...(value.waters && { movingWater: new Set(value.waters.map((b) => b.spaceId)) }),
     start: { things: value.things, spilled: value.spilled },
