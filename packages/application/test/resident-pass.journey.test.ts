@@ -1,6 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
 // test-seconds: 2
 // test-claim: Ordered residents pass after cycling but can prepare an ending, including repeated moves and draws.
+// test-reason: Starts a world.
 import { expect, it } from "vitest";
 import { living } from "./living-lighthouse.js";
 
