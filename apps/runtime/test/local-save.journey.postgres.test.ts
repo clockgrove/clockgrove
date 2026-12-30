@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 35
-// test-claim: Local living players resume together after shutdown and an interrupted act, isolated from edits and ephemeral play. An offline clear keeps the shared save and rejects old guests.
+// test-claim: Local living players resume together after shutdown and an interrupted act, isolated from edits and ephemeral play. Offline clearing preserves shared play alone. An offline clear keeps the shared save and rejects old guests.
 // test-reason: Crosses CLI process lifetimes, real Worker guest credentials and PostgreSQL crash recovery.
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";

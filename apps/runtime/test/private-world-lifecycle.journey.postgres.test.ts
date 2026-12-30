@@ -1,7 +1,7 @@
 // test-tier: 1
 // test-seconds: 15
 // test-claim: At the limit a keeper can replace a world with everyone's consent or release it for expiry.
-//   Expiry removes its keyed answers and unused passes, preserving another world’s pass.
+//   Expiry clears owner storage, alarms, keyed answers and unused passes, preserving another world’s pass.
 //   The local Worker expires idle guests' worlds and startup refuses a retired media desk key.
 // test-reason: Guest identities and confirmations cross MCP, the Worker and real PostgreSQL admission and deletion.
 import { readdir } from "node:fs/promises";
@@ -195,6 +195,7 @@ it("starts afresh with friends' consent and gives the place back to the keeper",
   await age(15);
   await fixture!.scheduled();
   expect(await remaining()).toBe("0");
+  expect(await pending()).toBe("0");
   expect(retained()).toEqual({ answers: 0, passes: 0 });
   expect((await call("use_pass", { pass: idlePass })).value.error).toBe("pass-refused");
 });

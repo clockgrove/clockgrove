@@ -460,8 +460,8 @@ abstract class OwnerAdapter extends DurableObject<RuntimeEnvironment> implements
       await storage.deleteAlarm();
       await storage.deleteAll();
       await storage.sync();
-      setTimeout(() => this.state.abort("World expired"), 0);
     });
+    setTimeout(() => this.state.abort("World expired"), 0);
   }
   protected abstract ownerKind(): "world" | "space";
   /** What this object still holds for its route goes to the route's owner in `seat`. */
