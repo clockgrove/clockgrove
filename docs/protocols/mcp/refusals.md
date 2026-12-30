@@ -305,6 +305,7 @@ error arrived. Check the status and any retry hint before trying again.
 | `command_refused` | Runtime rejected the command | Check input and current state |
 | `command_unavailable` | Command service unavailable | Check the receipt before retrying |
 | `connection_refused` | Webhook destination refused or unreachable | Check the allowed origin and HTTPS endpoint |
+| `conversation_muted` | The operator muted the resident or conversation | Show the reason and wait for the operator to lift the mute before trying that conversation again |
 | `conversation_not_active` | The resident has died and cannot start this conversation (409) | Look again and choose another resident who offers Talk |
 | `conversation_unavailable` | The runtime lacks a service needed for guest talk (503) | Ask the operator to restore talk, then retry with the same `messageId` |
 | `database_unavailable` | Durable store unreachable | Wait for recovery and preserve the original request |
@@ -368,6 +369,9 @@ error arrived. Check the status and any retry hint before trying again.
 | `owner_mailbox_timeout` | Owner result did not arrive in time | Check the outcome and retain the request ID |
 | `owner_unavailable` | World owner unavailable | Retry the original request after the indicated delay |
 | `pack-changed` | Original world pack unavailable | Check which starts remain available |
+| `principal_rate_limited` | The guest reached the hourly turn limit under a warning or rate limit | Pause and let the guest try again when capacity returns |
+| `principal_suspended` | The operator suspended the guest from talking with residents | Stop sending turns until the operator lifts the suspension |
+| `principal_warned` | The operator warned the guest and the resident did not answer this turn | Show the warning and let the guest revise their wording in a new turn. Retrying this turn repeats the warning |
 | `private-game-definition-mismatch` | Published definition failed verification | Have the operator verify the deployed pack |
 | `private-games-not-served` | Guest definition unavailable on this deployment | Check the deployment and whether it serves guests |
 | `rate_limited` | The caller has exhausted the request allowance | Wait for the interval in `Retry-After` before sending more requests |

@@ -58,6 +58,7 @@ function serviceRefusals(root) {
   const codes = new Set();
   const uploads = new Set();
   const maps = new Map([
+    ["MODERATION_REASONS", codes],
     ["SEND_REFUSALS", codes],
     ["CHECK_REFUSED", uploads],
     ["NOT_CHECKED", uploads],
@@ -98,7 +99,7 @@ function serviceRefusals(root) {
       if (name === "failure" || name === "refusal") collect(node.arguments[2]);
       if (["leaderRefusal", "notTaken"].includes(name)) collect(node.arguments[0]);
     }
-    // Upload capacity refusals are composed as media_${refusal} at runtime.
+    // Guest talk and media handlers return refusal codes from map keys.
     if (ts.isVariableDeclaration(node) && maps.has(node.name.text)) {
       const map = ts.skipOuterExpressions(node.initializer);
       assert(ts.isObjectLiteralExpression(map));
@@ -156,7 +157,7 @@ function serviceRefusals(root) {
     find(source);
     assert.equal(pending.size, 0, `Check living handlers in ${file}: ${[...pending]}`);
   }
-  assert.equal(maps.size, 0, `Missing media refusal maps: ${[...maps.keys()]}`);
+  assert.equal(maps.size, 0, `Missing refusal maps: ${[...maps.keys()]}`);
   return { codes, uploads };
 }
 
