@@ -27,7 +27,7 @@
   },
   "type": "module",
   "scripts": {
-    "check": "node ../../scripts/feature-lists.mjs && tsc --project tsconfig.node24.json && node release/check-host.mjs && node ../../scripts/check-package.mjs",
+    "check": "node ../../scripts/feature-lists.mjs && tsc --project tsconfig.node24.json --incremental --tsBuildInfoFile ../../.turbo/cache/clockgrove-host/node24.tsbuildinfo && node release/check-host.mjs && node ../../scripts/check-package.mjs --incremental --tsBuildInfoFile ../../.turbo/cache/clockgrove-host/tests.tsbuildinfo",
     "test": "vitest run --config vitest.config.ts",
     "release:pack": "node release/pack.mjs"
   },

@@ -679,11 +679,18 @@ it("keeps burned keys, meals and clothing out of living acts and offers", async 
   const { run, advance, menu, stock } = session(true, false, false, { hazard: "inventory" });
   expect(await menu("pat", "visitor.move")).toHaveLength(1);
   expect((await run("pat", { kind: "wear", objectId: "coat" })).status).toBe("committed");
+  const examine = () => run("sam", { target: "pat" }, undefined, "visitor.examine");
+  expect(await examine()).toMatchObject({
+    examined: { text: expect.stringContaining("They wear ") },
+  });
   const fire = await advance(pack.policy.decisionIntervalMs * 2n);
   expect(fire.events.some((e) => e.type === "elements.changed")).toBe(true);
   expect((await run("pat", { kind: "condition" })).condition).toMatchObject({
     warm: false,
     worn: [],
+  });
+  expect(await examine()).toMatchObject({
+    examined: { text: expect.not.stringContaining("They wear ") },
   });
   expect(await menu("pat")).toEqual(["look at sam"]);
   expect(await menu("pat", "visitor.move")).toEqual([]);

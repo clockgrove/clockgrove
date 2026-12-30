@@ -28,9 +28,6 @@ export const careGuestFamily: GuestFamily<"care"> = {
   answered({ value }) {
     const signs = message(value.signs);
     if (!signs) return;
-    const text = signs.dead
-      ? "They appear dead."
-      : `They look ${signs.ill ? "ill" : "well"} and ${signs.injured ? "hurt" : "unhurt"}.`;
-    return { signs, text };
+    return { signs, text: value.observation };
   },
 };

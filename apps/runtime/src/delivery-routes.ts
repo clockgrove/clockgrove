@@ -7,6 +7,7 @@ import {
   ContractDecodeError,
   type DeliveryConsent,
   decodeBrowserScope,
+  MAX_ID_OCTETS,
 } from "@clockgrove/contracts";
 
 export type DeliveryStores = <T>(
@@ -27,7 +28,7 @@ function id(value: unknown): string {
     typeof value !== "string" ||
     value.length === 0 ||
     value.trim() !== value ||
-    new TextEncoder().encode(value).length > 1024
+    new TextEncoder().encode(value).length > MAX_ID_OCTETS
   )
     throw new ContractDecodeError("delivery", "invalid identifier");
   return value;

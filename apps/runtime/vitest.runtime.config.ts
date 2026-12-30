@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { availableParallelism } from "node:os";
+import { availableParallelism, freemem } from "node:os";
 import { relative } from "node:path";
 import { configDefaults, defineConfig } from "vitest/config";
 import { BaseSequencer, type TestSpecification } from "vitest/node";
@@ -20,7 +20,7 @@ writeSourceLists();
 // file test:db does not name still runs here. A run that names its files (test:db, the recovery
 // journeys) excludes nothing. Every run starts one shared PostgreSQL server in its global setup
 // (@clockgrove/testkit, issue 586); each test borrows a fresh copy of its migrated template, so the
-// files run in parallel on at most half the CPUs, native files first (issue 1191).
+// files run in parallel on at most half the CPUs and in the memory there is, native files first (issue 1191).
 const databaseOwned = [
   ...readFileSync(new URL("../../scripts/database/test.mjs", import.meta.url), "utf8").matchAll(
     /"apps\/runtime\/(test\/[\w.-]+\.postgres\.test\.ts)"/gu,
@@ -33,7 +33,21 @@ const namesFiles = process.argv.slice(2).some((argument) => argument.endsWith(".
 const tiers = selectedTiers();
 const tierList = readTierList(import.meta.dirname);
 const leftToDatabase = databaseOwned.filter((file) => !tiers || tierList[file]?.tier === 0);
-const workers = Math.max(1, Math.floor(availableParallelism() / 2));
+// A run that names files, or names nothing and takes them all, can hold tier 1's local worlds too.
+const named = process.argv.slice(2).filter((argument) => /\.test\.ts$/u.test(argument));
+const holdsLocalWorlds = tiers
+  ? tiers.includes(1)
+  : named.length === 0 ||
+    Object.entries(tierList).some(
+      ([file, { tier }]) => tier === 1 && named.some((argument) => argument.endsWith(file)),
+    );
+// Four local worlds side by side peaked at 3.9 GB, their shared server and build included. A machine
+// that runs other work starts no more lanes than its available memory holds.
+const MEMORY_PER_LANE = 2 ** 30;
+const workers = Math.max(
+  1,
+  Math.min(Math.floor(availableParallelism() / 2), Math.floor(freemem() / MEMORY_PER_LANE)),
+);
 
 // Files that take close to the per-file limit on their own run one at a time, after the rest
 // (Vitest gives an isolated one-worker project of group 0 its own group, last).
@@ -121,7 +135,7 @@ const project = (
     provide: {
       runtimeWorker: worldOwnerWorker,
       // Tier 1's local worlds share one build of the local Worker, as the `alone` files do.
-      buildsLocalWorker: include === alone || tiers?.includes(1) === true,
+      buildsLocalWorker: include === alone || holdsLocalWorlds,
     },
     environment: "node" as const,
     isolate,

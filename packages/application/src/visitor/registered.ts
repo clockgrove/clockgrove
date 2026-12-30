@@ -1,5 +1,10 @@
 import type { WorldState } from "@clockgrove/domain";
-import { createWorldState, remainingGifts, remainingHolds } from "@clockgrove/domain";
+import {
+  createWorldState,
+  recordColdCrossings,
+  remainingGifts,
+  remainingHolds,
+} from "@clockgrove/domain";
 import type { StoredEvent } from "../journal-reader.js";
 import { PartitionStateIntegrityError } from "../partition-state.js";
 import * as listed from "./families.list.js";
@@ -76,7 +81,7 @@ export function recordVisitorFacts(state: WorldState, event: VisitorFactEvent): 
   const { type } = event;
   if (!byFacts.has(type)) return state;
   const next = answered(byFacts.get(type)!, (family) => family.facts![type]!(state, event));
-  const kept = remainingHolds(state, remainingGifts(state, next));
+  const kept = recordColdCrossings(remainingHolds(state, remainingGifts(state, next)));
   return kept === next ? next : createWorldState(kept);
 }
 

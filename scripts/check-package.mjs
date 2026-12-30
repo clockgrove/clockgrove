@@ -2,8 +2,11 @@
 // already compiled these roots together. Standalone and test tasks still need them.
 import { spawnSync } from "node:child_process";
 
-if (process.argv[2] !== "--checked-together") {
-  const result = spawnSync("tsc", ["--noEmit", "--project", "tsconfig.json"], { stdio: "inherit" });
+const args = process.argv.slice(2);
+if (!args.includes("--checked-together")) {
+  const result = spawnSync("tsc", ["--noEmit", "--project", "tsconfig.json", ...args], {
+    stdio: "inherit",
+  });
   if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;
 }
