@@ -2,7 +2,7 @@
 
 Install `clockgrove` in your project and save this as `climb.mts` beside the
 `lighthouse` pack directory. Run `node climb.mts` on Node 24 or newer. Substitute
-your own exits and expected results for this two-room climb to the lantern.
+your own exits and expected results for this two-step climb to the lantern.
 
 ```ts
 import { play } from "clockgrove/play";
@@ -21,9 +21,12 @@ if (game.startOver().score !== 0) throw Error("Score survived restart");
 Choose a game with `play(directory, { game: "climb" })`. The default is the first
 game. Await one act at a time. Use an object from the current menu, its `says`
 line, a unique act kind, an exit name, `go north` or an encounter label.
+Use `say Hello` or `emote smiles` for speech and gestures.
 A failed act returns `refusal.code` and `refusal.reason` and leaves `current`
 unchanged. Undo restores up to a hundred previous turns. Restart restores the
-opening, including any arrival responses. Time is simulation milliseconds.
+opening, including any arrival responses. Time is simulation milliseconds. An independent clock advances to the end of each act.
+Each point gives its id, worth and the words explaining it. The ending includes the
+result, the closing line and the declared explanation when present.
 
 For a resident decision, pass the point id and either the choice id or its
 label, as in `await game.act("Corner the keeper", { corner: "Stay quiet" })`.

@@ -1,5 +1,6 @@
 import { VISITOR_COMMONS, type VisitorOffer } from "../../application/src/index.js";
 import { samePerson } from "../../domain/src/index.js";
+import { validSpeechText } from "../../kernel/src/index.js";
 import type { Act, Game, Options, Step } from "./play-api.js";
 import { PlayBranches } from "./play-branches.js";
 import { Feedback } from "./play-feedback.js";
@@ -8,7 +9,15 @@ import { type Position, person, playWorld } from "./play-world.js";
 
 const normalize = (line: string) => line.trim().replace(/\s+/gu, " ").toLowerCase();
 
-function match(offers: readonly VisitorOffer[], line: string) {
+function match(offers: readonly VisitorOffer[], line: string, speech: readonly VisitorOffer[]) {
+  const spoken = /^(say|emote)\s+(.+)$/iu.exec(line.trim());
+  if (spoken) {
+    const offer = speech.find(
+      (o) => o.whole === "text" && o.act.kind === spoken[1]?.toLowerCase() && !o.unseen,
+    );
+    if (!offer || !validSpeechText(spoken[2])) return;
+    return { ...offer, payload: { ...offer.payload, text: spoken[2] } };
+  }
   const words = normalize(line);
   const matches = offers.filter(({ act, says }) => {
     if (normalize(says) === words) return true;
@@ -117,7 +126,9 @@ export async function play(directory: string, options: Options = {}): Promise<Ga
       const { step, offers, position } = current;
       if (step.ending) return refuse("game-ended", step.ending.says);
       const offer =
-        typeof input === "string" ? match(offers, input) : offers[step.acts.indexOf(input)];
+        typeof input === "string"
+          ? match(offers, input, view(position)?.acts ?? [])
+          : offers[step.acts.indexOf(input)];
       if (!offer) return refuse("not-understood", "Choose one of the offered acts.");
       if (busy) return refuse("busy", "Wait for the current act.");
       busy = true;
@@ -125,7 +136,10 @@ export async function play(directory: string, options: Options = {}): Promise<Ga
         const feedback = new Feedback(choices);
         const result = await perform(position, offer.type, offer.payload, feedback);
         if (!result.position)
-          return refuse(result.refusal ?? result.stopped ?? "confirmation-required", result.reason);
+          return refuse(
+            result.refusal ?? result.stopped ?? "confirmation-required",
+            feedback.reason,
+          );
         const next = await present(result.position, feedback);
         history.push(current);
         // Private worlds retain the last hundred acts (docs/protocols/undo.md).

@@ -1,6 +1,6 @@
 // test-tier: 1 (30s)
 // test-reason: Installs the standalone toolchain and starts living games
-// test-seconds: 17
+// test-seconds: 23
 // test-claim: An installed typed script plays the guide, sees refusals, scores and witnessed choices, rewinds and plays opening, own-time and passive packs.
 import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -103,35 +103,48 @@ it("plays the guide and living variants from the installed module", async () => 
   await writeFile(
     join(cwd, "variants.mjs"),
     `
- import assert from "node:assert/strict";
- import {play} from "clockgrove/play";
- const game=await play("./hall");
- const first=game.current;
- assert.equal((await game.act("xyzzy")).refusal.code,"not-understood");
- assert.deepEqual((await game.act("go east")).refusal,{code:"entry-denied",reason:"Only lighthouse staff may enter the oil store."});
- assert.equal(game.current,first);
- assert.equal(game.undo().refusal.code,"nothing-to-undo");
- for(const corner of ["warn","Warn them",undefined,"unknown"]){
- const picked=corner==="warn"||corner==="Warn them";
- const step=await game.act("Corner the keeper",{corner});
- assert.deepEqual(step.decisions,[{point:"corner",resident:"beacon.master",choice:picked?"warn":"hide",source:picked?"script":"fallback"}]);
- assert.equal(step.messages.includes("Watch out!"),picked);
- assert.equal(game.undo(),first);
- }
- for(const mode of ["opening","own","passive"]){
- const climb=await play("./"+mode);
- assert.equal(climb.current.time,mode==="opening"?106000n:100000n);
- const gallery=await climb.act("go north");
- assert.equal(gallery.time,mode==="opening"?166000n:160000n);
- assert.deepEqual(gallery.points,[{id:"charts",worth:1,says:"Charts found."}]);
- assert.ok(gallery.messages.includes("Charts found."));
- const win=await climb.act("go up");
- assert.equal(win.score,2);
- assert.equal(win.ending.id,"tower");
- assert.equal(win.ending.how,"Visit the gallery and lantern room.");
- assert.equal(climb.undo().score,1);
- assert.equal(climb.startOver().time,mode==="opening"?106000n:100000n);
- }
+import assert from "node:assert/strict";
+import { play } from "clockgrove/play";
+const game = await play("./hall");
+const first = game.current;
+assert.equal((await game.act("xyzzy")).refusal.code, "not-understood");
+assert.deepEqual((await game.act("go east")).refusal, {
+  code: "entry-denied",
+  reason: "Only lighthouse staff may enter the oil store.",
+});
+assert.equal(game.current, first);
+assert.equal(game.undo().refusal.code, "nothing-to-undo");
+const greeting = await game.act("say Hello there");
+assert.ok(greeting.messages.includes("Hello there"));
+assert.equal(game.undo(), first);
+for (const corner of ["warn", "Warn them", undefined, "unknown"]) {
+  const picked = corner === "warn" || corner === "Warn them";
+  const step = await game.act("Corner the keeper", corner ? { corner } : undefined);
+  assert.deepEqual(step.decisions, [
+    {
+      point: "corner",
+      resident: "beacon.master",
+      choice: picked ? "warn" : "hide",
+      source: picked ? "script" : "fallback",
+    },
+  ]);
+  assert.equal(step.messages.includes("Watch out!"), picked);
+  assert.equal(game.undo(), first);
+}
+for (const mode of ["opening", "own", "passive"]) {
+  const climb = await play("./" + mode);
+  assert.equal(climb.current.time, mode === "opening" ? 106000n : 100000n);
+  const gallery = await climb.act("go north");
+  assert.equal(gallery.time, mode === "opening" ? 166000n : 160000n);
+  assert.deepEqual(gallery.points, [{ id: "charts", worth: 1, says: "Charts found." }]);
+  assert.ok(gallery.messages.includes("Charts found."));
+  const win = await climb.act("go up");
+  assert.equal(win.score, 2);
+  assert.equal(win.ending.id, "tower");
+  assert.equal(win.ending.how, "Visit the gallery and lantern room.");
+  assert.equal(climb.undo().score, 1);
+  assert.equal(climb.startOver().time, mode === "opening" ? 106000n : 100000n);
+}
  `,
   );
   execFileSync(process.execPath, ["variants.mjs"], { cwd });

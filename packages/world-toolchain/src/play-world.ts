@@ -475,9 +475,10 @@ export function seededPlayWorld(
         return { warning: refusal.actHash, id } as const;
       return { stopped: "confirmation unavailable" } as const;
     }
+    if (feedback && result.value.status === "refused")
+      feedback.reason = result.value.refusal.reason;
     if (result.value.status !== "committed")
       return {
-        reason: result.value.status === "refused" ? result.value.refusal.reason : undefined,
         refusal:
           result.value.status === "refused" ? result.value.refusal.code : result.value.reasonCode,
       } as const;

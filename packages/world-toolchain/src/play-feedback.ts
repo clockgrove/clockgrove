@@ -35,6 +35,7 @@ export function answers(
 }
 
 export class Feedback {
+  reason: string | undefined;
   readonly messages: string[] = [];
   readonly points: Step["points"][number][] = [];
   readonly decisions: Step["decisions"][number][] = [];
