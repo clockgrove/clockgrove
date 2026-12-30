@@ -247,15 +247,16 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
       };
       const principal = await sql(`SELECT principal_id FROM clockgrove.conversation_participants
         WHERE session_id='${sessionId}' AND persona_id='persona-runtime'`);
-      expect(
-        await sql(`BEGIN;
+      const matches = await sql(`BEGIN;
         SET LOCAL ROLE clockgrove_runtime;
         SET LOCAL app.tenant_id='${tenantId}';
         SET LOCAL app.principal_id='${principal}';
         SET LOCAL app.privacy_ceiling='{"version":1,"allowedCategories":["conversation","private_cognition","public_scene"]}';
         SELECT event_id FROM clockgrove.actor_memory_candidates('${tenantId}','${sessionId}','orchard');
-        ROLLBACK`),
-      ).toBe("busy-1");
+        ROLLBACK`);
+      expect(
+        matches.split("\n").filter((line) => !["BEGIN", "SET", "ROLLBACK"].includes(line)),
+      ).toEqual(["busy-1"]);
       // Explain the SQL function's parameterized statement, including the
       // common recent key where a bitmap scan would visit the whole history.
       const page = await sql(`SELECT prosrc FROM pg_proc WHERE oid=
@@ -272,9 +273,9 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
         EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF) EXECUTE probe(
           '${tenantId}','${worldId}','${timelineId}','beacon.pilot','recent',9223372036854775807,64,'[]');
         DEALLOCATE probe; ROLLBACK`);
+      console.log(plan);
       expect(plan.match(/Index Only Scan Backward using resident_recall_pkey/gu)).toHaveLength(2);
       expect(plan.match(/Index Cond: .*actor_id.*subject.*actor_sequence/gu)).toHaveLength(2);
-      console.log(plan);
       const snapshot = () =>
         sql(
           "SELECT md5(string_agg(payload_hash,',' ORDER BY actor_sequence)) FROM clockgrove.cognitive_events WHERE actor_id='beacon.pilot'",
