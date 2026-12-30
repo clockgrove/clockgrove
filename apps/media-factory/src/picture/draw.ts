@@ -1,7 +1,12 @@
 // Draws the record as SVG. The bytes depend only on the record and the look file's pieces, so the
 // same record always gives the same picture (docs/adr/2026-12-23-media-factory-svg-pictures.md).
 import { visibleLines } from "@clockgrove/client";
-import { type PaintingScene, picturePiece, pictureStates } from "@clockgrove/contracts";
+import {
+  type PaintingScene,
+  pictureSelector,
+  pictureShows,
+  pictureStates,
+} from "@clockgrove/contracts";
 import { changes, changesIn, LIGHT, person, seen } from "./alt.js";
 import type { Look, Piece, Point } from "./look.js";
 import { lightCategory, type SeenPerson, type SeenThing, type View } from "./view.js";
@@ -66,12 +71,17 @@ function styled(
     return found;
   };
   const body: string[] = [];
+  let bottomLabel = height;
+  const annotation = (x: number, y: number, words: string, anchor = "middle") => {
+    body.push(label(x, y, words, anchor));
+    bottomLabel = Math.max(bottomLabel, y + EDGE);
+  };
   const place = (name: string, at: Point, key: string) => {
     const entry = look.places.get(name);
     if (entry === undefined) return;
     body.push(image(piece(key), at, look.tile));
     body.push(image(piece(entry.sign), [at[0], at[1] - (look.tile[1] >> 1)], look.sign));
-    if (!scene) body.push(label(at[0], at[1] + (look.tile[1] >> 1) + 16, entry.short));
+    if (!scene) annotation(at[0], at[1] + (look.tile[1] >> 1) + 16, entry.short);
   };
   const at = centre(here.at);
   if (look.kind !== "card") {
@@ -86,16 +96,16 @@ function styled(
     }
     for (const name of near) place(name, centre(look.places.get(name)?.at), "place.near");
   }
-  const keys = new Set(look.pieces.keys());
-  const art = (kind: SeenPerson["kind"] | "thing" | "place", id: string, lit?: boolean) =>
-    picturePiece(
-      keys,
+  const select = pictureSelector(new Set(look.pieces.keys()));
+  // Only called for a tile or token that actually gets a slot.
+  const drawn = new Map<string, string>();
+  const art = (kind: SeenPerson["kind"] | "thing" | "place", id: string, lit?: boolean) => {
+    const subject = kind === "place" ? "here" : id;
+    const key = select(
       kind,
       id,
       pictureStates(
-        (view.visibleFacts ?? []).filter(
-          ({ subject }) => subject === (kind === "place" ? "here" : id),
-        ),
+        (view.visibleFacts ?? []).filter((reading) => reading.subject === subject),
         lit,
       ),
       kind !== "place" && look.families && Object.hasOwn(look.families, id)
@@ -103,6 +113,9 @@ function styled(
         : undefined,
       lightCategory(view.light),
     );
+    drawn.set(subject, key);
+    return key;
+  };
   place(view.place, at, scene?.placePiece ?? art("place", view.spaceId ?? ""));
   const token = (key: string, slot: Point, isNew: boolean | undefined) => {
     body.push(image(piece(key), slot, look.token));
@@ -130,7 +143,7 @@ function styled(
     });
     const more = Math.max(0, entries.length - slots.length) + unseen;
     if (more > 0 && overflow !== undefined)
-      body.push(label(overflow[0] + look.token[0], overflow[1] + 5, `+${more}`, "start"));
+      annotation(overflow[0] + look.token[0], overflow[1] + 5, `+${more}`, "start");
   };
   const entries = [...view.things, ...view.carried];
   const fixed = new Map<SeenThing, Point>();
@@ -204,26 +217,57 @@ function styled(
   if (!scene) token("you", relative(look.slots.you), false);
   things(view.things, look.slots.things.map(relative));
   things(view.carried, look.slots.carried);
+  const shown = (subject: string, reading: { fact: string; value: string }) =>
+    pictureShows(drawn.get(subject) ?? "", reading);
+  const readings = view.visibleFacts ?? [];
+  const covered = readings.filter((s) => shown(s.subject, s));
+  const shownLines = new Set(visibleLines({ ...view, visibleFacts: covered }));
+  const shownLight = covered.some((s) => s.subject === "here" && s.fact === "light");
+  const litShown = (entry: Pick<SeenThing, "id" | "lit">) =>
+    shown(entry.id, { fact: "lit", value: entry.lit ? "lit" : "unlit" });
   const captions =
-    captionChanges && view.since ? changesIn(view.since, view.light, view.lightWords) : [];
+    captionChanges && view.since
+      ? changesIn(
+          {
+            ...view.since,
+            states: (view.since.states ?? []).filter((line) => !shownLines.has(line)),
+            relit: view.since.relit.filter((change) => !litShown(change)),
+          },
+          view.light,
+          view.lightWords,
+        )
+      : [];
   const details = [
-    ...(!scene && view.lightWords ? [view.lightWords] : []),
-    ...stateLines(view, scene),
+    ...(!scene && view.lightWords && !shownLight ? [view.lightWords] : []),
+    ...stateLines({ ...view, visibleFacts: readings.filter((s) => !shown(s.subject, s)) }, scene),
     ...entries
       .filter(
         (entry) =>
           entry.lit !== undefined &&
+          !litShown(entry) &&
           !view.visibleFacts?.some((s) => s.subject === entry.id && s.fact === "lit"),
       )
       .map(seen),
     ...(captions.length ? [`Since your last look: ${captions.join(", ")}`] : []),
   ];
-  if (details.length > 0) {
-    const lines = lined(details.join(" "), Math.max(1, width - 2 * EDGE), 14);
+  if (scene && details.length) {
+    // Painting references retain their full caption layout and recipe.
+    const lines = lined(details.join(" "), width - 2 * EDGE, 14);
     body.push(...block(lines, EDGE, height, "start"));
     return svg(width, height + blockHeight(lines), body);
   }
-  return svg(width, height, body);
+  if (details.length > 0) {
+    // A 14px monospace cell is about 8.4px. Reserve 9px and two cells for non-ASCII.
+    const lines = wrap(details.join(" "), width - 2 * EDGE, 9);
+    const pitch = 18;
+    for (const [index, line] of lines.entries()) {
+      body.push(
+        `<text x="${EDGE}" y="${bottomLabel + pitch * (index + 1)}" font-family="monospace" font-size="14" fill="#000000">${xmlText(line)}</text>`,
+      );
+    }
+    return svg(width, bottomLabel + pitch * lines.length + EDGE, body);
+  }
+  return svg(width, bottomLabel, body);
 }
 
 const WIDTH = 640;

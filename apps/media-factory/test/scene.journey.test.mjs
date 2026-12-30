@@ -425,7 +425,9 @@ test("only selected sightings choose variants and captions in three worlds", asy
       expect(svg).toContain(
         `<image x="561" y="166" width="28" height="28" href="data:image/svg+xml;base64,${files[family + ".svg"]}`,
       );
-    for (const text of [now.svg, layout, now.alt, prompt]) {
+    expect(now.svg).toContain(item + "1: Worn " + place + ": Gusts");
+    expect(now.svg).not.toMatch(/Charged|Vacuum|Still|Ripe|Autumn|Pleated|Finale|Hidden|Unseen/);
+    for (const text of [layout, now.alt, prompt]) {
       for (const word of [value, weather, "Still", "Worn", "Gusts"]) expect(text).toContain(word);
       expect(text).not.toMatch(/Hidden|Unseen/);
     }
@@ -577,4 +579,162 @@ test("too many piece references or a reading too large for its form keeps the co
   expect(verbose).toMatchObject({ painted: false, why: "overflow" });
   expect(verbose.alt).toContain("雨 39");
   expect([...prompts, ...report.prompts]).toEqual([]);
+});
+
+async function authored(place, facts, extra, width = 640) {
+  const keys = [...Object.keys(ink.pieces), ...extra];
+  const raw = {
+    ...ink,
+    kind: "card",
+    size: [width, 110],
+    places: { [place]: { short: place, sign: "sign.hall" } },
+    facts,
+    families: { first: "props" },
+    pieces: Object.fromEntries(keys.map((key) => [key, key + ".svg"])),
+  };
+  const data = Object.fromEntries(
+    keys.map((key) => [key + ".svg", samplePiece(key).toString("base64")]),
+  );
+  const parsed = await parseLook(raw, async (path) => Buffer.from(data[path], "base64"));
+  return { pictures: createPictures(parsed, true), settings: pictureSettings(raw, data) };
+}
+
+function moment(place, name, visibleFacts) {
+  return {
+    ...answer,
+    living: true,
+    light: "ambient",
+    inventory: [],
+    people: [],
+    look: {
+      ...answer.look,
+      spaceId: "room",
+      name: place,
+      exits: [],
+      entities: [{ id: "first", name, description: name }],
+    },
+    visibleFacts,
+  };
+}
+
+test("combined artwork covers only the facts actually drawn", async () => {
+  for (const [place, item, a, x, b, y, winner] of [
+    ["House", "Door", "surface", "Rusted", "lid", "Open", "thing:first@surface=Rusted@lid=Open"],
+    ["Street", "Lamp", "power", "On", "cover", "Ice", "family:props@cover=Ice@power=On"],
+    ["Garden", "Plant", "growth", "Ripe", "soil", "Wet", "family:props@growth=Ripe@soil=Wet"],
+  ]) {
+    const portrait = "person:guest-x@pose=Still@coat=Blue";
+    const [light, sky] = place === "Street" ? ["Night", "Snow"] : ["Dim", "Rain"];
+    const single = "place:room@light=" + light;
+    const both = single + "@sky=" + sky;
+    const keys = [
+      winner,
+      "thing:first@" + a + "=" + x,
+      "thing@" + a + "=" + x + "@" + b + "=" + y,
+      "person.visitor@pose=Still",
+      portrait,
+      single,
+      "place:room@sky=" + sky,
+    ];
+    const facts = [a, b, "pose", "coat", "light", "sky", "wear"];
+    const current = moment(place, item, [
+      fact("first", b, y),
+      fact("first", a, x),
+      fact("first", "wear", "Old"),
+      fact("here", "sky", sky),
+      fact("here", "light", light),
+      fact("guest-x", "coat", "Blue"),
+      fact("guest-x", "pose", "Still"),
+    ]);
+    current.people = [{ id: "guest-x", name: "Guest", kind: "visitor" }];
+    for (const backdrop of [both, single]) {
+      const { pictures, settings } = await authored(
+        place,
+        facts,
+        backdrop === both ? [...keys, both] : keys,
+      );
+      const pic = pictures.picture(current);
+      const scene = paintingScene(current, settings);
+      expect([scene.placePiece, scene.things[0].piece, scene.people[0].piece]).toEqual([
+        backdrop,
+        winner,
+        portrait,
+      ]);
+      for (const key of [backdrop, winner, portrait])
+        expect(pic.svg).toContain(samplePiece(key).toString("base64"));
+      expect([...pic.svg.matchAll(/<text [^>]*>(.*?)<\/text>/g)].map((m) => m[1])).toEqual([
+        place,
+        item + ": Old" + (backdrop === both ? "" : " " + place + ": " + sky),
+      ]);
+      for (const word of [x, y, "Old", sky, light, "Blue", "Still"])
+        expect(pic.alt).toContain(word);
+    }
+  }
+});
+
+test("single variants keep named bare pieces ahead of family art", async () => {
+  const { pictures, settings } = await authored(
+    "House",
+    ["lid"],
+    ["thing:first", "family:props@lid=Open"],
+  );
+  const current = moment("House", "Door", [fact("first", "lid", "Open")]);
+  expect(paintingScene(current, settings).things[0].piece).toBe("thing:first");
+  expect(pictures.picture(current).svg).toContain(samplePiece("thing:first").toString("base64"));
+});
+
+test("footer geometry uses the card width below the name for one and forty states", async () => {
+  for (const count of [1, 40]) {
+    const facts = Array.from({ length: count }, (_, i) => "f" + i);
+    const current = moment(
+      "Garden",
+      "Plant",
+      facts.map((f) => fact("first", f, "Wet" + f)),
+    );
+    const rows = [];
+    for (const width of [320, 960]) {
+      const { pictures } = await authored("Garden", facts, [], width);
+      const { svg } = pictures.picture(current);
+      const height = Number(svg.match(/<svg .*?height="(\d+)"/)[1]);
+      const labels = [...svg.matchAll(/<text x="(\d+)" y="(\d+)" [^>]*>(.*?)<\/text>/g)];
+      expect(labels[0][3]).toBe("Garden");
+      expect(
+        labels
+          .slice(1)
+          .map((m) => m[3])
+          .join(" "),
+      ).toBe(facts.map((f) => "Plant: Wet" + f).join(" "));
+      for (const [i, m] of labels.slice(1).entries()) {
+        expect(Number(m[2]) - Number(labels[i][2])).toBeGreaterThanOrEqual(18);
+        expect(Number(m[2]) + 4).toBeLessThan(height);
+        expect(Number(m[1]) + m[3].length * 9).toBeLessThanOrEqual(width - 16);
+      }
+      rows.push(labels.length - 1);
+    }
+    if (count === 40) expect(rows[1]).toBeLessThan(rows[0] / 2);
+    else expect(rows).toEqual([1, 1]);
+  }
+});
+
+test("combined readback requires every depicted and fallback caption", async () => {
+  const current = moment("House", "Door", [
+    fact("first", "lid", "Open"),
+    fact("first", "surface", "Rusted"),
+    fact("here", "light", "Dim"),
+    fact("here", "sky", "Rain"),
+  ]);
+  const form = [
+    { kind: "place", words: "House", states: ["Dim", "Rain"] },
+    { kind: "thing", words: "Door", states: ["Open", "Rusted"] },
+  ];
+  for (const keys of [[], ["thing:first@lid=Open@surface=Rusted", "place@light=Dim@sky=Rain"]]) {
+    const { settings } = await authored("House", ["lid", "surface", "light", "sky"], keys);
+    const expected = factsOf(paintingScene(current, settings));
+    const check = (pieces) => compare(expected, decodeForm({ light: "daylight", pieces }));
+    expect(check(form)).toBe("match");
+    for (const word of ["Open", "Rusted", "Dim", "Rain"])
+      expect(check(form.map((p) => ({ ...p, states: p.states.filter((s) => s !== word) })))).toBe(
+        "mismatch",
+      );
+  }
 });

@@ -118,7 +118,11 @@ export function installedVisitors(
     const secretElements = secretElementsOf(facts);
     const behavior = behaviorPolicyOf(policies);
     const policy = {
-      ...(behavior?.ecology && { ecology: behavior.ecology }),
+      ...(behavior?.ecology && {
+        ecology: behavior.ecology,
+        growthPolicy: behavior,
+      }),
+      ...(behavior?.plots && { plots: behavior.plots }),
       ...(behavior?.lifecycle && { lifecycle: behavior.lifecycle }),
       ...(secretElements.size && { secretElements }),
       ...declared,
