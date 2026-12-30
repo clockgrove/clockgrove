@@ -119,6 +119,12 @@ it("saves and replays a market win and a travelling friend's win", async ({ onTe
     const pickup = (player: number, thingId: string) =>
       act(player, "carry", { act: "pickup", thingId });
     if (game === "market") {
+      expect((await run(2, "play_leave", { stepOut: true })).outcome.status).toBe("committed");
+      await act(2, "say", { text: "Private return." });
+      expect((await run(1, "play_leave", { peer: friend.personaId })).outcome.status).toBe(
+        "committed",
+      );
+      await act(2, "say", { text: "Private second return." });
       await act(1, "say", { text: "Private greeting." });
       await act(2, "say", { text: "Private answer." });
       expect((await run(1, "play_undo")).outcome.code).toBe("agreement-needed");

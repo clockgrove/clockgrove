@@ -55,10 +55,23 @@ export function remember(visitor, answer, step) {
   /** @param {any} node */
   function visit(node) {
     if (!node || typeof node !== "object") return;
+    if (typeof node.stockId === "string" && typeof node.stockTag === "string") {
+      const tags = visitor.stock.get(node.stockId) ?? [];
+      if (tags.at(-1) !== node.stockTag) tags.push(node.stockTag);
+      visitor.stock.set(node.stockId, tags);
+    }
     for (const [key, value] of Object.entries(node)) {
-      if (typeof value === "string" && (key === "id" || key.endsWith("Id")))
+      if (typeof value === "string" && (key === "id" || key.endsWith("Id") || entities.has(key)))
         visitor.seen.add(value);
-      else visit(value);
+      else if (
+        Array.isArray(value) &&
+        (key.endsWith("Ids") || key === "inventory" || entities.has(key))
+      ) {
+        for (const item of value) {
+          if (typeof item === "string") visitor.seen.add(item);
+          else visit(item);
+        }
+      } else visit(value);
     }
   }
   for (const game of [...(answer.playing ?? []), ...(answer.invitations ?? [])])
@@ -72,13 +85,8 @@ export function remember(visitor, answer, step) {
       [answer.hint.gameId, answer.hint.action.quote].join("\0"),
       answer.hint.level,
     );
-  visit(answer.plot);
-  visit(answer.look);
-  visit(answer.items);
-  visit(answer.outcome);
-  visit(answer.may);
-  visit(answer.playing);
-  visit(answer.invitations);
+  visit(answer);
+  if (step && answer.outcome?.thingId) visitor.created.set(answer.outcome.thingId, step);
   if (step) visitor.receipts.set(step, answer.outcome);
 }
 
@@ -88,6 +96,9 @@ export function visitorOf(joined) {
     id: joined.personaId ?? joined.guestId ?? joined.look?.selfId,
     token: joined.token,
     crossing: false,
+    away: false,
+    stock: new Map(),
+    created: new Map(),
     here: new Set(),
     known: new Map(),
     games: new Map(),
@@ -143,8 +154,8 @@ function unsupported(field) {
   throw new Error("cannot save field " + field);
 }
 
-/** @param {Data} input @param {Data} visitor @param {Data[]} visitors @param {number} step @param {boolean} refused */
-export function project(input, visitor, visitors, step, refused) {
+/** @param {Data} input @param {Data} visitor @param {Data[]} visitors @param {number} step @param {boolean} refused @param {Map<string,string>} [wording] */
+export function project(input, visitor, visitors, step, refused, wording = new Map()) {
   for (const key of Object.keys(input))
     if (
       ![
@@ -191,7 +202,8 @@ export function project(input, visitor, visitors, step, refused) {
             exit: "out-" + step,
             returnExit: "back-" + step,
           };
-          action[field] = labels[/** @type {keyof typeof labels} */ (field)];
+          action[field] =
+            wording.get(step + "." + field) ?? labels[/** @type {keyof typeof labels} */ (field)];
           continue;
         }
         if (!fields.has(field)) unsupported(field);
@@ -200,6 +212,12 @@ export function project(input, visitor, visitors, step, refused) {
       return action;
     }
     if (typeof value !== "string") return value;
+    if (key === "stockTag") {
+      const tags = visitor.stock.get(input.action.stockId) ?? [];
+      const index = tags.lastIndexOf(value);
+      if (index < 0) unsupported(key);
+      return { previous: tags.length - 1 - index };
+    }
     if (handles.has(key)) {
       for (const [step, receipt] of visitor.receipts)
         if (receipt?.[key] === value) return { receipt: step };
@@ -234,15 +252,20 @@ export function project(input, visitor, visitors, step, refused) {
         if (!visitor.seen.has(value)) unsupported(key);
         return { player: slot + 1 };
       }
+      const created = visitor.created.get(value);
+      if (created) return { created };
       const reference = visitor.known.get(value);
       if (reference) {
         const scope = key === "want" ? visitor.known.keys() : visitor.here;
         const matches = [...scope].filter((id) => same(visitor.known.get(id), reference));
+        if (!matches.length && visitor.seen.has(value)) return value;
         if (matches.length !== 1 || matches[0] !== value) unsupported(key);
         return { ...reference };
       }
       if ([...visitor.here].filter((id) => visitor.known.get(id)?.name === value).length > 1)
         unsupported(key);
+      // Some answers (including may.act) identify a pack operand without naming it.
+      if (visitor.seen.has(value)) return value;
       // Only amount trades may use a resource kind instead of an observed thing.
       if (["give", "want"].includes(key) && input.action[key + "Quantity"] !== undefined)
         return value;
@@ -287,6 +310,17 @@ export function bind(action, visitor, visitors, games, here) {
   function resolve(key, value) {
     if (Array.isArray(value)) return value.map((item) => resolve(key, item));
     if (!value || typeof value !== "object") return value;
+    if (value.created !== undefined) {
+      const id = visitor.receipts.get(value.created)?.thingId;
+      if (!id) throw new Error("missing thing from step " + value.created);
+      return id;
+    }
+    if (key === "stockTag" && value.previous !== undefined) {
+      const stock = resolve("stockId", action.stockId);
+      const tag = visitor.stock.get(stock)?.at(-1 - value.previous);
+      if (!tag) throw new Error("missing stock quote");
+      return tag;
+    }
     if (value.receipt !== undefined) {
       const handle = visitor.receipts.get(value.receipt)?.[key];
       if (!handle) throw new Error(`missing ${key} from step ${value.receipt}`);
@@ -333,8 +367,8 @@ export function bind(action, visitor, visitors, games, here) {
 }
 
 /** @param {any[]} calls @param {(look:any,known:Map<string,any>)=>any} lookAt
- * @param {(answer:any)=>any} observe @returns {any[]|null} */
-export function livingSteps(calls, lookAt, observe) {
+ * @param {(answer:any)=>any} observe @param {Map<string,string>} [wording] @returns {any[]|null} */
+export function livingSteps(calls, lookAt, observe, wording) {
   const { win } = standing(calls);
   if (!win) return null;
   const winningWorld = win.worldId ?? win.answer.world?.worldId;
@@ -409,7 +443,7 @@ export function livingSteps(calls, lookAt, observe) {
         }
         action = returning
           ? { kind: "play_join" }
-          : project(input, visitor, visitors, index, outcome?.status === "refused");
+          : project(input, visitor, visitors, index, outcome?.status === "refused", wording);
       } catch (error) {
         throw new Error(`Step ${index} (${kind}): ${error.message}`);
       }
@@ -441,7 +475,8 @@ export function livingSteps(calls, lookAt, observe) {
         }
       }
       if (["build", "describe", "name"].includes(original?.kind)) {
-        for (const field of ["name", "description"]) labels.set(original[field], action[field]);
+        for (const field of ["name", "description"])
+          if (original[field] !== undefined) labels.set(original[field], action[field]);
         if (original.kind === "describe" && outcome.status === "committed")
           rooms.set(original.spaceId, action.name);
       }
