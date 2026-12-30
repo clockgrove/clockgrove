@@ -1,0 +1,15 @@
+[
+  {"kind": "pickup", "objectId": "cave.lantern", "player": 1},
+  {"exit": "mouth", "kind": "move", "player": 1},
+  {"exit": "seep", "kind": "move", "player": 1},
+  {"exit": "stairs", "kind": "move", "player": 1},
+  {"exit": "ledge", "kind": "move", "player": 1},
+  {"act": {"kind": "light", "target": "cave.lantern"}, "kind": "offer", "player": 1},
+  {"exit": "gallery", "kind": "move", "player": 1},
+  {"kind": "pickup", "objectId": "cave.stone", "player": 1},
+  {"exit": "ledge", "kind": "move", "player": 1},
+  {"exit": "stairs", "kind": "move", "player": 1},
+  {"exit": "seep", "kind": "move", "player": 1},
+  {"exit": "mouth", "kind": "move", "player": 1},
+  {"exit": "hut", "kind": "move", "player": 1}
+]

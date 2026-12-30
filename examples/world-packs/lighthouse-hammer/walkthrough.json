@@ -1,0 +1,5 @@
+[
+  {"kind": "pickup", "objectId": "beacon.hammer", "player": 1},
+  {"exit": "north", "kind": "move", "player": 1},
+  {"exit": "up", "kind": "move", "player": 1}
+]
