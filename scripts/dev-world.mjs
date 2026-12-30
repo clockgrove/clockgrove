@@ -202,7 +202,7 @@ async function launch() {
       const inputs = await sceneInputs(directory, mediaFactory);
       if (inputs) paintings = await sceneAssets(inputs);
     }
-    if (standalone && mediaFactory)
+    if (standalone && (mediaFactory || playerMedia))
       executable = await resolveMediaFactory(path.join(root, "../package.json"));
     options = {
       storage: values.ephemeral ? "ephemeral" : "saved",
@@ -300,7 +300,9 @@ async function child(options) {
           mediaCommand: (job, frame, options) =>
             runMedia(job, frame, { ...options, executable: startup.executable }),
         }),
-        ...(startup.playerMedia && { playerMedia: startup.playerMedia }),
+        ...(startup.playerMedia && {
+          playerMedia: { ...startup.playerMedia, executable: startup.executable },
+        }),
       },
       (ready) => !stopping && process.send?.(ready),
       stop,

@@ -1,5 +1,6 @@
 import { careOffers, fatalScene } from "@clockgrove/application";
 import {
+  canOfferMatter,
   playerCondition,
   type VisitorMap,
   visitorHandle,
@@ -86,7 +87,7 @@ export const careLookFamily: LookFamily<"care"> = {
           state,
           visitor,
           authorization,
-          sight: { policy, observer },
+          sight: { policy, observer, facts },
           resources,
           view,
         } = look;
@@ -122,10 +123,14 @@ export const careLookFamily: LookFamily<"care"> = {
           },
         };
         if (body?.needs?.diedBy || body?.steppedOut) return personal;
+        const map = { ...policy, ...(facts && { facts }) };
         const things = [...shown].flatMap(([id, thing]) => {
           const item = visitorItemById(policy, id);
           const seen = inView.get(id);
-          return seen?.held && item && visitorHandle(policy, item) === thing.id
+          return seen?.held &&
+            item &&
+            visitorHandle(policy, item) === thing.id &&
+            canOfferMatter(map, seen.entity)
             ? [{ ...thing, held: true, entity: seen.entity, objectId: seen.entity.objectId }]
             : [];
         });

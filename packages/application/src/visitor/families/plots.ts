@@ -17,7 +17,7 @@ import type { VisitorAct } from "../act.js";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
-import { offer, type VisitorOffer } from "../offers.js";
+import { offer, offersFrom, type VisitorOffer } from "../offers.js";
 import {
   decodeAction,
   fieldsOf,
@@ -169,7 +169,7 @@ export const plotsFamily: VisitorFamily<"plots"> = {
     const commons = decodeAction<VisitorPlotAction>(PLOT_ACTION_FIELDS, payload.action, plotField);
     return commons && joined({ commons });
   },
-  offers(scene) {
+  offers: offersFrom((scene) => {
     const { act, behavior, state, people, things, personaId } = scene;
     const visitor = visitorOnPlots(act);
     const allowed = (action: VisitorPlotAction) =>
@@ -289,7 +289,7 @@ export const plotsFamily: VisitorFamily<"plots"> = {
         }),
       ];
     });
-  },
+  }),
   reads: ({ payload }, { behavior, world, personaId }) =>
     (payload.action as VisitorPlotAction).kind === "plot-water" &&
     behavior.shops?.playerOffers?.some((row) => "service" in row && row.service === "plot-water")

@@ -27,7 +27,7 @@ import { causedEvents } from "../causing.js";
 import { VISITOR_TRANSITION } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { installedMap } from "../mobility.js";
-import { offer } from "../offers.js";
+import { offer, offersFrom } from "../offers.js";
 import { holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 
 const ORDER = "visitor.order";
@@ -111,7 +111,7 @@ export const orderingFamily: VisitorFamily<"ordering"> = {
     return joined({ ordering: { kind: "order", characterId, order: { place, task, word } } });
   },
   // An order names a place and things that are not here, which no list of what is here can offer.
-  offers({ act, things, state, personaId, spaceId }) {
+  offers: offersFrom(({ act, things, state, personaId, spaceId }) => {
     const orders = state.orders ?? [];
     const waits = orders.some(
       (order) => order.personaId === personaId && wordWaits(state, order, spaceId),
@@ -138,7 +138,7 @@ export const orderingFamily: VisitorFamily<"ordering"> = {
           : [],
       ),
     ];
-  },
+  }),
   reads({ payload }, { policy, personaId, world }) {
     const { task, characterId } = payload;
     return {

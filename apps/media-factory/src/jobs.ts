@@ -3,7 +3,7 @@ import { type MakingJobs, makingJobs } from "./making.js";
 import { BED_SOUNDS, type Look, parseLook } from "./picture/look.js";
 import type { Shown } from "./picture/painting.js";
 import { CLIP_SECONDS, createSounds } from "./picture/sounds.js";
-import type { Maker, PaintingShelf } from "./ports.js";
+import type { MadeMedia, Maker, PaintingShelf } from "./ports.js";
 import { ConfigError, readMaking, required } from "./settings.js";
 
 export type Header = Record<string, unknown>;
@@ -217,14 +217,27 @@ async function sound(
     return { checked: true, type: line.mediaType, bytes: line.bytes, transcript: [line.words] };
   }
   if (!look?.radio) return { error: "no-radio" };
-  const { createRadio } = await import("./radio/play.js");
+  const { createRadio, wantedRecordings } = await import("./radio/play.js");
   const { readySet, parseSet, soundSource } = await import("./radio/set.js");
   const set = body.set === undefined ? readySet() : await parseSet(body.set, read);
+  if (body.listSounds === true) return { wanted: wantedRecordings(body, look.radio, set) };
+  const recordings = new Map<string, MadeMedia>();
+  const soundShelf: PaintingShelf = {
+    async read(name) {
+      const path = (body.kept as Header | undefined)?.[name];
+      if (typeof path !== "string") return recordings.get(name);
+      // The mixer detects the encoding from the file itself.
+      return { bytes: await read(path), mediaType: "application/octet-stream" };
+    },
+    async put(name, recording) {
+      recordings.set(name, recording);
+    },
+  };
   const radio = createRadio({
     factory,
     look: { ...look, radio: look.radio },
     mixer,
-    sounds: soundSource(set, factory, shelf),
+    sounds: soundSource(set, factory, soundShelf),
     shelf,
   });
   const result =
@@ -236,10 +249,27 @@ async function sound(
           ? await radio.memory(body.memory, signal)
           : undefined;
   if (result === undefined) throw new ConfigError("kind");
-  if (typeof result === "string") return { error: result };
-  if (!("audio" in result)) return result;
-  const { audio, ...meta } = result;
-  return { ...meta, bytes: Buffer.from(audio, "base64") };
+  const { audio, ...meta } =
+    typeof result === "string"
+      ? { error: result, audio: undefined }
+      : "audio" in result
+        ? result
+        : { ...result, audio: undefined };
+  const clip = audio === undefined ? undefined : Buffer.from(audio, "base64");
+  if (!recordings.size) return clip ? { ...meta, bytes: clip } : meta;
+  return {
+    ...meta,
+    length: clip?.length ?? 0,
+    made: Array.from(recordings, ([name, { mediaType, bytes }]) => ({
+      name,
+      type: mediaType,
+      length: bytes.length,
+    })),
+    bytes: Buffer.concat([
+      ...(clip ? [clip] : []),
+      ...Array.from(recordings.values(), (r) => r.bytes),
+    ]),
+  };
 }
 
 export async function run(

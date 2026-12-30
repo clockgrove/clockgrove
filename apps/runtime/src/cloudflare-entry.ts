@@ -589,11 +589,13 @@ function mediaStore(
   connection: string,
   settings: import("./world-media.js").WorldMediaSettings,
 ): import("./world-media.js").WorldMedia["store"] {
+  const soundCache: import("./sound-shelf.js").SoundCache = new Map();
   return (scope) =>
     worldMediaStore(
       (run) => withHyperdrivePostgreSqlClient(connection, run),
       scope,
       settings.paid?.allowanceMicrousd ?? 0,
+      soundCache,
     );
 }
 

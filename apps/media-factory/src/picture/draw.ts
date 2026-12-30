@@ -74,7 +74,7 @@ function styled(
     }
     for (const name of near) place(name, centre(look.places.get(name)?.at), "place.near");
   }
-  place(view.place, at, `place.${view.light}`);
+  place(view.place, at, scene?.placePiece ?? `place.${view.light}`);
   const token = (key: string, slot: Point, isNew: boolean | undefined) => {
     body.push(image(piece(key), slot, look.token));
     if (isNew)
@@ -98,11 +98,11 @@ function styled(
   const row = <T extends { new?: true }>(
     entries: readonly T[],
     slots: readonly Point[],
-    key: (entry: T) => string,
+    key: (entry: T, index: number) => string,
     unseen = 0,
   ) => {
     entries.slice(0, slots.length).forEach((entry, index) => {
-      token(key(entry), slots[index] as Point, entry.new);
+      token(key(entry, index), slots[index] as Point, entry.new);
     });
     const more = Math.max(0, entries.length - slots.length) + unseen;
     const last = slots.at(-1);
@@ -154,7 +154,7 @@ function styled(
   row(
     view.people,
     look.slots.people.map(relative),
-    (person: SeenPerson) => `person.${person.kind}`,
+    (person: SeenPerson, index) => scene?.people[index]?.piece ?? `person.${person.kind}`,
   );
   if (!scene) token("you", relative(look.slots.you), false);
   things(view.things, look.slots.things.map(relative));

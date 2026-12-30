@@ -16,7 +16,7 @@ import { recordTold } from "../bearing.js";
 import { VISITOR_COMMONS } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findPerson, othersIn } from "../finding.js";
-import { offer } from "../offers.js";
+import { offer, offersFrom } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 
 type KnowingAction =
@@ -52,7 +52,7 @@ export const knowingFamily: VisitorFamily<"knowing"> = {
           : knowing,
     });
   },
-  offers(scene) {
+  offers: offersFrom((scene) => {
     const { act, policy, state, things } = scene;
     if (!hasLessons(policy)) return [];
     const self = actingHolder(act);
@@ -84,7 +84,7 @@ export const knowingFamily: VisitorFamily<"knowing"> = {
           : [],
       ),
     ];
-  },
+  }),
   reads({ payload }) {
     const named = [...textsIn(payload)];
     return { named, personas: named };
