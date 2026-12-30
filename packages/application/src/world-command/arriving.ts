@@ -123,6 +123,7 @@ export function withPlayer(
         VISITOR_TRANSITION,
         witnessedVisit(transition, state, {
           ...visitor,
+          senses: sensesOf(visitorsOf(state), visitor),
           crossingInventory,
           sharedPassenger: !!lift && visitorKey(body) !== visitorKey(departure.cargo.visitor),
           policy,

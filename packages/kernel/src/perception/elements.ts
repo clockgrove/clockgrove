@@ -130,6 +130,8 @@ export function elementImpressions(
     reading?: WaterReading,
     carriedByListener = false,
   ) {
+    // A flame consumed by this event still lit the water at exposure.
+    if (signals === fire) lit?.add(spaceId);
     const dark =
       lit &&
       senses?.darkRooms &&
