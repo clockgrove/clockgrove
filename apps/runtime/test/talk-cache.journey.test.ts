@@ -152,8 +152,8 @@ it.each(["vercel", "openrouter"] as const)(
         ["memory-one", "memory-one plus research", "memory-two"][index],
       );
       expect(current.text).toContain(`question-${index === 2 ? 2 : 1}`);
-      expect(estimateTokens(instructions + catalog.text)).toBe(1545);
-      expect(new TextEncoder().encode(instructions + catalog.text).length).toBe(6180);
+      expect(estimateTokens(instructions + catalog.text)).toBe(1546);
+      expect(new TextEncoder().encode(instructions + catalog.text).length).toBe(6184);
       const end = body.indexOf(JSON.stringify(current));
       expect(end).toBeGreaterThan(0);
       return body.slice(0, end);
