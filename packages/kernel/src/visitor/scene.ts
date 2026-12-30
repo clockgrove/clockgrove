@@ -91,7 +91,7 @@ export function observedMove(
   after: WorldState,
   from: SpaceId | null,
   to: SpaceId | null,
-  senses?: VisitorObserver["senses"],
+  senses: VisitorObserver["senses"] | "from-body",
 ) {
   function observe(world: WorldState, id: SpaceId | null) {
     if (!id) return [];
@@ -99,7 +99,7 @@ export function observedMove(
     const local = commonsVisitorMap(policy, world.commons, personaId, world.simulationTime, id);
     const place = observedPlace(local, id, world, {
       personaId,
-      senses: senses ?? sensesOf(visitorsOf(world), visitor),
+      senses: senses === "from-body" ? sensesOf(visitorsOf(world), visitor) : senses,
     });
     return place ? [place] : [];
   }
@@ -114,11 +114,17 @@ export function observedPlace(
 ): VisitedPlace | undefined {
   const room = visitorSpace(policy, spaceId);
   if (!room || room.denyEntry !== undefined) return;
-  const { visible, unseenName } = visitorRoomSight(policy, spaceId, state, visitor.senses);
+  const { visible, sightless, unseenName } = visitorRoomSight(
+    policy,
+    spaceId,
+    state,
+    visitor.senses,
+  );
   const dark = !visible;
-  const prior = dark
-    ? visitor.senses.places?.find((place) => place.spaceId === spaceId)
-    : undefined;
+  const prior =
+    dark && !sightless
+      ? visitor.senses.places?.find((place) => place.spaceId === spaceId)
+      : undefined;
   const exits = new Map(prior ? prior.exits.map((exit) => [exit.name, exit]) : []);
   for (const { name, to } of knownWays(policy, room, visitor, visible))
     exits.set(name, { name, to });
@@ -141,7 +147,14 @@ export function lookAsVisitor(
   possessions: readonly Possession[] = [],
   observer: VisitorObserver | "public",
 ): Look {
-  return look(policy, anchor, state, possessions, undefined, observer === "public" ? undefined : observer);
+  return look(
+    policy,
+    anchor,
+    state,
+    possessions,
+    undefined,
+    observer === "public" ? undefined : observer,
+  );
 }
 
 function look(
@@ -161,7 +174,12 @@ function look(
     sightless,
     visible: sees,
     unseenName,
-  } = visitorRoomSight(policy, anchor, state, visitor?.senses ?? sensesOf(visitorsOf(state), undefined));
+  } = visitorRoomSight(
+    policy,
+    anchor,
+    state,
+    visitor?.senses ?? sensesOf(visitorsOf(state), undefined),
+  );
   const memory = new Map(visitor?.senses.places?.map((place) => [place.spaceId, place]));
   if (!sightless && !sees)
     return {

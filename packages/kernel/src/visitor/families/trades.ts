@@ -1,4 +1,3 @@
-import { sensesOf, visitorsOf } from "../bodies.js";
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   amountKind,
@@ -50,6 +49,7 @@ import type { WorldKernelInput, WorldSemanticEvent } from "../../world/input.js"
 import { sharedWorld } from "../../world/ownership.js";
 import { carriedHolder, heldBy, active as stillThere } from "../../world/things.js";
 import { transferAvailablePath, transferBatchPath } from "../../world/transfers.js";
+import { sensesOf, visitorsOf } from "../bodies.js";
 import type { VisitorFamily } from "../family.js";
 import { tiedToAnother } from "../fastenings.js";
 import { keptFromTrade } from "../owning.js";
@@ -644,7 +644,15 @@ function offerFromHands(
   if (map && !poured && tiedToAnother(map, state, objectId))
     return refuse("policy-denied", "That is fastened to something else.");
   const denied =
-    map && !poured && givingDenial(map, state, { ...visitor, senses:sensesOf(visitorsOf(state),undefined),presentPersonas: [] }, objectId, to);
+    map &&
+    !poured &&
+    givingDenial(
+      map,
+      state,
+      { ...visitor, senses: sensesOf(visitorsOf(state), undefined), presentPersonas: [] },
+      objectId,
+      to,
+    );
   if (denied) return refuse("policy-denied", denied);
   const theirs = goods(to, want, wants, wantQuantity);
   if (theirs === undefined || theirs.thing.spaceId !== spaceId) return unknown;

@@ -359,7 +359,7 @@ it("draws a loaded cart through three places and tips it to block the fourth", a
   const visitor = {
     personaId: decodeOpaqueId("bo", "WorldPersonaId"),
     spaceId: decodeOpaqueId("beacon.tower", "SpaceId"),
-    senses:emptyVisitorSenses,
+    senses: emptyVisitorSenses,
     roles: [],
     presentPersonas: [],
   };

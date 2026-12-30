@@ -192,7 +192,7 @@ function runTogether(
         : decideLiftAsk(
             policy,
             { state, possessions },
-            { person, spaceId, roles: [], senses:sensesOf(visitorsOf(state),undefined) },
+            { person, spaceId, roles: [], senses: sensesOf(visitorsOf(state), undefined) },
             decodeOpaqueId(payload.objectId, "ObjectId"),
             other,
             input.people.roles ?? {},
@@ -221,7 +221,12 @@ function carryingTo(
     const decided = decideLiftCarried(
       policy,
       { state, possessions },
-      { person: characterHolder(objectId), spaceId, roles: [], senses:sensesOf(visitorsOf(state),undefined) },
+      {
+        person: characterHolder(objectId),
+        spaceId,
+        roles: [],
+        senses: sensesOf(visitorsOf(state), undefined),
+      },
       { spaceId: decodeOpaqueId(toSpaceId, "SpaceId"), frameId, exit: exit.name },
       input.people.roles ?? {},
     );

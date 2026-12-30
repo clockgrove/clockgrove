@@ -3,7 +3,6 @@
 // test-claim: A visitor breaks and mends live things, including a made one, and cannot
 //   collapse another's structure without consent. Witnesses see or hear what falls.
 
-import {emptyVisitorSenses} from "../src/visitor/knowledge.js";
 import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   applyGameFact,
@@ -21,6 +20,7 @@ import { perceptionPolicyOf } from "../src/cognition/perceptions.js";
 import { type DamageAct, decideDamage, perceiveDamage } from "../src/visitor/damage.js";
 import { withDamage } from "../src/visitor/damage-matter.js";
 import { decideVisitorOwning } from "../src/visitor/families/owning.js";
+import { emptyVisitorSenses } from "../src/visitor/knowledge.js";
 import { visitorFact } from "../src/visitor/loads.js";
 import type { InstalledMap, MobilityState } from "../src/visitor/possessions.js";
 import { initialWorldElements } from "../src/world/elements.js";
@@ -36,7 +36,13 @@ import {
 
 const id = (s: string) => s as ObjectId;
 const personaId = "ann" as WorldPersonaId;
-const visitor = { personaId, spaceId: "zone" as SpaceId, roles: [], senses:emptyVisitorSenses, presentPersonas: [personaId] };
+const visitor = {
+  personaId,
+  spaceId: "zone" as SpaceId,
+  roles: [],
+  senses: emptyVisitorSenses,
+  presentPersonas: [personaId],
+};
 const holder = { kind: "persona", personaId } as const;
 const owner = { kind: "persona", personaId: "bo" as WorldPersonaId } as const;
 const post = id("post");

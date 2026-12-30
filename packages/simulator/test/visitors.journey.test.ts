@@ -2,9 +2,9 @@ import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import { fixedPoint, validateWorldState, type WorldEntity } from "@clockgrove/domain";
 import {
   decideVisitorAction,
-  emptyVisitorSenses,
   decideVisitorMobility,
   decideVisitorUse,
+  emptyVisitorSenses,
   lookAsVisitor,
   type MobilityAction,
   type MobilityState,
@@ -118,7 +118,9 @@ it("walks the seeded lighthouse route, refuses the private store and resumes at 
     code: "not-joined",
     reason: "Join as a visitor first.",
   });
-  expect(decideVisitorAction(policy, decodeOpaqueId("missing", "SpaceId"), north, "map-only")).toEqual({
+  expect(
+    decideVisitorAction(policy, decodeOpaqueId("missing", "SpaceId"), north, "map-only"),
+  ).toEqual({
     ok: false,
     code: "unknown-space",
     reason: "This space is unavailable to visitors.",
@@ -230,7 +232,7 @@ it("moves only accessible lighthouse objects under inherited limits and characte
     decideVisitorMobility(
       installed,
       current,
-      { senses:emptyVisitorSenses,personaId, spaceId, roles: ["visitor"], presentPersonas: [] },
+      { senses: emptyVisitorSenses, personaId, spaceId, roles: ["visitor"], presentPersonas: [] },
       action,
     );
   function apply(action: MobilityAction) {
@@ -499,7 +501,7 @@ it("settles reachable and carried tools from physics and replays the recorded co
   };
   const state = seeded.bundle.state;
   const current: MobilityState = { state, possessions: [] };
-  const visitor = { personaId, spaceId, senses:emptyVisitorSenses };
+  const visitor = { personaId, spaceId, senses: emptyVisitorSenses };
   function use(verb: string, world = current, target = targetId) {
     const result = decideVisitorUse(installed, world, visitor, {
       use: verb,
@@ -554,7 +556,7 @@ it("settles reachable and carried tools from physics and replays the recorded co
     decideVisitorUse(
       installed,
       pickup,
-      { senses:emptyVisitorSenses,spaceId, personaId: decodeOpaqueId("ann", "WorldPersonaId") },
+      { senses: emptyVisitorSenses, spaceId, personaId: decodeOpaqueId("ann", "WorldPersonaId") },
       action,
     ),
   ).toEqual({

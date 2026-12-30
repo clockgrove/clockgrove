@@ -122,7 +122,9 @@ it("resolves fire and flood by sense, range and access at the exposure revision"
     true,
   ]);
   const hall = LiveWorld.from(state).place({ spaces: ["hall"], flames: true });
-  expect(visitorDark(map, "hall", hall.state, sensesOf(visitorsOf(hall.state), undefined))).toBe(false);
+  expect(visitorDark(map, "hall", hall.state, sensesOf(visitorsOf(hall.state), undefined))).toBe(
+    false,
+  );
   hall.release();
   const visitor = {
     observerId: "scene:guest",

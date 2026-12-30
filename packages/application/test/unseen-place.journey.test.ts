@@ -47,7 +47,12 @@ it("keeps both places unnamed in a sightless player's fatal warning", async () =
       ...policy,
       game: { ...policy.game, harm: true },
       playerNeeds: {
-        setback: { wakeSpaceId: "beacon.gallery", healthCost: 1700, drop: "all", extinguish: false },
+        setback: {
+          wakeSpaceId: "beacon.gallery",
+          healthCost: 1700,
+          drop: "all",
+          extinguish: false,
+        },
       },
     }),
     [{ subject: "visitor", fact: "senses", value: ["touch"], status: "confirmed" }],

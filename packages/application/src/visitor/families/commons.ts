@@ -166,9 +166,7 @@ export const commonsFamily: VisitorFamily<"commons"> = {
         ? (policy.spaces.find((space) => space.id === id)?.name ?? id)
         : "this place";
     const owned = (state.commons?.owners ?? []).flatMap(({ spaceId: id, personaIds }) =>
-      personaIds.includes(personaId)
-        ? [{ id, name: placeName(id) }]
-        : [],
+      personaIds.includes(personaId) ? [{ id, name: placeName(id) }] : [],
     );
     return [
       ...open({ kind: "claim" }, "claim this place as your own"),

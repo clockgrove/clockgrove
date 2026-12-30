@@ -304,7 +304,13 @@ it("reads a forced gate on arrival by the light a player holds next door", async
   const policy = {
     ...map,
     fastenings: [
-      { id: "gate", kind: "latch", on: { spaceId: "zone", exit: "across" }, withstands: 10, fastened: true },
+      {
+        id: "gate",
+        kind: "latch",
+        on: { spaceId: "zone", exit: "across" },
+        withstands: 10,
+        fastened: true,
+      },
     ],
   } as const;
   const state = createWorldState({
@@ -316,12 +322,16 @@ it("reads a forced gate on arrival by the light a player holds next door", async
         : thing,
     ),
   });
-  const input = movementInput({ ...base, partition: { ...base.partition, state } }, "world.advance", {
-    schemaVersion: 1,
-    targetTime: 5000n,
-    maxInputs: 1024,
-    maxEvents: 100,
-  });
+  const input = movementInput(
+    { ...base, partition: { ...base.partition, state } },
+    "world.advance",
+    {
+      schemaVersion: 1,
+      targetTime: 5000n,
+      maxInputs: 1024,
+      maxEvents: 100,
+    },
+  );
   const outcome = executeWorldKernel(
     { ...input, search: { map: policy }, people: { policy, possessions: [] } } as WorldKernelInput,
     { mode: "test" },
@@ -330,7 +340,7 @@ it("reads a forced gate on arrival by the light a player holds next door", async
   expect(
     outcome.result.events.flatMap((event) =>
       event.type === "character.arrived" && event.payload.spaceId === "zone"
-        ? event.payload.marks ?? []
+        ? (event.payload.marks ?? [])
         : [],
     ),
   ).toEqual([{ eventId: "forced" }]);

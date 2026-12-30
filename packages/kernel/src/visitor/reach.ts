@@ -232,7 +232,7 @@ function inView(
 export function visitorInView(
   policy: VisitorMap,
   current: MobilityState,
-  visitor: { readonly personaId: WorldPersonaId; readonly senses: VisitorSenses } | undefined,
+  visitor: VisitorObserver | undefined,
   spaceId: string,
   /** Who holds what, kept by the possessions' owner; without it, indexed from `possessions`. */
   holders?: HolderLookup,
@@ -241,15 +241,7 @@ export function visitorInView(
   if (!enterable(policy, spaceId)) return;
   const rooms = new Set<string>();
   op(rooms.add(spaceId));
-  return inView(
-    policy,
-    current,
-    visitor?.personaId,
-    rooms,
-    holders,
-    visitor?.senses && { personaId: visitor.personaId, senses: visitor.senses },
-    showCarried,
-  );
+  return inView(policy, current, visitor?.personaId, rooms, holders, visitor, showCarried);
 }
 
 /** A hold may be felt even when its other end cannot be identified. */

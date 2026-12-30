@@ -1,9 +1,5 @@
 import type { AudienceInclusionReason, ElementCue, WaterReading } from "@clockgrove/contracts";
-import {
-  type ElementChange,
-  findEntity,
-  type WorldState,
-} from "@clockgrove/domain";
+import { type ElementChange, findEntity, type WorldState } from "@clockgrove/domain";
 import type { WorldPerceptionPolicy } from "../cognition/perceptions.js";
 import { sensesOf, visitorsOf } from "../visitor/bodies.js";
 import { burningSpaces, exposed } from "../visitor/light.js";
@@ -123,7 +119,9 @@ export function elementImpressions(
   const senses = policy && currentSenses(policy, state);
   const lit =
     !listener && senses?.darkRooms && (elements.water.length || elements.waters?.length)
-      ? new Set<string>(burningSpaces(state, sensesOf(visitorsOf(state), undefined), policy?.liftMap))
+      ? new Set<string>(
+          burningSpaces(state, sensesOf(visitorsOf(state), undefined), policy?.liftMap),
+        )
       : undefined;
   function sense(
     spaceId: string,

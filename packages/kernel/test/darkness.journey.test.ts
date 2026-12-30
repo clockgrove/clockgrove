@@ -4,7 +4,7 @@
 //   replayable sensory state
 
 import type { CommandId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
-import { expect, it } from "vitest";
+import { expect, expectTypeOf, it } from "vitest";
 import {
   audibleStandingSounds,
   burningSpaces,
@@ -20,9 +20,10 @@ import {
   resolveVisitorSource,
   resolveVisitorTarget,
   standingSoundChanges,
-  visitorDark, visitorRoomSight,
   type VisitorMap,
   type VisitorSenseFact,
+  visitorDark,
+  visitorRoomSight,
 } from "../src/index.js";
 import { mover, spatialFixture } from "./spatial.scenario.js";
 
@@ -534,15 +535,21 @@ it("reports neighbouring illumination only to listeners within the source radius
 
 it("requires the observer and distinguishes a shared flame from personal sight", async () => {
   const { state, visitor, act } = await visit();
-  const omitted = () => {
-  // @ts-expect-error A light reading needs the observer's flames.
-  visitorDark(policy,zone,state);
-  // @ts-expect-error Room sight must carry the same evidence.
-  visitorRoomSight(policy,zone,state);
+  expectTypeOf<Parameters<typeof visitorDark>["length"]>().toEqualTypeOf<4>();
+  expectTypeOf<Parameters<typeof visitorRoomSight>["length"]>().toEqualTypeOf<4>();
+  const litState = {
+    ...state,
+    entities: state.entities.map((e) =>
+      e.objectId === "lamp"
+        ? { ...e, burning: true as const, heldBy: { kind: "persona" as const, personaId: ada } }
+        : e,
+    ),
   };
-  void omitted;
-  expect(visitorDark(policy,zone,state, visitor().senses)).toBe(true);
-  act({kind:"light", target:"lamp"});
-  expect(visitorRoomSight(policy,zone,state, visitor().senses).visible).toBe(true);
-  expect(visitorRoomSight({...policy,bodySenses:["touch"]},zone,state,visitor().senses)).toMatchObject({dark:false,visible:false,unseenName:"Somewhere"});
+  expect(lookAsVisitor(policy, zone, litState, [], "public")).toMatchObject({ name: "zone" });
+  expect(visitorDark(policy, zone, state, visitor().senses)).toBe(true);
+  act({ kind: "light", target: "lamp" });
+  expect(visitorRoomSight(policy, zone, state, visitor().senses).visible).toBe(true);
+  expect(
+    visitorRoomSight({ ...policy, bodySenses: ["touch"] }, zone, state, visitor().senses),
+  ).toMatchObject({ dark: false, visible: false, unseenName: "Somewhere" });
 });

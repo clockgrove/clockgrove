@@ -559,13 +559,10 @@ function settleDamage<P extends WorldPersonaId | undefined>(
         isBorne(state, id)
       )
         return refuse("target-unreachable", "That is out of reach.");
-      const denial = visitorTargetDenial(
-        policy,
-        state,
-        spaceId,
-        id,
-        { personaId: visitor.personaId, senses: visitor.senses },
-      );
+      const denial = visitorTargetDenial(policy, state, spaceId, id, {
+        personaId: visitor.personaId,
+        senses: visitor.senses,
+      });
       if (denial) return denial;
       if (protectedBody(get(id)!) && !(resident && id === action.targetId)) return body();
     }

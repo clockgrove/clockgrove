@@ -63,7 +63,7 @@ export function decideVisitorOwning(
 ): VisitorOwningDecision {
   const { personaId, spaceId, senses, presentPersonas } = visitor;
   const objectId = action.objectId as ObjectId;
-  const seen = senses && { personaId, senses };
+  const seen = { personaId, senses };
   const unseen = visitorTargetDenial(policy, state, spaceId, objectId, seen);
   if (unseen) return unseen;
   const thing = state.entities.find((entity) => entity.objectId === objectId);

@@ -1,4 +1,3 @@
-import { sensesOf, visitorsOf } from "../visitor/bodies.js";
 import type { ObjectId, SpaceId } from "@clockgrove/contracts";
 import {
   type AmountChange,
@@ -29,7 +28,7 @@ import {
   withContents,
 } from "@clockgrove/domain";
 import { canCarry, loosens, partFor } from "../visitor/amounts.js";
-import { possessionOf } from "../visitor/bodies.js";
+import { possessionOf, sensesOf, visitorsOf } from "../visitor/bodies.js";
 import { heldByCharacter } from "../visitor/characters.js";
 import { tiedToAnother } from "../visitor/fastenings.js";
 import { bodyKind, carryingFor } from "../visitor/loads.js";
@@ -188,7 +187,7 @@ function handingDenial(
       personaId: from.personaId,
       spaceId: spaceId as SpaceId,
       roles: sameHolder(from, tradeParties(open).to) ? roles : [],
-      senses: sensesOf(visitorsOf(state),undefined),
+      senses: sensesOf(visitorsOf(state), undefined),
       presentPersonas: [],
     };
     return givingDenial(map, state, giver, id, to);

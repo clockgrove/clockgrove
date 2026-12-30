@@ -67,7 +67,11 @@ export function checkSpeechAudience(act: VisitorAct, watchedEntry = false) {
   const watching =
     watchedEntry &&
     !whisper &&
-    !(emote && usesVisitorSenses(policy) && visitorDark(policy, spaceId, state, sensesOf(visitors, undefined)));
+    !(
+      emote &&
+      usesVisitorSenses(policy) &&
+      visitorDark(policy, spaceId, state, sensesOf(visitors, undefined))
+    );
   if (player || watching) throw new SpeechNeedsCheck(true);
   const { seen, heard } = visitorAudience(state, spaceId, act, perception?.policy);
   const resident = whisper

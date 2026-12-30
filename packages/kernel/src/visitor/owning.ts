@@ -66,7 +66,7 @@ function hidden(
   id: string,
 ): boolean {
   const personaId = asked?.by ?? self;
-  const seen = senses && { personaId, senses };
+  const seen = { personaId, senses };
   if (visitorTargetDenial(policy, state, spaceId, id as ObjectId, seen)) return true;
   const holderOf = (thingId: string) => {
     const at = state.entities.find(({ objectId }) => objectId === thingId)?.containment

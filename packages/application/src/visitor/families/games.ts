@@ -298,7 +298,15 @@ export const gamesFamily: VisitorFamily<"games"> = {
       });
     const places =
       placement.spaceId !== act.spaceId
-        ? observedMove(policy, act, state, next, act.spaceId, placement.spaceId as SpaceId)
+        ? observedMove(
+            policy,
+            act,
+            state,
+            next,
+            act.spaceId,
+            placement.spaceId as SpaceId,
+            "from-body",
+          )
         : undefined;
     return recordFact(
       act,

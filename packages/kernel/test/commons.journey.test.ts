@@ -76,7 +76,12 @@ function step(
 
 function enter(state: CommonsState, personaId: string, from: string, exit: string) {
   const view = commonsVisitorMap(map, state, personaId, 0n, from);
-  return decideVisitorAction(view, decodeOpaqueId(from, "SpaceId"), { kind: "move", exit }, "map-only");
+  return decideVisitorAction(
+    view,
+    decodeOpaqueId(from, "SpaceId"),
+    { kind: "move", exit },
+    "map-only",
+  );
 }
 
 it("a builder adds, describes and guards a room off a plot they own, and the rules say why when refused", () => {

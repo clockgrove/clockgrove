@@ -160,7 +160,13 @@ export function holdingFor(act: VisitorAct, action: HoldAction) {
         hold.objectId,
         hold.helper,
         body?.spaceId
-          ? { ...hold.asker, spaceId: body.spaceId, senses:sensesOf(visitors,body), roles: [], presentPersonas }
+          ? {
+              ...hold.asker,
+              spaceId: body.spaceId,
+              senses: sensesOf(visitors, body),
+              roles: [],
+              presentPersonas,
+            }
           : undefined,
       );
       return ended.outcome === "lost" ? stale() : tell(act, hold, ended.outcome);

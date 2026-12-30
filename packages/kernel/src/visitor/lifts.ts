@@ -211,7 +211,12 @@ function unable(policy: InstalledMap, current: MobilityState, lifter: Lifter, ob
   return tiredDenial(policy, state, lifter.person);
 }
 
-const lifterOf = (person: Holder, spaceId: SpaceId, senses: Lifter["senses"]): Lifter => ({ person, spaceId, roles: [], senses });
+const lifterOf = (person: Holder, spaceId: SpaceId, senses: Lifter["senses"]): Lifter => ({
+  person,
+  spaceId,
+  roles: [],
+  senses,
+});
 
 /** Recheck a shown load along the same path without recording discoveries for the helper. */
 function knowing(
@@ -228,7 +233,7 @@ function knowing(
   const personaId =
     person.kind === "persona" ? person.personaId : (person.objectId as string as WorldPersonaId);
   return {
-    ...lifterOf(person, spaceId,senses),
+    ...lifterOf(person, spaceId, senses),
     senses: {
       burning: senses.burning,
       crossings: [],
@@ -646,7 +651,16 @@ export function decideLiftCarried(
     const judged = judge(
       map,
       { state, possessions: holding },
-      { ...(own ? lifter : lifterOf(person, from, {burning:lifter.senses.burning,discoveries:[],crossings:[]})), roles },
+      {
+        ...(own
+          ? lifter
+          : lifterOf(person, from, {
+              burning: lifter.senses.burning,
+              discoveries: [],
+              crossings: [],
+            })),
+        roles,
+      },
       objectId,
       { kind: "crossSpace", ...crossing },
       others,
@@ -691,7 +705,7 @@ export function decideLiftCarried(
     const views = Object.fromEntries(
       travelers.map((body) => [
         visitorKey(body),
-        observedMove(policy, body, state, after, from, crossing.spaceId),
+        observedMove(policy, body, state, after, from, crossing.spaceId, "from-body"),
       ]),
     );
     return {

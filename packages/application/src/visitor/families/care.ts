@@ -150,7 +150,9 @@ export function fatalScene(state: WorldState, player: VisitorIdentity, head: big
 function consequence(act: VisitorAct, setback?: Setback) {
   const { policy, state, spaceId } = act;
   const sight = visitorRoomSight(policy, spaceId, state, act.senses);
-  const here = sight.visible ? "in " + policy.spaces.find((room) => room.id === spaceId)!.name : "here";
+  const here = sight.visible
+    ? "in " + policy.spaces.find((room) => room.id === spaceId)!.name
+    : "here";
   const history = policy.playerNeeds?.finalDeath
     ? "Everyone’s saved points will be erased. You cannot undo this death."
     : "No saved points will be erased.";
@@ -479,6 +481,7 @@ export const careFamily: VisitorFamily<"care"> = {
           confirmed.state,
           act.spaceId,
           recovery.setback.wakeSpaceId as SpaceId,
+          "from-body",
         );
       }
     }

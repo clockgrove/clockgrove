@@ -16,7 +16,7 @@ import {
   push,
   refusalWords,
 } from "./fastenings.js";
-import { type VisitorObserver, emptyVisitorSenses, type VisitorTransition } from "./knowledge.js";
+import { emptyVisitorSenses, type VisitorObserver, type VisitorTransition } from "./knowledge.js";
 import { visitorDark } from "./light.js";
 import type { CarryingMap } from "./loads.js";
 import { carriesUsable, type Possession } from "./possessions.js";

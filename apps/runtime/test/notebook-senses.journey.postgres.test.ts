@@ -78,3 +78,27 @@ it("keeps what a player finds, hears and brings about, and nothing from another 
   expect(came.about).toEqual([place]);
   expect(told).toMatchObject({ said: "Still here.", about: [{ kind: "person" }, place] });
 });
+
+it("lets a watcher see an emote by a player's held lamp", async ({ onTestFinished }) => {
+  const start = await guestWorlds(onTestFinished);
+  const { call } = await start("watched", true, undefined, {
+    policy: ({ spaces, entities }) => ({
+      spaces: spaces.map((room) => (room.id === "beacon.hall" ? { ...room, dark: true } : room)),
+      entities: entities.map((item) =>
+        item.id === "beacon.hammer" ? { ...item, light: true } : item,
+      ),
+    }),
+    refereeScript: {
+      Kindle: { kind: "act", act: { kind: "light", target: "beacon.hammer" } },
+    } as never,
+  });
+  const { token } = (await call("start_world", { key: "lamp" })).value;
+  const { invitation } = (await call("invite_to_world", { token, kind: "watch" })).value;
+  const watcher = (await call("enter_world", { invitation })).value;
+  expect(watcher.as).toBe("watch");
+  await call("shared_carry", { token, act: "pickup", thingId: "beacon.hammer" });
+  await call("shared_attempt", { token, text: "Kindle" });
+  await call("shared_emote", { token, text: "waves" });
+  const seen = (await call("shared_look", { token: watcher.token })).value;
+  expect(seen.speech).toContainEqual(expect.objectContaining({ text: "waves" }));
+});

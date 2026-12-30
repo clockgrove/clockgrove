@@ -195,7 +195,9 @@ class Known {
     this.place = (id) => {
       const space = this.#nameOf(id);
       if (!space) return undefined;
-      const name = sightless ? "Somewhere" : (this.#seen.get(id) ?? (space.dark ? DARK : space.name));
+      const name = sightless
+        ? "Somewhere"
+        : (this.#seen.get(id) ?? (space.dark ? DARK : space.name));
       return { kind: "place", id, name };
     };
   }
@@ -403,7 +405,7 @@ export async function readNotebook(
   if (since === undefined) return { version: 1, entries: [] };
   const { state } = stored.document;
   const facts = await reader.installedFacts(authorization, scope, installed);
-  const map = { ...withBrought(policy, await visitorBrought(client, caller, place, head)),facts };
+  const map = { ...withBrought(policy, await visitorBrought(client, caller, place, head)), facts };
   let account: Pick<NotebookPage, "changes" | "shows"> = {};
   if (thing !== undefined || damage) {
     const starter =

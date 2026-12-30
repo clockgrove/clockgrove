@@ -175,7 +175,7 @@ export function visitorUseLimit(
   if (!space || space.denyEntry !== undefined)
     return refuse("entry-denied", space?.denyEntry ?? "This space is unavailable to visitors.");
   for (const id of [toolId, targetId]) {
-    const denial = visitorTargetDenial(policy, state, spaceId, id, senses && { personaId, senses });
+    const denial = visitorTargetDenial(policy, state, spaceId, id, { personaId, senses });
     if (denial) return denial;
   }
   if (use !== "strike" && use !== "pry" && use !== "open" && use !== "consume")

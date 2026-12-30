@@ -4,7 +4,6 @@
 //   conserved event or not at all, and an offer ends by the world's time or once its goods are gone,
 //   which the residents it was between are told of. Trade and division count committed hands as pickup does.
 
-import {emptyVisitorSenses} from "../src/visitor/knowledge.js";
 import type { ObjectId, SimTimeMs, WorldPersonaId } from "@clockgrove/contracts";
 import {
   applyGameFact,
@@ -31,6 +30,7 @@ import {
 } from "../src/index.js";
 import { possessionOf } from "../src/visitor/bodies.js";
 import { decideVisitorAmount, mostVisitorAmount } from "../src/visitor/families/amounts.js";
+import { emptyVisitorSenses } from "../src/visitor/knowledge.js";
 import { decideVisitorMobility } from "../src/visitor/mobility.js";
 import type { InstalledMap } from "../src/visitor/possessions.js";
 import { executeWorldKernel } from "../src/world.js";
@@ -423,7 +423,8 @@ it.each([
       personaId: "ada" as WorldPersonaId,
       spaceId: body.spaceId,
       roles: [],
-      senses:emptyVisitorSenses, presentPersonas: ["ben" as WorldPersonaId],
+      senses: emptyVisitorSenses,
+      presentPersonas: ["ben" as WorldPersonaId],
       policy: map,
     };
     const gift = decideVisitorMobility(
@@ -745,7 +746,8 @@ it.each(["steady", "steady without carrying", "lift", "free"])(
       personaId: "ada" as WorldPersonaId,
       spaceId: body.spaceId,
       roles: [],
-      senses:emptyVisitorSenses, presentPersonas: [],
+      senses: emptyVisitorSenses,
+      presentPersonas: [],
     };
     const loose = (objectId: string) => ({
       ...near,
