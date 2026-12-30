@@ -94,7 +94,7 @@ test("framing, timing and repeatable drawing", async () => {
   console.log("Startup through invalid draw", start.ms, "ms. One PNG", draw.ms, "ms.");
   assert.equal(
     draw.meta.alt,
-    "You are in Long cave, by lantern light. Ways out: north to Bat hall. Here: Coin, Coin, Rope. You carry: Lantern (lit). With you: no one.",
+    "You are in Long cave, in the light. Ways out: north to Bat hall. Here: Coin, Coin, Rope. You carry: Lantern (lit). With you: no one.",
   );
   assert.equal((await sharp(draw.bytes).metadata()).format, "png");
   assert.deepEqual((await invoke("draw", { answer }, undefined, "isolated")).stdout, draw.stdout);
@@ -111,7 +111,7 @@ const cases = [
         format: "jpeg",
       });
       const info = await sharp(styled.bytes).metadata();
-      assert.deepEqual([info.width, info.height, info.format], [640, 420, "jpeg"]);
+      assert.deepEqual([info.width, info.height, info.format], [640, 446, "jpeg"]);
       const strip = await invoke("draw", {
         panels: Array.from({ length: 6 }, (_, turn) => ({ ...answer, turn })),
         format: "webp",
@@ -209,7 +209,7 @@ const cases = [
         Int16Array.from({ length: 240000 }, (_, i) => Math.round(8000 * Math.sin(i / 10))),
       );
       const sounds = Object.fromEntries(
-        ["dark", "daylight", "lantern"].map((light) => ["light." + light, light + ".wav"]),
+        ["dark", "daylight", "illuminated"].map((light) => ["light." + light, light + ".wav"]),
       );
       const clip = await invoke("sound", {
         kind: "clip",
@@ -225,7 +225,7 @@ const cases = [
           ),
         },
       });
-      assert.equal(clip.meta.transcript[0].words, "You are in Long cave, by lantern light.");
+      assert.equal(clip.meta.transcript[0].words, "You are in Long cave, in the light.");
       assert.ok(clip.bytes.length);
       const bed = await invoke("sound", ambience);
       assert.equal(bed.meta.transcript[0].name, "Long cave: wind.");

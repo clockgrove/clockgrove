@@ -1,7 +1,7 @@
 // Draws the record as SVG. The bytes depend only on the record and the look file's pieces, so the
 // same record always gives the same picture (docs/adr/2026-12-23-media-factory-svg-pictures.md).
 import { visibleLines } from "@clockgrove/client";
-import type { PaintingScene } from "@clockgrove/contracts";
+import { type PaintingScene, picturePiece, pictureStates } from "@clockgrove/contracts";
 import { changes, changesIn, LIGHT, person, seen } from "./alt.js";
 import type { Look, Piece, Point } from "./look.js";
 import { lightCategory, type SeenPerson, type SeenThing, type View } from "./view.js";
@@ -30,6 +30,17 @@ export function svg(width: number, height: number, body: readonly string[]): str
 
 export function label(x: number, y: number, words: string, anchor = "middle", size = 14): string {
   return `<text x="${x}" y="${y}" font-family="sans-serif" font-size="${size}" text-anchor="${anchor}" fill="#000000">${xmlText(words)}</text>`;
+}
+
+function stateLines(view: View, scene?: PaintingScene): string[] {
+  if (!scene) return visibleLines(view);
+  const lines = (name: string, states?: readonly string[]) =>
+    (states ?? []).map((words) => `${name}: ${words}`);
+  return [
+    ...lines(scene.place, scene.states),
+    ...scene.things.flatMap(({ states }, index) => lines(view.things[index]!.name, states)),
+    ...scene.people.flatMap(({ name, states }) => lines(name, states)),
+  ];
 }
 
 /** Draws with the world's look file, or undefined when the current place is not in it. */
@@ -75,7 +86,24 @@ function styled(
     }
     for (const name of near) place(name, centre(look.places.get(name)?.at), "place.near");
   }
-  place(view.place, at, scene?.placePiece ?? `place.${lightCategory(view.light)}`);
+  const keys = new Set(look.pieces.keys());
+  const art = (kind: SeenPerson["kind"] | "thing" | "place", id: string, lit?: boolean) =>
+    picturePiece(
+      keys,
+      kind,
+      id,
+      pictureStates(
+        (view.visibleFacts ?? []).filter(
+          ({ subject }) => subject === (kind === "place" ? "here" : id),
+        ),
+        lit,
+      ),
+      kind !== "place" && look.families && Object.hasOwn(look.families, id)
+        ? look.families[id]
+        : undefined,
+      lightCategory(view.light),
+    );
+  place(view.place, at, scene?.placePiece ?? art("place", view.spaceId ?? ""));
   const token = (key: string, slot: Point, isNew: boolean | undefined) => {
     body.push(image(piece(key), slot, look.token));
     if (isNew)
@@ -89,30 +117,33 @@ function styled(
   };
   const relative = ([dx, dy]: Point): Point => [at[0] + dx, at[1] + dy];
   const thingKey = (entry: SeenThing) =>
-    scene
-      ? scene.things[Number(entry.id)]!.piece
-      : entry.lit === true
-        ? "thing.lit"
-        : look.pieces.has(`thing:${entry.id}`)
-          ? `thing:${entry.id}`
-          : "thing";
+    scene ? scene.things[Number(entry.id)]!.piece : art("thing", entry.id, entry.lit);
   const row = <T extends { new?: true }>(
     entries: readonly T[],
     slots: readonly Point[],
     key: (entry: T, index: number) => string,
     unseen = 0,
+    overflow = slots.at(-1),
   ) => {
     entries.slice(0, slots.length).forEach((entry, index) => {
       token(key(entry, index), slots[index] as Point, entry.new);
     });
     const more = Math.max(0, entries.length - slots.length) + unseen;
-    const last = slots.at(-1);
-    if (more > 0 && last !== undefined)
-      body.push(label(last[0] + look.token[0], last[1] + 5, `+${more}`, "start"));
+    if (more > 0 && overflow !== undefined)
+      body.push(label(overflow[0] + look.token[0], overflow[1] + 5, `+${more}`, "start"));
   };
-  // A holder may lie here or be carried, so it is looked for in both rows, loose things first: a
-  // group's handle can name a loose thing and a held one.
   const entries = [...view.things, ...view.carried];
+  const fixed = new Map<SeenThing, Point>();
+  for (const entry of view.things) {
+    const spot = scene
+      ? scene.things[Number(entry.id)]!.spot
+      : look.spots && Object.hasOwn(look.spots, entry.id)
+        ? look.spots[entry.id]
+        : undefined;
+    if (spot) fixed.set(entry, relative(spot));
+  }
+  const occupied = [...fixed.values()];
+  // A group handle can name both loose and held things across the two rows. Prefer loose holders.
   const holders = new Map<string, SeenThing>();
   for (const entry of [...entries.filter((e) => !e.holder), ...entries.filter((e) => e.holder)])
     if (!holders.has(entry.id)) holders.set(entry.id, entry);
@@ -120,6 +151,7 @@ function styled(
   const bottom = (entry: SeenThing): SeenThing => {
     const passed = new Set([entry]);
     for (let at = entry; ; ) {
+      if (fixed.has(at)) return at;
       const holder = at.holder && holders.get(at.holder.id);
       // Holders under one group's handle can lead back to themselves.
       if (holder === undefined || passed.has(holder)) return at;
@@ -134,14 +166,28 @@ function styled(
    */
   const things = (listed: readonly SeenThing[], slots: readonly Point[]) => {
     const own = listed.filter((entry) => roots.get(entry) === entry);
-    const at = new Map(own.slice(0, slots.length).map((entry, index) => [entry, slots[index]!]));
+    const at = new Map<SeenThing, Point>();
+    const loose = own.filter((entry) => !fixed.has(entry));
+    for (const entry of own) {
+      const point = fixed.get(entry);
+      if (!point) continue;
+      at.set(entry, point);
+      token(thingKey(entry), point, entry.new);
+    }
+    const available = slots.filter(
+      ([x, y]) =>
+        !occupied.some(
+          ([fx, fy]) => Math.abs(x - fx) < look.token[0] && Math.abs(y - fy) < look.token[1],
+        ),
+    );
+    loose.slice(0, available.length).forEach((entry, index) => at.set(entry, available[index]!));
     const held = entries.filter((entry) => {
       const root = roots.get(entry)!;
       return root !== entry && own.includes(root);
     });
     const unseen = held.filter((entry) => !at.has(roots.get(entry)!)).length;
     // The holders first, so a held thing is drawn over its holder.
-    row(own, slots, thingKey, unseen);
+    row(loose, available, thingKey, unseen, available.at(-1) ?? slots.at(-1));
     const stacked = new Map<SeenThing, number>();
     for (const entry of held) {
       const root = roots.get(entry)!;
@@ -152,10 +198,8 @@ function styled(
       token(thingKey(entry), [base[0], base[1] - (look.token[1] >> 1) * height], entry.new);
     }
   };
-  row(
-    view.people,
-    look.slots.people.map(relative),
-    (person: SeenPerson, index) => scene?.people[index]?.piece ?? `person.${person.kind}`,
+  row(view.people, look.slots.people.map(relative), (person: SeenPerson, index) =>
+    scene ? (scene.people[index]!.piece ?? `person.${person.kind}`) : art(person.kind, person.id),
   );
   if (!scene) token("you", relative(look.slots.you), false);
   things(view.things, look.slots.things.map(relative));
@@ -163,7 +207,15 @@ function styled(
   const captions =
     captionChanges && view.since ? changesIn(view.since, view.light, view.lightWords) : [];
   const details = [
-    ...visibleLines(view),
+    ...(!scene && view.lightWords ? [view.lightWords] : []),
+    ...stateLines(view, scene),
+    ...entries
+      .filter(
+        (entry) =>
+          entry.lit !== undefined &&
+          !view.visibleFacts?.some((s) => s.subject === entry.id && s.fact === "lit"),
+      )
+      .map(seen),
     ...(captions.length ? [`Since your last look: ${captions.join(", ")}`] : []),
   ];
   if (details.length > 0) {
@@ -258,7 +310,7 @@ const wayWords = ({ exit, to }: View["ways"][number]) =>
  * The plain labelled map: the place, its light, its ways out, what is here and carried. Every text
  * is wrapped to the room it has and the boxes and picture grow to hold it, so none reaches an edge.
  */
-export function plainMap(view: View, sceneOnly = false): string {
+export function plainMap(view: View, sceneOnly = false, scene?: PaintingScene): string {
   const free = new Map(SPOTS);
   const placed: [Line[], readonly [number, 0 | 1 | 2]][] = [];
   const rest: View["ways"][number][] = [];
@@ -285,7 +337,7 @@ export function plainMap(view: View, sceneOnly = false): string {
   const held = view.things.filter((entry) => entry.holder);
   const here = full ? [...held, ...view.things.filter((entry) => !entry.holder)] : view.things;
   const shown = full ? here.slice(0, HERE_LINES - 1) : here;
-  const below = full ? held.slice(shown.length) : [];
+  const below = here.slice(shown.length).filter((entry) => entry.holder || entry.lit !== undefined);
   const more = here.length - shown.length - below.length;
   const inner = PLACE_WIDTH - 12;
   const place: Line[] = [
@@ -331,7 +383,7 @@ export function plainMap(view: View, sceneOnly = false): string {
           `You carry: ${view.carried.length === 0 ? "nothing" : view.carried.map(seen).join(", ")}`,
         ]),
     `With you: ${view.people.length === 0 ? "no one" : view.people.map(person).join(", ")}`,
-    ...visibleLines(view),
+    ...stateLines(view, scene),
     ...(view.since === undefined ? [] : [`Since your last look: ${changes(view)}`]),
   ].flatMap((words) => lined(words, WIDTH - 2 * EDGE, 14));
   const bottom = tops[2] + rows[2] + 8;
@@ -354,10 +406,9 @@ export function sceneLayout(scene: PaintingScene, look: Look | undefined) {
       exit,
       ...(look?.places.has(scene.place) && look.places.has(exit) && { to: exit }),
     })),
-    things: scene.things.map(({ name, lit, count, holder }, index) => ({
+    things: scene.things.map(({ name, count, holder }, index) => ({
       id: String(index),
       name: count ? `${name} ×${count}` : name,
-      ...(lit !== undefined && { lit }),
       ...(holder !== undefined && {
         holder: { name: holder, id: String(scene.things.findIndex((t) => t.name === holder)) },
       }),
@@ -365,7 +416,7 @@ export function sceneLayout(scene: PaintingScene, look: Look | undefined) {
     people: scene.people.map((p) => ({ ...p, id: p.name })),
     carried: [],
   };
-  return (look && styled(view, look, false, scene)) ?? plainMap(view, true);
+  return (look && styled(view, look, false, scene)) ?? plainMap(view, true, scene);
 }
 
 const THREADS = {

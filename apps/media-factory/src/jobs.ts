@@ -95,7 +95,7 @@ async function picture(
     }
     if (body.panels !== undefined) {
       const { stripMoments } = await import("./picture/painting.js");
-      const moments = stripMoments({ panels: body.panels, before: body.before });
+      const moments = stripMoments({ panels: body.panels, before: body.before }, look?.facts);
       if (typeof moments === "string") return { error: moments };
       return render(
         moments.map(({ view }) => ({ svg: draw(view, look), alt: altText(view) })),

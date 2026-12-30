@@ -9,6 +9,7 @@ import { failed, type Outcome, succeed, usage } from "../../simulator/cli/envelo
 import { fromText } from "../../simulator/cli/from-text.js";
 import type { CheckMadeGame } from "../../simulator/cli/make-world.js";
 import { readingOption } from "../../simulator/cli/reading.js";
+import { lookCoverage } from "./look-coverage.js";
 import { accountAction } from "./play-account.js";
 import { actionScope, choices, command, type Step, steps, type ToolStep } from "./play-actions.js";
 import { PlayBranches } from "./play-branches.js";
@@ -803,14 +804,18 @@ async function checkText(options: Options): Promise<Outcome> {
 export function livingCommands(commands: Map<string, CommandSpec>, playSteps: PlaySteps) {
   commands.set("pack visible", {
     options: ["--pack"],
+    optional: ["--look"],
     run: (options) =>
       readingOption("--pack", async () => {
         const { policy, state, environment } = await visitorPack(optionValue(options, "--pack"));
-        return succeed({
+        const visible = {
           visitor: visitorVocabulary(policy),
           things: thingVocabulary(policy, state),
           places: placeVocabulary(policy, state, environment),
-        });
+        };
+        const file = options["--look"];
+        if (file === undefined) return succeed(visible);
+        return lookCoverage(file, visible, state);
       }),
   });
   commands.set("pack make", makeCommand);

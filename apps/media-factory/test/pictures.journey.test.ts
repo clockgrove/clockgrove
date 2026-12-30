@@ -78,7 +78,7 @@ describe("pictures of what a visitor perceives", () => {
       short: "Charts",
       sign: "sign.gallery",
     });
-    expect(look?.pieces.get("thing.lit")?.type).toBe("image/svg+xml");
+    expect(look?.pieces.get("thing@lit=lit")?.type).toBe("image/svg+xml");
     expect(await readLook(here("fixtures/pictures"))).toBeUndefined();
     const json = JSON.parse(await readFile(`${styleDir("ink")}/look.json`, "utf8"));
     const read = (path: string) => readFile(`${styleDir("ink")}/${path}`);
@@ -94,6 +94,7 @@ describe("pictures of what a visitor perceives", () => {
     const made = pictures.picture(ada1, ada0);
     if (typeof made === "string") throw new Error(made);
     expect(made.view).toEqual({
+      spaceId: "beacon.hall",
       place: "Lighthouse hall",
       light: "daylight",
       ways: [
@@ -210,7 +211,7 @@ describe("pictures of what a visitor perceives", () => {
       );
     // Bo took the hammer from in front of them: it is not new to Bo.
     expect(await carried(took.svg)).toEqual([["thing", 40, 390]]);
-    expect(await carried(lit.svg)).toEqual([["thing.lit", 40, 390]]);
+    expect(await carried(lit.svg)).toEqual([["thing@lit=lit", 40, 390]]);
     expect((await readBack(took.svg, "ink")).filter(([key]) => key === "thing")).toHaveLength(9);
   });
 
@@ -240,7 +241,7 @@ describe("pictures of what a visitor perceives", () => {
       // Every short name drawn stands for a place the alt text names.
       const shortNames = { Hall: "Lighthouse hall", Charts: "Chart gallery", Oil: "Oil store" };
       for (const [, words] of (await readBack(made.svg, "ink")).filter(([key]) => key === "text"))
-        expect(made.alt).toContain(shortNames[words as keyof typeof shortNames]);
+        expect(made.alt).toContain(shortNames[words as keyof typeof shortNames] ?? String(words));
       const plain = createPictures(undefined).picture(answer, before);
       if (typeof plain === "string") throw new Error(plain);
       for (const [, words] of await readBack(plain.svg))
@@ -271,7 +272,7 @@ describe("pictures of what a visitor perceives", () => {
       expect(scene.light).toBe("illuminated");
       const { prompt } = await paintRequest(scene, undefined);
       expect(prompt.split("\n")[0]).toBe(`Paint this one moment of a game, ${words}.`);
-      if (entities.length) expect(prompt).toContain('labelled "OpalFlame", a light, burning');
+      if (entities.length) expect(prompt).toContain('labelled "OpalFlame", with captions ["lit"]');
       else expect(prompt).not.toContain("labelled");
     }
   });
