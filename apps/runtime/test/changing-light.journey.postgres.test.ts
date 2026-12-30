@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 25
-// test-claim: Guests see night fall in the country house and see the lamp restore light once.
+// test-claim: Guests see night fall in the country house and see the lamp restore light once. Rain puts out an exposed electric lamp.
 // test-reason: The living guest feed replays the shared clock and each visitor's acts from PostgreSQL.
 import { expect, it, type TestContext } from "vitest";
 import { hall, journey, hammer as lamp } from "./living-play.js";
@@ -58,4 +58,36 @@ it("keeps a silent dawn out of a sound-only feed", async (ctx) => {
   expect(dawn.look.light).toBe("ambient");
   expect(dawn.perceived).toContain("Keeper moves about.");
   expect(notices(dawn.perceived)).toEqual([]);
+});
+
+it("rain puts out a water-sensitive electric lamp without material rules", async (ctx) => {
+  const { act } = await journey(ctx, {
+    facts: [],
+    behavior: {
+      environment: {
+        schemaVersion: 1,
+        dayLengthMs: 86_400_000n,
+        phases: [{ name: "day", startMs: 0n, lightBand: "bright" }],
+        wetThreshold: 3000,
+        discomfortThreshold: 6000,
+        weatherSegments: [
+          { durationMs: 120_000n, rainIntensity: 0, temperatureBand: "mild" },
+          { durationMs: 60_000n, rainIntensity: 5000, temperatureBand: "mild" },
+        ],
+      },
+    },
+    policy: ({ spaces, entities }) => ({
+      livingOnly: true,
+      actLengths: { light: 0 },
+      spaces: spaces.map((room) => (room.id === hall ? { ...room, dark: true } : room)),
+      entities: entities.map((item) =>
+        item.id === lamp
+          ? { ...item, name: "Lamp", light: { flame: false, heat: false, waterSensitive: true } }
+          : item,
+      ),
+    }),
+  });
+  expect((await act({ kind: "light", target: lamp })).light).toBe("illuminated");
+  const after = await act(minute);
+  expect(after.light).toBe("dark");
 });

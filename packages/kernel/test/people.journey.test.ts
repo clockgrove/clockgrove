@@ -284,6 +284,15 @@ it("uses a light’s flame for ignition, heat for warmth and water sensitivity f
     segments: [[24000, 10000, "mild"]],
   });
   const behavior = base.template.pack.pack.policy;
+  const lampOnly = initialWorldElements(
+    { entities: [{ id: lamp, waterSensitiveLight: true }] },
+    0n,
+    behavior.decisionIntervalMs,
+  );
+  expect(lampOnly?.fuels).toEqual([{ id: lamp, sealed: [], declared: false, unburnable: false }]);
+  expect(
+    initialWorldElements({ entities: [{ id: lamp }] }, 0n, behavior.decisionIntervalMs),
+  ).toBeUndefined();
   const elements = initialWorldElements(
     {
       entities: [lamp, cup, loom].map(thing),

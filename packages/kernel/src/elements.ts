@@ -87,7 +87,11 @@ function value(facts: readonly ElementFact[], subject: string, fact: string) {
 }
 
 interface ElementPolicy {
-  readonly entities: readonly { readonly id: string; readonly material?: string }[];
+  readonly entities: readonly {
+    readonly id: string;
+    readonly material?: string;
+    readonly waterSensitiveLight?: boolean;
+  }[];
   readonly amounts?: AmountsPolicy;
   readonly facts?: readonly ElementFact[];
   readonly elementClasses?: readonly {
@@ -110,8 +114,9 @@ export function turnElementRules(
 }
 
 /**
- * The pack's element rules, or undefined when no thing has a known material, a capacity or a
- * state. An unknown material is left alone; `bodies`, the game's characters, are no things.
+ * The pack's element rules, or undefined when no thing has a known material, a capacity,
+ * a water-sensitive light or a state. An unknown material is left alone.
+ * `bodies`, the game's characters, are no things.
  * What the game's own rules protect (`fireproof`) never burns, not even from the start.
  */
 export function elementRules(
@@ -153,14 +158,21 @@ function compileElements(
   const declared = new Set<string>();
   const things: Record<string, ThingElements> = {};
   const tracked: string[] = [];
-  for (const { id, material: physical } of policy.entities) {
+  for (const { id, material: physical, waterSensitiveLight } of policy.entities) {
     if (bodies.has(id)) continue;
     const material = value(facts, id, "material") ?? physical;
     const kind = typeof material === "string" ? elementOf(material) : undefined;
     const holds = value(facts, id, "capacity");
     const wetness = value(facts, id, "wetness") as Wetness | undefined;
     let heat = value(facts, id, "heat") as Heat | undefined;
-    if (!kind && holds === undefined && wetness === undefined && heat === undefined) continue;
+    if (
+      !waterSensitiveLight &&
+      !kind &&
+      holds === undefined &&
+      wetness === undefined &&
+      heat === undefined
+    )
+      continue;
     tracked.push(id);
     if (kind) materials.set(id, kind);
     if (typeof holds === "number") capacity.set(id, holds);

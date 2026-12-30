@@ -67,6 +67,7 @@ type WorldElementSource = Omit<Parameters<typeof elementRules>[0], "entities"> &
     readonly id: string;
     readonly material?: string;
     readonly protected?: boolean;
+    readonly waterSensitiveLight?: boolean;
   }[];
 };
 
@@ -117,6 +118,7 @@ function compileElements(
     source.amounts?.materials?.length ||
     dynamic ||
     source.fire ||
+    source.entities.some((item) => item.waterSensitiveLight) ||
     source.facts?.some(({ fact, value }) =>
       fact === "material"
         ? typeof value === "string" && hasMaterial(value, source.amounts)
