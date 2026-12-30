@@ -1,7 +1,8 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a world
 // test-seconds: 1
-// test-claim: Reduced sight tells height. Visible marks and tracks on arrival can explain an earlier sound.
+// test-claim: Reduced sight tells height. Marks and tracks seen on arrival, or when a dark room is lit, can explain
+//   an earlier sound.
 import { DEFAULT_DEED_POLICY, type ObjectId } from "@clockgrove/contracts";
 import { DEFAULT_BELIEF_POLICY, reviseWorldBeliefs } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
@@ -175,6 +176,37 @@ it("suspects a forced door after rain without inventing a height or a face", asy
   });
   expect(marks?.[0]?.deed).not.toHaveProperty("doer");
 });
+
+it.each(["lit", "carried"])(
+  "shows the marks to a resident in the dark when a lamp is %s",
+  async (how) => {
+    const lamp = "beacon.hammer";
+    const world = await living(
+      (policy) => ({
+        ...policy,
+        spaces: policy.spaces.map((room) => (room.id === hall ? { ...room, dark: true } : room)),
+        entities: policy.entities.map((one) => (one.id === lamp ? { ...one, light: true } : one)),
+        fastenings: [{ id: "lid", kind: "latch", on: { entityId: chest }, withstands: 1 }],
+      }),
+      [],
+      {},
+      { ...PERCEPTION, deeds: DEFAULT_DEED_POLICY },
+    );
+    await world.join("ada");
+    await world.act("ada", "visitor.mobility", { action: { kind: "pickup", objectId: lamp } });
+    const light = { action: { kind: "light", target: lamp } };
+    expect((await world.act("ada", "visitor.force", { target: chest })).refusal).toBeUndefined();
+    let shown = await world.act("ada", "visitor.sense", light);
+    if (how === "carried") {
+      await world.act("ada", "visitor.move", { exit: "north" });
+      shown = await world.act("ada", "visitor.move", { exit: "south" });
+    }
+    const found = shown.append.perceptions?.perceptions?.filter((one) => one.deeds) ?? [];
+    expect(found.map(({ draft, deeds }) => [draft.actorId, deeds])).toMatchObject([
+      [master, [{ kind: "forced", confidence: 6000, deed: { source: "trace", thingId: chest } }]],
+    ]);
+  },
+);
 
 it("joins a distant sound to the force marks on arrival without inventing a face", async () => {
   const { investigation } = await visit(true);

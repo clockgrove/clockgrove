@@ -9,7 +9,7 @@
   },
   "packageManager": "pnpm@12.31.0",
   "scripts": {
-    "check": "pnpm check:repo && turbo run check --cache-dir=.turbo/cache --concurrency=4",
+    "check": "pnpm check:repo && node scripts/check-types.mjs && turbo run check --cache-dir=.turbo/cache --concurrency=4 -- --checked-together",
     "check:affected": "node scripts/check-affected.mjs",
     "check:repo": "node scripts/repository-checks.mjs",
     "repo:accounting": "node scripts/repository-checks.mjs accounting",
@@ -19,7 +19,7 @@
     "repo:commands": "node scripts/repository-checks.mjs commands",
     "repo:compiler": "node scripts/repository-checks.mjs compiler",
     "repo:contracts": "node scripts/repository-checks.mjs contracts",
-    "repo:dependencies": "depcruise --config dependency-cruiser.config.mjs packages",
+    "repo:dependencies": "depcruise --config dependency-cruiser.config.mjs packages && node tests/dependency-boundaries/imports.mjs",
     "repo:determinism": "node scripts/repository-checks.mjs determinism",
     "repo:environment": "node scripts/repository-checks.mjs environment",
     "repo:features": "node scripts/repository-checks.mjs features",

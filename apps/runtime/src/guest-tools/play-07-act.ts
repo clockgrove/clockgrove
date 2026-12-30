@@ -45,10 +45,14 @@ for (const name of ["fasten", "unfasten", "force"]) {
       name === "force"
         ? "Force a way or thing, optionally with a pry tool."
         : name === "fasten"
-          ? "Fasten a way or thing."
+          ? "Fasten a way or thing, with its word when a word fastens it."
           : "Unfasten a way or thing.",
-    properties: { target: text, ...(name === "force" && { toolId: text }) },
-    optional: name === "force" ? ["toolId"] : [],
+    properties: {
+      target: text,
+      ...(name === "force" && { toolId: text }),
+      ...(name === "fasten" && { word: { ...text, maxLength: 512 } }),
+    },
+    optional: name === "force" ? ["toolId"] : name === "fasten" ? ["word"] : [],
     run: (shared, { token, ...fields }) => shared.act(String(token), name, fields),
   });
 }

@@ -139,10 +139,69 @@ export async function hummingCaveSource() {
   source.manifest.policies.push(
     baseline.manifest.policies.find((entry: Json) => entry.path === behavior),
   );
+  const mode = "clockgrove.conversation-mode";
+  source.manifest.components.push({ type: mode, version: 1 });
+  await update(source, "archetypes", "archetypes/resident.json", {
+    components: { [mode]: { type: mode, version: 1, state: { mode: "interpreted" } } },
+    id: "cave.resident",
+    traits: [],
+    version: 1,
+  });
+  const shelf = decodeResource(source.resources["actors/shelf.json"]!, "actors/shelf.json") as Json;
+  await update(source, "actors", "actors/hermit.json", {
+    ...shelf,
+    archetype: { id: "cave.resident", version: 1 },
+    id: "cave.hermit",
+  });
+  const senses = "policies/perception.json";
+  source.resources[senses] = encodeResource({
+    type: "clockgrove.perception-policy",
+    schemaVersion: 1,
+    actors: ["cave.hermit"],
+    modality: "sight",
+    modalities: {},
+    policy: {
+      version: 3,
+      access: [],
+      attention: [],
+      modalities: [
+        { modality: "sight", range: 1000 },
+        { modality: "sound", range: 1000 },
+      ],
+      occlusions: [],
+      subscribers: [],
+      viewers: [],
+    },
+  });
+  source.manifest.policies.push({
+    id: "cave.perception",
+    path: senses,
+    sha256: await sha256Hex(source.resources[senses]!),
+    version: 1,
+  });
   const home = { is: "thing-inside", thing: "cave.stone", container: "cave.shelf" };
   return editVisitorPolicy(source, (policy) => ({
     ...policy,
     livingOnly: true,
+    entities: [
+      ...policy.entities,
+      {
+        id: "cave.hermit",
+        name: "hermit",
+        article: "the",
+        description: "She sits by the shelf with one ear to the rock.",
+        unavailable: "Put the stone on my shelf, and I'll sleep again.",
+        manner: {
+          knew: [
+            { question: "Where is the stone?", answer: "In the seep. It hides from any light." },
+          ],
+        },
+      },
+    ],
+    mobility: {
+      ...policy.mobility!,
+      archetypes: [...policy.mobility!.archetypes, { id: "cave.resident", mobility: "anchored" }],
+    },
     sharedGuests: true,
     maximumPlayers: 2,
     standingSounds: [{

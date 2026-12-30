@@ -68,7 +68,8 @@ REVOKE ALL ON FUNCTION clockgrove.settle_making(text,text,uuid,bigint,text,boole
 CREATE FUNCTION clockgrove.begin_world_media(t text,w text,player text,kind text,m text,
   job uuid,allowance bigint,reserve bigint,automatic boolean,shown text[] DEFAULT '{}', sources text[] DEFAULT '{}')
 RETURNS TABLE(status text, result bytea) LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
-DECLARE town text := clockgrove.governing_world(t,w); active boolean; was_busy boolean;
+DECLARE town text := clockgrove.governing_world(t,w); active boolean; was_busy boolean; bill bigint; prior uuid;
+  abandoned bigint; charged numeric;
 BEGIN
   IF clockgrove.runtime_can_access(t,'operator_evidence') IS NOT TRUE
      OR clockgrove.runtime_principal_id() IS DISTINCT FROM 'system:world:' || w
@@ -108,11 +109,18 @@ BEGIN
   INSERT INTO clockgrove.rerun_budgets(tenant_id,world_id,purpose,limit_microusd)
     VALUES(t,town,'media',allowance)
     ON CONFLICT (tenant_id,world_id,purpose) DO UPDATE SET limit_microusd=excluded.limit_microusd;
+  -- Until expiry a late settlement can still refund the hold. Only charge
+  -- failures for pending sounds removed here, under the same lock as settlement.
+  SELECT count(*),sum(ceiling) INTO abandoned,charged FROM clockgrove.world_media
+    WHERE tenant_id=t AND world_id=w AND expires_at<=now() AND medium='sound' AND pending;
   DELETE FROM clockgrove.world_media WHERE tenant_id=t AND world_id=w AND expires_at<=now();
+  IF abandoned>0 THEN
+    PERFORM clockgrove.count_media(t,town,'sound','failed',charged,'',abandoned);
+  END IF;
   -- Cover the 190s factory deadline plus startup and settlement. A lost host
   -- must not prevent an explicit retry forever or permit an automatic retry.
-  SELECT frame, busy, pending AND NOT superseded AND reserved_at > clock_timestamp() - interval '5 minutes'
-    INTO result, was_busy, active FROM clockgrove.world_media
+  SELECT frame, busy, spent, dispatch, pending AND NOT superseded AND reserved_at > clock_timestamp() - interval '5 minutes'
+    INTO result, was_busy, bill, prior, active FROM clockgrove.world_media
     WHERE tenant_id=t AND world_id=w AND holder=player AND medium=kind AND moment=m AND expires_at IS NULL;
   IF FOUND AND cardinality(shown)>0 THEN
     -- Two recordings can have identical words and therefore the same frame.
@@ -121,6 +129,10 @@ BEGIN
         AND expires_at IS NULL AND NOT things @> shown;
   END IF;
   IF was_busy IS NOT NULL AND NOT was_busy AND result IS NULL AND (automatic OR active) THEN
+    IF kind='sound' AND NOT automatic THEN
+      UPDATE clockgrove.world_media SET joins=joins+1 WHERE tenant_id=t AND world_id=w AND dispatch=prior;
+      PERFORM clockgrove.count_media(t,town,'sound','joined',0);
+    END IF;
     status := CASE WHEN automatic THEN 'attempted' ELSE 'pending' END;
     RETURN QUERY SELECT status, result;
     RETURN;
@@ -129,6 +141,9 @@ BEGIN
     WHERE tenant_id=t AND world_id=w AND holder=player AND medium=kind AND pending AND NOT superseded;
   IF result IS NOT NULL THEN
     status := 'kept';
+    IF kind='sound' THEN
+      PERFORM clockgrove.count_media(t,town,'sound','shelf',bill);
+    END IF;
   ELSE
     status := clockgrove.reserve_making(t,town,job,reserve);
     IF status='reserved' THEN
@@ -150,7 +165,7 @@ GRANT EXECUTE ON FUNCTION clockgrove.begin_world_media(text,text,text,text,text,
 
 CREATE FUNCTION clockgrove.finish_world_media(t text,w text,job uuid,cost bigint,answer bytea,refusal text)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
-DECLARE held bigint; dropped boolean; town text; was_busy boolean := coalesce(refusal='busy',false);
+DECLARE k text; joined bigint; bill bigint; held bigint; dropped boolean; town text; was_busy boolean := coalesce(refusal='busy',false);
 BEGIN
   IF clockgrove.runtime_can_access(t,'operator_evidence') IS NOT TRUE
      OR clockgrove.runtime_principal_id() IS DISTINCT FROM 'system:world:' || w THEN
@@ -166,8 +181,14 @@ BEGIN
     expires_at=CASE WHEN refusal IS NOT NULL AND answer IS NULL THEN now() ELSE expires_at END,
     frame=CASE WHEN NOT superseded THEN answer END
     WHERE tenant_id=t AND world_id=w AND dispatch=job AND pending AND (expires_at IS NULL OR expires_at>now())
-    RETURNING ceiling,superseded INTO held,dropped;
+    RETURNING ceiling,superseded,medium,joins,spent INTO held,dropped,k,joined,bill;
   IF NOT FOUND THEN RETURN false; END IF;
+  IF k='sound' AND NOT was_busy THEN
+    PERFORM clockgrove.count_media(t,town,k,CASE WHEN answer IS NULL THEN 'failed' ELSE 'made' END,bill);
+    IF joined>0 AND answer IS NOT NULL AND NOT dropped THEN
+      PERFORM clockgrove.count_media(t,town,k,'joined',bill::numeric*joined,'',0);
+    END IF;
+  END IF;
   PERFORM clockgrove.settle_making(t,town,job,
     CASE WHEN cost BETWEEN 0 AND held THEN held-cost ELSE 0 END,refusal,answer IS NOT NULL);
   RETURN NOT dropped;

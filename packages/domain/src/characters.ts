@@ -22,13 +22,23 @@ export interface Exchange {
   readonly until: SimTimeMs;
 }
 
+/** The latest wrong of one player that a resident has warned others of. */
+export interface WarnedOf {
+  readonly personaId: string;
+  readonly at: number;
+  readonly atRevision?: number;
+}
+
 /** What a character does of its own accord, and the exchanges it is held by. */
 export type CharacterEventData =
   | Readonly<{
       type: "character.turned";
       payload: Readonly<{ objectId: ObjectId; towardId: ObjectId }>;
     }>
-  | Readonly<{ type: "character.called"; payload: Readonly<{ objectId: ObjectId; text: string }> }>
+  | Readonly<{
+      type: "character.called";
+      payload: Readonly<{ objectId: ObjectId; text: string; warned?: WarnedOf }>;
+    }>
   /** Said in the room the character leaves; `character.arrived` follows it in the same command. */
   | Readonly<{
       type: "character.left";
@@ -180,9 +190,14 @@ export function reduceCharacterEvent(
       if (findEntity(entities, event.payload.towardId) === undefined)
         fail("towardId", "does not reference a declared entity");
       return kept;
-    case "character.called":
-      if (!isCharacterText(event.payload.text)) fail("text", "expected a line of text");
-      return kept;
+    case "character.called": {
+      const { text, warned } = event.payload;
+      if (!isCharacterText(text)) fail("text", "expected a line of text");
+      if (!warned) return kept;
+      const others = character.warned?.filter((one) => one.personaId !== warned.personaId) ?? [];
+      const changed = new Map([[objectId, { ...character, warned: [...others, warned] }]]);
+      return { ...kept, entities: withEntities(entities, changed) };
+    }
     case "character.left":
       if (!isCharacterText(event.payload.reason)) fail("reason", "expected a line of text");
       return kept;

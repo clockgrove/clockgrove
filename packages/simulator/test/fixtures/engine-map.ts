@@ -16,6 +16,9 @@ export async function engineMap(expedition = false) {
   };
   for (const [table, path] of [
     ["actors", "actors/oil.json"],
+    ["actors", "actors/warden.json"],
+    ["archetypes", "archetypes/resident.json"],
+    ["policies", "policies/perception.json"],
     ["archetypes", "archetypes/vessel.json"],
     ["policies", "policies/behavior.json"],
   ] as const) {
@@ -39,7 +42,7 @@ export async function engineMap(expedition = false) {
     type,
     schemaVersion,
     entrySpaceId,
-    entities: entities.filter((e: Json) => e.id !== "cave.oil"),
+    entities: entities.filter((e: Json) => e.id !== "cave.oil" && e.id !== "cave.warden"),
     spaces: spaces.map(({ dark: _, ...space }: Json) => space),
     ...(expedition && {
       game: {

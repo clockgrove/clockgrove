@@ -194,6 +194,12 @@ export const inPlay = (description: string) =>
 export const refuse = (reason: string) =>
   new SharedRefusal({ ok: false, status: 422, error: "invalid_tool_input", reason });
 
+/** A shared tool advertises the union of its acts' fields. Check the selected act before dispatch. */
+export function checkActFields(act: string, given: Fields, allowed: readonly string[]) {
+  for (const field of Object.keys(given))
+    if (!allowed.includes(field)) throw refuse(`${act} does not take ${field}.`);
+}
+
 /** Only a program is offered `guest`: the guest it names, whose token it need not keep. */
 export const programProperties = {
   guest: {

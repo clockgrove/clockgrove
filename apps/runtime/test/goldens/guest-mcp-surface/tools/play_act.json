@@ -901,6 +901,11 @@
               "target": {
                 "type": "string",
                 "minLength": 1
+              },
+              "word": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
               }
             },
             "required": [
@@ -908,7 +913,7 @@
               "target"
             ],
             "additionalProperties": false,
-            "description": "Fasten a way or thing."
+            "description": "Fasten a way or thing, with its word when a word fastens it."
           },
           {
             "type": "object",
@@ -1226,6 +1231,10 @@
               "objectId": {
                 "type": "string",
                 "minLength": 1
+              },
+              "confirm": {
+                "type": "string",
+                "minLength": 1
               }
             },
             "required": [
@@ -1242,6 +1251,10 @@
                 "const": "drink"
               },
               "objectId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "confirm": {
                 "type": "string",
                 "minLength": 1
               }

@@ -85,8 +85,24 @@ export class AiSdkRouteAdapter implements RouteAdapter {
           : createGateway(settings)(route.model);
     const result = streamText({
       model,
-      system: call.system,
-      messages: call.messages.map((message) => ({ role: message.role, content: message.text })),
+      system: call.cache?.instructions ?? call.system,
+      messages: call.messages.map(({ role, text }, index) => {
+        const cache = call.cache;
+        if (index !== 0 || role !== "user" || !cache) return { role, content: text };
+        return {
+          role,
+          content: [
+            {
+              type: "text" as const,
+              text: text.slice(0, cache.end),
+              providerOptions: {
+                anthropic: { cacheControl: { type: "ephemeral" } },
+              },
+            },
+            { type: "text" as const, text: cache.suffix + text.slice(cache.end) },
+          ],
+        };
+      }),
       maxOutputTokens: call.maxOutputTokens,
       maxRetries: 0,
       abortSignal: call.signal,

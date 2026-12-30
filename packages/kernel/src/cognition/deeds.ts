@@ -614,7 +614,8 @@ function better(held: BelievedDoer | undefined, next: BelievedDoer | undefined):
   return held.personId === undefined && next.confidence > held.confidence;
 }
 
-interface HeldDeed {
+/** What a holder believes of one deed. */
+export interface HeldDeed {
   readonly confidence: number;
   readonly deed: BelievedDeed;
 }
@@ -706,6 +707,16 @@ function mergeDeeds(held: HeldDeed, next: ObservedDeed): HeldDeed | undefined {
   };
 }
 
+/** What the holder believes after `observed`, or undefined when it would learn nothing. */
+export function learnDeed(
+  held: HeldDeed | undefined,
+  observed: ObservedDeed,
+): HeldDeed | undefined {
+  // Word from someone it does not trust at all tells it nothing, whatever it holds already.
+  if (observed.confidence === 0) return undefined;
+  return held === undefined ? observed : mergeDeeds(held, observed);
+}
+
 /**
  * The next revision of the owner's belief about one deed, with no model call, or undefined when
  * learning is off for it, `history` already cites the episode, or it learns nothing it did not
@@ -725,12 +736,10 @@ export function reviseDeedBelief(
   checkBeliefHistory(history, beliefIdOf(scope.worldId, ownerActorId, proposition));
   if (history.some(({ payload }) => payload.episodeId === episode.episodeId)) return undefined;
   const last = history.at(-1);
-  // Word from someone it does not trust at all tells it nothing, whatever it holds already.
-  if (observed.confidence === 0) return undefined;
-  const held =
-    last === undefined
-      ? observed
-      : mergeDeeds({ confidence: last.payload.confidence, deed: last.payload.deed! }, observed);
+  const held = learnDeed(
+    last && { confidence: last.payload.confidence, deed: last.payload.deed! },
+    observed,
+  );
   if (held === undefined) return undefined;
   return beliefRevisionDraft(
     last,

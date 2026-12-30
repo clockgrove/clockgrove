@@ -17,7 +17,7 @@
     }
   },
   "scripts": {
-    "check": "node ../../scripts/feature-lists.mjs && tsc --noEmit --project tsconfig.json",
+    "check": "node ../../scripts/feature-lists.mjs && node ../../scripts/check-package.mjs",
     "test": "vitest run --config vitest.config.ts"
   },
   "devDependencies": {

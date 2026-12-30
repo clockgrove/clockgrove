@@ -107,9 +107,14 @@ it("filters moving water at each exposure before combining senses", async () => 
       })),
     },
   };
-  expect(
-    elementImpressions(folded.state, undefined, [], neighbour).get(visitor.observerId),
-  ).toMatchObject({ cues: ["splashing"], waterLevels: [] });
+  for (const rules of [undefined, policy])
+    expect(
+      elementImpressions(folded.state, rules, [], neighbour).get(visitor.observerId),
+    ).toMatchObject({
+      cues: ["splashing"],
+      waterCues: [{ cue: "splashing", exit: "south" }],
+      waterLevels: [],
+    });
   const frame = {
     protocolVersion: 1,
     type: "perception",

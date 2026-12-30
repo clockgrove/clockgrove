@@ -152,7 +152,13 @@ it("remembers what spilled in sight and names the presenter", async ({ onTestFin
     `${who} strikes Desk with Hammer. It bears a mark.`,
   );
   // Both the earlier contents and the load that breaks the chest come into view.
-  await act({ kind: "put", objectId: hammer, containerId: chest });
+  const put = { kind: "put", objectId: hammer, containerId: chest };
+  const warned = (await call("play_act", { token: a.token, action: put })).value.outcome;
+  expect(warned).toMatchObject({
+    code: "confirmation-required",
+    reason: "This will permanently break Chest.",
+  });
+  await act({ ...put, confirm: warned.confirm });
   const spill = (await look(b.token)).perceived;
   expect(spill, JSON.stringify(spill)).toContain(
     "Chest breaks into 2 boards and splinters. Axe comes out. Hammer comes out.",

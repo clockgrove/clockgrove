@@ -1,3 +1,4 @@
+import { MAX_ID_OCTETS } from "@clockgrove/contracts";
 import { sha256Hex } from "@clockgrove/kernel";
 import { currentTrace, freshTraceId, type TraceContext } from "@clockgrove/persistence";
 
@@ -14,5 +15,5 @@ export function consolidationTrace(): TraceContext {
 // Composite IDs can exceed the accounting column's byte limit even when each part fits.
 export function featureCallId(id: string): string {
   const bytes = new TextEncoder().encode(id);
-  return bytes.byteLength <= 1024 ? id : `sha256:${sha256Hex(bytes)}`;
+  return bytes.byteLength <= MAX_ID_OCTETS ? id : `sha256:${sha256Hex(bytes)}`;
 }

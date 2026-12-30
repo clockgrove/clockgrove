@@ -50,9 +50,14 @@ function selected(changed) {
 
 const packages = selected(changes());
 console.log("Package checks:", packages?.join(", ") ?? "all");
+const types = spawnSync(process.execPath, ["scripts/check-types.mjs"], { stdio: "inherit" });
+if (types.error) throw types.error;
+if (types.status !== 0) process.exit(types.status ?? 1);
 if (!packages || packages.length) {
   const filters = packages?.map((name) => "--filter=" + name) ?? [];
-  const result = spawnSync(turbo, [...args, ...filters], { stdio: "inherit" });
+  const result = spawnSync(turbo, [...args, ...filters, "--", "--checked-together"], {
+    stdio: "inherit",
+  });
   if (result.error) throw result.error;
   if (result.status !== 0) process.exit(result.status ?? 1);
 }

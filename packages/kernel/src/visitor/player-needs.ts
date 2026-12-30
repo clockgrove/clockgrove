@@ -2,8 +2,11 @@
 
 import type { EventId, ObjectId } from "@clockgrove/contracts";
 import {
+  coldReading,
   createWorldState,
   DomainValidationError,
+  playerWarmth,
+  recordColdCrossings,
   type VisitorBody,
   type VisitorIdentity,
   visitorKey,
@@ -18,7 +21,6 @@ import {
 import { integrateNeedsWith } from "../world/continuous.js";
 import { isAsh } from "./ash.js";
 import { heldAtBody, visitorsOf, withBody } from "./bodies.js";
-import { exposed } from "./light.js";
 import type { VisitorMap } from "./map.js";
 
 /** Decision: food whose `feeds` the pack leaves out takes a fifth of the longest hunger away. */
@@ -64,19 +66,6 @@ export function dressPlayer(
   return { ok: true, state: withBody(state, { ...body, needs: { ...needs, worn } }) } as const;
 }
 
-function warmth(state: WorldState) {
-  const fires = new Set<string>();
-  for (const thing of state.entities) {
-    if (!exposed(thing) || isAsh(state, thing.objectId)) continue;
-    if (thing.burning || state.elements?.things[thing.objectId]?.heat === "burning")
-      fires.add(thing.spaceId);
-  }
-  return (body: VisitorBody) =>
-    !!body.spaceId &&
-    (fires.has(body.spaceId) ||
-      body.needs?.worn.some((id) => !isAsh(state, id) && heldAtBody(state, body, id)) === true);
-}
-
 type Dangers = NonNullable<VisitorMap["playerNeeds"]>["dangers"];
 
 /** Private to this visitor. Compare adjacent placements or elapsed events, including entry at zero. */
@@ -114,7 +103,7 @@ export function settlePlayerNeeds(
   const record = before.environment;
   if (!environment || !wellbeing || !record || through < before.simulationTime)
     throw new DomainValidationError("state.visitors", "invalid player needs interval");
-  const warm = warmth(before);
+  const warm = playerWarmth(before);
   const bySpace = dangers && new Map(dangers.map((d) => [d.spaceId, d]));
   const visitors = after.visitors.map((body) => {
     const needs = body.needs;
@@ -124,6 +113,12 @@ export function settlePlayerNeeds(
     const danger = bySpace?.get(body.spaceId);
     const fatalAt =
       danger && before.simulationTime + BigInt(danger.fatalAfterMs - (needs.exposureMs ?? 0));
+    const protectedFromCold = warm(body);
+    const initialCold = coldReading(
+      needs,
+      !protectedFromCold && needs.wetness >= environment.discomfortThreshold,
+      before.simulationTime,
+    );
     const result = integrateWellbeingWithCrossings(
       {
         objectId: visitorKey(body),
@@ -135,13 +130,13 @@ export function settlePlayerNeeds(
       },
       wellbeingSystemState({
         ...needs,
-        protection: warm(body) ? 10000 : 0,
+        protection: protectedFromCold ? 10000 : 0,
         rain: before.weather.rainIntensity,
         rainUntil: record.nextWeatherBoundary,
       }),
       before.simulationTime,
       through,
-      needs.thresholds ?? {},
+      { ...needs.thresholds, ...(initialCold && { cold: initialCold }) },
       fatalAt,
     );
     const exposureMs =
@@ -151,20 +146,27 @@ export function settlePlayerNeeds(
         (needs.exposureMs ?? 0) + Number(through - before.simulationTime),
       );
     const fatal = danger && exposureMs === danger.fatalAfterMs;
+    const thresholds = result.thresholds!;
+    const discomfort = thresholds.uncomfortable;
+    if (!protectedFromCold && discomfort && discomfort.at > before.simulationTime)
+      thresholds.cold = discomfort;
+    const sick = !needs.illness && (fatal || result.enteredCritical);
+    if (sick) thresholds.ill = { entered: true, at: result.firstCritical?.at ?? through };
     return {
       ...body,
       needs: {
         ...needs,
         ...wellbeingSnapshotOf(result.state),
         integratedAt: through,
-        ...(result.thresholds &&
-          Object.keys(result.thresholds).length && { thresholds: result.thresholds }),
+        ...(Object.keys(thresholds).length && { thresholds }),
         ...(exposureMs !== undefined && { exposureMs }),
-        ...((fatal || result.enteredCritical) && !needs.illness && { illness: cause }),
+        ...(sick && { illness: cause }),
+        ...(sick &&
+          result.firstCritical?.signs.length && { illnessSigns: result.firstCritical.signs }),
       },
     };
   });
-  return createWorldState({ ...after, visitors });
+  return createWorldState(recordColdCrossings({ ...after, visitors }));
 }
 
 export function playerCondition(
@@ -175,7 +177,9 @@ export function playerCondition(
   const body = visitorsOf(state).body(visitor);
   const needs = body?.needs;
   if (!body?.spaceId || !needs || !policy.wellbeing || !policy.environment) return undefined;
-  const warm = warmth(state)(body);
+  const warm = playerWarmth(state)(body);
+  const cold = !warm && needs.wetness >= policy.environment.discomfortThreshold;
+  const crossing = coldReading(needs, cold, state.simulationTime);
   return {
     hunger: needs.hunger,
     thirst: needs.thirst,
@@ -188,11 +192,12 @@ export function playerCondition(
     critical: needs.health < policy.wellbeing.criticalHealth,
     ill: !!needs.illness,
     injured: !!needs.injury,
-    thresholds: Object.entries(needs.thresholds ?? {}).flatMap(([need, crossing]) =>
-      crossing ? [{ need, entered: crossing.entered, at: crossing.at.toString() }] : [],
+    thresholds: Object.entries({ ...needs.thresholds, cold: crossing }).flatMap(
+      ([need, crossing]) =>
+        crossing ? [{ need, entered: crossing.entered, at: crossing.at.toString() }] : [],
     ),
     warm,
-    cold: !warm && needs.wetness >= policy.environment.discomfortThreshold,
+    cold,
     tired:
       (body.tiredUntil ?? 0n) > state.simulationTime ||
       needs.hunger >= policy.wellbeing.urgentHunger ||

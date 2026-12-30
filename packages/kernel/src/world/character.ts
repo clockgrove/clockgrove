@@ -259,7 +259,10 @@ function runCharacterAct(context: WorldContext): HandlerOutput<WorldState, World
   }
   if ((command.type as string) === "character.call") {
     const text = payload.text!;
-    emit({ type: "character.called", payload: { objectId, text } });
+    emit({
+      type: "character.called",
+      payload: { objectId, text, ...(input.warned && { warned: input.warned }) },
+    });
     const opening =
       input.passages &&
       spokenFastenings(input.passages, state, actor.spaceId, { kind: "say", text });

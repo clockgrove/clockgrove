@@ -93,7 +93,7 @@ Moving a slow test nightly does not answer these questions.
 
 Name the package and package-relative path: `pnpm --filter @clockgrove/runtime test test/material-scene.journey.contract.test.ts`. Root `pnpm test <file>` fails with "Could not find task": Turborepo interprets paths as task names.
 
-`pnpm run test:runtime apps/runtime/test/<name>.postgres.test.ts` runs on half the CPUs, then `alone` files serially. Tier 1 and `alone` files reuse one local Worker build. Tests copy a shared PostgreSQL baseline. Visitor journal copies a private cluster’s baseline for snapshot xmin. Other files stopping PostgreSQL or asserting server-wide state call [`needsOwnDatabaseServer("<why>")`](database.md#one-shared-server-per-test-run).
+`pnpm run test:runtime apps/runtime/test/<name>.postgres.test.ts` runs on half the CPUs, or fewer where memory is short, then `alone` files serially. Tier 1 and `alone` files reuse one local Worker build. Tests copy a shared PostgreSQL baseline. Visitor journal copies a private cluster’s baseline for snapshot xmin. Other files stopping PostgreSQL or asserting server-wide state call [`needsOwnDatabaseServer("<why>")`](database.md#one-shared-server-per-test-run).
 
 [word-budget]: # (82)
 
@@ -110,6 +110,8 @@ The harness drives Miniflare from Node, not Cloudflare's Vitest integration (`@c
 Run `pnpm check:repo` before each commit. `pnpm check` runs these rules before package checks. Separate Turbo configuration excludes package globals from rule hashes. Push and merge-group CI force all rules. Declare inputs in `scripts/repository-checks.mjs` and plant violations in `scripts/test-repository-checks.mjs`.
 
 Run `pnpm run check:affected` locally. It compares the working tree (including untracked files) with the merge base of `origin/main` (fallback `main`), follows Turbo dependencies, includes shared-file readers and runs repository checks. Without a base it runs everything. CI keeps `pnpm check`. Compare both with `node scripts/test-check-affected.mjs`.
+
+Both commands check compatible TypeScript projects together, keeping incremental state in `.turbo/cache/types`. Run `pnpm --filter @clockgrove/domain check` to check one package independently.
 
 Package tasks in `turbo.json`:
 

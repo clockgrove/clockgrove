@@ -1,3 +1,5 @@
+import { generationCost } from "./aliases.js";
+
 export interface LocalSpendService {
   fetch(request: Request): Promise<Response>;
 }
@@ -71,11 +73,22 @@ export async function reserveLocal(
         reportedCostUsd: number | null;
         inputTokens: number | null;
         outputTokens: number | null;
+        cachedInputTokens?: number | null;
+        cacheWriteInputTokens?: number | null;
       }) {
         if (usage.reportedCostUsd !== null)
           return (reportedMicrousd = Math.ceil(usage.reportedCostUsd * 1_000_000));
         if (usage.inputTokens === null || usage.outputTokens === null) return null;
-        return Math.ceil(usage.inputTokens * price.input + usage.outputTokens * price.output);
+        return Math.ceil(
+          generationCost(
+            model,
+            price,
+            usage.inputTokens,
+            usage.outputTokens,
+            usage.cachedInputTokens ?? 0,
+            usage.cacheWriteInputTokens ?? 0,
+          ),
+        );
       },
       settle: (costMicrousd: number | null) =>
         // A lost settlement leaves the ceiling spent. Never retry a billed attempt for it.

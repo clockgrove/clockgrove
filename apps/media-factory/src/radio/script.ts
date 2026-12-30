@@ -7,6 +7,8 @@ import type { HeardTurn, TurnLine } from "./turn.js";
 export const NARRATOR = "Narrator";
 
 export interface ScriptLine extends SpeechLine {
+  /** The line as the transcript tells it, with the visitors' own names. */
+  readonly shown: Pick<SpeechLine, "speaker" | "words">;
   readonly doorSound?: TurnLine["doorSound"];
   /** A standing sound this line tells stopping or starting, as `heard` names and places it. */
   readonly change?: {
@@ -90,6 +92,7 @@ export function scriptOf(
 ): ScriptLine[] | "budget" {
   const script: ScriptLine[] = [];
   for (const { text, speaker, change, doorSound } of turn.lines) {
+    const name = speaker?.name ?? NARRATOR;
     const voice =
       speaker === undefined
         ? radio.narrator
@@ -98,15 +101,16 @@ export function scriptOf(
     const delivery = deliveryOf(voice, turn.dark, change?.kind === "sound-stopped");
     const most = delivery === undefined ? MAX_LINE_CHARS : MAX_DELIVERED_CHARS;
     const bytes = maxSpeechBytes?.(voice.model);
-    const pieces = piecesOf(text, Math.min(most, Math.max(1, bytes ?? most)));
+    const pieces = piecesOf(turn.cast.marked(text), Math.min(most, Math.max(1, bytes ?? most)));
     const lines = bytes !== undefined && bytes < most * 4 ? withinBytes(pieces, bytes) : pieces;
     if (lines === "budget") return "budget";
     for (const [piece, words] of lines.entries())
       script.push({
-        speaker: speaker?.name ?? NARRATOR,
+        speaker: speaker?.kind === "visitor" ? turn.cast.label(speaker.name) : name,
         voice: { model: voice.model, id: voice.id },
         ...(delivery === undefined ? {} : { delivery }),
-        words,
+        words: turn.cast.sent(words),
+        shown: { speaker: name, words: turn.cast.shown(words) },
         ...(piece === 0 && doorSound && { doorSound }),
         ...(change?.sound === undefined || piece > 0
           ? {}

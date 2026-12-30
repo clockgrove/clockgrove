@@ -66,7 +66,9 @@ it("names what an undo does with every store of a world", async () => {
     expect(
       await names(`SELECT coalesce(string_agg(tgrelid::regclass || '.' || tgname, ' '), 'none') AS name FROM pg_trigger
         WHERE tgrelid IN (SELECT ('clockgrove.' || store)::regclass FROM clockgrove.undo_stores())
-          AND NOT tgisinternal AND tgtype & 28 <> 0 AND pg_get_triggerdef(oid) NOT LIKE '%NOT clockgrove.taking_back()%'`),
+          AND NOT tgisinternal AND tgtype & 28 <> 0 AND pg_get_triggerdef(oid) NOT LIKE '%NOT clockgrove.taking_back()%'
+          -- It takes a player's wording with the act an undo removes, and refuses nothing.
+          AND tgname <> 'forget_attempt_words'`),
     ).toEqual(["none"]);
 
     await database.applySqlFile(fixture.tools, fixture.environment, "tests/database/seed.sql");

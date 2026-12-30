@@ -16,6 +16,7 @@ import {
   type Holder,
   holderSchema,
   type LearningSource,
+  type PlayerNeeds,
   rememberedPlaces,
   type VisitedPlace,
   type VisitorBody,
@@ -574,6 +575,50 @@ export function heldAtBody(state: Pick<WorldState, "entities">, body: VisitorBod
     thing.heldBy?.kind === "persona" &&
     thing.heldBy.personaId === body.personaId
   );
+}
+
+export function playerWarmth(state: WorldState) {
+  const isAsh = (id: string) => state.elements?.things[id]?.ash === true;
+  const fires = new Set<string>();
+  for (const thing of state.entities) {
+    if (!exposed(thing) || isAsh(thing.objectId)) continue;
+    if (thing.burning || state.elements?.things[thing.objectId]?.heat === "burning")
+      fires.add(thing.spaceId);
+  }
+  return (body: VisitorBody) =>
+    !!body.spaceId &&
+    (fires.has(body.spaceId) ||
+      body.needs?.worn.some((id) => !isAsh(id) && heldAtBody(state, body, id)) === true);
+}
+
+export function coldReading(needs: PlayerNeeds, cold: boolean, at: bigint) {
+  const previous = needs.thresholds?.cold;
+  return cold === (previous?.entered ?? false) ? previous : { entered: cold, at };
+}
+
+/** Between clock ticks the last discomfort crossing tells us which bodies are wet enough.
+ * Leave unsettled intervals to the elapsed fold, which uses the previous warmth. */
+export function recordColdCrossings(state: WorldState): WorldState {
+  if (!state.visitors) return state;
+  let warm: ReturnType<typeof playerWarmth> | undefined;
+  let visitors: VisitorBody[] | undefined;
+  for (const [index, body] of state.visitors.entries()) {
+    const needs = body.needs;
+    if (
+      !body.spaceId ||
+      !needs ||
+      needs.diedBy ||
+      needs.integratedAt !== state.simulationTime ||
+      !needs.thresholds?.uncomfortable?.entered
+    )
+      continue;
+    warm ??= playerWarmth(state);
+    const cold = coldReading(needs, !warm(body), state.simulationTime);
+    if (!cold || cold === needs.thresholds.cold) continue;
+    visitors ??= [...state.visitors];
+    visitors[index] = { ...body, needs: { ...needs, thresholds: { ...needs.thresholds, cold } } };
+  }
+  return visitors ? { ...state, visitors } : state;
 }
 
 /** Cover belongs to the spot. Inventory travels with the persona, even away from another body. */

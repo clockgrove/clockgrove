@@ -2,11 +2,17 @@
 
 # @clockgrove/media-factory
 
+[![npm](https://img.shields.io/npm/v/@clockgrove/media-factory)](https://www.npmjs.com/package/@clockgrove/media-factory)
+[![Downloads](https://img.shields.io/npm/dm/@clockgrove/media-factory)](https://www.npmjs.com/package/@clockgrove/media-factory)
+[![Quality](https://github.com/clockgrove/clockgrove/actions/workflows/quality.yml/badge.svg)](https://github.com/clockgrove/clockgrove/actions/workflows/quality.yml)
+[![Node](https://img.shields.io/node/v/@clockgrove/media-factory)](https://www.npmjs.com/package/@clockgrove/media-factory)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/clockgrove/clockgrove/blob/main/LICENSE)
+
 Text adventures left the pictures to your imagination. This one paints them, then checks its own work.
 
 <img src="https://raw.githubusercontent.com/clockgrove/clockgrove/main/apps/media-factory/docs/cave.webp" width="100%" alt="Four block prints of a cave game, each lettered with its place: The Gullet with a lit lantern and 7 minutes of light, Drover's Hut with Corrie Tarrow and an unlit lantern, The Rim, and The Shingle with a humming stone">
 
-Four scenes in the look of Cave Crawl, a Clockgrove game, painted by `clockgrove-media paint`. Every sign, person and lantern comes from the world. A second model reads each painting back, and one that doesn't match the turn is never shown.
+Four scenes in the look of Cave Crawl, a Clockgrove game, painted by `clockgrove-media paint`. Every sign, person and lantern comes from the world. Other players are lettered "visitor": no model is sent their names. A second model reads each painting back, and one that doesn't match the turn is never shown.
 
 ## Quick start
 

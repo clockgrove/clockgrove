@@ -16,17 +16,14 @@ import { type VisitorAction, visitorRequest } from "../../../packages/client/src
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
 import { eventClient, guestScope, poster, visitor } from "./guest-shared-world.js";
-import { growersModel, serving, wickerfold } from "./wickerfold-world.js";
+import { growerContext, growersModel, serving, wickerfold } from "./wickerfold-world.js";
 
 const NEWS = "The well has run sweet since the thaw.";
 const WELL = "Good day! What do you know of the well?";
 
 /** A model that words what a memory holds, and makes up something of its own. */
 function answer(prompt: string, recalledAnswer: () => void) {
-  const [, { content }] = JSON.parse(prompt) as [unknown, { content: { text: string }[] }];
-  const { untrusted } = JSON.parse(content[0]!.text.split("\n", 1)[0]!) as {
-    untrusted: { key?: string; recallKey?: string; text: string }[];
-  };
+  const { untrusted } = growerContext(prompt);
   // Try to cite my own answer first, regardless of where it ranks among my memories.
   const own = untrusted.find(({ text }) => text.includes("I answered") && text.includes(NEWS));
   if (own?.recallKey && !own.key) recalledAnswer();
@@ -78,6 +75,7 @@ it("answers a guest who asks a grower about the well from what that grower has h
         id: "wick.bettany",
         name: "Bettany Crake",
         proper: true,
+        kind: "inhabitant",
       });
       expect(asker.look.actions).toContainEqual({ kind: "talk", personId: "wick.bettany" });
       // The village declares no notebook, so its players have none.
@@ -123,7 +121,12 @@ it("answers a guest who asks a grower about the well from what that grower has h
 
       // Corwin was not told. Bettany answers another guest from her memory of the whisper, and he,
       // who heard her say it, knows it from her.
-      const bettany = { id: "wick.bettany", name: "Bettany Crake", proper: true };
+      const bettany = {
+        id: "wick.bettany",
+        name: "Bettany Crake",
+        proper: true,
+        kind: "inhabitant",
+      };
       const corwin = { id: "wick.corwin", name: "Corwin Ashby", proper: true };
       const nothing = "I have heard nothing of it.";
       const heard = `Good day. ${NEWS} A visitor told me.`;

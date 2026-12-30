@@ -1,7 +1,7 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a world
 // test-seconds: 2
-// test-claim: Agreed help pauses the keeper's walk through missed deadlines and release resumes it immediately.
+// test-claim: Agreed help pauses the keeper's walk through missed deadlines and release resumes it immediately, even from another room.
 import { expect, it } from "vitest";
 import { type Json, sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
 import { buildVisitorWorldSource } from "../../simulator/test/fixtures/visitor-world.js";
@@ -113,6 +113,30 @@ it.each(["lift", "steady", "hold-for", "ask-hold"])(
     expect(world.thing(keeper)).toMatchObject({ spaceId: "beacon.gallery" });
   },
 );
+
+it("walks back to its round after helping a load into another room", async () => {
+  const world = await rounds();
+  const act = (action: object) => world.act("ada", "visitor.commons", { action });
+  await act({ kind: "lift", objectId: chest, personId: keeper });
+  expect((await world.act("ada", "visitor.move", { exit: "north" })).refusal).toBeUndefined();
+  await act({ kind: "let-go" });
+  // A hungry or thirsty keeper would see to that before going on.
+  world.set(({ wellbeing, entities, ...state }) => ({
+    ...state,
+    entities: entities.map((e) => (e.needs ? { ...e, needs: { ...e.needs, hunger: 0 } } : e)),
+    wellbeing: { ...wellbeing!, entries: wellbeing!.entries.map((e) => ({ ...e, thirst: 0 })) },
+  }));
+  const walked = [];
+  for (const wait of [1n, 1000n]) {
+    const targetTime = world.now() + wait;
+    await world.act("ada", "world.advance", { targetTime, maxInputs: 64, maxEvents: 1024 });
+    walked.push([world.thing(keeper)?.spaceId, ...world.state().residentRounds!]);
+  }
+  expect(walked).toEqual([
+    [hall, { actorId: keeper, index: 0, nextAt: 101000n }],
+    ["beacon.gallery", { actorId: keeper, index: 0, nextAt: null }],
+  ]);
+});
 
 it("ends overlapping help together and sets down an absent asker's load", async () => {
   const world = await rounds();

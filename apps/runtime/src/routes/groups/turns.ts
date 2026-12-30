@@ -6,7 +6,7 @@ import {
   record,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
-import { story } from "../../turn-art.js";
+import { comicPlayers, story } from "../../turn-art.js";
 import type { rememberLook, TurnAudio, TurnChoices, TurnLook } from "../../turn-choices.js";
 import { guestTurns } from "../../turn-radio.js";
 import { recollection } from "../../turn-recollections.js";
@@ -141,7 +141,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
               !textOnly &&
               (asked === "painting" || asked === "pictures" || asked === "both") &&
               (shows === "pictures" || shows === "both")
-                ? await shippedPainting(factory, answer, grant).catch(() => [
+                ? await shippedPainting(factory, scope, answer, grant).catch(() => [
                     { type: "text" as const, text: "Painting unavailable." },
                   ])
                 : undefined;
@@ -190,6 +190,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                     ...(saved && { sourceEvents: saved.sourceEvents }),
                     ...(clip && { clip }),
                     story: () => story(server.bindings.worldCommands!, scope, context),
+                    players: () => comicPlayers(server.bindings.worldCommands!, scope, context),
                     automatic: asked === "radio",
                   },
                   painting ? "sound" : asked,

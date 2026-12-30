@@ -2,6 +2,12 @@
 
 # create-clockgrove
 
+[![npm](https://img.shields.io/npm/v/create-clockgrove)](https://www.npmjs.com/package/create-clockgrove)
+[![Downloads](https://img.shields.io/npm/dm/create-clockgrove)](https://www.npmjs.com/package/create-clockgrove)
+[![Quality](https://github.com/clockgrove/clockgrove/actions/workflows/quality.yml/badge.svg)](https://github.com/clockgrove/clockgrove/actions/workflows/quality.yml)
+[![Node](https://img.shields.io/node/v/create-clockgrove)](https://www.npmjs.com/package/create-clockgrove)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/clockgrove/clockgrove/blob/main/LICENSE)
+
 Start a new Clockgrove world from a brief and play it in your browser.
 
 ## Quick start

@@ -1,3 +1,4 @@
+import { MAX_ID_OCTETS } from "./bounded-id.js";
 import { type BrowserScope, decodeBrowserScope } from "./browser-protocol.js";
 import {
   ContractDecodeError,
@@ -115,7 +116,7 @@ export function decodeUsageQueryRequest(value: unknown): UsageQueryRequest {
     if (
       principalId === "" ||
       principalId.trim() !== principalId ||
-      new TextEncoder().encode(principalId).length > 1024
+      new TextEncoder().encode(principalId).length > MAX_ID_OCTETS
     )
       throw new ContractDecodeError(`${path}.principalId`, "ID length out of range");
   }

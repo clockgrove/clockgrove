@@ -24,6 +24,7 @@ import { guestScope, poster } from "./guest-shared-world.js";
 import {
   type Call,
   controlClock,
+  growerContext,
   growersModel,
   HAWTHORN,
   HOUR,
@@ -176,10 +177,7 @@ async function gamesPack(directory: string) {
 const same = { status: "replayed", matchesLive: true };
 /** A model that words the race's ending from the memory that holds it. */
 function answer(_asked: string, prompt: string) {
-  const [, { content }] = JSON.parse(prompt) as [unknown, { content: { text: string }[] }];
-  const { untrusted } = JSON.parse(content[0]!.text.split("\n", 1)[0]!) as {
-    untrusted: { key?: string; text: string }[];
-  };
+  const { untrusted } = growerContext(prompt);
   const source = untrusted.find(({ key, text }) => key && text.includes(HILLTOP))?.key;
   return source === undefined
     ? { reply: [{ text: "What race?" }], command: null }

@@ -1,7 +1,7 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
 // test-seconds: 12
-// test-claim: Residents recall bringing and hidden exchanges across recovery without learning private contents.
+// test-claim: Residents recall bringing and hidden exchanges across recovery without learning private contents, and media records name the resident who left it to its witnesses.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,6 +15,7 @@ import {
   editVisitorPolicy,
   writePack,
 } from "../../../packages/simulator/test/fixtures/winnability.js";
+import { hands } from "./lighthouse-world.js";
 import { advanceCommand } from "./world-fixture.js";
 import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
 import {
@@ -74,6 +75,18 @@ it("remembers visible media and hidden gestures by sense after restart", async (
       directory,
       await editVisitorPolicy(fixture, (p) => ({
         ...p,
+        entities: p.entities.map((item) =>
+          item.id === "beacon.master" ? { ...item, manner: { heeds: ["drop"] } } : item,
+        ),
+        mobility: {
+          ...hands,
+          acceptsGifts: ["beacon.master"],
+          bindings: hands.bindings.map((binding) => ({
+            ...binding,
+            scopeId: fixture.manifest.id,
+            rules: { ...binding.rules, give: "allow" },
+          })),
+        },
         holdings: [{ id: "hand", stream: "weather", ...playtest.holdings }],
         bringing: {
           level: "words",
@@ -173,6 +186,33 @@ it("remembers visible media and hidden gestures by sense after restart", async (
       expect(await memories()).toEqual([print, show, rustle]);
       await owner.replace(true);
       await scene("perception-fault", { on: "false" });
+      // While the keeper holds it, its giver left it. Once he lets it go, he did.
+      const objectId = await sql(
+        "SELECT payload->>'objectId' FROM clockgrove.events WHERE event_type='visitor.brought' AND command_id='print'",
+      );
+      const left = async (token?: string) => {
+        const path = "/v1/runtime/visitors/left";
+        const { body } = await owner.request(
+          path,
+          { scope: { version: 1, ...scope }, target: objectId },
+          token,
+        );
+        return body as { by: object; at: string; text: string };
+      };
+      const recipient = { kind: "character", objectId: "beacon.master" };
+      const give = { kind: "give", objectId, recipient };
+      await act("give", "visitor.mobility", { action: give });
+      const given = await left(other);
+      expect(given).toMatchObject({ by: { name: "Ada" }, at: expect.any(String) });
+      await act("away", "visitor.move", { exit: "north" }, other);
+      const drop = { characterId: "beacon.master", action: { kind: "drop", objectId } };
+      await act("drop", "visitor.ask", drop);
+      expect(await left()).toMatchObject({
+        by: { id: "beacon.master", name: "Keeper", kind: "inhabitant" },
+        text: expect.stringMatching(/^Keeper put .* down on Day /u),
+      });
+      await act("back", "visitor.move", { exit: "south" }, other);
+      expect(await left(other)).toEqual(given);
       await act("gone", "visitor.leave", {}, other);
       await scene();
       await expectHistoryReplayInert(owner);

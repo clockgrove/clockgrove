@@ -179,6 +179,8 @@ export interface ResolveAudienceOptions {
   };
   /** Another visitor, listening to the sound the `anchor` makes from its own room's origin. */
   readonly listener?: { readonly observerId: string; readonly spaceId: string };
+  /** Between the source room and `soundNeighbors`, the event's own sense crosses in full. */
+  readonly openWay?: boolean;
 }
 
 type Rec = Record<string, unknown>;
@@ -885,7 +887,8 @@ function resolve(
   const neighbors = options.soundNeighbors;
   const waysTo = (spaceId: string): number =>
     neighbors instanceof Map ? (neighbors.get(spaceId) ?? 0) : 1;
-  const audible = neighbors !== undefined && carriesSound(event);
+  const { openWay } = options;
+  const audible = neighbors !== undefined && (openWay || carriesSound(event));
   if (audible) {
     for (const observer of byId.values()) {
       if (
@@ -975,7 +978,7 @@ function resolve(
       event.type !== "confrontation.resolved" &&
       !distanceFree &&
       observer.spaceId !== event.spaceId;
-    const modality = remote ? "sound" : event.modality;
+    const modality = remote && !openWay ? "sound" : event.modality;
     const exclude = (code: ExclusionCode): void => {
       reasons.push({
         observerId: id,
@@ -1014,7 +1017,8 @@ function resolve(
       continue;
     }
     const effect = policy.access.get(id);
-    const detailLevel: DetailLevel = remote || effect === "reduce" ? "reduced" : "full";
+    const detailLevel: DetailLevel =
+      (remote && !openWay) || effect === "reduce" ? "reduced" : "full";
     reasons.push({
       observerId: id,
       observerKind: "actor",
@@ -1106,7 +1110,7 @@ export function resolveElementAudience(
   spaceId: string,
   subjectId: string | undefined,
   modality: "sight" | "smell" | "sound",
-  options: Pick<ResolveAudienceOptions, "listener" | "soundNeighbors">,
+  options: Pick<ResolveAudienceOptions, "listener" | "openWay" | "soundNeighbors">,
 ): readonly AudienceReason[] {
   const origin = subjectId ?? "scene:water-origin";
   try {

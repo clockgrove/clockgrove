@@ -118,8 +118,8 @@ Routes are tried in order; the next only when the current one sent no text and e
 The SDK makes no retries (`maxRetries: 0`); every retry or fallback is the gateway's, recorded.
 
 **`admitFallback`**, from a caller with its own cap, is asked before each fallback route with that
-route's worst case (`routeCostCeilingMicrousd`: measured input × input price + `maxOutputTokens` ×
-output price). False ends the call `budget_exceeded` (not retryable), decision `budget_refused`, keeping
+route's worst case, including a cold cache write through any mark (`routeCostCeilingMicrousd`).
+False ends the call `budget_exceeded` (not retryable), decision `budget_refused`, keeping
 prior attempts. A rejection records the attempts (decision `exhausted`), passes the record to optional
 `onAdmissionError` and rethrows the original error even if that observer fails.
 
@@ -153,9 +153,9 @@ included, by the same measure and limit, so they are never refused for size.
 
 The gateway then reserves the call's ceiling against the scope `<tenantId>/<worldId>` through
 `ModelBudgetPort` (`requestCostCeilingMicrousd`): the maximum over routes of measured
-input × input price + `maxOutputTokens` × output price. A 20,000-token measure on a
-production alias reserves 100,480 microdollars. `costCeilingMicrousd(alias)` is the same at the input
-limit.
+input × input price + `maxOutputTokens` × output price plus any cache write premium
+through the mark (including system and schema). An unmarked 20,000-token measure on a
+production alias reserves 100,480 microdollars. `costCeilingMicrousd(alias)` assumes the whole input limit can be written.
 
 A refused reservation ends the call `budget_exceeded` before any provider call. Afterwards the
 attempts' summed cost settles it; if a route streams text, completes or refuses without full usage
@@ -179,8 +179,12 @@ Every call writes one `ModelCallRecord` to the `ModelAccountingSink`:
 - `requestSha256` and `outputSha256`, hashes of the canonical request and the output text (never the
   texts).
 
-`null` means unknown, not zero. A completed attempt costs `inputTokens × input price + outputTokens ×
-output price` at pinned prices.
+`null` means unknown, not zero. Charge output and ordinary input at pinned prices. For [Opus 5.5](https://platform.claude.com/docs/en/models/opus-5-5/overview),
+subtract reported cache reads and writes from total input and charge them at $0.20 and $5 per million respectively.
+Talk records `cachePrefix` slice offsets before the scene in system text and after the untrusted catalog in user text.
+The provider receives standing instructions including the personal details rule, then the catalog.
+The SDK requests five-minute ephemeral caching through that block on both gateways. Scene, memory policy,
+assembled context and current speech follow. Every step still generates a fresh answer.
 
 [word-budget]: # (124)
 
