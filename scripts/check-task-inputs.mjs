@@ -8,9 +8,11 @@
 // must change that test's hash, and changing a file no task reads must change none.
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
@@ -405,7 +407,7 @@ export async function taskInputProblems(root, given, surveyed) {
 }
 
 function taskHashes(root) {
-  const turbo = createRequire(path.join(root, "package.json")).resolve("turbo/bin/turbo");
+  const turbo = createRequire(import.meta.url).resolve("turbo/bin/turbo");
   const result = spawnSync(
     process.execPath,
     [turbo, "run", "test", "--dry=json", "--cache-dir=.turbo/cache"],
@@ -425,26 +427,35 @@ function taskHashes(root) {
 async function hashesWith(root, file) {
   const absolute = path.join(root, file);
   const original = await readFile(absolute);
-  const restore = () => writeFile(absolute, original);
-  const onSignal = async (signal) => {
-    await restore();
-    process.kill(process.pid, signal);
-  };
-  process.once("SIGINT", onSignal);
-  process.once("SIGTERM", onSignal);
   try {
     await writeFile(absolute, Buffer.concat([original, Buffer.from("\n")]));
     return taskHashes(root);
   } finally {
-    await restore();
-    process.off("SIGINT", onSignal);
-    process.off("SIGTERM", onSignal);
+    await writeFile(absolute, original);
   }
 }
 
 export async function assertTaskHashesFollowInputs(root, unread = []) {
   const reader = await readFile(path.join(root, CONTROL.reader), "utf8");
   assert(reader.includes(CONTROL.read), `${CONTROL.reader} no longer reads ${CONTROL.read}`);
+  // Other rules read the checkout concurrently. Probe a private copy including local edits
+  // and new files, keeping Git's view of tracked paths for Turbo's default inputs.
+  const copy = mkdtempSync(path.join(tmpdir(), "task-inputs-"));
+  try {
+    execFileSync("git", ["clone", "--quiet", "--shared", "--no-checkout", root, copy]);
+    execFileSync("git", ["read-tree", "HEAD"], { cwd: copy });
+    for (const file of files(root)) {
+      const source = path.join(root, file);
+      if (statSync(source, { throwIfNoEntry: false })?.isFile())
+        cpSync(source, path.join(copy, file), { dereference: true });
+    }
+    await probeHashes(copy, unread);
+  } finally {
+    rmSync(copy, { recursive: true, force: true });
+  }
+}
+
+async function probeHashes(root, unread) {
   const before = taskHashes(root);
   const after = await hashesWith(root, CONTROL.read);
   assert.notEqual(
