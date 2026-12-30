@@ -3,7 +3,7 @@ import { exposed, findEntity, type WorldEntity, type WorldState } from "@clockgr
 import type { ThingLookup } from "../live-world/world-rows.js";
 import { sightInLight } from "./body-senses.js";
 import { lidStates } from "./fastenings.js";
-import { emptyVisitorSenses, type VisitorSenses } from "./knowledge.js";
+import type { VisitorSenses } from "./knowledge.js";
 import type { VisitorMap, VisitorSpace } from "./map.js";
 import { indexedSpaces, visitorSpace } from "./rooms.js";
 import { openings } from "./spans.js";
@@ -159,7 +159,7 @@ export function visitorDark(
   policy: VisitorMap,
   spaceId: string,
   state: WorldState | undefined,
-  senses: VisitorSenses = emptyVisitorSenses,
+  senses: VisitorSenses,
 ) {
   if (!state) return !!op(indexedSpaces(policy).get(spaceId))?.dark;
   return lighting(policy, state, senses).dark(spaceId);
@@ -171,7 +171,7 @@ export function visitorRoomSight(
   policy: VisitorMap,
   spaceId: string,
   state: WorldState,
-  senses?: VisitorSenses,
+  senses: VisitorSenses,
 ) {
   const dark = visitorDark(policy, spaceId, state, senses);
   const { sightless, visible } = sightInLight(policy, !dark);

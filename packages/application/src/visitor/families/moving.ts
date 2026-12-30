@@ -223,7 +223,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
         const decision = decideVisitorAction(
           mapFor(installed, personaId, anchor, context),
           anchor,
-          { kind: "join" },
+          { kind: "join" }, "map-only",
         );
         return decision.ok && parsed.data !== undefined
           ? { ...decision, playerName: parsed.data }
@@ -234,7 +234,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
       type === VISITOR_LEAVE &&
       (holdsOnly(payload) || (holdsOnly(payload, "permanent") && payload.permanent === true))
     )
-      return (anchor) => decideVisitorAction(installed.policy, anchor, { kind: "leave" });
+      return (anchor) => decideVisitorAction(installed.policy, anchor, { kind: "leave" }, "map-only");
     const { exit } = payload;
     if (type !== VISITOR_MOVE || !holdsOnly(payload, "exit") || typeof exit !== "string")
       return undefined;

@@ -139,9 +139,9 @@ export function lookAsVisitor(
   anchor: SpaceId | null,
   state: WorldState,
   possessions: readonly Possession[] = [],
-  visitor?: VisitorObserver,
+  observer: VisitorObserver | "public",
 ): Look {
-  return look(policy, anchor, state, possessions, undefined, visitor);
+  return look(policy, anchor, state, possessions, undefined, observer === "public" ? undefined : observer);
 }
 
 function look(
@@ -161,7 +161,7 @@ function look(
     sightless,
     visible: sees,
     unseenName,
-  } = visitorRoomSight(policy, anchor, state, visitor?.senses);
+  } = visitorRoomSight(policy, anchor, state, visitor?.senses ?? sensesOf(visitorsOf(state), undefined));
   const memory = new Map(visitor?.senses.places?.map((place) => [place.spaceId, place]));
   if (!sightless && !sees)
     return {
@@ -337,9 +337,10 @@ export function lookAsVisitorOnLiveWorld(
   anchor: SpaceId | null,
   live: LiveWorld,
   holders: HolderLookup = new Map(),
-  visitor?: VisitorObserver,
+  observer: VisitorObserver | "public",
 ): Look {
   if (anchor === null) return notJoined;
+  const visitor = observer === "public" ? undefined : observer;
   const items = indexedItems(policy);
   const place = live.place({
     spaces: lookSpaces(policy, anchor),

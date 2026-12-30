@@ -33,7 +33,7 @@ it("shows a second visitor the force marks on the lid and both faces of the door
     examined: { text: expect.stringContaining("There is a way north.") },
   });
   for (const room of [hall, gallery])
-    expect(lookAsVisitor(world.policy, room, world.state())).toMatchObject({
+    expect(lookAsVisitor(world.policy, room, world.state(), [], "public")).toMatchObject({
       description: expect.stringContaining(marks),
     });
 });
@@ -58,7 +58,7 @@ it("replays tracks at both ends, washes exposed ground and ages covered ground",
     });
     return (result.append.stableResult as { examined: { text: string } }).examined.text;
   };
-  const look = (room: SpaceId) => lookAsVisitor(world.policy, room, world.state());
+  const look = (room: SpaceId) => lookAsVisitor(world.policy, room, world.state(), [], "public");
   expect(world.state().footprints).toBeUndefined();
   const at = world.now();
   expect((await world.act("ada", "visitor.move", { exit: "north" })).refusal).toBeUndefined();
@@ -73,7 +73,7 @@ it("replays tracks at both ends, washes exposed ground and ages covered ground",
     description: expect.stringContaining("large footprints leads from south."),
   });
   expect(
-    lookAsVisitor({ ...world.policy, bodySenses: ["touch"] }, hall, world.state()),
+    lookAsVisitor({ ...world.policy, bodySenses: ["touch"] }, hall, world.state(), [], "public"),
   ).toMatchObject({ description: "You cannot see." });
   const rain = async (rainIntensity: number) => {
     const changed = await world.act("ada", "world.weather.set", {

@@ -8,7 +8,6 @@ import {
   type Discovery,
   discovered,
   discoveries,
-  emptyVisitorSenses,
   seenHidden,
   shownLit,
   type VisitorObserver,
@@ -233,7 +232,7 @@ function inView(
 export function visitorInView(
   policy: VisitorMap,
   current: MobilityState,
-  visitor: { readonly personaId: WorldPersonaId; readonly senses?: VisitorSenses } | undefined,
+  visitor: { readonly personaId: WorldPersonaId; readonly senses: VisitorSenses } | undefined,
   spaceId: string,
   /** Who holds what, kept by the possessions' owner; without it, indexed from `possessions`. */
   holders?: HolderLookup,
@@ -257,10 +256,10 @@ export function visitorInView(
 export function holdView(
   policy: VisitorMap,
   current: MobilityState,
-  here: { spaceId: SpaceId; personaId: WorldPersonaId; senses?: VisitorSenses | undefined },
+  here: { spaceId: SpaceId; personaId: WorldPersonaId; senses: VisitorSenses },
 ) {
   const { state } = current;
-  const observer = { personaId: here.personaId, senses: here.senses ?? emptyVisitorSenses };
+  const observer = { personaId: here.personaId, senses: here.senses };
   const senses = visitorBodySenses(policy);
   const sight = visitorRoomSight(policy, here.spaceId, state, here.senses).visible;
   let view: ReturnType<typeof visitorInView>;
@@ -305,7 +304,7 @@ export function holdView(
 export function closedAround(
   policy: VisitorMap,
   current: MobilityState,
-  here: { spaceId: SpaceId; personaId: WorldPersonaId; senses?: VisitorSenses | undefined },
+  here: { spaceId: SpaceId; personaId: WorldPersonaId; senses: VisitorSenses },
   id: string,
 ) {
   const { state } = current;
@@ -437,11 +436,11 @@ export function visitorTargetDenial(
   state: WorldState,
   spaceId: SpaceId,
   objectId: ObjectId,
-  visitor?: VisitorObserver,
+  visitor: VisitorObserver,
 ) {
   const item = visitorItemById(policy, objectId);
   if (!item) return;
-  const lit = !visitorDark(policy, spaceId, state, visitor?.senses);
+  const lit = !visitorDark(policy, spaceId, state, visitor.senses);
   if (hiddenWithin(policy, state, objectId, visitor, lit)) return unknown;
   if (item.discoverBy && exposedFind(policy, item, findEntity(state.entities, objectId), lit))
     return;
@@ -566,7 +565,7 @@ export function visitorConditionDenial(
   policy: VisitorMap,
   state: WorldState,
   spaceId: SpaceId,
-  senses: VisitorSenses = emptyVisitorSenses,
+  senses: VisitorSenses,
   rule: Condition,
   action: ConditionedAct,
 ) {

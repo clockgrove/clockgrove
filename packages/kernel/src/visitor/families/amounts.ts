@@ -59,7 +59,7 @@ export type VisitorAmountAction =
 interface Asker {
   readonly personaId: WorldPersonaId;
   readonly spaceId: SpaceId;
-  readonly senses?: VisitorSenses;
+  readonly senses: VisitorSenses;
   readonly roles: readonly string[];
   readonly presentPersonas: readonly WorldPersonaId[];
 }

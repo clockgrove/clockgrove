@@ -16,7 +16,7 @@ import {
   push,
   refusalWords,
 } from "./fastenings.js";
-import { type VisitorObserver, type VisitorSenses, type VisitorTransition } from "./knowledge.js";
+import { type VisitorObserver, emptyVisitorSenses, type VisitorTransition } from "./knowledge.js";
 import { visitorDark } from "./light.js";
 import type { CarryingMap } from "./loads.js";
 import { carriesUsable, type Possession } from "./possessions.js";
@@ -61,7 +61,7 @@ export function heldWords(
   policy: CarryingMap,
   anchor: SpaceId,
   exit: string,
-  visitor: Omit<Walker, "senses"> & { senses?: VisitorSenses | undefined },
+  visitor: Walker,
   lit = !visitorDark(policy, anchor, visitor.state, visitor.senses),
 ) {
   const sensing = fasteningSense(policy, lit);
@@ -111,7 +111,7 @@ export function decideVisitorAction(
     | { readonly kind: "join" }
     | { readonly kind: "leave" }
     | { readonly kind: "move"; readonly exit: string },
-  visitor?: Walker,
+  walker: Walker | "map-only",
   /** Only a matching invitation can guide its helper to an unseen way. */
   reply?: string,
 ):
@@ -135,7 +135,8 @@ export function decideVisitorAction(
     return { ok: true, spaceId: anchor, transition: null };
   }
   const exit = current.exits.find(({ name }) => name === action.exit);
-  const dark = visitorDark(policy, anchor, visitor?.state, visitor?.senses);
+  const visitor = walker === "map-only" ? undefined : walker;
+  const dark = visitorDark(policy, anchor, visitor?.state, visitor?.senses ?? emptyVisitorSenses);
   if (
     dark &&
     !(

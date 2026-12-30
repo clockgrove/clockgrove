@@ -56,7 +56,7 @@ export function decideVisitorOwning(
   visitor: {
     readonly personaId: WorldPersonaId;
     readonly spaceId: SpaceId;
-    readonly senses?: VisitorSenses;
+    readonly senses: VisitorSenses;
     readonly presentPersonas: readonly WorldPersonaId[];
   },
   action: VisitorOwningAction,

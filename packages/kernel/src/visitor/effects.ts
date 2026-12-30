@@ -156,7 +156,7 @@ export function visitorUseLimit(
   visitor: {
     readonly personaId: WorldPersonaId;
     readonly spaceId: SpaceId | null;
-    readonly senses?: VisitorSenses;
+    readonly senses: VisitorSenses;
     readonly asked?: { readonly by: WorldPersonaId };
     /** Whoever does it, when that is a character acting as a persona of its own. */
     readonly person?: Holder;
@@ -270,7 +270,7 @@ export function visitorUseLimit(
 export function visitorUseDenial(
   policy: VisitorMap,
   state: WorldState,
-  senses: VisitorSenses | undefined,
+  senses: VisitorSenses,
   previous: UseCondition | undefined,
   transition: Pick<VisitorUseTransition, "targetId" | "spaceId" | "condition" | "lost"> & {
     readonly use: ObjectUse | "tear";

@@ -2080,7 +2080,7 @@ export function createPrivateGameWorld(
   const maximum = policy.game?.visitors?.maximum ?? 1;
   if (maximum > PRIVATE_GAME_VISITORS_CEILING)
     throw new Error(`A private game holds at most ${PRIVATE_GAME_VISITORS_CEILING} visitors`);
-  const entrance = decideVisitorAction(policy, null, { kind: "join" });
+  const entrance = decideVisitorAction(policy, null, { kind: "join" }, "map-only");
   if (!entrance.ok) throw new Error(entrance.reason);
   const firstPlace = entrance.spaceId;
   const elementsOf =

@@ -446,7 +446,7 @@ it("looks and indexes by what was brought alone, however many things the pack de
     const { result, steps } = countListingSteps(() => {
       // Each thing brought replaces the place's list, and a look follows it.
       for (const list of [brought.slice(0, 1), brought]) {
-        const look = lookAsVisitor(withBrought(pack, list as never), far, world);
+        const look = lookAsVisitor(withBrought(pack, list as never), far, world, [], "public");
         expect(look.ok && look.entities.map(({ id }) => id)).toEqual(
           list.map(({ objectId }) => objectId),
         );

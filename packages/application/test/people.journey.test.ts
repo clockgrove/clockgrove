@@ -130,7 +130,7 @@ it("keeps a body live, removes it from play or follows a named friend under the 
       });
       expect((await world.play(LIFT_PLAYTEST.ask)).code).toBe("not-present");
       expect(
-        decideVisitorAction(world.policy, bo.spaceId, { kind: "move", exit: "north" }),
+        decideVisitorAction(world.policy, bo.spaceId, { kind: "move", exit: "north" }, "map-only"),
       ).toMatchObject({ ok: false, code: "not-joined" });
     }
     await world.play(LIFT_PLAYTEST.north);

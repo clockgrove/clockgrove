@@ -76,7 +76,7 @@ function step(
 
 function enter(state: CommonsState, personaId: string, from: string, exit: string) {
   const view = commonsVisitorMap(map, state, personaId, 0n, from);
-  return decideVisitorAction(view, decodeOpaqueId(from, "SpaceId"), { kind: "move", exit });
+  return decideVisitorAction(view, decodeOpaqueId(from, "SpaceId"), { kind: "move", exit }, "map-only");
 }
 
 it("a builder adds, describes and guards a room off a plot they own, and the rules say why when refused", () => {
@@ -236,7 +236,7 @@ it("keeps the one-plot rule, bounded owner lists and a way back when a room's ac
   expect(enter(state, "cass", "lot-2", "down")).toMatchObject({ ok: true, spaceId: "lot-1" });
   const inside = commonsVisitorMap(map, state, "cass", 0n, "lot-1");
   expect(
-    decideVisitorAction(inside, decodeOpaqueId("lot-1", "SpaceId"), { kind: "join" }),
+    decideVisitorAction(inside, decodeOpaqueId("lot-1", "SpaceId"), { kind: "join" }, "map-only"),
   ).toMatchObject({ ok: true, spaceId: "lot-1" });
   expect(enter(state, "cass", "lot-1", "out")).toMatchObject({ ok: true, spaceId: "wren-plot" });
 });

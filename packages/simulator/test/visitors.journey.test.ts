@@ -94,7 +94,7 @@ it("walks the seeded lighthouse route, refuses the private store and resumes at 
   const history: VisitorTransition[] = [];
   let anchor: SpaceId | null = null;
   function visit(action: Parameters<typeof decideVisitorAction>[2]) {
-    const result = decideVisitorAction(policy, anchor, action);
+    const result = decideVisitorAction(policy, anchor, action, "map-only");
     if (!result.ok) throw new Error(result.reason);
     if (result.transition) history.push(result.transition);
     anchor = result.spaceId;
@@ -112,12 +112,12 @@ it("walks the seeded lighthouse route, refuses the private store and resumes at 
   }
 
   const north = { kind: "move", exit: "north" } as const;
-  expect(decideVisitorAction(policy, null, north)).toEqual({
+  expect(decideVisitorAction(policy, null, north, "map-only")).toEqual({
     ok: false,
     code: "not-joined",
     reason: "Join as a visitor first.",
   });
-  expect(decideVisitorAction(policy, decodeOpaqueId("missing", "SpaceId"), north)).toEqual({
+  expect(decideVisitorAction(policy, decodeOpaqueId("missing", "SpaceId"), north, "map-only")).toEqual({
     ok: false,
     code: "unknown-space",
     reason: "This space is unavailable to visitors.",
@@ -144,12 +144,12 @@ it("walks the seeded lighthouse route, refuses the private store and resumes at 
       { id: "beacon.glass", name: "Glass", description: "A clear drinking glass." },
     ],
   });
-  expect(decideVisitorAction(policy, anchor, { kind: "move", exit: "east" })).toEqual({
+  expect(decideVisitorAction(policy, anchor, { kind: "move", exit: "east" }, "map-only")).toEqual({
     ok: false,
     code: "entry-denied",
     reason: "Only lighthouse staff may enter the oil store.",
   });
-  expect(decideVisitorAction(policy, anchor, { kind: "move", exit: "up" })).toEqual({
+  expect(decideVisitorAction(policy, anchor, { kind: "move", exit: "up" }, "map-only")).toEqual({
     ok: false,
     code: "no-exit",
     reason: "There is no such exit here.",
@@ -184,7 +184,7 @@ it("walks the seeded lighthouse route, refuses the private store and resumes at 
     { kind: "moved", fromSpaceId: "beacon.gallery", exit: "up", spaceId: "beacon.tower" },
   ]);
   const restored = history.at(-1)!.spaceId;
-  expect(decideVisitorAction(policy, restored, { kind: "join" })).toEqual({
+  expect(decideVisitorAction(policy, restored, { kind: "join" }, "map-only")).toEqual({
     ok: true,
     spaceId: "beacon.tower",
     transition: null,
@@ -239,7 +239,7 @@ it("moves only accessible lighthouse objects under inherited limits and characte
     if (action.kind === "crossSpace") spaceId = action.spaceId;
   }
   function cross(exit: string): MobilityAction {
-    const route = decideVisitorAction(policy, spaceId, { kind: "move", exit });
+    const route = decideVisitorAction(policy, spaceId, { kind: "move", exit }, "map-only");
     if (!route.ok) throw new Error(route.reason);
     return {
       kind: "crossSpace",
@@ -248,7 +248,7 @@ it("moves only accessible lighthouse objects under inherited limits and characte
     };
   }
   function loose() {
-    const view = lookAsVisitor(policy, spaceId, current.state, current.possessions);
+    const view = lookAsVisitor(policy, spaceId, current.state, current.possessions, "public");
     if (!view.ok) throw new Error(view.reason);
     return view.entities.map((entity) => entity.id);
   }
@@ -528,7 +528,7 @@ it("settles reachable and carried tools from physics and replays the recorded co
   expect(use("strike")).toEqual(hit);
   const replayed = replayVisitorUse(state, hit.transition);
   expect(replayed).toEqual(hit.state);
-  const view = lookAsVisitor(installed, spaceId, replayed);
+  const view = lookAsVisitor(installed, spaceId, replayed, [], "public");
   if (!view.ok) throw new Error(view.reason);
   expect(view.entities.find(({ id }) => id === targetId)?.description).toBe(
     "A chart desk bolted to the floor. It bears a deep mark.",

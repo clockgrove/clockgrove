@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 1
-// test-claim: Examining here and removing a support reveal no unseen room or load.
+// test-claim: Examination, falling loads and fatal warnings keep unseen rooms and loads unnamed.
 import { lookAsVisitor } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import { chairSource } from "../../simulator/test/damage-inputs.js";
@@ -21,7 +21,7 @@ it("leaves an unseen place and a falling load unnamed", async () => {
   await world.join("ada");
   const hall = world.state().visitors![0]!.spaceId;
   expect(
-    lookAsVisitor({ ...world.policy, bodySenses: ["touch"] }, hall, world.state()),
+    lookAsVisitor({ ...world.policy, bodySenses: ["touch"] }, hall, world.state(), [], "public"),
   ).toMatchObject({ name: "Somewhere", entities: [] });
   expect
     .soft(await world.act("ada", "visitor.examine", { target: "here" }))
@@ -39,4 +39,27 @@ it("leaves an unseen place and a falling load unnamed", async () => {
   });
   expect(struck.refusal).toBeUndefined();
   expect(world.thing("beacon.desk")?.damage?.fallen).toBeDefined();
+});
+
+it("keeps both places unnamed in a sightless player's fatal warning", async () => {
+  const world = await living(
+    (policy) => ({
+      ...policy,
+      game: { ...policy.game, harm: true },
+      playerNeeds: {
+        setback: { wakeSpaceId: "beacon.gallery", healthCost: 1700, drop: "all", extinguish: false },
+      },
+    }),
+    [{ subject: "visitor", fact: "senses", value: ["touch"], status: "confirmed" }],
+  );
+  await world.join("ada");
+  world.critical("ada");
+  const warning = await world.act("ada", "visitor.care", {
+    action: { kind: "fatal", agree: ["harm", "fatal"] },
+  });
+  expect(warning.refusal).toMatchObject({
+    code: "confirmation-required",
+    reason:
+      "You will die and wake with 8300 health. You will drop everything you carry here. No saved points will be erased. Take the fatal step?",
+  });
 });

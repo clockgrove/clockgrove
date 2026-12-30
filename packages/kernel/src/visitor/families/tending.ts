@@ -37,7 +37,7 @@ export function decideVisitorTending(
   visitor: {
     readonly personaId: WorldPersonaId;
     readonly spaceId: SpaceId;
-    readonly senses?: VisitorSenses;
+    readonly senses: VisitorSenses;
   },
   action: { readonly toolId: ObjectId; readonly targetId: ObjectId; readonly use: TendingUse },
 ) {

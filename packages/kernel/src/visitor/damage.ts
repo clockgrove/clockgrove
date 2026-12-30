@@ -51,6 +51,7 @@ import { driftingSupports } from "../world/waters.js";
 import { canCarry } from "./amounts.js";
 import { isAsh } from "./ash.js";
 import { bankPlacement } from "./banking.js";
+import { sensesOf, visitorsOf } from "./bodies.js";
 import { visitorBodySenses } from "./body-senses.js";
 import {
   fewer,
@@ -409,7 +410,8 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       undefined,
       thing.spaceId,
     )?.has(id);
-    const seenBy = visitorRoomSight(policy, thing.spaceId, state, visitor?.senses).visible
+    const senses = sensesOf(visitorsOf(state), undefined);
+    const seenBy = visitorRoomSight(policy, thing.spaceId, state, senses).visible
       ? state.visitors
           ?.filter(
             (body) =>
@@ -579,7 +581,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
             ? !residentUses(policy, get(actor.objectId)!, "sight")
             : !visitorBodySenses(policy).includes("sight")) ||
           screenedByCover(state, spaceId, targets[0]!.coverId) ||
-          visitorDark(policy, spaceId, state, visitor.senses)
+          visitorDark(policy, spaceId, state, visitor.senses ?? sensesOf(visitorsOf(state), undefined))
         )
           return refuse("target-unreachable", "That player is out of reach.");
         contacts.push({ kind: "blow", actor, target: targets[0]!, toolId });
@@ -935,7 +937,7 @@ export function perceiveDamage(
             ? at === state
               ? map.lit
               : map.originLit
-            : !visitorDark(map, spaceId, at),
+            : !visitorDark(map, spaceId, at, sensesOf(visitorsOf(at), undefined)),
         ...("originLit" in map
           ? { withoutSight: map.withoutSight, withoutHearing: map.withoutHearing }
           : bodyLimits(map, at)),

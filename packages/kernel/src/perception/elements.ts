@@ -2,11 +2,11 @@ import type { AudienceInclusionReason, ElementCue, WaterReading } from "@clockgr
 import {
   type ElementChange,
   findEntity,
-  observerCandidates,
   type WorldState,
 } from "@clockgrove/domain";
 import type { WorldPerceptionPolicy } from "../cognition/perceptions.js";
-import { exposed } from "../visitor/light.js";
+import { sensesOf, visitorsOf } from "../visitor/bodies.js";
+import { burningSpaces, exposed } from "../visitor/light.js";
 import type { VisitorMap } from "../visitor/map.js";
 import type { FactSense } from "../visitor/plain-facts.js";
 import { openRooms } from "../visitor/routes.js";
@@ -121,12 +121,10 @@ export function elementImpressions(
   // Packs without a resolver use the same one open way as the turn game's fire cues.
   const rooms = listener?.map ? openRooms(openings(listener.map, state)) : undefined;
   const senses = policy && currentSenses(policy, state);
-  const lit = new Set<string>();
-  if (!listener && senses?.darkRooms && (elements.water.length || elements.waters?.length))
-    for (const id of observerCandidates(state.entities, { burning: true })) {
-      const entity = findEntity(state.entities, id);
-      if (entity && exposed(entity)) lit.add(entity.spaceId);
-    }
+  const lit =
+    !listener && senses?.darkRooms && (elements.water.length || elements.waters?.length)
+      ? new Set(burningSpaces(state, sensesOf(visitorsOf(state), undefined), policy?.liftMap))
+      : undefined;
   function sense(
     spaceId: string,
     subject: string | undefined,
@@ -134,8 +132,8 @@ export function elementImpressions(
     reading?: WaterReading,
     carriedByListener = false,
   ) {
-    if (signals === fire) lit.add(spaceId);
     const dark =
+      lit &&
       senses?.darkRooms &&
       Object.hasOwn(senses.darkRooms, spaceId) &&
       !senses.darkRooms[spaceId]!.some((id) => lit.has(id));

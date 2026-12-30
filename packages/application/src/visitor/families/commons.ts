@@ -1,6 +1,6 @@
 import { ContractDecodeError, type SpaceId } from "@clockgrove/contracts";
 import { applyWorldCommonsFact, type CommonsFact, spaceOccupied } from "@clockgrove/domain";
-import { type CommonsAction, decideCommons } from "@clockgrove/kernel";
+import { type CommonsAction, decideCommons, visitorRoomSight } from "@clockgrove/kernel";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
@@ -161,9 +161,13 @@ export const commonsFamily: VisitorFamily<"commons"> = {
     const admitted = (id: string) =>
       state.commons?.rooms.find((room) => room.spaceId === id)?.admitted ?? [];
     const others = people.filter(({ id }) => id !== personaId);
+    const placeName = (id: string) =>
+      visitorRoomSight(policy, id, state, act.senses).visible
+        ? (policy.spaces.find((space) => space.id === id)?.name ?? id)
+        : "this place";
     const owned = (state.commons?.owners ?? []).flatMap(({ spaceId: id, personaIds }) =>
       personaIds.includes(personaId)
-        ? [{ id, name: policy.spaces.find((space) => space.id === id)?.name ?? id }]
+        ? [{ id, name: placeName(id) }]
         : [],
     );
     return [
