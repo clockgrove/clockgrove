@@ -126,18 +126,11 @@ export async function queryOwnerWorlds(
      ) AS games
      FROM page child CROSS JOIN LATERAL (
        ${modelCallsSql("page")}
-       , combined AS (
-         SELECT cost, false AS app FROM calls
-         UNION ALL
-         SELECT round((item->>'costUsd')::numeric * 1000000), true
-         FROM clockgrove.living_reports r CROSS JOIN LATERAL jsonb_array_elements(r.receipt->'modelCalls') item
-         WHERE r.tenant_id=$1 AND r.world_id=child.world_id AND r.timeline_id=child.timeline_id
-       )
        SELECT coalesce(sum(cost),0)::text AS known,
          count(*) FILTER (WHERE cost IS NULL)::text AS unknown_calls,
-         coalesce(sum(cost) FILTER (WHERE app),0)::text AS reported,
-         count(*) FILTER (WHERE app AND cost IS NULL)::text AS reported_unknown,
-         count(*) FILTER (WHERE app)::text AS reported_calls FROM combined
+         coalesce(sum(cost) FILTER (WHERE reported),0)::text AS reported,
+         count(*) FILTER (WHERE reported AND cost IS NULL)::text AS reported_unknown,
+         count(*) FILTER (WHERE reported)::text AS reported_calls FROM sources
      ) totals
      ORDER BY played_ms DESC, world_id COLLATE "C" DESC`,
       [

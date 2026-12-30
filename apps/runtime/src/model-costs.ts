@@ -80,15 +80,7 @@ export async function queryModelCosts(
   const allowed = await inspectionSpaces(client, reader, authorization, scope);
   const { rows } = await withClientTransaction(client, { authorization }, () =>
     client.query(
-      `${modelCallsSql("detail")}, sources AS (
-       SELECT false AS reported, * FROM calls
-       UNION ALL
-       SELECT true, NULL, r.recorded_at, item->>'feature',
-         round((item->>'costUsd')::numeric * 1000000),
-         (item->>'inputTokens')::numeric, (item->>'outputTokens')::numeric, NULL, NULL, NULL
-       FROM clockgrove.living_reports r CROSS JOIN LATERAL jsonb_array_elements(r.receipt->'modelCalls') item
-       WHERE r.tenant_id=$1 AND r.world_id=$2 AND r.timeline_id=$3 AND r.space_id=ANY($4::text[])
-     )
+      `${modelCallsSql("detail")}
      SELECT CASE WHEN $7 THEN to_char(recorded_at AT TIME ZONE 'UTC','YYYY-MM-DD') ELSE '' END AS day,
        actor_id AS "actorId",feature,reported,
        count(*)::text AS calls,count(*) FILTER (WHERE cost IS NULL)::text AS "unknownCalls",
@@ -102,11 +94,9 @@ export async function queryModelCosts(
       [tenantId, worldId, timelineId, [...allowed], fromMs, toMs, groupBy === "day"],
     ),
   );
-  const engine: CostRow[] = [];
-  const reports: CostRow[] = [];
-  for (const row of rows as (CostRow & { reported: boolean })[])
-    (row.reported ? reports : engine).push(row);
-  const totals = costTotals([...engine, ...reports], groupBy);
+  const sources = rows as (CostRow & { reported: boolean })[];
+  const reports = sources.filter((row) => row.reported);
+  const totals = costTotals(sources, groupBy);
   return reports.length ? { ...totals, clientReports: costTotals(reports, groupBy) } : totals;
 }
 
@@ -150,5 +140,13 @@ export function modelCallsSql(view: "page" | "detail") {
            WHERE c.tenant_id=s.tenant_id AND c.run_id=s.run_id AND c.evidence IS NOT NULL
              AND c.recorded_at BETWEEN s.started_at AND s.ended_at
          )
+     ), sources AS (
+       SELECT false AS reported, * FROM calls
+       UNION ALL
+       SELECT true, NULL, r.recorded_at, item->>'feature',
+         round((item->>'costUsd')::numeric * 1000000),
+         (item->>'inputTokens')::numeric, (item->>'outputTokens')::numeric, NULL, NULL, NULL
+       FROM clockgrove.living_reports r CROSS JOIN LATERAL jsonb_array_elements(r.receipt->'modelCalls') item
+       WHERE r.tenant_id=$1 AND r.world_id=${world} AND r.timeline_id=${timeline} ${spaces}
      )`;
 }

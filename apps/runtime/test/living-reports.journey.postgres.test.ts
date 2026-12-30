@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 15
+// test-seconds: 31
 // test-claim: Living reports trace acts, protect and erase prompts, count app costs and export text-free metrics once.
 // test-reason: Requires guest MCP, Worker authorization and the real PostgreSQL inspector and cost queries.
 import { createServer } from "node:http";
@@ -149,24 +149,22 @@ it("separates storyteller receipts and protects misunderstood words", async ({
   });
   const [command, position] = (
     await sql(
-      "SELECT command_id,min(journal_position) FROM clockgrove.journal_events WHERE payload#>>'{fact,points}'='first' GROUP BY command_id",
+      "SELECT command_id,min(journal_position) FROM clockgrove.journal_events GROUP BY command_id HAVING bool_or(payload#>>'{fact,points}'='first')",
     )
   )
     .trim()
     .split("|");
+  expect(position).toBeDefined();
   expect(older.clientReports.reports).toMatchObject([
     {
       act: "go",
       commandId: command,
-      journalPosition: await sql(
-        `SELECT min(journal_position) FROM clockgrove.journal_events WHERE command_id='${command}'`,
-      ).then((v) => v.trim()),
+      journalPosition: position,
       outcome: "won",
       rule: "win",
       points: [{ id: "first", worth: 3 }],
     },
   ]);
-  expect(position).toBeDefined();
   const costs = async (groupBy: string) =>
     (
       await post(
@@ -264,6 +262,13 @@ it("separates storyteller receipts and protects misunderstood words", async ({
   ]);
   expect(JSON.stringify(hidden)).not.toContain(call.input.text);
   expect(JSON.stringify(hidden)).not.toContain("sideways");
+  await sql(
+    `UPDATE clockgrove.world_memberships SET roles=ARRAY['member'], privacy_ceiling='{"version":1,"allowedCategories":["public_scene","operator_evidence","conversation"]}' WHERE principal_id='${world.owner.principalId}'`,
+  );
+  const nonOwner = await page({});
+  expect(nonOwner.clientReports.reports).toMatchObject([
+    { wordLength: 17, words: "redacted", modelCalls: [{ input: { text: "redacted" } }] },
+  ]);
 });
 
 it("reports entry, play and shared tools, appends once, and isolates watcher and player refusals", async ({
@@ -306,15 +311,20 @@ it("reports entry, play and shared tools, appends once, and isolates watcher and
     firstTextMs: null,
     input: { privacyClass: "conversation" as const, text: "Describe the visible room." },
   };
-  const initial = { ...call, feature: "parse" };
+  const initial = {
+    ...call,
+    feature: "parse",
+    input: { privacyClass: "private_cognition" as const, text: "Choose from remembered paths." },
+  };
   const games = { ...report(), modelCalls: [initial] };
   expect(await play.games(token, { report: games })).toMatchObject({ ok: true });
   const shared = report();
   expect(await play.callTool("shared_look", { token }, shared)).toHaveProperty("structuredContent");
   const batch = { reportId: games.reportId, batchId: crypto.randomUUID(), modelCalls: [call] };
   for (const attempt of [
-    batch,
-    batch,
+    { ...batch, elapsedMs: 300 },
+    { ...batch, elapsedMs: 900 },
+    { ...batch, batchId: crypto.randomUUID(), modelCalls: [], answerBytes: 128, elapsedMs: 600 },
     { ...batch, batchId: crypto.randomUUID(), modelCalls: [{ ...call, feature: "translate" }] },
   ])
     expect(await play.appendCalls(token, attempt)).toEqual({
@@ -340,6 +350,8 @@ it("reports entry, play and shared tools, appends once, and isolates watcher and
         {
           ...games,
           operation: "play_games",
+          elapsedMs: 300,
+          answerBytes: 128,
           modelCalls: [initial, call, { ...call, feature: "translate" }],
         },
         { ...entry, operation: "play_join" },

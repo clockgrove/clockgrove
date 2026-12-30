@@ -735,7 +735,13 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       result: original = {},
       refusal,
       refresh,
-    } = JSON.parse(answer) as { result?: Fields; refusal?: Fields; refresh?: string };
+      commandId,
+    } = JSON.parse(answer) as {
+      result?: Fields;
+      refusal?: Fields;
+      refresh?: string;
+      commandId?: string;
+    };
     let result = original;
     if (refusal !== undefined) throw new SharedRefusal(refusal);
     if (refresh) {
@@ -743,6 +749,9 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       if (outcome.status === "committed")
         result = { ...original, outcome: { ...message(original.outcome), ...outcome } };
     }
+    // The command link travels beside the saved answer, never in the guest projection.
+    const linked = message(result.outcome);
+    if (linked && commandId) withReceipt(linked, {}, commandId);
     const eventIds = erasable(result).flatMap((item) =>
       Array.isArray(item.eventIds) ? item.eventIds.map(String) : [],
     );
@@ -817,6 +826,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         result === undefined
           ? { refusal }
           : {
+              commandId: receiptId(message(result.outcome) ?? {}),
               result: broughtWords(result, (item) => String(withheldWords(item))),
               ...(refresh &&
                 refresh.needed(message(result.outcome) ?? {}) && { refresh: refresh.bytes }),
@@ -1251,7 +1261,11 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
                   ...(outcome && {
                     act:
                       message(given.action)?.kind ??
-                      (name === "play_act" ? (given.retry ? "retry" : "attempt") : name.slice(7)),
+                      (name === "play_act"
+                        ? given.retry
+                          ? "retry"
+                          : "attempt"
+                        : name.replace(/^(play|shared)_/u, "")),
                     commandId,
                     status: outcome.status,
                     code: outcome.code,

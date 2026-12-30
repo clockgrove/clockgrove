@@ -1,6 +1,6 @@
 ALTER TABLE clockgrove.living_report_words ADD COLUMN inputs jsonb NOT NULL DEFAULT '{}';
 DROP FUNCTION clockgrove.append_living_calls(text,text,text,text,uuid,uuid,jsonb);
-CREATE FUNCTION clockgrove.append_living_calls(w text, tl text, s text, persona text, report uuid, batch uuid, calls jsonb, texts jsonb)
+CREATE FUNCTION clockgrove.append_living_calls(w text, tl text, s text, persona text, report uuid, batch uuid, calls jsonb, texts jsonb, measurements jsonb)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
   t text := clockgrove.runtime_tenant_id();
@@ -35,7 +35,10 @@ BEGIN
       WHERE (tenant_id,world_id,timeline_id,space_id,principal_id,report_id)
         = (t,w,tl,origin,clockgrove.runtime_principal_id(),report);
     UPDATE clockgrove.living_reports
-      SET receipt=jsonb_set(receipt,'{modelCalls}',(receipt->'modelCalls') || calls),
+      -- A later batch can supply missing measurements but cannot revise them.
+      SET receipt=jsonb_strip_nulls(jsonb_build_object(
+            'elapsedMs',measurements->'elapsedMs','answerBytes',measurements->'answerBytes'
+          )) || jsonb_set(receipt,'{modelCalls}',(receipt->'modelCalls') || calls),
           appended=array_append(appended,batch)
       WHERE (tenant_id,world_id,timeline_id,space_id,principal_id,report_id)
         = (t,w,tl,origin,clockgrove.runtime_principal_id(),report);
@@ -44,5 +47,5 @@ BEGIN
   RETURN false;
 END;
 $$;
-REVOKE ALL ON FUNCTION clockgrove.append_living_calls(text,text,text,text,uuid,uuid,jsonb,jsonb) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.append_living_calls(text,text,text,text,uuid,uuid,jsonb,jsonb) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.append_living_calls(text,text,text,text,uuid,uuid,jsonb,jsonb,jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.append_living_calls(text,text,text,text,uuid,uuid,jsonb,jsonb,jsonb) TO clockgrove_runtime;

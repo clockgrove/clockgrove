@@ -54,11 +54,20 @@ const request = z.union([
   z.strictObject({
     scope: z.unknown(),
     operation: z.literal("append"),
-    report: z.strictObject({
-      reportId: z.uuid(),
-      batchId: z.uuid(),
-      modelCalls: receipt.shape.modelCalls.min(1),
-    }),
+    report: z
+      .strictObject({
+        reportId: z.uuid(),
+        batchId: z.uuid(),
+        elapsedMs: receipt.shape.elapsedMs,
+        answerBytes: receipt.shape.answerBytes,
+        modelCalls: receipt.shape.modelCalls,
+      })
+      .refine(
+        (batch) =>
+          batch.modelCalls.length > 0 ||
+          batch.elapsedMs !== undefined ||
+          batch.answerBytes !== undefined,
+      ),
   }),
 ]);
 export function decodeLivingReport(body: unknown) {
@@ -93,9 +102,9 @@ export async function storeLivingReport(
     { authorization: worldAuthorization(context) },
     async () => {
       if ("batchId" in input.report) {
-        const { batchId } = input.report;
+        const { batchId, elapsedMs, answerBytes } = input.report;
         const result = await client.query(
-          "SELECT clockgrove.append_living_calls($1,$2,$3,$4,$5,$6,$7,$8) AS added",
+          "SELECT clockgrove.append_living_calls($1,$2,$3,$4,$5,$6,$7,$8,$9) AS added",
           [
             worldId,
             timelineId,
@@ -105,6 +114,7 @@ export async function storeLivingReport(
             batchId,
             JSON.stringify(calls),
             JSON.stringify(inputs),
+            JSON.stringify({ elapsedMs, answerBytes }),
           ],
         );
         const { added } = result.rows[0] as { added: boolean | null };
@@ -243,13 +253,13 @@ export async function reportedPage(
               rule: rule ?? (won ? "win" : null),
             }),
             modelCalls: modelCalls.map((call, index) => {
-              if (
-                !call.input ||
-                (call.input.privacyClass === "private_cognition" &&
-                  !allowed.includes("private_cognition"))
-              )
-                return call;
-              return { ...call, input: { ...call.input, text: inputs?.[index] ?? "redacted" } };
+              if (!call.input) return call;
+              const visible =
+                call.input.privacyClass === "conversation" || allowed.includes("private_cognition");
+              return {
+                ...call,
+                input: { ...call.input, text: (visible && inputs?.[index]) || "redacted" },
+              };
             }),
           };
         },

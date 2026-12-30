@@ -227,7 +227,9 @@ access in the departure space. Calls stay with the original receipt there.
 An ambiguous report ID is refused.
 A report accepts up to three additional batches. Give each a fresh UUID.
 Retries with an accepted UUID still succeed at the limit and count only once.
-A fourth distinct batch is refused in full.
+A fourth distinct batch is refused in full. A batch can also supply
+`elapsedMs` and `answerBytes`, even with an empty `modelCalls`. The first
+value supplied for each measurement wins.
 
 ```ts
 await play.appendCalls(token, {
