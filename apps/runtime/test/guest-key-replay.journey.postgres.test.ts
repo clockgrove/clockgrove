@@ -2,6 +2,9 @@
 // test-seconds: 45
 // test-claim: Both starts require a player for a key, nested act fields replay, and overtaken waits and talk leave later speech unread.
 // test-reason: The guest action store, MCP tools and PostgreSQL perception cursor must agree across overlapping calls.
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
 import { GUEST_ACTION_CLAIM_MS } from "../src/private-game-store.js";
 import { guestWorlds, line } from "./guest-shared-world.js";
@@ -57,11 +60,14 @@ it("leaves later speech for the next act after takeover of a wait or talk", asyn
 }) => {
   let skew = 0;
   let pause: (() => Promise<void>) | undefined;
-  const { call } = await (await guestWorlds(onTestFinished))("takeover", true, undefined, {
+  const words = "Good evening everyone!";
+  let saves = 0;
+  const { call, state } = await (await guestWorlds(onTestFinished))("takeover", true, undefined, {
     tellDeeds: true,
+    refereeScript: { [words]: { kind: "act", act: { kind: "say" } } },
     privateGameNow: () => Date.now() + skew,
-    onGuestAction(step) {
-      if (step !== "claim") return;
+    onGuestAction(step, key) {
+      if (key === "speech" ? step !== "bytes" || ++saves !== 2 : step !== "claim") return;
       const held = pause;
       pause = undefined;
       return held?.();
@@ -70,6 +76,7 @@ it("leaves later speech for the next act after takeover of a wait or talk", asyn
   const { token, look } = (await call("play_join")).value;
   const other = (await call("play_join")).value;
   for (const [key, action] of [
+    ["speech", { kind: "attempt", text: words }],
     ["wait", { kind: "wait" }],
     ["place", { kind: "wait", placeId: look.place.id }],
     ["talk", { kind: "talk", personId: "beacon.master", text: "Hello." }],
@@ -88,13 +95,22 @@ it("leaves later speech for the next act after takeover of a wait or talk", asyn
         throw new Error("Act never claimed its key");
       }),
     ]);
+    if (key === "speech") {
+      const [directory] = await readdir(state);
+      using db = new DatabaseSync(join(state, directory!, "games.sqlite"));
+      const row = db.prepare("SELECT bytes FROM guest_actions WHERE key='speech'").get();
+      expect(row?.bytes).toContain("visitor.referee");
+      expect(row?.bytes).not.toContain(words);
+    }
     skew += GUEST_ACTION_CLAIM_MS + 1;
     const winner = await act();
     const text = "After " + key + ".";
     await call("shared_say", { token: other.token, text });
     release.resolve();
     const late = await lost;
-    expect(winner.value.outcome?.status, key).toBe(key === "talk" ? "committed" : "waited");
+    expect(winner.value.outcome?.status, key).toBe(
+      key === "talk" || key === "speech" ? "committed" : "waited",
+    );
     expect.soft(late.value.outcome, key).toEqual(winner.value.outcome);
     const heard = (await call("shared_wait", { token })).value.speech;
     expect.soft(heard, key).toEqual([line(other.personaId, text)]);

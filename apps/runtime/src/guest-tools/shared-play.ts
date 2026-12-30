@@ -8,7 +8,12 @@ import { nowDate } from "../clock.js";
 import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
 import { REPORT_ROUTE } from "../living-reports.js";
 import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
-import { type HistoryRequest, historyRequests } from "../player-history.js";
+import {
+  deletionReads,
+  deletionReceipt,
+  type HistoryRequest,
+  historyRequests,
+} from "../player-history.js";
 import { GUEST_RETRY_MS } from "../private-game-store.js";
 import { findSensitiveText, stringLeaves } from "../sensitive-text.js";
 import { type GuestTurn, guestTurns } from "../turn-radio.js";
@@ -248,7 +253,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     body?: unknown,
     ticket?: string,
     turn?: GuestTurn,
-    history?: HistoryRequest,
+    history?: HistoryRequest | typeof deletionReceipt,
   ): Promise<Response> {
     const file = body instanceof ReadableStream;
     const headers = new Headers({
@@ -269,7 +274,8 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       }),
       ...(file && { duplex: "half" }),
     } as RequestInit);
-    if (history) historyRequests.set(request, history);
+    if (history === deletionReceipt) deletionReads.add(request);
+    else if (history) historyRequests.set(request, history);
     if (turn) guestTurns.set(request, turn);
     const response = await handler(request);
     if (
@@ -295,7 +301,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     token: string,
     scope: Fields,
     extra: Fields = {},
-    history?: HistoryRequest,
+    history?: HistoryRequest | typeof deletionReceipt,
     held?: Claim["held"],
   ) {
     const deadline = nowDate().getTime() + CATCH_UP_WAIT_MS;
@@ -348,8 +354,9 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     scope: Fields,
     placeId?: string,
     includeEffect: (id: unknown) => boolean = () => true,
+    receipt?: typeof deletionReceipt,
   ): Promise<SharedLook> {
-    const looked = await observe("/v1/runtime/visitors/look", token, scope);
+    const looked = await observe("/v1/runtime/visitors/look", token, scope, {}, receipt);
     const seen = Array.isArray(looked.acts)
       ? {
           ...looked,

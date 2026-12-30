@@ -479,6 +479,7 @@ INSERT INTO clockgrove.taken_back_rows (tenant_id, world_id, timeline_id, store,
   SELECT tenant_id, world_id, timeline_id, 'cognitive_events', '{}', 0 FROM clockgrove.undo_lines;
 
 
+INSERT INTO clockgrove_birth.expired_play (digest) VALUES (clockgrove.media_world_digest('tenant-a', 'gone'));
 INSERT INTO clockgrove_birth.expired_objects (tenant_id, storage_key) VALUES
   ('tenant-a', 'object-a'), ('tenant-b', 'object-b');
 

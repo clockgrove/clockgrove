@@ -76,10 +76,11 @@ const born = (caseId: string, person?: string, guest?: boolean) =>
   withClient(fixture.environment, (client) => start(client, pack, caseId, person, guest));
 
 /** The step the Worker's cron runs. */
-const expire = (bucket?: MemoryR2Bucket) =>
+const expire = (bucket?: MemoryR2Bucket, bindings = {}) =>
   expireKeptWorlds({
     HYPERDRIVE: { connectionString: connectionString(fixture.environment) },
     ARTIFACTS_BUCKET: bucket,
+    ...bindings,
   } as unknown as Parameters<typeof expireKeptWorlds>[0]);
 
 it("answers every graph read as today's birth does, making the graph when first asked", async () => {
@@ -350,7 +351,35 @@ it("deletes a world with stored objects at once, and an object only when no worl
   await put(second, "shared");
 
   await idle(first);
-  expect(await expire(bucket)).toEqual({ worlds: 1, objects: 1 });
+  const previous = "a".repeat(64);
+  const current = "b".repeat(64);
+  for (const definition of [previous, current])
+    await truth(
+      `SELECT clockgrove.register_world_play('${TOWN}', '${first.partition.target.worldId}', '${definition}')`,
+    );
+  const destinations = new Set<string>();
+  let fail = true;
+  const bindings = {
+    PRIVATE_GAME_DEFINITION: current,
+    RUNTIME_ORIGIN: "https://world.example",
+    ASSETS_BUCKET: {},
+    PRIVATE_GAME_DO: {
+      idFromName: (name: string) => name,
+      get: (name: string) => ({
+        async fetch(request: Request) {
+          expect(request.headers.get("clockgrove-private-game-digest")).toBe(name);
+          destinations.add(name);
+          return new Response(null, { status: fail && name === previous ? 503 : 204 });
+        },
+      }),
+    },
+  };
+  await expect(expire(bucket, bindings)).rejects.toThrow("World play cleanup failed");
+  expect(bucket.objects.size).toBe(1);
+  destinations.clear();
+  fail = false;
+  expect(await expire(bucket, bindings)).toEqual({ worlds: 0, objects: 0 });
+  expect(destinations).toEqual(new Set([previous, current]));
   expect(await read(second, "shared")).toBe("shared");
   expect(bucket.objects.size).toBe(1);
   // The world is gone, not half gone: nobody can come back to it without what it stored.

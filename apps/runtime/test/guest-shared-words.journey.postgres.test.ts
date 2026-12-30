@@ -134,11 +134,18 @@ async function sayEach(world: World, token: string, cases: Readonly<Record<strin
     const command = one.confirm ? value.outcome.confirm : String(recorded[0]!.command);
     expect(command).toMatch(/:act$/u);
     const [kept] = await read(
-      "SELECT inputs->'referee' AS referee FROM clockgrove.authority_decisions WHERE command_id=$1",
+      "SELECT inputs->'referee' AS referee,inputs->>'principalId' AS player FROM clockgrove.authority_decisions WHERE command_id=$1",
       [command.slice(0, -":act".length)],
     );
     expect(kept?.referee).toMatchObject({ chosen: became ?? picks.act });
-    expect(kept?.referee.action).toBe(apart ? undefined : words);
+    expect(kept?.referee).not.toHaveProperty("action");
+    expect(
+      await read(
+        "SELECT words FROM clockgrove.player_attempt_words WHERE command_id=$1",
+        [command.slice(0, -":act".length)],
+        kept!.player,
+      ),
+    ).toEqual(apart ? [] : [{ words }]);
     if (apart) {
       expect((await world.call("play_recap", { token })).value.attempts.at(-1)).toEqual({
         words: NOTE,
