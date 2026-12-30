@@ -245,9 +245,10 @@ it("keeps what a player perceived and was told, and by whom", {
       const [greeting, source] = (await read({ about: corwin.id })).entries.slice(-2);
       expect([greeting.sources, source.sources]).toEqual([undefined, fromCorwin.sources]);
       expect(
-        await sql(`SELECT payload#>>'{sources,0,saidIn}' FROM clockgrove.events
-          WHERE event_id='${source.eventId}'`),
-      ).toBe(JSON.stringify([greeting.eventId]));
+        await sql(`SELECT 'perceived:' || encode(sha256(convert_to(payload#>>'{sources,0,saidIn,0}', 'UTF8')), 'hex')
+          FROM clockgrove.events WHERE 'perceived:' || encode(sha256(convert_to(event_id, 'UTF8')), 'hex')='${source.eventId}'
+          AND jsonb_array_length(payload#>'{sources,0,saidIn}')=1`),
+      ).toBe(greeting.eventId);
 
       // Her model's words are no answer, so she says her author's line, and how she knows it only when asked.
       const ask = async (text: string) =>

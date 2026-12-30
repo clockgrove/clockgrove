@@ -61,7 +61,9 @@ it("credits the first finder and the depositor and seals the bank after play", a
   };
   const { token: finder, invitation } = await ask("start_world", { entry: "invited" });
   const token = (await ask("enter_world", { invitation })).token;
-  const { id: gameId, endsWhen } = (await ask("play_games", { token })).playing[0];
+  const { id: gameId, endsWhen, game } = (await ask("play_games", { token })).playing[0];
+  expect(game.about).toBe("Store the hammer.");
+  expect(endsWhen[0]).toMatchObject({ name: "Done", how: "Store the hammer." });
   expect(endsWhen[0].when).toEqual({ is: "earned" });
   const score = async (token: string) => (await ask("play_why", { token, gameId })).score;
   const act = async (token: string, action: object) =>
@@ -80,7 +82,11 @@ it("credits the first finder and the depositor and seals the bank after play", a
     status: "committed",
   });
   expect((await ask("play_games", { token })).playing).toEqual([]);
-  expect(await score(token)).toMatchObject({
+  const earned = await score(token);
+  expect(JSON.stringify([endsWhen, earned])).not.toMatch(
+    /"stored"|"found"|beacon\.|thing-inside|player-holds/,
+  );
+  expect(earned).toMatchObject({
     yours: 3,
     shared: 5,
     changes: [{ worth: 3, says: "Tools" }],

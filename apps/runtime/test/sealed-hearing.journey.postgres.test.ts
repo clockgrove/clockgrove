@@ -57,7 +57,7 @@ it("cites only the hearing across answers, reasons, notebook and recap after sea
     {
       category: "hearing",
       text,
-      eventIds: [expect.stringMatching(/^hearing:\d+$/)],
+      eventIds: [expect.stringMatching(/^perceived:[0-9a-f]{64}$/)],
       change: { kind: "sound-stopped", sound: "A low hum." },
     },
   ]);

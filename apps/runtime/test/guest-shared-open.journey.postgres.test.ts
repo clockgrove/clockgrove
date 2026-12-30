@@ -4,11 +4,14 @@
 // test-claim: A shared guest rejoining after 76 background moves, words and joins gets each as an
 //   item citing its journal event, opens whisper words only for their recipient, and each guest's acts are
 //   attributed to it
+import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
 import { decodeWorldPerceptions } from "../../../packages/client/src/index.js";
 import { GUEST_JOIN_ROUTE, GUEST_PATH } from "../src/guest-shared.js";
 import { guestBackground } from "./guest-background.js";
 import { guestScope, guestWorlds, line, poster } from "./guest-shared-world.js";
+
+const citation = (id: string) => "perceived:" + createHash("sha256").update(id).digest("hex");
 
 it("gives a rejoining guest every item it missed, opens only those it may see and attributes each act", {
   timeout: 120_000,
@@ -151,7 +154,7 @@ it("gives a rejoining guest every item it missed, opens only those it may see an
       placeId: "beacon.hall",
     });
   expect(returned.items).toEqual(
-    expected.map((item, index) => ({ ...item, eventIds: [sources[index]!.eventId] })),
+    expected.map((item, index) => ({ ...item, eventIds: [citation(sources[index]!.eventId)] })),
   );
   // The client SDK reads them for a radio play of the turn.
   expect(decodeWorldPerceptions(returned)).toEqual(
@@ -160,7 +163,7 @@ it("gives a rejoining guest every item it missed, opens only those it may see an
     ),
   );
   const index = expected.findIndex((item) => item.category === "whisper");
-  const eventId = sources[index]!.eventId;
+  const eventId = citation(sources[index]!.eventId);
   const openItem = async (token: string) =>
     (await call("shared_open", { token, eventIds: [eventId] })).value.events;
   await say({ kind: "say", text: "Still unread" });

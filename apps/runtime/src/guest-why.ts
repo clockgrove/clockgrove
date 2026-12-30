@@ -18,18 +18,9 @@ import {
 } from "@clockgrove/application";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { samePerson } from "@clockgrove/domain";
-import { characterSeat, sha256Hex } from "@clockgrove/kernel";
+import { characterSeat } from "@clockgrove/kernel";
 import { askedResident } from "./scene-friends.js";
 import { ROUND_ALONE } from "./scene-perceptions.js";
-
-// Automatic command ids can contain the partition's room, even in a departure
-// perceived elsewhere. Keep the journal key internal when citing those acts.
-const encoder = new TextEncoder();
-export function guestCitation(id: string) {
-  return /^trusted:(?:advance|continue|game):/u.test(id)
-    ? "perceived:" + sha256Hex(encoder.encode(id))
-    : id;
-}
 
 const visitorActs = new Set<string>([
   VISITOR_BROUGHT,

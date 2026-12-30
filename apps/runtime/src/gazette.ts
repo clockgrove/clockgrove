@@ -1,4 +1,5 @@
 import type { BrowserScope } from "@clockgrove/contracts";
+import { guestCitation } from "./guest-citations.js";
 import { DayFeedRefusedError, type PostgreSqlWorldStatusReader } from "./observation.js";
 
 /** One finished in-world day's edition of the world's paper, drawn from its public day feed. */
@@ -39,7 +40,7 @@ export interface PublishedEvent {
 export interface PublishedCitations {
   readonly day: number;
   readonly events: readonly (PublishedEvent & {
-    readonly why: { readonly causes: readonly PublishedEvent[] };
+    readonly why: { readonly causes: readonly PublishedEvent[]; readonly missed?: true };
   })[];
 }
 
@@ -82,7 +83,7 @@ export async function readEdition(
       rank: index + 1,
       category: item.category,
       text: item.text,
-      eventIds: item.sourceEventIds,
+      eventIds: item.sourceEventIds.map(guestCitation),
       names: (named.get(item.id) ?? []).flatMap((id) => {
         const name = names.get(id);
         return name === undefined ? [] : [{ id, name }];
@@ -103,26 +104,33 @@ export async function readCitations(
   eventIds: readonly string[],
 ): Promise<PublishedCitations> {
   const { feed, events } = await finishedDay(reader, scope, day);
-  const cited = new Set<string>(feed.flatMap((item) => item.sourceEventIds));
+  const cited = new Map(
+    feed.flatMap((item) => item.sourceEventIds.map((id) => [guestCitation(id), id] as const)),
+  );
   const published = (eventId: string | undefined) => {
-    const event = eventId !== undefined && cited.has(eventId) ? events.get(eventId) : undefined;
-    return event && { eventId: eventId as string, category: event.category, text: event.text };
+    const event =
+      eventId !== undefined && cited.has(guestCitation(eventId)) ? events.get(eventId) : undefined;
+    return (
+      event && { eventId: guestCitation(eventId!), category: event.category, text: event.text }
+    );
   };
   return {
     day: Number(day),
-    events: [...new Set(eventIds)].flatMap((eventId) => {
+    events: [...new Set(eventIds)].flatMap((citation) => {
+      const eventId = cited.get(citation);
+      if (!eventId) return [];
       const event = published(eventId);
       if (!event) return [];
       const causes: PublishedEvent[] = [];
-      const seen = new Set([eventId]);
+      const seen = new Set([citation]);
       let cause = events.get(eventId)?.cause;
       for (let parent = published(cause); parent && !seen.has(parent.eventId); ) {
         seen.add(parent.eventId);
         causes.push(parent);
-        cause = events.get(parent.eventId)?.cause;
+        cause = events.get(cause!)?.cause;
         parent = published(cause);
       }
-      return [{ ...event, why: { causes } }];
+      return [{ ...event, why: { causes, ...(cause && { missed: true as const }) } }];
     }),
   };
 }

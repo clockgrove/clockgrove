@@ -40,7 +40,7 @@ definePlayTool({
         { revision: false },
         { refusalId },
       );
-      return { refusal: refusal ?? null };
+      return refusal ? { refusal } : { refusal: null, unknown: true };
     }
     const history = async (query: object) => {
       const { version: _version, ...answer } = await shared.observe(
@@ -52,7 +52,12 @@ definePlayTool({
           ...query,
         },
       );
-      return answer;
+      const empty =
+        !list(answer.entries).length &&
+        !list(answer.changes).length &&
+        !answer.shows &&
+        !answer.earlier;
+      return { ...answer, ...(empty && !("why" in query) && { unknown: true }) };
     };
     if (strip !== undefined && strip !== false) {
       const others = [eventIds, day, gameId, before, damage];
@@ -82,7 +87,7 @@ definePlayTool({
         throw refuse("Pass gameId alone.");
       const games = await sharedRun("shared_games")(shared, { token }, context);
       const game = [...list(games.playing), ...list(games.ended)].find((one) => one.id === gameId);
-      return { score: game?.score ?? null };
+      return { score: game?.score ?? null, ...(!game && { unknown: true }) };
     }
     if (
       day !== undefined &&
@@ -119,7 +124,7 @@ definePlayTool({
       );
       if (refusal) return { refusal };
       asked = list(latest).flatMap((item) => item.eventIds as string[]);
-      if (asked.length === 0) return { events: [] };
+      if (asked.length === 0) return { events: [], unknown: true };
     }
     return sharedRun("shared_open")(shared, { token, eventIds: asked, day }, context);
   },

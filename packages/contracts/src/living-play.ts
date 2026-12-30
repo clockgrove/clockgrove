@@ -844,11 +844,15 @@ const perceivedEvent = fields({
       explanation: maybe(string),
       private: maybe(flag),
       causes: list(record),
+      missed: maybe(flag),
     }),
   ),
 });
 const published = { eventId: string, category: string, text: string };
-const publishedEvent = fields({ ...published, why: fields({ causes: list(fields(published)) }) });
+const publishedEvent = fields({
+  ...published,
+  why: fields({ causes: list(fields(published)), missed: maybe(flag) }),
+});
 
 // One answer can mix personal perceptions with citations from the public gazette.
 function explainedEvent(value: unknown, path: string) {
@@ -911,6 +915,8 @@ export const livingAnswers = {
   }),
   play_act: turn,
   play_why: fields({
+    unknown: maybe(flag),
+    unknownEventIndexes: maybe(list(integer)),
     refusal: maybe(nullable(fields({ kind: string, operands: maybe(record), outcome: refused }))),
     ...state,
     events: maybe(list(explainedEvent)),

@@ -63,7 +63,10 @@ it("recalls fastening, force, breakage, bars and light for the actor and witness
     },
   };
   expect((await call("play_why", { token })).value.refusal).toEqual(refusal);
-  expect((await call("play_why", { token: witness, refusalId })).value.refusal).toBeNull();
+  expect((await call("play_why", { token: witness, refusalId })).value).toEqual({
+    refusal: null,
+    unknown: true,
+  });
   await play({ kind: "say", text: "Hello." }, witness);
   const look = (await call("play_look", { token })).value;
   expect((await call("play_why", { token })).value.events).toMatchObject([

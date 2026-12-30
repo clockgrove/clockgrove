@@ -2,9 +2,12 @@
 // test-seconds: 47.1
 // test-claim: Guest why distinguishes resident acts, tells who asked for one only to those who heard, protects cues and identifies the player's causes.
 // test-reason: Uses the guest MCP server, recorded events and PostgreSQL scene replay.
+import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
 import { guestWorlds, journalOf, visitor } from "./guest-shared-world.js";
 import { gallery, hall, hammer, keeper } from "./living-play.js";
+
+const citation = (id: string) => "perceived:" + createHash("sha256").update(id).digest("hex");
 
 // Leave the keeper free for rounds instead of seeking food.
 const still = {
@@ -110,7 +113,11 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
           private: true,
           explanation: "It was their choice. " + reason,
           causes: [
-            { eventId: await last("VisitorSpeech"), you: true, text: "You made this gesture." },
+            {
+              eventId: citation(await last("VisitorSpeech")),
+              you: true,
+              text: "You made this gesture.",
+            },
           ],
         },
       },
@@ -134,7 +141,19 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
     historical: true,
   });
   expect(await open(token, departure[0].eventId)).toEqual(departure);
-  expect(await open(token, await last("character.arrived"))).toEqual([]);
+  const hidden = citation(await last("character.arrived"));
+  expect(await open(token, hidden)).toEqual([]);
+  expect(
+    await run("play_why", { token, eventIds: [hidden, departure[0].eventId, "absent"] }),
+  ).toEqual({
+    events: departure,
+    unknown: true,
+    unknownEventIndexes: [0, 2],
+  });
+  expect(await run("play_why", { token, gameId: "absent" })).toEqual({
+    score: null,
+    unknown: true,
+  });
 });
 
 it("tells who asked a resident only to those who heard, and a seated one's own move", async (ctx) => {
@@ -233,5 +252,9 @@ it("tells who asked a resident only to those who heard, and a seated one's own m
   );
   // Cy sees the light come in, from a room where the asking was not heard.
   const light = "Keeper carries a light in. Light reaches you now.";
-  expect(await why(cy.token, light, await seen(cy.token))).toBeUndefined();
+  const arrivals = await seen(cy.token);
+  expect(await why(cy.token, light, arrivals)).toBeUndefined();
+  const { eventIds } = arrivals.find((item: { text: string }) => item.text === light);
+  const [arrival] = (await run("play_why", { token: cy.token, eventIds })).events;
+  expect(arrival.why).toMatchObject({ missed: true, causes: [] });
 });

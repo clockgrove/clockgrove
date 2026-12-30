@@ -11,6 +11,7 @@ import { EventsError } from "@modelcontextprotocol/server/ext/events";
 import { SignJWT } from "jose";
 import { nowDate } from "../clock.js";
 import { GUEST_RETRY_MS } from "../guest-actions.js";
+import { citeItems, guestCitation, turnReads } from "../guest-citations.js";
 import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
 import { REPORT_ROUTE } from "../living-reports.js";
 import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
@@ -281,6 +282,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       }),
       ...(file && { duplex: "half" }),
     } as RequestInit);
+    if (path === GUEST_PERCEPTIONS_ROUTE) turnReads.add(request);
     if (history === deletionReceipt) deletionReads.add(request);
     else if (history) historyRequests.set(request, history);
     if (turn) guestTurns.set(request, turn);
@@ -753,7 +755,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       const said = new Map(list(events).map(({ eventId, text }) => [eventId, text]));
       return broughtWords(result, (item) =>
         String(
-          said.get(Array.isArray(item.eventIds) ? item.eventIds[0] : undefined) ??
+          said.get(Array.isArray(item.eventIds) ? guestCitation(item.eventIds[0]) : undefined) ??
             withheldWords(item),
         ),
       );
@@ -1303,6 +1305,17 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               presents,
             });
             const { [MADE]: made, ...said } = result as Fields & { [MADE]?: ShownFile[] };
+            if (
+              Array.isArray(said.entries) &&
+              ["shared_notebook", "play_notebook", "play_why"].includes(name)
+            )
+              said.entries = list(said.entries).map((entry) => ({
+                ...entry,
+                eventId: guestCitation(String(entry.eventId)),
+              }));
+            for (const key of ["items", "latest"]) {
+              if (Array.isArray(said[key])) said[key] = citeItems(said[key]);
+            }
             const answer = {
               ...said,
               ...(turn.clip && { clip: turn.clip }),
