@@ -3,17 +3,12 @@
 // test-claim: Friends and brought objects block copies. Inspection leaves expiry due. Undoing the original act before the first branch write leaves the copy playable, with its own undo boundary.
 // test-reason: The fork pins a PostgreSQL snapshot and each timeline restores its own rows.
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { PostgreSqlArtifactStore, PostgreSqlBranchTimelines } from "@clockgrove/persistence";
-import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
-import { recordCommittedRuleFirings } from "../src/rule-firings.js";
 import { passFile, standInMedia } from "./player-media-stand-in.js";
-import { testPlayerCaller } from "./trusted-context.js";
 import { visitorFixture } from "./visitor-fixture.js";
-import { visitorFork } from "./visitor-fork-fixture.js";
+import { playCopy, settleVisitorRules, visitorFork } from "./visitor-fork-fixture.js";
 import { type DatabaseFixture, withClient } from "./world-fixture.js";
 
 async function privateWorld(fixture: DatabaseFixture) {
@@ -87,7 +82,7 @@ it("expires the original on schedule after opening a copy", async () => {
 it("undoes live before materialization and unwinds only the copy's acts", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     const world = await visitorFixture(fixture);
-    const { target, route, sql, identity, submit, authorization } = world;
+    const { target, sql, identity, submit } = world;
     const { tenantId, worldId, timelineId: live } = target;
     await sql(`INSERT INTO clockgrove_birth.kept_worlds (tenant_id,world_id,person_id,guest)
   VALUES ('${tenantId}','${worldId}','reader',false)`);
@@ -99,19 +94,7 @@ it("undoes live before materialization and unwinds only the copy's acts", async 
     const picked = await submit("pick", { kind: "pickup", objectId }, 0n);
     expect(picked.value).toMatchObject({ inventory: [objectId] });
     const cut = picked.events[0]!.partitionSequence;
-    await withClient(fixture.environment, async (client) => {
-      const artifacts = new PostgreSqlArtifactStore(client);
-      for (let remaining = cut; remaining > 0n; remaining--) {
-        const pass = await recordCommittedRuleFirings(
-          client,
-          artifacts,
-          { scope: { ...target, ...route }, partitionSequence: cut },
-          { submit: () => Promise.reject(new Error("unexpected rule command")) },
-          false,
-        );
-        if (!pass.continue) break;
-      }
-    });
+    await settleVisitorRules(fixture, world, cut);
     const { branchTimelineId } = await fork("copy");
     expect((await undo("undo-live", live)).value).toMatchObject({ undone: { acts: 1 } });
     const timelineId = decodeOpaqueId(branchTimelineId, "TimelineId");

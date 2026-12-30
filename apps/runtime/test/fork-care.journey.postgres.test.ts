@@ -3,23 +3,16 @@
 // test-claim: A copy requires fresh consent to a collapse and preserves a pending fatal question without inheriting refusals.
 // test-reason: Snapshot visibility, private history and branch commands must share the real journal.
 import { fatalScene } from "@clockgrove/application";
-import { decodeOpaqueId } from "@clockgrove/contracts";
-import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import {
-  PostgreSqlArtifactStore,
-  PostgreSqlBranchTimelines,
-  readFatalQuestion,
-} from "@clockgrove/persistence";
+
+import { readFatalQuestion } from "@clockgrove/persistence";
 import { decodeResource, parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { playerHistory } from "../src/player-history.js";
-import { recordCommittedRuleFirings } from "../src/rule-firings.js";
 import { decodeStored, storedState } from "./stored-state.js";
-import { testPlayerCaller } from "./trusted-context.js";
 import { putResource, visitorFixture } from "./visitor-fixture.js";
-import { visitorFork } from "./visitor-fork-fixture.js";
+import { playCopy, settleVisitorRules, visitorFork } from "./visitor-fork-fixture.js";
 import { type DatabaseFixture, withClient } from "./world-fixture.js";
 
 it("requires fresh harm agreement, carries a waiting question and leaves refusals behind", async () => {
@@ -45,44 +38,8 @@ it("requires fresh harm agreement, carries a waiting question and leaves refusal
     const { timelineId: live } = target;
     const fork = await visitorFork(fixture, world);
     const open = async (id: string, cut: bigint) => {
-      await withClient(fixture.environment, async (client) => {
-        const artifacts = new PostgreSqlArtifactStore(client);
-        for (let remaining = cut; remaining > 0n; remaining--) {
-          const pass = await recordCommittedRuleFirings(
-            client,
-            artifacts,
-            { scope: { ...target, ...route }, partitionSequence: cut },
-            { submit: () => Promise.reject(new Error("unexpected rule command")) },
-            false,
-          );
-          if (!pass.continue) break;
-        }
-      });
-      const { branchTimelineId } = await fork(id);
-      const timelineId = decodeOpaqueId(branchTimelineId, "TimelineId");
-      const scope = { ...target, ...route, timelineId };
-      await withClient(fixture.environment, (client) =>
-        new PostgreSqlBranchTimelines(client, {
-          artifacts: new PostgreSqlArtifactStore(client),
-          decodeResource,
-        }).materialize(
-          constructTrustedExecutionContext({
-            version: 1,
-            ...scope,
-            ...identity,
-            ...testPlayerCaller,
-            roles: ["member"],
-            grants: ["runtime:world-command"],
-            privacyCeiling: authorization.privacyCeiling,
-            correlationId: id,
-            requestId: id,
-            codeVersion: "test",
-            protocolVersion: 1,
-          }),
-          scope,
-        ),
-      );
-      return timelineId;
+      await settleVisitorRules(fixture, world, cut);
+      return playCopy(fixture, world, (await fork(id)).branchTimelineId);
     };
     const state = async (timelineId: typeof live) =>
       decodeStored(
