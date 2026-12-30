@@ -478,7 +478,7 @@ it.concurrent(
 
       // Lost: drawing from the well began a drought for whoever drew, and time alone ended it.
       const bed = { plotId: STILE };
-      const draw = { ...bed, sourceObjectId: "wick.well", quantity: 1 };
+      const draw = { ...bed, sourceObjectId: "wick.well" };
       expect([
         await act(a, "plot-claim", bed),
         await act(a, "plot-water", { ...bed, quantity: 1 }),

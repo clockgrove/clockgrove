@@ -2,6 +2,7 @@
 // test-seconds: 40
 // test-claim: Living guests choose personal and away risks, perceive only their own health costs and confirm death. A struck resident remembers the attacker.
 // test-reason: Private and shared entry, guest cursors and resident memory cross the Worker and PostgreSQL.
+import { createHash } from "node:crypto";
 import { expect, it, type OnTestFinishedHandler } from "vitest";
 import { guestWorlds, pair } from "./guest-shared-world.js";
 import { decodeStored, storedState } from "./stored-state.js";
@@ -223,8 +224,10 @@ it("entry 2 perceives the keeper's scheduled blow", async ({ onTestFinished }) =
   const eventId = await sql(
     "SELECT event_id FROM clockgrove.events WHERE event_type='resident.stepped' ORDER BY partition_sequence DESC LIMIT 1",
   );
+  // The command's own id can name a room, so a player gets only its digest.
+  const citation = `perceived:${createHash("sha256").update(eventId).digest("hex")}`;
   expect(rest.items).toContainEqual(
-    expect.objectContaining({ category: "danger", eventIds: [eventId] }),
+    expect.objectContaining({ category: "danger", eventIds: [citation] }),
   );
   felt(rest, "A blow", 10000, 8500);
 });

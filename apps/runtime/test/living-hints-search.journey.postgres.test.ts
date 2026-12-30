@@ -36,7 +36,8 @@ it("settles sensed, acted, dropped and earned goals on the caller's own acts", a
         {
           id: "hum",
           spaceId: hall,
-          radius: 1,
+          // Heard only here, so listening is the one act that wins.
+          radius: 0,
           silentWhenBurningIn: [hall],
           description: "A low hum.",
           stopped: "Quiet.",
