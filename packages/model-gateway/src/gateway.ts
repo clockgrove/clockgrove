@@ -487,9 +487,10 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
       };
     }
     const scope = `${request.attribution.tenantId}/${request.attribution.worldId}`;
+    const writeBound = cacheWriteBound(request, jsonSchema);
     const reservation = options.budget.reserve(
       scope,
-      requestCostCeilingMicrousd(alias, inputTokens, cacheWriteBound(request, jsonSchema)),
+      requestCostCeilingMicrousd(alias, inputTokens, writeBound),
     );
     const refused = async (code: ModelFailureCode): Promise<ModelOutcome<T>> => {
       const record: ModelCallRecord = {
@@ -519,12 +520,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
     let admissionFailed: { readonly error: unknown } | undefined;
     for (const route of alias.routes) {
       if (results.length > 0 && request.admitFallback !== undefined) {
-        const reserveMicrousd = routeCostCeilingMicrousd(
-          alias,
-          route,
-          inputTokens,
-          cacheWriteBound(request, jsonSchema),
-        );
+        const reserveMicrousd = routeCostCeilingMicrousd(alias, route, inputTokens, writeBound);
         let admitted: boolean;
         try {
           admitted = await request.admitFallback({ routeId: route.id, reserveMicrousd });
@@ -546,6 +542,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
         jsonSchema,
         safetyIdentifier,
         inputTokens,
+        writeBound,
       );
       if (typeof result === "string") {
         fallbackRefused = result;
@@ -627,6 +624,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
     jsonSchema: Readonly<Record<string, unknown>> | undefined,
     safetyIdentifier: string | undefined,
     inputBound: number,
+    writeBound: number,
   ): Promise<RouteResult | "spend-cap-reached" | "unavailable"> {
     const started = now();
     const routeBreaker = breaker(route);
@@ -670,10 +668,10 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
       (options.decisionSpend || hasLocalSpend()) && route.provider === "vercel-ai-gateway"
         ? await reserveLocal(
             route.model,
+            // The local host reserves in ordinary input units at the pinned tariff.
             inputBound +
               Math.ceil(
-                (cacheWriteBound(request, jsonSchema) *
-                  cacheWritePremium(route.model, OPUS_5_5_PRICE.input)) /
+                (writeBound * cacheWritePremium(route.model, OPUS_5_5_PRICE.input)) /
                   OPUS_5_5_PRICE.input,
               ),
             alias.maxOutputTokens,

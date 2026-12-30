@@ -118,8 +118,8 @@ Routes are tried in order; the next only when the current one sent no text and e
 The SDK makes no retries (`maxRetries: 0`); every retry or fallback is the gateway's, recorded.
 
 **`admitFallback`**, from a caller with its own cap, is asked before each fallback route with that
-route's worst case (`routeCostCeilingMicrousd`: measured input × input price + `maxOutputTokens` ×
-output price). False ends the call `budget_exceeded` (not retryable), decision `budget_refused`, keeping
+route's worst case, including a cold cache write through any mark (`routeCostCeilingMicrousd`).
+False ends the call `budget_exceeded` (not retryable), decision `budget_refused`, keeping
 prior attempts. A rejection records the attempts (decision `exhausted`), passes the record to optional
 `onAdmissionError` and rethrows the original error even if that observer fails.
 
