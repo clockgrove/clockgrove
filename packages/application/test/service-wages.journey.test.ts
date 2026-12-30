@@ -9,7 +9,7 @@ import { chairInputs, chairSource } from "../../simulator/test/damage-inputs.js"
 import { type Json, sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
 import { editVisitorPolicy } from "../../simulator/test/fixtures/winnability.js";
 import { decodeResource, encodeResource } from "../../world-pack-sdk/src/index.js";
-import { living } from "./living-lighthouse.js";
+import { living, PLAYERS } from "./living-lighthouse.js";
 
 async function workshop(service: "mend" | "plot-water" | "rescue") {
   const rescue = service === "rescue";
@@ -52,6 +52,7 @@ async function workshop(service: "mend" | "plot-water" | "rescue") {
       },
     ],
   };
+  if (rescue) policy.trading = { schemaVersion: 1 };
   policy.shops = {
     schemaVersion: 1,
     money: "cake",
@@ -229,6 +230,22 @@ it("pays the visitor who brings the keeper out, once on reaching safety", async 
       })
     ).refusal,
   ).toBeUndefined();
+  const warden = world.thing("beacon.warden")!.objectId;
+  world.set((state) => ({
+    ...state,
+    entities: state.entities.map((thing) =>
+      thing.objectId === "shop.till"
+        ? { ...thing, heldBy: { kind: "character", objectId: warden } }
+        : thing,
+    ),
+  }));
+  world.offer({
+    tradeId: "swap",
+    actorId: warden,
+    toPersonaId: PLAYERS.ada,
+    give: { objectId: "shop.till", kind: "cake", quantity: 2 },
+    want: { objectId: "beacon.larder" },
+  });
   expect(
     (
       await world.act("ada", "visitor.commons", {
@@ -237,7 +254,13 @@ it("pays the visitor who brings the keeper out, once on reaching safety", async 
     ).refusal,
   ).toBeUndefined();
   expect(balances()).toEqual([3, 3]);
-  expect((await world.act("ada", "visitor.move", { exit: "north" })).refusal).toBeUndefined();
+  expect(world.state().trades).toHaveLength(1);
+  const rescue = await world.act("ada", "visitor.move", { exit: "north" });
+  expect(rescue.refusal).toBeUndefined();
+  expect(rescue.told.filter(({ type }) => type === "trade.lapsed")).toMatchObject([
+    { payload: { tradeId: "swap", reason: "goods" } },
+  ]);
+  expect(world.state().trades).toEqual([]);
   expect(world.thing("beacon.master")?.spaceId).toBe("beacon.gallery");
   expect(balances()).toEqual([1, 5]);
   expect(

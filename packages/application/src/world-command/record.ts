@@ -267,11 +267,14 @@ export function appendControl(
       )
       .reduce(recordVisitorFacts, state);
   };
-  let made = changed ?? movement?.next;
-  const following = made ? (record.following?.(recorded(made)) ?? []) : [];
-  for (const event of following)
-    events.push(draftOf(request, event.attribution, event, offset + events.length, following));
-  if (made && following.length > 0) made = followed(made, following);
+  const reconcile = (state: WorldState, after = state) => {
+    const following = record.following?.(after) ?? [];
+    for (const event of following)
+      events.push(draftOf(request, event.attribution, event, offset + events.length, following));
+    return following.length ? followed(state, following) : state;
+  };
+  const changedState = changed ?? movement?.next;
+  const made = changedState && reconcile(changedState, recorded(changedState));
   // The public receipt must not reveal who went after the visitor, or how many others heard the act.
   const eventCount = events.length;
   const hunt = record.pursuit;
@@ -328,6 +331,8 @@ export function appendControl(
           { simulationTime: next.simulationTime, offset },
         ),
       );
+      // The wage can spend goods the payer still has on offer.
+      next = reconcile(next);
     }
   }
   // What the world does of itself after an act is close the life of whoever died by it, and only
