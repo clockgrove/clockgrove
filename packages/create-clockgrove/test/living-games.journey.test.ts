@@ -94,6 +94,7 @@ it("builds every installed living declaration, wins each puzzle and checks the a
       continue;
     expect(vocabulary.has(term!), term).toBe(true);
   }
+  await buildCraft(cwd, build, run);
   // Linger long enough for the fatal question, confirm, then try again from the dock.
   const retry = [
     move("board"),
@@ -135,6 +136,37 @@ it("builds every installed living declaration, wins each puzzle and checks the a
   }
   await prepareRelease(cwd, commands.clockgrove[0]);
 });
+
+/** Every draft of the craft guide wins as taught, and its kept win replays by name. */
+async function buildCraft(
+  cwd: string,
+  build: (name: string, draft: string) => Promise<string>,
+  run: (...args: string[]) => string,
+) {
+  const guide = await readFile(
+    join(cwd, ".agents/skills/make-a-world/references/craft.md"),
+    "utf8",
+  );
+  const drafts = [...guide.matchAll(/```json\n([\s\S]*?)\n```/gu)].map((match) => match[1]!);
+  const taught = [
+    ["pickup", "pickup", "pickup", "shop-work", "shop-buy"],
+    ["pickup", "read", "use"],
+    ["setup", "move"],
+    ["pickup"],
+  ];
+  expect(drafts).toHaveLength(taught.length);
+  for (const [index, draft] of drafts.entries()) {
+    const { result } = JSON.parse(await build("craft-" + index, draft));
+    const steps: { kind: string; act?: { kind: string } }[] = result.walkthrough;
+    expect(steps.map(({ kind, act }) => act?.kind ?? kind)).toEqual(taught[index]);
+    const pack = ["--pack", "craft-" + index];
+    const [game] = JSON.parse(draft).policy.games;
+    const acts = JSON.stringify(steps);
+    run("walkthrough", ...pack, "--game", game.id, "--steps", acts, "--save", "first");
+    const { result: replay } = JSON.parse(run("walkthrough", ...pack, "--win", "first"));
+    expect(replay).toMatchObject({ ending: "done", steps: steps.length });
+  }
+}
 
 async function prepareRelease(cwd: string, cli: string) {
   const guide = await readFile(

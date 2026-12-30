@@ -645,3 +645,5 @@ for Bellwater and Expedition, including their two-player solutions.
 
 Next, run [The last cue and Bellwater](curtain.md) to write hints, admit players
 by role, time a round, fasten a door, save a win and prepare a private release.
+For shops and wages, lessons, hidden hands, resident decisions, structures, seeds, scripted
+play, playtests and spending, read [shops, lessons, secrets and checks](craft.md).
