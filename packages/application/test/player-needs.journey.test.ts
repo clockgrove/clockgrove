@@ -125,7 +125,7 @@ function session(
           },
         }
       : pack;
-  const inventory = hazard==="inventory";
+  const inventory = hazard === "inventory";
   const goods = round
     ? [
         coat,
@@ -134,7 +134,9 @@ function session(
       ]
     : offer
       ? [coat, { ...coat, objectId: "hat" }]
-      : inventory ? [coat,{...coat,objectId:"key"}] : [coat];
+      : inventory
+        ? [coat, { ...coat, objectId: "key" }]
+        : [coat];
   const parts = harmSteps?.collapse
     ? ["panel", "post"].map((objectId) => ({ ...coat, objectId }))
     : [];
@@ -166,7 +168,8 @@ function session(
         policy,
       );
     start = recordHolder(start, "coat" as never, { kind: "persona", personaId: "pat" as never });
-    if (inventory) start=recordHolder(start,"key" as never,{kind:"persona",personaId:"pat" as never});
+    if (inventory)
+      start = recordHolder(start, "key" as never, { kind: "persona", personaId: "pat" as never });
     if (!tool)
       for (const { objectId } of supplies)
         start = recordHolder(start, objectId as never, {
@@ -176,15 +179,20 @@ function session(
     if (offer)
       start = recordHolder(start, "hat" as never, { kind: "persona", personaId: "sam" as never });
   }
-  const fuels=inventory ? ["coat","food","key","water"] : ["post"];
+  const fuels = inventory ? ["coat", "food", "key", "water"] : ["post"];
   const materials =
     hazard === "burn" || inventory
       ? initialWorldElements(
           {
-            entities: fuels.map(id=>({id})),
+            entities: fuels.map((id) => ({ id })),
             game: { fire: true },
             elementClasses: [{ material: "cloth", class: "cloth" }],
-            facts: fuels.map(subject=>({ subject, fact: "material", value: "cloth", status: "confirmed" as const })),
+            facts: fuels.map((subject) => ({
+              subject,
+              fact: "material",
+              value: "cloth",
+              status: "confirmed" as const,
+            })),
           },
           0n,
           pack.policy.decisionIntervalMs,
@@ -193,7 +201,9 @@ function session(
   const elements = materials
     ? {
         ...materials,
-        things: Object.fromEntries(fuels.map(id=>[id,{heat:"burning",wetness:"dry",burnt:1} as const])),
+        things: Object.fromEntries(
+          fuels.map((id) => [id, { heat: "burning", wetness: "dry", burnt: 1 } as const]),
+        ),
       }
     : hazard &&
       initialWorldElements({ entities: [] }, 0n, pack.policy.decisionIntervalMs, [
@@ -281,8 +291,20 @@ function session(
       ),
     }),
     ...(inventory && {
-      entities:[...policy.entities,{id:"key",name:"key",description:"key"}],
-      spaces:[{...policy.spaces[0],exits:[{name:"gate",to:"pool",requires:{entityId:"key",state:"held",reason:"Bring the key."}}]}, {id:"pool",name:"Pool",description:"Pool",exits:[]}]
+      entities: [...policy.entities, { id: "key", name: "key", description: "key" }],
+      spaces: [
+        {
+          ...policy.spaces[0],
+          exits: [
+            {
+              name: "gate",
+              to: "pool",
+              requires: { entityId: "key", state: "held", reason: "Bring the key." },
+            },
+          ],
+        },
+        { id: "pool", name: "Pool", description: "Pool", exits: [] },
+      ],
     }),
     ...(hazard === "enter" && {
       spaces: [
@@ -331,7 +353,7 @@ function session(
             scopeId: "world",
             rules: {
               ...(physical && { drop: "allow", pickup: "allow" }),
-              ...(hazard === "enter" && { crossSpace: "allow" }),
+              ...(inventory || (hazard === "enter" && { crossSpace: "allow" })),
               give: "allow",
               moveWithinSpace: "allow",
             },
@@ -463,7 +485,7 @@ function session(
             policy: installed,
             spaceDefinitions: [
               { id: "zone", version: 1 },
-              ...(hazard === "enter"
+              ...(inventory || hazard === "enter"
                 ? [{ id: "pool", version: 1, frame: state.spatialFrames[0] }]
                 : []),
             ],
@@ -523,12 +545,12 @@ function session(
       delta: append.projectionDelta,
     };
   }
-  const menu = (name: string) =>
+  const menu = (name: string, type = "visitor.care") =>
     run(name, { action: "What now?" }, undefined, "visitor.referee").then(
       () => expect.unreachable("expected a choice of acts"),
       ({ prepared }) =>
         prepared.request.menu.acts
-          .filter(({ type }: { type: string }) => type === "visitor.care")
+          .filter((act: { type: string }) => act.type === type)
           .map(({ says }: { says: string }) => says),
     );
   return {
@@ -635,6 +657,39 @@ it("records personal crossings and consumes only held matching supplies on repla
   });
   await advance(2666n);
   expect((await run("pat", drink)).status).toBe("refused");
+});
+
+it("keeps burned keys, meals and clothing out of living acts and offers", async () => {
+  const { run, advance, menu, stock } = session(true, false, false, { hazard: "inventory" });
+  expect(await menu("pat", "visitor.move")).toHaveLength(1);
+  expect((await run("pat", { kind: "wear", objectId: "coat" })).status).toBe("committed");
+  const fire = await advance(pack.policy.decisionIntervalMs * 2n);
+  expect(fire.events.some((e) => e.type === "elements.changed")).toBe(true);
+  expect((await run("pat", { kind: "condition" })).condition).toMatchObject({
+    warm: false,
+    worn: [],
+  });
+  expect(await menu("pat")).toEqual(["look at sam"]);
+  expect(await menu("pat", "visitor.move")).toEqual([]);
+  const reason = "It has burned to ash.";
+  for (const [kind, objectId] of [
+    ["eat", "food"],
+    ["drink", "water"],
+    ["wear", "coat"],
+  ]) {
+    expect((await run("pat", { kind, objectId })).refusal).toMatchObject({
+      code: "unusable",
+      reason,
+    });
+  }
+  expect((await run("pat", { exit: "gate" }, undefined, "visitor.move")).refusal).toMatchObject({
+    code: "state-condition",
+    reason,
+  });
+  expect([stock("food"), stock("water")]).toEqual([1, 1]);
+  expect((await run("sam", { kind: "eat", objectId: "food" })).refusal).toMatchObject({
+    code: "unreachable",
+  });
 });
 
 it("uses only worn clothing for warmth", async () => {

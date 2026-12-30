@@ -431,7 +431,8 @@ export function withGames(
       earnRound: (length) => {
         earned = length;
       },
-      elements:found.elements,thing,
+      elements: found.elements,
+      thing,
       visitors,
       holds,
       ...(tried && { tried: tried.fact }),

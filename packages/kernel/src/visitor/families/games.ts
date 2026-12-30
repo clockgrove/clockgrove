@@ -1,5 +1,3 @@
-import { usableCondition } from "../ash.js";
-import { usableResource, isAsh } from "../ash.js";
 import {
   ABANDONED,
   type AccountEvidence,
@@ -29,8 +27,10 @@ import {
   personOf,
   roundClosed,
   samePerson,
-  type WorldEntity,type WorldState,
+  type WorldEntity,
+  type WorldState,
 } from "@clockgrove/domain";
+import { isAsh, usableCondition, usableResource } from "../ash.js";
 import {
   characterSeat,
   type GameMove,
@@ -228,7 +228,7 @@ function matchingActs(
 function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing): boolean {
   const { player, game, pieces } = playing;
   const present = (id: string) => {
-    if(isAsh(world,id)) return undefined;
+    if (isAsh(world, id)) return undefined;
     const thing = world.thing(id);
     return thing !== undefined && entityIsActive(thing) ? thing : undefined;
   };
@@ -246,9 +246,9 @@ function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing):
       if (condition.state === "burning") return present(condition.thing)?.burning === true;
       return condition.state === "gone"
         ? present(condition.thing) === undefined
-        : usableCondition(world,present(condition.thing))?.[condition.state] === true;
+        : usableCondition(world, present(condition.thing))?.[condition.state] === true;
     case "amount": {
-      const held = usableResource(world,present(condition.thing))?.quantity ?? 0;
+      const held = usableResource(world, present(condition.thing))?.quantity ?? 0;
       return held >= (condition.atLeast ?? 0) && held <= (condition.atMost ?? held);
     }
     case "player-in":

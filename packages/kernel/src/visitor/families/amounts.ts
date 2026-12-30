@@ -1,4 +1,3 @@
-import { usableResource } from "../ash.js";
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   type AmountRecipe,
@@ -19,12 +18,14 @@ import { amountActs } from "../../world/amounts.js";
 import {
   amountDecision,
   canCarry,
-  divisibleAmount, heldAmounts,
+  divisibleAmount,
+  heldAmounts,
   loosens,
   mostApart,
   partFor,
   type VisitorAmountDecision,
 } from "../amounts.js";
+import { usableResource } from "../ash.js";
 import type { VisitorFamily } from "../family.js";
 import type { VisitorSenses } from "../knowledge.js";
 import { consentDenial } from "../owning.js";
@@ -82,7 +83,7 @@ function makings(
   );
   // Food and water are made into something held that holds them; the rest is a new thing here.
   const into = isBuiltInKind(recipe?.makes.kind ?? "")
-    ? held.find(thing => usableResource(current.state,thing)?.kind === recipe?.makes.kind)
+    ? held.find((thing) => usableResource(current.state, thing)?.kind === recipe?.makes.kind)
     : undefined;
   return { sources: held.filter((entity) => entity !== into), into };
 }

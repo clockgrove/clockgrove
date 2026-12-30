@@ -1,4 +1,3 @@
-import { usableResource } from "@clockgrove/kernel";
 import {
   amountKind,
   heldForSomeone,
@@ -17,6 +16,7 @@ import {
   heldAmounts,
   resolveVisitorParty,
   resolveVisitorSource,
+  usableResource,
   type VisitorTradeAction,
   visitorGoods,
 } from "@clockgrove/kernel";
@@ -123,19 +123,21 @@ export const tradesFamily: VisitorFamily<"trades"> = {
       ...new Set([
         "food",
         "water",
-        ...heldAmounts(act.current, who).flatMap(thing => { const {kind}=usableResource(state,thing)!;return declared(kind)?[kind]:[];},
-        ),
+        ...heldAmounts(act.current, who).flatMap((thing) => {
+          const { kind } = usableResource(state, thing)!;
+          return declared(kind) ? [kind] : [];
+        }),
       ]),
     ];
     const map = handsMap(act.installed);
     const limit = (thing: ReturnType<typeof heldAmounts>[number]) =>
-      countedHandle(map, state, act, thing) ? usableResource(state,thing)!.quantity : undefined;
+      countedHandle(map, state, act, thing) ? usableResource(state, thing)!.quantity : undefined;
     const held = (kind: string) => {
       const plot = visitorTradeHolder(behavior, state, personaId, kind);
       const store = plot && state.entities.find(({ objectId }) => objectId === plot.objectId);
-      if (store) return { most: usableResource(state,store)?.quantity };
+      if (store) return { most: usableResource(state, store)?.quantity };
       const thing = heldAmounts(act.current, personaId, kind)[0];
-      return { most: thing && limit(thing), quantity: usableResource(state,thing)?.quantity };
+      return { most: thing && limit(thing), quantity: usableResource(state, thing)?.quantity };
     };
     const given = (kind: string, most: number) =>
       ({ kind: "amount", says: `how much ${unitsOf(kind)} they offer to give`, most }) as const;
@@ -153,7 +155,10 @@ export const tradesFamily: VisitorFamily<"trades"> = {
       act.current.possessions.flatMap(({ objectId, holder }) => {
         const name = nameOf(objectId);
         const theirs = (holder.kind === "persona" ? holder.personaId : holder.objectId) === who;
-        const kind = usableResource(state,state.entities.find((entity) => entity.objectId === objectId))?.kind;
+        const kind = usableResource(
+          state,
+          state.entities.find((entity) => entity.objectId === objectId),
+        )?.kind;
         return theirs && name !== undefined && !declared(kind)
           ? [
               {
@@ -168,8 +173,8 @@ export const tradesFamily: VisitorFamily<"trades"> = {
       });
     // Without being named, food or water comes from the plot, so what they carry of it is named.
     const carried = heldAmounts(act.current, personaId).flatMap((thing) => {
-      const {objectId}=thing;
-      const {kind}=usableResource(state,thing)!;
+      const { objectId } = thing;
+      const { kind } = usableResource(state, thing)!;
       const name = nameOf(objectId);
       return name !== undefined && visitorTradeHolder(behavior, state, personaId, kind)
         ? [{ objectId, name, kind, quantity: limit(thing) ?? Number.MAX_SAFE_INTEGER }]

@@ -1,5 +1,3 @@
-import { usableCondition } from "../ash.js";
-import { isAsh, burnedReason } from "../ash.js";
 import type { EventId, ObjectId, SimTimeMs, SpaceId, SpatialFrameId } from "@clockgrove/contracts";
 import {
   characterHolder,
@@ -9,6 +7,7 @@ import {
   relocated,
   withContents,
 } from "@clockgrove/domain";
+import { burnedReason, isAsh, usableCondition } from "../ash.js";
 import {
   actingAs,
   busyWith,
@@ -157,7 +156,7 @@ export function decideAskedAct(
       !visitorItemById(policy, asked.objectId)?.light
     )
       return unable(`${who} cannot reach that light.`);
-    if (isAsh(state,asked.objectId)) return unable(burnedReason);
+    if (isAsh(state, asked.objectId)) return unable(burnedReason);
     return {
       ok: true,
       outcome: "switch",
@@ -170,7 +169,7 @@ export function decideAskedAct(
     if (!exit || !crossing) return refuse("no-exit", "There is no such exit here.");
     if (passageHeld(policy, state, spaceId, exit.name))
       return unable(heldWords(policy, spaceId, exit.name, { ...visitor, state, possessions }));
-    if (usableCondition(state,character)?.lead) return declined(`${who} is on a lead.`);
+    if (usableCondition(state, character)?.lead) return declined(`${who} is on a lead.`);
     if (staysInRoom(policy, character)) return declined(`${who} never leaves this room.`);
     const climb = climbDenial(policy, character, exit);
     if (climb) return unable(climb);

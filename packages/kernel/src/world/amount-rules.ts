@@ -1,4 +1,3 @@
-import { isAsh, burnedReason } from "../visitor/ash.js";
 import type { ObjectId } from "@clockgrove/contracts";
 import {
   type AmountEventData,
@@ -15,6 +14,7 @@ import {
   type WorldState,
   wornBy,
 } from "@clockgrove/domain";
+import { burnedReason, isAsh } from "../visitor/ash.js";
 import { executing, thingsInWorld } from "./executing.js";
 import { active, children, gestatingCount } from "./things.js";
 
@@ -155,8 +155,8 @@ export function joinAmounts(
   state: WorldState,
   { fromObjectId, toObjectId }: { readonly fromObjectId: string; readonly toObjectId: string },
 ): Ruled<"amount.joined"> {
-  if (isAsh(state,fromObjectId)) return refuse("payload.fromObjectId",burnedReason);
-  if (isAsh(state,toObjectId)) return refuse("payload.toObjectId",burnedReason);
+  if (isAsh(state, fromObjectId)) return refuse("payload.fromObjectId", burnedReason);
+  if (isAsh(state, toObjectId)) return refuse("payload.toObjectId", burnedReason);
   const from = counted(policy, state, fromObjectId);
   const to = counted(policy, state, toObjectId);
   if (from === undefined || from.count === 0)
@@ -226,7 +226,7 @@ export function makeAmount(
     let lacking = need.quantity * times;
     for (const source of sources) {
       if (lacking === 0) break;
-      if (source.resource?.kind !== need.kind || isAsh(state,source.objectId)) continue;
+      if (source.resource?.kind !== need.kind || isAsh(state, source.objectId)) continue;
       const taken = Math.min(lacking, spare(source));
       if (taken === 0) continue;
       used.push({ objectId: source.objectId, kind: need.kind, quantity: taken });
@@ -238,7 +238,7 @@ export function makeAmount(
     }
   }
   if (into !== undefined) {
-    if (isAsh(state,into.objectId)) return refuse("payload.intoObjectId",burnedReason);
+    if (isAsh(state, into.objectId)) return refuse("payload.intoObjectId", burnedReason);
     if (into.resource?.kind !== kind || into.individual !== undefined)
       return refuse("payload.intoObjectId", "That cannot hold what is made.");
     if (!roomFor(state, into, quantity) || sources.includes(into) || flawed(into))
@@ -304,8 +304,8 @@ export function settleAmount(
   const holder = state.entities.find((entry) => entry.objectId === objectId);
   if (holder === undefined || !active(holder))
     return refuse("payload.objectId", "Nothing is there.");
-  if (isAsh(state,objectId)) return refuse("payload.objectId",burnedReason);
-  if (perObjectId && isAsh(state,perObjectId)) return refuse("payload.perObjectId",burnedReason);
+  if (isAsh(state, objectId)) return refuse("payload.objectId", burnedReason);
+  if (perObjectId && isAsh(state, perObjectId)) return refuse("payload.perObjectId", burnedReason);
   if (holder.resource?.kind !== kind) return refuse("payload.kind", "That holds something else.");
   const { phase, temperatureBand } = state.environment ?? {};
   if (
@@ -357,8 +357,8 @@ export function passAmountPath<Field extends string>(
   fields: { readonly from: Field; readonly to: Field; readonly quantity: Field },
 ): Field | undefined {
   const find = (id: string | undefined) => state.entities.find((entry) => entry.objectId === id);
-  if (passed.from && isAsh(state,passed.from)) return fields.from;
-  if (passed.to && isAsh(state,passed.to)) return fields.to;
+  if (passed.from && isAsh(state, passed.from)) return fields.from;
+  if (passed.to && isAsh(state, passed.to)) return fields.to;
   const from = find(passed.from);
   const to = find(passed.to);
   if (

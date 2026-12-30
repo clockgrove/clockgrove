@@ -1,4 +1,3 @@
-import { usableResource } from "../ash.js";
 import type { ObjectId } from "@clockgrove/contracts";
 import {
   type ContainmentPayload,
@@ -48,7 +47,7 @@ import { clamp } from "../../world/limits.js";
 import { vesselCapacity } from "../../world/resources.js";
 import { heldBy, active as stillThere } from "../../world/things.js";
 import { transferAvailablePath, transferBatchPath } from "../../world/transfers.js";
-import { isAsh } from "../ash.js";
+import { isAsh, usableResource } from "../ash.js";
 import type { VisitorFamily } from "../family.js";
 
 /** The plant's wetness after watering, capped at the ceiling of the needs/wetness arithmetic. */
@@ -70,7 +69,10 @@ function plotGrowthAt(state: WorldState, policy: WorldBehaviorPolicy, plantId: s
 /** A draw fills the vessel as far as the source and the vessel's capacity allow. */
 function drawTransfer(state: WorldState, policy: WorldBehaviorPolicy, payload: WaterDrawPayload) {
   const held = (id: string) =>
-    usableResource(state,state.entities.find((entry) => entry.objectId === id))?.quantity ?? 0;
+    usableResource(
+      state,
+      state.entities.find((entry) => entry.objectId === id),
+    )?.quantity ?? 0;
   const capacity = vesselCapacity(policy, payload.vesselObjectId);
   return {
     fromObjectId: payload.sourceObjectId as ObjectId,
@@ -95,10 +97,9 @@ function waterRefusal(
   const p = payload as WaterDrawPayload;
   const water = policy.plots?.water;
   const source = state.entities.find((entry) => entry.objectId === p.sourceObjectId);
-  const supply=usableResource(state,source);
+  const supply = usableResource(state, source);
   if (
     water === undefined ||
-
     !water.sources.includes(p.sourceObjectId) ||
     source === undefined ||
     !stillThere(source) ||
@@ -117,13 +118,8 @@ function waterRefusal(
     return { path: "attribution.effectiveActorId", check: "water.actor@1" };
   const vessel = water.vessels.find((entry) => entry.objectId === p.vesselObjectId);
   const holder = heldBy(state, p.vesselObjectId, actor.objectId);
-  const contents=usableResource(state,holder);
-  if (
-
-    vessel === undefined ||
-    holder === undefined ||
-    contents?.kind !== "water"
-  )
+  const contents = usableResource(state, holder);
+  if (vessel === undefined || holder === undefined || contents?.kind !== "water")
     return { path: "payload.vesselObjectId", check: "water.vessel@1" };
   if (
     actor.containment?.containerId !== undefined ||
@@ -134,8 +130,7 @@ function waterRefusal(
     distanceFloor(actor.pose.coordinates, source.pose.coordinates) > BigInt(water.reach)
   )
     return { path: "payload.actorId", check: "water.reach@1" };
-  if (supply.quantity === 0)
-    return { path: "payload.sourceObjectId", check: "water.empty@1" };
+  if (supply.quantity === 0) return { path: "payload.sourceObjectId", check: "water.empty@1" };
   if (contents.quantity >= vesselCapacity(policy, vessel.objectId))
     return { path: "payload.vesselObjectId", check: "water.full@1" };
   return undefined;
@@ -150,7 +145,8 @@ function harvestTransfer(policy: WorldBehaviorPolicy, payload: PlotHarvestPayloa
 }
 
 function waterAvailable(state: WorldState, can: WorldEntity) {
-  const supply=usableResource(state,can);return supply?.kind==="water" ? supply.quantity:0;
+  const supply = usableResource(state, can);
+  return supply?.kind === "water" ? supply.quantity : 0;
 }
 
 /** The open plot's own can or basket when `objectId` names it and it is in place. */
@@ -267,7 +263,7 @@ function plotRefusal(
     holder !== undefined && "personaId" in holder
       ? openHolder(state, plot, use === "water" ? "waterObjectId" : "foodObjectId", p[key])
       : heldBy(state, p[key], actor.objectId);
-  if (usableResource(state,store)?.kind !== (use === "water" ? "water" : "food"))
+  if (usableResource(state, store)?.kind !== (use === "water" ? "water" : "food"))
     return { path: `payload.${key}`, check: "plot.holder@1" };
   if (type === "plot.water")
     return waterAvailable(state, store) < p.quantity
@@ -717,11 +713,10 @@ function fill(
 ): VisitorPlotFact | Refusal {
   const declared = policy.plots?.water;
   const source = sourceObjectId === undefined ? undefined : entityOf(state, sourceObjectId);
-  const supply=usableResource(state,source);
+  const supply = usableResource(state, source);
   if (
     declared === undefined ||
     sourceObjectId === undefined ||
-
     !declared.sources.includes(sourceObjectId) ||
     !active(source) ||
     supply?.kind !== "water"
@@ -739,7 +734,7 @@ function fill(
   if (source.containment?.containerId !== undefined || source.spaceId !== can.spaceId)
     return refuse("too-far", "You are too far from that to draw from it.");
   if (supply.quantity === 0) return refuse("empty", "There is no water left in that.");
-  const room = vesselCapacity(policy, can.objectId) - usableResource(state,can)!.quantity;
+  const room = vesselCapacity(policy, can.objectId) - usableResource(state, can)!.quantity;
   if (room <= 0) return refuse("full", `The watering can at ${plot.name} is already full.`);
   return {
     action: "plot-fill",
@@ -799,7 +794,7 @@ function harvest(
   const away = misplaced(state, plot, "foodObjectId");
   if (away !== undefined) return away;
   const source = entityOf(state, plot.plantId)!;
-  const supply=usableResource(state,source);
+  const supply = usableResource(state, source);
   if (supply?.kind !== "food" || supply.quantity < quantity)
     return refuse("short", `${plot.name} has not that much food ready.`);
   const transfer = {
@@ -989,7 +984,7 @@ function tend(state: WorldState, fact: TendingFact): WorldState {
       state,
       fact.action === "plot-harvest" ? fact.plantId : fact.fromObjectId,
     );
-    const supply=usableResource(state,source);
+    const supply = usableResource(state, source);
     if (
       !Number.isSafeInteger(fact.quantity) ||
       fact.quantity <= 0 ||

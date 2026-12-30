@@ -1,6 +1,3 @@
-import { usableCondition } from "../ash.js";
-import { usableResource } from "../ash.js";
-import { burnedReason, isAsh } from "../ash.js";
 import type { EventId, ObjectId, SpatialFrameId } from "@clockgrove/contracts";
 import {
   findEntity,
@@ -8,6 +5,7 @@ import {
   type WorldState,
   withResourceQuantity,
 } from "@clockgrove/domain";
+import { burnedReason, isAsh, usableCondition, usableResource } from "../ash.js";
 import { heldAtBody, visitorsOf, withBody } from "../bodies.js";
 import type { VisitorFamily } from "../family.js";
 import type { VisitorMap } from "../map.js";
@@ -70,24 +68,29 @@ export function decideBodyAction(
   }
   if (!policy.playerNeeds || !body?.needs || body.needs.diedBy) return denied;
   if (!body.spaceId || body.steppedOut) return denied;
-  if ("objectId" in action && heldAtBody(state,body,action.objectId) && isAsh(state,action.objectId))
-    return {ok:false, code:"unusable",reason:burnedReason} as const;
+  if (
+    "objectId" in action &&
+    heldAtBody(state, body, action.objectId) &&
+    isAsh(state, action.objectId)
+  )
+    return { ok: false, code: "unusable", reason: burnedReason } as const;
   switch (action.kind) {
     case "eat":
     case "drink": {
       const serving = typeof servingOrWakeFrame === "object" ? servingOrWakeFrame : undefined;
       const thing = findEntity(state.entities, action.objectId);
-      const supply=usableResource(state,thing);
+      const supply = usableResource(state, thing);
       const eating = action.kind === "eat";
       const key = eating ? "hunger" : "thirst";
       const needs = body.needs;
       if (
         !serving ||
         !needs[key] ||
-        !thing || !supply ||
+        !thing ||
+        !supply ||
         supply.kind !== (eating ? "food" : "water") ||
         !supply.quantity ||
-        usableCondition(state,thing)?.consumed ||
+        usableCondition(state, thing)?.consumed ||
         !heldAtBody(state, body, action.objectId)
       )
         return denied;

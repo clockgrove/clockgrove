@@ -1,4 +1,3 @@
-import { divisibleAmount,usableResource } from "@clockgrove/kernel";
 import { amountKind, heldForSomeone, parseVisitorAmountFact } from "@clockgrove/domain";
 import {
   applyVisitorAmountFact,
@@ -6,9 +5,11 @@ import {
   countedAmounts,
   countedHandle,
   decideVisitorAmount,
+  divisibleAmount,
   heldAmounts,
   mostVisitorAmount,
   prepareClash,
+  usableResource,
   type VisitorAmountAction,
   type VisitorAmountAsk,
   visitorDark,
@@ -205,7 +206,7 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
         if (most === 0) return [];
         // A batch limit can count both ingredients and the space left in a receiving vessel.
         const known = heldAmounts(act.current, act.personaId).every((thing) => {
-          const kind = usableResource(act.state,thing)!.kind;
+          const kind = usableResource(act.state, thing)!.kind;
           return (
             (!uses.some((need) => need.kind === kind) && kind !== makes.kind) ||
             countedHandle(judged[1], act.state, act, thing) !== undefined

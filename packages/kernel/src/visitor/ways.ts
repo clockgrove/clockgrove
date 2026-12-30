@@ -1,9 +1,9 @@
 // package-export: *
 
-import { burnedReason, isAsh } from "./ash.js";
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import { borneBy, type Holder, personaHolder, type WorldState } from "@clockgrove/domain";
 import { crossingHelpDenial, wayHelpDenial } from "../together.js";
+import { burnedReason, isAsh } from "./ash.js";
 import { visitorsOf } from "./bodies.js";
 import { sightInLight, visitorBodySenses } from "./body-senses.js";
 import { withDamage } from "./damage-matter.js";
@@ -232,9 +232,12 @@ export function exitDenial(
   )
     return {
       code: "state-condition",
-      reason: inventory.includes(exit.requires.entityId) && isAsh(state,exit.requires.entityId) ? burnedReason : who
-        ? `${who} cannot take ${exit.name}. ${exit.requires.reason}`
-        : exit.requires.reason,
+      reason:
+        inventory.includes(exit.requires.entityId) && isAsh(state, exit.requires.entityId)
+          ? burnedReason
+          : who
+            ? `${who} cannot take ${exit.name}. ${exit.requires.reason}`
+            : exit.requires.reason,
     };
   return undefined;
 }

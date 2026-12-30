@@ -553,8 +553,15 @@ export function changeAmounts(
     const { fuels, things } = state.elements;
     const ash = things[fromObjectId];
     if (ash?.ash) {
-      const fuel = fuels.find(entry => entry.id === fromObjectId)!;
-      next = {...next, elements:{...state.elements, fuels:[...fuels,{...fuel,id:objectId}], things:{...things,[objectId]:ash}}};
+      const fuel = fuels.find((entry) => entry.id === fromObjectId)!;
+      next = {
+        ...next,
+        elements: {
+          ...state.elements,
+          fuels: [...fuels, { ...fuel, id: objectId }],
+          things: { ...things, [objectId]: ash },
+        },
+      };
     }
   }
   // A part of a claimed thing is held by the same claim, and lapses with it unless tended apart.

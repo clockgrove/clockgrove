@@ -1,4 +1,3 @@
-import { isAsh } from "./ash.js";
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   type EffectiveOwner,
@@ -12,6 +11,7 @@ import {
 } from "@clockgrove/domain";
 import { goesBack } from "../returns.js";
 import { screenedByCover } from "../world/pursuit.js";
+import { isAsh } from "./ash.js";
 import type { VisitorSenses } from "./knowledge.js";
 import { visitorRoomSight } from "./light.js";
 import { capital, thingName } from "./loads.js";
@@ -161,7 +161,7 @@ export function burningSupports(state: WorldState) {
       ({ id, sealed, unburnable }) =>
         parts.has(id) &&
         things[id]?.heat === "burning" &&
-        !isAsh(state,id) &&
+        !isAsh(state, id) &&
         !unburnable &&
         !sealed.includes("heat"),
     )

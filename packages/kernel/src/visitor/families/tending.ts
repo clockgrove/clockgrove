@@ -1,5 +1,3 @@
-import { usableCondition } from "../ash.js";
-import { usableResource } from "../ash.js";
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   amountKind,
@@ -9,7 +7,7 @@ import {
   type WorldBehaviorPolicy,
 } from "@clockgrove/domain";
 import { takesLast, useTakes } from "../amounts.js";
-import { ashUseDenial } from "../ash.js";
+import { ashUseDenial, usableCondition, usableResource } from "../ash.js";
 import { personName, promisedDenial } from "../characters.js";
 import {
   type RecordedUse,
@@ -60,7 +58,7 @@ export function decideVisitorTending(
   )
     return refuse("target-unreachable", "Choose a character or an animal here.");
   const who = personName(policy, targetId);
-  const was = usableCondition(state,target);
+  const was = usableCondition(state, target);
   const settled = (
     condition: UseCondition | undefined,
     used: Pick<RecordedUse, "toolCondition" | "toolLost"> = {},
@@ -88,16 +86,17 @@ export function decideVisitorTending(
   const ash = ashUseDenial(state, toolId);
   if (ash) return ash;
   if (use === "show") return settled(was);
-  if (usableCondition(state,tool)?.broken || usableCondition(state,tool)?.consumed)
+  if (usableCondition(state, tool)?.broken || usableCondition(state, tool)?.consumed)
     return refuse("unusable", "Broken or consumed objects cannot be used.");
   const kind = bodyKind(target);
   // A part an act made of an amount has no facts of its own, only what its kind declares.
-  const amount = amountKind(policy, usableResource(state,tool)?.kind);
+  const amount = amountKind(policy, usableResource(state, tool)?.kind);
   const says = (fact: "food" | "feeds" | "serves") =>
-    usableFact(state,policy, toolId, fact) ?? amount?.[fact];
-  if (amount && usableResource(state,tool)!.quantity === 0) return refuse("unusable", "There is none left.");
+    usableFact(state, policy, toolId, fact) ?? amount?.[fact];
+  if (amount && usableResource(state, tool)!.quantity === 0)
+    return refuse("unusable", "There is none left.");
   const toolLost = useTakes(policy, "consume", tool);
-  const consumed = { ...usableCondition(state,tool), consumed: true as const };
+  const consumed = { ...usableCondition(state, tool), consumed: true as const };
   const usedUp = {
     ...(toolLost && { toolLost }),
     ...((!toolLost || takesLast(tool, toolLost)) && { toolCondition: consumed }),
@@ -106,7 +105,7 @@ export function decideVisitorTending(
   // amount, one is.
   const spent = () =>
     consentDenial(policy, state, visitor, [toolId], { kind: "character", objectId: targetId }) ??
-    visitorUseDenial(policy, state, senses, usableCondition(state,tool), {
+    visitorUseDenial(policy, state, senses, usableCondition(state, tool), {
       targetId: toolId,
       spaceId,
       use: "consume",
@@ -115,7 +114,7 @@ export function decideVisitorTending(
   if (use === "feed") {
     const food = says("food");
     if (typeof food !== "string") return refuse("tool-unsupported", "That is not food.");
-    const eats = usableFact(state,policy, kind, "eats");
+    const eats = usableFact(state, policy, kind, "eats");
     if (!Array.isArray(eats) || !eats.includes(food))
       return refuse("declined", `${who} does not eat ${food}.`);
     const feeds = says("feeds");
@@ -141,7 +140,7 @@ export function decideVisitorTending(
     if (was?.lead) return refuse("already-led", `${who} is on a lead already.`);
     if (state.entities.some(({ useCondition }) => useCondition?.lead === toolId))
       return refuse("unusable", "That lead is on another already.");
-    if (usableFact(state,policy, kind, "led") !== "comes")
+    if (usableFact(state, policy, kind, "led") !== "comes")
       return refuse("declined", `${who} will not come on a lead.`);
     const promised = promisedDenial(policy, state, targetId);
     if (promised) return refuse("declined", promised);

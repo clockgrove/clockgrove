@@ -1,8 +1,8 @@
 // package-export: *
 
-import { isAsh } from "./ash.js";
 import type { ObjectId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
+import { isAsh } from "./ash.js";
 import { visitorBodySenses } from "./body-senses.js";
 import { visibleInjury } from "./damage-matter.js";
 import { useConditions } from "./effects.js";
@@ -88,7 +88,7 @@ function liftReading(
   const strength = visitorFact(policy, VISITOR_BODY_KIND, "strength");
   const facts: ExaminedFact[] = [];
   for (const fact of hidden) {
-    if (isAsh(state,id) && fact !== "mass") continue;
+    if (isAsh(state, id) && fact !== "mass") continue;
     const injury = fact === "condition" ? visibleInjury(policy, entity, true).injury : undefined;
     const value = injury ?? visitorFact(policy, id, fact);
     if (value === undefined) continue;

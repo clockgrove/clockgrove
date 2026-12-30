@@ -1,4 +1,3 @@
-import { usableResource, isAsh } from "@clockgrove/kernel";
 import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   type AssignedStart,
@@ -23,12 +22,14 @@ import {
   decideGame,
   type GameAction,
   gameChoices,
+  isAsh,
   observedMove,
   perceiveVisitorSpeech,
   placePlayer,
   restoreNamedRandomState,
   serializeNamedRandomState,
   shuffleNamedRandomStream,
+  usableResource,
   visitorsOf,
   witnessedSpeech,
 } from "@clockgrove/kernel";
@@ -287,11 +288,12 @@ export const gamesFamily: VisitorFamily<"games"> = {
     };
     const available =
       start.amounts?.every(
-        ({ thing, quantity }) => usableResource(state,findEntity(state.entities, thing))?.quantity === quantity,
+        ({ thing, quantity }) =>
+          usableResource(state, findEntity(state.entities, thing))?.quantity === quantity,
       ) ?? true;
     const physical = placement.items.length > 0 || placement.spaceId !== act.spaceId;
     const next = physical ? placePlayer(accepted.state, holding.by, placement) : accepted.state;
-    if (!available || !next || placement.items.some(id=>isAsh(state,id)))
+    if (!available || !next || placement.items.some((id) => isAsh(state, id)))
       return recordFact(act, {
         ok: false,
         code: "start-unavailable",

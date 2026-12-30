@@ -1,9 +1,9 @@
-import { usableCondition } from "@clockgrove/kernel";
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import {
   decideVisitorMedia,
   mediaModality,
   perceiveVisitorUse,
+  usableCondition,
   type VisitorMediaFact,
   validSpeechText,
 } from "@clockgrove/kernel";
@@ -94,9 +94,9 @@ export const playingFamily: VisitorFamily<"playing"> = {
       ? joined({ play: { target } })
       : undefined;
   },
-  offers: ({ things,state }) =>
+  offers: ({ things, state }) =>
     things.flatMap(({ id, name, item, entity }) =>
-      item.media && !usableCondition(state,entity)?.broken
+      item.media && !usableCondition(state, entity)?.broken
         ? [
             offer(
               { kind: "play", target: id },

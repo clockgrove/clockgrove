@@ -1,4 +1,3 @@
-import { isAsh } from "../visitor/ash.js";
 import type { ObjectId, SpaceId } from "@clockgrove/contracts";
 import {
   type AmountChange,
@@ -29,6 +28,7 @@ import {
   withContents,
 } from "@clockgrove/domain";
 import { canCarry, loosens, partFor } from "../visitor/amounts.js";
+import { isAsh } from "../visitor/ash.js";
 import { possessionOf } from "../visitor/bodies.js";
 import { heldByCharacter } from "../visitor/characters.js";
 import { tiedToAnother } from "../visitor/fastenings.js";
@@ -82,7 +82,7 @@ export function tradeGoods(
   if (thing === undefined || !availableForExchange(thing)) return undefined;
   if (state.ecology?.plants.some(({ objectId }) => objectId === thing.objectId)) return undefined;
   if (isTradeAmount(side)) {
-    if (isAsh(state,thing.objectId) || thing.resource?.kind !== side.kind) return undefined;
+    if (isAsh(state, thing.objectId) || thing.resource?.kind !== side.kind) return undefined;
     if (
       who.kind === "persona" &&
       visitorTradeHolder(policy, state, who.personaId, side.kind)?.objectId === thing.objectId
@@ -111,7 +111,8 @@ export function carriedStore(
   return state.entities
     .filter(
       (thing) =>
-        !isAsh(state,thing.objectId) && thing.resource?.kind === kind &&
+        !isAsh(state, thing.objectId) &&
+        thing.resource?.kind === kind &&
         thing.individual === undefined &&
         thing.needs === undefined &&
         !plants.has(thing.objectId) &&

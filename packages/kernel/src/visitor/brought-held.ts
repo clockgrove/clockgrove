@@ -1,5 +1,5 @@
-import { isAsh } from "./ash.js";
 import type { ObjectId } from "@clockgrove/contracts";
+import { isAsh } from "./ash.js";
 import type { MobilityState } from "./possessions.js";
 import { visitorInventory } from "./possessions.js";
 import { resolveVisitorTarget } from "./reach.js";
@@ -20,7 +20,7 @@ function mediaInReach(policy: Place[0], current: MobilityState, visitor: Place[2
       reason: "Do this with a photo or a recording.",
     } as const;
   if (
-    isAsh(current.state,objectId) ||
+    isAsh(current.state, objectId) ||
     current.state.entities.find((entity) => entity.objectId === objectId)?.useCondition?.broken
   )
     return { ok: false, code: "unplayable", reason: "It is already torn up." } as const;

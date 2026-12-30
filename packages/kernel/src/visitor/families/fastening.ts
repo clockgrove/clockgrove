@@ -1,4 +1,3 @@
-import { usableCondition } from "../ash.js";
 import {
   canBraceAt,
   isBorne,
@@ -8,7 +7,7 @@ import {
   withInside,
 } from "@clockgrove/domain";
 import { canBar } from "../../breakage.js";
-import { ashReason, isAsh } from "../ash.js";
+import { ashReason, isAsh, usableCondition } from "../ash.js";
 import { substance } from "../damage-matter.js";
 import type { VisitorFamily } from "../family.js";
 import {
@@ -103,8 +102,8 @@ export function barRoles(
   const id = thing.objectId;
   if (
     isAsh(state, id) ||
-    usableCondition(state,thing)?.broken ||
-    usableCondition(state,thing)?.consumed ||
+    usableCondition(state, thing)?.broken ||
+    usableCondition(state, thing)?.consumed ||
     state.fastenings?.braces.some((b) => b.objectId === id) ||
     state.fastenings?.bars?.some((b) => b.objectId === id || b.targetId === id) ||
     (!held && !canBraceAt(state, id, thing.spaceId))
@@ -116,7 +115,8 @@ export function barRoles(
     target:
       !held &&
       (!!policy.mobility?.archetypes.find((a) => a.id === archetype(thing))?.container ||
-        (!usableCondition(state,thing)?.opened && visitorItemById(policy, id)?.targetUses?.includes("open"))),
+        (!usableCondition(state, thing)?.opened &&
+          visitorItemById(policy, id)?.targetUses?.includes("open"))),
   };
 }
 
@@ -144,7 +144,7 @@ export function* fasteningOptions<T extends { id: string; objectId: string }>(
   }
   if (!tools.length || !fasteningAttempts(policy, lit, hold, true).includes("force")) return;
   for (const tool of tools) {
-    if (isAsh(current.state,tool.objectId) || !pryTool(policy, tool.objectId)) continue;
+    if (isAsh(current.state, tool.objectId) || !pryTool(policy, tool.objectId)) continue;
     const action = { kind: "force", target, toolId: tool.id } as const;
     if (!blind) {
       const decision = decideFastening(policy, current, visitor, action);
@@ -228,7 +228,7 @@ export function decideFastening(
     if (!found.ok) return found;
     const id = found.objectId;
     if (isAsh(state, id)) return no("unavailable", ashReason);
-    if (policy.carrying && usableFact(state,policy, id, "propulsion")) {
+    if (policy.carrying && usableFact(state, policy, id, "propulsion")) {
       const contents = new Set(withInside(state, id));
       const denied = consentDenial(policy, state, visitor, contents);
       if (denied) return denied;
@@ -270,7 +270,7 @@ export function decideFastening(
             (item) =>
               ceilingOf(map, item.archetypeId) === "anchored" ||
               item.movement?.status === "active" ||
-              usableCondition(state,item)?.broken,
+              usableCondition(state, item)?.broken,
           )
         )
           return no("unavailable", "The carrier or its load cannot be tipped.");
@@ -290,12 +290,12 @@ export function decideFastening(
     }
     if (!carries(found.objectId))
       return no("not-held", "You can set only something you carry against a door.");
-    const spanMm = usableFact(state,policy, id, "spanMm");
-    const bears = usableFact(state,policy, id, "bears");
+    const spanMm = usableFact(state, policy, id, "spanMm");
+    const bears = usableFact(state, policy, id, "bears");
     const support =
       typeof spanMm === "number" &&
       typeof bears === "number" &&
-      !usableFact(state,policy, id, "propulsion") &&
+      !usableFact(state, policy, id, "propulsion") &&
       gapAt(policy, spaceId, target)
         ? { spanMm, bears }
         : undefined;
@@ -342,7 +342,7 @@ export function decideFastening(
       const tool = resolveVisitorTarget(policy, current, visitor, action.toolId);
       if (!tool.ok) return tool;
       if (!carries(tool.objectId)) return no("not-held", "You are not carrying that.");
-      if(isAsh(state,tool.objectId)) return no("unavailable",ashReason);
+      if (isAsh(state, tool.objectId)) return no("unavailable", ashReason);
       toolId = tool.objectId;
       pry = pryTool(policy, tool.objectId);
     }

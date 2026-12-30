@@ -1,6 +1,3 @@
-import { usableCondition } from "@clockgrove/kernel";
-import { usableResource } from "@clockgrove/kernel";
-import { isAsh, burnedReason } from "@clockgrove/kernel";
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import {
   findEntity,
@@ -12,6 +9,7 @@ import {
 import {
   actingHolder,
   type BodyAction,
+  burnedReason,
   canDressPlayer,
   canonicalBytes,
   chooseHarm,
@@ -20,6 +18,7 @@ import {
   fallPossessions,
   type HarmChoice,
   identifiableItem,
+  isAsh,
   localPlayer,
   mealRelief,
   observedMove,
@@ -31,6 +30,8 @@ import {
   replayHarmChoice,
   type Serving,
   sha256Hex,
+  usableCondition,
+  usableResource,
   type VisitorMap,
   visitorAudience,
   visitorDark,
@@ -221,18 +222,18 @@ export function careOffers({
   if (!resident && (!needs || needs.diedBy || !body.spaceId || body.steppedOut)) return [];
   const offers: VisitorOffer[] = [];
   for (const { id, objectId, name, held, entity } of things) {
-    if (!held || isAsh(state,objectId)) continue;
+    if (!held || isAsh(state, objectId)) continue;
     if (needs && policy.playerNeeds.clothing?.includes(objectId)) {
       const kind = needs.worn.includes(objectId) ? "remove" : "wear";
       const action = { kind, objectId } as const;
       if (canDressPlayer(state, policy, act, objectId, kind === "wear"))
         offers.push(offer({ kind, objectId: id }, kind + " " + name, CARE, { action }));
     }
-    const supply=usableResource(state,entity);
+    const supply = usableResource(state, entity);
     if (
       heldForSomeone(state, objectId) ||
       !supply?.quantity ||
-      usableCondition(state,entity)?.consumed
+      usableCondition(state, entity)?.consumed
     )
       continue;
     const kind =
@@ -338,14 +339,19 @@ export const careFamily: VisitorFamily<"care"> = {
       if ((care.kind !== "eat" && care.kind !== "drink") || !serving)
         return unavailable("unreachable");
       const food = findEntity(state.entities, care.objectId);
-      if (food?.heldBy?.kind === "character" && food.heldBy.objectId === person.objectId && isAsh(state,food.objectId))
-        return refused({code:"unusable",reason:burnedReason});
-      const supply=usableResource(state,food);
+      if (
+        food?.heldBy?.kind === "character" &&
+        food.heldBy.objectId === person.objectId &&
+        isAsh(state, food.objectId)
+      )
+        return refused({ code: "unusable", reason: burnedReason });
+      const supply = usableResource(state, food);
       const eating = care.kind === "eat";
       if (
-        !food || !supply?.quantity ||
+        !food ||
+        !supply?.quantity ||
         supply.kind !== (eating ? "food" : "water") ||
-        usableCondition(state,food)?.consumed ||
+        usableCondition(state, food)?.consumed ||
         food.heldBy?.kind !== "character" ||
         food.heldBy.objectId !== person.objectId ||
         consentDenial(policy, state, { ...act, resident: true }, [care.objectId])

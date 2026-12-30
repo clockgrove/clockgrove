@@ -1,7 +1,7 @@
-import { isAsh } from "../visitor/ash.js";
 import type { ObjectId } from "@clockgrove/contracts";
 import { type ContainmentPayload, createWorldState, type WorldEntity } from "@clockgrove/domain";
 import { thingsScope } from "../scopes.js";
+import { isAsh } from "../visitor/ash.js";
 import type { WorldActs } from "./acts.js";
 import { withoutVersion } from "./events.js";
 import { executing } from "./executing.js";
@@ -84,7 +84,7 @@ export const containerActs: WorldActs = {
               );
               if (
                 parent === undefined ||
-                isAsh(state,parent.objectId) ||
+                isAsh(state, parent.objectId) ||
                 !active(parent) ||
                 parent.containment === undefined
               )
@@ -129,10 +129,7 @@ export const containerActs: WorldActs = {
           if (command.type === "containment.remove") return undefined;
           const key = command.type === "containment.put" ? "containerId" : "toContainerId";
           const destination = state.entities.find((entity) => entity.objectId === p[key])!;
-          if (
-            isAsh(state,destination.objectId) ||
-            destination.containment === undefined
-          )
+          if (isAsh(state, destination.objectId) || destination.containment === undefined)
             return `payload.${key}`;
           if (destination.spaceId !== object!.spaceId) return `payload.${key}`;
           if (children(state, destination.objectId).length >= destination.containment.capacity)

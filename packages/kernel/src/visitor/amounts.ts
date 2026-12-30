@@ -1,6 +1,5 @@
 // package-export: *
 
-import { isAsh } from "./ash.js";
 import type { ObjectId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   type AmountChange,
@@ -21,6 +20,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import { divideAmount } from "../world/amount-rules.js";
+import { isAsh } from "./ash.js";
 import { canCount } from "./body-senses.js";
 import { withDamage } from "./damage-matter.js";
 import { visitorDark } from "./light.js";
@@ -156,7 +156,8 @@ export function heldAmounts(
   return state.entities
     .filter(
       ({ objectId, resource, individual, useCondition }) =>
-        held.has(objectId) && !isAsh(state,objectId) &&
+        held.has(objectId) &&
+        !isAsh(state, objectId) &&
         resource !== undefined &&
         !useCondition?.consumed &&
         individual === undefined &&
@@ -223,7 +224,6 @@ export function makeableFrom(
 }
 
 /** Splitting or passing a physical part preserves even a burned pile's count. */
-// package-export
 export function divisibleAmount(thing: WorldEntity) {
   return thing.resource;
 }
