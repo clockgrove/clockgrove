@@ -1,28 +1,44 @@
+import { checkActFields } from "./play.js";
 import { type Fields, kind, text } from "./schema.js";
 import { after, defineSharedTool } from "./shared-play.js";
 
 /** The ordinary command each act is, with the fields it takes. */
-const ACTS: Readonly<Record<string, (args: Record<string, string>) => readonly [string, Fields]>> =
-  {
-    go: ({ exit }) => ["visitor.move", { exit }],
-    use: ({ thingId, targetId, use }) => ["visitor.use", { toolId: thingId, targetId, use }],
-    pickup: ({ thingId }) => [
-      "visitor.mobility",
-      { action: { kind: "pickup", objectId: thingId } },
-    ],
-    drop: ({ thingId }) => ["visitor.mobility", { action: { kind: "drop", objectId: thingId } }],
-    put: ({ thingId, targetId }) => [
-      "visitor.mobility",
-      { action: { kind: "placeInContainer", objectId: thingId, containerId: targetId } },
-    ],
-    listen: () => ["visitor.sense", { action: { kind: "listen" } }],
-    touch: () => ["visitor.sense", { action: { kind: "touch" } }],
-    light: ({ thingId }) => ["visitor.sense", { action: { kind: "light", target: thingId } }],
-    extinguish: ({ thingId }) => [
-      "visitor.sense",
-      { action: { kind: "extinguish", target: thingId } },
-    ],
-  };
+function attempt(
+  fields: readonly string[],
+  command: (args: Record<string, string>) => readonly [string, Fields],
+) {
+  return { fields, command };
+}
+
+const ACTS: Readonly<Record<string, ReturnType<typeof attempt>>> = {
+  go: attempt(["exit"], ({ exit }) => ["visitor.move", { exit }]),
+  use: attempt(["thingId", "targetId", "use"], ({ thingId, targetId, use }) => [
+    "visitor.use",
+    { toolId: thingId, targetId, use },
+  ]),
+  pickup: attempt(["thingId"], ({ thingId }) => [
+    "visitor.mobility",
+    { action: { kind: "pickup", objectId: thingId } },
+  ]),
+  drop: attempt(["thingId"], ({ thingId }) => [
+    "visitor.mobility",
+    { action: { kind: "drop", objectId: thingId } },
+  ]),
+  put: attempt(["thingId", "targetId"], ({ thingId, targetId }) => [
+    "visitor.mobility",
+    { action: { kind: "placeInContainer", objectId: thingId, containerId: targetId } },
+  ]),
+  listen: attempt([], () => ["visitor.sense", { action: { kind: "listen" } }]),
+  touch: attempt([], () => ["visitor.sense", { action: { kind: "touch" } }]),
+  light: attempt(["thingId"], ({ thingId }) => [
+    "visitor.sense",
+    { action: { kind: "light", target: thingId } },
+  ]),
+  extinguish: attempt(["thingId"], ({ thingId }) => [
+    "visitor.sense",
+    { action: { kind: "extinguish", target: thingId } },
+  ]),
+};
 
 defineSharedTool({
   name: "shared_try",
@@ -42,7 +58,9 @@ defineSharedTool({
   },
   optional: ["exit", "thingId", "targetId", "use", "confirm"],
   run(shared, { token, gameId, result, act, confirm, ...args }) {
-    const [type, action] = ACTS[act!]!(args);
+    const { fields, command } = ACTS[act!]!;
+    checkActFields(act!, args, fields);
+    const [type, action] = command(args);
     return shared.act(token!, "try", {
       gameId,
       result,
