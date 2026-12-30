@@ -113,6 +113,7 @@ COMMIT;
 --                   only while they read the space's usage (usage webhooks, 0083)
 --   ingestion       SELECT, INSERT and UPDATE: a request is inserted only by a member holding
 --                   `runtime:world-ingest` and moved only by its world's system principal (0102)
+--   recall_read     SELECT only under private cognition and timeline or actor access.
 --   graph_read      SELECT only for visible proposal evidence; canonical functions own writes.
 --   tombstone       SELECT only, under a ceiling holding the class; written only through
 --                   tombstone_ingestion_artifact (artifact tombstones, 0103)
@@ -126,7 +127,7 @@ CREATE TEMP TABLE attack_surface (
     CHECK (runtime_privilege IN (
       'dml', 'append_only', 'insert_update', 'insert_delete', 'journal_append', 'journal_receipt',
       'key_rewrap', 'participant', 'participant_read', 'process', 'operator_read', 'player_choices', 'registrar',
-      'ingestion', 'authoring', 'tombstone', 'graph_read', 'none'
+      'ingestion', 'authoring', 'tombstone', 'graph_read', 'recall_read', 'none'
     )),
   PRIMARY KEY (schema_name, table_name)
 );
@@ -170,6 +171,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'graph_claims', 'graph_read'),
   ('clockgrove', 'graph_proposal_decisions', 'graph_read'),
   ('clockgrove', 'cognitive_search', 'journal_append'),
+  ('clockgrove', 'resident_recall', 'recall_read'),
   ('clockgrove', 'cognitive_embeddings', 'none'),
   ('clockgrove', 'embedding_routes', 'none'),
   ('clockgrove', 'embedding_sweeps', 'none'),
@@ -466,6 +468,7 @@ BEGIN
       END IF;
       expected_rows := CASE WHEN table_name IN (
         'clockgrove.taken_back', 'clockgrove.event_dispatches', 'clockgrove.cognitive_events', 'clockgrove.perception_cursors', 'clockgrove.actor_beliefs', 'clockgrove.cognitive_search',
+        'clockgrove.resident_recall',
         'clockgrove.compiled_policy_artifacts', 'clockgrove.actor_policy_bindings', 'clockgrove.actor_policy_retirements',
         'clockgrove.actor_relationships', 'clockgrove.consolidation_jobs', 'clockgrove.consolidation_wake_inputs', 'clockgrove.partition_cognition',
         'clockgrove.graph_nodes', 'clockgrove.graph_edges', 'clockgrove.graph_evidence',
@@ -3926,11 +3929,21 @@ DECLARE
   affected bigint;
 BEGIN
   PERFORM pg_temp.act_as('tenant-a', 'principal-a', no_cognition);
+  IF EXISTS (SELECT FROM clockgrove.resident_recall) THEN
+    RAISE EXCEPTION 'a ceiling without private_cognition read resident recall';
+  END IF;
   IF (SELECT count(*) FROM clockgrove.cognitive_events) <> 0
      OR (SELECT count(*) FROM clockgrove.cognitive_events WHERE tenant_id = 'tenant-b') <> 0 THEN
     RAISE EXCEPTION 'a ceiling without private_cognition read cognitive events';
   END IF;
   PERFORM pg_temp.act_as('tenant-a', 'principal-a', full_ceiling);
+  IF (SELECT array_agg(event_id) FROM clockgrove.resident_recall)
+       IS DISTINCT FROM ARRAY['cognitive-a-1'] THEN
+    RAISE EXCEPTION 'private_cognition did not expose exactly the local recall posting';
+  END IF;
+  IF has_table_privilege('clockgrove.resident_recall', 'INSERT, UPDATE, DELETE, TRUNCATE') THEN
+    RAISE EXCEPTION 'runtime can write resident recall directly';
+  END IF;
   -- Two seeded perceptions, one seeded belief revision (0095) and one relationship revision (542).
   IF (SELECT count(*) FROM clockgrove.cognitive_events) <> 4
      OR (SELECT count(*) FROM clockgrove.cognitive_events WHERE tenant_id = 'tenant-a') <> 4
