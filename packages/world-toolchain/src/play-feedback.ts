@@ -1,7 +1,7 @@
 import type { JournalEventDraft, LockedPartitionState } from "../../application/src/index.js";
 import { VISITOR_DECISION } from "../../application/src/visitor/events.js";
 import { encounterKey } from "../../application/src/world-command/resident-decision.js";
-import { gameFactOf, samePerson } from "../../domain/src/index.js";
+import { type gameFactOf, samePerson } from "../../domain/src/index.js";
 import type { VisitorPolicy } from "../../world-pack-sdk/src/index.js";
 import type { Options, Step } from "./play-api.js";
 import type { person } from "./play-world.js";
@@ -62,7 +62,10 @@ export class Feedback {
       });
   }
   award(fact: ReturnType<typeof gameFactOf>, identity: ReturnType<typeof person>) {
-    if (fact?.action === "game-points" && samePerson(fact, identity))
-      this.points.push({ id: fact.points, worth: fact.worth });
+    if (fact?.action === "game-points" && samePerson(fact, identity)) {
+      const says = fact.credit?.says ?? fact.points;
+      this.points.push({ id: fact.points, worth: fact.worth, says });
+      this.messages.push(says);
+    }
   }
 }

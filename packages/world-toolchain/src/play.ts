@@ -1,4 +1,4 @@
-import type { VisitorOffer } from "../../application/src/index.js";
+import { VISITOR_COMMONS, type VisitorOffer } from "../../application/src/index.js";
 import { samePerson } from "../../domain/src/index.js";
 import type { Act, Game, Options, Step } from "./play-api.js";
 import { PlayBranches } from "./play-branches.js";
@@ -12,6 +12,8 @@ function match(offers: readonly VisitorOffer[], line: string) {
   const words = normalize(line);
   const matches = offers.filter(({ act, says }) => {
     if (normalize(says) === words) return true;
+    if (words === "look" && act.kind === "examine" && act.target === "here" && act.sense === "look")
+      return true;
     if (
       act.kind === "move" &&
       typeof act.exit === "string" &&
@@ -27,7 +29,7 @@ function match(offers: readonly VisitorOffer[], line: string) {
 export async function play(directory: string, options: Options = {}): Promise<Game> {
   const world = await playWorld(directory, true);
   if (!world.ok) throw new Error(world.error.code + ": " + world.error.message);
-  const { policy, views, menu, submit } = world;
+  const { policy, view, menu, perform } = world;
   const game =
     options.game === undefined
       ? policy.games?.[0]
@@ -35,10 +37,6 @@ export async function play(directory: string, options: Options = {}): Promise<Ga
   if (!game) throw new Error("Select a declared game");
   const seats = seating(policy, 1, game.players, new PlayBranches());
   const roles = seats[0]!.roles;
-  async function perform(position: Position, type: string, payload: object, feedback: Feedback) {
-    return submit(position, 1, type, payload, roles, undefined, undefined, undefined, feedback);
-  }
-
   async function present(position: Position, feedback: Feedback) {
     const identity = person(1, position);
     const { games, simulationTime } = position.document.state;
@@ -63,7 +61,7 @@ export async function play(directory: string, options: Options = {}): Promise<Ga
       (await menu(position, 1, roles))?.filter(
         (o) => !o.unseen && !o.asks && !o.whole && !o.resident && o.act.kind !== "leave",
       ) ?? [];
-    const place = views.get(position)?.place;
+    const place = view(position)?.place;
     const acts = ending
       ? []
       : offers.map(({ act, says }) =>
@@ -91,7 +89,7 @@ export async function play(directory: string, options: Options = {}): Promise<Ga
   if (game.start.on === "players") {
     const started = await perform(
       position,
-      "visitor.commons",
+      VISITOR_COMMONS,
       { action: { kind: "game-start", game: game.id } },
       feedback,
     );
@@ -100,6 +98,7 @@ export async function play(directory: string, options: Options = {}): Promise<Ga
   }
   const opening = await present(position, feedback);
   let current = opening;
+  let busy = false;
   const history: (typeof opening)[] = [];
   function refuse(code: string, reason = code): Step {
     return {
@@ -120,24 +119,32 @@ export async function play(directory: string, options: Options = {}): Promise<Ga
       const offer =
         typeof input === "string" ? match(offers, input) : offers[step.acts.indexOf(input)];
       if (!offer) return refuse("not-understood", "Choose one of the offered acts.");
-      const feedback = new Feedback(choices);
-      const result = await perform(position, offer.type, offer.payload, feedback);
-      if (!result.position)
-        return refuse(result.refusal ?? result.stopped ?? "confirmation-required", result.reason);
-      const next = await present(result.position, feedback);
-      history.push(current);
-      // Private worlds retain the last hundred acts (docs/protocols/undo.md).
-      if (history.length > 100) history.shift();
-      current = next;
-      return current.step;
+      if (busy) return refuse("busy", "Wait for the current act.");
+      busy = true;
+      try {
+        const feedback = new Feedback(choices);
+        const result = await perform(position, offer.type, offer.payload, feedback);
+        if (!result.position)
+          return refuse(result.refusal ?? result.stopped ?? "confirmation-required", result.reason);
+        const next = await present(result.position, feedback);
+        history.push(current);
+        // Private worlds retain the last hundred acts (docs/protocols/undo.md).
+        if (history.length > 100) history.shift();
+        current = next;
+        return current.step;
+      } finally {
+        busy = false;
+      }
     },
     undo() {
+      if (busy) return refuse("busy", "Wait for the current act.");
       const previous = history.pop();
       if (!previous) return refuse("nothing-to-undo", "There is no earlier act.");
       current = previous;
       return current.step;
     },
     startOver() {
+      if (busy) return refuse("busy", "Wait for the current act.");
       history.length = 0;
       current = opening;
       return current.step;

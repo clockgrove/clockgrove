@@ -1,6 +1,6 @@
 // test-tier: 1 (30s)
 // test-reason: Installs the standalone toolchain and starts living games
-// test-seconds: 10
+// test-seconds: 17
 // test-claim: An installed typed script plays the guide, sees refusals, scores and witnessed choices, rewinds and plays opening, own-time and passive packs.
 import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -73,8 +73,32 @@ it("plays the guide and living variants from the installed module", async () => 
       const path = "policies/behavior.json";
       manifest.policies = manifest.policies.filter((p: Json) => p.path !== path);
       delete resources[path];
+      for (const seed of manifest.cognitiveSeeds) delete resources[seed.path];
+      manifest.cognitiveSeeds = [];
+      const keeper = "archetypes/keeper.json";
+      resources[keeper] = encodeResource({
+        ...(decodeResource(resources[keeper]!, keeper) as object),
+        traits: [],
+      });
+      manifest.archetypes.find((a: Json) => a.path === keeper).sha256 = await sha256Hex(
+        resources[keeper],
+      );
     }
-    await writePack(join(cwd, mode), await editVisitorPolicy(source, (p) => p));
+    await writePack(
+      join(cwd, mode),
+      await editVisitorPolicy(source, (p) => ({
+        ...p,
+        games: p.games?.map((game) => ({
+          ...game,
+          score: {
+            ...game.score,
+            points: game.score!.points.map((point) =>
+              point.id === "charts" ? { ...point, says: "Charts found." } : point,
+            ),
+          },
+        })),
+      })),
+    );
   }
   await writeFile(
     join(cwd, "variants.mjs"),
@@ -84,20 +108,23 @@ it("plays the guide and living variants from the installed module", async () => 
  const game=await play("./hall");
  const first=game.current;
  assert.equal((await game.act("xyzzy")).refusal.code,"not-understood");
- assert.equal((await game.act("go east")).refusal.code,"policy-denied");
+ assert.deepEqual((await game.act("go east")).refusal,{code:"entry-denied",reason:"Only lighthouse staff may enter the oil store."});
  assert.equal(game.current,first);
  assert.equal(game.undo().refusal.code,"nothing-to-undo");
- for(const corner of ["warn","Warn them",undefined]){
+ for(const corner of ["warn","Warn them",undefined,"unknown"]){
+ const picked=corner==="warn"||corner==="Warn them";
  const step=await game.act("Corner the keeper",{corner});
- assert.deepEqual(step.decisions,[{point:"corner",resident:"beacon.master",choice:corner?"warn":"hide",source:corner?"script":"fallback"}]);
- assert.equal(step.messages.includes("Watch out!"),!!corner);
+ assert.deepEqual(step.decisions,[{point:"corner",resident:"beacon.master",choice:picked?"warn":"hide",source:picked?"script":"fallback"}]);
+ assert.equal(step.messages.includes("Watch out!"),picked);
  assert.equal(game.undo(),first);
  }
  for(const mode of ["opening","own","passive"]){
  const climb=await play("./"+mode);
  assert.equal(climb.current.time,mode==="opening"?106000n:100000n);
  const gallery=await climb.act("go north");
- assert.deepEqual(gallery.points,[{id:"charts",worth:1}]);
+ assert.equal(gallery.time,mode==="opening"?166000n:160000n);
+ assert.deepEqual(gallery.points,[{id:"charts",worth:1,says:"Charts found."}]);
+ assert.ok(gallery.messages.includes("Charts found."));
  const win=await climb.act("go up");
  assert.equal(win.score,2);
  assert.equal(win.ending.id,"tower");

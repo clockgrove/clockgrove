@@ -9,7 +9,7 @@ export interface Step {
   readonly acts: readonly Act[];
   readonly messages: readonly string[];
   readonly score: number;
-  readonly points: readonly { id: string; worth: number }[];
+  readonly points: readonly { id: string; worth: number; says: string }[];
   readonly ending?: { id: string; name: string; says: string; result: string; how?: string };
   readonly decisions: readonly {
     resident: string;

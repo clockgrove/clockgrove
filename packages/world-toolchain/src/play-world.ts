@@ -270,8 +270,8 @@ export function seededPlayWorld(
           before.rules,
         )
       : undefined;
-    // Rule transitions and resident trials need the immutable pre-command state.
-    const snapshot = !!rules || policy.games?.some((game) => game.turns?.characters);
+    // Rule transitions, resident trials and script undo need immutable positions.
+    const snapshot = !!script || !!rules || policy.games?.some((game) => game.turns?.characters);
     let live = new LivePartition(before.document);
     let clock = before.clock;
     let continuation: LockedPartitionState["continuation"];
@@ -655,8 +655,22 @@ export function seededPlayWorld(
   return {
     ok: true,
     initial,
-    views,
-    submit,
+    view(position: Position) {
+      return views.get(position);
+    },
+    perform(position: Position, type: string, payload: object, feedback: Feedback) {
+      return submit(
+        position,
+        1,
+        type,
+        payload,
+        position.seating[0]!.roles,
+        undefined,
+        undefined,
+        undefined,
+        feedback,
+      );
+    },
     hasWords: words.size > 0,
     genesis: { source, seed },
     act,
