@@ -8,6 +8,7 @@ import {
   ProvisioningCaseConflictError,
   type RuntimeAuthorizationResult,
   type RuntimeLogOutcome,
+  type RuntimeMetrics,
   startWorld,
   storedPackBirth,
   WORLD_ENTRIES,
@@ -165,6 +166,7 @@ export function privateWorldsPort(
   attend: (scope: RuntimeScope) => Promise<void>,
   /** Runs the work its time has made due (`SpaceDO.liveThrough`). */
   liveThrough: (scope: RuntimeScope, context: TrustedExecutionContext) => Promise<void>,
+  metrics: RuntimeMetrics,
 ): PrivateWorldsPort {
   const store = <T>(operation: (store: PostgreSqlKeptWorldStore) => Promise<T>) =>
     withClient((client) => operation(new PostgreSqlKeptWorldStore(client)));
@@ -263,7 +265,7 @@ export function privateWorldsPort(
       const entered = await withClient(async (client) => {
         const authorization = worldAuthorization(context);
         const { principalId } = context;
-        const kept = new PostgreSqlKeptWorldStore(client);
+        const kept = new PostgreSqlKeptWorldStore(client, metrics);
         const pack = await townPack(client, town);
         const birth = (
           caseId: string,

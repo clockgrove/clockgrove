@@ -241,8 +241,8 @@ export class PostgreSqlMediaItems implements MediaItems {
     }
     await this.client.query(
       `INSERT INTO clockgrove.media_items
-           (tenant_id,world_id,item_id,principal_id,kind,words,state,times)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`,
+           (tenant_id,world_id,item_id,principal_id,kind,words,state,times,collect_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,CASE WHEN $9 THEN statement_timestamp()+interval '24 hours' END) ON CONFLICT DO NOTHING`,
       [
         scope.tenantId,
         scope.worldId,
@@ -252,6 +252,7 @@ export class PostgreSqlMediaItems implements MediaItems {
         receipt.words,
         state,
         receipt.times ? JSON.stringify(receipt.times) : null,
+        room !== undefined,
       ],
     );
     const { rows } = await this.client.query(
@@ -613,6 +614,12 @@ export interface MediaUploads {
     scope: RuntimeScope,
     id: string,
   ): Promise<MediaUploadRow | undefined>;
+  /** Acknowledge a passed item only on explicit collection, never on send. */
+  collect?(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeScope,
+    id: string,
+  ): Promise<MediaUploadRow | undefined>;
   /** Takes an answer for the player's upload, once (`answerUpload`); undefined, no such upload. */
   answer(
     authorization: RuntimeAuthorizationContext,
@@ -752,6 +759,19 @@ export class PostgreSqlMediaUploads implements MediaUploads {
            WHERE tenant_id=$1 AND world_id=$2 AND upload_id=$3`,
           [scope.tenantId, scope.worldId, id],
         ),
+    );
+    const row = rows[0] as UploadRecord | undefined;
+    return row && uploadRow(row);
+  }
+
+  async collect(authorization: RuntimeAuthorizationContext, scope: RuntimeScope, id: string) {
+    const { rows } = await withClientTransaction(this.client, { authorization }, () =>
+      this.client.query(
+        `SELECT ${UPLOAD_COLUMNS} FROM clockgrove.media_uploads
+       WHERE tenant_id=$1 AND world_id=$2 AND upload_id=$3
+         AND (state <> 'passed' OR clockgrove.collect_player_item(tenant_id,world_id,item_id))`,
+        [scope.tenantId, scope.worldId, id],
+      ),
     );
     const row = rows[0] as UploadRecord | undefined;
     return row && uploadRow(row);
@@ -1261,7 +1281,11 @@ export async function answerMedia(
       : { ...answer, body: { ...answer.body, appealToken: passed.appealToken } };
   }
   if (route === "collect") {
-    const row = await port.uploads((store) => store.find(authorization, scope, input.uploadId!));
+    const row = await port.uploads((store) =>
+      store.collect
+        ? store.collect(authorization, scope, input.uploadId!)
+        : store.find(authorization, scope, input.uploadId!),
+    );
     return collected(port, authorization, scope, row);
   }
   const asked = scope as MediaDeletionScope;

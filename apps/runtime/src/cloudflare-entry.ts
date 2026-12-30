@@ -648,13 +648,19 @@ function worldFactory(env: RuntimeEnvironment): import("./world-media.js").World
     maxInstances: number;
   };
   const store = mediaStore(env.HYPERDRIVE?.connectionString ?? "", settings);
-  if (env.MEDIA_FACTORY) return { service: env.MEDIA_FACTORY, settings, store, retain: waitUntil };
-  const slots = env.MEDIA_CONTAINERS;
-  if (!slots) return;
-  return {
+  const common = {
     settings,
     store,
     retain: waitUntil,
+    ...(env.ASSETS_BUCKET && { assets: env.ASSETS_BUCKET }),
+  };
+  if (settings.shippedOnly)
+    return { ...common, service: { fetch: async () => new Response(null, { status: 404 }) } };
+  if (env.MEDIA_FACTORY) return { service: env.MEDIA_FACTORY, ...common };
+  const slots = env.MEDIA_CONTAINERS;
+  if (!slots) return;
+  return {
+    ...common,
     ...containerFactory(() =>
       durableObject(env, slots, String(Math.floor(Math.random() * settings.maxInstances))),
     ),
@@ -745,7 +751,9 @@ function mediaGonePorts(env: RuntimeEnvironment): MediaGonePorts | undefined {
     attached: (gone) => playerMediaStore(sql, gone, 0).attached(gone.item),
     sql,
     forget: (gone) =>
-      sql(async (client) => deleteErasedObjects(env, client, await forgetGoneMedia(client, gone))),
+      sql(async (client) => {
+        await deleteErasedObjects(env, client, await forgetGoneMedia(client, gone));
+      }),
     async withdraw({ tenantId, worldId }, { thing, timelineId, spaceId }) {
       const scope = decodeBrowserScope({ tenantId, worldId, timelineId, spaceId });
       const owner = ownerObject(env, env.SPACE_DO, await runtimeRouteName("space", scope));
@@ -773,14 +781,29 @@ async function deleteErasedObjects(
   client: PostgreSqlClient,
   keys: readonly string[],
   authorization?: RuntimeAuthorizationContext,
-): Promise<void> {
-  if (keys.length === 0) return;
-  const bucket = env.ARTIFACTS_BUCKET;
-  if (bucket === undefined) throw new Error("artifact bucket unavailable");
-  for (const key of keys) await workersR2Eraser(bucket).delete(key);
-  await withClientTransaction(client, authorization ? { authorization } : {}, () =>
-    erasedObjectsDeleted(client, keys),
-  );
+): Promise<number> {
+  const bucket = env.ARTIFACTS_BUCKET && workersR2Eraser(env.ARTIFACTS_BUCKET);
+  const deleted: string[] = [];
+  if (bucket) {
+    for (const key of keys) {
+      try {
+        await bucket.delete(key);
+        deleted.push(key);
+      } catch {
+        // Keep this key on the erased row for the next sweep.
+      }
+    }
+  }
+  reportObjectFailures("forgotten-media", keys.length - deleted.length);
+  if (deleted.length)
+    await withClientTransaction(client, authorization ? { authorization } : {}, () =>
+      erasedObjectsDeleted(client, deleted),
+    );
+  return deleted.length;
+}
+
+function reportObjectFailures(source: "forgotten-media" | "expired-world", failed: number) {
+  if (failed) console.error(JSON.stringify({ event: "artifact-deletion-failed", source, failed }));
 }
 
 /** Recovery continues even after uploads are disabled or the originating world is gone. */
@@ -801,8 +824,7 @@ export async function sweepDeletedMedia(env: RuntimeEnvironment) {
   if (!env.HYPERDRIVE?.connectionString) return undefined;
   return withHyperdrivePostgreSqlClient(env.HYPERDRIVE.connectionString, async (client) => {
     const stored = await sweepForgottenMedia(client);
-    await deleteErasedObjects(env, client, stored);
-    return { objects: stored.length };
+    return { objects: await deleteErasedObjects(env, client, stored) };
   });
 }
 
@@ -866,7 +888,10 @@ export async function expireKeptWorlds(env: RuntimeEnvironment) {
       const worlds = await expireIdleWorlds(client, 20);
       await drainExpiredPlay(env, client);
       const bucket = env.ARTIFACTS_BUCKET && workersR2Eraser(env.ARTIFACTS_BUCKET);
-      return { worlds, objects: await deleteExpiredObjects(client, bucket, 100) };
+      const objects = await deleteExpiredObjects(client, bucket, 100, (failed) =>
+        reportObjectFailures("expired-world", failed),
+      );
+      return { worlds, objects };
     },
   );
 
@@ -4328,6 +4353,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         ),
       );
     },
+    analyticsEngineMetrics(env.METRICS),
   );
   /**
    * Before a visitor's read: a private world that may have rested lives through that time first. With

@@ -161,6 +161,8 @@ BEGIN
         birth_table, hostile
       );
     END LOOP;
+    INSERT INTO clockgrove_birth.owner_events (tenant_id, town, world_id, timeline_id, kind, at_ms)
+    VALUES (hostile, hostile, hostile, hostile, 'started', 1);
   END LOOP;
 END;
 $$;

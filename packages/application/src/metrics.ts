@@ -40,6 +40,7 @@ const OWNER_ENTRY_KINDS = [
  * useful without it.
  */
 export const RUNTIME_METRIC_LABELS = {
+  private_worlds_started: ["started"],
   journal_latency_ms: COMMAND_FAMILIES,
   lock_wait_ms: COMMAND_FAMILIES,
   command_events_written: COMMAND_FAMILIES,

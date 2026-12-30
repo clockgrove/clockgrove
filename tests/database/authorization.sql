@@ -321,6 +321,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove_birth', 'world_start_rules', 'none'),
   ('clockgrove_birth', 'guest_limits', 'none'),
   ('clockgrove_birth', 'kept_worlds', 'none'),
+  ('clockgrove_birth', 'owner_events', 'none'),
   ('clockgrove_birth', 'world_invitations', 'none'),
   ('clockgrove_birth', 'expired_objects', 'none'),
   ('clockgrove_birth', 'expired_play', 'none');

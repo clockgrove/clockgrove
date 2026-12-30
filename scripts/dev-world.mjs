@@ -22,6 +22,7 @@ import { parseArgs } from "node:util";
 import { runMedia } from "../apps/media-factory/runner.mjs";
 import { localFactory } from "../infra/media-factory.ts";
 import { resolveMediaFactory } from "../packages/world-toolchain/src/media-factory.mjs";
+import { sceneAssets, sceneInputs } from "../packages/world-toolchain/src/shipped-scenes.mjs";
 
 const standalone = typeof CLOCKGROVE_STANDALONE !== "undefined" && CLOCKGROVE_STANDALONE;
 const CHILD = "CLOCKGROVE_DEV_WORLD_CHILD";
@@ -72,6 +73,7 @@ async function launch() {
   let playerMedia;
   let mediaFactory;
   let executable;
+  let paintings;
   try {
     const { values } = parseArgs({
       options: {
@@ -189,6 +191,17 @@ async function launch() {
         throw new Error(
           `--safety-rule must be one of ${SAFETY_RULE_NAMES.join(", ")}, not "${rule}"`,
         );
+    if (process.env.CLOCKGROVE_PLAYTEST !== "1") {
+      // The CLI writes to the project root even with a separate --pack directory.
+      const directory =
+        values.pack &&
+        !existsSync(path.join(pack, "picture/scenes")) &&
+        existsSync("picture/scenes")
+          ? process.cwd()
+          : pack;
+      const inputs = await sceneInputs(directory, mediaFactory);
+      if (inputs) paintings = await sceneAssets(inputs);
+    }
     if (standalone && mediaFactory)
       executable = await resolveMediaFactory(path.join(root, "../package.json"));
     options = {
@@ -223,12 +236,13 @@ async function launch() {
   const world = spawn(process.execPath, [fileURLToPath(import.meta.url)], {
     cwd: root,
     detached: true,
+    serialization: "advanced",
     stdio: ["ignore", 2, 2, "ipc"],
     // The world uses a cluster of its own, also when a test run with a shared
     // database server spawns this command: that run's server is for its own test files (issue 586).
     env: { ...environment, [CHILD]: JSON.stringify(options) },
   });
-  world.send({ gatewayKey, refereeScript, playerMedia, mediaFactory, executable });
+  world.send({ gatewayKey, refereeScript, playerMedia, mediaFactory, executable, paintings });
   const relay = (chunk) => process.stderr.writable && process.stderr.write(chunk);
   let stopping = false;
   world.on("message", (message) => {
@@ -281,6 +295,7 @@ async function child(options) {
         ...options,
         refereeScript: startup.refereeScript,
         mediaFactory: startup.mediaFactory,
+        paintings: startup.paintings,
         ...(startup.executable && {
           mediaCommand: (job, frame, options) =>
             runMedia(job, frame, { ...options, executable: startup.executable }),

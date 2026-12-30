@@ -8,6 +8,11 @@ a carried thing against a way. Picking it up, putting it inside something,
 lifting it together, moving it away or removing it clears the brace. Returning
 the thing to the room leaves the passage clear until someone braces it again.
 
+Either end of a tie may lie inside open containers in the room. Both ends must
+rest there, including their outermost containers. A closed lid gives the same
+opening clue as trying to take the contents out. Once tied, neither an end nor
+its container can be carried away from the other end.
+
 For example, add `"word": "Silver morning"` to a lock. A visitor or resident
 saying that whole phrase in the thing's current room or at either paired face
 opens it. Case and runs of whitespace are ignored. Punctuation counts. Every

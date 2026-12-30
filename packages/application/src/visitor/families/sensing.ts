@@ -6,6 +6,7 @@ import {
   heardStandingSounds,
   hidesVisitorItems,
   perceiveVisitorSpeech,
+  usableProperty,
   visitorBodySenses,
   visitorDiscoveryCandidates,
   witnessedSpeech,
@@ -85,13 +86,21 @@ export const sensingFamily: VisitorFamily<"sensing"> = {
     }),
     ...smellAndTaste(act),
     ...things
-      .filter(({ item, loose, held, entity }) => item.cover && loose && !held && !entity.heldBy)
+      .filter(
+        ({ item, loose, held, entity }) =>
+          usableProperty(act.state, item, "cover") && loose && !held && !entity.heldBy,
+      )
       .map(({ id, name, item }) => {
         const action = { kind: "hide", target: id };
-        return offer(action, `hide ${item.cover} ${name}`, VISITOR_SENSE, { action });
+        return offer(
+          action,
+          `hide ${usableProperty(act.state, item, "cover")} ${name}`,
+          VISITOR_SENSE,
+          { action },
+        );
       }),
     ...things
-      .filter(({ item }) => item.light)
+      .filter(({ item }) => usableProperty(act.state, item, "light"))
       .map(({ id, name, objectId }) => {
         const burning = act.senses.burning.includes(objectId);
         const kind = burning ? "extinguish" : "light";

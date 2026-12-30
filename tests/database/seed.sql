@@ -461,6 +461,10 @@ INSERT INTO clockgrove_birth.kept_worlds (tenant_id, world_id, person_id, guest)
   ('tenant-a', 'world-a', 'person-a', false),
   ('tenant-b', 'world-b', 'person-b', true);
 
+INSERT INTO clockgrove_birth.owner_events (tenant_id, town, world_id, timeline_id, kind, at_ms) VALUES
+  ('tenant-a', 'town-a', 'world-a', 'timeline-a', 'started', 1),
+  ('tenant-b', 'town-b', 'world-b', 'timeline-b', 'started', 2);
+
 -- Each of those worlds can go back, so it has a line. In each a player has acted, another act was
 -- taken back, and one question is open.
 INSERT INTO clockgrove.undo_points (tenant_id, world_id, timeline_id, principal_id, entry, xid, seen)

@@ -11,7 +11,7 @@ import { refused, type VisitorAct } from "../act.js";
 import { VISITOR_COMMONS, VISITOR_MOBILITY, VISITOR_SENSE, VISITOR_USE } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { type Work, work } from "../handling.js";
-import { doneBy, missingPiece } from "../needs.js";
+import { doneBy, missingRequirement } from "../needs.js";
 import { holdsOnly, isRecord, isStringArray, joined } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
 import { notYours, takesFromAnother } from "../skill.js";
@@ -64,7 +64,7 @@ export function plainTry(
           );
           if (!decision.ok) continue;
           if (takesFromAnother(act, judged)) return notYours();
-          const denial = missingPiece(act, { kind: "skill", ...decision.fact });
+          const denial = missingRequirement(act, { kind: "skill", ...decision.fact });
           if (denial) return denial;
           const append = act.append(type, payload, record);
           if (append.outcome !== "committed") return append;
@@ -193,7 +193,7 @@ export const tryingFamily: VisitorFamily<"trying"> = {
         reason: "A ranked game takes no claimed result. Do the act directly.",
       });
     const { fact, words } = decision;
-    const denial = missingPiece(act, { kind: "skill", ...fact });
+    const denial = missingRequirement(act, { kind: "skill", ...fact });
     if (denial) return denial;
     // A miss has no physical deed. Only the gesture, at the starting place, can be seen.
     const spaceId = locked.visitorAnchor ?? act.spaceId;

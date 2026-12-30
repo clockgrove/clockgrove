@@ -58,6 +58,9 @@ ALTER TABLE clockgrove.media_forgotten_runs FORCE ROW LEVEL SECURITY;
 CREATE INDEX media_forgotten_runs_thing_idx ON clockgrove.media_forgotten_runs (tenant_id, world_id, object_id);
 
 -- Erased artifacts whose stored object is still to be deleted.
+ALTER TABLE clockgrove.artifact_references ADD COLUMN removal_attempted_at timestamptz;
+CREATE INDEX artifact_removal_order_idx ON clockgrove.artifact_references
+  (coalesce(removal_attempted_at, erased_at)) WHERE erased_at IS NOT NULL AND storage_key IS NOT NULL;
 CREATE INDEX artifact_references_erased_idx ON clockgrove.artifact_references (tenant_id, storage_key)
   WHERE erased_at IS NOT NULL AND storage_key IS NOT NULL;
 
@@ -713,8 +716,14 @@ BEGIN
     UPDATE clockgrove.media_forgettings AS f SET swept_at = statement_timestamp()
      WHERE (f.tenant_id, f.world_id, f.object_id) = (due.t, due.w, due.thing);
   END LOOP;
-  RETURN QUERY SELECT kept.storage_key FROM clockgrove.artifact_references AS kept
-    WHERE kept.erased_at IS NOT NULL AND kept.storage_key IS NOT NULL LIMIT 100;
+  RETURN QUERY WITH due_objects AS (
+    SELECT kept.tenant_id, kept.artifact_id FROM clockgrove.artifact_references AS kept
+     WHERE kept.erased_at IS NOT NULL AND kept.storage_key IS NOT NULL
+     ORDER BY coalesce(kept.removal_attempted_at, kept.erased_at) LIMIT 100 FOR UPDATE SKIP LOCKED
+  )
+  UPDATE clockgrove.artifact_references AS kept SET removal_attempted_at = statement_timestamp()
+    FROM due_objects AS d WHERE (kept.tenant_id, kept.artifact_id) = (d.tenant_id, d.artifact_id)
+    RETURNING kept.storage_key;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.sweep_forgotten_media() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.sweep_forgotten_media() TO clockgrove_runtime;
