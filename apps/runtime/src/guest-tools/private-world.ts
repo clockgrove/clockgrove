@@ -9,7 +9,7 @@ import { defineSharedTool, SharedRefusal, sharedScope } from "./shared-play.js";
 type Player = Pick<GuestToolContext, "shared" | "member">;
 
 /** A guest of the town, new or `resume`d, before they start or enter a world of their own. */
-async function townGuest({ shared: { required, charge }, member }: Player, resume?: string) {
+export async function townGuest({ shared: { required, charge }, member }: Player, resume?: string) {
   if (member) return { token: resume ?? "town", town: await member.home() };
   const identity =
     resume === undefined
@@ -112,11 +112,12 @@ export async function enterWorld(
   { token: resume, name, invitation, worldId, allowSkip }: Entry,
   context: GuestToolContext,
   selected?: Fields,
+  admitted?: Awaited<ReturnType<typeof townGuest>>,
 ): Promise<Fields> {
   const { token, town } =
     selected && resume
       ? { token: resume, town: sharedScope(selected.home) }
-      : await townGuest(context, resume);
+      : (admitted ?? (await townGuest(context, resume)));
   return carrying(token, async () => {
     const entered = await shared.required("runtime", "/v1/runtime/private-worlds/enter", token, {
       version: 1,
