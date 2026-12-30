@@ -1021,11 +1021,21 @@ export async function deployDatabase({
 }
 // Wrangler may have switched traffic even when its process exits unsuccessfully.
 // Recovery has its own bounded call, including when the forward budget expired.
-export async function activateRelease(previous, publish, restore) {
+export async function activateRelease(previous, publish, restore, lock) {
+  try {
+    await lock?.retireSource();
+  } catch (error) {
+    // No traffic has moved. Even an unacknowledged commit needs undoing.
+    await lock.resumeSource();
+    throw error;
+  }
   try {
     await publish();
   } catch (error) {
-    if (previous) await restore(previous.version);
+    if (previous) {
+      await restore(previous.version);
+      await lock?.resumeSource();
+    }
     throw error;
   }
 }
@@ -1404,7 +1414,6 @@ export async function runDeployment() {
               for (const other of left) output.log(`left unrelated ${other}`);
             }
             await apply("routing");
-            await lock?.retireSource();
           },
           async (version) => {
             const restored = await stoppable(
@@ -1422,6 +1431,7 @@ export async function runDeployment() {
             );
             output.log(`restored Worker version ${version}`);
           },
+          lock,
         );
         result.status = "passed";
       };

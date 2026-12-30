@@ -51,6 +51,7 @@ export async function withReleaseLock(connectionString, operation) {
   // locks must follow the live binding, which can point to either database.
   const client = new Client({ connectionString });
   let writer;
+  let sourceConnection;
   let lost = false;
   client.on("error", () => {
     lost = true;
@@ -64,9 +65,8 @@ export async function withReleaseLock(connectionString, operation) {
     assert(result.rows[0].acquired, "another release holds the database");
     return await operation({
       async freeze(source) {
-        writer = new Client({
-          connectionString: databaseConnections({ owner: connectionString }, source).owner,
-        });
+        sourceConnection = databaseConnections({ owner: connectionString }, source).owner;
+        writer = new Client({ connectionString: sourceConnection });
         writer.on("error", () => {
           lost = true;
         });
@@ -93,10 +93,23 @@ export async function withReleaseLock(connectionString, operation) {
             END LOOP;
           END $freeze$`);
       },
-      // Commit makes the fence visible as the locks lift. On failure,
-      // disconnecting rolls back both together and queued writes can proceed.
+      // Make rejection durable before traffic can reach the snapshot.
       async retireSource() {
         if (writer) assert.equal((await writer.query("COMMIT")).command, "COMMIT");
+      },
+      async resumeSource() {
+        if (!writer) return;
+        // COMMIT may have succeeded even if its connection died before acknowledgement.
+        await writer.end().catch(() => {});
+        writer = undefined;
+        const recovery = new Client({ connectionString: sourceConnection });
+        recovery.on("error", () => {});
+        try {
+          await recovery.connect();
+          await recovery.query("DROP FUNCTION IF EXISTS clockgrove.reject_retired_write() CASCADE");
+        } finally {
+          await recovery.end().catch(() => {});
+        }
       },
       async verify() {
         assert(!lost, "database release lock lost");

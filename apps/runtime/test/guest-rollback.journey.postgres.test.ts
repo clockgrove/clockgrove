@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 40
-// test-claim: Rollback and failed deployment restore earlier guest play and new starts.
+// test-claim: Guest play continues across definition changes, rollback and failed deployment.
 // test-reason: Exercises the hosted Worker, its durable issuer and R2 across versions and PostgreSQL databases.
 import { randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -136,9 +136,19 @@ it.each(["rollback", "failed disposable deploy"])(
           const instruction = { kind: "wait", perception: "arrival" };
           const act = (action: object) => play("play_act", { token, action });
           expect((await act({ kind: "stand", instruction })).outcome.status).toBe("committed");
+          async function resume() {
+            const back = await play("play_join", { token, worldId: world.worldId });
+            expect(back.world).toEqual(world);
+            expect(back.personaId).toBe(personaId);
+            expect(back.look.standing).toEqual({ private: true, instruction });
+            expect((await act({ kind: "say", text: "I am back." })).outcome.status).toBe(
+              "committed",
+            );
+          }
           if (scenario === "rollback") {
             await worker.setOptions(await publish("9.0.0"));
             await start("9.0.0");
+            await resume();
             await worker.setOptions(earlier);
           } else {
             const source = database;
@@ -166,34 +176,39 @@ it.each(["rollback", "failed disposable deploy"])(
               try {
                 const pid = (await stale.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
                 const write = "UPDATE clockgrove_birth.world_start_rules SET worlds_per_person = 2";
-                let queued;
-                await withReleaseLock(
-                  primary.toString(),
-                  async (lock: {
-                    freeze(name: string): Promise<void>;
-                    verify(): Promise<void>;
-                    retireSource(): Promise<void>;
-                  }) => {
-                    await lock.freeze(source);
-                    await prepare("upgrade");
-                    await lock.verify();
-                    expect(
-                      (
-                        await psqlQuery(
-                          tools,
-                          migrationEnv,
-                          `SELECT pack_version FROM clockgrove_birth.world_birth_states WHERE world_id = ${literal(world.worldId)}`,
-                        )
-                      ).trim(),
-                    ).toBe("8.0.0");
-                    queued = stale.query(write).catch((error: Error) => error);
-                    await expect
-                      .poll(() => sql(`SELECT cardinality(pg_blocking_pids(${pid}))`))
-                      .toBe("1");
-                    await lock.retireSource();
-                  },
-                );
-                await expect(queued).resolves.toMatchObject({ code: "25006" });
+                type ReleaseLock = {
+                  freeze(name: string): Promise<void>;
+                  verify(): Promise<void>;
+                  retireSource(): Promise<void>;
+                  resumeSource(): Promise<void>;
+                };
+                await withReleaseLock(primary.toString(), async (lock: ReleaseLock) => {
+                  await lock.freeze(source);
+                  await prepare("upgrade");
+                  await lock.verify();
+                  expect(
+                    (
+                      await psqlQuery(
+                        tools,
+                        migrationEnv,
+                        `SELECT pack_version FROM clockgrove_birth.world_birth_states WHERE world_id = ${literal(world.worldId)}`,
+                      )
+                    ).trim(),
+                  ).toBe("8.0.0");
+                  const queued = stale.query(write).catch((error: Error) => error);
+                  await expect
+                    .poll(() => sql(`SELECT cardinality(pg_blocking_pids(${pid}))`))
+                    .toBe("1");
+                  await deploy.activateRelease(
+                    { version: "earlier" },
+                    async () => {
+                      expect(await sql(`SELECT cardinality(pg_blocking_pids(${pid}))`)).toBe("0");
+                      await expect(queued).resolves.toMatchObject({ code: "25006" });
+                    },
+                    async () => {},
+                    lock,
+                  );
+                });
                 await expect(stale.query(write)).rejects.toMatchObject({ code: "25006" });
                 await psql(tools, migrationEnv, write);
                 await sql("DROP FUNCTION clockgrove.reject_retired_write() CASCADE");
@@ -205,6 +220,33 @@ it.each(["rollback", "failed disposable deploy"])(
                   },
                 );
                 expect((await stale.query(write)).rowCount).toBe(1);
+                for (const failure of ["commit response", "routing"]) {
+                  await withReleaseLock(primary.toString(), async (lock: ReleaseLock) => {
+                    await lock.freeze(source);
+                    let restored = false;
+                    await expect(
+                      deploy.activateRelease(
+                        { version: "earlier" },
+                        async () => {
+                          throw new Error("routing");
+                        },
+                        async () => {
+                          await expect(stale.query(write)).rejects.toMatchObject({ code: "25006" });
+                          restored = true;
+                        },
+                        {
+                          ...lock,
+                          async retireSource() {
+                            await lock.retireSource();
+                            if (failure === "commit response") throw new Error(failure);
+                          },
+                        },
+                      ),
+                    ).rejects.toThrow(failure);
+                    expect(restored).toBe(failure === "routing");
+                    expect((await stale.query(write)).rowCount).toBe(1);
+                  });
+                }
               } finally {
                 await stale.end();
               }
@@ -242,11 +284,7 @@ it.each(["rollback", "failed disposable deploy"])(
             }
           }
           await start("8.0.0");
-          const back = await play("play_join", { token, worldId: world.worldId });
-          expect(back.world).toEqual(world);
-          expect(back.personaId).toBe(personaId);
-          expect(back.look.standing).toEqual({ private: true, instruction });
-          expect((await act({ kind: "say", text: "I am back." })).outcome.status).toBe("committed");
+          await resume();
         } finally {
           await worker.dispose();
         }
