@@ -46,13 +46,16 @@ async function privateWorld(
 ): Promise<Response> {
   try {
     let body!: ReturnType<typeof decodePrivateWorldBody>;
-    const identified = await server.authenticator.identifyWith(request, async () => {
-      body = decodePrivateWorldBody(
-        action,
-        JSON.parse((await readBoundedText(request, 4096)) ?? ""),
-      );
-      return body.scope;
-    });
+    const identified = await server.authenticator.identifyWith(
+      request,
+      async () => {
+        const raw = JSON.parse((await readBoundedText(request, 4096)) ?? "");
+        note.inspection?.target(raw);
+        body = decodePrivateWorldBody(action, raw);
+        return body.scope;
+      },
+      note.inspection,
+    );
     const metadata = readMetadata(identified.correlationHeader);
     note.ids = { ...body.scope, ...metadata };
     const context = await server.authenticator.authorize(

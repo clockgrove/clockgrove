@@ -4,6 +4,7 @@ import { FILE_WORDS, kind, text } from "./schema.js";
 
 definePlayTool({
   name: "play_undo",
+  destructive: true,
   keyed: true,
   commands: ["visitor.commons"],
   description:

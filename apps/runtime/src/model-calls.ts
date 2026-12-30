@@ -70,7 +70,11 @@ export type ModelCallSearch = ReturnType<typeof decodeModelCallSearch>;
 
 /** A command proposed by this turn is recorded after the model returns. Preserve the gateway's
  * command when present, otherwise follow the run's command step as the run inspector does. */
-export async function searchModelCalls(client: PostgreSqlClient, input: ModelCallSearch) {
+export async function searchModelCalls(
+  client: PostgreSqlClient,
+  input: ModelCallSearch,
+  context: import("@clockgrove/contracts/trusted").TrustedExecutionContext,
+) {
   const { scope, traceId, commandId, runId, fromMs, toMs, cursor, limit, eventAfter } = input;
   const order =
     eventAfter === undefined
@@ -157,7 +161,7 @@ export async function searchModelCalls(client: PostgreSqlClient, input: ModelCal
   }[];
   const last = rows.length > limit ? rows[limit - 1] : undefined;
   return {
-    ...(input.clientReports && { clientReports: await reportedPage(client, input) }),
+    ...(input.clientReports && { clientReports: await reportedPage(client, input, context) }),
     calls: rows
       .slice(0, limit)
       .map(({ recordedAt, evidence, invocationId: _id, deliveryPosition, ...identity }) => ({

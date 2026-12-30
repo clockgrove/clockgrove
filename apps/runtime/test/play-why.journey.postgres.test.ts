@@ -60,6 +60,7 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
     },
   });
   const { call } = world;
+  const citation = world.fixture!.expectedCitation;
   const run = async (name: string, args: object = {}) => {
     const result = await call(name, { ...args });
     expect(result.error, result.value.reason).toBe(false);
@@ -110,7 +111,11 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
           private: true,
           explanation: "It was their choice. " + reason,
           causes: [
-            { eventId: await last("VisitorSpeech"), you: true, text: "You made this gesture." },
+            {
+              eventId: citation(await last("VisitorSpeech")),
+              you: true,
+              text: "You made this gesture.",
+            },
           ],
         },
       },
@@ -134,7 +139,19 @@ it("explains only the acts and reasons this player could notice", async ({ onTes
     historical: true,
   });
   expect(await open(token, departure[0].eventId)).toEqual(departure);
-  expect(await open(token, await last("character.arrived"))).toEqual([]);
+  const hidden = citation(await last("character.arrived"));
+  expect(await open(token, hidden)).toEqual([]);
+  expect(
+    await run("play_why", { token, eventIds: [hidden, departure[0].eventId, "absent"] }),
+  ).toMatchObject({
+    events: departure,
+    unknown: true,
+    unknownEventIndexes: [0, 2],
+  });
+  expect(await run("play_why", { token, gameId: "absent" })).toMatchObject({
+    score: null,
+    unknown: true,
+  });
 });
 
 it("tells who asked a resident only to those who heard, and a seated one's own move", async (ctx) => {
@@ -233,5 +250,9 @@ it("tells who asked a resident only to those who heard, and a seated one's own m
   );
   // Cy sees the light come in, from a room where the asking was not heard.
   const light = "Keeper carries a light in. Light reaches you now.";
-  expect(await why(cy.token, light, await seen(cy.token))).toBeUndefined();
+  const arrivals = await seen(cy.token);
+  expect(await why(cy.token, light, arrivals)).toBeUndefined();
+  const { eventIds } = arrivals.find((item: { text: string }) => item.text === light);
+  const [arrival] = (await run("play_why", { token: cy.token, eventIds })).events;
+  expect(arrival.why).toMatchObject({ missed: true, causes: [] });
 });

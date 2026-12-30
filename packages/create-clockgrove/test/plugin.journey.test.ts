@@ -204,8 +204,10 @@ it("packed plugin installs each harness layout with real bundled tools and prese
     );
     expect([...toolCommands].sort()).toEqual([
       "brief check",
+      "pack build",
       "pack check",
       "pack from-text",
+      "pack walkthrough",
       "pack winnability",
       "world dev",
     ]);

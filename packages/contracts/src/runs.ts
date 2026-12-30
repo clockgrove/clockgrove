@@ -62,7 +62,16 @@ export interface ProtectedPayload {
   readonly text: string | null;
 }
 
+export type RunTextRestriction =
+  | "participant_required"
+  | "conversation_required"
+  | "private_cognition_required"
+  | "erased";
+
 export interface RunStepView {
+  readonly modelCallIds?: readonly string[];
+  readonly inputWithheldReason?: RunTextRestriction;
+  readonly outputWithheldReason?: RunTextRestriction;
   readonly step: number;
   readonly kind: StepKind;
   readonly status: StepStatus;
@@ -141,6 +150,7 @@ export interface RunBreakerTransition {
 
 export interface RunView extends RunSummary {
   readonly prompt: ProtectedPayload | null;
+  readonly promptWithheldReason?: RunTextRestriction;
   /** Private calls expose the missing ceiling and the player note length independently of text. */
   readonly withheldReason?: ProtectedPayload["privacyClass"] | null;
   readonly wordLength?: number | null;

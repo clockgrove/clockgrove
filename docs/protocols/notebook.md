@@ -31,7 +31,7 @@ Reading takes no time and leaves nothing on the record. In a world with notebook
 | `kind` | `perceived`, or `told` for what somebody said to them or near them |
 | `heard` | Perceived only. `true` for a listen or a sound perception |
 | `text` | The entry in plain words: `Told by Bettany Crake: “The well is sweet. A visitor told me.”` |
-| `eventId`, `at` | The recorded event, or the command of an act a character declined, and the world's own time, in milliseconds |
+| `eventId`, `at` | An opaque citation for the event or declined act, and the world's own time, in milliseconds |
 | `about` | `{kind,id,name}` of each `person`, `place` and `thing` in it |
 | `private` | `true` for what nobody else there perceived: a whisper, a personal turn notice, or a [hidden piece](../../packages/domain/docs/private-holdings.md) dealt, shown or passed to them |
 | `by` | Told only: the teller, `{id,name,kind}`, a `visitor` (another player) or an `inhabitant` |
@@ -78,7 +78,7 @@ A thing answer has the usual pages of handling and observations, including the
 player's own acts. The damage option asks for all readable damage without those pages.
 
 Both give `changes` in order, independent of the handling cursor. A `change`
-has `thing`, `how` and `to`. As known, it gives `from`, the initiating event
+has `thing`, `how` and `to`. As known, it gives `from`, the initiating event’s opaque citation
 `cause`, `act`, `by`, `target` and `tool`, the `pieces` and `spilled` contents,
 the material `used` and any distinct thing `made`. A fall gives the failed
 support in `after`, the landing room in `place` and a remaining support in `on`.

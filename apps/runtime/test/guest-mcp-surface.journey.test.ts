@@ -51,7 +51,13 @@ async function surface(pin: "2026-07-28" | "2025-11-25") {
       },
     }),
   );
-  await client.listTools();
+  const { tools } = await client.listTools();
+  const destructive = (name: string) =>
+    tools.find((tool) => tool.name === name)?.annotations?.destructiveHint;
+  expect(destructive("play_leave")).toBe(true);
+  expect(destructive("play_remove")).toBe(true);
+  expect(destructive("play_media_delete")).toBe(true);
+  expect(destructive("play_media")).toBe(false);
   if (pin === "2026-07-28") await events.list();
   await client.close();
   return raw;

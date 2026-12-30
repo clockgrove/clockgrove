@@ -13,7 +13,7 @@ npm install @clockgrove/client @modelcontextprotocol/client
 Save the first turn as `play.mts`. Keep each player's token private and show them only what they perceive.
 
 ```ts
-import type { LivingWorldClient } from "@clockgrove/client";
+import type { LivingAction, LivingTurn, LivingWorldClient } from "@clockgrove/client";
 
 export async function firstTurn(play: LivingWorldClient) {
   const start = await play.start();
@@ -24,6 +24,21 @@ export async function firstTurn(play: LivingWorldClient) {
   const turn = await play.act(token, { action: { kind: "say", text: "Hello." } });
   if (!turn.ok) throw new Error(turn.reason);
   return { place: here.value.look.place, outcome: turn.value.outcome };
+}
+
+export function storytellerTurn(
+  turn: Omit<LivingTurn, "decide" | "answer">,
+  requestedModel: string,
+  choose: (look: LivingTurn["look"], words: string) => Promise<{ value: LivingAction | null }>,
+  describe: (result: Parameters<LivingTurn["answer"]>[0]["result"], words: string) => Promise<{ value: string }>,
+): LivingTurn {
+  return {
+    ...turn,
+    decide: ({ look, words, call }) =>
+      call({ feature: "decide", requestedModel }, () => choose(look, words)),
+    answer: ({ result, words, call }) =>
+      call({ feature: "answer", requestedModel }, () => describe(result, words)),
+  };
 }
 ```
 
@@ -87,3 +102,32 @@ Before 1.0, APIs can change between minor releases.
 [SDK documentation](https://github.com/clockgrove/clockgrove/tree/main/packages/client#readme) ·
 [clockgrove](https://www.npmjs.com/package/clockgrove) ·
 [create-clockgrove](https://www.npmjs.com/package/create-clockgrove)
+
+## Check and trace an act
+
+For a trusted world, install `ajv` and import `{ Ajv }` from it. Import
+`livingActionChecker` from `@clockgrove/client`. Prepare the checker once per
+connection with `const check = await livingActionChecker(client, new Ajv({ allErrors: true }))`.
+Use default non-mutating validation. `check(candidate)` runs locally against the
+world's advertised action schemas. Success gives `{ ok: true, value }` for
+`play.act(token, { action: value, traceparent })`. Failure gives
+`{ ok: false, field, reason }`, with a JSON Pointer such as `/exit`. The world
+still decides whether the player can do it.
+
+Pass an optional W3C `traceparent` with a living call. Read `result.traceId`
+even on refusal. A connector that drops response metadata leaves it undefined.
+For raw `play.callTool(name, args, report, { traceparent })`, use `.withTrace()`.
+
+## Run a turn
+
+Import `runLivingTurn` from `@clockgrove/client` in your app. Use the
+`storytellerTurn` function from `play.mts` to prepare the turn, then call
+`await runLivingTurn(play, storytellerTurn(turn, requestedModel, choose, describe))`.
+Pass the player's token, look and words along with your app,
+version, tool and optional traceparent in `turn`. Supply the model name and
+your own `choose` and `describe` functions. Wrap each model attempt in `call`.
+
+A decision returns an action or null for misunderstood words. The answer returns
+text. Each provider callback returns `{ value, usage? }`. The helper measures each
+attempt and the whole turn. It reports failed attempts even when a fallback
+succeeds. A thrown decision or answer error propagates after reporting.

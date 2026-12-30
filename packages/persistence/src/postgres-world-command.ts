@@ -1347,7 +1347,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               // Resolve outside the transaction with the same private snapshot as the menu.
               const memory =
                 !physicalBranch && error.remember?.length
-                  ? await readCharacterMemory(this.client, place, error.remember)
+                  ? await readCharacterMemory(this.client, place, error.remember, error.focus)
                   : undefined;
               // A memory can name a player who is now in another place of the world.
               const players = await playerMentions(this.client, place);
@@ -1803,47 +1803,72 @@ async function readCharacterMemory(
   client: PostgreSqlClient,
   key: WorldPartitionScope,
   actors: readonly string[],
+  focus: CharactersPrepared["focus"],
 ) {
+  // Keep the extracted ids on the outside of each lateral lookup. Under RLS,
+  // a JSON expression in the join condition can turn an id probe into an actor scan.
+  // Give the planner the actual actor count instead of the recordset default of 100.
   const result = await client.query(
-    `SELECT actor.actor_id, p.payload,
+    `SELECT actor."actorId" AS actor_id, recent.priority, p.payload,
             CASE WHEN e.event_type='visitor.commons' AND e.payload#>>'{fact,action}' IN ('play','game-ended')
                  THEN e.payload#>>'{fact,says}'
               WHEN e.event_type='visitor.media' AND NOT e.payload ? 'mediaId' THEN e.payload->>'text'
-              WHEN e.event_type='VisitorSpeech' AND (e.payload->>'speakerActorId' = actor.actor_id
-              OR e.payload->>'kind' IN ('say','emote') AND e.payload->'witnesses' ? actor.actor_id
-              OR e.payload->>'kind' = 'whisper' AND e.payload->>'recipientActorId' = actor.actor_id
+              WHEN e.event_type='VisitorSpeech' AND (e.payload->>'speakerActorId' = actor."actorId"
+              OR e.payload->>'kind' IN ('say','emote') AND e.payload->'witnesses' ? actor."actorId"
+              OR e.payload->>'kind' = 'whisper' AND e.payload->>'recipientActorId' = actor."actorId"
                  AND NOT e.payload ? 'recipientUnheard')
               THEN e.payload->>'text' END AS words
-       FROM unnest($4::text[]) AS actor(actor_id)
+       FROM (
+         SELECT * FROM jsonb_to_recordset($4::jsonb) a("actorId" text, people text[], subjects text[])
+         LIMIT jsonb_array_length($4::jsonb)
+       ) actor
        CROSS JOIN LATERAL (
-         SELECT episode.payload, episode.actor_sequence FROM clockgrove.cognitive_events episode
-          WHERE episode.tenant_id=$1 AND episode.world_id=$2 AND episode.timeline_id=$3
-            AND episode.actor_id=actor.actor_id AND episode.event_type='EpisodeRecorded'
-            AND episode.schema_version=2 AND episode.payload#>>'{provenance,ownerActorId}'=actor.actor_id
-            AND NOT EXISTS (
-              SELECT FROM clockgrove.cognitive_events a
-               WHERE a.tenant_id=$1 AND a.world_id=$2 AND a.timeline_id=$3 AND a.actor_id=actor.actor_id
-                 AND a.event_type='EpisodeAccessibilityChanged'
-                 AND a.payload->>'episodeId'=episode.payload->>'episodeId'
-                 AND a.payload->>'accessibility'='inaccessible')
-            ${stillRemembered("episode.event_id")}
-          ORDER BY episode.actor_sequence DESC LIMIT $5
+         SELECT candidate.event_id, candidate.actor_sequence, min(focus.priority) AS priority
+         FROM (
+           SELECT unnest(actor.people) AS subject, 0 AS priority
+           UNION ALL SELECT unnest(actor.subjects), 1
+           UNION ALL SELECT 'recent', 2
+         ) focus
+         CROSS JOIN LATERAL clockgrove.resident_page(
+           $1,$2,$3,actor."actorId",focus.subject,9223372036854775807,$5
+         ) candidate
+         GROUP BY candidate.event_id, candidate.actor_sequence
        ) recent
-       JOIN clockgrove.cognitive_events p
-         ON p.tenant_id=$1 AND p.world_id=$2 AND p.timeline_id=$3 AND p.actor_id=actor.actor_id
+       CROSS JOIN LATERAL (
+         SELECT episode.payload#>>'{perceptionIds,0}' AS perception_id,
+                episode.payload->>'sourceEventId' AS source_id
+           FROM clockgrove.cognitive_events episode
+         WHERE episode.tenant_id=$1 AND episode.event_id=recent.event_id
+        AND episode.world_id=$2 AND episode.timeline_id=$3 AND episode.actor_id=actor."actorId"
+        OFFSET 0
+       ) episode
+       CROSS JOIN LATERAL (
+         SELECT p.payload, p.payload->>'sourceEventId' AS source_id FROM clockgrove.cognitive_events p
+         WHERE p.tenant_id=$1 AND p.world_id=$2 AND p.timeline_id=$3 AND p.actor_id=actor."actorId"
         AND p.event_type='PerceptionRecorded' AND p.schema_version=2
-        AND p.event_id=recent.payload#>>'{perceptionIds,0}'
-        AND p.payload->>'sourceEventId'=recent.payload->>'sourceEventId'
-       LEFT JOIN clockgrove.events e
-         ON e.tenant_id=$1 AND e.world_id=$2 AND e.timeline_id=$3
-        AND e.event_id=p.payload->>'sourceEventId' AND e.event_type IN ('VisitorSpeech','visitor.commons','visitor.media')
+        AND p.event_id=episode.perception_id
+        AND p.payload->>'sourceEventId'=episode.source_id
+        OFFSET 0
+       ) p
+       LEFT JOIN LATERAL (
+         SELECT e.payload,e.event_type FROM clockgrove.events e
+         WHERE e.tenant_id=$1 AND e.world_id=$2 AND e.timeline_id=$3
+        AND e.event_id=p.source_id AND e.event_type IN ('VisitorSpeech','visitor.commons','visitor.media')
         AND p.payload->>'detailLevel'='full' AND e.event_type=p.payload->>'sourceEventType' AND e.privacy_class='public_scene'
-      ORDER BY actor.actor_id, recent.actor_sequence DESC`,
-    [key.tenantId, key.worldId, key.timelineId, actors, LEARNED_READ_LIMIT],
+        OFFSET 0
+       ) e ON true
+      ORDER BY actor."actorId", recent.priority, recent.actor_sequence DESC`,
+    [
+      key.tenantId,
+      key.worldId,
+      key.timelineId,
+      JSON.stringify(actors.map((actorId) => ({ actorId, ...focus?.(actorId) }))),
+      LEARNED_READ_LIMIT,
+    ],
   );
   const memories = new Map<
     string,
-    { perception: ReturnType<typeof decodePerceptionRecorded>; words?: string }[]
+    { perception: ReturnType<typeof decodePerceptionRecorded>; words?: string; priority: number }[]
   >();
   for (const value of result.rows) {
     const row = record(value, "game memory");
@@ -1852,7 +1877,11 @@ async function readCharacterMemory(
       const perception = decodePerceptionRecorded(row.payload);
       if (perception.provenance.ownerActorId !== actor) continue;
       const items = memories.get(actor) ?? [];
-      items.push({ perception, ...(typeof row.words === "string" && { words: row.words }) });
+      items.push({
+        perception,
+        priority: Number(row.priority),
+        ...(typeof row.words === "string" && { words: row.words }),
+      });
       memories.set(actor, items);
     } catch (error) {
       if (!(error instanceof ContractDecodeError || error instanceof TypeError)) throw error;

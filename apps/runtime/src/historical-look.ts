@@ -2,7 +2,7 @@ import type { StoredEvent } from "@clockgrove/application";
 import type { Narrator, ObjectId, SpaceId } from "@clockgrove/contracts";
 import type { VisitorIdentity, WorldState } from "@clockgrove/domain";
 import { livingLook, visitorsOf } from "@clockgrove/kernel";
-import { guestCitation } from "./guest-why.js";
+import { guestCitation } from "./guest-citations.js";
 import type { Look, SightedRead } from "./visitor-looks/family.js";
 import { peopleHere, recognisedLook, visiblePeople } from "./visitor-looks/people.js";
 import { narratorOf } from "./visitors.js";

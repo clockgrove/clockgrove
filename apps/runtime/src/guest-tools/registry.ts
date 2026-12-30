@@ -30,6 +30,7 @@ export interface GuestToolContext extends PrivateAnswers {
   };
   /** Report a program guest's request once the tool resolves the named guest. */
   readonly reportFor?: (token: string) => Promise<void>;
+  readonly beforeLeave?: (token: string) => Promise<string | undefined>;
   readonly shared: SharedPlay;
   /** What the player's app can show, for a tool that `makes` media. */
   readonly presents?: unknown;

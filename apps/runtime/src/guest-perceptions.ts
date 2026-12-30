@@ -30,7 +30,8 @@ import {
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { jwtVerify, SignJWT } from "jose";
 import { nowDate } from "./clock.js";
-import { explanation, guestCitation, isNotice, ownAct, residentOrigin } from "./guest-why.js";
+import { citationOf, guestCitation, openedEvents } from "./guest-citations.js";
+import { explanation, isNotice, ownAct, residentOrigin } from "./guest-why.js";
 import { historicalMoment } from "./historical-look.js";
 import { type HistoryRequest, playerHistory } from "./player-history.js";
 import {
@@ -113,25 +114,29 @@ function openEvents(
 ) {
   // Resolve every hop against the listener's projection. Hidden and unknown ids are indistinguishable.
   const events = [];
-  for (const id of new Set(ids.map(guestCitation))) {
+  for (const id of new Set(ids.map(citationOf))) {
     const event = evidence.get(id);
     const did = own.get(id);
     if (!event && (!did || did.media)) continue;
     const cause = event ? event.cause : did?.cause;
     const causes: OwnedEvent[] = [];
     const seen = new Set([id]);
+    let missed = event?.origin === "missed";
     let next = cause;
     while (next && !seen.has(next)) {
       seen.add(next);
       const parent = evidence.get(next);
       const mine = own.get(next);
+      missed ||= parent?.origin === "missed";
       if (parent) causes.push({ ...parent.visible, ...(mine && { you: true as const }) });
-      else if (mine) causes.push(ownEvent(next, mine.text));
+      else if (mine && !mine.media) causes.push(ownEvent(next, mine.text));
+      else break;
       next = parent?.cause ?? mine?.cause;
     }
+    const chain = { causes, ...((missed || next) && { missed: true }) };
     // Nobody perceives their own act as news, but a notebook cites it.
     if (!event) {
-      events.push({ ...ownEvent(id, did!.text), why: { reasonCode: "own-act", causes } });
+      events.push({ ...ownEvent(id, did!.text), why: { reasonCode: "own-act", ...chain } });
       continue;
     }
     const { reasonCode, modality, visible } = event;
@@ -141,11 +146,11 @@ function openEvents(
         reasonCode,
         modality,
         ...explanation(event.origin, !!cause && own.has(cause)),
-        causes,
+        ...chain,
       },
     });
   }
-  return events;
+  return openedEvents(ids, events);
 }
 
 /** Entry consumes unread perceptions. Other selectors only reread them. */
@@ -385,7 +390,7 @@ export async function readGuestPerceptions(
               history.perceived(eventId, "speech" in item ? item.speech : undefined);
               return;
             }
-            const citation = guestCitation(eventId);
+            const citation = eventIds || subscription ? guestCitation(eventId) : eventId;
             if (mergePlaces) {
               positions.push({ partition: stored.partitionId, sequence: String(sequence) });
               items.push({ ...item, eventIds: [citation] });
@@ -495,7 +500,7 @@ export async function readGuestPerceptions(
         category: "game",
         private: true as const,
         text: gameNotice(ending),
-        eventIds: [row.event_id],
+        eventIds: [subscription ? guestCitation(row.event_id) : row.event_id],
       },
       outcome: ending.result === "win" ? "won" : "ended",
     };
@@ -569,7 +574,7 @@ export async function readGuestPerceptions(
     ...(pageable && count > items.length && { earlier: String(count - items.length) }),
     ...(opening !== undefined && { opening }),
     ...(change && { change }),
-    ...(eventIds && { events: openEvents(evidence, own, eventIds) }),
+    ...(eventIds && openEvents(evidence, own, eventIds)),
   };
 }
 

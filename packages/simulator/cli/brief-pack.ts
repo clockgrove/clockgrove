@@ -56,6 +56,27 @@ export function personality(words: string) {
   });
 }
 
+/** Mild daylight and baseline health rules for generated worlds. */
+export const briefWellbeing = {
+  environment: {
+    schemaVersion: 1,
+    dayLengthMs: 86400000n,
+    discomfortThreshold: 6000,
+    wetThreshold: 3000,
+    phases: [{ name: "day", lightBand: "bright", startMs: 0n }],
+    weatherSegments: [{ durationMs: 86400000n, rainIntensity: 0, temperatureBand: "mild" }],
+  },
+  wellbeing: {
+    schemaVersion: 1,
+    criticalHealth: 1,
+    healthLossPerInterval: 0,
+    healthRecoveryPerInterval: 0,
+    thirstPerInterval: 0,
+    urgentHunger: 10000,
+    urgentThirst: 10000,
+  },
+};
+
 export async function briefPack(brief: NamedBrief) {
   const dimensions = brief.view.dimension === "2d" ? 2 : 3;
   const origin = Array<bigint>(dimensions).fill(0n);
@@ -215,23 +236,7 @@ export async function briefPack(brief: NamedBrief) {
       dryingPerInterval: 0,
       hungerWeight: 0,
       shelterWeight: 0,
-      environment: {
-        schemaVersion: 1,
-        dayLengthMs: 86400000n,
-        discomfortThreshold: 6000,
-        wetThreshold: 3000,
-        phases: [{ name: "day", lightBand: "bright", startMs: 0n }],
-        weatherSegments: [{ durationMs: 86400000n, rainIntensity: 0, temperatureBand: "mild" }],
-      },
-      wellbeing: {
-        schemaVersion: 1,
-        criticalHealth: 1,
-        healthLossPerInterval: 0,
-        healthRecoveryPerInterval: 0,
-        thirstPerInterval: 0,
-        urgentHunger: 10000,
-        urgentThirst: 10000,
-      },
+      ...briefWellbeing,
       utility: {
         schemaVersion: 1,
         scorer: "clockgrove.routine-utility",

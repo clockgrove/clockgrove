@@ -338,7 +338,7 @@ export class PostgreSqlRunInspector {
       );
     return this.read(input, context, (authorization) =>
       withClientTransaction(this.client, { authorization }, () =>
-        searchModelCalls(this.client, input),
+        searchModelCalls(this.client, input, context),
       ),
     );
   }

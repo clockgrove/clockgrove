@@ -51,6 +51,7 @@
     "additionalProperties": false
   },
   "annotations": {
-    "readOnlyHint": false
+    "readOnlyHint": false,
+    "destructiveHint": true
   }
 }

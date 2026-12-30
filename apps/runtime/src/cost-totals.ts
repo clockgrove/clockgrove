@@ -131,3 +131,15 @@ export function mergeCostTotals(a: CostTotals, b: CostTotals): CostTotals {
   all.merge(b);
   return all.result();
 }
+
+// Client USD can exceed the safe integer range after scaling. Round the submitted
+// decimal once per call, even when its JSON representation uses an exponent.
+export function microdollars(usd: number) {
+  const [amount, exponent] = String(usd).split("e");
+  const [whole, fraction = ""] = amount!.split(".");
+  const places = Number(exponent ?? 0) + 6 - fraction.length;
+  const digits = BigInt(whole + fraction);
+  const unit = 10n ** BigInt(Math.abs(places));
+  const rounded = places >= 0 ? digits * unit : (digits + unit / 2n) / unit;
+  return rounded <= Number.MAX_SAFE_INTEGER ? Number(rounded) : rounded.toString();
+}

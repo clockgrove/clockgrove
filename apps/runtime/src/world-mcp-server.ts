@@ -19,6 +19,7 @@ import {
 import { createMcpHandler } from "agents/mcp/server";
 import { createParser } from "eventsource-parser";
 import { memberPlay } from "./member-play.js";
+import { withParentTrace } from "./request-trace.js";
 import { submitWorldMcpCommand, type WorldMcpApplication } from "./world-mcp-commands.js";
 import { worldMcpEvents } from "./world-mcp-events.js";
 import { registerMediaTools } from "./world-mcp-media.js";
@@ -370,6 +371,7 @@ export async function handleWorldMcpRequest(
                 : operationSchemas[name],
             ),
             annotations: {
+              ...(name === "play_remove" && { destructiveHint: true }),
               readOnlyHint:
                 name !== "runtime_action" &&
                 name !== "play_remove" &&
@@ -564,14 +566,26 @@ export async function answerStatelessMcp(
     // The length the caller named counts a file that was taken out of the body.
     const received = new Headers(request.headers);
     received.delete("content-length");
-    const response = await handler.fetch(
-      new Request(request.url, {
-        method: "POST",
-        headers: received,
-        body,
-        signal: request.signal,
-      }),
-    );
+    const dispatch = () =>
+      handler.fetch(
+        new Request(request.url, {
+          method: "POST",
+          headers: received,
+          body,
+          signal: request.signal,
+        }),
+      );
+    // The connector owns its HTTP transport. Scope each living tool independently,
+    // including validation refusals and calls made through a member connection.
+    const living =
+      method === "tools/call" &&
+      typeof eventName === "string" &&
+      /^(?:play_|shared_|make_pass$|use_pass$)/u.test(eventName);
+    const meta = params?._meta;
+    const parent =
+      meta && typeof meta === "object" && "traceparent" in meta ? meta.traceparent : undefined;
+    const traced = living && typeof parent === "string";
+    const response = traced ? await withParentTrace(parent, dispatch) : await dispatch();
     if (!response.body || stream) return response;
     const headers = new Headers(response.headers);
     let result: Record<string, unknown>;
@@ -615,6 +629,10 @@ export async function answerStatelessMcp(
           },
         ],
       };
+    }
+    if (traced && result.result && typeof result.result === "object") {
+      const answer = result.result as { _meta?: Record<string, unknown> };
+      answer._meta = { ...answer._meta, traceresponse: headers.get("traceresponse") };
     }
     return Response.json(result, { status: response.status, headers });
   } catch {

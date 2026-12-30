@@ -1,4 +1,5 @@
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import { sha256Hex } from "@clockgrove/kernel";
 import { INSPECT_GRANT } from "../../inspector.js";
 import { decodeLivingReport, REPORT_ROUTE } from "../../living-reports.js";
 import { decodeModelCallSearch } from "../../model-calls.js";
@@ -56,20 +57,34 @@ export const modelsRoutes: RouteGroup<"models"> = {
             note,
           );
           if (sensitive) return sensitive;
-          if ("words" in input.report && input.report.words !== undefined) {
-            const held = await server.personalDetails(
-              [input.report.words],
-              input.scope,
-              context,
-              note,
-              request,
-            );
+          const texts = input.report.modelCalls.flatMap((call) =>
+            call.input ? [call.input.text] : [],
+          );
+          if ("words" in input.report && input.report.words !== undefined)
+            texts.push(input.report.words);
+          if (texts.length) {
+            const held = await server.personalDetails(texts, input.scope, context, note, request);
             if (held) return held;
           }
           if (!server.bindings.livingReport) throw new WorldOwnerUnavailableError();
+          // A retry after staging must submit the command named by the first receipt.
+          let leaveId: string | undefined;
+          if ("act" in input && input.act === "leave" && input.status === "departing") {
+            const { tenantId, worldId, timelineId, spaceId } = input.scope;
+            const key = [
+              tenantId,
+              worldId,
+              timelineId,
+              spaceId,
+              context.principalId,
+              input.report.reportId.toLowerCase(),
+            ];
+            leaveId = `leave-${sha256Hex(new TextEncoder().encode(JSON.stringify(key)))}`;
+            input.commandId = leaveId;
+          }
           await server.bindings.livingReport(context, input);
           note.outcome = "committed";
-          return jsonResponse({ reportId: input.report.reportId }, 200);
+          return jsonResponse({ reportId: input.report.reportId, leaveId }, 200);
         } catch (error) {
           return server.worldCommandFailure(note, error, true, true);
         }

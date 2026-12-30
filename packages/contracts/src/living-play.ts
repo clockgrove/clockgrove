@@ -11,12 +11,16 @@ import { decodeVisitorPlaces } from "./visitor-map.js";
 /** App evidence is never a world action or an engine charge. */
 export const LIVING_REPORT_META = "clockgrove.dev/client-report";
 export const LIVING_APPEND_META = "clockgrove.dev/append-model-calls";
-export interface LivingCallBatch {
+interface AnswerMeasurements {
+  elapsedMs?: number;
+  answerBytes?: number;
+}
+export interface LivingCallBatch extends AnswerMeasurements {
   reportId: string;
   batchId: string;
   modelCalls: LivingReport["modelCalls"];
 }
-export interface LivingReport {
+export interface LivingReport extends AnswerMeasurements {
   reportId: string;
   tool: string;
   app: string;
@@ -31,7 +35,9 @@ export interface LivingReport {
     /** The provider's USD amount, or null when it gave none. */
     costUsd: number | null;
     latencyMs: number;
+    failed?: boolean;
     firstTextMs: number | null;
+    input?: { privacyClass: "conversation" | "private_cognition"; text: string };
   }[];
 }
 
@@ -844,11 +850,15 @@ const perceivedEvent = fields({
       explanation: maybe(string),
       private: maybe(flag),
       causes: list(record),
+      missed: maybe(flag),
     }),
   ),
 });
 const published = { eventId: string, category: string, text: string };
-const publishedEvent = fields({ ...published, why: fields({ causes: list(fields(published)) }) });
+const publishedEvent = fields({
+  ...published,
+  why: fields({ causes: list(fields(published)), missed: maybe(flag) }),
+});
 
 // One answer can mix personal perceptions with citations from the public gazette.
 function explainedEvent(value: unknown, path: string) {
@@ -911,6 +921,8 @@ export const livingAnswers = {
   }),
   play_act: turn,
   play_why: fields({
+    unknown: maybe(flag),
+    unknownEventIndexes: maybe(list(integer)),
     refusal: maybe(nullable(fields({ kind: string, operands: maybe(record), outcome: refused }))),
     ...state,
     events: maybe(list(explainedEvent)),

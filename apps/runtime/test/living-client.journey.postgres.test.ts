@@ -7,11 +7,13 @@ import { stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { Ajv } from "ajv";
 import { expect, it } from "vitest";
 import {
   type LivingAction,
   type LivingResult,
   LivingWorldClient,
+  livingActionChecker,
   livingRefusalCodes,
 } from "../../../packages/client/src/index.js";
 import { caveFixture } from "../../../packages/simulator/test/cave-fixture.js";
@@ -58,6 +60,26 @@ it("wins the singing stone together through the living client", async ({ onTestF
         outcome: { status: "committed" },
       });
       const connection = await connect("one");
+      const check = await livingActionChecker(connection, new Ajv({ allErrors: true }));
+      const move = { kind: "go", exit: "unseen" };
+      expect(check(move)).toEqual({ ok: true, value: move });
+      expect(check({ kind: "goo" })).toMatchObject({ ok: false, field: "/kind" });
+      expect(check({ kind: "go" })).toMatchObject({ ok: false, field: "/exit" });
+      expect(check({ ...move, exiit: "hut" })).toMatchObject({ ok: false, field: "/exiit" });
+      expect(
+        check({ kind: "stand", instruction: { kind: "work", type: "try", payload: {}, count: 0 } }),
+      ).toMatchObject({ ok: false, field: "/instruction/count" });
+      expect(
+        check({ kind: "game-orders", gameId: "g", round: 1, orders: [{ type: "", payload: {} }] }),
+      ).toMatchObject({ ok: false, field: "/orders/0/type" });
+      expect(check({ kind: "shove", characterId: "p", objectId: "rock" })).toMatchObject({
+        ok: false,
+        field: "/objectId",
+      });
+      expect(check({ kind: "shove", objectId: 0 })).toMatchObject({
+        ok: false,
+        field: "/objectId",
+      });
       const one = new LivingWorldClient(connection);
       const two = await app("two");
       const first = await read(one.start());
@@ -95,7 +117,10 @@ it("wins the singing stone together through the living client", async ({ onTestF
         (await read(one.why(fresh.token, { eventIds: privateIds }))).events?.[0]?.eventId,
       ).toBe(privateIds[0]);
       const guest = await read(two.join({ invitation }));
-      expect((await read(two.why(guest.token, { eventIds: privateIds }))).events).toEqual([]);
+      const unseen = await read(two.why(guest.token, { eventIds: privateIds }));
+      expect(unseen.events).toEqual([]);
+      expect(unseen.unknown).toBe(true);
+      expect(unseen.unknownEventIndexes).toEqual(privateIds.map((_, index) => index));
       if (!guest.personaId) throw new Error("Expected a player");
       expect((await read(one.remove(fresh.token, guest.personaId))).removed).toBe(true);
       const give = await read(one.giveUp(fresh.token, fresh.world.worldId));

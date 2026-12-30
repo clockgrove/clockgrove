@@ -126,7 +126,14 @@ it("traces damage only as far as the player knows it", async ({ onTestFinished }
       await play(token, hit);
       const cracked = await history(token, chair);
       expect(cracked.changes).toMatchObject([
-        { by: actor.personaId, thing: chair, tool: toolId, from: "whole", to: "cracked" },
+        {
+          by: actor.personaId,
+          thing: chair,
+          tool: toolId,
+          from: "whole",
+          to: "cracked",
+          cause: expect.stringMatching(/^perceived:[0-9a-f]{64}$/u),
+        },
       ]);
       await play(token, { ...hit, kind: "mend", materialId: axe });
       expect((await history(token, chair)).changes.at(-1)).toMatchObject({

@@ -28,6 +28,18 @@ function list<T>(
     throw new ContractDecodeError(path, "expected bounded array");
   return value.map((v, index) => decode(v, `${path}[${index}]`));
 }
+function restriction(value: unknown, path: string) {
+  return literal(
+    value,
+    [
+      "participant_required",
+      "conversation_required",
+      "private_cognition_required",
+      "erased",
+    ] as const,
+    path,
+  );
+}
 function payload(value: unknown, path: string): ProtectedPayload {
   const v = record(value, path);
   return {
@@ -97,6 +109,18 @@ function step(value: unknown, path: string): RunStepView {
     summary: text(v.summary, `${path}.summary`),
     startedAt: string(v.startedAt, `${path}.startedAt`),
     endedAt: nullable(v.endedAt, `${path}.endedAt`, string),
+    // The guard_model_call trigger allows up to 32 calls per run.
+    ...(v.modelCallIds === undefined
+      ? {}
+      : { modelCallIds: list(v.modelCallIds, `${path}.modelCallIds`, 32, string) }),
+    ...(v.inputWithheldReason === undefined
+      ? {}
+      : { inputWithheldReason: restriction(v.inputWithheldReason, `${path}.inputWithheldReason`) }),
+    ...(v.outputWithheldReason === undefined
+      ? {}
+      : {
+          outputWithheldReason: restriction(v.outputWithheldReason, `${path}.outputWithheldReason`),
+        }),
     input: nullable(v.input, `${path}.input`, payload),
     output: nullable(v.output, `${path}.output`, payload),
     ...(v.toolEvidence === undefined
@@ -151,6 +175,11 @@ function run(value: unknown, path: string): RunView {
     stepCount: nonNegativeInteger(v.stepCount, `${path}.stepCount`),
     startedAt: string(v.startedAt, `${path}.startedAt`),
     endedAt: nullable(v.endedAt, `${path}.endedAt`, string),
+    ...(v.promptWithheldReason === undefined
+      ? {}
+      : {
+          promptWithheldReason: restriction(v.promptWithheldReason, `${path}.promptWithheldReason`),
+        }),
     prompt: nullable(v.prompt, `${path}.prompt`, payload),
     ...(v.withheldReason === undefined
       ? {}

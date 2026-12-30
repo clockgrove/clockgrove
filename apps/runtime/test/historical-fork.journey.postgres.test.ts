@@ -158,6 +158,11 @@ it("reopens a recorded choice without changing or notifying live play", async ()
           reason: "fork_point_unavailable",
         });
         const copy = await fork("copy");
+        expect(
+          await owner.sql(`SELECT string_agg(status::text,',' ORDER BY outcome_id) FROM clockgrove.inspection_outcomes
+          WHERE operation='previews/fork' AND principal_id='principal-runtime' AND world_id='${owner.scope.worldId}'
+            AND (status=403 OR (allowed AND copy_timeline_id='${copy.timelineId}' AND page->>'journalPosition'='${position}'))`),
+        ).toBe("403,200");
         const digest = () =>
           owner.sql(
             `SELECT manifest_hash FROM clockgrove.fork_manifests WHERE branch_timeline_id='${copy.timelineId}'`,

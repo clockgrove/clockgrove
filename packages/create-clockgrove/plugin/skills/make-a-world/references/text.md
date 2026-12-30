@@ -121,17 +121,480 @@ agreed additions from `image` and `audio`.
 }
 ```
 
-Use one solo [game](https://github.com/clockgrove/clockgrove/blob/main/docs/world-and-play.md#game) starting with the world. The compiler enables guest play, sets
+For a draft built with `clockgrove pack from-text`, declare one solo
+[game](https://github.com/clockgrove/clockgrove/blob/main/docs/world-and-play.md#game) starting with the world. The compiler enables guest play, sets
 `livingOnly` and limits the world to one player. Time advances with play.
 Place each entity by ID. Set the game's space to the entry place. Give each point
 a unique ID, its worth and a condition. It scores once per player. Give each ending
 a condition and result, including a reachable win. Explain the goal in `how`.
-Use movement, pickup and drop for the winning route because the checker explores
-those acts. Keep hidden information out of public descriptions.
+Keep clues in things the player can perceive. A narrator may know the solution, but
+a player or resident learns only from their own experience.
+
+## Five games to adapt
+
+Each block is a whole alternative draft. Save just one as `draft.json`. Replace its
+names, prose and puzzle together. Keep IDs consistent across the map, placements,
+rules and goals. The compiler names each archetype by appending `-kind` to the
+entity ID. To carry a thing between rooms, give that archetype world mobility
+and permit pickup and crossing in the binding scoped to the draft ID.
+
+For these games use the following check after every edit with a fresh output path.
+
+```sh
+clockgrove pack from-text --brief draft.json --out game-pack --search win
+clockgrove pack check --pack game-pack
+```
+
+Read `result.walkthrough` and `result.ending`. Reject shortcuts that bypass the puzzle.
+This search plays to one win. It cannot promise every branch is safe. For a full
+search omit `--search win` as below. Repeated acts and ticking hazards can leave
+that search incomplete. Report that separately.
+
+### Find and act
+
+A clue invites touch without naming the hidden letter. Award one point for
+`sensed` and two for the actual pickup. Require all three. Use the player's
+returned handle for a discovery when playing.
+
+```json
+{
+  "id": "play.archive",
+  "presentation": {"voice": "Speak like a meticulous printer.", "media": ["text"]},
+  "placements": {"play.sort": "play.shop"},
+  "policy": {
+    "type": "clockgrove.visitor-policy",
+    "schemaVersion": 1,
+    "entrySpaceId": "play.shop",
+    "spaces": [
+      {
+        "id": "play.shop",
+        "name": "Print shop",
+        "description": "Feel along the cracks in the type case.",
+        "exits": []
+      }
+    ],
+    "entities": [
+      {
+        "id": "play.sort",
+        "name": "Brass Q",
+        "description": "A curled tail catches your thumb.",
+        "discoverBy": "touch"
+      }
+    ],
+    "mobility": {
+      "archetypes": [{"id": "play.sort-kind", "mobility": "world"}],
+      "acceptsGifts": [],
+      "bindings": [
+        {
+          "policyId": "carry",
+          "policyVersion": "1",
+          "scopeType": "world",
+          "scopeId": "play.archive",
+          "rules": {"pickup": "allow", "drop": "allow", "moveWithinSpace": "allow", "crossSpace": "allow"}
+        }
+      ]
+    },
+    "games": [
+      {
+        "id": "play.archive",
+        "name": "Lost type",
+        "about": "Find the missing type by feel and pick it up.",
+        "space": "play.shop",
+        "players": {"min": 1, "max": 1},
+        "start": {"on": "world"},
+        "score": {
+          "name": "Merit",
+          "points": [
+            {"id": "found", "worth": 1, "when": {"is": "sensed", "thing": "play.sort"}},
+            {
+              "id": "lifted",
+              "worth": 2,
+              "when": {"is": "acted", "act": "pickup", "thing": "play.sort"}
+            }
+          ]
+        },
+        "endings": [
+          {
+            "id": "done",
+            "name": "Lost type",
+            "how": "Find the missing type by feel and pick it up.",
+            "says": "The alphabet is whole again.",
+            "result": "win",
+            "when": {"is": "score", "atLeast": 3},
+            "world": "stops"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+### Leave a change behind
+
+Match the crank’s tool use to the sluice’s target and visitor permissions.
+Require the crank in hand. Test that the sluice is still open on the later
+drop, so touching the tool alone earns nothing.
+
+```json
+{
+  "id": "play.thaw",
+  "presentation": {"voice": "Use the sounds of running water.", "media": ["text"]},
+  "placements": {"play.crank": "play.mill", "play.sluice": "play.mill"},
+  "policy": {
+    "type": "clockgrove.visitor-policy",
+    "schemaVersion": 1,
+    "entrySpaceId": "play.mill",
+    "spaces": [
+      {
+        "id": "play.mill",
+        "name": "Dry mill",
+        "description": "A square socket pierces the sluice.",
+        "exits": []
+      }
+    ],
+    "entities": [
+      {
+        "id": "play.crank",
+        "name": "Oak crank",
+        "description": "A square end fits snugly in your palm.",
+        "toolUses": ["open"]
+      },
+      {
+        "id": "play.sluice",
+        "name": "Sluice",
+        "description": "A gate across the millrace.",
+        "targetUses": ["open"],
+        "visitorUses": ["open"],
+        "heldToolUses": ["open"]
+      }
+    ],
+    "mobility": {
+      "archetypes": [{"id": "play.crank-kind", "mobility": "world"}],
+      "acceptsGifts": [],
+      "bindings": [
+        {
+          "policyId": "carry",
+          "policyVersion": "1",
+          "scopeType": "world",
+          "scopeId": "play.thaw",
+          "rules": {"pickup": "allow", "drop": "allow", "moveWithinSpace": "allow", "crossSpace": "allow"}
+        }
+      ]
+    },
+    "games": [
+      {
+        "id": "play.thaw",
+        "name": "First water",
+        "about": "Use the crank to open the sluice, then leave the crank behind.",
+        "space": "play.mill",
+        "players": {"min": 1, "max": 1},
+        "start": {"on": "world"},
+        "score": {
+          "name": "Merit",
+          "points": [
+            {
+              "id": "flow",
+              "worth": 1,
+              "when": {
+                "is": "all",
+                "of": [
+                  {"is": "thing-state", "thing": "play.sluice", "state": "opened"},
+                  {"is": "dropped", "thing": "play.crank"}
+                ]
+              }
+            }
+          ]
+        },
+        "endings": [
+          {
+            "id": "done",
+            "name": "First water",
+            "how": "Use the crank to open the sluice, then leave the crank behind.",
+            "says": "Water sings in the furrows.",
+            "result": "win",
+            "when": {"is": "score", "atLeast": 1},
+            "world": "stops"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+### Carry light through darkness
+
+The lantern must travel with the player. Leave the upward passage unlit.
+Try going up without lighting the wick, then light it and go up. Check for
+both possession and a burning lamp at the destination.
+
+```json
+{
+  "id": "play.stars",
+  "presentation": {"voice": "Speak in hushed fragments.", "media": ["text"]},
+  "placements": {"play.lamp": "play.tent"},
+  "policy": {
+    "type": "clockgrove.visitor-policy",
+    "schemaVersion": 1,
+    "entrySpaceId": "play.tent",
+    "spaces": [
+      {
+        "id": "play.tent",
+        "name": "Camp",
+        "description": "A track leads in.",
+        "exits": [{"name": "inside", "to": "play.tunnel"}]
+      },
+      {
+        "id": "play.tunnel",
+        "name": "Tunnel",
+        "description": "Silver arrows point up.",
+        "exits": [{"name": "back", "to": "play.tent"}, {"name": "up", "to": "play.dome"}],
+        "dark": true
+      },
+      {
+        "id": "play.dome",
+        "name": "Observatory",
+        "description": "A slot frames the sky.",
+        "exits": [{"name": "down", "to": "play.tunnel"}]
+      }
+    ],
+    "entities": [
+      {
+        "id": "play.lamp",
+        "name": "Lantern",
+        "description": "A wick waits for a spark.",
+        "light": true
+      }
+    ],
+    "mobility": {
+      "archetypes": [{"id": "play.lamp-kind", "mobility": "world"}],
+      "acceptsGifts": [],
+      "bindings": [
+        {
+          "policyId": "carry",
+          "policyVersion": "1",
+          "scopeType": "world",
+          "scopeId": "play.stars",
+          "rules": {"pickup": "allow", "drop": "allow", "moveWithinSpace": "allow", "crossSpace": "allow"}
+        }
+      ]
+    },
+    "games": [
+      {
+        "id": "play.stars",
+        "name": "Star walk",
+        "about": "Carry a burning lantern through the tunnel to the dome.",
+        "space": "play.tent",
+        "players": {"min": 1, "max": 1},
+        "start": {"on": "world"},
+        "score": {
+          "name": "Merit",
+          "points": [
+            {
+              "id": "sky",
+              "worth": 1,
+              "when": {
+                "is": "all",
+                "of": [
+                  {"is": "player-in", "space": "play.dome"},
+                  {"is": "player-holds", "thing": "play.lamp"},
+                  {"is": "thing-state", "thing": "play.lamp", "state": "burning"}
+                ]
+              }
+            }
+          ]
+        },
+        "endings": [
+          {
+            "id": "done",
+            "name": "Star walk",
+            "how": "Carry a burning lantern through the tunnel to the dome.",
+            "says": "The dome fills with stars.",
+            "result": "win",
+            "when": {"is": "score", "atLeast": 1},
+            "world": "stops"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+### Give a resident what they want
+
+A manner makes Reed a character. Allow giving, list Reed as a recipient
+and narrow the acceptable gifts with `wants`. Score a successful handoff.
+Dropping the string at Reed’s feet cannot win.
+
+```json
+{
+  "id": "play.encore",
+  "presentation": {"voice": "Call the steps of a dance.", "media": ["text"]},
+  "placements": {"play.reed": "play.stage", "play.wire": "play.stage"},
+  "policy": {
+    "type": "clockgrove.visitor-policy",
+    "schemaVersion": 1,
+    "entrySpaceId": "play.stage",
+    "spaces": [{"id": "play.stage", "name": "Bandstand", "description": "A tune breaks off.", "exits": []}],
+    "entities": [
+      {
+        "id": "play.reed",
+        "name": "Reed",
+        "description": "The fiddler holds up a snapped string.",
+        "manner": {"wants": ["play.wire"]}
+      },
+      {"id": "play.wire", "name": "Silver string", "description": "Coiled and ready to fit."}
+    ],
+    "mobility": {
+      "archetypes": [{"id": "play.wire-kind", "mobility": "world"}],
+      "acceptsGifts": ["play.reed"],
+      "bindings": [
+        {
+          "policyId": "carry",
+          "policyVersion": "1",
+          "scopeType": "world",
+          "scopeId": "play.encore",
+          "rules": {
+            "pickup": "allow",
+            "drop": "allow",
+            "moveWithinSpace": "allow",
+            "crossSpace": "allow",
+            "give": "allow"
+          }
+        }
+      ]
+    },
+    "games": [
+      {
+        "id": "play.encore",
+        "name": "Last dance",
+        "about": "Give the fiddler a new string.",
+        "space": "play.stage",
+        "players": {"min": 1, "max": 1},
+        "start": {"on": "world"},
+        "score": {
+          "name": "Merit",
+          "points": [{"id": "gift", "worth": 1, "when": {"is": "acted", "act": "give", "thing": "play.wire"}}]
+        },
+        "endings": [
+          {
+            "id": "done",
+            "name": "Last dance",
+            "how": "Give the fiddler a new string.",
+            "says": "The dancers whirl again.",
+            "result": "win",
+            "when": {"is": "score", "atLeast": 1},
+            "world": "stops"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+### Fetch and return
+
+Warn at the dock and again on entry. The short trip fits the exposure window.
+Lingering risks a fatal decision. Ask before confirming it. The setback wakes
+the player outside the smoke and leaves the cargo behind for another attempt.
+Require the log in hand back at the dock.
+
+```json
+{
+  "id": "play.rescue",
+  "presentation": {"voice": "Give crisp rescue instructions.", "media": ["text"]},
+  "placements": {"play.log": "play.launch"},
+  "policy": {
+    "type": "clockgrove.visitor-policy",
+    "schemaVersion": 1,
+    "entrySpaceId": "play.dock",
+    "spaces": [
+      {
+        "id": "play.dock",
+        "name": "Dock",
+        "description": "The launch is smoking. Board only if ready.",
+        "exits": [{"name": "board", "to": "play.launch"}]
+      },
+      {
+        "id": "play.launch",
+        "name": "Launch",
+        "description": "Smoke rolls across the deck.",
+        "exits": [{"name": "leave", "to": "play.dock"}]
+      }
+    ],
+    "entities": [{"id": "play.log", "name": "Ship log", "description": "The roll of the crew."}],
+    "mobility": {
+      "archetypes": [{"id": "play.log-kind", "mobility": "world"}],
+      "acceptsGifts": [],
+      "bindings": [
+        {
+          "policyId": "carry",
+          "policyVersion": "1",
+          "scopeType": "world",
+          "scopeId": "play.rescue",
+          "rules": {"pickup": "allow", "drop": "allow", "moveWithinSpace": "allow", "crossSpace": "allow"}
+        }
+      ]
+    },
+    "harm": true,
+    "actLengths": {"move": 1000, "pickup": 1000},
+    "playerNeeds": {
+      "dangers": [
+        {
+          "spaceId": "play.launch",
+          "warnings": [{"afterMs": 0, "text": "Smoke! Grab the log and get out."}],
+          "fatalAfterMs": 3500
+        }
+      ],
+      "setback": {"wakeSpaceId": "play.dock", "drop": "all", "healthCost": 100, "extinguish": true}
+    },
+    "games": [
+      {
+        "id": "play.rescue",
+        "name": "Ash run",
+        "about": "Bring the log back to the dock before the smoke overwhelms you.",
+        "space": "play.dock",
+        "players": {"min": 1, "max": 1},
+        "start": {"on": "world"},
+        "score": {
+          "name": "Merit",
+          "points": [
+            {
+              "id": "safe",
+              "worth": 1,
+              "when": {
+                "is": "all",
+                "of": [
+                  {"is": "player-in", "space": "play.dock"},
+                  {"is": "player-holds", "thing": "play.log"}
+                ]
+              }
+            }
+          ]
+        },
+        "endings": [
+          {
+            "id": "done",
+            "name": "Ash run",
+            "how": "Bring the log back to the dock before the smoke overwhelms you.",
+            "says": "All hands accounted for.",
+            "result": "win",
+            "when": {"is": "score", "atLeast": 1},
+            "world": "stops"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
 
 ## Check each revision
 
-
+For the introductory crossing, use the full search.
 Run this after every change, including repairs, even when only words or media change.
 Use a fresh output name each time and the installed command array.
 
@@ -158,3 +621,27 @@ Use the list to choose and check an act. Reveal a use the player hasn't thought
 of only if they ask for help. Pass the token to `play_games` to check the score
 and ending. Narrate only what this player perceived.
 The web demo runs a separate quest.
+
+## Replay a win with one player or two
+
+Save the winning `result.walkthrough` array in the pack's tests. Replay it after
+an edit with `clockgrove pack walkthrough`, passing the pack directory, game ID
+and saved steps as below. Check that the ending still matches the intended win.
+Keep the solution out of the player's opening description.
+
+For a shared light puzzle, start from the complete [Humming cave pack](https://github.com/clockgrove/clockgrove/tree/main/examples/world-packs/humming-cave).
+From the Clockgrove repository root, compare its two solutions.
+
+```sh
+clockgrove pack walkthrough --pack examples/world-packs/humming-cave --game humming --steps "$(cat examples/world-packs/humming-cave/walkthrough.json)"
+clockgrove pack walkthrough --pack examples/world-packs/humming-cave --game humming --steps "$(cat examples/world-packs/humming-cave/walkthrough-two.json)"
+```
+
+Both walks end at `home`. In the second, player two carries the lantern and
+puts it out at the seep. Player one feels for the stone and uses the handle
+they learned by touch to take it home. Carrying the light gives player two
+no knowledge of that handle. See the [living examples](https://github.com/clockgrove/clockgrove/blob/main/packages/world-toolchain/docs/distribution.md#play-the-living-examples)
+for Bellwater and Expedition, including their two-player solutions.
+
+Next, run [The last cue and Bellwater](curtain.md) to write hints, admit players
+by role, time a round, fasten a door, save a win and prepare a private release.

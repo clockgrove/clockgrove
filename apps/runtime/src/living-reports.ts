@@ -3,6 +3,7 @@ import { ContractDecodeError, decodeBrowserScope } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { z } from "@clockgrove/model-gateway";
 import { type PostgreSqlClient, withClientTransaction } from "@clockgrove/persistence";
+import { observeReportedCalls } from "./engine-telemetry.js";
 import { worldAuthorization } from "./world-commands.js";
 
 export const REPORT_ROUTE = "/v1/runtime/guests/model-reports";
@@ -12,6 +13,8 @@ const text = z
   .refine((value) => !value.includes("\0"));
 const count = z.int().nonnegative();
 const receipt = z.strictObject({
+  elapsedMs: count.optional(),
+  answerBytes: count.optional(),
   tool: text,
   app: text,
   version: text,
@@ -24,13 +27,25 @@ const receipt = z.strictObject({
       outputTokens: count,
       costUsd: z.number().nonnegative().nullable(),
       latencyMs: count,
+      failed: z.boolean().optional(),
       firstTextMs: count.nullable(),
+      input: z
+        .strictObject({ privacyClass: z.enum(["conversation", "private_cognition"]), text })
+        .optional(),
     }),
   ),
 });
+const action = {
+  act: text.optional(),
+  commandId: text.optional(),
+  status: text.optional(),
+  code: text.optional(),
+};
+const stored = receipt.extend({ ...action, wordLength: count.optional() });
 const request = z.union([
   z.strictObject({
     scope: z.unknown(),
+    ...action,
     operation: z.union([
       z.literal("not-understood"),
       z.string().regex(/^(play|shared)_[a-z0-9_]+$/u),
@@ -40,11 +55,20 @@ const request = z.union([
   z.strictObject({
     scope: z.unknown(),
     operation: z.literal("append"),
-    report: z.strictObject({
-      reportId: z.uuid(),
-      batchId: z.uuid(),
-      modelCalls: receipt.shape.modelCalls.min(1),
-    }),
+    report: z
+      .strictObject({
+        reportId: z.uuid(),
+        batchId: z.uuid(),
+        elapsedMs: receipt.shape.elapsedMs,
+        answerBytes: receipt.shape.answerBytes,
+        modelCalls: receipt.shape.modelCalls,
+      })
+      .refine(
+        (batch) =>
+          batch.modelCalls.length > 0 ||
+          batch.elapsedMs !== undefined ||
+          batch.answerBytes !== undefined,
+      ),
   }),
 ]);
 export function decodeLivingReport(body: unknown) {
@@ -68,54 +92,124 @@ export async function storeLivingReport(
   const { tenantId, worldId, timelineId, spaceId } = input.scope;
   const { reportId } = input.report;
   const key = [tenantId, worldId, timelineId, spaceId, context.principalId, reportId];
-  await withClientTransaction(client, { authorization: worldAuthorization(context) }, async () => {
-    if ("batchId" in input.report) {
-      const { batchId, modelCalls } = input.report;
-      const result = await client.query(
-        "SELECT 1 WHERE clockgrove.append_living_calls($1,$2,$3,$4,$5,$6,$7)",
+  const inputs: Record<number, string> = {};
+  const calls = input.report.modelCalls.map((call, index) => {
+    if (!call.input) return call;
+    inputs[index] = call.input.text;
+    return { ...call, input: { privacyClass: call.input.privacyClass, text: "redacted" } };
+  });
+  const added = await withClientTransaction(
+    client,
+    { authorization: worldAuthorization(context) },
+    async () => {
+      if ("batchId" in input.report) {
+        const { batchId, elapsedMs, answerBytes } = input.report;
+        const result = await client.query(
+          "SELECT clockgrove.append_living_calls($1,$2,$3,$4,$5,$6,$7,$8,$9) AS added",
+          [
+            worldId,
+            timelineId,
+            spaceId,
+            context.personaId,
+            reportId,
+            batchId,
+            JSON.stringify(calls),
+            JSON.stringify(inputs),
+            JSON.stringify({ elapsedMs, answerBytes }),
+          ],
+        );
+        const { added } = result.rows[0] as { added: boolean | null };
+        if (added === null) throw new AuthorizationRefusedError("client report required");
+        return added;
+      }
+      const { reportId: _id, words, ...data } = input.report;
+      const { scope: _scope, operation, report: _report, ...act } = input;
+      const inserted = await client.query(
+        `INSERT INTO clockgrove.living_reports
+    (tenant_id,world_id,timeline_id,space_id,principal_id,report_id,persona_id,operation,receipt,has_words)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING RETURNING 1`,
         [
-          worldId,
-          timelineId,
-          spaceId,
+          ...key,
           context.personaId,
-          reportId,
-          batchId,
-          JSON.stringify(modelCalls),
+          operation,
+          JSON.stringify({ ...data, ...act, wordLength: words?.length, modelCalls: calls }),
+          words !== undefined,
         ],
       );
-      if (result.rows.length === 0) throw new AuthorizationRefusedError("client report required");
-      return;
-    }
-    const { reportId: _id, words, ...data } = input.report;
-    await client.query(
-      `INSERT INTO clockgrove.living_reports
-    (tenant_id,world_id,timeline_id,space_id,principal_id,report_id,persona_id,operation,receipt,has_words)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING`,
-      [...key, context.personaId, input.operation, JSON.stringify(data), words !== undefined],
-    );
-    // Reserve the text slot even for absent words so a retry cannot add them later.
-    await client.query(
-      `INSERT INTO clockgrove.living_report_words
-    (tenant_id,world_id,timeline_id,space_id,principal_id,report_id,words)
-    VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
-      [...key, words ?? null],
-    );
-  });
+      if (!inserted.rows.length) {
+        if (
+          "act" in act &&
+          act.act === "leave" &&
+          act.commandId &&
+          act.status &&
+          act.status !== "departing"
+        )
+          await client.query("SELECT clockgrove.finish_living_leave($1,$2,$3,$4,$5,$6,$7)", [
+            worldId,
+            timelineId,
+            spaceId,
+            context.personaId,
+            act.commandId,
+            act.status,
+            act.code ?? null,
+          ]);
+        return false;
+      }
+      // Reserve the text slot even for absent words so a retry cannot add them later.
+      await client.query(
+        `INSERT INTO clockgrove.living_report_words
+    (tenant_id,world_id,timeline_id,space_id,principal_id,report_id,words,inputs)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [...key, words ?? null, JSON.stringify(inputs)],
+      );
+      return true;
+    },
+  );
+  if (added && calls.length) observeReportedCalls(worldId, calls);
 }
 
 /** The left join runs under the inspector's transaction and conversation ceiling. */
 export async function reportedPage(
   client: PostgreSqlClient,
   input: import("./model-calls.js").ModelCallSearch,
+  context: TrustedExecutionContext,
 ) {
+  const roles = context.roles.map(String);
+  const allowed = context.privacyCeiling.allowedCategories;
+  const restriction =
+    !roles.includes("owner") || roles.includes("actor")
+      ? "owner_required"
+      : !allowed.includes("conversation")
+        ? "conversation_required"
+        : undefined;
   const { scope, limit, clientReports, fromMs, toMs } = input;
   const result = await client.query(
     `
  SELECT r.position::text AS position, r.report_id AS "reportId", r.persona_id AS "personaId",
         r.operation,r.receipt, floor(extract(epoch FROM r.recorded_at)*1000)::bigint::text AS stamp,
-        CASE WHEN r.has_words THEN coalesce(w.words,'redacted') END AS words
+        r.has_words AS "hasWords", w.words, w.inputs,
+        c.status AS "commandStatus", c.command_id AS "linkedId", c.result#>>'{projectionDelta,refusal,rule}' AS rule,
+        c.result#>>'{projectionDelta,refusal,code}' AS refusal,
+        c.result#>'{value,endings}' @> '[{"result":"win"}]'::jsonb AS won,
+        journal.points, journal.position AS "journalPosition"
  FROM clockgrove.living_reports r LEFT JOIN clockgrove.living_report_words w
- USING (tenant_id,world_id,timeline_id,space_id,principal_id,report_id)
+ ON $9 AND (w.tenant_id,w.world_id,w.timeline_id,w.space_id,w.principal_id,w.report_id)
+ = (r.tenant_id,r.world_id,r.timeline_id,r.space_id,r.principal_id,r.report_id)
+ LEFT JOIN clockgrove.command_receipts c ON c.tenant_id=r.tenant_id
+ AND c.command_id=r.receipt->>'commandId' AND c.target_address->>'worldId'=r.world_id
+ AND c.target_address->>'timelineId'=r.timeline_id AND c.routed_space_id=r.space_id
+ AND c.attribution->>'principalId'=r.principal_id AND c.attribution->>'personaId'=r.persona_id
+ LEFT JOIN LATERAL (
+   SELECT min(e.journal_position)::text AS position,
+     jsonb_agg(jsonb_build_object('gameId',e.payload#>'{fact,gameId}','id',e.payload#>'{fact,points}',
+       'worth',e.payload#>'{fact,worth}') ORDER BY e.journal_position)
+       FILTER (WHERE e.event_type='visitor.commons' AND e.payload#>>'{fact,action}'='game-points'
+         AND e.payload#>>'{fact,principalId}'=r.principal_id AND e.payload#>>'{fact,personaId}'=r.persona_id
+         AND e.payload#>>'{fact,worldMembershipId}'=c.attribution->>'worldMembershipId') AS points
+   FROM clockgrove.journal_events e
+   WHERE e.tenant_id=r.tenant_id AND e.world_id=r.world_id AND e.timeline_id=r.timeline_id
+     AND e.command_id=c.command_id AND e.space_id=r.space_id
+ ) journal ON true
  WHERE r.tenant_id=$1 AND r.world_id=$2 AND r.timeline_id=$3 AND r.space_id=$4
  AND ($5::bigint IS NULL OR r.position < $5)
  AND ($6::double precision IS NULL OR r.recorded_at >= to_timestamp($6 / 1000))
@@ -130,6 +224,7 @@ export async function reportedPage(
       fromMs ?? null,
       toMs ?? null,
       limit + 1,
+      restriction === undefined,
     ],
   );
   const rows = result.rows as {
@@ -139,16 +234,84 @@ export async function reportedPage(
     operation: string;
     stamp: string;
     receipt: unknown;
+    hasWords: boolean;
     words: string | null;
+    inputs: Record<number, string> | null;
+    commandStatus: string | null;
+    linkedId: string | null;
+    rule: string | null;
+    refusal: string | null;
+    won: boolean | null;
+    points: { gameId: string; id: string; worth: number }[] | null;
+    journalPosition: string | null;
   }[];
   return {
-    reports: rows.slice(0, limit).map(({ receipt: data, stamp, position, ...entry }) => ({
-      ...entry,
-      ...(entry.operation === "carried-on"
-        ? { reportedBy: "runtime" }
-        : { ...receipt.parse(data), reportedBy: "client" }),
-      recordedAtMs: Number(stamp),
-    })),
+    reports: rows
+      .slice(0, limit)
+      .map(
+        ({
+          receipt: data,
+          stamp,
+          position,
+          inputs,
+          hasWords,
+          words,
+          linkedId,
+          commandStatus,
+          rule,
+          refusal,
+          won,
+          points,
+          journalPosition,
+          ...entry
+        }) => {
+          const base = {
+            ...entry,
+            recordedAtMs: Number(stamp),
+            words: hasWords ? (words ?? "redacted") : null,
+            ...(hasWords && words === null && { wordsWithheldReason: restriction ?? "erased" }),
+          };
+          if (entry.operation === "carried-on") return { ...base, reportedBy: "runtime" };
+          const {
+            commandId: _id,
+            status: recorded,
+            code,
+            modelCalls,
+            ...report
+          } = stored.parse(data);
+          const status = recorded === "departing" ? (commandStatus ?? "pending") : recorded;
+          return {
+            ...base,
+            ...report,
+            reportedBy: "client",
+            ...(report.act && {
+              commandId: linkedId,
+              journalPosition,
+              points: points ?? [],
+              outcome: refusal ? "refused" : won ? "won" : status === "committed" ? "done" : status,
+              code: refusal ?? code ?? null,
+              rule: rule ?? (won ? "win" : null),
+            }),
+            modelCalls: modelCalls.map((call, index) => {
+              if (!call.input) return call;
+              const visible =
+                call.input.privacyClass === "conversation" || allowed.includes("private_cognition");
+              const text = visible ? inputs?.[index] : undefined;
+              return {
+                ...call,
+                input: {
+                  ...call.input,
+                  text: text ?? "redacted",
+                  ...(text === undefined && {
+                    withheldReason:
+                      restriction ?? (visible ? "erased" : "private_cognition_required"),
+                  }),
+                },
+              };
+            }),
+          };
+        },
+      ),
     nextBefore: rows.length > limit ? rows[limit - 1]!.position : null,
   };
 }

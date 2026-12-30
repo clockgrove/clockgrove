@@ -11,9 +11,11 @@ import {
   livingWithdrawal,
   record,
   string,
+  w3cTraceparent,
 } from "@clockgrove/contracts/client";
 import type { Decode } from "./decode.js";
 import { livingCode } from "./living-refusals.js";
+import { type TraceOptions, traceCall } from "./trace.js";
 
 /** The call surface of a connected MCP Client. Its owner also closes the connection. */
 export interface LivingConnection {
@@ -25,7 +27,7 @@ export interface LivingConnection {
 }
 
 /** Domain refusals are data. Transport failures and malformed answers reject the call. */
-export type LivingResult<T> =
+export type LivingResult<T> = { readonly traceId?: string } & (
   | { ok: true; value: T }
   | {
       ok: false;
@@ -33,9 +35,10 @@ export type LivingResult<T> =
       unknownCode?: true;
       reason: string;
       refusal: ReturnType<typeof livingRefusal>;
-    };
+    }
+);
 
-type Reporting = { report?: LivingReport };
+type Reporting = TraceOptions & { report?: LivingReport };
 type Options<K extends keyof LivingInputs> = Omit<LivingInputs[K], "token"> & Reporting;
 type Act = Options<"play_act">;
 type ActOptions = Pick<Act, "key" | "ticket"> &
@@ -108,51 +111,82 @@ export class LivingWorldClient {
     name: `play_${string}` | `shared_${string}`,
     args: Record<string, unknown>,
     report?: LivingReport,
+    options?: TraceOptions,
   ) {
-    return this.connection.callTool({
+    return this.send(
       name,
-      arguments: args,
-      ...(report && { _meta: { [LIVING_REPORT_META]: report } }),
+      args,
+      options,
+      report && { [LIVING_REPORT_META]: report },
+      (reply) => reply,
+    );
+  }
+
+  private send<T>(
+    name: string,
+    args: Record<string, unknown>,
+    options: TraceOptions | undefined,
+    metadata: Record<string, unknown> | undefined,
+    decode: (reply: Record<string, unknown>) => T,
+  ) {
+    return traceCall<T>(options, async (trace) => {
+      const reply = record(
+        await this.connection.callTool({
+          name,
+          arguments: args,
+          _meta: { ...metadata, traceparent: trace.traceparent },
+        }),
+        name,
+      );
+      const meta = reply._meta;
+      if (meta && typeof meta === "object" && "traceresponse" in meta) {
+        try {
+          trace.traceId = w3cTraceparent(meta.traceresponse, "traceresponse").slice(3, 35);
+        } catch {
+          // Missing or malformed telemetry never changes a tool result.
+        }
+      }
+      return decode(reply);
     });
   }
 
   /** Append calls once per batch ID to this player's original receipt. */
-  appendCalls(token: string, batch: LivingCallBatch) {
-    return this.call("play_act", { token }, receipt, { [LIVING_APPEND_META]: batch });
+  appendCalls(token: string, batch: LivingCallBatch, options: TraceOptions = {}) {
+    return this.call("play_act", { ...options, token }, receipt, { [LIVING_APPEND_META]: batch });
   }
 
-  private async call<K extends keyof LivingInputs, T>(
+  private call<K extends keyof LivingInputs, T>(
     name: K,
-    { report, ...args }: LivingInputs[K] & Reporting,
+    { report, traceparent, ...args }: LivingInputs[K] & Reporting,
     decode: (value: unknown, path: string) => T,
     metadata?: Record<string, unknown>,
-  ): Promise<LivingResult<T>> {
-    const reply = record(
-      await this.connection.callTool({
-        name,
-        arguments: args,
-        ...(metadata || report ? { _meta: metadata ?? { [LIVING_REPORT_META]: report } } : {}),
-      }),
+  ) {
+    return this.send<LivingResult<T>>(
       name,
+      args,
+      traceparent === undefined ? undefined : { traceparent },
+      metadata ?? (report && { [LIVING_REPORT_META]: report }),
+      (reply) => {
+        if (reply.isError === true) return refusal(reply.content);
+        const value = decode(reply.structuredContent, name);
+        // A look can carry the results of queued acts, even on a successful turn.
+        const look = (value as { look?: ReturnType<typeof livingAnswers.play_look>["look"] }).look;
+        if (look?.acts)
+          return {
+            ok: true,
+            value: {
+              ...value,
+              look: {
+                ...look,
+                acts: look.acts.map((act) =>
+                  act.code === undefined ? act : livingCode({ ...act, code: act.code }),
+                ),
+              },
+            },
+          };
+        return { ok: true, value };
+      },
     );
-    if (reply.isError === true) return refusal(reply.content);
-    const value = decode(reply.structuredContent, name);
-    // A look can carry the results of queued acts, even on a successful turn.
-    const look = (value as { look?: ReturnType<typeof livingAnswers.play_look>["look"] }).look;
-    if (look?.acts)
-      return {
-        ok: true,
-        value: {
-          ...value,
-          look: {
-            ...look,
-            acts: look.acts.map((act) =>
-              act.code === undefined ? act : livingCode({ ...act, code: act.code }),
-            ),
-          },
-        },
-      };
-    return { ok: true, value };
   }
 
   /** Start from the pack. A repeatable start uses the same guest token and key. */
@@ -175,7 +209,7 @@ export class LivingWorldClient {
   invite(
     token: string,
     kind: LivingInputs["play_invite"]["kind"] = "play",
-    options: Pick<Options<"play_invite">, "singleUse" | "personId" | "report"> = {},
+    options: Pick<Options<"play_invite">, "singleUse" | "personId" | "report" | "traceparent"> = {},
   ) {
     return this.call("play_invite", { token, kind, ...options }, livingInvitation);
   }
@@ -236,8 +270,12 @@ export class LivingWorldClient {
   }
 
   /** Record a failed interpretation without acting or advancing the perception cursor. */
-  notUnderstood(token: string, report: LivingReport & { words: string }) {
-    return this.call("play_act", { token, report }, receipt);
+  notUnderstood(
+    token: string,
+    report: LivingReport & { words: string },
+    options: TraceOptions = {},
+  ) {
+    return this.call("play_act", { ...options, token, report }, receipt);
   }
 
   why(token: string, options: Options<"play_why"> = {}) {
@@ -266,11 +304,11 @@ export class LivingWorldClient {
   }
 
   /** Keep the single-use pass private to its player. */
-  pass(token: string) {
-    return this.call("make_pass", { token }, livingAnswers.make_pass);
+  pass(token: string, options: TraceOptions = {}) {
+    return this.call("make_pass", { ...options, token }, livingAnswers.make_pass);
   }
 
-  carryOn(pass: string, endOld = false) {
-    return this.call("use_pass", { pass, endOld }, livingAnswers.use_pass);
+  carryOn(pass: string, endOld = false, options: TraceOptions = {}) {
+    return this.call("use_pass", { ...options, pass, endOld }, livingAnswers.use_pass);
   }
 }

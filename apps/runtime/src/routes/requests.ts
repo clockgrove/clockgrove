@@ -35,6 +35,7 @@ export function loggableIds(ids: RuntimeLogIds, callerIds = false): RuntimeLogId
 
 /** What one request learned on its way, for its one answered record. Closed values only. */
 export interface RequestNote {
+  inspection?: import("../inspection-outcomes.js").InspectionOutcome;
   ids: RuntimeLogIds;
   authorization: RuntimeAuthorizationResult;
   outcome?: RuntimeLogOutcome;

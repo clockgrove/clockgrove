@@ -20,9 +20,11 @@ alone for damage history. A fully perceived resident act can give a
 `why.explanation` in words. Whoever asked a resident for an act, or heard it asked,
 is told who asked; another witness gets no explanation. A trust or hesitation cue for the asking player
 marks `why` private. Each link in `why.causes` comes from the player's own
-perceptions or an act of theirs marked `you: true`. The chain stops at a
-missing link. Treat event ids as opaque. A scheduled act can have a guest
-citation that hides the room embedded in the journal key.
+perceptions or an act of theirs marked `you: true`. A chain that reaches a cause the player missed ends with
+`why.missed: true` and gives no details of that link. Treat all event ids as opaque.
+An unanswered request carries `unknown: true`. For a list of events,
+`unknownEventIndexes` gives the zero-based positions still unknown after looking
+in any requested edition. Only known events appear in `events`.
 
 Pass `strip: true` with `thing` for what happened to it as `captions`, a gap where the player
 missed something. When three or more steps can be drawn it gives a `key`. Pass that as `strip` with
@@ -30,4 +32,4 @@ missed something. When three or more steps can be drawn it gives a `key`. Pass t
 
 Pass `refusalId` alone from a refused play_act or a recap act’s outcome.
 Only the player in that world can read the `refusal`, with its act kind, code and reason.
-An unknown or inaccessible reference returns null.
+An unknown or inaccessible reference gives `refusal: null` and `unknown: true`.
