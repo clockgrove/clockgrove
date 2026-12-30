@@ -248,7 +248,7 @@ export class PostgreSqlPerceptionStore {
                SELECT revision.payload->>'beliefId', revision.timeline_id, revision.payload, 1
                  FROM cognitive_cut cut
                  JOIN cognitive_heads head ON head.actor_id = ANY ($4::text[])
-                 JOIN clockgrove.cognitive_events revision
+                 JOIN cut_events revision
                    ON revision.timeline_id = cut.parent_timeline_id
                   AND revision.actor_id = head.actor_id
                 WHERE revision.tenant_id = $1 AND revision.world_id = $2
@@ -285,7 +285,7 @@ export class PostgreSqlPerceptionStore {
                    (SELECT revision.timeline_id, revision.payload, 1 AS priority
                       FROM cognitive_cut cut
                       JOIN cognitive_heads head ON head.actor_id = belief.actor_id
-                      JOIN clockgrove.cognitive_events revision
+                      JOIN cut_events revision
                         ON revision.timeline_id = cut.parent_timeline_id
                      WHERE revision.tenant_id = $1 AND revision.world_id = $2
                        AND revision.actor_id = belief.actor_id
@@ -429,20 +429,31 @@ export class PostgreSqlPerceptionStore {
               WHERE edge.timeline_id <> $3
                 AND (edge.actor_id, edge.relationship_id) NOT IN (
                   SELECT actor_id, relationship_id FROM own)
+           ), pinned_edges AS (
+             SELECT DISTINCT ON (actor_id,payload->>'relationshipId')
+                    timeline_id, actor_id, payload->>'relationshipId' AS relationship_id, payload
+               FROM archived
+              WHERE event_type = 'RelationshipRevised' AND schema_version = 1
+                AND (actor_id = ANY ($4::text[]) OR (actor_id,payload->>'relationshipId') IN (SELECT * FROM touched))
+                AND (actor_id,payload->>'relationshipId') NOT IN (SELECT actor_id,relationship_id FROM own)
+              ORDER BY actor_id,payload->>'relationshipId',actor_sequence DESC
            ), known AS (
+             SELECT * FROM pinned_edges
+             UNION ALL
              SELECT timeline_id, actor_id, relationship_id, payload FROM own
              UNION ALL
              SELECT at.timeline_id, inherited.actor_id, inherited.relationship_id, at.payload
                FROM inherited
               CROSS JOIN LATERAL (
-                SELECT event.timeline_id, event.payload FROM clockgrove.cognitive_events AS event
+                SELECT event.timeline_id, event.payload FROM cut_events AS event
                  WHERE event.tenant_id = $1 AND event.event_id = inherited.event_id LIMIT 1
               ) AS at
+              WHERE (inherited.actor_id,inherited.relationship_id) NOT IN (SELECT actor_id,relationship_id FROM pinned_edges)
              UNION ALL
              SELECT at.timeline_id, at.actor_id, at.payload->>'relationshipId', at.payload
                FROM clockgrove.due_relationships($1,$2,$3,$11::bigint) AS due(id)
               CROSS JOIN LATERAL (
-                SELECT event.timeline_id, event.actor_id, event.payload FROM clockgrove.cognitive_events AS event
+                SELECT event.timeline_id, event.actor_id, event.payload FROM cut_events AS event
                  WHERE event.tenant_id = $1 AND event.event_id = due.id LIMIT 1
               ) AS at
               WHERE NOT (at.actor_id = ANY ($4::text[]))
@@ -466,7 +477,7 @@ export class PostgreSqlPerceptionStore {
               CROSS JOIN LATERAL (
                 SELECT event.timeline_id, event.payload, event.simulation_time,
                        event.payload->>'previousRevisionId' AS previous_id
-                  FROM clockgrove.cognitive_events AS event
+                  FROM cut_events AS event
                  WHERE event.tenant_id = $1 AND event.event_id = later.previous_id LIMIT 1
               ) AS at
               WHERE later.simulation_time >= $7::bigint
@@ -844,6 +855,9 @@ export class PostgreSqlPerceptionStore {
         // The ID offered, and those of the actor's episodes of the source event, whatever each is.
         `WITH ${namedCognitiveEventsCte(`ARRAY(
            SELECT $4::text
+           UNION ALL
+           SELECT event_id FROM archived WHERE actor_id=$5 AND event_type='EpisodeRecorded'
+             AND payload->>'sourceEventId'=$6
            UNION ALL
            SELECT clockgrove.actor_episodes_of($1, $2, stream.timeline_id, $5, $6)
              FROM (SELECT $3::text UNION ALL SELECT parent_timeline_id FROM cognitive_cut)

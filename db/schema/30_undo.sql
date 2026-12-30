@@ -15,6 +15,7 @@ CREATE TABLE clockgrove.undo_lines (
   out_of_play timestamptz[] DEFAULT '{}' NOT NULL,
   PRIMARY KEY (tenant_id, timeline_id),
   branch boolean NOT NULL DEFAULT false,
+  parent_line bigint,
   FOREIGN KEY (tenant_id, world_id) REFERENCES clockgrove.worlds (tenant_id, world_id)
 );
 
@@ -961,16 +962,35 @@ RETURNS text LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
 $$;
 REVOKE ALL ON FUNCTION clockgrove.undo_persona(text,text,text,text,text,text) FROM PUBLIC;
 
+-- physical_branch_member is caller-only. A ballot needs every human who
+-- still holds the same command membership captured at the cut.
+CREATE FUNCTION clockgrove.undo_members(t text, tl text)
+RETURNS TABLE(tenant_id text, world_id text, timeline_id text, space_id text,
+              principal_id text, membership_id text, persona_id text)
+LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
+  SELECT m.tenant_id, m.world_id, tl, m.space_id, m.principal_id, m.membership_id, m.persona_id
+    FROM clockgrove.timelines l
+    LEFT JOIN clockgrove.fork_manifests f ON (f.tenant_id,f.branch_timeline_id) = (l.tenant_id,l.timeline_id)
+    JOIN clockgrove.world_memberships m ON (m.tenant_id,m.world_id,m.timeline_id) =
+      (l.tenant_id,l.world_id,coalesce(f.parent_timeline_id,tl))
+    CROSS JOIN LATERAL (SELECT f.physical_members #> ARRAY[m.space_id,m.principal_id] AS facts,
+      clockgrove.branch_membership_revoked(t,m.world_id,tl,m.space_id,m.principal_id) AS revoked) pinned
+   WHERE (l.tenant_id,l.timeline_id) = (t,tl) AND l.retired_at IS NULL
+     AND 'world-member' = ANY(m.roles) AND 'runtime:world-command' = ANY(m.grants)
+     AND NOT ('actor' = ANY(m.roles)) AND clockgrove.membership_in_force(m)
+     AND (l.parent_timeline_id IS NULL OR (
+       facts->>'membership' = m.membership_id AND facts->>'persona' = m.persona_id
+       AND facts->'roles' ? 'world-member' AND facts->'grants' ? 'runtime:world-command'
+       AND m.privacy_ceiling->'allowedCategories' ? 'public_scene'
+       AND NOT pinned.revoked))
+$$;
+REVOKE ALL ON FUNCTION clockgrove.undo_members(text,text) FROM PUBLIC;
+
 -- The same electorate before the first order and after the last edit. Only human
 -- members can answer. The document holds canonical nodes, as in expire_idle_worlds.
 CREATE FUNCTION clockgrove.undo_seats(t text, tl text) RETURNS TABLE(player text)
 LANGUAGE sql STABLE SET search_path TO pg_catalog, pg_temp AS $$
-  SELECT DISTINCT member.principal_id FROM (
-    SELECT m.principal_id FROM clockgrove.world_memberships m
-     WHERE (m.tenant_id,m.timeline_id) = (t,tl) AND 'world-member' = ANY(m.roles)
-       AND 'runtime:world-command' = ANY(m.grants) AND NOT ('actor' = ANY(m.roles))
-       AND clockgrove.membership_in_force(m)
-  ) member
+  SELECT DISTINCT member.principal_id FROM clockgrove.undo_members(t,tl) member
   JOIN clockgrove.partition_states s ON (s.tenant_id,s.timeline_id) = (t,tl)
    WHERE jsonb_path_exists(s.document,
       'strict $[1][*] ? (@[0] == "header")[1][1][*]
@@ -1004,10 +1024,8 @@ RETURNS TABLE(player text, persona text) LANGUAGE sql STABLE SET search_path TO 
       WHERE NOT (agreed ? seat.player)
     UNION ALL
     SELECT m.principal_id, m.persona_id FROM (
-      SELECT m.tenant_id, m.world_id, m.timeline_id, m.space_id, m.principal_id, m.membership_id, m.persona_id FROM clockgrove.world_memberships m
-       WHERE origin.saved AND (m.tenant_id, m.world_id, m.timeline_id) = (origin.tenant_id, origin.world_id, origin.timeline_id)
-         AND 'world-member' = ANY(m.roles) AND 'runtime:world-command' = ANY(m.grants)
-         AND NOT ('actor' = ANY(m.roles)) AND clockgrove.membership_in_force(m) AND NOT (agreed ? m.principal_id)
+      SELECT * FROM clockgrove.undo_members(origin.tenant_id, origin.timeline_id) m
+       WHERE origin.saved AND NOT (agreed ? m.principal_id)
     ) m
      -- As in player_worlds, leaving keeps membership but ends play. A later leave
      -- still needs consent through the undo_points branch above.

@@ -140,3 +140,40 @@ it("undoes live before materialization and unwinds only the copy's acts", async 
     });
   });
 });
+
+it("waits for an idle inherited voter on return to a saved point", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const world = await visitorFixture(fixture);
+    const { sql, submit, target, identity } = world;
+    const fork = await visitorFork(fixture, world);
+    await submit("join");
+    await sql(`INSERT INTO clockgrove.tenant_principals(tenant_id,principal_id) VALUES ('${target.tenantId}','alice');
+ INSERT INTO clockgrove.world_memberships(tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+ SELECT tenant_id,world_id,timeline_id,space_id,'alice','alice-member','alice-persona',ARRAY['member'],ARRAY['runtime:world-command','runtime:world-observe'],privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id='reader'`);
+    expect(
+      (
+        await submit("alice-join", undefined, null, {
+          principalId: decodeOpaqueId("alice", "PrincipalId"),
+          worldMembershipId: decodeOpaqueId("alice-member", "WorldMembershipId"),
+          personaId: decodeOpaqueId("alice-persona", "WorldPersonaId"),
+        })
+      ).value.status,
+    ).toBe("committed");
+    await sql(
+      "UPDATE clockgrove.world_memberships SET roles=ARRAY['world-member'] WHERE principal_id='alice'",
+    );
+    await settleVisitorRules(
+      fixture,
+      world,
+      BigInt(await sql("SELECT max(partition_sequence) FROM clockgrove.events")),
+    );
+    const copy = await fork("ballot");
+    const timelineId = await playCopy(fixture, world, copy.branchTimelineId);
+    const act = (kind: "undo-save" | "undo-return") =>
+      submit(kind, { action: { kind } }, null, identity, "visitor.commons", timelineId);
+    expect((await act("undo-save")).value).toMatchObject({ saved: true });
+    expect((await act("undo-return")).value).toMatchObject({
+      refusal: { code: "agreement-needed" },
+    });
+  });
+});

@@ -22,7 +22,7 @@ import {
   type EventId,
 } from "@clockgrove/contracts";
 
-import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
+import { COGNITIVE_OVERLAY_CTE, cutEventsCte } from "./postgres-cognitive-overlay.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
 
@@ -431,10 +431,10 @@ export class PostgreSqlDecisionCognitionReader {
     items: ReturnType<typeof pageOf>["items"],
   ): Promise<readonly DecisionCognitionRevision[]> {
     const stored = await this.client.query(
-      `SELECT revision.event_id, revision.schema_version, revision.payload
+      `WITH ${cutEventsCte("$8")} SELECT revision.event_id, revision.schema_version, revision.payload
          FROM unnest($5::text[], $6::integer[]) AS wanted (belief_id, revision)
         CROSS JOIN unnest($3::text[], $7::bigint[]) AS visible (timeline_id, through_sequence)
-         JOIN clockgrove.cognitive_events AS revision
+         JOIN cut_events AS revision
            ON revision.tenant_id = $1 AND revision.world_id = $2
           AND revision.timeline_id = visible.timeline_id
           AND revision.actor_sequence <= visible.through_sequence
@@ -450,6 +450,7 @@ export class PostgreSqlDecisionCognitionReader {
         items.map((item) => item.read.beliefId),
         items.map((item) => item.revision),
         visible.throughSequences,
+        scope.timelineId,
       ],
     );
     const byKey = new Map<string, Row>();
@@ -550,10 +551,10 @@ export class PostgreSqlDecisionCognitionReader {
   ): Promise<readonly Row[]> {
     if (eventIds.length === 0) return [];
     const result = await this.client.query(
-      `SELECT event.event_id, event.schema_version,
+      `WITH ${cutEventsCte("$7")} SELECT event.event_id, event.schema_version,
               event.simulation_time::text AS simulation_time, event.payload,
               EXISTS (
-                SELECT 1 FROM clockgrove.cognitive_events AS accessibility
+                SELECT 1 FROM cut_events AS accessibility
                 JOIN unnest($3::text[], $6::bigint[]) AS access_scope (timeline_id, through_sequence)
                   ON accessibility.timeline_id = access_scope.timeline_id
                  AND accessibility.actor_sequence <= access_scope.through_sequence
@@ -564,7 +565,7 @@ export class PostgreSqlDecisionCognitionReader {
                  AND accessibility.payload->>'episodeId' = event.payload->>'episodeId'
                  AND accessibility.payload->>'accessibility' = 'inaccessible'
               ) AS inaccessible
-         FROM clockgrove.cognitive_events AS event
+         FROM cut_events AS event
          JOIN unnest($3::text[], $6::bigint[]) AS visible (timeline_id, through_sequence)
            ON event.timeline_id = visible.timeline_id
           AND event.actor_sequence <= visible.through_sequence
@@ -577,6 +578,7 @@ export class PostgreSqlDecisionCognitionReader {
         eventIds,
         type,
         visible.throughSequences,
+        scope.timelineId,
       ],
     );
     return result.rows as Row[];
