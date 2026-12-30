@@ -4,7 +4,7 @@ import { type CarryingMap, visitorFactRecord } from "./loads.js";
 import type { VisitorMap } from "./map.js";
 import { factInWords } from "./plain-facts.js";
 import { visitorSpace } from "./rooms.js";
-import { placeElementFacts } from "./sensed-facts.js";
+import { declaredFacts, placeElementFacts } from "./sensed-facts.js";
 
 function exposure(policy: CarryingMap, state: WorldState, id: string) {
   const sky = visitorFactRecord(policy, id, "sky");
@@ -81,6 +81,20 @@ function conditions(
         ]
       : [water.value];
     conditions.push({ fact: "water", value: water.value, words: water.words, values });
+  }
+  for (const { fact, value, words } of declaredFacts(
+    policy,
+    id,
+    {
+      weather: ["sight"],
+      ground: ["sight"],
+      grip: ["sight"],
+      passages: ["sight"],
+      footing: ["sight"],
+    },
+    ["sight"],
+  )) {
+    if (typeof value === "string") conditions.push({ fact, value, words, values: [value] });
   }
   return conditions;
 }

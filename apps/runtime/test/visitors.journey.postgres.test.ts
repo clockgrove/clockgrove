@@ -164,6 +164,22 @@ it("visits the lighthouse through authenticated commands and looks after reconne
       inventory: [],
       spaceId: "beacon.gallery",
       light: "ambient",
+      visibleFacts: [
+        {
+          subject: "here",
+          fact: "light",
+          value: "bright",
+          words: "It is day. The light is bright.",
+          senses: ["sight"],
+        },
+        {
+          subject: "here",
+          fact: "sky",
+          value: "clear",
+          words: "The sky is open overhead.",
+          senses: ["sight"],
+        },
+      ],
       moves: 1,
       name: "Chart gallery",
       description: "A brass rail holds old charts flat against the sea breeze.",

@@ -19,7 +19,7 @@ import type { VisitorObserver } from "./knowledge.js";
 import type { LivingScene } from "./living-look.js";
 import { type CarryingMap, VISITOR_BODY_KIND, visitorFactRecord } from "./loads.js";
 import { factInWords } from "./plain-facts.js";
-import { archetype, containerOpen } from "./possessions.js";
+import { archetype, ceilingOf, containerOpen } from "./possessions.js";
 import { sensedElements } from "./sensed-facts.js";
 import { ALTERED } from "./thing-readings.js";
 import { type Item, visitorHandle, visitorItemById } from "./things.js";
@@ -127,6 +127,8 @@ function states(policy: Policy, state: WorldState, item: Item, thing: WorldEntit
     tell("count", counts, countInWords(count), amountInWords(kind, count));
   }
   if (isCharacter(thing)) {
+    for (const trait of visibleTraits(policy, thing.archetypeId))
+      tell(trait.fact, [trait.value], trait.value, trait.words);
     const activity =
       thing.movement?.status === "active"
         ? "walking"
@@ -167,7 +169,8 @@ function states(policy: Policy, state: WorldState, item: Item, thing: WorldEntit
     const lid = containerOpen(policy.mobility, thing) ? "open" : "closed";
     tell("lid", ["open", "closed"], lid, `It is ${lid}.`);
   }
-  for (const fact of ["size", "material", "moves", "bears"]) {
+  const placed = ceilingOf(policy, thing.archetypeId) === "anchored" ? ["heldBy", "restsOn"] : [];
+  for (const fact of ["size", "material", "moves", "bears", ...placed]) {
     const raw =
       fact === "material"
         ? (thing.physics?.material ?? visitorFactRecord(policy, thing.partOf ?? id, fact)?.value)
@@ -245,9 +248,9 @@ export function thingVocabulary(policy: Policy, state: WorldState): Record<strin
 }
 
 /** Standing body traits are shared by the visitor role in this pack. */
-export function visibleTraits(policy: CarryingMap) {
+export function visibleTraits(policy: CarryingMap, subject: string = VISITOR_BODY_KIND) {
   return ["hands", "reach", "strength", "height"].flatMap((fact) => {
-    const record = visitorFactRecord(policy, VISITOR_BODY_KIND, fact);
+    const record = visitorFactRecord(policy, subject, fact);
     if (record?.secret || (typeof record?.value !== "number" && typeof record?.value !== "string"))
       return [];
     const { value, words } = factInWords(fact, record.value);
