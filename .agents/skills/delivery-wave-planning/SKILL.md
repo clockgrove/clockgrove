@@ -20,7 +20,7 @@ These win over this page.
 
 - **Track:** Waves 6–9 are the active plans; Wave 9 is the open-source GA release. Clockgrove is an engine developers run themselves, never a hosted service.
 - **A wave** is a substantial, mostly sequential workstream with many Objectives and full exit obligations. It is a qualification boundary, not a sprint.
-- **An Objective** is one complete, testable capability with one owner and a declared acceptance surface. The `pendulum:objective` label goes only on new product work from a wave plan. Gaps, regressions, maintenance, amendments and re-qualification are plain `Bug`, `Task` or `Feature` issues.
+- **An Objective** is one complete, testable capability with one owner and a declared acceptance surface. The `pendulum:objective` label marks work Pendulum builds: features, bugs, regressions, maintenance and cleanup alike. Only very small fixes, plan amendments and qualification runs are done directly.
 - **Work packets** (`RW-xxxx` in each plan) describe responsibility and dependencies. They feed Objective planning; they are not one Objective each.
 - **GitHub is the live status.** Issues and PRs hold scheduling, scope and evidence. Plans describe contracts and order, never status.
 
@@ -34,9 +34,10 @@ Write product intent, not an implementation plan. Include:
 - the invariants it must keep;
 - its prerequisites, each already on `main`;
 - links to the canonical sources;
+- for engine work, three unlike worlds that would use it. Its tests use small packs, and what only one world needs goes in that world's pack;
 - open questions only for real ambiguity.
 
-Leave out likely files, Work Item splits, test design and evidence layouts; they go stale. Set native type and one priority as `AGENTS.md` requires. Put every decision in the issue body before applying the label.
+Put what you found in the issue's `## Context`: the file and line, the measurement, the failing test. Leave out Work Item splits, test design and evidence layouts; they go stale. The `pendulum-file` skill has the rest: how to cut the work, and the fresh check against the code before several start. Set native type and one priority as `AGENTS.md` requires. Put every decision in the issue body before applying the label.
 
 ## Readiness
 

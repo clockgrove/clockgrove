@@ -22,7 +22,7 @@ Search existing issues, then file one with the matching form. The [delivery reco
 
 - Each issue has a native type: `Feature` for a product capability, `Task` for maintenance, investigation or qualification, `Bug` for a standalone defect. Labels never classify.
 - Each open issue has exactly one priority label: `P0`, `P1` or `P2`.
-- The Objective form and the `pendulum:objective` label are only for new product work from a wave plan; maintainers apply the label. Everything else is a plain `Bug`, `Task` or `Feature` issue.
+- The Objective form and the `pendulum:objective` label are for work Pendulum builds; maintainers apply the label. File anything else as a plain `Bug`, `Task` or `Feature` issue.
 
 ## Pull requests
 
