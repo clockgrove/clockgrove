@@ -13,7 +13,13 @@ import {
 
 import { NO_CALL } from "./character-talk.js";
 import { type MadeSound, type Recordings, type SoundCache, soundShelf } from "./sound-shelf.js";
-import { countCall, holdSpaceCall, type JobCalls, type SpaceCaller } from "./space-spend.js";
+import {
+  BOARD_CALLS,
+  countCall,
+  holdSpaceCall,
+  type JobCalls,
+  type SpaceCaller,
+} from "./space-spend.js";
 
 type Connection = <T>(run: (client: PostgreSqlClient) => Promise<T>) => Promise<T>;
 
@@ -36,7 +42,7 @@ export interface MediaRequest {
   readonly moment: string;
   readonly limitMicrousd: number;
   readonly automatic: boolean;
-  /** The provider calls the job may make; one when absent. */
+  /** The provider calls the job may make with its reader still to try on the board; one when absent. */
   readonly calls?: JobCalls;
   readonly collect?: boolean;
   /** Recheck the same holder's access to this moment, including after a long job. */
@@ -170,13 +176,18 @@ export function worldMediaStore(
     if (!dispatch) return { status: "refused" };
     // A shelf read precedes any spend. Only an interrupted command has unknown cost.
     let bill: MediaBill = { spentMicrousd: 0 };
+    const cold = request.calls;
+    const asked =
+      cold && admission.qualified
+        ? { least: cold.least - BOARD_CALLS.least, most: cold.most - BOARD_CALLS.most }
+        : cold;
     const hold =
       spender &&
       (await holdSpaceCall({
         ...spender,
         connect,
         source: "media",
-        ...(request.calls && { calls: request.calls }),
+        ...(asked && { calls: asked }),
       }));
     if (hold?.admitted === false) {
       await (shelf

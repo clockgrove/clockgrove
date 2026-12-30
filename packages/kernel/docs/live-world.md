@@ -87,6 +87,9 @@ restarts only. PostgreSQL stores these rows, with the header in the partition's 
   | `lifecycle` | `lifecycle.entries` | `objectId` |
   | `household` | `lifecycle.households` | the name itself |
   | `lineage` | `lifecycle.lineage` | `objectId` |
+  | `fuel` | `elements.fuels` | the thing's id |
+  | `reading` | `elements.things` | the thing's id |
+  | `mass` | `elements.masses` | the thing's id |
   | `asset-binding` | `assetBindings` | `bindingId` |
   | `surface-carried` | `surfaces.carried` | `JSON.stringify([objectId, channel])` |
   | `visitor` | `visitors` | `JSON.stringify([principalId, worldMembershipId, personaId])` |
@@ -151,7 +154,11 @@ it from scratch. `live.stateHash` keeps it running: the store's fingerprint with
 digest replaced by the digest of that row without the private members, so reading it hashes one
 row. The simulator and application record the same value. The header retains at most two household
 names, preserving the recorded reference worlds. Larger rosters use keyed rows, even when a place
-sees only one home. Partition and replay verification also accept the original inline fingerprint.
+sees only one home. In the same way the header holds at most 32 materials, and a world with more has
+`fuel`, `reading` and `mass` rows. A migration gave stored partitions this layout
+([ADR](../../../docs/adr/clockgrove-adr-sql-canonical-encoder.md)), so a partition in another one is
+refused. Replays, branch manifests and snapshots recorded before it can't be rewritten, so checking
+them also accepts the fingerprint with both inline.
 A partition state stored before #1964 carries the SHA-256 of the canonical bytes of its physical
 part; `worldStateHashMatches` still accepts that form, and its next command records the new one.
 

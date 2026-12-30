@@ -17,7 +17,7 @@ import { turnNarrator } from "@clockgrove/contracts/client";
 import { broughtObjectId } from "@clockgrove/kernel";
 import { readCapped } from "./player-media.js";
 import { type Recordings, sendWithSounds, splitSounds } from "./sound-shelf.js";
-import type { JobCalls } from "./space-spend.js";
+import { BOARD_CALLS, type JobCalls } from "./space-spend.js";
 import type { RuntimeScope } from "./types.js";
 import type { MediaRequest, Outcome, ShelfPrivacy, worldMediaStore } from "./world-media-store.js";
 
@@ -263,11 +263,13 @@ const LINES = new Set(["text", "description"]);
 const NAMES = new Set(["name", "holder"]);
 /**
  * The provider calls a paid job may make, which the factory holds it to. A picture tries its reader on
- * a board, paints and reads back, each reading once more if it fails. A play speaks and checks each
+ * a board, paints and reads back, each reading once more if it fails. The store takes the board's off for
+ * a reader that has passed it. A play speaks and checks each
  * piece of its words, once more if one was misheard, and makes the sounds its set lacks.
  */
 function jobCalls(turn: Turn, pictures: number, audio: boolean, making: object): JobCalls {
-  if (!audio) return { least: 1 + 2 * pictures, most: 2 + 3 * pictures };
+  if (!audio)
+    return { least: BOARD_CALLS.least + 2 * pictures, most: BOARD_CALLS.most + 3 * pictures };
   // At most 16 sounds in a memory (`radio/memory.ts`).
   if (turn.memory) return { least: 1, most: 16 };
   const { maxMicrousd } = (making as { speech?: { maxMicrousd?: number } }).speech ?? {};

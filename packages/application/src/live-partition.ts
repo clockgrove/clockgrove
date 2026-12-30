@@ -72,29 +72,9 @@ export class LivePartition {
   /** The place the open act was given, until its rows are written or put back. */
   #place: LivePlace<WorldState> | undefined;
 
-  /** Tables whose rows an older layout keeps in the stored header, until an act stores them. */
-  #unstored: ReadonlySet<string>;
-
   /** `document` is a partition as decoded and verified; its world goes live with its first act. */
   constructor(document: PartitionStateDocument) {
     this.#document = document;
-    this.#unstored = new Set(document.unstored);
-  }
-
-  /** The live world's rows an older layout keeps in the stored header, to store with the new one. */
-  #moved(world: LiveWorld): readonly EncodedStateRow[] {
-    return this.#unstored.size === 0
-      ? []
-      : [...world.rows()].flatMap(([table, key, row]) =>
-          this.#unstored.has(table) ? [putRow(table, key, row)] : [],
-        );
-  }
-
-  /** The same rows of a world that is not live. */
-  #movedOf(state: WorldState): readonly EncodedStateRow[] {
-    return this.#unstored.size === 0
-      ? []
-      : encodePartitionRows(state).rows.filter(({ table }) => this.#unstored.has(table));
   }
 
   /** The partition as it stands; it stays that when the partition moves on. Its `state` is put
@@ -212,12 +192,9 @@ export class LivePartition {
         schedules: stored.schedules,
       },
       rowChanges: {
-        put: [
-          ...changed.flatMap(({ table, key, after }) =>
-            after === undefined || this.#unstored.has(table) ? [] : [putRow(table, key, after)],
-          ),
-          ...this.#moved(world),
-        ],
+        put: changed.flatMap(({ table, key, after }) =>
+          after === undefined ? [] : [putRow(table, key, after)],
+        ),
         removed: changed.flatMap(({ table, key, after }) =>
           after === undefined ? [{ table, key }] : [],
         ),
@@ -289,7 +266,7 @@ export class LivePartition {
       this.#amended = amended;
       return {
         state: encodePartitionState(amended),
-        rowChanges: { put: this.#movedOf(amended.state), removed: [] },
+        rowChanges: { put: [], removed: [] },
       };
     }
     if (this.#next === undefined) throw new TypeError("no act on a live world to amend");
@@ -333,10 +310,7 @@ export class LivePartition {
   unchanged(): LivePartitionCommit {
     this.#release();
     return this.#world === undefined
-      ? {
-          state: encodePartitionState(this.#document),
-          rowChanges: { put: this.#movedOf(this.#document.state), removed: [] },
-        }
+      ? { state: encodePartitionState(this.#document), rowChanges: { put: [], removed: [] } }
       : this.encode(this.#document, true);
   }
 
@@ -353,7 +327,6 @@ export class LivePartition {
     this.#next = undefined;
     if (kept) {
       hold?.keep();
-      this.#unstored = new Set();
       if (next !== undefined) this.#document = this.#beside(next);
       if (amended !== undefined) this.#document = amended;
       return;

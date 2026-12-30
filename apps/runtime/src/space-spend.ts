@@ -26,6 +26,9 @@ export interface JobCalls {
   readonly most: number;
 }
 
+/** The calls of `JobCalls` that try a picture's reader on a board: one, and another if it fails. */
+export const BOARD_CALLS: JobCalls = { least: 1, most: 2 };
+
 export type Usage = TalkUsage;
 /** What a call that may have reached its provider without a receipt settles at. */
 export const UNKNOWN_CALL: Usage = { calls: 1, inputTokens: null, outputTokens: null };

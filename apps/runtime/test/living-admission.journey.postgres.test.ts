@@ -1,7 +1,7 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
 // test-seconds: 12
-// test-claim: A private world's character choice, background call and picture are each counted by feature and spend one town budget, with every provider call of a picture's job held and counted, and that budget, a restricted mode and a refusing hook each stop all three before a provider is asked.
+// test-claim: A private world's character choice, background call and picture are each counted by feature and spend one town budget, with every provider call of a picture's job held and counted and none held for a reader that needs no trial, and that budget, a restricted mode and a refusing hook each stop all three before a provider is asked.
 import type { ShadowDecider } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { ScriptedDecider } from "@clockgrove/model-gateway";
@@ -70,17 +70,23 @@ it("holds a private world's own calls to its town's mode, budget and hook", asyn
     return picked.status === "failed" ? picked.code : picked.label;
   };
   const driver = utilityDriver(env, connect, provider)!;
-  // A picture's job makes three provider calls, and up to five when a reading fails.
-  const paint = vi.fn(async (..._admitted: unknown[]) => ({
+  // A picture's job makes three provider calls, and up to five when a reading fails. The first is a
+  // board its reader is tried on, which a painting whose reader has passed it leaves out.
+  const readerModel = "reader.test";
+  const paint = vi.fn(async (...[, qualified]: unknown[]) => ({
     frame: new Uint8Array([1]),
     spentMicrousd: 40,
-    calls: 3,
+    calls: qualified ? 2 : 3,
+    reader: readerModel,
+    qualifiedReader: readerModel,
   }));
   const store = worldMediaStore(connect, scope, 100_000, undefined, {
     scope,
     usageSecret: env.USAGE_WEBHOOK_SECRET,
   });
-  const picture = async () => {
+  const scene = { place: "Hall", light: "day", people: [], things: [], exits: [] } as never;
+  const shelf = { personal: false, personas: [], things: [], scene, readerModel };
+  const picture = async (kept?: typeof shelf) => {
     const outcome = await store(
       {
         holder: "player",
@@ -89,6 +95,7 @@ it("holds a private world's own calls to its town's mode, budget and hook", asyn
         limitMicrousd: 100,
         automatic: false,
         calls: { least: 3, most: 5 },
+        ...(kept && { shelf: kept }),
         allowed: async () => true,
       },
       paint,
@@ -179,4 +186,16 @@ it("holds a private world's own calls to its town's mode, budget and hook", asyn
     "consolidation 1 10, media-picture 6 80, utility 1 10",
     "held 0",
   ]);
+
+  // Nine calls are spent, and a painting that tries its reader first makes it twelve. Two left can't
+  // finish another such, but can one whose reader has passed.
+  await sql(`UPDATE clockgrove.usage_admission_hooks SET url = NULL;
+    UPDATE clockgrove.usage_budgets SET max_quantity = 14`);
+  expect([await picture(shelf), await picture(), await picture(shelf)]).toEqual([
+    "made",
+    "usage_budget_exhausted",
+    "made",
+  ]);
+  expect(paint.mock.calls.slice(2).map(([, , , limitCalls]) => limitCalls)).toEqual([5, 2]);
+  expect(await held()).toBe("held 0");
 }, 60_000);

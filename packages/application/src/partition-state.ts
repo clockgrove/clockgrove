@@ -4,6 +4,7 @@ import type { ScheduledItem, ScheduleQueue, WorldScheduledPayload } from "@clock
 import {
   canonicalBytes,
   canonicalDocument,
+  canonicalSerialize,
   createScheduleQueue,
   RowStoreError,
   recordedFingerprints,
@@ -36,8 +37,6 @@ export interface PartitionStateDocument {
   readonly state: WorldState;
   readonly schedules: ScheduleQueue<WorldScheduledPayload>;
   readonly randomState: string;
-  /** The tables this state's rows go to that its stored form keeps in the header: an older layout. */
-  readonly unstored?: readonly string[];
 }
 
 /** One scheduled occurrence as stored: its indexed fields and the typed canonical node of the item. */
@@ -126,7 +125,9 @@ export function legacyWorldStateHash(state: WorldState): string {
 }
 
 /**
- * Whether `state` has the recorded hash: its state hash; for a hash recorded before issue 1964, the
+ * Whether `state` has the recorded hash: its state hash; for one an immutable record (a branch's
+ * manifest, a snapshot) took of an older row layout, the fingerprint of that layout, which no upgrade
+ * can record again; for a hash recorded before issue 1964, the
  * SHA-256 of its physical part; for one recorded before issue 483, the hash of the whole state when it
  * holds the cognition that hash covered.
  */
@@ -447,9 +448,10 @@ export function decodeStoredPartitionDocument(stored: Omit<EncodedPartitionState
     throw error;
   }
   verifyDecodedState(state, stored);
-  const rowed = body.rowed as readonly string[];
-  const unstored = rowedTables(state).filter((table) => !rowed.includes(table));
-  return { state, randomState, schedulesHash, ...(unstored.length && { unstored }) };
+  // An act writes only the rows it changes, so one on another layout would lose what it left behind.
+  if (canonicalSerialize(rowedTables(state)) !== canonicalSerialize(body.rowed))
+    throw new PartitionStateIntegrityError("malformed-document");
+  return { state, randomState, schedulesHash };
 }
 
 /**
@@ -472,7 +474,7 @@ export function resumePartitionState(
   rows: readonly EncodedScheduleItem[],
   cognition?: EncodedPartitionCognition,
 ): PartitionStateDocument {
-  const { state, randomState, schedulesHash, unstored } = decoded;
+  const { state, randomState, schedulesHash } = decoded;
   const legacy = state.scriptedCognition !== undefined;
   let schedules: ScheduleQueue<WorldScheduledPayload>;
   try {
@@ -488,7 +490,6 @@ export function resumePartitionState(
     state: legacy ? state : joinPartitionCognition(state, cognition),
     schedules: plainValue(schedules) as ScheduleQueue<WorldScheduledPayload>,
     randomState,
-    ...(unstored && { unstored }),
   };
 }
 

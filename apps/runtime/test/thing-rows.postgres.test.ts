@@ -3,6 +3,8 @@
 // test-seconds: 20
 // test-claim: an act in a kept world of materials writes the same bytes, undo images too, at 128, 1,280, 12,800 and 50,000 things, and puts no whole state together
 import {
+  decodePartitionState,
+  encodePartitionState,
   executeWorldCommand,
   type JournalPostCommitNotifier,
   LivePartition,
@@ -63,7 +65,10 @@ async function actAt(size: number): Promise<string[]> {
     const provisioned = await provisionTestWorld(fixture, world, PRINCIPAL);
     const { partitionId } = provisioned.partition.route;
     const sql = truthOf(fixture);
-    const { state, stored, materials } = withMaterials(world, grownWorld(world, size).state);
+    const grown = grownWorld(world, size);
+    const state = withMaterials(grown.state);
+    const stored = encodePartitionState({ ...decodePartitionState(grown.stored), state });
+    const materials = state.elements!.fuels.length;
     await sql(`SET session_replication_role = replica; ${replaceStoredState(partitionId, stored)}`);
     await sql(`INSERT INTO clockgrove.undo_lines (tenant_id, world_id, timeline_id)
       SELECT tenant_id, world_id, timeline_id FROM clockgrove.timelines`);
@@ -79,8 +84,7 @@ async function actAt(size: number): Promise<string[]> {
           commandRequest(provisioned, settleLamp(world, PRINCIPAL, id, x, revision)),
           { journal, behavior: provisioned.behavior },
         );
-      // The first act reads the place, makes its world live and gives its materials rows; the next
-      // finds it so.
+      // The first act reads the place and makes its world live; the next finds it so.
       expect((await settle("settle-lamp-1", "305", state.revision)).value).toMatchObject({
         status: "committed",
       });
