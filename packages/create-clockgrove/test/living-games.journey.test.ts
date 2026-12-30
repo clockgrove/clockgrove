@@ -1,6 +1,6 @@
 // test-tier: 1 (30s)
 // test-reason: Starts an installed package
-// test-seconds: 20
+// test-seconds: 26
 // test-claim: The installed text guide builds, wins, replays and stages games privately, including the assistant's five task answers.
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
