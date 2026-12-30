@@ -2,11 +2,11 @@ import {
   amountInWords,
   amountKind,
   countInWords,
-  FACT_POURABLES,
   findEntity,
   isCharacter,
   lifecycleForKind,
   ownerOf,
+  pourRules,
   type WorldBehaviorPolicy,
   type WorldEntity,
   type WorldState,
@@ -41,7 +41,14 @@ const levels = ["empty", "partly full", "full"];
 const level = (quantity: number, capacity: number) =>
   quantity === 0 ? "empty" : quantity === capacity ? "full" : "partly full";
 
-function states(policy: Policy, state: WorldState, item: Item, thing: WorldEntity, view?: View) {
+function states(
+  policy: Policy,
+  state: WorldState,
+  item: Item,
+  thing: WorldEntity,
+  target: View | { contents: readonly string[] },
+) {
+  const view = "scene" in target ? target : undefined;
   const id = thing.objectId;
   const facts: Reading[] = [];
   const vocabulary: Vocabulary = {};
@@ -111,7 +118,12 @@ function states(policy: Policy, state: WorldState, item: Item, thing: WorldEntit
       );
       if (!other && fuel?.capacity) {
         const holds = readings.find((r) => r.fact === "holds");
-        tell("holds", ["nothing", ...FACT_POURABLES], element.holds ?? "nothing", holds?.words);
+        tell(
+          "holds",
+          "contents" in target ? target.contents : [],
+          element.holds ?? "nothing",
+          holds?.words,
+        );
         const amount = level(element.amount ?? 0, fuel.capacity);
         tell("amount", levels, amount, `It is ${amount}.`);
       }
@@ -239,10 +251,11 @@ export function visibleThings(
 
 /** The pack uses authored ids even for objects whose visitor handles are opaque. */
 export function thingVocabulary(policy: Policy, state: WorldState): Record<string, Vocabulary> {
+  const contents = ["nothing", ...Object.keys(pourRules(state.elements))];
   return Object.fromEntries(
     policy.entities.map((item) => {
       const thing = findEntity(state.entities, item.id);
-      return [item.id, thing ? states(policy, state, item, thing).vocabulary : {}];
+      return [item.id, thing ? states(policy, state, item, thing, { contents }).vocabulary : {}];
     }),
   );
 }

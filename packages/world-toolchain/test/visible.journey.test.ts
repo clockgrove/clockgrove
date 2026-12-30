@@ -14,7 +14,7 @@ import { newcomerTurns } from "../../kernel/src/visitor/living-turn.js";
 import { runCommand } from "../../simulator/cli/args.js";
 import { readPackDirectory } from "../../simulator/cli/pack-source.js";
 import { type Json, sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
-import { writePack } from "../../simulator/test/fixtures/winnability.js";
+import { pinVisitorSeed, writePack } from "../../simulator/test/fixtures/winnability.js";
 import { decodeResource, encodeResource } from "../../world-pack-sdk/src/index.js";
 import { livingCommands } from "../src/living-checks.js";
 import { visitorPack } from "../src/visitor-pack.js";
@@ -230,6 +230,12 @@ it("reads ownership and amount kinds for newcomer scenes", async () => {
   const path = "policies/behavior.json";
   const behavior = decodeResource(files.resources[path]!, path) as Json;
   const subject = "tallowmere.oak";
+  behavior.policy.amounts.pours = [{ id: "syrup", wets: true, burns: false, extinguishes: false }];
+  manifest.facts = [
+    { subject, fact: "amount", value: 1, status: "confirmed" },
+    { subject, fact: "capacity", value: 2, status: "confirmed" },
+    { subject, fact: "holds", value: "syrup", status: "confirmed" },
+  ];
   behavior.policy.ownership = {
     schemaVersion: 1,
     belongings: [{ objectId: subject, owner: null }],
@@ -238,10 +244,17 @@ it("reads ownership and amount kinds for newcomer scenes", async () => {
   manifest.policies.find((item: Json) => item.path === path).sha256 = await sha256Hex(
     resources[path],
   );
-  await writePack(dir, { manifest, resources, dependencyArtifacts: [] });
+  await writePack(dir, await pinVisitorSeed({ manifest, resources, dependencyArtifacts: [] }));
+  const commands = livingCommands(new Map(), async () => {
+    throw Error("unexpected walkthrough");
+  });
+  expect((await runCommand(["pack", "visible", "--pack", dir], commands)).result).toMatchObject({
+    things: { [subject]: { holds: ["nothing", "water", "oil", "grain", "syrup"] } },
+  });
   const seen = look(await visitorPack(dir), "tallowmere.yard");
   expect(seen.visibleFacts).toEqual(
     expect.arrayContaining([
+      expect.objectContaining({ subject, fact: "holds", value: "syrup", words: "It holds syrup." }),
       expect.objectContaining({ subject, fact: "owner", value: "everyone" }),
       expect.objectContaining({ subject, fact: "count", value: "a few" }),
     ]),
