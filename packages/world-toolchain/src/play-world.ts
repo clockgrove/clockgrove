@@ -13,6 +13,7 @@ import {
   LivePartition,
   type LockedPartitionState,
   type PartitionStateDocument,
+  previewGame,
   RefereePrepared,
   sensesOf,
   type TimelineClockPolicy,
@@ -49,6 +50,7 @@ import {
   VISITOR_POLICY_TYPE,
 } from "../../world-pack-sdk/src/index.js";
 
+import { type Accounts, accountEvidence, noteAccounts } from "./play-account.js";
 import type { PlayBranches } from "./play-branches.js";
 
 import { type PlayRuleState, playRules } from "./play-rules.js";
@@ -57,6 +59,7 @@ import type { seating } from "./play-starters.js";
 import { hear, remember } from "./play-words.js";
 
 export interface Position {
+  accounts?: Accounts;
   words?: Record<number, string[]>;
   seating: ReturnType<typeof seating>;
   rules?: PlayRuleState;
@@ -161,6 +164,10 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
     visitorFactsFor: async () => pack.facts,
   };
 
+  const questions =
+    policy.notebook && policy.games?.some((g) => g.question)
+      ? { ...policy, ...(pack.facts && { facts: pack.facts }) }
+      : undefined;
   const words = new Set(policy.fastenings?.flatMap((f) => (f.word ? [f.word] : [])));
   async function submit(
     before: Position,
@@ -170,10 +177,25 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
     roles: readonly string[],
     branches?: PlayBranches,
     warningActHash?: string,
+    inspect?: (offers: readonly VisitorOffer[]) => void,
   ) {
     const identity = person(player, before);
     const memberships = new Map(before.seating.map((s) => [s.persona, s.roles]));
-    const knowledge: Pick<Position, "words"> = before.words ? { words: before.words } : {};
+    const knowledge: Pick<Position, "words" | "accounts"> = {
+      ...(before.words && { words: before.words }),
+      ...(before.accounts && { accounts: before.accounts }),
+    };
+    const action = "action" in payload && payload.action;
+    const instance =
+      action &&
+      typeof action === "object" &&
+      "kind" in action &&
+      action.kind === "game-account" &&
+      "gameId" in action
+        ? before.document.state.games?.open.find((g) => g.gameId === action.gameId)
+        : undefined;
+    const question = instance && policy.games?.find((g) => g.id === instance.game);
+    const evidence = question && accountEvidence(before, player, question);
     const seats = words.size
       ? new Map(before.seating.map((seat, index) => [seat.persona, index + 1]))
       : undefined;
@@ -243,6 +265,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
     const visitors = visitorsOf(before.document.state);
     const here = visitors.body(identity)?.spaceId;
     const runtime: DueWorkPorts = {
+      ...(evidence && { accountEvidence: evidence }),
       ...(type === "visitor.referee" && {
         referee: {
           alias: "local",
@@ -293,7 +316,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
               ? bodies.filter((body) => body.spaceId === anchor && body.personaId === to.personaId)
               : [];
           const recipient = local.length === 1 ? local[0] : undefined;
-          const append = step({
+          const locked: LockedPartitionState = {
             ...(branches && { exploreOutcome: branches.pick }),
             document,
             ...(!snapshot && { live }),
@@ -326,12 +349,32 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
                 .filter((body) => body.spaceId === anchor && body.personaId !== identity.personaId)
                 .map((body) => body.personaId),
             },
-          });
+          };
+          const body = visitors.body(identity);
+          if (inspect && body && request.route) {
+            const preview = previewGame(
+              [{ ...request, route: request.route }, locked, installed, behavior!],
+              document,
+              body,
+              (id) => ({ id, name: id }),
+            );
+            if (preview.offers) inspect(preview.offers);
+          }
+          const append = step(locked);
           live.settle(append.state !== undefined);
           if (snapshot && append.state)
             live = new LivePartition(decodePartitionState(append.state));
           if (append.outcome === "committed") {
             for (const event of append.events) {
+              if (questions)
+                noteAccounts(
+                  knowledge,
+                  questions,
+                  live.document.state,
+                  perception,
+                  request.command.commandId,
+                  event,
+                );
               if (seats)
                 hear(
                   knowledge,
@@ -492,20 +535,50 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
 
   // Stop at the same preparation boundary as the words client. There is no
   // referee journal or provider here. Keep only this expansion's menus.
+  const typedMenus = new WeakMap<Position, Set<number>>();
   const menus = new WeakMap<Position, Map<number, readonly VisitorOffer[]>>();
   async function menu(
     position: Position,
     player: number,
     roles: readonly string[] = GUEST_PLAYER_ROLES,
+    includeShoves = false,
   ) {
     const cache = menus.get(position) ?? new Map<number, readonly VisitorOffer[]>();
-    if (cache.has(player)) return cache.get(player);
+    if (cache.has(player) && (!includeShoves || typedMenus.get(position)?.has(player)))
+      return cache.get(player);
+    let typed: readonly VisitorOffer[] | undefined;
     try {
-      await act(position, player, "visitor.referee", { action: "What now?" }, roles);
+      await submit(
+        position,
+        player,
+        "visitor.referee",
+        { action: "What now?" },
+        roles,
+        undefined,
+        undefined,
+        includeShoves
+          ? (offers) => {
+              typed = offers;
+              const players = typedMenus.get(position) ?? new Set<number>();
+              players.add(player);
+              typedMenus.set(position, players);
+            }
+          : undefined,
+      );
     } catch (error) {
       if (!(error instanceof RefereePrepared)) throw error;
       const view = error.prepared.request.menu;
       let offers = view?.acts.map(routeOffer);
+      // The words menu only lists props mentioned in the prompt. A typed look offers every loose prop in view.
+      for (const offer of typed ?? []) {
+        if (
+          offer.act.kind === "shove" &&
+          offer.act.objectId &&
+          offers &&
+          !offers.some((o) => o.act.kind === "shove" && o.act.objectId === offer.act.objectId)
+        )
+          offers.push(offer);
+      }
       if (words.size && view && offers) {
         const visible = [view.place, ...view.exits, ...view.things].flatMap((item) => [
           item.name,
@@ -550,6 +623,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
     act,
     menu,
     policy,
+    rawPolicy: raw as Record<string, unknown>,
     rules: pack.rules,
     behavior: behavior.policy,
   } as const;

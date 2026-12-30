@@ -1,6 +1,6 @@
 import type { GameDeclaration } from "../../domain/src/index.js";
 import type { VisitorPolicy } from "../../world-pack-sdk/src/index.js";
-import type { Edge } from "./play-report.js";
+import type { Edge, Visit } from "./play-report.js";
 import { latch } from "./play-routes.js";
 import type { Position } from "./play-world.js";
 
@@ -53,7 +53,21 @@ export function snapshot(policy: VisitorPolicy, position: Position, game: GameDe
     ),
     ...(policy.fastenings ?? []).map((item) => `${item.id} ${latch(state, item)}`),
   ];
-  return { people, things, facts };
+  const end = state.games?.ended.find((e) => e.game === game.id);
+  const winners = end?.players
+    .filter((p) => p.result === "win" && p.principalId !== "game-character")
+    .map((p) => String(p.personaId));
+  const work = new Map<string, bigint>();
+  if (policy.tiredness) {
+    const { limit, restMs } = policy.tiredness;
+    for (const body of state.visitors ?? []) {
+      if (!body.tiredUntil || !body.spaceId) continue;
+      // Work resumes as soon as one slot is free, before full recovery.
+      const free = body.tiredUntil - BigInt(limit - 1) * BigInt(restMs);
+      if (free > state.simulationTime) work.set(body.personaId, free);
+    }
+  }
+  return { people, things, facts, winners, work, time: state.simulationTime };
 }
 
 function ahead(outgoing: Edge[][], starts: number[]) {
@@ -121,4 +135,90 @@ export function diagnoses(
     missing.includes(p.id) ? [{ goal: p.id, requires: p.when }] : [],
   );
   return { deadEnds, missingPoints };
+}
+
+// A rescue must work with the current party. A departure and a fresh start
+// at the entrance cannot rescue a player from a one-way passage.
+export function individualOutcomes(
+  scenes: (Scene | undefined)[],
+  visits: Visit[],
+  edges: Edge[],
+  route: (index: number) => Edge["step"][],
+  complete: boolean,
+) {
+  const playerTraps = [];
+  const holds = [];
+  const seats = visits.find((v) => v.players)?.players?.length ?? 0;
+  const winningSeats = Array.from({ length: seats }, (_, seat) => {
+    const wins = new Set<number>();
+    if (complete && seats > 1) {
+      for (const [i, visit] of visits.entries()) {
+        const p = visit.players?.[seat];
+        if (p?.spaceId && scenes[i]?.winners?.includes(p.persona)) wins.add(i);
+      }
+      for (const i of wins)
+        for (const { from, step } of visits[i]!.incoming)
+          if (step.kind !== "join" && step.kind !== "leave") wins.add(from);
+    }
+    return wins;
+  });
+  for (const [seat, wins] of winningSeats.entries()) {
+    const canMove = new Set<number>();
+    const release = new Map<number, { acts: number; durationMs: bigint }>();
+    if (complete) {
+      for (const { from, to, step } of edges) {
+        if (step.kind === "leave" || step.kind === "join" || step.kind === "setup") continue;
+        if (visits[from]!.players?.[seat]?.spaceId !== visits[to]!.players?.[seat]?.spaceId)
+          canMove.add(from);
+      }
+      // Multi-source breadth-first distances to the next available move.
+      for (const i of canMove) release.set(i, { acts: 0, durationMs: 0n });
+      for (const [i, distance] of release)
+        for (const { from, step, durationMs } of visits[i]!.incoming) {
+          if (step.kind === "leave" || step.kind === "join" || release.has(from)) continue;
+          release.set(from, {
+            acts: distance.acts + 1,
+            durationMs: distance.durationMs + BigInt(durationMs),
+          });
+        }
+    }
+    for (const [edge, { from, to, step }] of edges.entries()) {
+      const player = visits[to]!.players?.[seat];
+      const before = scenes[from];
+      const after = scenes[to];
+      if (!player?.spaceId || !before || !after || visits[to]!.ending !== undefined) continue;
+      const { persona } = player;
+      const witness = { edge, player: seat + 1, persona, step };
+      const free = after.work.get(persona);
+      if (free && free !== before.work.get(persona))
+        holds.push({ ...witness, kind: "work", durationMs: String(free - after.time) });
+      if (!complete) continue;
+      const recovery = release.get(to);
+      if (canMove.has(from) && recovery?.acts)
+        holds.push({
+          ...witness,
+          kind: "movement",
+          acts: recovery.acts,
+          durationMs: String(recovery.durationMs),
+        });
+      const lostWin = wins.has(from) && !wins.has(to);
+      const confined = canMove.has(from) && !recovery;
+      if (!lostWin && !confined) continue;
+      const friends = winningSeats.flatMap((reachable, i) =>
+        i !== seat && reachable.has(to) ? [i + 1] : [],
+      );
+      if (!friends.length) continue;
+      playerTraps.push({
+        ...witness,
+        friends,
+        lostWin,
+        confined,
+        walkthrough: [...route(from), step],
+        removed: before.facts.filter((fact) => !after.facts.includes(fact)),
+        added: after.facts.filter((fact) => !before.facts.includes(fact)),
+        lasting: "rest of game",
+      });
+    }
+  }
+  return { holds, ...(complete && { playerTraps }) };
 }

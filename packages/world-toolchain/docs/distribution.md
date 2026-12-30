@@ -81,7 +81,12 @@ since it can light a passage without the lamp. Omit `--search shortest` for full
 
 The breadth-first search tries moves and handling. It follows ending, point, act and exit
 conditions to select visitor offers, including tools, containers, light, discovery, giving,
-joint lifts and fastenings. Shared checks explore departures while another player remains, and rejoining.
+joint lifts, help at ways and fastenings. It tries authored wins and losses for
+giving up or agreeing to stop, including games whose only win is one of those outcomes.
+Players may ask a resident, shove, listen for standing sounds, pass pieces from their own
+hand, lay them in order or draw from a nonempty pile. A game account cites first events
+in that player's own notebook. Explicit roles are tried independently at every seat.
+Shared checks explore departures while another player remains, and rejoining.
 Each mobility-bound persona and one representative of interchangeable guests can
 start. The check also tries signed-in players with eligible combinations of
 mobility roles, including roles outside the admission list. A guest keeps both
@@ -97,6 +102,9 @@ Its default play time matches a drop. Ordinary reachable objects keep their comm
 Irreversible acts include their matching confirmation. The check stops short of a proof
 if the visitor menu is unavailable or a required operand cannot be settled. A quantity
 choice explores at most the position limit, even when the count is hidden.
+For waits larger than the search budget allows, the checker tries a minute and the
+declared elapsed and process thresholds. `omitted` names unresolved acts and operand
+limits. The search keeps useful witnesses but withholds completion and unreachable goals.
 
 A saved step such as `{"player":1,"kind":"offer","act":{"kind":"unfasten","target":"north"}}`
 must match what that player can do there on replay. Search tries resident purchases
@@ -178,6 +186,12 @@ An unfinished position search omits both lists because unexplored paths could st
 `deadEnds` groups traps by starting place and act, with a witness walk, the resulting people
 and things, facts that can never be restored and goals lost on the act. These are author
 diagnostics. Players still choose from their own views.
+
+On completion, `playerTraps` gives the affected seat, friends who can still win, the
+step, walk and facts removed or added. It distinguishes losing a winning path from
+being confined to a space. A rescue must work without departures or arrivals.
+`holds` reports the milliseconds before work resumes, or the number of acts and
+elapsed milliseconds on a shortest walk that restores freedom of movement.
 
 To turn a search win into hints, run
 `pack walkthrough --pack . --game ID --steps JSON --hints fair` with the flat

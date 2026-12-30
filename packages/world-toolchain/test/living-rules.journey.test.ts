@@ -7,12 +7,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { PACK_COMMANDS } from "../../simulator/cli/commands/pack.js";
-import { privateLighthouseSource } from "../../simulator/test/fixtures/private-lighthouse.js";
+import { type Json, sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
+import {
+  lighthouseGameSource,
+  privateLighthouseSource,
+} from "../../simulator/test/fixtures/private-lighthouse.js";
 import {
   buildActsWorldSource,
   buildHeldWorldSource,
 } from "../../simulator/test/fixtures/visitor-world.js";
 import { editVisitorPolicy, writePack } from "../../simulator/test/fixtures/winnability.js";
+import { decodeResource, encodeResource } from "../../world-pack-sdk/src/index.js";
 import { livingCommands } from "../src/living-checks.js";
 import { playWorld } from "../src/play-world.js";
 
@@ -133,4 +138,55 @@ it("fires the keeper's sight rule but not the pilot's in the next room", async (
       "beacon.master-picked-up",
     ]);
   }
+});
+
+it("searches through the gallery to the tower with every trigger installed", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "living-triggers-"));
+  onTestFinished(() => rm(cwd, { recursive: true, force: true }));
+  const source = await privateLighthouseSource(true);
+  const tower = await lighthouseGameSource("tower");
+  const held = await buildHeldWorldSource();
+  const path = held.manifest.rules[0].path;
+  const rule = decodeResource(held.resources[path]!, path) as Json;
+  for (const trigger of [
+    rule.trigger,
+    { kind: "event", eventType: "visitor.move", eventVersion: 1 },
+    { kind: "geofence", objectId: "beacon.master", regionId: "hall", transition: "entered" },
+    { kind: "schedule", everyMs: 1000n, offsetMs: 0n },
+    {
+      kind: "perception",
+      characterId: "beacon.master",
+      sense: "sight",
+      eventType: "visitor.mobility",
+      aboutId: null,
+    },
+  ]) {
+    const id = `beacon.${trigger.kind}`;
+    const path = `rules/${id}.json`;
+    const bytes = encodeResource({ ...rule, id, trigger });
+    source.resources[path] = bytes;
+    source.manifest.rules.push({ id, path, version: 1, sha256: await sha256Hex(bytes) });
+  }
+  const visitors = "policies/visitors.json";
+  await writePack(
+    cwd,
+    await editVisitorPolicy(source, () => decodeResource(tower.resources[visitors]!, visitors)),
+  );
+  const commands = livingCommands(new Map(PACK_COMMANDS), async () => {
+    throw Error("Expected physical steps");
+  });
+  const reply = await commands.get("pack winnability")!.run({
+    "--pack": cwd,
+    "--game": "climb",
+    "--max-positions": "64",
+  });
+  expect(reply).toMatchObject({
+    result: {
+      reached: ["tower"],
+      walkthrough: [
+        { player: 1, kind: "move", exit: "north" },
+        { player: 1, kind: "move", exit: "up" },
+      ],
+    },
+  });
 });

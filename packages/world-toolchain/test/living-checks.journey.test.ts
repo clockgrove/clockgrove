@@ -344,8 +344,23 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
     exit: i % 2 ? "south" : "north",
   }));
   expect(check("--max-positions", "20")).toMatchObject({
-    refusal: { code: "TRAP" },
-    result: { complete: true, lostEnding: null, loss: laps.slice(0, 6) },
+    refusal: { code: "INCOMPLETE" },
+    result: {
+      complete: false,
+      stopped: "max-positions",
+      omitted: expect.arrayContaining(["amount limit: wait"]),
+      routes: {
+        edges: expect.arrayContaining([
+          expect.objectContaining({
+            step: { kind: "offer", player: 1, act: { kind: "wait", minutes: 1 } },
+          }),
+        ]),
+      },
+    },
+  });
+  expect(replay(laps.slice(0, 6))).toMatchObject({
+    refusal: { code: "NOT_WON" },
+    result: { ending: null, steps: 6 },
   });
   expect(replay(laps)).toMatchObject({
     refusal: { code: "NOT_WON" },
@@ -417,8 +432,17 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
   });
   await pack(1, "timed");
   expect(check("--max-positions", "20")).toMatchObject({
+    refusal: { code: "INCOMPLETE" },
+    result: {
+      complete: false,
+      elapsedMs: "60000",
+      reached: ["light"],
+      walkthrough: [{ kind: "offer", player: 1, act: { kind: "wait", minutes: 1 } }],
+    },
+  });
+  expect(replay(laps.slice(0, 6))).toMatchObject({
     status: "ok",
-    result: { complete: true, elapsedMs: "7404", reached: ["light"] },
+    result: { ending: "light", elapsedMs: "7404" },
   });
   await pack(1, "trap");
   const partial = check("--max-positions", "3").result;
