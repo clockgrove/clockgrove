@@ -224,6 +224,13 @@ Repeat `--client-origin` for browser origins or `--safety-rule` for additional s
 
 ### Pictures in the world's style
 
+In `look.json`, give the current place or a visible person a PNG or SVG in `pieces`,
+just as for `thing:<id>`. For example, `"place:beacon.hall": "pieces/hall.svg"`
+replaces the daylight or lantern tile and `"person:keeper": "pieces/keeper.svg"`
+replaces the kind token for the person with ID `keeper`. Keep the common pieces
+for other scenes. Changing a file changes the picture look. Run `clockgrove media scenes`
+with a zero limit to list outdated paintings.
+
 From the directory containing your trusted `look.json`, build `style.json` with the look and all its
 assets. Each key in `files` is the relative path used in `pieces` or `sounds`.
 

@@ -206,7 +206,7 @@ export interface LocalWorldOptions {
   readonly paintings?: {
     settings: Pick<
       import("../src/world-media.js").WorldMediaSettings,
-      "shipped" | "pictureLookDigest" | "thingIds"
+      "shipped" | "pictureLookDigest" | "thingIds" | "namedPieces"
     >;
     objects: readonly { key: string; bytes: Uint8Array }[];
   };
