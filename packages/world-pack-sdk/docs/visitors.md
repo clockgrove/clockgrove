@@ -49,6 +49,7 @@ Use these fields alongside `entrySpaceId`, `spaces` and `entities`. A path with
 | `knowHow`, `tiredness` | [Lessons](visitor-policy/people.md#know-how) and [rest after work](visitor-policy/people.md#tiredness) |
 | `mobility`, `carrying` | [Who can move things](visitor-policy/mobility.md) and [what they can carry](visitor-policy/carrying.md) |
 | `waters` | [Water levels and crossings](waters.md) |
+| `uses` | [Named uses in living play](visitor-policy/uses.md#named-uses-in-living-play) |
 | `stateConditions` | [Conditions for changing state](visitor-policy/conditions.md) |
 | `fastenings`, `structure` | [Locks and attachments](visitor-policy/objects.md#fastenings) and [building supports](visitor-policy/objects.md#structures) |
 | `fire`, `harm` | [Fire and bodily harm](visitor-policy/objects.md#fire-and-harm) |
