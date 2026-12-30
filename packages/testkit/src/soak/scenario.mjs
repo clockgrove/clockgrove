@@ -259,7 +259,7 @@ export async function runScenarioSoak({
                 .map((entry) => entry.objectId),
             );
             const entities = value.state.entities.filter(
-              (entity) => entity.needs && !dead.has(entity.objectId),
+              (entity) => entity.actor && !dead.has(entity.objectId),
             );
             bucket.population = entities.length;
             bucket.foodAvailability = value.state.entities.reduce(
@@ -268,18 +268,12 @@ export async function runScenarioSoak({
               0,
             );
             // Same physical gauge definition as apps/runtime/src/ecology-measurements.ts.
-            const thirst = new Map(
-              value.state.wellbeing?.entries.map((entry) => [entry.objectId, entry.thirst]),
-            );
             let unmet = 0;
             let needs = 0;
             for (const entity of entities) {
-              unmet += entity.needs.hunger + entity.needs.wetness;
-              needs += 2;
-              const value = thirst.get(entity.objectId);
-              if (value !== undefined) {
-                unmet += value;
-                needs += 1;
+              for (const meter of entity.actor.meters) {
+                unmet += meter.value;
+                needs++;
               }
             }
             bucket.unmetNeeds = needs === 0 ? 0 : Math.floor(unmet / needs);

@@ -76,7 +76,7 @@ describe("simulate diff", () => {
         "document.run.eventCounts.weather.changed",
         "document.run.eventCounts.wellbeing.integrated",
         "document.run.events.length (0 != 3)",
-        "document.run.finalState.entities[3].needs.hunger",
+        "document.run.finalState.entities[3].actor.integratedAt",
       ],
     });
   });

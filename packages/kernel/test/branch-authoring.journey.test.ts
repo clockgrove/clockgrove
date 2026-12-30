@@ -570,7 +570,7 @@ it("exposes the registered rule intent versions and their possible settlement ef
   expect(weather).toMatchObject({
     version: 2,
     moves: false,
-    quantities: expect.arrayContaining(["needs.hunger", "needs.wetness", "resource.quantity"]),
+    quantities: expect.arrayContaining(["needs.*", "resource.quantity"]),
   });
   expect(weather?.emits).toEqual(
     expect.arrayContaining(

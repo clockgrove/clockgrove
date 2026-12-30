@@ -58,7 +58,11 @@ const FIRINGS: Record<string, Loose[][]> = {
 const SQUARE = { kind: "rectangle", min: [0n, 0n], max: [9n, 9n] };
 const world = (hunger: bigint, at: bigint) => ({
   entities: ["obj-a", "obj-b"].map((objectId) => {
-    return { objectId, needs: { hunger }, pose: { frameId: "f", coordinates: [at, at] } };
+    return {
+      objectId,
+      actor: { meters: [{ name: "hunger", value: hunger }] },
+      pose: { frameId: "f", coordinates: [at, at] },
+    };
   }),
   spatialRegions: [{ regionId: "zone", version: 1, frameId: "f", frameVersion: 1, shape: SQUARE }],
 });

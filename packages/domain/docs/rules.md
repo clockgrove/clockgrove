@@ -33,7 +33,7 @@ Every trigger supplies `at` (integer), a [simulation time](../../../docs/world-a
 | `geofence` | `{kind, regionId, transition: "entered" \| "left", objectId \| null}` | `subject` (string) |
 | `perception` | `{kind, characterId, sense, eventType, aboutId \| null, act?}` | none |
 
-Threshold `quantity` is one of `needs.hunger`, `needs.wetness`, `resource.quantity`,
+Threshold `quantity` is one of `needs.<meter name>`, `resource.quantity`,
 `thing.burning` (1 while the thing burns, else 0),
 `thing.held` (1 while someone holds it, else 0).
 
