@@ -33,7 +33,7 @@ Things, [bodies](../../../docs/world-and-play.md#player) and places carry plain 
 | | `grip` | `slick`, `loose`, `firm`: how well the ground holds a thing set on it |
 | | `weather`, `ground`, `passages` | a phrase |
 | | `footing` | `firm`, `soft`, `rough` |
-| | `sky` | `covered`, `clear`, `sun`, `rain` |
+| | `sky` | `covered` (shelter), `clear` (world weather), `sun` (always sunny), `rain` (always raining) |
 | | `water` | `none`, `shallow`, `deep` |
 
 In every living world [looking closely](../../kernel/docs/examining.md) tells what the observer senses of a thing, the current place or another player.

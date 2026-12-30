@@ -4,6 +4,7 @@ import {
   decideVisitorOwning,
   knownVisitorItem,
   resolveVisitorParty,
+  type VisitorMap,
   type VisitorOwningAction,
   visitorHandle,
   visitorItemById,
@@ -50,7 +51,7 @@ function knownProperty(act: VisitorAct, item: VisitorAct["policy"]["entities"][n
   return knownVisitorItem(act.policy, act, item);
 }
 
-function propertyItem(policy: VisitorAct["policy"], word: string) {
+function propertyItem(policy: VisitorMap, word: string) {
   return (
     visitorItemById(policy, word) ??
     policy.entities.find((item) => visitorHandle(policy, item) === word)

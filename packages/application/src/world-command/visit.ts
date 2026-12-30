@@ -30,7 +30,7 @@ import {
 } from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
 import { decodePartitionState } from "../partition-state.js";
-import { type ActPerception, refused, type VisitorAct } from "../visitor/act.js";
+import { type ActPerception, actMap, refused, type VisitorAct } from "../visitor/act.js";
 import { leadsOut, outOfPlace, withRoomFrame } from "../visitor/crossing.js";
 import { VISITOR_MOBILITY, VISITOR_TRANSITION } from "../visitor/events.js";
 import { plainTry, VISITOR_BRING, withdrawal } from "../visitor/families.list.js";
@@ -389,10 +389,10 @@ export function runVisit(
     const { principalId, personaId, worldMembershipId } = standing?.visitor ?? player;
     const actor = { principalId, personaId, worldMembershipId };
     const context = { behavior: behavior.policy, state, senses, spaceId, shared, actor };
-    let policy: VisitorAct["policy"] & Pick<InstalledVisitorPolicy, "facts"> = installed.facts
-      ? { ...installed.policy, facts: installed.facts }
-      : installed.policy;
-    for (const apply of policies) policy = apply(policy, context);
+    let base: InstalledVisitorPolicy["policy"] & Pick<InstalledVisitorPolicy, "facts"> =
+      installed.facts ? { ...installed.policy, facts: installed.facts } : installed.policy;
+    for (const apply of policies) base = apply(base, context);
+    const policy = actMap(base, state, personaId, spaceId);
     const act: VisitorAct = {
       // A family reads its actor's roles here, which are never those of whoever set the act off.
       request: standing

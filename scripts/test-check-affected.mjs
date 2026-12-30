@@ -23,7 +23,7 @@ try {
   ]) {
     const target = path.join(copy, file);
     const clean = readFileSync(target, "utf8");
-    writeFileSync(target, clean + "\nexport type Probe = MissingCheckAffectedType;\n");
+    writeFileSync(target, clean + "\ntype _Probe = MissingCheckAffectedType;\n");
     const results = ["check:affected", "check"].map((command) => {
       const result = spawnSync("pnpm", ["run", command], { cwd: copy, env, encoding: "utf8" });
       const log = result.stdout + result.stderr;

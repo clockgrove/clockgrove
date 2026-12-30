@@ -160,7 +160,7 @@ it("journals the same exposure across bounded pauses and weather boundaries", as
       elementClasses: [{ material: "linen", class: "cloth" }],
       facts: [
         { subject: "rag", fact: "material", value: "linen", status: "confirmed" },
-        { subject: "zone", fact: "sky", value: "sun", status: "confirmed" },
+        { subject: "zone", fact: "sky", value: "clear", status: "confirmed" },
       ],
     },
     0n,
@@ -283,4 +283,49 @@ it("checks the current owner's permission again before spread and burnout", asyn
   };
   expect(runChain(revoked, "revoked", 3000n).world.state.elements?.things.stick?.burnt).toBe(0);
   expect(runChain(lit, "burn", 3000n).world.state.elements?.things.stick?.ash).toBe(true);
+});
+
+it("leaves unclassified materials unchanged through cold rain, sun and fire", async () => {
+  const base = await environmentWorld({
+    ...GOLDEN_SPEC,
+    actors: [
+      ["cup", null],
+      ["pot", null],
+      ["lamp", null],
+    ],
+    phases: [["day", 0, "bright"]],
+    segments: [
+      [2000, 10000, "freezing"],
+      [22000, 0, "mild"],
+    ],
+  });
+  const entities = base.state.entities.map(({ needs: _, ...thing }) => thing);
+  const elements = initialWorldElements(
+    {
+      entities: entities.map(({ objectId }) => ({ id: objectId })),
+      game: { fire: true },
+      elementClasses: [{ material: "pine", class: "wood" }],
+      facts: [
+        ...["cup", "pot"].flatMap((subject) => [
+          { subject, fact: "material", value: "clay", status: "confirmed" },
+          { subject, fact: "wetness", value: "damp", status: "confirmed" },
+          { subject, fact: "heat", value: subject === "cup" ? "hot" : "cold", status: "confirmed" },
+        ]),
+        { subject: "lamp", fact: "material", value: "pine", status: "confirmed" },
+        { subject: "lamp", fact: "heat", value: "burning", status: "sealed" },
+      ],
+    },
+    0n,
+    base.template.pack.pack.policy.decisionIntervalMs,
+  )!;
+  const state = createWorldState({ ...base.state, entities, elements });
+  const { events } = runChain({ ...base, state, schedules: [] }, "weather", 2000n);
+  const steps = events.flatMap((e) => (e.type === "elements.changed" ? [e.payload.things] : []));
+  expect(steps).toHaveLength(2);
+  for (const things of steps)
+    expect(things).toMatchObject({
+      cup: { wetness: "damp", heat: "hot" },
+      pot: { wetness: "damp", heat: "cold" },
+      lamp: { heat: "burning" },
+    });
 });

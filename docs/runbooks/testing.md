@@ -107,7 +107,7 @@ The harness drives Miniflare from Node, not Cloudflare's Vitest integration (`@c
 
 ## Reused results
 
-`pnpm check` runs package checks and then Turbo root tasks in `scripts/repository-checks.mjs`. Their separate configuration keeps package globals out of repository hashes. Push and merge-group CI force these tasks. When adding a rule, declare its inputs and plant a violation in `node scripts/test-repository-checks.mjs`.
+Run `pnpm check:repo` before each commit. `pnpm check` runs these rules before package checks. Separate Turbo configuration excludes package globals from rule hashes. Push and merge-group CI force all rules. Declare inputs in `scripts/repository-checks.mjs` and plant violations in `scripts/test-repository-checks.mjs`.
 
 Run `pnpm run check:affected` locally. It compares the working tree (including untracked files) with the merge base of `origin/main` (fallback `main`), follows Turbo dependencies, includes shared-file readers and runs repository checks. Without a base it runs everything. CI keeps `pnpm check`. Compare both with `node scripts/test-check-affected.mjs`.
 

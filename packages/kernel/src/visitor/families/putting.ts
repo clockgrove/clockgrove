@@ -1,5 +1,5 @@
 import type { ObjectId } from "@clockgrove/contracts";
-import { isAsh } from "../ash.js";
+import { burnedReason, isAsh } from "../ash.js";
 import { bankPlacement } from "../banking.js";
 import { promisedDenial } from "../characters.js";
 import type { VisitorFamily } from "../family.js";
@@ -17,13 +17,13 @@ function inaccessible(act: PossessionAct) {
   while (ancestor) {
     const id = ancestor.objectId;
     if (
-      isAsh(act.state, id) ||
       seen.has(id) ||
       moving.has(id) ||
       !local(ancestor) ||
       (held.has(id) && !inventory.includes(id))
     )
       return refuse("inaccessible", "That container is inaccessible.");
+    if (isAsh(act.state, id)) return refuse("inaccessible", burnedReason);
     if (!containerOpen(policy.mobility, ancestor)) {
       const kind = archetype(ancestor);
       if (!policy.mobility?.archetypes.some((a) => a.id === kind && a.container))
