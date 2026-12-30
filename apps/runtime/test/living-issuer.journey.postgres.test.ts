@@ -29,7 +29,7 @@ async function program(
       params: { name, arguments: args },
     }),
   });
-  const answer = await response.json();
+  const answer = (await response.json()) as { result: { content: [{ text: string }] } };
   return JSON.parse(answer.result.content[0].text);
 }
 it("claim 3 finds and reopens a player's world after a pack version change", async ({

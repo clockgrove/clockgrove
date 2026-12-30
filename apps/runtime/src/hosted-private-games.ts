@@ -308,7 +308,7 @@ async function readGuestDefinition(env: PrivateGameEnvironment, digest: string) 
     return json({ error: "private-game-definition-mismatch" }, 503);
   const definition = decodeCanonicalNode(
     JSON.parse(new TextDecoder().decode(bytes)),
-  ) as PrivateGameDefinition;
+  ) as PrivateGameDefinition & { policy: Parameters<typeof openGuestIssuer>[0]["policy"] };
 
   return definition;
 }

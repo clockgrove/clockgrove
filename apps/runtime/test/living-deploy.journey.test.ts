@@ -103,16 +103,16 @@ it("claim 2 keeps the same visitor and private scope after a definition change",
   let subject: string;
   const verify = () => ({ headers: { authorization: "Bearer " + token } });
   await deploy("resume", "Dawn", async (send) => {
-    ({ token } = await (await send({ method: "POST" })).json());
-    ({ subject } = await (await send(verify())).json());
-    ({ token } = await (
+    ({ token } = (await (await send({ method: "POST" })).json()) as { token: string });
+    ({ subject } = (await (await send(verify())).json()) as { subject: string });
+    ({ token } = (await (
       await send({ ...verify(), method: "POST", body: JSON.stringify({ world }) })
-    ).json());
+    ).json()) as { token: string });
   });
   await deploy("resume", "Dusk", async (send) => {
     const response = await send(verify());
     expect(response.status).toBe(200);
-    const value = await response.json();
+    const value = (await response.json()) as { subject: string; scope: unknown };
     expect(value.subject).toBe(subject);
     expect(value.scope).toMatchObject(world);
   });
