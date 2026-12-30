@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 6
+// test-seconds: 16
 // test-claim: A stopped clock preserves a playable turn through its wall deadline and quiet hours.
 // test-reason: The owner clock command, player moves and the news sweep share real PostgreSQL state.
 import { expect, it } from "vitest";

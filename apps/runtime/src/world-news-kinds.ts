@@ -129,7 +129,7 @@ export const LONGEST_FRESH_HOURS = Math.max(
 );
 
 /** One flat entry per kind or personal wait so undo can remove each event independently. */
-export type NewsByKind = Partial<
+export type NewsByKind = Readonly<
   Record<
     string,
     {

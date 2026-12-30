@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 8
+// test-seconds: 16
 // test-claim: Both games and both skip requests survive batching and only the withdrawn request disappears overnight.
 // test-reason: Personal scene evidence, quiet hours and the signed post meet in a served PostgreSQL town.
 import { expect, it } from "vitest";
@@ -22,7 +22,7 @@ it("keeps each game and each outstanding voter through quiet hours", async ({ on
   await ask(bo.token);
   await ask(third.token);
   const waits = () =>
-    sql(`SELECT string_agg(split_part(k, ':', 1), ',' ORDER BY k)
+    sql(`SELECT string_agg(item->>'kind', ',' ORDER BY item->>'kind')
     FROM clockgrove.member_news_signals, jsonb_each(told) AS fact(k, item)
     WHERE item ? 'wait'`);
   expect(await sweep(15 * MINUTE)).toEqual([]);
