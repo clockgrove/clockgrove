@@ -6,6 +6,7 @@ import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   type Clash,
   changeAmounts,
+  goneTo,
   parseVisitorAmountFact,
   validateAmounts,
   type WorldBehaviorPolicy,
@@ -70,6 +71,7 @@ async function encounter(rule: Clash, groups: [string, string, number][]) {
   };
   validateAmounts(world, pack.pack.archetypes);
   const map: VisitorMap = {
+    handles: new Map([["blue", "public-riders"]]),
     entrySpaceId: "zone",
     spaces: [{ id: "zone", name: "here", description: "here", exits: [] }],
     entities: groups.map(([id]) => ({
@@ -80,11 +82,12 @@ async function encounter(rule: Clash, groups: [string, string, number][]) {
       visitorUses: ["strike"],
     })),
   };
-  function here(state: WorldState) {
+  function here(state: WorldState, spaceId = visitor.spaceId) {
+    const observer = { ...visitor, spaceId };
     const policy = withAmounts(map, world.amounts, state);
     const current = { state, possessions: [] };
-    const choices = [...clashChoices(world, policy, current, visitor)];
-    const prepare = (id: string) => prepareClash(world, policy, current, visitor, id);
+    const choices = [...clashChoices(world, policy, current, observer)];
+    const prepare = (id: string) => prepareClash(world, policy, current, observer, id);
     return {
       choices,
       prepare,
@@ -125,6 +128,7 @@ it("offers a newly divided tactical unit both orders and recalculates pressure o
   expect(pair).toHaveLength(2);
   expect(scene.commit(pair[0]!.id).right.quantity).toBe(2);
   const selected = pair[1]!.id;
+  expect(JSON.parse(selected)).toEqual(["field", id, "public-riders", "advance", "hold"]);
   expect(scene.prepare(selected.replace("advance", "unknown")).ok).toBe(false);
   const first = scene.commit(selected);
   expect(first.left).toMatchObject({
@@ -137,14 +141,28 @@ it("offers a newly divided tactical unit both orders and recalculates pressure o
   const second = here(first.state).commit(selected);
   expect(second.left).toMatchObject({ quantity: 5, pressure: 5, protection: 0 });
   expect(second.right).toMatchObject({ pressure: 3, quantity: 1 });
+  const destination = "away" as SpaceId;
   const away = {
-    ...divided,
-    entities: divided.entities.map((e) =>
-      e.objectId === id ? { ...e, spaceId: "away" as SpaceId } : e,
+    ...first.state,
+    entities: first.state.entities.map((e) =>
+      e.objectId === id ? goneTo(e, destination, e.pose) : e,
     ),
   };
   expect(here(away).prepare(selected).ok).toBe(false);
   expect(here(away).choices).toHaveLength(4);
+  const met = {
+    ...away,
+    entities: away.entities.map((e) =>
+      e.objectId === "blue" ? goneTo(e, destination, e.pose) : e,
+    ),
+  };
+  const next = here(met, destination).commit(selected);
+  expect(next.left).toMatchObject({
+    protection: 0,
+    pressure: 5,
+    after: { position: { spaceId: "away", ground: 1, cover: 0 } },
+  });
+  expect(next.right.pressure).toBe(2);
 });
 
 it("wipes out a ship's crew and credits the other crew only the declared benefit", async () => {
@@ -173,27 +191,27 @@ it("a street scuffle ends with flight and surrender instead of wiping out either
       left: {
         kind: "crowd",
         orders: [push],
-        retreat: { atMost: 1, outcome: "flee", opponentSupplies: 0 },
+        retreat: { atMost: 3, outcome: "flee", opponentSupplies: 0 },
       },
       right: {
         kind: "watch",
         orders: [push],
-        retreat: { atMost: 1, outcome: "surrender", opponentSupplies: 1 },
+        retreat: { atMost: 3, outcome: "surrender", opponentSupplies: 1 },
       },
     },
     [
-      ["mob", "crowd", 2],
-      ["patrol", "watch", 2],
+      ["mob", "crowd", 5],
+      ["patrol", "watch", 5],
     ],
   );
   const done = here(state).commit();
   expect(done.left).toMatchObject({
-    quantity: 1,
+    quantity: 3,
     outcome: "flee",
     after: { fledFrom: "zone", supplies: 1 },
   });
   expect(done.right).toMatchObject({
-    quantity: 1,
+    quantity: 3,
     outcome: "surrender",
     after: { surrendered: true },
   });

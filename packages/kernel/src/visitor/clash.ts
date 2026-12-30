@@ -18,7 +18,7 @@ import type { VisitorMap } from "./map.js";
 import { consentDenial } from "./owning.js";
 import type { MobilityState, Visitor } from "./possessions.js";
 import { visitorTargetDenial } from "./reach.js";
-import { visitorItemById } from "./things.js";
+import { usesVisitorHandles, visitorHandle, visitorItemById } from "./things.js";
 
 const refuse = (code: string, reason: string) => ({ ok: false, code, reason }) as const;
 const unavailable = refuse("unavailable", "Choose two visible groups ready to clash here.");
@@ -27,17 +27,33 @@ type Side = Clash["left"];
 type Order = Side["orders"][number];
 type VisitorHere = Pick<Visitor, "personaId" | "spaceId" | "senses" | "asked">;
 
+function handle(policy: VisitorMap, id: string) {
+  const item = visitorItemById(policy, id);
+  return item ? visitorHandle(policy, item) : id;
+}
 // Only a fully bound rule has a single choice. Other ids are canonical JSON tuples.
-function choiceId(rule: Clash, left: string, right: string, a: Order, b: Order) {
+function choiceId(
+  policy: VisitorMap,
+  rule: Clash,
+  left: string,
+  right: string,
+  a: Order,
+  b: Order,
+) {
   return rule.left.objectId &&
     rule.right.objectId &&
     rule.left.orders.length === 1 &&
     rule.right.orders.length === 1
     ? rule.id
-    : JSON.stringify([rule.id, left, right, a.id, b.id]);
+    : JSON.stringify([rule.id, handle(policy, left), handle(policy, right), a.id, b.id]);
 }
 
-function selection(world: WorldBehaviorPolicy, id: string) {
+function selection(
+  world: WorldBehaviorPolicy,
+  policy: VisitorMap,
+  current: MobilityState,
+  id: string,
+) {
   let tuple: unknown;
   if (id.startsWith("[")) {
     try {
@@ -51,11 +67,22 @@ function selection(world: WorldBehaviorPolicy, id: string) {
   const keys: readonly string[] | undefined = Array.isArray(tuple) ? tuple : undefined;
   const rule = world.amounts?.clashes?.find((r) => r.id === (keys?.[0] ?? id));
   if (!rule) return;
-  const left = keys?.[1] ?? rule.left.objectId;
-  const right = keys?.[2] ?? rule.right.objectId;
+  const resolve = (key: string) =>
+    usesVisitorHandles(policy)
+      ? current.state.entities.find((e) => handle(policy, e.objectId) === key)?.objectId
+      : key;
+  const left = keys ? resolve(keys[1]!) : rule.left.objectId;
+  const right = keys ? resolve(keys[2]!) : rule.right.objectId;
   const a = keys ? rule.left.orders.find((o) => o.id === keys[3]) : rule.left.orders[0];
   const b = keys ? rule.right.orders.find((o) => o.id === keys[4]) : rule.right.orders[0];
-  if (!left || !right || left === right || !a || !b || choiceId(rule, left, right, a, b) !== id)
+  if (
+    !left ||
+    !right ||
+    left === right ||
+    !a ||
+    !b ||
+    choiceId(policy, rule, left, right, a, b) !== id
+  )
     return;
   return { rule, left, right, a, b };
 }
@@ -83,10 +110,20 @@ export function* clashChoices(
         if (left === right) continue;
         for (const a of rule.left.orders)
           for (const b of rule.right.orders) {
-            const id = choiceId(rule, left.objectId, right.objectId, a, b);
-            const fight = prepareClash(world, policy, current, visitor, id);
+            const fight = judgeClash(world, policy, current, visitor, {
+              rule,
+              left: left.objectId,
+              right: right.objectId,
+              a,
+              b,
+            });
             if (fight.ok)
-              yield { id, says: fight.says, left: left.objectId, right: right.objectId };
+              yield {
+                id: choiceId(policy, rule, left.objectId, right.objectId, a, b),
+                says: fight.says,
+                left: left.objectId,
+                right: right.objectId,
+              };
           }
       }
   }
@@ -101,10 +138,19 @@ export function prepareClash(
   visitor: Pick<Visitor, "personaId" | "spaceId" | "senses" | "asked">,
   id: string,
 ) {
+  const selected = selection(world, policy, current, id);
+  return selected ? judgeClash(world, policy, current, visitor, selected) : unavailable;
+}
+
+function judgeClash(
+  world: WorldBehaviorPolicy,
+  policy: VisitorMap,
+  current: MobilityState,
+  visitor: VisitorHere,
+  selected: NonNullable<ReturnType<typeof selection>>,
+) {
   const { state, possessions } = current;
-  const selected = selection(world, id);
   if (
-    !selected ||
     (selected.rule.spaceId && selected.rule.spaceId !== visitor.spaceId) ||
     visitorDark(policy, visitor.spaceId, state, visitor.senses)
   )
@@ -230,6 +276,11 @@ export function prepareClash(
       const clash = resolve(left, right, first);
       return {
         ...amountDecision(current, { personaId: visitor.personaId, changes: [], clash }),
+        receipt: {
+          ...clash,
+          left: { ...clash.left, objectId: handle(policy, left.objectId) },
+          right: { ...clash.right, objectId: handle(policy, right.objectId) },
+        },
         ...(roll && { randomState: serializeNamedRandomState(roll.randomState) }),
       };
     },

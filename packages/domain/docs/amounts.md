@@ -122,7 +122,7 @@ zero where unspecified. Pressure is one plus one per full five units of nonnegat
 (count + ground + supplies − tiredness + order force). Each loses opposing pressure less
 its cover and order protection, at least one. Both use pre-clash facts. Order changes to
 ground, cover, tiredness and supplies apply afterwards. Ratings stay between zero and ten.
-Splitting carries the condition into each part.
+Splitting carries the condition into each part. Crossing spaces clears position and flight.
 
 Omit `wipeout` to keep one survivor. Acting groups always keep one under the lifecycle rules.
 Wipeout empties a placed amount or removes a made one. At or below `retreat.atMost` survivors
@@ -131,7 +131,7 @@ Each outcome adjusts the opposing group's supplies by `opponentSupplies` alongsi
 
 Send the offered `{kind:"amount-clash", id}` through `visitor.commons`. A fixed pair with
 one order each uses the rule id. Other choices use a JSON array encoded as a string containing
-the rule id, both object ids and both order ids in left-to-right order. Rule ids cannot start
+the rule id, both public object handles and both order ids in left-to-right order. Rule ids cannot start
 with `[`. The offer and confirmation warning give the outcomes. Repeat the same action with
 `confirmCommandId` beside `action` at the same revision. Only a confirmed `chance:"even"`
 battle draws from the manifest's named `clash` stream. Negative gives the left an extra loss,

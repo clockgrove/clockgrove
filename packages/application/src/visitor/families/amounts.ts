@@ -246,7 +246,7 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
       if (!confirmCommandId) return confirm.warn(fight.says);
       const settled = fight.commit(act.locked.document.randomState, act.locked.exploreOutcome);
       return recordAmounts(act, settled, {
-        receipt: { clash: settled.fact.clash },
+        receipt: { clash: settled.receipt },
         ...(settled.randomState && { randomState: settled.randomState }),
       });
     }
