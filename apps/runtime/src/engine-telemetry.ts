@@ -8,6 +8,7 @@ import {
 } from "@clockgrove/model-gateway";
 import { currentTrace, freshTraceId } from "@clockgrove/persistence";
 import { now } from "./clock.js";
+import { microdollars } from "./cost-totals.js";
 import { worldModelGateway } from "./model-gateway-choice.js";
 import {
   keyValues,
@@ -404,11 +405,10 @@ export function engineGateway(feature: string, options: ModelGatewayOptions): Mo
   return observeGateway(feature, createModelGateway(options));
 }
 
-export function observePrivateCalls(
+export function observeReportedCalls(
   worldId: string,
   calls: readonly { costUsd: number | null }[],
-  microdollars: (usd: number) => number | string,
-  host: EngineHost,
+  host?: EngineHost,
 ): void {
   background(async (post) => {
     const time = now();

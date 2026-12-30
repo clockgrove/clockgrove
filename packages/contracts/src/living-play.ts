@@ -11,12 +11,16 @@ import { decodeVisitorPlaces } from "./visitor-map.js";
 /** App evidence is never a world action or an engine charge. */
 export const LIVING_REPORT_META = "clockgrove.dev/client-report";
 export const LIVING_APPEND_META = "clockgrove.dev/append-model-calls";
-export interface LivingCallBatch {
+interface AnswerMeasurements {
+  elapsedMs?: number;
+  answerBytes?: number;
+}
+export interface LivingCallBatch extends AnswerMeasurements {
   reportId: string;
   batchId: string;
   modelCalls: LivingReport["modelCalls"];
 }
-export interface LivingReport {
+export interface LivingReport extends AnswerMeasurements {
   reportId: string;
   tool: string;
   app: string;
@@ -32,6 +36,7 @@ export interface LivingReport {
     costUsd: number | null;
     latencyMs: number;
     firstTextMs: number | null;
+    input?: { privacyClass: "conversation" | "private_cognition"; text: string };
   }[];
 }
 

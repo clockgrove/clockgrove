@@ -121,7 +121,11 @@ export interface PrivateWorldsPort {
   ): Promise<EnteredWorld | ChangeAnswer>;
   remove(scope: RuntimeScope, context: TrustedExecutionContext, personId: string): Promise<boolean>;
   /** Ends the caller's own watch. False: they aren't watching. */
-  stopWatching(scope: RuntimeScope, context: TrustedExecutionContext): Promise<boolean>;
+  stopWatching(
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    leaveId?: string,
+  ): Promise<boolean>;
   carryover(
     scope: RuntimeScope,
     context: TrustedExecutionContext,
@@ -198,7 +202,12 @@ export function privateWorldsPort(
   };
   const letIn = (context: TrustedExecutionContext, way: Way) =>
     store((kept) => kept.enter(worldAuthorization(context), way));
-  const endWatch = (scope: RuntimeScope, context: TrustedExecutionContext, personId?: string) =>
+  const endWatch = (
+    scope: RuntimeScope,
+    context: TrustedExecutionContext,
+    personId?: string,
+    leaveId?: string,
+  ) =>
     withClient((client) =>
       withClientTransaction(client, { authorization: worldAuthorization(context) }, async () => {
         const { rows } = await client.query("SELECT clockgrove.end_watch($1,$2,$3,$4) AS ended", [
@@ -207,7 +216,18 @@ export function privateWorldsPort(
           scope.timelineId,
           personId ?? null,
         ]);
-        return (rows[0] as { ended: boolean }).ended;
+        const ended = (rows[0] as { ended: boolean }).ended;
+        if (ended && leaveId)
+          await client.query("SELECT clockgrove.finish_living_leave($1,$2,$3,$4,$5,$6,$7)", [
+            scope.worldId,
+            scope.timelineId,
+            scope.spaceId,
+            context.personaId,
+            leaveId,
+            "committed",
+            null,
+          ]);
+        return ended;
       }),
     );
   return {
@@ -282,7 +302,7 @@ export function privateWorldsPort(
       withClient((client) =>
         new PostgreSqlCommandOwner(client).removePlayer(scope, context, personId),
       ),
-    stopWatching: (scope, context) => endWatch(scope, context),
+    stopWatching: (scope, context, leaveId) => endWatch(scope, context, undefined, leaveId),
     carryover: (scope, context, gameId, text, operation) =>
       withClient((client) =>
         withClientTransaction(client, { authorization: worldAuthorization(context) }, async () => {
@@ -422,7 +442,7 @@ const FIELDS: Record<PrivateWorldAction, readonly string[]> = {
   carryover: ["gameId", "text", "operation"],
   start: ["key", "entry", "time", "operation", "privateWorldId", "confirmation"],
   remove: ["personId"],
-  leave: [],
+  leave: ["leaveId"],
   enter: ["invitation", "privateWorldId"],
   invite: ["kind", "withdraw", "singleUse", "personId"],
   rule: ["worldsPerPerson", "guestLimit", "guestIdleDays", "personIdleDays"],
@@ -503,7 +523,11 @@ export async function privateWorldAnswer(
       : leaderRefusal("removal-refused", "You cannot remove that player.");
   }
   if (action === "leave")
-    return (await port.stopWatching(scope, context))
+    return (await port.stopWatching(
+      scope,
+      context,
+      fields.leaveId === undefined ? undefined : words(fields.leaveId, "leaveId"),
+    ))
       ? answer(200, { left: true })
       : refuse(409, "not-watching", "Only someone who watches leaves this way.");
   if (action === "carryover") {

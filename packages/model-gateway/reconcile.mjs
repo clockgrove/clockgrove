@@ -30,7 +30,7 @@ const calls = z.object({
     .nullable(),
 });
 const quantity = z.union([count, z.string().regex(/^\d+$/u)]).transform(BigInt);
-const daily = z.object({
+const breakdown = z.object({
   days: z
     .array(
       z.object({
@@ -46,6 +46,7 @@ const daily = z.object({
     )
     .max(1),
 });
+const daily = breakdown.extend({ clientReports: breakdown.optional() });
 const report = z.object({
   data: z.array(z.object({ results: z.array(z.object({}).passthrough()) })),
   has_more: z.boolean(),
@@ -159,22 +160,29 @@ async function engine(fromMs, toMs) {
 
   const remainder = { tokens: 0n, microusd: 0n, incomplete: false };
   for (const settled of timelines.values()) {
-    const { days } = daily.parse(
+    const { days, clientReports } = daily.parse(
       await inspect("/v1/runtime/model-costs/query", settled.ids, { groupBy: "day" }),
     );
-    if (days.length && Date.parse(days[0].day) !== fromMs) throw new Error();
-    const total = days[0]?.total;
-    const input = (total?.inputTokens ?? 0n) - settled.inputTokens;
-    const output = (total?.outputTokens ?? 0n) - settled.outputTokens;
-    const cost = (total?.knownCostMicrousd ?? 0n) - settled.knownCostMicrousd;
+    const reported = clientReports?.days[0];
+    if (
+      (days.length && Date.parse(days[0].day) !== fromMs) ||
+      (reported && reported.day !== days[0]?.day)
+    )
+      throw new Error();
+    // Call search contains only engine calls. Owner totals also include app reports.
+    const difference = (field) =>
+      (days[0]?.total[field] ?? 0n) - (reported?.total[field] ?? 0n) - settled[field];
+    const input = difference("inputTokens");
+    const output = difference("outputTokens");
+    const cost = difference("knownCostMicrousd");
     remainder.tokens += input + output;
     remainder.microusd += cost;
     remainder.incomplete ||=
       input !== 0n ||
       output !== 0n ||
       cost !== 0n ||
-      (total?.calls ?? 0n) !== settled.calls ||
-      (total?.unknownCalls ?? 0n) !== settled.unknownCalls;
+      difference("calls") !== 0n ||
+      difference("unknownCalls") !== 0n;
   }
   return remainder;
 }

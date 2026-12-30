@@ -515,7 +515,13 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     listener?: string,
     ticket?: string,
     claim?: Claim,
-    outran: { readonly attempt: number; readonly replaces?: string } = { attempt: 1 },
+    outran: {
+      readonly attempt: number;
+      readonly replaces?: string;
+      readonly leaveId?: string | undefined;
+    } = {
+      attempt: 1,
+    },
   ): Promise<Fields> {
     const type = `visitor.${kind}`;
     const revised = guestCommands.get(type)?.partitionRevision === true;
@@ -527,7 +533,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       scope,
       revised ? {} : { revision: false },
     );
-    const commandId = crypto.randomUUID();
+    const commandId = outran.leaveId ?? crypto.randomUUID();
     const { tenantId, worldId, timelineId } = scope;
     const personaId = context.personaId;
     const bytes = JSON.stringify({
@@ -561,6 +567,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     if (outcome.code === "world_command_conflict" && outran.attempt < COMMAND_ATTEMPTS)
       return command(token, scope, kind, payload, listener, ticket, claim, {
         attempt: outran.attempt + 1,
+        leaveId: outran.leaveId,
         // Of withheld text only a marker was kept, which gives way by itself.
         ...(!withheldBytes(claimed.bytes) && { replaces: claimed.bytes }),
       });
@@ -735,7 +742,13 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       result: original = {},
       refusal,
       refresh,
-    } = JSON.parse(answer) as { result?: Fields; refusal?: Fields; refresh?: string };
+      commandId,
+    } = JSON.parse(answer) as {
+      result?: Fields;
+      refusal?: Fields;
+      refresh?: string;
+      commandId?: string;
+    };
     let result = original;
     if (refusal !== undefined) throw new SharedRefusal(refusal);
     if (refresh) {
@@ -743,6 +756,9 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       if (outcome.status === "committed")
         result = { ...original, outcome: { ...message(original.outcome), ...outcome } };
     }
+    // The command link travels beside the saved answer, never in the guest projection.
+    const linked = message(result.outcome);
+    if (linked && commandId) withReceipt(linked, {}, commandId);
     const eventIds = erasable(result).flatMap((item) =>
       Array.isArray(item.eventIds) ? item.eventIds.map(String) : [],
     );
@@ -817,6 +833,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         result === undefined
           ? { refusal }
           : {
+              commandId: receiptId(message(result.outcome) ?? {}),
               result: broughtWords(result, (item) => String(withheldWords(item))),
               ...(refresh &&
                 refresh.needed(message(result.outcome) ?? {}) && { refresh: refresh.bytes }),
@@ -1233,7 +1250,8 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               };
             }
 
-            const attach = async (token: unknown) => {
+            let leaveId: string | undefined;
+            const attach = async (token: unknown, answer?: Fields) => {
               if (
                 report === undefined ||
                 typeof token !== "string" ||
@@ -1242,11 +1260,27 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
                 return;
               try {
                 const scope = await context.shared.authorizedScope(token);
-                await context.shared.required("runtime", REPORT_ROUTE, token, {
+                const outcome = message(answer?.outcome);
+                const commandId =
+                  leaveId ?? (outcome && (receiptId(outcome) ?? answer?.refusalId ?? outcome.id));
+                const receipt = await context.shared.required("runtime", REPORT_ROUTE, token, {
                   scope,
                   operation: name,
+                  ...(outcome && {
+                    act:
+                      message(given.action)?.kind ??
+                      (name === "play_act"
+                        ? given.retry
+                          ? "retry"
+                          : "attempt"
+                        : name.replace(/^(play|shared)_/u, "")),
+                    commandId,
+                    status: outcome.status,
+                    code: outcome.code,
+                  }),
                   report,
                 });
+                if (typeof receipt.leaveId === "string") leaveId = receipt.leaveId;
               } catch {
                 // An optional receipt cannot refuse play or reveal a policy decision.
               }
@@ -1258,22 +1292,40 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               !entering &&
               given.token === undefined &&
               typeof given.guest === "string";
-            if (!entering && report !== undefined) await attach(given.token);
             const clip =
               name === "play_look" && typeof given.clip === "string" ? given.clip : undefined;
+            // A permanent departure or an ended watch can revoke access during invoke.
+            const beforeLeave = async (token: string) => {
+              await attach(token, { outcome: { status: "departing" } });
+              return leaveId;
+            };
             const { answered, fresh } = await invoke(
-              namedGuest
-                ? { ...context, reportFor: attach }
-                : makes
-                  ? { ...context, presents }
-                  : context,
+              report !== undefined && (name === "play_leave" || name === "shared_leave")
+                ? { ...context, beforeLeave }
+                : namedGuest
+                  ? { ...context, reportFor: attach }
+                  : makes
+                    ? { ...context, presents }
+                    : context,
               given,
             ).catch(async (error: unknown) => {
-              if (entering && error instanceof SharedRefusal)
-                await attach(error.body.token ?? given.token);
+              if (!namedGuest && report !== undefined)
+                await attach(
+                  entering && error instanceof SharedRefusal
+                    ? (error.body.token ?? given.token)
+                    : given.token,
+                  error instanceof SharedRefusal
+                    ? { outcome: { status: "refused", code: error.body.error } }
+                    : undefined,
+                );
               throw error;
             });
-            if (entering && report !== undefined) await attach(answered.token ?? given.token);
+            if (
+              !namedGuest &&
+              report !== undefined &&
+              !(leaveId && message(answered.outcome)?.status === "committed")
+            )
+              await attach(entering ? (answered.token ?? given.token) : given.token, answered);
             const passed = await withPassage(context, String(given.token), answered);
             // Whoever goes to another place played nothing.
             const { result: opened, shown } =
