@@ -114,6 +114,24 @@ export class PostgreSqlBranchTimelines {
     },
   ) {}
 
+  async closeCopy(context: TrustedExecutionContext, child: TimelineId): Promise<void> {
+    await withClientTransaction(this.client, { authorization: context }, async () => {
+      const result = await this.client.query(
+        "SELECT clockgrove.close_copy($1,$2,$3,$4,$5,$6) AS closed",
+        [
+          context.tenantId,
+          context.worldId,
+          context.timelineId,
+          context.spaceId,
+          context.worldMembershipId,
+          child,
+        ],
+      );
+      if (!(result.rows[0] as { closed: boolean | null }).closed)
+        throw new AuthorizationRefusedError("a current owner must close a copy of this world");
+    });
+  }
+
   /** A current live author archives a child of that same live timeline. Retries keep the original deadline. */
   async archive(context: TrustedExecutionContext, branchTimelineId: TimelineId): Promise<string> {
     if (
@@ -1179,6 +1197,7 @@ export class PostgreSqlBranchTimelines {
     verifyForkManifest(cut.record, target);
     return {
       partitionId: cut.head.partitionId,
+      partitionHeads: cut.record.manifest.partitionHeads,
       parentTimelineId: cut.record.manifest.parentTimelineId,
       coveredPartitionSequence: BigInt(cut.head.headSequence),
       packId: cut.record.manifest.pack.packId,
