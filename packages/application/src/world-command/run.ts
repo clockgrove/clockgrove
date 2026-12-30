@@ -46,9 +46,20 @@ import {
 } from "../timeline-clock.js";
 import type { VisitorAct } from "../visitor/act.js";
 import { refused } from "../visitor/act.js";
-import { VISITOR_COMMONS, VISITOR_MOBILITY, VISITOR_USE } from "../visitor/events.js";
-import { RefereePrepared, undoActionOf, withBrought } from "../visitor/families.list.js";
+import {
+  VISITOR_COMMONS,
+  VISITOR_DECISION,
+  VISITOR_MOBILITY,
+  VISITOR_USE,
+} from "../visitor/events.js";
+import {
+  RefereePrepared,
+  undoActionOf,
+  VISITOR_MOVE,
+  withBrought,
+} from "../visitor/families.list.js";
 import { handsMap } from "../visitor/mobility.js";
+import { exitDestinations } from "../visitor/names.js";
 import { actionOf, isRecord } from "../visitor/reading.js";
 import { isResidentEvidence } from "../visitor/senses.js";
 import { admitVisitorAct, isVisitorCommand } from "../visitor-command.js";
@@ -340,6 +351,25 @@ export async function runWorldCommand(
         [...rooms].flatMap(inRoom),
       ).filter(encounters);
       const actors = new Set(holders);
+      // Residents where a visitor walks in may have someone to warn them of.
+      if (
+        type === VISITOR_MOVE &&
+        installed &&
+        personaId &&
+        perception?.deeds?.encounters?.includes("warn")
+      )
+        for (const room of rooms)
+          for (const to of exitDestinations(
+            {
+              policy: installed,
+              anchor: decodeOpaqueId(room, "SpaceId"),
+              personaId,
+              world: state,
+              behavior: behavior!.policy,
+            },
+            isRecord(fields) ? fields.exit : undefined,
+          ))
+            for (const id of inRoom(to)) actors.add(id);
       if (fetchHelp && holders.length && family?.id !== "speech")
         for (const room of rooms)
           for (const exit of installed?.spaces.find((s) => s.id === room)?.exits ?? [])
@@ -825,7 +855,9 @@ export async function runWorldCommand(
         if (
           perceptions &&
           (((decision || locked.encounters) && append.privateResponses?.length) ||
-            append.events.some(isResidentEvidence))
+            append.events.some(
+              (event) => isResidentEvidence(event) || event.type === VISITOR_DECISION,
+            ))
         ) {
           const { partitionId, streamId } = journalRequest.route!;
           const from = locked.coveredHeadSequence;

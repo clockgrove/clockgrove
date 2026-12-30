@@ -19,7 +19,7 @@
     "repo:commands": "node scripts/repository-checks.mjs commands",
     "repo:compiler": "node scripts/repository-checks.mjs compiler",
     "repo:contracts": "node scripts/repository-checks.mjs contracts",
-    "repo:dependencies": "depcruise --config dependency-cruiser.config.mjs packages",
+    "repo:dependencies": "depcruise --config dependency-cruiser.config.mjs packages && node tests/dependency-boundaries/imports.mjs",
     "repo:determinism": "node scripts/repository-checks.mjs determinism",
     "repo:environment": "node scripts/repository-checks.mjs environment",
     "repo:features": "node scripts/repository-checks.mjs features",

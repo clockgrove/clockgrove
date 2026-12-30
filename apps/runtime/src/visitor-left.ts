@@ -10,7 +10,9 @@ import {
   markSentence,
   nameReading,
   resolveVisitorTarget,
+  visitorDark,
   visitorHandle,
+  visitorItem,
   visitorItemById,
 } from "@clockgrove/kernel";
 import {
@@ -20,7 +22,8 @@ import {
   thingLeavings,
   visitorSince,
 } from "@clockgrove/persistence";
-import { placedThing } from "./scene-friends.js";
+import { subjectName } from "./scene-damage.js";
+import { placedThing, residentHolding } from "./scene-friends.js";
 import { readScenePerceptions } from "./scene-perceptions.js";
 import type { RuntimeScope } from "./types.js";
 import { behaviorPolicy, type VisitorPlotRead } from "./visitor-plot.js";
@@ -58,10 +61,10 @@ export async function perceivedMedia(
     ids: string[];
     placement?: {
       eventId: string;
-      act: "drop" | "recalled";
+      act: "drop" | "recalled" | "give" | "placeInContainer";
       personaId: string;
       simulationTime: bigint;
-      name?: string;
+      resident?: Parameters<typeof nameReading>[0] & { readonly id: string; readonly name: string };
     };
   } = { ids: [] };
   const { personaId, worldMembershipId, principalId } = context;
@@ -99,13 +102,13 @@ export async function perceivedMedia(
           history.ids.push(event.eventId);
           if (placedThing(event) === objectId) delete history.placement;
         },
-        placed(event, act, id, name) {
+        placed(event, act, id, resident) {
           history.placement = {
             eventId: event.eventId,
             act,
             personaId: id,
             simulationTime: event.simulationTime,
-            ...(name && { name }),
+            ...(resident && { resident }),
           };
         },
       },
@@ -135,8 +138,27 @@ export async function readVisitorLeft(
     { ...observer, spaceId: anchor },
     target,
   );
-  if (!resolved.ok) return { ok: false, error: resolved.code, reason: resolved.reason } as const;
-  const item = visitorItemById(policy, resolved.objectId);
+  // What a resident here holds is out of reach, but not forgotten by whoever saw it left.
+  const lit = !visitorDark(policy, anchor, state, observer.senses);
+  const carried = resolved.ok
+    ? []
+    : state.entities.filter(({ objectId, spaceId }) => {
+        if (spaceId !== anchor || !residentHolding(state, objectId)) return false;
+        const held = visitorItemById(policy, objectId);
+        const view = held && visitorItem(policy, observer, held, lit);
+        return view?.id === target || view?.name === target;
+      });
+  const refusal = resolved.ok
+    ? undefined
+    : ({ ok: false, error: resolved.code, reason: resolved.reason } as const);
+  const objectId = resolved.ok
+    ? resolved.objectId
+    : carried.length === 1
+      ? carried[0]!.objectId
+      : undefined;
+  if (!objectId) return refusal!;
+  const item = visitorItemById(policy, objectId);
+  if (refusal && !item?.media) return refusal;
   if (!item?.media)
     return {
       ok: false,
@@ -146,12 +168,13 @@ export async function readVisitorLeft(
   const { proper, article } = nameReading(item);
   const thing = proper ? item.name : `${article ?? "the"} ${item.name}`;
   const dayLength = behaviorPolicy(read.resources)?.environment?.dayLengthMs ?? DAY_MS;
-  const { ids, placement } = await read.perceivedMedia(resolved.objectId);
+  const { ids, placement } = await read.perceivedMedia(objectId);
+  if (refusal && !ids.length && !placement) return refusal;
   const { leavings, marks, earlier } = await thingLeavings(
     client,
     read.authorization,
     read.visitor,
-    resolved.objectId,
+    objectId,
     read.head,
     before,
     ids,
@@ -163,7 +186,14 @@ export async function readVisitorLeft(
     : leavings;
   const causes = known.map(({ eventId, act, personaId: id, simulationTime }) => {
     const by =
-      placement?.name && eventId === placement.eventId ? { id, name: placement.name } : person(id);
+      placement?.resident && eventId === placement.eventId
+        ? {
+            id,
+            name: placement.resident.name,
+            ...nameReading(placement.resident),
+            kind: "inhabitant" as const,
+          }
+        : person(id);
     const at = worldTime(simulationTime, dayLength);
     const category = act === "brought" ? "brought" : "left";
     return {
@@ -171,7 +201,7 @@ export async function readVisitorLeft(
       category,
       by,
       at,
-      text: leftSentence(thing, { act, who: by.name, when: at }),
+      text: leftSentence(thing, { act, who: subjectName(by), when: at }),
     } as const;
   });
   const last = causes.at(-1);

@@ -30,7 +30,7 @@ import {
   reviseWorldBeliefs,
   reviseWorldRelationships,
   type WorldPerceptionPolicy,
-  withWayNotices,
+  withNotices,
 } from "@clockgrove/kernel";
 import {
   type BeliefCheckSubject,
@@ -808,14 +808,7 @@ export function perceivePage(
       const before = state;
       if (changes) state = replayVisitorEvent(state, source.visitor);
       const direct = source.perceive?.(state, policy, options);
-      const perceived = withWayNotices(
-        before,
-        state,
-        source.visitor,
-        policy,
-        options,
-        direct ?? [],
-      );
+      const perceived = withNotices(before, state, source.visitor, policy, options, direct ?? []);
       if (!direct && !perceived.length) continue;
       perceptions.push(...perceived);
       last = source;

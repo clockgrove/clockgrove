@@ -1,0 +1,8 @@
+[
+  ["random-upstream-confined-to-adapter", "packages/kernel/src/probe.ts", "pure-rand"],
+  ["postgres-driver-confined-to-runtime-adapter", "packages/persistence/src/probe.ts", "pg"],
+  ["no-authentication-sdk", "packages/persistence/src/probe.ts", "better-auth"],
+  ["no-renderer-libraries", "packages/persistence/src/probe.ts", "react"],
+  ["domain-kernel-have-no-io-or-provider-imports", "packages/kernel/src/probe.ts", "openai"],
+  ["no-pendulum-dependencies", "packages/persistence/src/probe.ts", "pendulum"]
+]

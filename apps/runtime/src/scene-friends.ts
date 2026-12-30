@@ -18,18 +18,20 @@ import {
 } from "@clockgrove/application";
 import { decodeCanonicalNode, type SpaceId, type WorldPersonaId } from "@clockgrove/contracts";
 import {
+  findEntity,
   giftFact,
   type HoldFact,
   holdFact,
   parseOwningFact,
   parseVisitorElementFact,
   returnExit,
+  type WorldEvent,
   type WorldState,
 } from "@clockgrove/domain";
 import type { DamageEffects } from "@clockgrove/kernel";
 import { type VisitorMap, type visitorItem, visitorsOf } from "@clockgrove/kernel";
 
-import { handlingName, visibleUse } from "./scene-damage.js";
+import { handlingName, subjectName, visibleUse } from "./scene-damage.js";
 
 /** Explicit answers and releases, plus involuntary endings caused by other acts. */
 export function* holdChanges(
@@ -198,6 +200,43 @@ export function placedThing(event: StoredEvent) {
   return action.objectId;
 }
 
+/** The resident a thing is in the hands of. */
+export function residentHolding(state: WorldState, objectId: string) {
+  const thing = findEntity(state.entities, objectId);
+  const holder = thing?.heldBy;
+  if (holder) return holder.kind === "character" ? holder.objectId : undefined;
+  const on = thing?.containment?.containerId;
+  return on && findEntity(state.entities, on)?.needs ? on : undefined;
+}
+
+/**
+ * The resident whose hands a thing left in this event, and how. Read from the two states, so an
+ * asked act, a round, a trade, a belief and a game move all count.
+ */
+export function residentPlacement(
+  event: StoredEvent,
+  kernelEvent: WorldEvent | undefined,
+  before: WorldState,
+  after: WorldState,
+  objectId: string,
+) {
+  if (before.entities === after.entities || event.type === VISITOR_USE) return;
+  const by = residentHolding(before, objectId);
+  const left = by && findEntity(after.entities, objectId);
+  if (!left) return;
+  const next = residentHolding(after, objectId);
+  if (next === by) return;
+  // Taken from them by someone else, it was not theirs to leave.
+  if (event.type === VISITOR_MOBILITY) {
+    const { action, asked } = event.payload as MobilityPayload;
+    if (!asked && (action.kind === "pickup" || action.kind === "removeFromContainer")) return;
+  }
+  if (kernelEvent?.type === "belief.acted" && kernelEvent.payload.actorId !== by) return;
+  const act =
+    next || left.heldBy ? "give" : left.containment?.containerId ? "placeInContainer" : "drop";
+  return { by, act, to: left.heldBy } as const;
+}
+
 export function contactOf(payload: unknown) {
   const fact = (payload as { fact?: { kind?: unknown } })?.fact;
   return fact?.kind === "elements" ? parseVisitorElementFact(fact)?.act : undefined;
@@ -278,7 +317,7 @@ export async function describeHandling(
   const asked = askedResident(event);
   const resident = asked ? await shown(asked) : undefined;
   if (asked && !resident) return;
-  const who = resident ? handlingName(resident) : person(actor).name;
+  const who = resident ? subjectName(resident) : person(actor).name;
   if (event.type === VISITOR_REFEREE) {
     const { transition } = (event.payload as VisitorRefereePayload).effect;
     if (!transition?.condition?.broken || transition.spaceId !== here) return;

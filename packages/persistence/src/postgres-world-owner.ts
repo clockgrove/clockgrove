@@ -1,6 +1,7 @@
 import type {
   ArtifactStore,
   EncodedPartitionCognition,
+  InstalledVisitorPolicy,
   LockedPartitionState,
   RuntimeAuthorizationContext,
   RuntimeAuthorizationScope,
@@ -24,7 +25,6 @@ import {
   type StreamId,
 } from "@clockgrove/contracts";
 import type { GamesState } from "@clockgrove/domain";
-import type { CarryingFact } from "@clockgrove/kernel";
 import { readPartitionCognition } from "./postgres-partition-cognition.js";
 import {
   DUE_ORDER,
@@ -799,7 +799,7 @@ export class PostgreSqlWorldOwnerReader {
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeAuthorizationScope,
     pack: Pick<InstalledWorldResources, "packId" | "packVersion" | "contentHash">,
-  ): Promise<readonly CarryingFact[]> {
+  ): Promise<NonNullable<InstalledVisitorPolicy["facts"]>> {
     return withClientTransaction(this.client, { authorization }, async () => {
       const result = await this.client.query(
         `SELECT authoring_declarations->'facts' AS facts FROM clockgrove_birth.pack_artifacts

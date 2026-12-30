@@ -180,7 +180,7 @@ export function settleHarm(
     )
       return deny("The blow cannot reach that body.");
     if ("objectId" in incident.target && !steps.residents)
-      return deny("Residents cannot be hurt here.");
+      return deny("Nobody who lives here can be hurt.");
   }
   const reaches = affected(state, incident);
   const present = state.visitors?.filter((b) => b.spaceId && !b.needs?.diedBy) ?? [];

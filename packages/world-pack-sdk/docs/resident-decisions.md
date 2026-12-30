@@ -42,12 +42,18 @@ Joining or moving into the room triggers an arrival if the resident sees or hear
 An act requires the visitor to recognize the resident and the resident to see the gesture.
 Use the offered `{ "kind": "encounter", "label": "Corner the keeper" }` as the
 `action` of `visitor.commons`. In the client, send `{ kind: "commons", action }`. Like an emote, it takes no time by default. The
-response happens with it. Only the perceived trigger and choice labels go to the model.
-It selects a response and a motive. If the exit is blocked the fallback applies.
+response happens with it. The model gets the perceived
+trigger, the choice labels and the resident's own newest memories that fit, with
+labels in place of player names and ids. It selects a response and a motive. If the exit is blocked the fallback applies.
 
 Inspect the command with operator evidence access to read the `visitor.decision` event
 for the resident, trigger, point, choice and reason. The scene feed carries a call or
 departure to those who perceived it. Replay applies the recorded effects directly.
+
+A resident seated in a game leaves the same private event for each move: the game, phase,
+moves offered, the one it took and `modelStatus`. That is `picked` for a model's choice,
+`off`, `budget`, `unavailable` or `invalid` when its fallback played, and `rule` when no
+model was asked. A model knows the players only as `visitor 1`, `visitor 2` and so on.
 
 A choice can carry the optional `cue` value `trust` or `doubt` when the act
 shows the visitor trust or reluctance to confide. Only the visitor who prompted

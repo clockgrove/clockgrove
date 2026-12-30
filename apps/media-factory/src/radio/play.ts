@@ -512,10 +512,11 @@ export function createRadio(deps: RadioDeps): Radio {
       const { had } = sounds;
       if (!script.length && turn.heard.length && !had.some(({ want }) => want.standing))
         return failed("failed");
+      const speech = script.map(({ shown: _, ...line }) => line);
       const spoken =
         script.length === 0
           ? { ok: true as const, value: [] }
-          : await factory.speak(script, { signal: deadline });
+          : await factory.speak(speech, { signal: deadline });
       if (!spoken.ok) return failed(spoken.error);
       if (spoken.value.length !== script.length) return failed("output");
       // A line heard back as other words, or not clearly, is never sent.
@@ -534,7 +535,7 @@ export function createRadio(deps: RadioDeps): Radio {
       let offset = 0;
       for (const [index, original] of spoken.value.entries()) {
         const check = checks[index];
-        const line = script[index];
+        const line = speech[index];
         if (!line || !check?.ok) return failed("output");
         let reading = original;
         if (check.value !== "pass") {
@@ -543,7 +544,7 @@ export function createRadio(deps: RadioDeps): Radio {
           if (!retry.value) return unsent("check");
           reading = retry.value;
         }
-        accepted.push({ ...reading, offset });
+        accepted.push({ ...reading, ...script[index]?.shown, offset });
         offset += reading.durationS;
       }
       try {
