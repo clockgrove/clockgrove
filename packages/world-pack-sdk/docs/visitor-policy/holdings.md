@@ -35,7 +35,7 @@ See [table play](../../../domain/docs/private-holdings.md#table-play) for the ac
 
 A game can list `actRules`. Each has a distinct `id`, an `act` (a turn act, `lay` or
 `draw-card`) and a goal condition `when`. Limit a card rule to one `pile` by id.
-The first failed condition before the act refuses it with `game-rule` and the rule id.
+The first failed condition refuses the act with `game-rule`. The owner’s journal records the rule id.
 For example, `{id: "three sevens", act: "lay", pile: "meld", when: {is: "move-is",
 pieces: ["7C", "7D", "7H"]}}` requires exactly those cards in any order.
 Combine alternatives with `any`. A goal or rule can test `{is: "player-laid",

@@ -12,6 +12,7 @@ import {
   type LivingAction,
   type LivingResult,
   LivingWorldClient,
+  livingRefusalCodes,
 } from "../../../packages/client/src/index.js";
 import { caveFixture } from "../../../packages/simulator/test/cave-fixture.js";
 import { writePack } from "../../../packages/simulator/test/fixtures/winnability.js";
@@ -68,6 +69,13 @@ it("wins the singing stone together through the living client", async ({ onTestF
         code: "invalid-speech",
         reason: "Speech is 1 to 512 well-formed characters, not only spaces.",
       });
+      const blocked = await read(one.act(first.token, { action: { kind: "go", exit: "nowhere" } }));
+      expect(blocked.outcome).toMatchObject({ status: "refused", code: "no-exit" });
+      for (const { outcome } of [refused, blocked]) {
+        if (outcome.status !== "refused") throw new Error("Expected a refusal");
+        expect(livingRefusalCodes).toContain(outcome.code);
+        expect(outcome).not.toHaveProperty("unknownCode");
+      }
       expect((await read(one.list(first.token))).worlds).toMatchObject([
         { worldId: id, keeper: true },
       ]);
@@ -116,11 +124,13 @@ it("wins the singing stone together through the living client", async ({ onTestF
       const { pass } = await read(one.pass(ada.token));
       const back = await read(two.carryOn(pass));
       expect(back.personaId).toBe(ada.personaId);
-      expect(await one.carryOn(pass)).toMatchObject({
+      const spent = await one.carryOn(pass);
+      expect(spent).toMatchObject({
         ok: false,
         code: "pass-refused",
         reason: "This pass can't be used.",
       });
+      expect(spent).not.toHaveProperty("unknownCode");
       if (!ada.invitation) throw new Error("Expected an invitation");
       const bo = await read(one.join({ invitation: ada.invitation }));
       const a = (action: LivingAction) => act(two, back.token, action);

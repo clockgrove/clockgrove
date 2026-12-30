@@ -8,6 +8,7 @@ import {
 } from "@clockgrove/contracts";
 import { afterEach, expect, it, vi } from "vitest";
 import { connectionTicket } from "../src/credentials.js";
+import { LivingWorldClient } from "../src/living-world.js";
 import {
   decodePrivateGameAction,
   decodePrivateGameAnswer,
@@ -178,6 +179,39 @@ it("a personal-details answer carries its tickets, and Say and Talk resend the s
   expect(
     talk.sent.map(({ init }) => new Headers(init.headers).get("x-clockgrove-personal-details")),
   ).toEqual([null, "correct.ticket"]);
+});
+
+it("keeps a newer refusal with its reason on visitor and living answers", async () => {
+  const refusal = { code: "newer-than-client", reason: "Wait until the tide turns." };
+  const { client } = world(
+    Response.json({
+      version: 1,
+      ...scope,
+      worldMembershipId: "membership-1",
+      personaId: "persona-1",
+      partitionRevision: "3",
+      routingEpoch: "1",
+      authorityEpoch: "1",
+    }),
+    Response.json({ status: "refused", refusal }),
+  );
+  expect(
+    await client.previewVisitor({ scope, credential: observer }, { kind: "move", exit: "north" }),
+  ).toEqual({
+    status: "refused",
+    refusal: { ...refusal, unknownCode: true },
+  });
+  const living = new LivingWorldClient({
+    async callTool() {
+      return {
+        structuredContent: { outcome: { status: "refused", ...refusal, refusalId: "trial" } },
+      };
+    },
+  });
+  expect(await living.act("token", { action: { kind: "go", exit: "north" } })).toEqual({
+    ok: true,
+    value: { outcome: { status: "refused", ...refusal, refusalId: "trial", unknownCode: true } },
+  });
 });
 
 it("a visitor's speech held for personal details returns its tickets and resends with one", async () => {

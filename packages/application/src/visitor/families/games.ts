@@ -241,7 +241,7 @@ export const gamesFamily: VisitorFamily<"games"> = {
               at: state.simulationTime.toString(),
               act: commons.kind,
               commandId: act.commandId,
-              says: decision.says ?? decision.fact.points,
+              says: decision.says ?? "Hint",
             },
           }
         : decision.fact;

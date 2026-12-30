@@ -336,6 +336,8 @@ it("moves only accessible lighthouse objects under inherited limits and characte
   const strict = (await lighthouse(source)).policy;
   expect(decide({ kind: "drop", objectId: hammer }, strict)).toMatchObject({
     ok: false,
+    binding: { policyId: "private-lantern-room", policyVersion: "3", rule: "drop" },
+    playerReason: "Visitors cannot drop carried objects here.",
     reason: "Visitors cannot drop carried objects here under private-lantern-room@3.",
   });
   expect(decide(cross("north"), strict)).toMatchObject({
@@ -459,6 +461,8 @@ it("moves only accessible lighthouse objects under inherited limits and characte
   expect(decide({ kind: "drop", objectId: hammer })).toEqual({
     ok: false,
     code: "policy-denied",
+    binding: { policyId: "private-lantern-room", policyVersion: "3", rule: "drop" },
+    playerReason: "Visitors cannot drop carried objects here.",
     reason: "Visitors cannot drop carried objects here under private-lantern-room@3.",
     objectIds: ["beacon.hammer"],
     versions: [
