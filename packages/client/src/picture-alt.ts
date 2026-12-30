@@ -112,10 +112,10 @@ export function describeBand(
       fallback: source?.lit ? "thing.lit" : "thing",
     });
   }
+  for (const words of visibleLines(view)) rows.push({ words, key: "you" });
   const updates = [
     ...(view.since ? changesIn(view.since, view.light, view.lightWords) : []),
     ...(events ?? []).map((event) => event.text),
-    ...visibleLines(view),
   ];
   if (view.since || updates.length)
     rows.push({

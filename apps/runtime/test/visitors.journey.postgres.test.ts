@@ -342,7 +342,7 @@ it("visits the lighthouse through authenticated commands and looks after reconne
     const give = (to: string) => ({ kind: "give", recipient: { kind: "character", objectId: to } });
     expect(await transfer("declined", 4n, give("beacon.pilot"), 409)).toMatchObject({
       value: {
-        refusal: { code: "gift-refused", reason: "The pilot cannot accept this gift here." },
+        refusal: { code: "gift-refused", reason: "Pilot cannot accept this gift here." },
       },
     });
     await expectStowed([objectId]);

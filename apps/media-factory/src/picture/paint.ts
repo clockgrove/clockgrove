@@ -210,9 +210,9 @@ const READ_PROMPT = [
   "Read this picture into JSON, and answer only with that JSON:",
   '{"light": "daylight" | "lantern" | "dark" | "cant-tell", "pieces": [piece, …] | "nothing" | "cant-tell"}',
   'Each piece: {"kind": "place" | "way" | "thing" | "person" | "cant-tell", "words": the words lettered on it exactly as written, or "cant-tell", "number": the number painted with it, if any, or "cant-tell", "lit": true or false for a light, or "cant-tell", "holder": the words lettered on the piece it is in or on, or "cant-tell"}.',
-  'If a piece has captions below its label, include "states" with the list of exact caption strings, separate from "words". Otherwise omit "states".',
-  "A place is where the picture is, its sign alone at the top edge; a way is a way out, its sign with an arrow to where it leads; a thing lies here; a person is anyone but the player. If any element falls outside these categories, answer cant-tell. Inspect every edge and corner for extra pieces too.",
-  'List every piece you see once. Leave out number and lit where the picture shows none, and holder unless the piece touches the labelled piece that holds it. Standing in front of it or near it is not enough. Answer "nothing" for pieces when there are none, and "cant-tell" for anything you can\'t read for certain. Never guess.',
+  'If a piece has captions below its label, include "states" with the list of exact caption strings, separate from "words". Otherwise omit "states". Keep each caption on its piece, preserving spelling and punctuation.',
+  "The place sign stands alone at the top edge. Ways are exit signs with arrows. Things lie here. People exclude the player. Check every edge and corner. For anything else answer cant-tell.",
+  'List each piece once. Omit absent number and lit. Include holder only for contact with the labelled holding piece, never mere proximity. Answer "nothing" for no pieces and "cant-tell" for anything uncertain. Never guess.',
 ].join("\n");
 
 function field<T>(value: unknown, allowed: readonly T[], path: string): T | typeof CANT_TELL {

@@ -185,12 +185,12 @@ it("walks and speaks in a shared lighthouse using only the packed client", async
     });
     // The reader returned in the gallery but was in the hall throughout the unread interval.
     const expected = [
-      item("persona-player left beacon.hall.", "movement", output.again, output.gallery),
-      item("persona-player moved into beacon.hall.", "movement", output.back),
-      item("persona-player whispered: Follow me.", "routine", output.whisper),
-      item("persona-player emoted: waves", "routine", output.emote),
-      item("persona-player said: Hello!", "routine", output.say),
-      item("persona-player joined beacon.hall.", "movement", output.join),
+      item("A visitor left Lighthouse hall.", "movement", output.again, output.gallery),
+      item("A visitor moved into Lighthouse hall.", "movement", output.back),
+      item("A visitor whispered: Follow me.", "routine", output.whisper),
+      item("A visitor emoted: waves", "routine", output.emote),
+      item("A visitor said: Hello!", "routine", output.say),
+      item("A visitor joined Lighthouse hall.", "movement", output.join),
     ];
     expect(output.items).toEqual(expected);
     expect(output.entries).toEqual(

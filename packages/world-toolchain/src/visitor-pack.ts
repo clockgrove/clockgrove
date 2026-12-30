@@ -35,6 +35,8 @@ export async function visitorPack(directory: string): Promise<{
         policy: {
           ...parseVisitorPolicy(policy),
           ...(pack.facts && { facts: pack.facts, secretElements: secretElementsOf(pack.facts) }),
+          ...(behavior?.amounts && { amounts: behavior.amounts }),
+          ...(behavior?.ownership && { ownership: behavior.ownership }),
           ...(behavior?.ecology && { ecology: behavior.ecology }),
           ...(behavior?.lifecycle && { lifecycle: behavior.lifecycle }),
         },

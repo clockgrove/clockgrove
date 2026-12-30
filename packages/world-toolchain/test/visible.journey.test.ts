@@ -1,15 +1,21 @@
 // test-tier: 1
 // test-seconds: 3
 // test-claim: Living looks, pictures and the pack command agree about visible states across worlds.
-// test-reason: Seeds three packs through the author's pack reader.
+// test-reason: Seeds four packs through the author's pack reader.
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { resolve } from "node:path";
-import { expect, it } from "vitest";
-import { altText } from "../../client/src/picture-alt.js";
+import { expect, it, onTestFinished } from "vitest";
+import { altText, describeBand } from "../../client/src/picture-alt.js";
 import { buildView, decodeAnswer } from "../../client/src/picture-view.js";
 import { decodeOpaqueId } from "../../contracts/src/index.js";
 import type { WorldState } from "../../domain/src/index.js";
 import { newcomerTurns } from "../../kernel/src/visitor/living-turn.js";
 import { runCommand } from "../../simulator/cli/args.js";
+import { readPackDirectory } from "../../simulator/cli/pack-source.js";
+import { type Json, sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
+import { writePack } from "../../simulator/test/fixtures/winnability.js";
+import { decodeResource, encodeResource } from "../../world-pack-sdk/src/index.js";
 import { livingCommands } from "../src/living-checks.js";
 import { visitorPack } from "../src/visitor-pack.js";
 
@@ -190,4 +196,64 @@ it("leaves a bare place without a cycle unchanged apart from light", async () =>
   const bare = look(world, "bellwater.mouth");
   expect(bare.light).toBe("ambient");
   expect(bare.visibleFacts).toBeUndefined();
+});
+
+it("keeps daylight out of a dark hall lit by a flame", async () => {
+  const { state, policy } = await visitorPack(pack("shared-lighthouse"));
+  const hall = "beacon.hall";
+  const lit = look(
+    {
+      state: {
+        ...state,
+        entities: state.entities.map((e) =>
+          e.objectId === "beacon.larder" ? { ...e, burning: true as const } : e,
+        ),
+      },
+      policy: {
+        ...policy,
+        spaces: policy.spaces.map((s) => (s.id === hall ? { ...s, dark: true as const } : s)),
+        phaseLightWords: { day: "in the morning sun" },
+      },
+    },
+    hall,
+  );
+  expect(lit.light).toBe("illuminated");
+  expect(lit.lightWords).toBeUndefined();
+  expect(lit.visibleFacts?.filter((f) => f.fact === "light") ?? []).toEqual([]);
+});
+
+it("reads ownership and amount kinds for newcomer scenes", async () => {
+  const dir = await mkdtemp(resolve(tmpdir(), "visible-"));
+  onTestFinished(() => rm(dir, { recursive: true, force: true }));
+  const files = await readPackDirectory(resolve(import.meta.dirname, "../../../worlds/tallowmere"));
+  const manifest = decodeResource(files.manifest, "manifest.json") as Json;
+  const path = "policies/behavior.json";
+  const behavior = decodeResource(files.resources[path]!, path) as Json;
+  const subject = "tallowmere.oak";
+  behavior.policy.ownership = {
+    schemaVersion: 1,
+    belongings: [{ objectId: subject, owner: null }],
+  };
+  const resources = { ...files.resources, [path]: encodeResource(behavior) };
+  manifest.policies.find((item: Json) => item.path === path).sha256 = await sha256Hex(
+    resources[path],
+  );
+  await writePack(dir, { manifest, resources, dependencyArtifacts: [] });
+  const seen = look(await visitorPack(dir), "tallowmere.yard");
+  expect(seen.visibleFacts).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ subject, fact: "owner", value: "everyone" }),
+      expect.objectContaining({ subject, fact: "count", value: "a few" }),
+    ]),
+  );
+});
+
+it("keeps standing conditions separate from band changes", async () => {
+  const turn = look(await visitorPack(pack("shared-lighthouse")), "beacon.upper");
+  const first = describeBand(buildView(turn)!, undefined).alt;
+  expect(first).toContain("Chart gallery: It is day.");
+  expect(first).not.toContain("Since your last look");
+  expect(describeBand(buildView(turn, turn)!, undefined).alt).toBe(
+    first + " Since your last look: nothing changed.",
+  );
 });

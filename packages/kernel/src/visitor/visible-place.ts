@@ -11,13 +11,15 @@ function exposure(policy: CarryingMap, state: WorldState, id: string) {
   const light = visitorFactRecord(policy, id, "light");
   const covered = sky?.value === "covered" || state.elements?.covered?.includes(id);
   const open = !sky?.secret && !covered;
-  const phase = open && !light && state.environment?.phase;
+  const room = visitorSpace(policy, id);
+  const phaseLight = open && !room?.dark && !light ? state.environment : undefined;
+  const phase = phaseLight?.phase;
   const phrases = policy.phaseLightWords;
   const words = light?.secret
     ? undefined
-    : (visitorSpace(policy, id)?.lightWords ??
+    : (room?.lightWords ??
       (phase && phrases && Object.hasOwn(phrases, phase) ? phrases[phase] : undefined));
-  return { sky, light, open, words };
+  return { sky, light, open, phaseLight, words };
 }
 
 /** A pack's phrase for the room line, independent of the visitor's means of seeing. */
@@ -31,7 +33,7 @@ function conditions(
   id: string,
   environment?: EnvironmentPolicy,
 ) {
-  const { sky, light, open, words } = exposure(policy, state, id);
+  const { sky, light, open, phaseLight, words } = exposure(policy, state, id);
   const conditions: { fact: string; value: string; words: string; values: readonly string[] }[] =
     [];
   if (!light?.secret && typeof light?.value === "string") {
@@ -42,8 +44,8 @@ function conditions(
       words: words ? `You are ${words}.` : factInWords("light", value).words,
       values: [value],
     });
-  } else if (!light && open && state.environment) {
-    const { phase, lightBand } = state.environment;
+  } else if (phaseLight) {
+    const { phase, lightBand } = phaseLight;
     conditions.push({
       fact: "light",
       value: lightBand,
