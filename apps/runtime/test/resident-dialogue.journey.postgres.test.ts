@@ -217,15 +217,25 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
       expect(heard).toContain(JSON.stringify(reply.text));
       expect(heard).not.toMatch(/Ada|Keeper|saffron|quiet|whisper|persona-runtime/u);
 
-      // Fill a long history at the storage boundary with the pilot's sight-only
-      // whisper. The same player caused it, but the witness could not identify them.
+      // The lamp heard the same question without recognizing Ada.
+      expect(
+        await sql(`SELECT count(*) FROM clockgrove.resident_recall
+        WHERE actor_id='beacon.lamp' AND subject IN ('id:persona-runtime','name:Ada')`),
+      ).toBe("0");
+      // Seed unrelated speech at the storage boundary. Each episode points
+      // to its own observation, with no recognized speaker or available words.
       await sql(`CREATE TEMP TABLE busy AS SELECT c.* FROM clockgrove.cognitive_events c
-        CROSS JOIN generate_series(1,8192) n
-        WHERE actor_id='beacon.pilot' AND command_id='secret' AND event_type='EpisodeRecorded';
-        WITH numbered AS (SELECT ctid,row_number() OVER () AS n FROM busy)
-        UPDATE busy b SET actor_sequence=(SELECT max(actor_sequence) FROM clockgrove.cognitive_events)+n,
-          event_id='busy-'||n,payload=jsonb_set(payload,'{episodeId}',to_jsonb('busy-'||n))
-          FROM numbered WHERE numbered.ctid=b.ctid;
+        WHERE actor_id='beacon.pilot' AND command_id='secret' AND event_type IN ('EpisodeRecorded','PerceptionRecorded');
+        WITH seed AS (DELETE FROM busy RETURNING *),
+        copies AS (SELECT c.*, n, event_type='EpisodeRecorded' AS episode FROM seed c CROSS JOIN generate_series(1,8192) n)
+        INSERT INTO busy SELECT tenant_id,world_id,timeline_id,actor_id,
+          (SELECT max(actor_sequence) FROM clockgrove.cognitive_events)+2*n+episode::int,
+          CASE WHEN episode THEN 'busy-' ELSE 'sight-' END||n,event_type,schema_version,
+          simulation_time,recorded_at,privacy_class,
+          replace(replace(replace(payload::text,payload->>'sourceEventId','line-'||n),
+            coalesce(payload#>>'{perceptionIds,0}',payload->>'perceptionId'),'sight-'||n),
+            coalesce(payload->>'episodeId','unused'),'busy-'||n)::jsonb,
+          payload_hash,principal_id,command_id,authority_decision_id FROM copies;
         UPDATE busy SET payload_hash='sha256:'||encode(sha256(convert_to(payload::text,'UTF8')),'hex');
         INSERT INTO clockgrove.cognitive_events SELECT * FROM busy;
         INSERT INTO clockgrove.cognitive_search
@@ -238,7 +248,7 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
       ).toBe("8192");
       await act("return", "visitor.join", { name: "Ada" });
       await scene();
-      const askAgain = () => recall(pilot, "What did I ask about the moonstone?");
+      const askAgain = () => recall(pilot, "Did I mention the moonstone?");
       const remembered = await askAgain();
       expect(remembered).toContain(question);
       expect(remembered).not.toContain("saffron");

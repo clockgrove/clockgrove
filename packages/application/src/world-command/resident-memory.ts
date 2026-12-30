@@ -122,7 +122,22 @@ export function residentMemory(
       )
         words = source.fact.says;
     }
-    add(p, words);
+    const recognized =
+      p.detailLevel === "full" &&
+      event?.privacyClass === "public_scene" &&
+      isRecord(source) &&
+      (((event.type === VISITOR_SPEECH || event.type === "visitor.quiet") &&
+        isRecord(source.dialogue) &&
+        Array.isArray(source.dialogue.seen) &&
+        source.dialogue.seen.includes(actorId)) ||
+        (event.type === "visitor.sound" &&
+          Array.isArray(source.saw) &&
+          source.saw.includes(actorId)));
+    add(
+      p,
+      words,
+      recognized && people.includes("id:" + event.attribution.personaId) ? 0 : undefined,
+    );
   }
   for (const { perception, words, priority } of stored?.get(actorId) ?? [])
     add(perception, words, priority);
