@@ -4,6 +4,7 @@ import {
   mediaModality,
   perceiveVisitorUse,
   usableCondition,
+  usableProperty,
   type VisitorMediaFact,
   validSpeechText,
 } from "@clockgrove/kernel";
@@ -96,11 +97,11 @@ export const playingFamily: VisitorFamily<"playing"> = {
   },
   offers: ({ things, state }) =>
     things.flatMap(({ id, name, item, entity }) =>
-      item.media && !usableCondition(state, entity)?.broken
+      usableProperty(state, item, "media") && !usableCondition(state, entity)?.broken
         ? [
             offer(
               { kind: "play", target: id },
-              `${item.media.kind === "photograph" ? "look closely at" : "play"} ${name}`,
+              `${usableProperty(state, item, "media")?.kind === "photograph" ? "look closely at" : "play"} ${name}`,
               VISITOR_PLAY,
               { target: id },
             ),

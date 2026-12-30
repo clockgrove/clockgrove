@@ -263,7 +263,7 @@ function plotRefusal(
     holder !== undefined && "personaId" in holder
       ? openHolder(state, plot, use === "water" ? "waterObjectId" : "foodObjectId", p[key])
       : heldBy(state, p[key], actor.objectId);
-  if (usableResource(state, store)?.kind !== (use === "water" ? "water" : "food"))
+  if (!store || usableResource(state, store)?.kind !== (use === "water" ? "water" : "food"))
     return { path: `payload.${key}`, check: "plot.holder@1" };
   if (type === "plot.water")
     return waterAvailable(state, store) < p.quantity

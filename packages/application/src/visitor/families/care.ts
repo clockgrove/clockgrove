@@ -223,7 +223,7 @@ export function careOffers({
   const offers: VisitorOffer[] = [];
   for (const { id, objectId, name, held, entity } of things) {
     if (!held || isAsh(state, objectId)) continue;
-    if (needs && policy.playerNeeds.clothing?.includes(objectId)) {
+    if (needs) {
       const kind = needs.worn.includes(objectId) ? "remove" : "wear";
       const action = { kind, objectId } as const;
       if (canDressPlayer(state, policy, act, objectId, kind === "wear"))

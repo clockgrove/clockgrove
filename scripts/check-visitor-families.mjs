@@ -428,7 +428,20 @@ function familyIds(ast, suffix) {
 // A replay or a physical split can handle residue. It cannot confer the old
 // capabilities on it. Check every read, even in a family that checks another operand.
 function checkThingReads(file, ast, problems) {
-  const raw = new Set(["ash", "resource", "useCondition", "visitorFact", "visitorFactRecord"]);
+  const raw = new Set([
+    "ash",
+    "resource",
+    "useCondition",
+    "visitorFact",
+    "visitorFactRecord",
+    "light",
+    "cover",
+    "toolUses",
+    "targetUses",
+    "visitorUses",
+    "clothing",
+  ]);
+  if (file.startsWith(kernel)) raw.add("media");
   walk(ast, (node) => {
     const name = ts.isPropertyAccessExpression(node)
       ? node.name.text
@@ -692,6 +705,7 @@ function assertFixturesAreRejected(files) {
     const speech = `${source}/visitor/families/speech.ts`;
     for (const code of [
       "thing.resource?.quantity",
+      "visitorItemById(policy,id)?.toolUses",
       "thing['useCondition']",
       "const { resource: food } = thing",
       "state.elements?.things[id]?.ash",

@@ -1,5 +1,5 @@
 import type { ObjectId } from "@clockgrove/contracts";
-import { burnedReason, isAsh, usableCondition } from "../ash.js";
+import { burnedReason, isAsh, usableCondition, usableProperty } from "../ash.js";
 import type { VisitorFamily } from "../family.js";
 import { visitorDark } from "../light.js";
 import type { VisitorMap } from "../map.js";
@@ -56,7 +56,7 @@ export function decideVisitorMedia(
   const { objectId } = resolved;
   if (isAsh(current.state, objectId))
     return { ok: false, code: "not-media", reason: burnedReason } as const;
-  const media = visitorItemById(policy, objectId)?.media;
+  const media = usableProperty(current.state, visitorItemById(policy, objectId), "media");
   if (!media)
     return {
       ok: false,

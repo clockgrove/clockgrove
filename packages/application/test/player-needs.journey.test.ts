@@ -353,7 +353,7 @@ function session(
             scopeId: "world",
             rules: {
               ...(physical && { drop: "allow", pickup: "allow" }),
-              ...(inventory || (hazard === "enter" && { crossSpace: "allow" })),
+              ...((inventory || hazard === "enter") && { crossSpace: "allow" }),
               give: "allow",
               moveWithinSpace: "allow",
             },

@@ -7,7 +7,7 @@ import {
   relocated,
   withContents,
 } from "@clockgrove/domain";
-import { burnedReason, isAsh, usableCondition } from "../ash.js";
+import { burnedReason, isAsh, usableCondition, usableProperty } from "../ash.js";
 import {
   actingAs,
   busyWith,
@@ -148,15 +148,11 @@ export function decideAskedAct(
 
   if (asked.kind === "light" || asked.kind === "extinguish") {
     const lamp = state.entities.find((thing) => thing.objectId === asked.objectId);
-    if (
-      !lamp ||
-      lamp.spaceId !== spaceId ||
-      lamp.heldBy ||
-      lamp.containment?.containerId ||
-      !visitorItemById(policy, asked.objectId)?.light
-    )
+    if (!lamp || lamp.spaceId !== spaceId || lamp.heldBy || lamp.containment?.containerId)
       return unable(`${who} cannot reach that light.`);
     if (isAsh(state, asked.objectId)) return unable(burnedReason);
+    if (!usableProperty(state, visitorItemById(policy, asked.objectId), "light"))
+      return unable(`${who} cannot reach that light.`);
     return {
       ok: true,
       outcome: "switch",

@@ -138,7 +138,7 @@ export function decideVisitorTending(
     const theirs = consentDenial(policy, state, visitor, [targetId]);
     if (theirs) return theirs;
     if (was?.lead) return refuse("already-led", `${who} is on a lead already.`);
-    if (state.entities.some(({ useCondition }) => useCondition?.lead === toolId))
+    if (state.entities.some((entity) => usableCondition(state, entity)?.lead === toolId))
       return refuse("unusable", "That lead is on another already.");
     if (usableFact(state, policy, kind, "led") !== "comes")
       return refuse("declined", `${who} will not come on a lead.`);

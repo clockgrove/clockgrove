@@ -7,7 +7,7 @@ import {
   withInside,
 } from "@clockgrove/domain";
 import { canBar } from "../../breakage.js";
-import { ashReason, isAsh, usableCondition } from "../ash.js";
+import { ashReason, isAsh, usableCondition, usableProperty } from "../ash.js";
 import { substance } from "../damage-matter.js";
 import type { VisitorFamily } from "../family.js";
 import {
@@ -116,12 +116,12 @@ export function barRoles(
       !held &&
       (!!policy.mobility?.archetypes.find((a) => a.id === archetype(thing))?.container ||
         (!usableCondition(state, thing)?.opened &&
-          visitorItemById(policy, id)?.targetUses?.includes("open"))),
+          usableProperty(state, visitorItemById(policy, id), "targetUses")?.includes("open"))),
   };
 }
 
-function pryTool(policy: CarryingMap, id: string) {
-  return visitorItemById(policy, id)?.toolUses?.includes("pry") === true;
+function pryTool(state: WorldState, policy: CarryingMap, id: string) {
+  return usableProperty(state, visitorItemById(policy, id), "toolUses")?.includes("pry") === true;
 }
 
 /** Blind attempts reveal no hold. In sight an ordinary push can meet resistance,
@@ -144,7 +144,7 @@ export function* fasteningOptions<T extends { id: string; objectId: string }>(
   }
   if (!tools.length || !fasteningAttempts(policy, lit, hold, true).includes("force")) return;
   for (const tool of tools) {
-    if (isAsh(current.state, tool.objectId) || !pryTool(policy, tool.objectId)) continue;
+    if (!pryTool(current.state, policy, tool.objectId)) continue;
     const action = { kind: "force", target, toolId: tool.id } as const;
     if (!blind) {
       const decision = decideFastening(policy, current, visitor, action);
@@ -308,6 +308,7 @@ export function decideFastening(
   if (!sensing) return no("unavailable", "You cannot tell what holds that shut.");
   if (found && !found.ok) return found;
   const id = found?.objectId;
+  if (id && isAsh(state, id)) return no("unavailable", ashReason);
   const hold =
     door ??
     (id === undefined
@@ -341,10 +342,10 @@ export function decideFastening(
     if (action.toolId !== undefined) {
       const tool = resolveVisitorTarget(policy, current, visitor, action.toolId);
       if (!tool.ok) return tool;
-      if (!carries(tool.objectId)) return no("not-held", "You are not carrying that.");
       if (isAsh(state, tool.objectId)) return no("unavailable", ashReason);
+      if (!carries(tool.objectId)) return no("not-held", "You are not carrying that.");
       toolId = tool.objectId;
-      pry = pryTool(policy, tool.objectId);
+      pry = pryTool(state, policy, tool.objectId);
     }
     const denied = consentDenial(policy, state, visitor, [
       ...(id ? [id] : []),
