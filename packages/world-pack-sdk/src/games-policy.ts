@@ -7,6 +7,7 @@ import {
   type HoldingDeclaration,
   MAX_GAME_PLAYERS,
   MAX_GAMES,
+  type NamedUse,
   type ReadingGame,
   readGameStart,
   worldEventDeclaration,
@@ -72,6 +73,7 @@ export function parseGames(
   sounds: KnownIds = new Set(),
   tell: Report = fail,
   ways: ReadonlySet<string> = new Set(),
+  uses: readonly NamedUse[] = [],
 ): readonly GameDeclaration[] {
   // Each game's faults are told through its own report, which marks that game.
   let report = tell;
@@ -112,6 +114,7 @@ export function parseGames(
     things,
     sounds,
     ways,
+    uses: new Map(uses.map((use) => [use.name, use])),
     pieces: (id) =>
       new Set(
         holdings

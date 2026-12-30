@@ -3,11 +3,17 @@ import { createHmac } from "node:crypto";
 
 const signingKey = new AsyncLocalStorage<string | undefined>();
 
+export function runWithGuestCitations<T>(
+  env: { readonly RUNTIME_SIGNING_SECRET?: string },
+  operation: () => T,
+): T {
+  return signingKey.run(env.RUNTIME_SIGNING_SECRET, operation);
+}
+
 export function withGuestCitations<E extends { readonly RUNTIME_SIGNING_SECRET?: string }>(
   fetch: (request: Request, env: E) => Promise<Response>,
 ) {
-  return (request: Request, env: E) =>
-    signingKey.run(env.RUNTIME_SIGNING_SECRET, () => fetch(request, env));
+  return (request: Request, env: E) => runWithGuestCitations(env, () => fetch(request, env));
 }
 
 // Journal keys can encode rooms, actions and private hearing positions.

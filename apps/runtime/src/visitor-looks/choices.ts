@@ -1,7 +1,7 @@
 import { type VisitorOffer, visitorChoices } from "@clockgrove/application";
 import { holdingView, lookAsVisitor } from "@clockgrove/kernel";
 import { livingLook } from "../visitor-look.js";
-import { behaviorPolicy } from "../visitor-plot.js";
+
 import { harmActs } from "./care-acts.js";
 import type { Look, OpenAct, SightedRead } from "./family.js";
 import { peopleHere, recognisedLook } from "./people.js";
@@ -37,7 +37,12 @@ function played({ act, type, payload }: Candidate) {
       thingId: payload.action.giftId,
     };
   if (type === "visitor.use" && payload.use)
-    return { kind: "use", toolId: act.toolId, targetId: act.targetId, use: payload.use };
+    return {
+      kind: "use",
+      ...(act.toolId && { toolId: act.toolId }),
+      targetId: act.targetId,
+      use: payload.use,
+    };
 
   return act;
 }
@@ -136,9 +141,7 @@ export async function choices(
     }
   const visible = new Set<string>([...shown.values()].map((thing) => thing.id));
   const nearby = new Set(people.map((person) => person.id));
-  const clashes = sight.policy.amounts
-    ? behaviorPolicy(read.resources)?.amounts?.clashes
-    : undefined;
+  const clashes = new Set(acts.flatMap((a) => (a.kind === "amount-clash" ? [a.id] : [])));
   const available = (candidate: Candidate) => {
     const { act, type } = candidate;
     // A directed invitation supplies its own operands, even without a visible person or load.
@@ -164,11 +167,7 @@ export async function choices(
       holdChoices.push({ act, says: candidate.says });
       return true;
     }
-    if (act.kind === "amount-clash")
-      return !!clashes?.some(
-        ({ id, left, right }) =>
-          id === act.id && shown.has(left.objectId) && shown.has(right.objectId),
-      );
+    if (act.kind === "amount-clash") return typeof act.id === "string" && clashes.has(act.id);
     if (type === "visitor.wait") return extra.includes(candidate);
     if (act.kind === "touch" || act.kind === "listen") return kinds.has(act.kind);
     if (withheld.includes(act.kind)) return false;
@@ -204,7 +203,15 @@ export async function choices(
     "own",
   );
   const { ready = [], refused = [] } = judged ?? {};
+  // The first allowed tool supplies the phrase. Every alternative remains in may.act.
+  const unbound = new Set<string>(sight.policy.uses?.map(({ name }) => name));
+  const useChoices = ready.flatMap(({ act, says }) =>
+    act.kind === "use" && says && typeof act.use === "string" && unbound.delete(act.use)
+      ? [{ act, says }]
+      : [],
+  );
   return {
+    useChoices,
     ready: ready.map(played),
     needs:
       judged?.needs.map(({ candidate, reason }) => ({ action: played(candidate), reason })) ?? [],

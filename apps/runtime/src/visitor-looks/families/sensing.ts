@@ -3,12 +3,12 @@ import type { SpaceId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
 import {
   burningSpaces,
+  clashChoices,
   type HeardSound,
   hasVisitorLights,
   heardStandingSounds,
   hidesVisitorItems,
   lookAsVisitor,
-  prepareClash,
   rosterFacts,
   usesVisitorSenses,
   type VisitorMap,
@@ -114,13 +114,8 @@ function playerActs(look: Look): OpenAct[] {
   }
   const behavior = policy.amounts && behaviorPolicy(look.resources);
   if (behavior)
-    for (const { id, left, right } of behavior.amounts?.clashes ?? [])
-      if (
-        shown.has(left.objectId) &&
-        shown.has(right.objectId) &&
-        prepareClash(behavior, policy, current, here, id).ok
-      )
-        actions.push({ kind: "amount-clash", id });
+    for (const { id, left, right } of clashChoices(behavior, policy, current, here))
+      if (shown.has(left) && shown.has(right)) actions.push({ kind: "amount-clash", id });
   return actions;
 }
 

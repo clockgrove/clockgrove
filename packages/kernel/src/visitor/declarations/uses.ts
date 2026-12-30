@@ -1,4 +1,7 @@
 declare module "../map.js" {
+  interface VisitorMap {
+    readonly uses?: readonly import("@clockgrove/domain").NamedUse[];
+  }
   interface VisitorEntity {
     readonly toolUses?: readonly ObjectUse[];
     readonly heldToolUses?: readonly ObjectUse[];

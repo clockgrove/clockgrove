@@ -13,6 +13,9 @@ export const tendingGuestFamily: GuestFamily<"tending"> = {
   // However the use came about: named, asked of a character, or by the player's own words.
   answered({ value }) {
     const lost = message(value.lost);
-    return lost && { lost };
+    return {
+      ...(lost && { lost }),
+      ...(typeof value.after === "string" && { after: value.after }),
+    };
   },
 };

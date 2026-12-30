@@ -18,6 +18,7 @@ import {
   type WorldBehaviorPolicy,
   type WorldEntity,
   type WorldState,
+  withEntities,
 } from "@clockgrove/domain";
 import { divideAmount } from "../world/amount-rules.js";
 import { isAsh } from "./ash.js";
@@ -247,17 +248,37 @@ export type VisitorAmountDecision =
 export function applyVisitorAmountFact(state: WorldState, fact: VisitorAmountFact): WorldState {
   const { tradeId, passes = [], clash } = fact;
   if (clash) {
-    for (const { objectId, kind, quantity } of [clash.left, clash.right]) {
+    for (const { objectId, kind, quantity, outcome, after } of [clash.left, clash.right]) {
       const group = state.entities.find((e) => e.objectId === objectId);
       if (
         !group?.resource ||
         group.spaceId !== clash.spaceId ||
-        group.resource.quantity <= quantity
+        group.individual ||
+        group.resource.quantity < quantity ||
+        (group.resource.quantity === quantity) !== (outcome === "wipeout") ||
+        (group.needs && outcome === "wipeout")
       )
-        throw new DomainValidationError("fact.clash", "expected surviving group at the clash");
+        throw new DomainValidationError(
+          "fact.clash",
+          "expected a group and valid loss at the clash",
+        );
+      if (outcome !== "wipeout")
+        state = {
+          ...state,
+          entities: withEntities(state.entities, [
+            [group.objectId, { ...group, resource: { ...group.resource, battle: after } }],
+          ]),
+        };
       state = changeAmounts(state, {
         type: "amount.settled",
-        payload: { objectId: group.objectId, kind, quantity, change: "use", short: 0 },
+        payload: {
+          objectId: group.objectId,
+          kind,
+          quantity,
+          change: "use",
+          short: 0,
+          ...(group.burning && outcome === "wipeout" && { extinguish: true as const }),
+        },
       });
     }
   }

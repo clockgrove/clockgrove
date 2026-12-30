@@ -1,4 +1,9 @@
-import { type GameCondition, returnExit, type WorldBehaviorPolicy } from "@clockgrove/domain";
+import {
+  amountKind,
+  type GameCondition,
+  returnExit,
+  type WorldBehaviorPolicy,
+} from "@clockgrove/domain";
 import { forEachEntry, isFaulty, type PolicyConflicts, unreadIn } from "../errors.js";
 import { uses as objectUses } from "../game/acts.js";
 import { characterEntityMovable } from "../game/subjects/characters.js";
@@ -10,6 +15,7 @@ export interface RoleActor {
   kind: string;
   space?: string;
   resourceKind?: string;
+  capacity?: number;
   character: boolean;
   material?: string;
 }
@@ -225,33 +231,90 @@ export function checkLivingRoles(
   );
 
   // The journal identifies uses by what the tool did, even when several share one clock length.
-  const uses = policy.entities.flatMap((item) => item.toolUses ?? []);
+  const uses: string[] = policy.entities.flatMap((item) => item.toolUses ?? []);
+  // Named variants that share a clock length still have their own meaning in lessons.
+  const variants = new Set([
+    "condition",
+    "harm-agreement",
+    "eat",
+    "drink",
+    "wear",
+    "remove",
+    "observe",
+    "treat",
+    "injure",
+    "lasting",
+    "fatal",
+    "sing",
+    "hum",
+    "whistle",
+    "call",
+    "knock",
+    "clap",
+    "noise",
+  ]);
+  const named = new Map((policy.uses ?? []).map((use) => [use.name, use]));
+  const accessible = (id: string) =>
+    policy.spaces.some((s) => s.id === id && s.denyEntry === undefined);
+  forEachEntry(policy.uses, (use, i) => {
+    const at = path + ".uses[" + i + "]";
+    const { name, targetId, spaceId, tools } = use;
+    uses.push(name);
+    if (actKinds?.includes(name) || variants.has(name))
+      report(code, at + ".name", name + " clashes with a built-in act");
+    const target = targetId && actors ? actors.get(targetId) : undefined;
+    if (targetId && !unsure.has(targetId)) {
+      if (actors && (!target?.space || !accessible(target.space)))
+        report(code, at + ".targetId", "expected a target placed in a visitor space");
+      const change = use.opens ? "opened" : use.takes ? "consumed" : undefined;
+      const rule = policy.stateConditions?.find(
+        (c) => c.entityId === targetId && c.state === change,
+      );
+      if (rule?.dark)
+        report(
+          code,
+          at + ".name",
+          "the state condition requires darkness but a named use needs sight",
+        );
+      if (rule?.actions && !rule.actions.includes(name))
+        report(code, at + ".name", "the state condition on " + change + " excludes this use");
+      if (
+        use.requires === "opened" &&
+        !entities.get(targetId)?.visitorUses?.includes("open") &&
+        !policy.uses?.some((other) => other.targetId === targetId && other.opens)
+      )
+        report(code, at + ".requires", "no declared use opens this target");
+      if ((use.opens || use.takes) && (target?.character || residents.has(targetId)))
+        report(code, at + ".targetId", "a use cannot open or spend a character");
+      if (use.takes && actors && (!behavior || !amountKind(behavior, target?.resourceKind)))
+        report(code, at + ".takes", "expected a target with a declared amount kind");
+      if (use.takes && target?.capacity !== undefined && use.takes > target.capacity)
+        report(code, at + ".takes", "more units than the target can hold");
+    }
+    const room = spaceId ?? target?.space;
+    if (
+      tools &&
+      !tools.some((id) => {
+        if (unsure.has(id)) return true;
+        if (use.held && (!canCarry(id) || residents.has(id))) return false;
+        if (!actors) return true;
+        const tool = actors.get(id);
+        return (
+          tool?.space &&
+          accessible(tool.space) &&
+          (room === tool.space ||
+            canCarry(id, "crossSpace") ||
+            (targetId && canCarry(targetId, "crossSpace")))
+        );
+      })
+    )
+      report(code, at + ".tools", "no listed tool can reach the target as required");
+  });
   if (policy.playerNeeds?.harmSteps?.blow) uses.push("strike");
   const acts = new Set([...(actKinds ?? []), "wait", "hit", "mend", ...uses]);
   // Some actions share a clock length but teach their own lesson.
   if (actKinds && policy.knowHow) {
-    const practice = new Set([
-      ...acts,
-      ...objectUses,
-      "condition",
-      "harm-agreement",
-      "eat",
-      "drink",
-      "wear",
-      "remove",
-      "observe",
-      "treat",
-      "injure",
-      "lasting",
-      "fatal",
-      "sing",
-      "hum",
-      "whistle",
-      "call",
-      "knock",
-      "clap",
-      "noise",
-    ]);
+    const practice = new Set([...acts, ...objectUses, ...variants]);
     forEachEntry(policy.knowHow, ({ workedOutBy }, i) => {
       if (workedOutBy?.kind === "act" && !practice.has(workedOutBy.act))
         report(
@@ -287,6 +350,8 @@ export function checkLivingRoles(
   ]);
   const latchesRead = !unreadIn(policy).has("fastenings") && !policy.fastenings?.some(isFaulty);
   function canTarget(act: string, thing: string) {
+    const use = named.get(act);
+    if (use) return (use.targetId ?? use.spaceId) === thing;
     if (unsure.has(thing)) return true;
     const entity = entities.get(thing);
     const way = () => policy.spaces.some((room) => room.exits.some((exit) => exit.name === thing));
