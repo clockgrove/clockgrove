@@ -216,7 +216,21 @@ it("plays the whole at once", async ({ onTestFinished }) => {
   await refuse(ada, { ...hit, toolId: mallet }, "needs-piece", "Only the iron one will do.");
   await play(ada, drop(mallet));
   await play(ada, take(hammer));
-  await play(ada, hit);
+  const cracked = await play(ada, hit);
+  expect(cracked.visibleFacts).toContainEqual({
+    subject: desk,
+    fact: "damage",
+    value: "cracked",
+    words: "It is cracked.",
+    senses: ["sight"],
+  });
+  expect(cracked.visibleFacts).toContainEqual({
+    subject: desk,
+    fact: "owner",
+    value: "another",
+    words: "It belongs to another player.",
+    senses: ["sight"],
+  });
   const mend = { ...hit, kind: "mend", materialId: mallet };
   await play(ada, mend, "This will permanently consume Hammer.");
   await play(ada, hit);
