@@ -4,9 +4,42 @@ Anything can come in an amount: twenty logs, forty sheep, a purse of coin. An am
 with a count, `resource: {kind, quantity}`, so it costs the same whatever the count. `food` and
 `water` are built in and follow the same rules. The engine names no other kind.
 
+## Physical materials and pours
+
+Use exact ids in a thing’s `material` fact or physics component. A fact takes precedence
+for contact. `MATERIAL_KINDS` lists the built-in ids. Add or override rows in the
+world behavior policy, using `kinds: []` if nothing is counted.
+
+```json
+{
+  "schemaVersion": 1,
+  "kinds": [],
+  "materials": [
+    {"id": "concrete", "hardness": 5, "brittle": 1, "bears": 12, "wear": 8,
+     "frictionMilli": 750, "restitutionMilli": 100, "element": "hard", "mendedBy": ["mortar"]},
+    {"id": "mortar"}
+  ],
+  "pours": [
+    {"id": "coolant", "wets": true, "burns": false, "extinguishes": true}
+  ]
+}
+```
+
+Omitted fields keep the built-in values. A new id starts with `generic` properties and
+can be mended with itself. `hardness` ranks impacts, `brittle` adds damage steps,
+`bears` multiplies the container mass, `wear` counts uses per wear step (positive),
+and `rigid` allows a bar. Surface coefficients use [thousandths](component-catalog.md).
+Choose the [water and fire response](../../world-pack-sdk/docs/facts.md) with `element`.
+`mendedBy` lists accepted repair stock. A body's `mends` must include the target id or
+its built-in family, such as `wood` for `oak`.
+
+A pour id names what a holder's `holds` fact contains. Each row specifies all three
+flags. Water wets and extinguishes, oil burns, and grain has all flags off. A pack can
+override any of them. See [contact and spills](../../kernel/docs/elements.md).
+
 ## Declaring kinds
 
-Optional `WorldBehaviorPolicy.amounts` is `{schemaVersion: 1, kinds, recipes?}`, at most 64 of each.
+Optional `WorldBehaviorPolicy.amounts` is `{schemaVersion: 1, kinds, recipes?, clashes?, materials?, pours?}`, at most 64 of each.
 
 | Field of a kind | Meaning |
 | --- | --- |

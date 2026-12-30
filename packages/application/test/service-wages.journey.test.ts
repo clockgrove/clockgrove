@@ -1,7 +1,7 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a world
 // test-seconds: 3
-// test-claim: Mending and watering pay from a resident's till only on completion, including journal replay.
+// test-claim: Rescue, mending and watering pay from a resident's till only on completion, including journal replay.
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { loadPack, WORLDS_ROOT } from "../../simulator/test/conformance/pack-source.js";
@@ -9,19 +9,35 @@ import { chairInputs, chairSource } from "../../simulator/test/damage-inputs.js"
 import { type Json, sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
 import { editVisitorPolicy } from "../../simulator/test/fixtures/winnability.js";
 import { decodeResource, encodeResource } from "../../world-pack-sdk/src/index.js";
-import { living } from "./living-lighthouse.js";
+import { living, PLAYERS } from "./living-lighthouse.js";
 
-async function workshop(service: "mend" | "plot-water") {
+async function workshop(service: "mend" | "plot-water" | "rescue") {
+  const rescue = service === "rescue";
   const garden = service === "plot-water";
   const source = garden
     ? (await loadPack(join(WORLDS_ROOT, "wickerfold"))).source
-    : await chairSource({ maximumPlayers: 2 });
+    : await chairSource(
+        { maximumPlayers: 2 },
+        rescue ? [{ subject: "visitor", fact: "hands", value: 4, status: "confirmed" }] : [],
+      );
   const { manifest, resources } = source;
   const read = (path: string) => decodeResource(resources[path]!, path) as Json;
   const path = "policies/behavior.json";
   const { policy } = read(path);
   const account = garden ? "satchel" : "larder";
   const resident = read(garden ? "actors/players/tamsin.json" : "actors/master.json");
+  if (rescue) {
+    resident.id = "beacon.warden";
+    resident.placement.space.id = "beacon.gallery";
+    const path = "actors/warden.json";
+    resources[path] = encodeResource(resident);
+    manifest.actors.push({
+      id: resident.id,
+      version: 1,
+      path,
+      sha256: await sha256Hex(resources[path]),
+    });
+  }
   const purseActor = read(`actors/${account}.json`);
   policy.amounts = {
     schemaVersion: 1,
@@ -36,6 +52,7 @@ async function workshop(service: "mend" | "plot-water") {
       },
     ],
   };
+  if (rescue) policy.trading = { schemaVersion: 1 };
   policy.shops = {
     schemaVersion: 1,
     money: "cake",
@@ -44,9 +61,10 @@ async function workshop(service: "mend" | "plot-water") {
       {
         id: "service",
         purpose: "wages",
-        name: garden ? "Water the bed" : "Mend the desk",
-        service,
-        targetId: garden ? "wick.crop-green-1" : "beacon.desk",
+        name: rescue ? "Bring the keeper out" : garden ? "Water the bed" : "Mend the desk",
+        when: rescue
+          ? { is: "thing-in", thing: "beacon.master", space: "beacon.gallery" }
+          : { is: "acted", act: service, thing: garden ? "wick.crop-green-1" : "beacon.desk" },
         actorId: resident.id,
         tillId: "shop.till",
         amount: 2,
@@ -88,10 +106,23 @@ async function workshop(service: "mend" | "plot-water") {
     }));
   return editVisitorPolicy(source, (visitor) => ({
     ...visitor,
+    ...(rescue && {
+      carrying: true as const,
+      spaces: visitor.spaces.map(({ denyEntry: _, ...space }) => space),
+      entities: visitor.entities.map((entity) =>
+        entity.id === "beacon.master"
+          ? { ...entity, manner: { heeds: ["lift" as const] } }
+          : entity,
+      ),
+    }),
     mobility: {
       ...visitor.mobility,
       archetypes: [
-        ...visitor.mobility!.archetypes,
+        ...visitor.mobility!.archetypes.map((item) =>
+          rescue && item.id === "beacon.chest-kind"
+            ? { ...item, mobility: "world" as const }
+            : item,
+        ),
         { id: "beacon.larder-kind", mobility: "world" },
       ],
     },
@@ -185,4 +216,59 @@ it("pays per watering of the named crop and replays the pour with its wage", asy
   expect(counts()).toEqual([10, 6, 6]);
   expect((await water(4)).refusal).toBeUndefined();
   expect(counts()).toEqual([6, 4, 8]);
+});
+
+it("pays the visitor who brings the keeper out, once on reaching safety", async () => {
+  const world = await living(await workshop("rescue"));
+  await world.join("ada");
+  const balances = () =>
+    ["shop.till", "beacon.larder"].map((id) => world.thing(id)?.resource?.quantity);
+  expect(
+    (
+      await world.act("ada", "visitor.mobility", {
+        action: { kind: "pickup", objectId: "beacon.larder" },
+      })
+    ).refusal,
+  ).toBeUndefined();
+  const warden = world.thing("beacon.warden")!.objectId;
+  world.set((state) => ({
+    ...state,
+    entities: state.entities.map((thing) =>
+      thing.objectId === "shop.till"
+        ? { ...thing, heldBy: { kind: "character", objectId: warden } }
+        : thing,
+    ),
+  }));
+  world.offer({
+    tradeId: "swap",
+    actorId: warden,
+    toPersonaId: PLAYERS.ada,
+    give: { objectId: "shop.till", kind: "cake", quantity: 2 },
+    want: { objectId: "beacon.larder" },
+  });
+  expect(
+    (
+      await world.act("ada", "visitor.commons", {
+        action: { kind: "lift", objectId: "beacon.chest", personId: "beacon.master" },
+      })
+    ).refusal,
+  ).toBeUndefined();
+  expect(balances()).toEqual([3, 3]);
+  expect(world.state().trades).toHaveLength(1);
+  const rescue = await world.act("ada", "visitor.move", { exit: "north" });
+  expect(rescue.refusal).toBeUndefined();
+  expect(rescue.told.filter(({ type }) => type === "trade.lapsed")).toMatchObject([
+    { payload: { tradeId: "swap", reason: "goods" } },
+  ]);
+  expect(world.state().trades).toEqual([]);
+  expect(world.thing("beacon.master")?.spaceId).toBe("beacon.gallery");
+  expect(balances()).toEqual([1, 5]);
+  expect(
+    (
+      await world.act("ada", "visitor.commons", {
+        action: { kind: "let-go" },
+      })
+    ).refusal,
+  ).toBeUndefined();
+  expect(balances()).toEqual([1, 5]);
 });

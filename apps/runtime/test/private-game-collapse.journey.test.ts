@@ -4,7 +4,7 @@
 // test-claim: Over the runtime's HTTP routes, through the client, a visitor who could tell is
 //   warned before bringing parts down, and the history read tells what fell, in what order and
 //   where it came to rest, from acts alone.
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -34,7 +34,7 @@ const FACTS = [
   fact("beacon.glass", "mass", 200),
   fact("beacon.glass", "material", "glass"),
   fact("beacon.hammer", "mass", 3000),
-  fact("beacon.hammer", "material", "ash and iron"),
+  fact("beacon.hammer", "material", "iron"),
 ];
 const structure = [
   { id: "beacon.desk", part: "post", bears: 50000 },
@@ -74,10 +74,7 @@ it("tells a client over HTTP what fell, in what order and where it came to rest,
 }) => {
   const directory = await mkdtemp(join(tmpdir(), "private-game-collapse-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
-  await writeLighthouseGame(directory, { structure }, "cyclic");
-  const manifest = JSON.parse(await readFile(join(directory, "manifest.json"), "utf8"));
-  manifest.facts = FACTS;
-  await writeFile(join(directory, "manifest.json"), JSON.stringify(manifest));
+  await writeLighthouseGame(directory, { structure }, "cyclic", undefined, undefined, FACTS);
   const { definition } = (await privateGameDefinition(await localWorldSource(directory)))!;
   const { tenantId, worldId, timelineId } = definition.state;
   const games = openPrivateGames({

@@ -21,7 +21,7 @@ const standingSounds = [
 it("remembers a touch find in darkness only for its finder and offers it again", async (ctx) => {
   const axe = "beacon.axe-01";
   const { ada, run, see, act } = await journey(ctx, {
-    facts: facts(axe, { material: "ash and iron" }),
+    facts: facts(axe, { material: "iron" }),
     policy: ({ spaces, entities }) => ({
       livingOnly: true,
       spaces: spaces.map((room) => (room.id === hall ? { ...room, dark: true } : room)),
@@ -53,10 +53,10 @@ it("remembers a touch find in darkness only for its finder and offers it again",
       id: expect.stringMatching(/^visitor-object-/),
       name: "Axe",
       article: "yon",
-      description: expect.stringContaining("It is made of ash and iron."),
+      description: expect.stringContaining("It is made of iron."),
     },
   ]);
-  expect(sceneText(again)).toContain("It is made of ash and iron.");
+  expect(sceneText(again)).toContain("It is made of iron.");
   expect(JSON.stringify(again.look)).not.toContain("red head");
   const thingId = axes(again)[0].id;
   const pickup = { kind: "carry", act: "pickup", thingId };

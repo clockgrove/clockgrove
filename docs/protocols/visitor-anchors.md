@@ -497,7 +497,8 @@ beside the visible target's description. Pass it as `eventId` to
 
 Strike and pry use gameplay grades. Light implements below 250 g score 1,
 ordinary tools below 750 g score 2 and heavier tools score 3. Add tool hardness
-and subtract target hardness (glass 0, steel 2, wood and other materials 1).
+and subtract target hardness from the material table. Built-in strike grades
+use glass 0, steel 2 and other materials 1. Pack hardness overrides these values.
 Subtract one for the slower force of prying. Clamp the result to 1–3. A grade
 of 3 breaks a breakable target. Replay applies the recorded condition directly.
 

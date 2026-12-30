@@ -146,9 +146,12 @@ it("spills on impact and last use without waiting or refilling", async () => {
   expect(broken.elements!.spilled).toEqual(spill);
   expect(broken.elements!.fuels.some((f) => f.capacity)).toBe(false);
   const back = restore(broken, loss);
-  expect(back.elements!.things).toEqual({ jug: { wetness: "dry", heat: "cold" } });
+  expect(back.elements!.things).toEqual({
+    hammer: { wetness: "dry", heat: "cold" },
+    jug: { wetness: "dry", heat: "cold" },
+  });
   expect(back.elements!.spilled).toEqual(spill);
-  expect(back.elements!.fuels[0]?.capacity).toBe(5);
+  expect(back.elements!.fuels.find((f) => f.id === jug)?.capacity).toBe(5);
   const used = decideVisitorUse(policy, live(state), visitor, {
     toolId: hammer,
     targetId: jug,
@@ -169,7 +172,11 @@ it("spills on impact and last use without waiting or refilling", async () => {
     type: "amount.settled",
     payload: { objectId: jug, kind: "vessel", quantity: 1, short: 0, change: "use" },
   });
-  expect(createWorldState(spent).elements).toMatchObject({ spilled: spill, fuels: [], things: {} });
+  expect(createWorldState(spent).elements).toMatchObject({
+    spilled: spill,
+    fuels: [{ id: hammer, material: "hard" }],
+    things: { hammer: { wetness: "dry", heat: "cold" } },
+  });
   expect(spent.entities.map((t) => t.objectId)).toEqual([hammer]);
 });
 it("keeps a consumed jug exposed until burnout or rain ends its light", async () => {
@@ -200,7 +207,7 @@ it("attributes exposed pieces and returned fuel to their latest placement", asyn
   for (const state of [broken, back]) {
     const after = runChain({ ...wet, state }, "rain", 1000n).world.state;
     expect(Object.values(after.elements!.things).map((t) => t.wetness)).toEqual(
-      state === back ? ["damp"] : ["damp", "damp", "damp"],
+      state === back ? ["damp", "damp"] : ["damp", "damp", "damp", "damp"],
     );
   }
   const dry = await start("burning");
@@ -240,9 +247,9 @@ it("rebreaks into fresh pieces after the old ones became ash", async () => {
   const ash = runChain({ ...base, state: smash(base.state) }, "burn", 3000n).world.state;
   expect(ash.elements!.things["jug.heap"]?.ash).toBe(true);
   const back = restore(ash);
-  expect(back.elements!.fuels.map((f) => f.id)).toEqual(["jug"]);
+  expect(back.elements!.fuels.map((f) => f.id)).toEqual([hammer, jug]);
   const again = smash(back, "again");
-  expect(again.elements!.fuels.map((f) => f.id)).toEqual(pieces);
+  expect(again.elements!.fuels.map((f) => f.id)).toEqual([hammer, ...pieces]);
   for (const id of pieces)
     expect(again.elements!.things[id]).toEqual({ wetness: "dry", heat: "cold" });
   expect(again.elements!.spilled).toEqual([{ spaceId: "zone", substance: "water", amount: 3 }]);

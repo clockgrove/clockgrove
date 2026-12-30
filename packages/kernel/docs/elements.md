@@ -1,7 +1,8 @@
 # Material transitions
 
 The kernel's `elementRules` compiles material classes, sealed facts, capacities and the initial
-state. Only explicit fire opt-in lets dry fuel catch. An unsorted material has no absorption or
+state. Both common and pack materials take their element class from the shared table.
+Only explicit fire opt-in lets dry fuel catch. An unknown material has no absorption or
 burn rate. The [turn game](../../simulator/docs/private-game.md#fire-water-heat-and-cold)
 passes its placement, protection and damage checks to `stepElements` and keeps its turn timing.
 
@@ -9,7 +10,12 @@ passes its placement, protection and damage checks to `stepElements` and keeps i
 
 `actOnElements` applies a validated hold or pour immediately. It does not advance the clock,
 spread fire or consume fuel. A pour fills available capacity first. The remainder spills, grouped
-by place and substance. Water poured onto fuel wets it and puts out an unsealed fire.
+by place and substance. The physical header retains the pack's `amounts.pours` declarations
+for replay. On contact, `wets` applies the target's absorption rule. Independently,
+`extinguishes` puts out an unsealed fire. Otherwise `burns` feeds an existing unsealed
+fire, resetting its elapsed burn intervals while retaining the setter. It cannot ignite a
+cold thing. Water wets and quenches, oil feeds fire, and grain does neither by default.
+Wetting or combustible pours soak into the ground and make a splash.
 
 `advanceElements` takes one world decision interval. The caller must stop at each deadline and
 supply the world at that instant, including any change of weather there. The transition returns
@@ -30,7 +36,10 @@ mass lost and any spilled contents. The caller owns placement, authorization and
 
 ## Living worlds
 
-Genesis compiles manifest facts and element classes for non-character objects. The visitor
+Genesis takes each non-character object's material from its fact or, if absent, its
+physics. A material fact with an id in the table enables exposure even without a
+classification record. Pack material rows, fire, water, sky, heat, wetness or capacity
+also enable exposure. Physics and classification records alone add no deadlines. The visitor
 policy's explicit `fire` enables combustion. The physical header keeps the resulting
 rules, current readings, last integrated time and decision interval. Live places and PostgreSQL
 include the next exposure in the earliest wake even without actor schedules. A timed load includes those things and their

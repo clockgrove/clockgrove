@@ -602,7 +602,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     )
       return refuse("sealed", "That condition is final.");
     if (action.kind === "hit") {
-      const denied = strain(target, blowSteps(weight, struck), "blow", toolId);
+      const denied = strain(target, blowSteps(weight, struck, policy.amounts), "blow", toolId);
       if (denied) return denied;
     } else {
       const stuff = get(action.materialId)!;
@@ -626,6 +626,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
         material,
         weight,
         Array.isArray(knows) ? knows : [],
+        policy.amounts,
       );
       if (denied) return refuse(denied.code, denied.reason);
       const mass = itself ? struck.mass : struck.mass + material.mass;
@@ -679,7 +680,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
     affected.add(tool.objectId);
     const worn = { ...tool, damage: { ...damageFrom(tool), uses } };
     replace(worn);
-    return strain(worn, wearSteps(weight, uses), "wear");
+    return strain(worn, wearSteps(weight, uses, policy.amounts), "wear");
   }
 
   if (act.kind === "settle") {
@@ -739,8 +740,8 @@ function settleDamage<P extends WorldPersonaId | undefined>(
           );
         const denied =
           act.kind === "drop"
-            ? strain(thing, fallSteps(matter), "fall")
-            : strain(thing, loadSteps(matter, load()), "load", act.objectId);
+            ? strain(thing, fallSteps(matter, policy.amounts), "fall")
+            : strain(thing, loadSteps(matter, load(), policy.amounts), "load", act.objectId);
         if (denied) return denied;
       }
     }
@@ -823,7 +824,7 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       const target = substance(policy, below);
       if (tool && target) {
         const blow = { ...tool, mass: loadOf(policy, state, falling) };
-        const denied = strain(below, blowSteps(blow, target), "blow", part.id);
+        const denied = strain(below, blowSteps(blow, target, policy.amounts), "blow", part.id);
         if (denied) return denied;
       }
     }
