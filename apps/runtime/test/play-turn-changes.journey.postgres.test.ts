@@ -60,7 +60,9 @@ it("draws arrivals, departures, taking, lighting and movement between dark place
       );
       expect(await picture({ kind: "light", target })).toContain("Lamp is now lit");
       const go = (exit: string) => ({ kind: "go", exit });
-      expect(await picture(go("north"))).toContain("you came from Lighthouse hall");
+      const gallery = await picture(go("north"));
+      expect(gallery).toContain("you came from Lighthouse hall");
+      expect(gallery).toContain("You are in Chart gallery, by the light of Lamp.");
       await tool("play_act", { token, action: go("up") });
       const out = await tool("play_act", { token, action: { kind: "extinguish", target } });
       expect(out.look.light).toBe("dark");

@@ -83,15 +83,18 @@ const plainly = ({ actorId, targetId }: PerceptionDescriptionInput) =>
 
 /** Several people by name, each visitor the policy does not name as a visitor: "Ada, Jo and a visitor". */
 function together(policy: PerceptionDescriptionPolicy | undefined, ids: readonly string[]): string {
-  const names = ids.flatMap((one) => {
+  const names: string[] = [];
+  for (const one of ids) {
     const person = policy?.entities.find(({ id }) => id === one);
-    return person ? [sentenceName(person)] : [];
-  });
+    if (person) names.push(sentenceName(person, names.length === 0));
+  }
   const visitors = ids.length - names.length;
-  if (visitors > 0) names.push(visitors === 1 ? "a visitor" : `${visitors} visitors`);
+  if (visitors > 0)
+    names.push(
+      visitors === 1 ? (names.length ? "a visitor" : "A visitor") : `${visitors} visitors`,
+    );
   const last = names.pop()!;
-  const said = names.length === 0 ? last : `${names.join(", ")} and ${last}`;
-  return said.charAt(0).toUpperCase() + said.slice(1);
+  return names.length === 0 ? last : `${names.join(", ")} and ${last}`;
 }
 
 /** Supply the final detail level after applying the reader's privacy ceiling. */

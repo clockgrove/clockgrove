@@ -187,7 +187,11 @@ export const plotsFamily: VisitorFamily<"plots"> = {
   },
   offers: offersFrom((scene) => {
     const { act, behavior, state, people, things, personaId } = scene;
-    const equipment = (id: string) => scene.perceived.find((one) => one.objectId === id)?.item;
+    if (!behavior.plots?.entries.length) return [];
+    const perceived = new Map<string, (typeof scene.perceived)[number]["item"]>(
+      scene.perceived.map(({ objectId, item }) => [objectId, item]),
+    );
+    const equipment = (id: string) => perceived.get(id);
     const visitor = { ...visitorOnPlots(act), equipment };
     const allowed = (action: VisitorPlotAction) =>
       decideVisitorPlot(behavior, state, visitor, action).ok;
@@ -207,7 +211,7 @@ export const plotsFamily: VisitorFamily<"plots"> = {
         .filter(({ entity }) => entity.needs)
         .map(({ id, name, objectId }) => ({ id, name, helperId: String(objectId) })),
     ];
-    return (behavior.plots?.entries ?? []).flatMap((plot) => {
+    return behavior.plots.entries.flatMap((plot) => {
       const { id: plotId, name } = plot;
       const vessel = equipment(plot.waterObjectId!);
       const container = equipment(plot.foodObjectId!);
