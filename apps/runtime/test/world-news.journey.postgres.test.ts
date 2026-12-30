@@ -19,7 +19,7 @@ type Body = Record<string, unknown>;
 it("keeps one agreement for each member and world beside the world, and decides every signal by it", async () => {
   onTestFinished(() => installRuntimeClock(undefined));
   const start = await guestWorlds(onTestFinished);
-  const { world, call, fixture } = await start("town", true);
+  const { world, call, fixture } = await start("town", true, undefined, { time: "either" });
   const runtime = fixture!.runtime;
   const sql = await worldDatabase(runtime);
   const news = async (token: string, change: Body = {}) =>
@@ -84,7 +84,12 @@ it("keeps one agreement for each member and world beside the world, and decides 
     installRuntimeClock(offsetClock(() => offset));
   };
   let happened = new Date("2027-01-10T08:00:00Z");
-  const signal = async (principalId: string, eventId: string, kind: WorldNewsKind = "friend") => {
+  const signal = async (
+    principalId: string,
+    eventId: string,
+    kind: WorldNewsKind = "friend",
+    scope = world.scope,
+  ) => {
     const { tenantId } = world.scope;
     const authorization = {
       tenantId,
@@ -94,7 +99,7 @@ it("keeps one agreement for each member and world beside the world, and decides 
     const told = await signalWorldNews(
       runtime,
       authorization,
-      world.scope as never,
+      scope as never,
       kind,
       eventId,
       happened,
@@ -166,8 +171,20 @@ it("keeps one agreement for each member and world beside the world, and decides 
   }
 
   // A private world has an agreement of its own, by the same tool; a world for one has no friends in it.
-  const own = (await call("start_world", { token: ada, key: "ours" })).value;
-  expect(await news(own.token)).toEqual({ ...none, used: 0, offered });
+  const own = (await call("start_world", { token: ada, key: "ours", time: "play" })).value;
+  const privateDefaults = {
+    ...none,
+    used: 0,
+    offered: [
+      {
+        kind: "skip",
+        description: "The others want to skip ahead and wait for your word.",
+        staleAfterHours: 24,
+      },
+      ...offered,
+    ],
+  };
+  expect(await news(own.token)).toEqual(privateDefaults);
   const alone = (await call("start_world", { token: bo, key: "mine", entry: "one" })).value;
   expect((await news(alone.token)).offered).toEqual([]);
   expect((await news(alone.token, { on: true, kinds: ["friend"] })).reason).toBe(
@@ -199,4 +216,43 @@ it("keeps one agreement for each member and world beside the world, and decides 
   expect(await news(ada)).toMatchObject({ status: 403 });
   expect((await signal(adaId, "one"))[1]).toBe("consent_required");
   expect(await news(playing.token)).toMatchObject(choice);
+
+  // In the private world Bo can step out or give up the right to return.
+  const { token, world: scope } = playing;
+  const privateChoice = { ...agreed, handle: HANDLE };
+  expect(await news(token, privateChoice)).toMatchObject(privateChoice);
+  const boId = await sql(`SELECT principal_id FROM clockgrove.member_news
+    WHERE world_id = '${scope.worldId}' AND agreement ->> 'handle' = '${HANDLE}'`);
+  const theirs = `principal_id = '${boId}' AND world_id = '${scope.worldId}'`;
+  await sql(`INSERT INTO clockgrove.member_news_places
+    (tenant_id, world_id, timeline_id, principal_id, space_id, looked_through)
+    VALUES ('${tenantId}', '${scope.worldId}', '${scope.timelineId}', '${boId}', '${scope.spaceId}', 0)`);
+  await sql(`INSERT INTO clockgrove.member_news_addresses
+    (tenant_id, world_id, timeline_id, principal_id, space_id, address, subscription_id, sealed)
+    SELECT tenant_id, world_id, timeline_id, principal_id, space_id, repeat('a',64), 'storyteller', 'sealed'
+    FROM clockgrove.member_news_places WHERE ${theirs}`);
+  happened = new Date("2027-01-10T08:00:00Z");
+  at("2027-01-10T08:14:00Z");
+  expect((await signal(boId, "sent", "friend", scope))[0]).toBe("approved");
+  await sql(`UPDATE clockgrove.member_news_signals SET delivered_at = now() WHERE ${theirs}`);
+  at("2027-01-10T08:15:00Z");
+  expect((await signal(boId, "waiting", "friend", scope))[0]).toBe("delayed");
+  const remaining = () =>
+    sql(`SELECT
+    (SELECT count(*) FROM clockgrove.member_news WHERE ${theirs}),
+    (SELECT count(*) FROM clockgrove.member_news_places WHERE ${theirs}),
+    (SELECT count(*) FROM clockgrove.member_news_addresses WHERE ${theirs}),
+    (SELECT count(*) FROM clockgrove.member_news_signals WHERE ${theirs}),
+    (SELECT count(*) FROM clockgrove.member_news_signals WHERE ${theirs} AND delivered_at IS NOT NULL)`);
+  expect((await call("shared_leave", { token, stepOut: true })).value.outcome.status).toBe(
+    "committed",
+  );
+  expect(await news(token)).toMatchObject({ ...privateChoice, used: 2 });
+  expect(await remaining()).toBe("1|1|1|2|1");
+  expect((await call("shared_leave", { token, permanent: true })).value.outcome.status).toBe(
+    "committed",
+  );
+  expect(await remaining()).toBe("0|0|0|0|0");
+  expect((await signal(boId, "sent", "friend", scope))[1]).toBe("consent_required");
+  for (const planted of [ZONE, HANDLE]) expect(await holding(planted)).toEqual([""]);
 });

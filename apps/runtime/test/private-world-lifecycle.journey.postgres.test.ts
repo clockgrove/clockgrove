@@ -1,14 +1,18 @@
 // test-tier: 1
 // test-seconds: 15
 // test-claim: At the limit a keeper can replace a world with everyone's consent or release it for expiry.
+//   Expiry removes its keyed answers and unused passes, preserving another world’s pass.
 // test-reason: Guest identities and confirmations cross MCP, the Worker and real PostgreSQL admission and deletion.
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { expect, it, onTestFinished } from "vitest";
 import { adminSql } from "./admin-sql.js";
 import { guestWorlds } from "./guest-shared-world.js";
 
 it("starts afresh with friends' consent and gives the place back to the keeper", async () => {
   const start = await guestWorlds(onTestFinished);
-  const { call, fixture } = await start("town", true, undefined, {
+  const { call, fixture, state } = await start("town", true, undefined, {
     time: "either",
     policy: { maximumPlayers: 2 },
   });
@@ -24,13 +28,15 @@ it("starts afresh with friends' consent and gives the place back to the keeper",
   const beginning = await timeOf(privateWorldId);
   const restart = { token, operation: "restart", privateWorldId };
   const stale = (await call("play_start", restart)).value.confirmation;
-  const sleep = { token, action: { kind: "sleep", minutes: 5 } };
+  const sleep = { token, key: "old-act", action: { kind: "sleep", minutes: 5 } };
   expect((await call("play_act", sleep)).value.outcome.status).toBe("committed");
   expect(await timeOf(privateWorldId)).not.toBe(beginning);
   expect((await call("play_start", { ...restart, confirmation: stale })).value.error).toBe(
     "change-refused",
   );
   const friend = (await call("play_join", { invitation: first.invitation })).value.token;
+  const pass = (await call("make_pass", { token: friend })).value.pass;
+  expect(pass).toBeTruthy();
   const give = { ...restart, operation: "give-up" };
   expect((await call("play_start", { ...give, token: friend })).value.error).toBe("change-refused");
   const question = (await call("play_start", restart)).value;
@@ -98,7 +104,25 @@ it("starts afresh with friends' consent and gives the place back to the keeper",
     "change-refused",
   );
   expect((await call("play_start", retry)).value.world).toEqual(fresh.world);
+  const otherPass = (await call("make_pass", { token: fresh.token })).value.pass;
+  expect(otherPass).toBeTruthy();
+  const [directory] = await readdir(state);
+  using db = new DatabaseSync(join(state, directory!, "games.sqlite"));
+  const retained = () =>
+    db
+      .prepare(`SELECT
+    (SELECT count(*) FROM guest_actions WHERE key='old-act' AND answer IS NOT NULL) AS answers,
+    (SELECT count(*) FROM guest_passes) AS passes`)
+      .get();
+  expect(retained()).toEqual({ answers: 1, passes: 2 });
   expect(await sql("SELECT clockgrove.expire_idle_worlds(20)")).toBe("1");
+  await fixture!.scheduled();
+  expect(
+    await sql("SELECT count(*) FROM clockgrove.worlds WHERE world_id='" + privateWorldId + "'"),
+  ).toBe("0");
+  expect(retained()).toEqual({ answers: 0, passes: 1 });
+  expect((await call("use_pass", { pass })).value.error).toBe("pass-refused");
+  expect((await call("use_pass", { pass: otherPass })).error).toBe(false);
   const recovered = (await call("play_start", retry)).value;
   expect(recovered.world).toEqual(fresh.world);
   expect(recovered.invitation).toBeTruthy();

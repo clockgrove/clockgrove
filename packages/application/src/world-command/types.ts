@@ -550,6 +550,8 @@ export interface WorldCommandPorts {
   readonly characterModel?: import("./game-character.js").CharacterModel;
   readonly referee?: {
     readonly alias: string;
+    /** The attempted action when its command carries only a private word id. */
+    readonly held?: string;
     /** For words that name no thing: who is asked, and what the sender's look names around them. */
     readonly words?: {
       readonly alias: string;
