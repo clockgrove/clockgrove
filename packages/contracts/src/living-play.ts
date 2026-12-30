@@ -151,9 +151,9 @@ function fields<T extends Record<string, ReadField<unknown>>>(shape: T) {
   };
 }
 
-function speed(value: unknown, path: string) {
+function finiteNumber(value: unknown, path: string) {
   if (typeof value !== "number" || !Number.isFinite(value))
-    throw new ContractDecodeError(path, "expected speed");
+    throw new ContractDecodeError(path, "expected a finite number");
   return value;
 }
 const readAction = fields({
@@ -186,8 +186,6 @@ const price = { money: string, unitPrice: integer };
 const stock = { ...price, stockId: string };
 const piece = fields({
   ...nameFields,
-  holdingId: maybe(string),
-  gameId: maybe(string),
   private: maybe(flag),
 });
 const form: ReadField<LivingForm> = (value, path) => readAction(value, path) as LivingForm;
@@ -225,6 +223,9 @@ const land = fields({
     }),
   ),
 });
+type Instruction = Extract<LivingAction, { kind: "stand" }>["instruction"];
+const instruction: ReadField<Instruction> = (value, path) =>
+  fields({ kind: string })(value, path) as Instruction;
 const look = fields({
   you: maybe(fields({ id: string, name: string, kind: choice("visitor") })),
   leader: maybe(fields({ id: string, name: string, notice: maybe(string) })),
@@ -242,7 +243,7 @@ const look = fields({
         startsAt: maybe(string),
         placeId: maybe(string),
         nextFreeAt: maybe(string),
-        performed: maybe(record),
+        performed: maybe(fields({ kind: string, target: string })),
         code: maybe(string),
         reason: maybe(string),
         confirm: maybe(string),
@@ -261,7 +262,9 @@ const look = fields({
   lightLeft: maybe(fields({ ...nameFields, left: integer, capacity: integer })),
   burning: maybe(list(string)),
   heard: maybe(
-    list(fields({ sound: string, text: string, distanceM: maybe(speed), exit: maybe(string) })),
+    list(
+      fields({ sound: string, text: string, distanceM: maybe(finiteNumber), exit: maybe(string) }),
+    ),
   ),
   withoutHearing: maybe(flag),
   pace: maybe(fields({ speedPercent: integer, says: string })),
@@ -320,7 +323,17 @@ const look = fields({
     fields({
       pieces: list(piece),
       others: maybe(list(fields({ id: string, name: string, count: integer }))),
-      crossing: maybe(list(record)),
+      crossing: maybe(
+        list(
+          fields({
+            holdingId: string,
+            gameId: maybe(string),
+            disposition: choice("keep", "return", "carry"),
+            notice: string,
+            private: flag,
+          }),
+        ),
+      ),
       tables: maybe(
         list(
           fields({
@@ -393,7 +406,13 @@ const look = fields({
       fatal: flag,
       thresholds: list(fields({ need: string, entered: flag, at: string })),
       harmQuestion: maybe(string),
-      fatalQuestion: maybe(record),
+      fatalQuestion: maybe(
+        fields({
+          question: string,
+          yes: fields({ kind: choice("fatal"), confirm: string }),
+          no: string,
+        }),
+      ),
     }),
   ),
   tiredness: maybe(fields({ level: integer, limit: integer })),
@@ -410,7 +429,7 @@ const look = fields({
       }),
     ),
   ),
-  standing: maybe(fields({ private: flag, instruction: maybe(record), ended: maybe(string) })),
+  standing: maybe(fields({ private: flag, instruction: maybe(instruction), ended: maybe(string) })),
   fireCues: maybe(list(cue)),
   waterCues: maybe(list(cue)),
   waterLevels: maybe(list(fields({ level: integer, description: string }))),
@@ -512,7 +531,7 @@ const state = {
       undo: flag,
     }),
   ),
-  time: maybe(fields({ moves: choice("play", "own"), running: flag, speed: maybe(speed) })),
+  time: maybe(fields({ moves: choice("play", "own"), running: flag, speed: maybe(finiteNumber) })),
   unobserved: maybe(record),
 };
 const gameResult = choice("win", "loss", "neither");

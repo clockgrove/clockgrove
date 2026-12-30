@@ -7,6 +7,13 @@ import type { LivingWorldClient } from "../../../packages/client/src/living-worl
 import { actionUnion } from "../../../scripts/living-actions.mjs";
 import { guestFamilies } from "../src/guest-tools/listed-families.js";
 
+// Only names go into the compiler, including names within arrays. Never copy player text or ids.
+function structure(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(structure);
+  if (value === null || typeof value !== "object") return null;
+  return Object.fromEntries(Object.entries(value).map(([name, child]) => [name, structure(child)]));
+}
+
 export async function checkLivingTypes(client: Client, play: LivingWorldClient, token: string) {
   const reply = await play.look(token, { roster: true });
   if (!reply.ok) throw new Error(reply.reason);
@@ -25,6 +32,9 @@ export async function checkLivingTypes(client: Client, play: LivingWorldClient, 
     const envelope: (keyof typeof result.value)[] = ${JSON.stringify(Object.keys(reply.value))};
     const look = result.value.look;
     const keys: (keyof typeof look)[] = ${JSON.stringify([...keys, "holdChoices", ...Object.keys(reply.value.look)])};
+    type Shape<T> = T extends readonly (infer U)[] ? Shape<U>[] :
+      T extends object ? { [K in keyof T]?: Shape<T[K]> } : null;
+    const observed: Shape<typeof look> = ${JSON.stringify(structure(reply.value.look))};
     const kind: "visitor" | "inhabitant" = look.people[0]!.kind;
     const undo: string | undefined = look.undo?.undoId;
     const leader: string | undefined = look.leader?.id;
