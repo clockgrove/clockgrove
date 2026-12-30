@@ -30,6 +30,9 @@ scenes. `world.ts`, `world-command.ts`, `visitor-command.ts` and
 1. Write its file in both packages. Each adds the id to `VisitorFamilies` and exports `<id>Family`.
    `sensing.ts` is a short pair. `offers` lists its open acts for a
    player's [own words](../../../docs/protocols/visitor-anchors.md), with `asks` for operands.
+   Wrap the builder in `offersFrom`. Its `things` are the perceived things that pass
+   `canOfferMatter`. Use `perceived` only for acts independent of matter, such as looking
+   or showing. Judge the submitted command against the actual state.
    Give kernel acts [`lengths`](../../../docs/protocols/time-with-play.md). List permanent zeros in
    `timeless`. Packs may override other zeros.
 2. Give each event type its row, in
@@ -44,6 +47,7 @@ then by id.
 
 `scripts/check-visitor-families.mjs`, part of `pnpm check`, names the file when it exports
 no family of its name, families share an id, a family is in one package only, a family reaches another
-or an entry file, or a rule goes into an entry file or a look's builder.
+or an entry file, an application family bypasses `offersFrom`, or a rule goes into an entry file
+or a look's builder.
 
 [word-budget]: # (52)

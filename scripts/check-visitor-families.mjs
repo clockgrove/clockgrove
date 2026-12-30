@@ -421,8 +421,33 @@ function familyIds(ast, suffix) {
         initializer &&
         ts.isObjectLiteralExpression(initializer) &&
         initializer.properties.find((item) => item.name?.getText() === "id");
-      return { name: name.getText(), id: id?.initializer?.text };
+      return { name: name.getText(), id: id?.initializer?.text, initializer };
     });
+}
+
+// Check the exported builder itself. An import or a call in run() cannot guard offers.
+function guardedOffers(ast, family) {
+  if (!family || !ts.isObjectLiteralExpression(family)) return false;
+  const offers = family.properties.find((property) => property.name?.getText() === "offers");
+  if (!offers || !ts.isPropertyAssignment(offers) || !ts.isCallExpression(offers.initializer))
+    return false;
+  const callee = offers.initializer.expression;
+  return (
+    ts.isIdentifier(callee) &&
+    ast.statements.some((node) => {
+      if (!ts.isImportDeclaration(node) || node.moduleSpecifier.text !== "../offers.js")
+        return false;
+      const bindings = node.importClause?.namedBindings;
+      return (
+        bindings &&
+        ts.isNamedImports(bindings) &&
+        bindings.elements.some(
+          ({ name, propertyName }) =>
+            (propertyName ?? name).text === "offersFrom" && name.text === callee.text,
+        )
+      );
+    })
+  );
 }
 
 function placeProblems(place, files, asts) {
@@ -438,6 +463,8 @@ function placeProblems(place, files, asts) {
     const ast = asts.get(file);
     const families = familyIds(ast, place.suffix);
     for (const family of families) {
+      if (place.root === `${application}/visitor` && !guardedOffers(ast, family.initializer))
+        problems.push(`${file}: build offers through offersFrom`);
       const owner = owners.get(family.id);
       if (owner) problems.push(`${file}: shares the id ${family.id} with ${owner}`);
       owners.set(family.id, file);
@@ -833,7 +860,7 @@ function assertSharedPlayFixturesAreRejected(files) {
   }
 }
 
-export async function checkVisitorFamilies(root) {
+export async function visitorFamilyFiles(root) {
   const files = new Map();
   for (const source of [kernel, application, guest, looks])
     for (const entry of await readdir(path.join(root, source), {
@@ -846,9 +873,16 @@ export async function checkVisitorFamilies(root) {
       files.set(file, await readFile(absolute, "utf8"));
     }
   files.set(owner, await readFile(path.join(root, owner), "utf8"));
+  return files;
+}
+
+export async function checkVisitorFamilies(root) {
+  const files = await visitorFamilyFiles(root);
   try {
     const problems = visitorFamilyProblems(files);
     assert.deepEqual(problems, [], problems.join("\n"));
+    const { assertOfferGuard } = await import("./visitor-offer-fixture.mjs");
+    assertOfferGuard(files, visitorFamilyProblems);
     assertFixturesAreRejected(files);
     assertSharedPlayFixturesAreRejected(files);
   } finally {
