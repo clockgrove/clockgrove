@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 import { now } from "./clock.js";
-import { type Recordings, soundInput } from "./sound-shelf.js";
+import { type Recordings, sendWithSounds } from "./sound-shelf.js";
 import {
   mediaBill,
   mediaRetrySeconds,
@@ -69,6 +69,7 @@ function commandSlot(
     job: string,
     input: (() => Promise<string>) | ReadableStream<Uint8Array>,
     signal?: AbortSignal,
+    recordings?: Recordings,
   ) => {
     if (busy) return busyResponse();
     busy = true;
@@ -93,14 +94,19 @@ function commandSlot(
           .catch(() => undefined);
         if (ready?.ok) {
           // The factory kills the command after 190 s. Leave ten more for the final frame.
-          const timeout = AbortSignal.timeout(200_000);
-          const reply = await port.fetch("http://factory/" + job, {
-            method: "POST",
-            body,
-            signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-          });
-          if (reply.status === 503) return busyResponse();
-          return new Response(await reply.arrayBuffer(), { status: reply.status });
+          const send = async (body: string | ReadableStream<Uint8Array>) => {
+            const timeout = AbortSignal.timeout(200_000);
+            const reply = await port.fetch("http://factory/" + job, {
+              method: "POST",
+              body,
+              signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+            });
+            if (reply.status === 503) return busyResponse();
+            return new Response(await reply.arrayBuffer(), { status: reply.status });
+          };
+          return await (typeof body === "string"
+            ? sendWithSounds(body, recordings, send)
+            : send(body));
         }
         await new Promise((resolve) => setTimeout(resolve, 500));
       }
@@ -184,20 +190,25 @@ export function mediaSlot(
     env: key ? { AI_GATEWAY_API_KEY: key } : {},
   });
   function run(job: string, body: string, recordings?: Recordings) {
-    return dispatch(job, async () => {
-      const input = JSON.parse(body);
-      if (input.digest) {
-        const file = await assets?.get("factory/" + input.digest + ".json");
-        if (!file) throw new Error("Missing world media assets");
-        const bytes = await file.arrayBuffer();
-        const digest = await crypto.subtle.digest("SHA-256", bytes);
-        if (Buffer.from(digest).toString("hex") !== input.digest)
-          throw new Error("Wrong world media assets");
-        const { look, set, files } = JSON.parse(new TextDecoder().decode(bytes));
-        body = JSON.stringify({ ...input, look, set, files }) + "\n";
-      }
-      return soundInput(body, recordings);
-    });
+    return dispatch(
+      job,
+      async () => {
+        const input = JSON.parse(body);
+        if (input.digest) {
+          const file = await assets?.get("factory/" + input.digest + ".json");
+          if (!file) throw new Error("Missing world media assets");
+          const bytes = await file.arrayBuffer();
+          const digest = await crypto.subtle.digest("SHA-256", bytes);
+          if (Buffer.from(digest).toString("hex") !== input.digest)
+            throw new Error("Wrong world media assets");
+          const { look, set, files } = JSON.parse(new TextDecoder().decode(bytes));
+          body = JSON.stringify({ ...input, look, set, files }) + "\n";
+        }
+        return body;
+      },
+      undefined,
+      recordings,
+    );
   }
 
   async function paid({ scope, request, input }: PaidJob) {

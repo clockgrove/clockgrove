@@ -168,7 +168,14 @@ export function worldMediaStore(
         admission.qualified ? shelf?.readerModel : undefined,
         cues?.recordings,
       );
-      if (bill.made?.length) await cues?.keep(bill.made);
+      if (bill.made?.length) {
+        try {
+          await cues?.keep(bill.made);
+        } catch {
+          // Settlement still needs the finished play and its exact bill.
+          console.warn(JSON.stringify({ event: "sound-shelf-write-failed" }));
+        }
+      }
     } catch {
       bill = { spentMicrousd: bill.spentMicrousd };
     }

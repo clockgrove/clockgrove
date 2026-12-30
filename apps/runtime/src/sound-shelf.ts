@@ -5,19 +5,60 @@ export type Recordings = Map<string, string>;
 export type SoundCache = Map<string, Map<string, Recordings>>;
 export type MadeSound = { name: string; type: string; data: string };
 
+// Same input cap as media-factory/runner.mjs, including the final newline.
+const frameLimit = 32 * 1024 * 1024;
+
 // Append after resolving deployed assets so a recording never replaces an author file.
-export function soundInput(input: string, recordings?: Recordings) {
-  if (!recordings?.size) return input;
-  const body = JSON.parse(input);
+function soundInput(
+  body: { files?: Record<string, string> },
+  recordings: Recordings,
+  names: Iterable<string>,
+) {
   const files = { ...body.files };
   const kept: Record<string, string> = {};
-  for (const [name, data] of recordings) {
+  let bytes = 0;
+  for (const name of names) {
+    const data = recordings.get(name);
+    if (!data) continue;
     let path = "kept/" + name;
     while (Object.hasOwn(files, path)) path += "_";
     kept[name] = path;
-    files[path] = data;
+    // Base64 needs no escaping. Count it before allocating the full JSON string.
+    files[path] = "";
+    bytes += data.length;
+    if (bytes > frameLimit) return;
   }
-  return JSON.stringify({ ...body, files, kept }) + "\n";
+  const job = { ...body, files, kept };
+  if (Buffer.byteLength(JSON.stringify(job)) + bytes + 1 > frameLimit) return;
+  for (const [name, path] of Object.entries(kept)) files[path] = recordings.get(name)!;
+  return JSON.stringify(job) + "\n";
+}
+
+export async function sendWithSounds(
+  input: string,
+  recordings: Recordings | undefined,
+  send: (body: string) => Promise<Response>,
+) {
+  if (!recordings?.size) return send(input);
+  const body = JSON.parse(input);
+  const full = soundInput(body, recordings, recordings.keys());
+  if (full) return send(full);
+  // Only the factory understands turn, memory and look semantics. Never retry a paid POST.
+  const lookup = JSON.stringify({ ...body, making: undefined, listSounds: true }) + "\n";
+  const refused = () => new Response(null, { status: 422 });
+  if (Buffer.byteLength(lookup) > frameLimit) return refused();
+  let selected;
+  try {
+    const response = await send(lookup);
+    if (response.status === 503) return response;
+    if (!response.ok) return refused();
+    const { wanted } = (await response.json()) as { wanted: string[] };
+    if (!Array.isArray(wanted)) return refused();
+    selected = soundInput(body, recordings, wanted);
+  } catch {
+    return refused();
+  }
+  return selected ? send(selected) : refused();
 }
 
 // Keep the player's frame self-contained even if the factory returned only recordings.

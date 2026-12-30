@@ -67,7 +67,7 @@ Add your game's look, described below, to draw it in your own style.
 | `sound` with `play` | The whole turn as a radio play | Per line, plus any new sounds |
 | `check` | A yes or no on a player's photo or recording, with location and other metadata removed | Provider rates |
 
-For a play, ambience or memory, pass `kept` as a map of sound names to paths in `files`. The sound set takes priority. When the command makes sounds, the header gives the clip byte `length` (zero for an unsent play) and a `made` list of `name`, `type` and byte `length`. Save the recordings following the clip in list order and reuse them with the same sound model.
+For a play, ambience or memory, pass `kept` as a map of sound names to paths in `files`. The sound set takes priority. If the full shelf exceeds the command limit, send the same job with `listSounds: true` and omit `making` and `kept`. The free reply lists `wanted` shelf names. Include only matching recordings in the paid command. When the command makes sounds, the header gives the clip byte `length` (zero for an unsent play) and a `made` list of `name`, `type` and byte `length`. Save the recordings following the clip in list order and reuse them with the same sound model.
 
 Costs are what we were billed in December 2026. Every picture comes with a description and every sound with a transcript.
 

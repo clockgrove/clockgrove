@@ -1,6 +1,7 @@
-// test-tier: 0
+// test-tier: 1
 // test-seconds: 20
 // test-claim: Radio jobs share only generated town recordings across holders and private worlds, even after an unsent play.
+// test-reason: Starts PostgreSQL, a private world and the recorded radio factory.
 import { createHash, randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
 import { RADIO, tone } from "../../media-factory/test/radio-fixtures.js";
@@ -45,7 +46,7 @@ it("keeps a made sound once per town and model, independent of play delivery", a
         },
       },
     };
-    async function play(holder: string, target = scope) {
+    async function play(holder: string, target = scope, lookup = false) {
       const calls = results.length;
       mixes.length = 0;
       await worldTurn(
@@ -62,7 +63,7 @@ it("keeps a made sound once per town and model, independent of play delivery", a
         "radio",
       );
       await Promise.all(retained);
-      expect(results).toHaveLength(calls + 1);
+      expect(results).toHaveLength(calls + (lookup ? 2 : 1));
       const result = results.at(-1)!;
       const speech = mixes.filter((part) => part.role === "speech").length;
       return { result, soundCost: result.spentMicrousd - speech * 1200 };
@@ -141,6 +142,34 @@ it("keeps a made sound once per town and model, independent of play delivery", a
     const retry = await play("retry");
     expect(retry.result.sent).toBe(true);
     expect(retry.soundCost).toBe(0);
+    expect(await count()).toBe("2");
+
+    const town = cache
+      .get(JSON.stringify([scope.tenantId, paid.making.sound.model]))
+      .get(scope.worldId);
+    const unrelated = Buffer.alloc(1024 * 1024).toString("base64");
+    for (let i = 0; i < 25; i++) town.set(hash([i]), unrelated);
+    const large = await play("large", scope, true);
+    expect(results.at(-2)).toMatchObject({
+      spentMicrousd: 0,
+      wanted: expect.arrayContaining([name]),
+    });
+    expect(large.result.sent).toBe(true);
+    expect(large.soundCost).toBe(0);
+    expect(Object.keys(inputs.at(-1)!.kept)).toEqual([name]);
+
+    cache.clear();
+    await sql(
+      "ALTER TABLE clockgrove.media_shelf ADD CONSTRAINT reject_sound CHECK(kind <> 'sound') NOT VALID",
+    );
+    paid.making.sound.model = "recorded/write-failure";
+    const complete = await play("complete");
+    expect(complete.result.sent).toBe(true);
+    expect(
+      await sql(
+        "SELECT spent FROM clockgrove.world_media WHERE holder='complete' AND frame IS NOT NULL",
+      ),
+    ).toBe(String(complete.result.spentMicrousd));
     expect(await count()).toBe("2");
   });
 });

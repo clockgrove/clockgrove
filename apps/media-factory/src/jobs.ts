@@ -217,9 +217,10 @@ async function sound(
     return { checked: true, type: line.mediaType, bytes: line.bytes, transcript: [line.words] };
   }
   if (!look?.radio) return { error: "no-radio" };
-  const { createRadio } = await import("./radio/play.js");
+  const { createRadio, wantedRecordings } = await import("./radio/play.js");
   const { readySet, parseSet, soundSource } = await import("./radio/set.js");
   const set = body.set === undefined ? readySet() : await parseSet(body.set, read);
+  if (body.listSounds === true) return { wanted: wantedRecordings(body, look.radio, set) };
   const recordings = new Map<string, MadeMedia>();
   const soundShelf: PaintingShelf = {
     async read(name) {

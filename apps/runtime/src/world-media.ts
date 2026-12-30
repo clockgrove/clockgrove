@@ -13,7 +13,7 @@ import {
 } from "@clockgrove/contracts";
 import { broughtObjectId } from "@clockgrove/kernel";
 import { readCapped } from "./player-media.js";
-import { type Recordings, soundInput, splitSounds } from "./sound-shelf.js";
+import { type Recordings, sendWithSounds, splitSounds } from "./sound-shelf.js";
 import type { RuntimeScope } from "./types.js";
 import type { MediaRequest, Outcome, ShelfPrivacy, worldMediaStore } from "./world-media-store.js";
 
@@ -218,6 +218,10 @@ export async function mediaBill(
   painting = false,
 ) {
   if (response.status === 503) return { spentMicrousd: 0, rejection: "busy" as const };
+  if (audio && response.status === 422) {
+    failed("The world couldn't prepare the sound.");
+    return { spentMicrousd: 0 };
+  }
   if (response.status === 402) {
     failed(MEDIA_REFUSAL_SENTENCES.budget_spent);
     return { spentMicrousd: 0, rejection: "budget" as const };
@@ -386,12 +390,14 @@ async function render(
     const admission = acknowledge ? setTimeout(() => controller.abort(), foregroundMs) : undefined;
     let response: Response;
     try {
-      response = await factory.service.fetch("https://factory/" + verb, {
-        method: "POST",
-        body: soundInput(qualifiedInput(input, qualifiedReader), recordings),
-        ...(free && { signal }),
-        ...(acknowledge && { headers: { Prefer: "respond-async" } }),
-      });
+      response = await sendWithSounds(qualifiedInput(input, qualifiedReader), recordings, (body) =>
+        factory.service.fetch("https://factory/" + verb, {
+          method: "POST",
+          body,
+          ...(free && { signal }),
+          ...(acknowledge && { headers: { Prefer: "respond-async" } }),
+        }),
+      );
     } finally {
       clearTimeout(admission);
     }
