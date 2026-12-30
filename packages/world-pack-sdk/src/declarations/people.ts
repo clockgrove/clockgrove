@@ -36,6 +36,7 @@ export const peopleDeclaration: VisitorDeclaration<"people"> = {
           entityIds,
           knownIds(policy, "standingSounds", policy.standingSounds),
           report,
+          policy.uses,
         ),
     },
     tiredness: {
