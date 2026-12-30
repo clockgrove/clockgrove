@@ -69,6 +69,7 @@ CREATE FUNCTION clockgrove.begin_world_media(t text,w text,player text,kind text
   job uuid,allowance bigint,reserve bigint,automatic boolean,shown text[] DEFAULT '{}', sources text[] DEFAULT '{}')
 RETURNS TABLE(status text, result bytea) LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE town text := clockgrove.governing_world(t,w); active boolean; was_busy boolean; bill bigint; prior uuid;
+  abandoned bigint; charged numeric;
 BEGIN
   IF clockgrove.runtime_can_access(t,'operator_evidence') IS NOT TRUE
      OR clockgrove.runtime_principal_id() IS DISTINCT FROM 'system:world:' || w
@@ -108,7 +109,14 @@ BEGIN
   INSERT INTO clockgrove.rerun_budgets(tenant_id,world_id,purpose,limit_microusd)
     VALUES(t,town,'media',allowance)
     ON CONFLICT (tenant_id,world_id,purpose) DO UPDATE SET limit_microusd=excluded.limit_microusd;
+  -- Until expiry a late settlement can still refund the hold. Only charge
+  -- failures for pending sounds removed here, under the same lock as settlement.
+  SELECT count(*),sum(ceiling) INTO abandoned,charged FROM clockgrove.world_media
+    WHERE tenant_id=t AND world_id=w AND expires_at<=now() AND medium='sound' AND pending;
   DELETE FROM clockgrove.world_media WHERE tenant_id=t AND world_id=w AND expires_at<=now();
+  IF abandoned>0 THEN
+    PERFORM clockgrove.count_media(t,town,'sound','failed',charged,'',abandoned);
+  END IF;
   -- Cover the 190s factory deadline plus startup and settlement. A lost host
   -- must not prevent an explicit retry forever or permit an automatic retry.
   SELECT frame, busy, spent, dispatch, pending AND NOT superseded AND reserved_at > clock_timestamp() - interval '5 minutes'

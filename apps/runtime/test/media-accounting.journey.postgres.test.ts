@@ -68,6 +68,32 @@ it("prices each reuse and lists only shared scenes for the town owner", async ()
       await town(ask("d", hall), made(19));
       await away(ask("e", { ...hall, place: "Private" }, true), made(23));
       await town(ask("g"), async () => ({ spentMicrousd: 31 }));
+      // Replace two stalled jobs. One settles before cleanup and one after.
+      for (const moment of ["late", "lost"]) {
+        const started = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        const original = away(ask(moment), async () => {
+          started.resolve();
+          await release.promise;
+          return { spentMicrousd: 7 };
+        });
+        try {
+          expect(await Promise.race([started.promise, original])).toBeUndefined();
+          await owner.sql(
+            "UPDATE clockgrove.world_media SET reserved_at=now()-interval '6 minutes' WHERE pending AND NOT superseded",
+          );
+          expect((await away(ask(moment), made(5))).status).toBe("made");
+          if (moment === "lost") {
+            await owner.sql(
+              "UPDATE clockgrove.world_media SET expires_at=now() WHERE expires_at IS NOT NULL",
+            );
+            expect((await away(ask(moment), reused)).status).toBe("kept");
+          }
+        } finally {
+          release.resolve();
+        }
+        expect((await original).status).toBe("superseded");
+      }
       await town.shipped("painting", 37);
       await away.shipped("sound", 0);
       const report = (token: string) =>
@@ -93,13 +119,13 @@ it("prices each reuse and lists only shared scenes for the town owner", async ()
       });
       expect(sounds).toEqual({
         shipped: 1,
-        shelf: 1,
+        shelf: 2,
         joined: 2,
-        made: 1,
-        failed: 1,
-        madeMicrousd: 13,
-        failedMicrousd: 31,
-        savedMicrousd: 39,
+        made: 3,
+        failed: 3,
+        madeMicrousd: 23,
+        failedMicrousd: 138,
+        savedMicrousd: 44,
       });
       expect(scenes).toEqual([
         { place: "Hall", light: "daylight", scene: hall, asks: 5 },
