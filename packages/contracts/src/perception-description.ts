@@ -1,5 +1,5 @@
 import type { PerceptionModality } from "./cognitive-events.js";
-import { sentenceName } from "./media.js";
+import { sentenceName } from "./names.js";
 
 export interface PerceptionDescriptionInput {
   readonly type: string;
@@ -116,17 +116,10 @@ export function describePerception(
         ? playerPhrases[event.type]
         : plainly(event)
       : undefined);
-  const named = (thing: DescribedThing) =>
-    authored === undefined ? sentenceName(thing) : thing.name;
-  const subject = actor && named(actor);
+  const named = (thing: DescribedThing, initial = false) =>
+    authored === undefined ? sentenceName(thing, initial) : thing.name;
   const fields: Record<string, string> = {
-    actor:
-      several ??
-      (subject === undefined
-        ? "Someone"
-        : authored === undefined && actor?.article !== undefined
-          ? subject.charAt(0).toUpperCase() + subject.slice(1)
-          : subject),
+    actor: several ?? (actor ? named(actor, true) : "Someone"),
     target: target ? named(target) : "something",
     space: space ? named(space) : "somewhere",
     actorDescription: actor?.description ?? "Someone",

@@ -15,7 +15,7 @@ interface Named {
 }
 interface PaintingAnswer {
   readonly living?: true;
-  readonly inventory: readonly LightSource[];
+  readonly inventory?: readonly LightSource[];
   readonly guestId: string;
   readonly light: "daylight" | "lantern" | "dark";
   readonly look:

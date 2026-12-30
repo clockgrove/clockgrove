@@ -295,7 +295,7 @@ test("shipped pair goes out of date after either author file changes", async () 
 
 test("common key stays identical for the original ink hall", async () => {
   expect(await paintingKey(paintingScene(hall, thingIds), pictureLookDigest, "painter")).toBe(
-    "42f5930f30e908bba838c892086a39df4612e3cedee01429c0445127175a0628",
+    "a9581effa3d1d8cce2348ad8836632e29805f89ca4ce6f4dcdc2203c39573291",
   );
 });
 

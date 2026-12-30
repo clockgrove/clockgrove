@@ -1,6 +1,7 @@
 // test-tier: 0
 // test-seconds: 1
 // test-claim: Burned groups, cans, keys, loads and recall containers lose their original uses together.
+
 import type {
   EventId,
   ObjectId,
@@ -9,6 +10,7 @@ import type {
   WorldMembershipId,
   WorldPersonaId,
 } from "@clockgrove/contracts";
+import { sentenceName } from "@clockgrove/contracts";
 import type { WorldBehaviorPolicy, WorldEntity, WorldState } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { decideVisitorAction, decideVisitorMobility, emptyVisitorSenses } from "../src/index.js";
@@ -313,6 +315,9 @@ it("recalls a coin beside its burned box for pickup", async () => {
 
 it("keeps the written name in a load sentence when the author declares no article", () => {
   const map = { ...policy, entities: [{ id: "box", name: "iBox Blue", description: "A box." }] };
+  expect(sentenceName({ name: "iBox Blue" })).toBe("iBox Blue");
+  expect(sentenceName({ name: "iBox Blue", article: "an" })).toBe("an iBox Blue");
+  expect(sentenceName({ name: "Biscuit", proper: true })).toBe("Biscuit");
   expect(thingName(map, "box")).toBe("iBox Blue");
   expect(thingName(map, "box", true)).toBe("iBox Blue");
 });

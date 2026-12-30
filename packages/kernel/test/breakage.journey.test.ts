@@ -673,11 +673,11 @@ it("foresees a floor falling only if the other post burns away, without revealin
     ok: false,
     code: "not-yours",
     reason:
-      "That would bring down the floor. floor belongs to Bo, who has not said you may. Ask them to use own-allow for you on this thing.",
+      "That would bring down floor. floor belongs to Bo, who has not said you may. Ask them to use own-allow for you on this thing.",
   });
   expect(take({ ...state, visitors: players.slice(0, 1) })).toMatchObject({
     reason:
-      "That would bring down the floor. floor belongs to another player, who has not said you may. Ask them to use own-allow for you on this thing.",
+      "That would bring down floor. floor belongs to another player, who has not said you may. Ask them to use own-allow for you on this thing.",
   });
   for (const unseen of [floor, chair]) {
     expect(

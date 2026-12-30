@@ -1,3 +1,4 @@
+import { sentenceName } from "./names.js";
 import { array, ContractDecodeError, exactKeys, freeze, literal, record } from "./validation.js";
 
 /** The media kinds a world may allow and a game may grant a visitor. */
@@ -183,21 +184,12 @@ export function pictureLighting({
 }: {
   readonly living?: true;
   readonly light: "daylight" | "lantern" | "dark";
-  readonly inventory: readonly LightSource[];
+  readonly inventory?: readonly LightSource[];
   readonly look:
     | { readonly ok: false }
     | { readonly ok: true; readonly entities: readonly LightSource[] };
 }) {
   if (!living || light !== "lantern" || !look.ok) return {};
-  const source = inventory.find((item) => item.lit) ?? look.entities.find((item) => item.lit);
+  const source = inventory?.find((item) => item.lit) ?? look.entities.find((item) => item.lit);
   return { lightWords: source ? `by the light of ${sentenceName(source)}` : "in the light" };
-}
-
-/** A name as its author has it read in a sentence. */
-export function sentenceName(
-  { name, article }: { readonly name: string; readonly article?: string; readonly proper?: true },
-  initial = false,
-): string {
-  if (article === undefined) return name;
-  return `${initial ? article.charAt(0).toUpperCase() + article.slice(1) : article} ${name}`;
 }

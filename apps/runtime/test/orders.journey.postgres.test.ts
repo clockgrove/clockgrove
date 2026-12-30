@@ -108,11 +108,11 @@ it("tells of one order and is silent of the one whose carrier was stopped", asyn
     });
     expect(await read(KEEPER)).toMatchObject([
       told(KEEPER, "Keeper", "Keeper will not do that when asked."),
-      told(KEEPER, "Keeper", "Keeper sets out for Lantern Room."),
+      told(KEEPER, "Keeper", "Keeper sets out for Lantern room."),
     ]);
-    const word = "Pilot says: Lamp was not to be found in Chart Gallery.";
+    const word = "Pilot says: Lamp was not to be found in Chart gallery.";
     expect(await read(PILOT)).toMatchObject([
-      told(PILOT, "Pilot", "Pilot sets out for Chart Gallery."),
+      told(PILOT, "Pilot", "Pilot sets out for Chart gallery."),
       told(PILOT, "Pilot", word),
     ]);
     const teacher = {

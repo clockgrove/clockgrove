@@ -2121,7 +2121,7 @@ export async function readScenePerceptions(
           spaceId,
         );
         const one = map.spaces.find((space) => space.id === id);
-        return one ? [one.article, one.name].filter(Boolean).join(" ") : "a place";
+        return one ? sentenceName(one) : "a place";
       };
       const behavior = behaviorPolicyOf(resources.map(({ value }) => value));
       const shown = async (id: string) =>
