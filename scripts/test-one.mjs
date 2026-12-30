@@ -37,19 +37,28 @@ if (
   process.exit(1);
 }
 
-// test:db names its PostgreSQL files through the same config as test:runtime.
-const postgres = relative.startsWith("apps/runtime/") && /\.postgres\.test\.ts$/u.test(file);
-const cwd = postgres
-  ? root
-  : owner === path.join(root, "tests")
-    ? path.join(root, "packages/testkit")
-    : owner;
+function suite() {
+  // test:replay supplies a directory filter which would also select the other replay files.
+  if (relative.startsWith("tests/replay/")) return [root, "exec", "vitest", "run"];
+  if (relative.startsWith("tests/cloud/")) return [root, "run", "test:cloud", "local", "--"];
+  if (relative === "apps/runtime/test/load-curves.long-run.test.ts") {
+    return [owner, "exec", "vitest", "run", "--config", "vitest.load-curves.config.ts"];
+  }
+  if (/\.long-run\.test\.ts$/u.test(file)) return [owner, "run", "test:long-run"];
+  // test:db names its PostgreSQL files through the same config as test:runtime.
+  if (relative.startsWith("apps/runtime/") && /\.postgres\.test\.ts$/u.test(file)) {
+    return [root, "run", "test:runtime"];
+  }
+  const cwd = owner === path.join(root, "tests") ? path.join(root, "packages/testkit") : owner;
+  return [cwd, "run", "test"];
+}
+
+const [cwd, ...command] = suite();
 const reporter = path.join(import.meta.dirname, "test-one-reporter.mjs");
 const result = spawnSync(
   "pnpm",
   [
-    "run",
-    postgres ? "test:runtime" : "test",
+    ...command,
     file,
     ...args,
     ...(options.reporter ? [] : ["--reporter=default"]),

@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 16.9
+// test-seconds: 21.0
 // test-claim: A review can run just its named case and cannot pass on an empty selection.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -48,6 +48,16 @@ it("selects one named case from a file outside its package", () => {
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+it("selects a replay file without running the rest of the replay suite", () => {
+  const { status, output } = run(
+    "tests/replay/journal-event-goldens.test.ts",
+    "--reporter=verbose",
+  );
+  assert.equal(status, 0, output);
+  assert.match(output, /journal-event-goldens\.test\.ts/u);
+  assert.doesNotMatch(output, /journal-replay\.test\.ts/u);
 });
 
 it("rejects a non-test path and a name matching no case", () => {
