@@ -35,6 +35,8 @@ export type AdmissionAnswer =
       readonly reservePreviewRoute?: () => Promise<SpendAdmission>;
       /** Records what the call spent, where its admission is held per space (`holdSpaceCall`). */
       readonly settle?: (usage: TalkUsage, costMicrousd: number | null) => Promise<void>;
+      /** The most provider calls admitted, where a job asked for several (`SpaceCaller.calls`). */
+      readonly calls?: number;
     }
   | { readonly admitted: false; readonly cause: string };
 
@@ -59,6 +61,7 @@ export function spaceAdmission(
     readonly hook_url: string | null;
     readonly principal_id: string;
     readonly persona_id: string | null;
+    readonly calls: number;
   };
   return {
     decision: row.decision,
@@ -79,6 +82,7 @@ export function spaceAdmission(
       actorId: null,
       sessionId: null,
       runId: null,
+      ...(row.calls > 1 && { calls: row.calls }),
     },
   };
 }

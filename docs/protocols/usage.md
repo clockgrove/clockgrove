@@ -140,7 +140,8 @@ identical body and `webhook-id`. Delivery is at least once and in order; dedupe 
 ## Admission before spend
 
 The engine asks before a turn's every model call, fallback and tool execution, and before each shadow's and
-the [personal-details](personal-details.md#the-doors) judge's model call. Order: the space's
+the [personal-details](personal-details.md#the-doors) judge's model call. It doesn't ask before the
+[live crisis referral](decision-shadow.md#live-crisis-referral) judge, whose call is counted. Order: the space's
 [world mode](#world-modes), budgets, then hook. A tool call is asked once, before its effect intent.
 
 A live turn whose model call is refused returns `usage_refused`. Its model step ends `failed`
@@ -183,7 +184,10 @@ period are first budgeted and continues while off.
 Admission locks the world, checks budgets and reserves one call per session,
 category and source. Committing usage adds actual quantities and releases the reservation.
 Uncaptured reservations expire after 300 s. A `calls` budget counts held reservations,
-preventing concurrent overruns. Token budgets admit below the limit, which the admitted
+preventing concurrent overruns. A picture, a play or a sent file's check is one job of several calls,
+admitted once for the most it may make, or for as many as a `calls` budget has room for. Too few to
+finish refuses the job. The media factory stops at that number and reports the calls it made, which are
+the ones counted. A mode or hook answer that changes meanwhile holds from the next job. Token budgets admit below the limit, which the admitted
 call may exceed. Unknown quantities block their budget until reset.
 
 ### Admission hook
@@ -210,6 +214,8 @@ Each live admission the budgets pass is posted, signed like webhooks:
                  "spaceId": "…", "principalId": "…", "personaId": "…", "actorId": "…",
                  "sessionId": "…", "runId": "…" } }
 ```
+
+A job that may make more than one call adds `calls`, the most it may make.
 
 `source` is `run_step`, `run_fallback`, `wake_triage`, `moderation_shadow`, `actor_reply_shadow`,
 `scene_reference` (a crowded turn's reference decision, reserved apart; unreserved

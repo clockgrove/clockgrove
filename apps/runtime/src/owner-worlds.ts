@@ -127,7 +127,7 @@ export async function queryOwnerWorlds(
      FROM page child CROSS JOIN LATERAL (
        ${modelCallsSql("page")}
        SELECT coalesce(sum(cost),0)::text AS known,
-         count(*) FILTER (WHERE cost IS NULL)::text AS unknown_calls,
+         coalesce(sum(made) FILTER (WHERE cost IS NULL),0)::text AS unknown_calls,
          coalesce(sum(cost) FILTER (WHERE reported),0)::text AS reported,
          count(*) FILTER (WHERE reported AND cost IS NULL)::text AS reported_unknown,
          count(*) FILTER (WHERE reported)::text AS reported_calls FROM sources

@@ -27,6 +27,13 @@ import {
 import { playerMediaStore } from "./player-media-store.js";
 import { countCall, holdSpaceCall, type SpaceCaller } from "./space-spend.js";
 import type { RuntimeScope } from "./types.js";
+import { callsOf } from "./world-media.js";
+
+/**
+ * The provider calls a check may make: a recording is written down, screened and filtered; a photo is
+ * sorted, its text screened, described, that screened, and filtered.
+ */
+const CHECK_CALLS = { sound: { least: 3, most: 3 }, photo: { least: 5, most: 5 } } as const;
 
 export interface Intake {
   connect: Parameters<typeof playerMediaStore>[0];
@@ -67,9 +74,10 @@ async function checked(response: Response, kind: MediaKind, keep: MediaKeep) {
   const header = record(JSON.parse(new TextDecoder().decode(frame.subarray(0, end))), "check");
   const bytes = frame.subarray(end + 1);
   const { words, times, category, spentMicrousd } = header;
+  const calls = callsOf(header.calls);
   const cost = typeof spentMicrousd === "number" ? spentMicrousd : ("unknown" as const);
   if (header.error === "media-refused" && typeof category === "string" && !bytes.length)
-    return { status: "refused", category, cost } as const;
+    return { status: "refused", category, cost, calls } as const;
   const contentType = kind === "sound" ? "audio/mp4" : "image/jpeg";
   if (
     header.status !== "passed" ||
@@ -83,7 +91,7 @@ async function checked(response: Response, kind: MediaKind, keep: MediaKeep) {
       : bytes.length || header.type !== undefined)
   )
     throw new Error("Invalid check result");
-  return { status: "passed", words, times, bytes, contentType, cost } as const;
+  return { status: "passed", words, times, bytes, contentType, cost, calls } as const;
 }
 
 export async function checkPlayerMedia(
@@ -93,6 +101,8 @@ export async function checkPlayerMedia(
   job: string,
   /** Called once the check has the whole file, from when it may cost. */
   sent?: () => void,
+  /** The most provider calls the check may make. */
+  limitCalls?: number,
 ) {
   const { kind, mode, filters, keep, body, signal } = input;
   const policy = {
@@ -102,6 +112,7 @@ export async function checkPlayerMedia(
     filters,
     keep,
     limitMicrousd: intake.limitMicrousd,
+    limitCalls,
   };
   let complete = false;
   try {
@@ -109,7 +120,8 @@ export async function checkPlayerMedia(
       complete = true;
       sent?.();
     });
-    if (response.status === 402) return { status: "refused", category: "budget", cost: 0 } as const;
+    if (response.status === 402)
+      return { status: "refused", category: "budget", cost: 0, calls: 0 } as const;
     const result = await checked(response, kind, keep);
     signal.throwIfAborted();
     return result;
@@ -152,32 +164,45 @@ export async function takePlayerMedia(
     source: "media",
     usageSecret: intake.usageSecret,
     authorization,
+    calls: CHECK_CALLS[kind],
   };
   const hold = await holdSpaceCall(caller);
   let result: Awaited<ReturnType<typeof checkPlayerMedia>>;
   if (hold.admitted) {
     let spent: number | "unknown" = 0;
+    let calls: number | undefined;
     try {
-      result = await checkPlayerMedia(intake, { ...input, sender }, store, job, () => {
-        spent = "unknown";
-      });
+      result = await checkPlayerMedia(
+        intake,
+        { ...input, sender },
+        store,
+        job,
+        () => {
+          spent = "unknown";
+        },
+        hold.calls,
+      );
       spent = result.cost;
+      calls = result.calls;
     } finally {
       const cost = spent === "unknown" ? null : spent;
-      if (cost !== 0)
+      // A lost answer counts all it was admitted.
+      const made = calls ?? (cost === 0 ? 0 : (hold.calls ?? 1));
+      if (made > 0)
         await countCall(caller, "media-check", {
           alias: `media.check.${kind}`,
           completed: cost !== null,
+          calls: made,
           ...(cost !== null && { costMicrousd: cost }),
         });
       await hold.settle?.(
-        cost === 0 ? NO_CALL : { calls: 1, inputTokens: 0, outputTokens: 0 },
+        made === 0 ? NO_CALL : { calls: made, inputTokens: 0, outputTokens: 0 },
         cost,
       );
     }
   } else {
     const category = hold.cause === "usage_budget_exhausted" ? "budget" : "checks-off";
-    result = { status: "refused", category, cost: 0 };
+    result = { status: "refused", category, cost: 0, calls: 0 };
   }
   async function answer(client: PostgreSqlClient, outcome: MediaUploadAnswer) {
     const row = await new PostgreSqlMediaUploads(client).answerInTransaction(

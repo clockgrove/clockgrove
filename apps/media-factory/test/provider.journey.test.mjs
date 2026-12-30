@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 3
-// test-claim: Only refused submissions are free, even partway through a voice job, and finished media drops provider metadata.
+// test-claim: A command makes no more provider calls than it was admitted and tells how many it made. Only refused submissions are free, even partway through a voice job, and finished media drops provider metadata.
 import sharp from "sharp";
 import { afterEach, expect, test, vi } from "vitest";
 import wavefile from "wavefile";
@@ -98,7 +98,7 @@ test("a refused sound costs nothing and stops later submissions in the same comm
       costMicrousd: 0,
     });
   expect(provider).toHaveBeenCalledTimes(1);
-  expect(account.bill).toEqual({ providerRefusal: "key" });
+  expect(account.bill).toEqual({ calls: 1, providerRefusal: "key" });
   expect(account.spent()).toBe(0);
 });
 
@@ -133,8 +133,27 @@ test("the first line stays billed when the next line or its check is refused", a
     expect(result).toEqual({ ok: false, error: "provider", costMicrousd: check ? 0 : 1000 });
     expect(send).toHaveBeenCalledTimes(2);
     expect(account.spent()).toBe(1000);
-    expect(account.bill).toEqual({ providerRefusal: "credit" });
+    expect(account.bill).toEqual({ calls: 2, providerRefusal: "credit" });
   }
+});
+
+test("a command stops at the provider calls it was admitted and tells how many it made", async () => {
+  vi.stubEnv("AI_GATEWAY_API_KEY", "offline-key");
+  const media = { bytes: Buffer.from("no picture"), mediaType: "image/png" };
+  const provider = vi.fn(async () => ({ requestId: "r", costUsd: 0.01, media }));
+  const account = budget(1000000, 2);
+  const desk = jobs(account, provider);
+  const made = [];
+  for (const prompt of ["A key.", "A lamp.", "A door."])
+    made.push(await desk.make({ kind: "image", prompt }, options));
+  expect(made.map(({ error }) => error)).toEqual(["output", "output", "budget"]);
+  expect(provider).toHaveBeenCalledTimes(2);
+  expect([account.bill, account.spent()]).toEqual([{ calls: 2 }, 20000]);
+
+  const send = vi.fn(async () => recorded(503));
+  vi.stubGlobal("fetch", send);
+  const { calls } = await run("paint", { answer, ...paid, limitCalls: 1 }, Buffer.alloc(0));
+  expect([calls, send.mock.calls.length]).toEqual([1, 1]);
 });
 
 test("a finished picture or sound carries the AI mark but not the prompt its provider wrote in it", async () => {

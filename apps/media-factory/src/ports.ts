@@ -40,6 +40,8 @@ export interface CallSize {
  * calls an adapter that states no maximum.
  */
 export interface CostCeiling {
+  /** The most provider calls it may make, which its maker counts on the bill; absent, it is one call. */
+  readonly calls?: number;
   maxCostMicrousd?(size: CallSize): number | undefined;
 }
 /** A region as fractions of the image's width and height, 0..1, origin top-left. */

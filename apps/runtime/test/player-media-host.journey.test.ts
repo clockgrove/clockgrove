@@ -124,6 +124,7 @@ it("streams a player's file through a lazy check-only slot and the local runner"
         error: "media-refused",
         category: "unsupported-type",
         reason: "This kind of file can't be sent here. Send a photo or a voice recording instead.",
+        calls: 0,
         spentMicrousd: 0,
       });
     }

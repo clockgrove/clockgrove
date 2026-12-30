@@ -115,6 +115,8 @@ export interface UsageAdmissionRequestBody {
     readonly actorId: string | null;
     readonly sessionId: string | null;
     readonly runId: string | null;
+    /** The most provider calls one job may make, when it may make more than one. */
+    readonly calls?: number;
   };
 }
 

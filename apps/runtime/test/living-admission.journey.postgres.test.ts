@@ -1,7 +1,7 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
 // test-seconds: 12
-// test-claim: A private world's character choice, background call and picture are each counted by feature and spend one town budget, and that budget, a restricted mode and a refusing hook each stop all three before a provider is asked.
+// test-claim: A private world's character choice, background call and picture are each counted by feature and spend one town budget, with every provider call of a picture's job held and counted, and that budget, a restricted mode and a refusing hook each stop all three before a provider is asked.
 import type { ShadowDecider } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { ScriptedDecider } from "@clockgrove/model-gateway";
@@ -9,6 +9,7 @@ import { expect, it, vi } from "vitest";
 import { RUBRIC_PILOT_MODEL } from "../src/actor-model.js";
 import { withConsolidationPorts } from "../src/consolidation.js";
 import { utilityDriver } from "../src/decision-shadow.js";
+import { admittedGateway } from "../src/space-spend.js";
 import { worldMediaStore } from "../src/world-media-store.js";
 import { openTown, packBirth, start, TOWN } from "./kept-world-fixture.js";
 import { holdCluster, testWorld, truthOf, withClient } from "./world-fixture.js";
@@ -69,24 +70,34 @@ it("holds a private world's own calls to its town's mode, budget and hook", asyn
     return picked.status === "failed" ? picked.code : picked.label;
   };
   const driver = utilityDriver(env, connect, provider)!;
-  const paint = vi.fn(async () => ({ frame: new Uint8Array([1]), spentMicrousd: 40 }));
+  // A picture's job makes three provider calls, and up to five when a reading fails.
+  const paint = vi.fn(async (..._admitted: unknown[]) => ({
+    frame: new Uint8Array([1]),
+    spentMicrousd: 40,
+    calls: 3,
+  }));
   const store = worldMediaStore(connect, scope, 100_000, undefined, {
     scope,
     usageSecret: env.USAGE_WEBHOOK_SECRET,
   });
-  const everyCall = async () => {
-    const choose = driver.character!(scope, () => driver.admit(scope));
-    const picture = await store(
+  const picture = async () => {
+    const outcome = await store(
       {
         holder: "player",
         medium: "picture",
         moment: crypto.randomUUID(),
         limitMicrousd: 100,
         automatic: false,
+        calls: { least: 3, most: 5 },
         allowed: async () => true,
       },
       paint,
     );
+    return outcome.status === "withheld" ? outcome.cause : outcome.status;
+  };
+  const everyCall = async () => {
+    const choose = driver.character!(scope, () => driver.admit(scope));
+    const painted = await picture();
     return [
       await ask(
         choose(actorId, "command", RUBRIC_PILOT_MODEL.alias, 1000),
@@ -95,26 +106,47 @@ it("holds a private world's own calls to its town's mode, budget and hook", asyn
       await withConsolidationPorts(env, connect, { ...scope, actorId }, provider, (ports) =>
         ask(ports.decider, ports.policy.modelAlias),
       ),
-      picture.status === "withheld" ? picture.cause : picture.status,
+      painted,
     ];
   };
   const refused = (cause: string) => [`usage_refused:${cause}`, `usage_refused:${cause}`, cause];
   const counts = () =>
     last(`SELECT string_agg(feature || ' ' || n || ' ' || cost, ', ' ORDER BY feature) FROM (
-      SELECT evidence->>'feature' AS feature, count(*) AS n, sum((evidence->>'costMicrousd')::bigint) AS cost
+      SELECT evidence->>'feature' AS feature, sum(coalesce((evidence->>'calls')::int, 1)) AS n, sum((evidence->>'costMicrousd')::bigint) AS cost
         FROM clockgrove.feature_model_calls WHERE world_id = '${world.worldId}' GROUP BY 1) made`);
   const held = () => last("SELECT 'held ' || count(*) FROM clockgrove.usage_reservations");
 
   await sql(`INSERT INTO clockgrove.usage_budgets (tenant_id, world_id, timeline_id, space_id, scope,
       category, quantity, period, max_quantity, principal_id)
-    VALUES (${townPlace}, 'world', 'model_call', 'calls', 'day', 3, 'host')`);
+    VALUES (${townPlace}, 'world', 'model_call', 'calls', 'day', 5, 'host')`);
   expect(await everyCall()).toEqual(["hide", "hide", "made"]);
-  const made = "consolidation 1 10, media-picture 1 40, utility 1 10";
+  const made = "consolidation 1 10, media-picture 3 40, utility 1 10";
   expect([await counts(), await held()]).toEqual([made, "held 0"]);
 
-  // Those three settled calls are the whole of the town's budget.
+  // Those five settled calls are the whole of the town's budget.
   expect(await everyCall()).toEqual(refused("usage_budget_exhausted"));
-  await sql(`UPDATE clockgrove.usage_budgets SET max_quantity = 9;
+  // Two calls left can't finish a picture, so none is begun. With four left it may make three.
+  await sql("UPDATE clockgrove.usage_budgets SET max_quantity = 7");
+  expect(await picture()).toBe("usage_budget_exhausted");
+  await sql("UPDATE clockgrove.usage_budgets SET max_quantity = 9");
+  expect(await picture()).toBe("made");
+  expect(paint.mock.calls.map(([, , , limitCalls]) => limitCalls)).toEqual([5, 3]);
+  // One call is left: a background call may use it, but not a second route after it.
+  let fallback: boolean | undefined;
+  const summary = admittedGateway(
+    {
+      inspect: vi.fn(),
+      generateObject: async (request) => {
+        fallback = await request.admitFallback!({ routeId: "second", reserveMicrousd: 1 });
+        const attempts = [{ inputTokens: 1, outputTokens: 1 }];
+        return { record: { attempts, costMicrousd: 1 } } as never;
+      },
+    },
+    { connect, scope, source: "background", usageSecret: env.USAGE_WEBHOOK_SECRET },
+  );
+  await summary.generateObject({} as never);
+  expect(fallback).toBe(false);
+  await sql(`UPDATE clockgrove.usage_budgets SET max_quantity = 100;
     INSERT INTO clockgrove.world_modes (tenant_id, world_id, timeline_id, space_id, mode, principal_id)
     VALUES (${townPlace}, 'restricted', 'host')`);
   expect(await everyCall()).toEqual(refused("world_mode_restricted"));
@@ -132,9 +164,19 @@ it("holds a private world's own calls to its town's mode, budget and hook", asyn
   onTestFinished(() => hook.mockRestore());
   expect(await everyCall()).toEqual(refused("usage_admission_refused:plan_lapsed"));
   expect(
-    hook.mock.calls.map(([, sent]) => JSON.parse(String(sent?.body)).admission.source),
-  ).toEqual(["media", "character_choice", "background"]);
+    hook.mock.calls.map(([, sent]) => {
+      const { source, calls } = JSON.parse(String(sent?.body)).admission;
+      return [source, calls];
+    }),
+  ).toEqual([
+    ["media", 5],
+    ["character_choice", undefined],
+    ["background", undefined],
+  ]);
 
-  expect([provider.calls.length, paint.mock.calls.length]).toEqual([2, 1]);
-  expect([await counts(), await held()]).toEqual([made, "held 0"]);
+  expect([provider.calls.length, paint.mock.calls.length]).toEqual([2, 2]);
+  expect([await counts(), await held()]).toEqual([
+    "consolidation 1 10, media-picture 6 80, utility 1 10",
+    "held 0",
+  ]);
 }, 60_000);

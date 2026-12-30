@@ -23,7 +23,7 @@ or unknown cost, without report text or model names.
 Each total includes `calls`, `knownCostMicrousd`, `unknownCalls`, `lowerBound`,
 `inputTokens`, `cachedInputTokens`, `cacheWriteInputTokens`, `outputTokens` and
 `reasoningTokens`. Quantities above the safe JSON integer range use decimal strings.
-Count each settled Talk or background call once, summing available token counts
+A paid media job counts each provider call it made, under one cost. Count each settled Talk or background call once, summing available token counts
 across its attempts. If a completed Talk model step reports provider calls but
 no call settled during that step, count the step once at its end time, using
 its cost and available token totals. Add only known microdollar costs. A null cost increments
