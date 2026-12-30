@@ -1,4 +1,4 @@
-import { decodeOpaqueId } from "@clockgrove/contracts";
+import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import type { WorldEntity } from "@clockgrove/domain";
 import { sightInLight } from "./body-senses.js";
 import { knownByFeel, seenHidden, shownLit, type VisitorObserver } from "./knowledge.js";
@@ -263,7 +263,10 @@ export function nameReading(x: { readonly proper?: true; readonly article?: stri
   return {};
 }
 
-function groupView(policy: VisitorMap, name: string) {
+function groupView(
+  policy: VisitorMap,
+  name: string,
+): { id: ObjectId; name: string; description: string } & ReturnType<typeof nameReading> {
   // Always one of the pack's own: nothing brought is in a group.
   const first = indexedItems(policy).firstOfGroup(name) ?? -1;
   return {
@@ -277,7 +280,7 @@ export const groupDenial = (name: string) =>
   ({
     ok: false,
     code: "group",
-    reason: `You cannot tell the ${name} apart in the light.`,
+    reason: `You cannot tell ${name} apart in the light.`,
   }) as const;
 
 /** A previously carried hidden thing lying out in the light has no hiding place. */

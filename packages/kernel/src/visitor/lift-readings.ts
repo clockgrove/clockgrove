@@ -19,13 +19,15 @@ import type { MobilityState } from "./possessions.js";
 import { type Here, visitorInView } from "./reach.js";
 import type { ExaminedFact } from "./sensed-facts.js";
 import { ALTERED, type Reading } from "./thing-readings.js";
-import { visitorItem, visitorItemById } from "./things.js";
+import { nameReading, visitorItem, visitorItemById } from "./things.js";
 
 /** What looking closely or lifting told one player. Nothing in it says that more was left untold. */
 export interface Examined {
   /** The subject by the public handle this player names it by. */
   readonly targetId: string;
   readonly name: string;
+  readonly proper?: true;
+  readonly article?: string;
   readonly text: string;
   readonly facts: readonly Reading[];
 }
@@ -65,7 +67,7 @@ export function feltOnLift(
       reached.entity,
     );
   if (!view) return;
-  return liftReading(policy, current.state, reached.entity, view.id, view.name, hidden);
+  return liftReading(policy, current.state, reached.entity, view.id, view, hidden);
 }
 
 /** A bearer guided to the load by another can feel it without learning its identity. */
@@ -73,7 +75,7 @@ export function feltByBearer(policy: CarryingMap, state: WorldState, id: ObjectI
   const hidden = hiddenByTouch(policy, id);
   if (!hidden.length) return;
   const entity = state.entities.find((thing) => thing.objectId === id);
-  return entity && liftReading(policy, state, entity, handle, "something", hidden);
+  return entity && liftReading(policy, state, entity, handle, { name: "something" }, hidden);
 }
 
 function liftReading(
@@ -81,7 +83,7 @@ function liftReading(
   state: WorldState,
   entity: WorldState["entities"][number],
   targetId: string,
-  name: string,
+  named: Pick<Examined, "name" | "proper" | "article">,
   hidden: ReturnType<typeof hiddenByTouch>,
 ): Examined | undefined {
   const id = entity.objectId;
@@ -110,7 +112,8 @@ function liftReading(
   if (!facts.length) return;
   return {
     targetId,
-    name,
+    name: named.name,
+    ...nameReading(named),
     facts,
     text: facts.map(({ words }) => words).join(" "),
   };

@@ -1,7 +1,7 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a world
 // test-seconds: 1
-// test-claim: Forced fastenings and anonymous tracks survive replay, visible locally until weather or time erases tracks.
+// test-claim: Forced fastenings and anonymous tracks survive replay, visible locally until weather or time erases tracks. Sentences name things with the articles their pack declares.
 import type { SpaceId } from "@clockgrove/contracts";
 import { lookAsVisitor } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
@@ -148,4 +148,58 @@ it("keeps sheltered marks through rain and leaves none under permanent rain", as
   expect(lookAsVisitor(world.policy, hall, world.state(), [], "public")).toMatchObject({
     description: expect.not.stringContaining("footprints"),
   });
+});
+
+it("names things in sentences with the article each declares, or none", async () => {
+  const [lamp, pegs, box] = ["beacon.hammer", "beacon.chest", "beacon.axe-01"] as const;
+  const named: Record<string, object> = {
+    [lamp]: { article: "an", name: "hurricane lamp", light: true },
+    [pegs]: { article: "those", name: "pegs" },
+    [box]: { proper: true, name: "iBox Blue" },
+    "beacon.chair": { group: "sorry stools", discoverBy: "touch" },
+  };
+  const world = await living(
+    (policy) => ({
+      ...policy,
+      entities: policy.entities.map((e) => ({ ...e, ...named[e.id] })),
+      fastenings: [{ id: "tie", kind: "chain", on: { entityId: box }, to: pegs, withstands: 1 }],
+    }),
+    [
+      { subject: box, fact: "size", value: "armful" },
+      { subject: box, fact: "mass", value: 900 },
+      { subject: box, fact: "material", value: "oak" },
+    ],
+  );
+  await world.join("ada");
+  await world.join("bo");
+  const told = async (type: string, payload: object, who: "ada" | "bo" = "ada") => {
+    const { append, refusal } = await world.act(who, `visitor.${type}`, payload);
+    const { elementOutcomes, examined } = append.stableResult as {
+      elementOutcomes?: string[];
+      examined?: { text: string };
+    };
+    return refusal?.reason ?? examined?.text ?? elementOutcomes?.join(" ");
+  };
+  const flame = (kind: string) => told("sense", { action: { kind, target: lamp } });
+  const pickup = (objectId: string) => told("mobility", { action: { kind: "pickup", objectId } });
+  expect(await flame("light")).toBe("An hurricane lamp is now lit.");
+  expect(await flame("extinguish")).toBe("An hurricane lamp went out.");
+  expect(await pickup("sorry stools")).toBe("You cannot tell sorry stools apart in the light.");
+  expect(await pickup(box)).toBe("A chain holds it to those pegs.");
+  await told("force", { target: box });
+  expect(await told("examine", { target: "here" })).toContain(
+    "There are marks of force on iBox Blue.",
+  );
+  expect(await told("bar", { objectId: box, targetId: pegs })).toBeUndefined();
+  expect(await told("unfasten", { target: pegs })).toBe(
+    "It is barred by iBox Blue. Move the bar first.",
+  );
+  expect(await pickup(lamp)).toBeUndefined();
+  expect(await told("examine", { target: world.body("ada")!.personaId }, "bo")).toContain(
+    "They carry an hurricane lamp.",
+  );
+  await told("brace", { objectId: lamp, exit: "north" });
+  expect(await told("move", { exit: "north" })).toContain(
+    "An hurricane lamp is set against it; take it away first.",
+  );
 });

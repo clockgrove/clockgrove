@@ -464,7 +464,7 @@ it("journals sensory refusals for grouped and undiscovered visitor use targets",
     const { sql, submit, identity } = await visitorFixture(fixture, "sensory-targets");
     await submit("join");
     for (const [targetId, code, reason] of [
-      ["beacon.glass", "group", "You cannot tell the glasses apart in the light."],
+      ["beacon.glass", "group", "You cannot tell glasses apart in the light."],
       ["beacon.desk", "unknown-target", "Try listening or feeling around here."],
     ] as const) {
       const input = { toolId: "beacon.hammer", targetId, use: "strike" };
@@ -486,7 +486,7 @@ it("journals sensory refusals for grouped and undiscovered visitor use targets",
       refusal: {
         code: "group",
         path: "payload",
-        reason: "You cannot tell the glasses apart in the light.",
+        reason: "You cannot tell glasses apart in the light.",
       },
     });
     expect(
@@ -593,7 +593,7 @@ it("settles private hearings with the act and replays each listener at the reque
     };
     expect(lit).toMatchObject({ events: [], value: { eventCount: 0, soundChanges: [stop] } });
     expect((await submit("group", pickup("Chair"), 5n)).value).toMatchObject({
-      refusal: { code: "group", reason: "You cannot tell the glasses apart in the light." },
+      refusal: { code: "group", reason: "You cannot tell glasses apart in the light." },
     });
     for (const [toolId, code] of [
       ["beacon.chair", "group"],

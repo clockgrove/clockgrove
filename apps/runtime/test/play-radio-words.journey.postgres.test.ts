@@ -45,9 +45,9 @@ it("speaks the player's own names for handles in outcomes and other players' act
           .toBeUndefined();
       const lines = mixes.flatMap(({ words }) => (words ? [words] : []));
       expect(said.items).toContainEqual(
-        expect.objectContaining({ text: "It is your turn in game-1." }),
+        expect.objectContaining({ text: "It is your turn in Table." }),
       );
-      expect(lines).toContain("It is your turn.");
+      expect(lines).toContain("It is your turn in Table.");
       expect(lines).toContain("You said: Take Lamp.");
       expect(lines).toContain("Bo points at Lamp.");
       expect(inputs.at(-1)).toMatchObject({ visitors: ["Bo"], world: { people: [] } });

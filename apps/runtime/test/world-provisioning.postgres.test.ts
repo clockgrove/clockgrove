@@ -38,7 +38,9 @@ import {
   withTrace,
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from "vitest";
+import { readPackDirectory, sdkSource } from "../../../packages/simulator/cli/pack-source.js";
+import { runExecutable, temporaryDirectory } from "../../../packages/simulator/test/cli/helpers.js";
 import { EXPECTED_SEED_PROJECTION_HASHES } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import {
   applyMigrations,
@@ -701,23 +703,36 @@ describe("world provisioning into PostgreSQL", () => {
     });
   }, 120_000);
 
-  it("births Wickerfold's plots, trades and boundary payments into rows that reconstruct the simulator state byte for byte", async () => {
-    const wickerfold = await testWorld("wickerfold");
-    const { birth } = wickerfold;
+  it("births Wickerfold's plots, trades and boundary payments and a brief's confrontations into rows that reconstruct the simulator state byte for byte", async () => {
+    const scratch = await temporaryDirectory();
+    onTestFinished(scratch.dispose);
+    const pack = `${scratch.path}/pack`;
+    const brief = "worlds/fixture/world-brief.yaml";
+    await runExecutable(["pack", "from-brief", "--brief", brief, "--out", pack]);
+    const briefed = await packWorld(sdkSource(await readPackDirectory(pack)));
+    for (const [world, sections] of [
+      [await testWorld("wickerfold"), "plots,trades"],
+      [briefed, "confrontationMemories,confrontations"],
+    ] as const)
+      await reconstructs(world, sections);
+  }, 120_000);
+
+  async function reconstructs(pack: Awaited<ReturnType<typeof packWorld>>, sections: string) {
+    const { birth } = pack;
     const tenantId = birth.world.tenantId;
     const { truth, withClient } = await freshDatabase([tenantId]);
     await withClient(async (client) => {
       const world = await provisionWorld(
-        requestOf(wickerfold, "case-wickerfold", tenantId),
+        requestOf(pack, "case-sections", tenantId),
         portsOver(client),
       );
       expect(world.lifecycleStatus).toBe("ready");
       expect(
         await truth(
           `SELECT string_agg(section, ',' ORDER BY section) FROM clockgrove_birth.birth_state_sections
-            WHERE tenant_id = '${tenantId}' AND section IN ('plots', 'trades')`,
+            WHERE tenant_id = '${tenantId}' AND section IN ('${sections.replace(",", "', '")}')`,
         ),
-      ).toBe("plots,trades");
+      ).toBe(sections);
       const stored = await new PostgreSqlWorldProvisioningStore(client).readBirth({
         authorization: authorization(tenantId),
         worldId: world.worldId,
@@ -732,7 +747,7 @@ describe("world provisioning into PostgreSQL", () => {
         Buffer.from(canonicalBytes(birth.state)).toString("hex"),
       );
     });
-  }, 120_000);
+  }
 
   it("refuses an artifact that differs from the built source and a foreign tenant, leaving the world non-ready", async () => {
     const lamp = await packWorld(await lampSource());

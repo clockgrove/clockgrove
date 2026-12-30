@@ -1,4 +1,4 @@
-import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
+import { decodeOpaqueId, type ObjectId, sentenceName } from "@clockgrove/contracts";
 import { guestLabel, type Holder, type WorldState } from "@clockgrove/domain";
 import { heardStandingSounds } from "../../standing-sounds.js";
 import { screenedByCover } from "../../world/pursuit.js";
@@ -23,7 +23,7 @@ import {
   type Reading,
   readThing,
 } from "../thing-readings.js";
-import { identifiableItem, visitorItem, visitorItemById } from "../things.js";
+import { identifiableItem, nameReading, visitorItem, visitorItemById } from "../things.js";
 
 export { EXAMINATION_SENSES, type ExaminationSense };
 
@@ -131,7 +131,7 @@ function localMarks(
       nearby?.held,
       nearby?.entity,
     );
-    mark(view?.name ?? "something");
+    mark(view ? sentenceName(view) : "something");
   }
   return facts;
 }
@@ -155,7 +155,7 @@ function surroundings(
   );
   const answer = (
     targetId: string,
-    name: string,
+    named: Parameters<typeof nameReading>[0] & { readonly name: string },
     facts: ExaminedFact[],
     description = "",
     sounds: readonly string[] = [],
@@ -165,7 +165,8 @@ function surroundings(
     choices: informative(facts, { description, sounds }),
     examined: {
       targetId,
-      name,
+      name: named.name,
+      ...nameReading(named),
       facts,
       text:
         [
@@ -194,7 +195,7 @@ function surroundings(
       : "";
     return answer(
       spaceId,
-      visible ? room.name : unseenName,
+      visible ? room : { name: unseenName },
       [
         ...declaredFacts(policy, spaceId, PLACE, available),
         ...placeElementFacts(policy, current.state, spaceId, available),
@@ -221,7 +222,7 @@ function surroundings(
     available,
   );
   if (!available.includes("sight"))
-    return answer(target, body.playerName ?? guestLabel(target) ?? "A visitor", facts);
+    return answer(target, { name: body.playerName ?? guestLabel(target) ?? "A visitor" }, facts);
   facts.push(
     ...visiblePlayerFacts(
       current.state,
@@ -248,10 +249,10 @@ function surroundings(
       fact: "carries",
       senses: ["sight"],
       value: view.name,
-      words: `They carry ${view.name}.`,
+      words: `They carry ${sentenceName(view)}.`,
     });
   }
-  return answer(target, body.playerName ?? guestLabel(target) ?? "A visitor", facts);
+  return answer(target, { name: body.playerName ?? guestLabel(target) ?? "A visitor" }, facts);
 }
 
 /**
@@ -311,7 +312,7 @@ export function examineThing(
       taste: tasted,
       sounds,
     }),
-    examined: { targetId: view.id, name: view.name, text, facts },
+    examined: { targetId: view.id, name: view.name, ...nameReading(view), text, facts },
     ...(writing?.learned.length && { learned: writing.learned }),
   };
 }

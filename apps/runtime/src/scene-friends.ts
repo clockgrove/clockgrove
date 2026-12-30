@@ -218,14 +218,13 @@ export async function describeFriendAct(
       const lines: string[] = [];
       for (const { objectId, returned } of fact.roots) {
         if (!here(objectId)) continue;
-        const thing = await named(objectId);
+        const thing = await shown(objectId);
         const by = findEntity(before.entities, objectId)?.heldBy;
-        const helper =
-          by?.kind === "character" ? subjectName(await shown(by.objectId), "Someone") : "Someone";
+        const helper = by?.kind === "character" ? await shown(by.objectId) : undefined;
         lines.push(
           returned
-            ? `${helper} gives ${thing} back to ${who}.`
-            : `${thing} is set down where ${helper} stands.`,
+            ? `${subjectName(helper, "Someone")} gives ${handlingName(thing)} back to ${who}.`
+            : `${subjectName(thing, "Something")} is set down where ${handlingName(helper, "someone")} stands.`,
         );
       }
       return lines.length ? saw(lines.join(" ")) : undefined;
@@ -598,7 +597,7 @@ export async function describeHandling(
     let text = `${who} ${verb} ${what}${withTool}${change.outcome === "held" ? ", but it holds" : ""}.`;
     for (const displaced of change.displaced ?? []) {
       if (before.entities.some((e) => e.objectId === displaced && e.spaceId === here)) {
-        text += ` ${handlingName(await shown(displaced), "Something")} shifts aside.`;
+        text += ` ${subjectName(await shown(displaced), "Something")} shifts aside.`;
       }
     }
     return { text, exit, targetId: target?.id, related: exit ?? tool?.id };

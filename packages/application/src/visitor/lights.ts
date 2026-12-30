@@ -1,4 +1,4 @@
-import type { ObjectId, PerceivedEvent } from "@clockgrove/contracts";
+import { type ObjectId, type PerceivedEvent, sentenceName } from "@clockgrove/contracts";
 import {
   findEntity,
   isCharacter,
@@ -48,7 +48,7 @@ export function suggestLight(
     if (visitor.senses.burning.includes(id)) continue;
     const light = identifiableItem(policy, visitor, id, false, true);
     if (!light || !usableProperty(state, light.item, "light")) continue;
-    const reason = `${refusal.reason} Light ${light.name}.`;
+    const reason = `${refusal.reason} Light ${sentenceName(light)}.`;
     return { ...answer, stableResult: { ...result, refusal: { ...refusal, reason } } };
   }
   return answer;

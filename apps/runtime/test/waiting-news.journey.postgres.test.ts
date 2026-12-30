@@ -121,7 +121,7 @@ it.concurrent("sends a together turn once when the other player opens the next r
     expect.objectContaining({
       category: "turn",
       private: true,
-      text: "It is your turn in game-1.",
+      text: "It is your turn in Table.",
     }),
   );
 });

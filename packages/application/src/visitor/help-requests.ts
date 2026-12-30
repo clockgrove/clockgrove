@@ -1,3 +1,4 @@
+import { sentenceName } from "@clockgrove/contracts";
 import {
   guestLabel,
   type Holder,
@@ -39,7 +40,8 @@ export function staleReply(act: VisitorAct, by: Holder) {
   const scene = surroundings(act);
   const code = "not-asked";
   if (lift) {
-    const name = scene?.things.find((one) => one.objectId === lift.objectId)?.name ?? "something";
+    const load = scene?.things.find((one) => one.objectId === lift.objectId);
+    const name = load ? sentenceName(load) : "something";
     return { code, reason: "They are now asking you to lift " + name + "." };
   }
   if (way) {
@@ -95,5 +97,7 @@ export function suggestHelper(
   const next = othersIn({ ...scene, people, things }).find(
     ({ person }) => !sameHolder(other, person) && able(person),
   );
-  return next ? { ...denial, reason: denial.reason + " Try asking " + next.name + "." } : denial;
+  if (!next) return denial;
+  const name = sentenceName(things.find(({ id }) => id === next.id) ?? next);
+  return { ...denial, reason: `${denial.reason} Try asking ${name}.` };
 }

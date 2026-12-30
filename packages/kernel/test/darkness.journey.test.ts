@@ -356,7 +356,7 @@ it("answers for the group when removing a member from an open container in light
   expect(resolveVisitorTarget(policy, placed, visitor(), "red")).toEqual({
     ok: false,
     code: "group",
-    reason: "You cannot tell the stones apart in the light.",
+    reason: "You cannot tell stones apart in the light.",
   });
   expect(
     decideVisitorMobility(policy, placed, visitor(), { kind: "removeFromContainer", ...ids }),
@@ -428,7 +428,7 @@ it("keeps discoveries personal and answers individual lit requests collectively"
   expect(target("red")).toEqual({
     ok: false,
     code: "group",
-    reason: "You cannot tell the stones apart in the light.",
+    reason: "You cannot tell stones apart in the light.",
   });
   expect(move("pickup", "blue")).toMatchObject({ ok: false, code: "group" });
   expect(

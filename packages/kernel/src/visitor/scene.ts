@@ -232,10 +232,10 @@ function look(
           (!sightless || discovered(visitor, id) || visitor?.senses.felt?.some((one) => one === id))
     )
       local.set(id, seen.entity);
-  const nameOf = (id: string) => {
+  const nameOf = (id: string, initial = false) => {
     const item = visible?.has(id) && items.itemsOf(id)[0];
     const known = item && knownVisitorItem(policy, visitor, item);
-    return known ? sentenceName(known) : "something";
+    return known ? sentenceName(known, initial) : initial ? "Something" : "something";
   };
   const bars = new Map(state.fastenings?.bars?.map((b) => [b.targetId, b.objectId]));
   return {

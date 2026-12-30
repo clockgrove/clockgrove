@@ -1759,7 +1759,7 @@ export async function readScenePerceptions(
             simulationTime: event.simulationTime,
             spaceId,
             detailLevel: "full",
-            description: `It is your turn in ${opening.gameId}.`,
+            description: `It is your turn in ${game?.name ?? "your game"}.`,
           },
         );
       continue;
@@ -1888,23 +1888,22 @@ export async function readScenePerceptions(
         )
           continue;
         const asker = person(hold.asker.personaId, entry.before).name;
-        const helper =
+        const helping =
           hold.helper.kind === "persona"
-            ? person(hold.helper.personaId, entry.before).name
-            : handlingName(
-                await shownThing(entry.before, visitor, hold.helper.objectId),
-                "Someone",
-              );
-        const thing = handlingName(await shownThing(entry.before, visitor, hold.objectId));
+            ? person(hold.helper.personaId, entry.before)
+            : await shownThing(entry.before, visitor, hold.helper.objectId);
+        const helper = subjectName(helping, "Someone");
+        const held = await shownThing(entry.before, visitor, hold.objectId);
+        const thing = handlingName(held);
         const description = {
           asked: mine
-            ? `You ask ${helper} to hold ${thing}.`
+            ? `You ask ${handlingName(helping, "someone")} to hold ${thing}.`
             : `${asker} asks you to hold ${thing}. You can accept or decline.`,
           accepted: `${helper} is holding ${thing} for ${asker}.`,
           declined: `${helper} declines to hold ${thing} for ${asker}.`,
           withdrawn: `${asker} withdraws the request to hold ${thing}.`,
           returned: `${helper} gives ${thing} back to ${asker}.`,
-          "set-down": `${thing} is set down where ${helper} stands.`,
+          "set-down": `${subjectName(held, "Something")} is set down where ${handlingName(helping, "someone")} stands.`,
         }[action];
         await emit(event.partitionSequence, event, direct ? HOLDING_ALONE : "handling", {
           protocolVersion: 1,
@@ -2240,11 +2239,13 @@ export async function readScenePerceptions(
         self: personaId,
         actor: actingPersona,
         visible: (one) => visible && seenPerson(one),
-        name(one) {
-          if (one.kind === "persona" && one.personaId === personaId) return "you";
-          if (!visible) return "someone";
+        name(one, initial) {
+          if (one.kind === "persona" && one.personaId === personaId) return initial ? "You" : "you";
+          const unseen = initial ? "Someone" : "someone";
+          if (!visible) return unseen;
           if (one.kind === "persona") return person(one.personaId, entry.before).name;
-          return handlingName(map && identifiableItem(map, visitor, one.objectId, true), "someone");
+          const shown = map && identifiableItem(map, visitor, one.objectId, true);
+          return shown ? sentenceName(shown, initial) : unseen;
         },
         exit(one) {
           const room = map?.spaces.find((room) => room.id === one.spaceId);
@@ -2385,7 +2386,7 @@ export async function readScenePerceptions(
           spaceId,
           detailLevel: "full",
           targetId: shown.id,
-          description: `${handlingName(shown)} was restored.`,
+          description: `${subjectName(shown)} was restored.`,
         });
       continue;
     }
@@ -2443,12 +2444,14 @@ export async function readScenePerceptions(
           continue;
         }
         const who = element && actingPersona && item ? person(actingPersona) : undefined;
+        const name = (initial?: boolean) =>
+          initial ? subjectName(item || undefined) : handlingName(item || undefined);
         const description = item
           ? touching && result.touch
-            ? result.touch(handlingName(item))
+            ? result.touch(name)
             : who && result.flame !== undefined
-              ? `${who.name} ${result.flame ? "lights" : "puts out"} ${handlingName(item)}.`
-              : result.words(handlingName(item))
+              ? `${who.name} ${result.flame ? "lights" : "puts out"} ${name()}.`
+              : result.words(name)
           : result.splash && (await bodySensesOf()).includes("hearing") && reaches("sound")
             ? "You hear a splash."
             : undefined;
@@ -2553,7 +2556,7 @@ export async function readScenePerceptions(
             if (findEntity(entry.before.entities, id)?.spaceId !== spaceId) continue;
             const item = await show(id);
             if (!item) continue;
-            const description = `${handlingName(item)} shifts aside as the way is forced open.`;
+            const description = `${subjectName(item)} shifts aside as the way is forced open.`;
             request.guestEvidence?.changed?.(description, [item.id]);
             await emit(event.partitionSequence, event, "handling", {
               protocolVersion: 1,
@@ -3132,12 +3135,13 @@ export async function readScenePerceptions(
           const place = (
             visitors &&
             commonsVisitorMap(visitors, at.commons, personaId, at.simulationTime, spaceId)
-          )?.spaces.find(({ id }) => id === spaceId)?.name;
+          )?.spaces.find(({ id }) => id === spaceId);
           const placeless = { joined: "joined", "moved into": "arrived", left: "left" }[action];
           const subject = { personId: event.attribution.personaId, placeId: spaceId };
           const description =
-            (place ? `${moverName} ${action} ${place}.` : `${moverName} ${placeless}.`) +
-            (footsteps ? " You hear heavy footsteps." : "");
+            (place
+              ? `${moverName} ${action} ${sentenceName(place)}.`
+              : `${moverName} ${placeless}.`) + (footsteps ? " You hear heavy footsteps." : "");
           if (action === "left") request.guestEvidence?.changed?.(description, [subject.personId]);
           await emit(
             event.partitionSequence,
@@ -3289,11 +3293,11 @@ export async function readScenePerceptions(
         player: (id) => (knownPeople ? person(id).name : "Someone"),
         personaId,
         spaceId,
-        nameOf(id) {
+        nameOf(id, initial) {
           if (unknown && "objectId" in kernelEvent.payload && id === kernelEvent.payload.objectId)
             return undefined;
           const item = shown(id);
-          return item && handlingName(item);
+          return item && sentenceName(item, initial);
         },
         knowHow: (id) => map?.knowHow?.find((one) => one.id === id)?.name,
         here: (id) => at.entities.some((one) => one.objectId === id && one.spaceId === spaceId),

@@ -4,6 +4,7 @@ import {
   type EventId,
   type ObjectId,
   type SpaceId,
+  sentenceName,
   type WorldPersonaId,
 } from "@clockgrove/contracts";
 import {
@@ -271,7 +272,7 @@ function settle(input: Settlement | PhysicalSettlement) {
         if (!input.asked && visitorBodySenses(input.policy).includes("sight")) {
           const lamp = identifiableItem(input.policy, input, fact.objectId, true);
           if (lamp)
-            lightOutcome = fact.burning ? `${lamp.name} is now lit.` : `${lamp.name} went out.`;
+            lightOutcome = `${sentenceName(lamp, true)} ${fact.burning ? "is now lit" : "went out"}.`;
         }
         const seen = witnessedLight(
           input,

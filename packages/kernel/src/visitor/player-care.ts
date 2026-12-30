@@ -1,6 +1,6 @@
 // package-export: *
 
-import type { EventId, SpatialFrameId } from "@clockgrove/contracts";
+import { type EventId, type SpatialFrameId, sentenceName } from "@clockgrove/contracts";
 import {
   findEntity,
   type Holder,
@@ -214,7 +214,7 @@ export function visiblePlayerFacts(
     if (isAsh(state, id) || !heldAtBody(state, body, id)) continue;
     const item = visitorItemById(map, id);
     const view = item && visitorItem(map, observer, item, true);
-    if (view) tell("wears", view.name, `They wear ${view.name}.`);
+    if (view) tell("wears", view.name, `They wear ${sentenceName(view)}.`);
   }
   const { injury, illness, diedBy, treatedBy } = needs;
   if (diedBy) tell("condition", "dead", "They appear dead.");

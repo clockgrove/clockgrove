@@ -1,3 +1,4 @@
+import { sentenceName } from "@clockgrove/contracts";
 import { claimOn, claimTerm, ownerId, ownerOf, sameOwner, withheldFrom } from "@clockgrove/domain";
 import {
   isSightless,
@@ -91,7 +92,7 @@ export const owningLookFamily: LookFamily<"owning"> = {
           if (!lit && !held && !knownByFeel(observer, item)) return [];
           const yours = sameOwner(owner, me);
           const claim = yours ? claimOn(state, "thing", id) : undefined;
-          const notice = claim && lapseNotice(claim, seen.name, state.simulationTime);
+          const notice = claim && lapseNotice(claim, sentenceName(seen), state.simulationTime);
           const whose = yours
             ? "you"
             : owner.kind === "persona"
