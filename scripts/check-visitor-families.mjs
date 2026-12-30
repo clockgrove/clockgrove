@@ -425,6 +425,29 @@ function familyIds(ast, suffix) {
     });
 }
 
+// Only the local result of the kernel decision carries a checked media fact.
+function readsDecidedMedia(node) {
+  if (!ts.isPropertyAccessExpression(node) || !ts.isIdentifier(node.expression)) return false;
+  const declaration = node.parent;
+  if (!ts.isVariableDeclaration(declaration) || declaration.initializer !== node) return false;
+  const statement = declaration.parent.parent;
+  if (!ts.isVariableStatement(statement) || !ts.isBlock(statement.parent)) return false;
+  return statement.parent.statements.some(
+    (sibling) =>
+      ts.isVariableStatement(sibling) &&
+      (sibling.declarationList.flags & ts.NodeFlags.Const) !== 0 &&
+      sibling.declarationList.declarations.some(
+        ({ name, initializer }) =>
+          ts.isIdentifier(name) &&
+          name.text === node.expression.text &&
+          initializer &&
+          ts.isCallExpression(initializer) &&
+          ts.isIdentifier(initializer.expression) &&
+          initializer.expression.text === "decideVisitorMedia",
+      ),
+  );
+}
+
 // A replay or a physical split can handle residue. It cannot confer the old
 // capabilities on it. Check every read, even in a family that checks another operand.
 function checkThingReads(file, ast, problems) {
@@ -435,6 +458,7 @@ function checkThingReads(file, ast, problems) {
     "visitorFact",
     "visitorFactRecord",
     "light",
+    "media",
     "cover",
     "toolUses",
     "targetUses",
@@ -442,7 +466,6 @@ function checkThingReads(file, ast, problems) {
     "clothing",
     "requires",
   ]);
-  if (file.startsWith(kernel)) raw.add("media");
   walk(ast, (node) => {
     const name = ts.isPropertyAccessExpression(node)
       ? node.name.text
@@ -451,6 +474,12 @@ function checkThingReads(file, ast, problems) {
         : ts.isBindingElement(node) || ts.isImportSpecifier(node)
           ? (node.propertyName ?? node.name).text
           : undefined;
+    if (
+      name === "media" &&
+      file === `${application}/visitor/families/playing.ts` &&
+      readsDecidedMedia(node)
+    )
+      return;
     if (raw.has(name) || (name === "divisibleAmount" && idOf(file) !== "amounts"))
       problems.push(`${file}: unchecked ${name} read, use the shared living thing checks`);
   });
@@ -706,6 +735,7 @@ function assertFixturesAreRejected(files) {
     const speech = `${source}/visitor/families/speech.ts`;
     for (const code of [
       "thing.resource?.quantity",
+      "export const probe = (item) => item.media;",
       "inventory.includes(exit.requires.entityId)",
       "visitorItemById(policy,id)?.toolUses",
       "thing['useCondition']",
@@ -741,6 +771,16 @@ function assertFixturesAreRejected(files) {
       "the visitor family check must refuse an entry file that a shared module exports again",
     );
   const playing = `${application}/visitor/families/playing.ts`;
+  for (const code of [
+    "export const probe = (item) => item.media;",
+    "function probe(item) { const played = item; const fact = played.media; }",
+  ])
+    assert(
+      visitorFamilyProblems(append(playing, code)).some((found) =>
+        found.startsWith(`${playing}: unchecked media read`),
+      ),
+      `only a media decision can supply a checked fact in ${code}`,
+    );
   for (const [code, problem] of [
     [
       'import { decideCommons } from "@clockgrove/kernel";',
