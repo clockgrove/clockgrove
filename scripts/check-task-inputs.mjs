@@ -15,13 +15,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { parseSource } from "./boundary-run.mjs";
+import { compilerSurvey } from "./check-reads.mjs";
 
 const posix = path.posix;
 const PACKAGE_TREE = /^(packages|apps)\/[^/]+/u;
 // Documentation names paths as prose, so it is never scanned for reads.
 const isDocumentation = (file) => file.startsWith("docs/") || /^[^/]+\.md$/u.test(file);
 const CODE = /\.(ts|tsx|mts|cts|mjs|cjs|js|jsx|json|jsonc)$/u;
-const CACHED_TASKS = ["check", "test"];
+
 const VITEST_CONFIG = /(^|\/)vitest[^/]*\.config\.[a-z]+$/u;
 const TEST_FILE = /\.test\.[a-z]+$/u;
 // Root scripts run outside Turbo; this file names documents only to classify them.
@@ -45,19 +46,11 @@ const CONTROL = {
   unrelated: "packages/client/text/main.ts",
 };
 
-// The check's own control for a path outside the package tree: a kernel scenario imports a world
-// pack from examples/, which kernel's tasks must hash.
-const DROPPED_INPUT = {
-  tasks: ["@clockgrove/kernel#check", "test"],
-  input: "$TURBO_ROOT$/examples/**",
-  problem: "packages/kernel/test/weather-needs.scenario.ts reads examples/world-packs",
-};
-
 // The check's own controls (assertReadsAreFollowed): decision-shadow.journey.test.ts imports a root
 // script that imports model-gateway; testkit's code, which domain loads, imports application.
 const FOLLOWED_READS = [
   {
-    task: "@clockgrove/simulator#check",
+    task: "@clockgrove/simulator#test",
     drop: [
       "@clockgrove/model-gateway#transit",
       "@clockgrove/runtime#transit",
@@ -67,7 +60,7 @@ const FOLLOWED_READS = [
       "packages/simulator/test/decision-shadow.journey.test.ts -> scripts/decision-shadow-runner.mjs reads packages/model-gateway",
   },
   {
-    task: "@clockgrove/domain#check",
+    task: "@clockgrove/domain#test",
     drop: [
       "@clockgrove/application#transit",
       "@clockgrove/runtime#transit",
@@ -204,6 +197,7 @@ async function survey(root) {
     const json = JSON.parse(await readFile(path.join(root, manifest), "utf8"));
     packages.set(posix.dirname(manifest), {
       name: json.name,
+      check: json.scripts?.check,
       depends: Object.keys({ ...json.dependencies, ...json.devDependencies }),
     });
   }
@@ -215,9 +209,7 @@ async function survey(root) {
       if (byName.has(name)) closure(byName.get(name), seen);
     return seen;
   };
-  // Files each package's tasks read: its own for `check` (the compiler sees every one), for
-  // `test` less the tests its vitest config excludes, and for `test` the test files that config
-  // includes from outside the package.
+  // Test execution includes external suites and omits files excluded by Vitest.
   const owners = new Map();
   for (const directory of packages.keys()) {
     const configFile = `${directory}/vitest.config.ts`;
@@ -229,7 +221,7 @@ async function survey(root) {
       const own = file.startsWith(`${directory}/`);
       const included = !own && globs.include.some((glob) => posix.matchesGlob(file, resolve(glob)));
       const excluded = own && globs.exclude.some((glob) => posix.matchesGlob(file, resolve(glob)));
-      const tasks = own ? (excluded ? ["check"] : CACHED_TASKS) : included ? ["test"] : [];
+      const tasks = own ? (excluded ? [] : ["test"]) : included ? ["test"] : [];
       if (tasks.length)
         owners.set(file, [
           ...(owners.get(file) ?? []),
@@ -318,14 +310,33 @@ async function survey(root) {
     ]),
   );
 
-  return { packages, byName, closure, owners, readsOf, loaded };
+  const compile = compilerSurvey(root, readsOf);
+  const checks = new Map();
+  for (const [directory, pkg] of packages) checks.set(directory, compile(directory, pkg.check));
+  // This workspace also lives under a shared root used by other packages.
+  const template = "templates/game-target";
+  const manifest = JSON.parse(await readFile(path.join(root, template, "package.json"), "utf8"));
+  packages.set(template, {
+    name: manifest.name,
+    depends: Object.keys({ ...manifest.dependencies, ...manifest.devDependencies }),
+  });
+  byName.set(manifest.name, template);
+  checks.set(template, compile(template, manifest.scripts.check));
+  return { packages, byName, closure, owners, readsOf, loaded, checks };
 }
 
 export async function taskInputProblems(root, given, surveyed) {
   const config = given ?? JSON.parse(await readFile(path.join(root, "turbo.json"), "utf8"));
-  const { packages, byName, closure, owners, readsOf, loaded } = surveyed ?? (await survey(root));
+  const { packages, byName, closure, owners, readsOf, loaded, checks } =
+    surveyed ?? (await survey(root));
   const globals = [...IMPLICIT_GLOBALS, ...(config.globalDependencies ?? [])];
   const problems = [];
+  for (const file of config.globalDependencies ?? [])
+    if (
+      !["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "mise.toml"].includes(file) &&
+      ![...checks.values()].every((reads) => reads.has(file))
+    )
+      problems.push(`Not every check reads global input ${file}`);
   const definition = (directory, task) =>
     config.tasks[`${packages.get(directory).name}#${task}`] ?? config.tasks[task];
   // A task's hash covers the files of every package reached through a `transit` it depends on,
@@ -352,6 +363,29 @@ export async function taskInputProblems(root, given, surveyed) {
       return negated ? `!${resolved}` : resolved;
     });
 
+  for (const [directory, reads] of checks) {
+    const id = packages.get(directory).name + "#check";
+    const covered = reached(directory, "check");
+    const expected = new Set();
+    for (const file of reads) {
+      if (file.startsWith(directory + "/") || matches(file, globals)) continue;
+      const pkg = file.match(PACKAGE_TREE)?.[0];
+      if (pkg) {
+        if (!covered.has(pkg)) problems.push(`${id} reads ${file}: add ${pkg} transit`);
+      } else expected.add(file);
+    }
+    const declared = inputs(directory, "check");
+    for (const file of expected)
+      if (!declared.includes(file)) problems.push(`${id} reads ${file}: missing input`);
+    for (const file of declared)
+      if (file !== directory + "/**" && !expected.has(file))
+        problems.push(`${id} never reads ${file}: remove input`);
+    if (
+      !declared.includes(directory + "/**") ||
+      !definition(directory, "check").dependsOn.includes("transit")
+    )
+      problems.push(`${id} needs default inputs and transit`);
+  }
   const tasks = new Map();
   for (const [file, owned] of owners)
     for (const { directory, task } of owned) {
@@ -397,7 +431,7 @@ export async function taskInputProblems(root, given, surveyed) {
         if (covered.has(target)) continue;
         if (isInput(candidate)) continue;
         problems.push(
-          `${via.join(" -> ")}${through} reads ${candidate}: add "${packages.get(target).name}#transit" to the dependsOn of ${name}#check`,
+          `${via.join(" -> ")}${through} reads ${candidate}: add "${packages.get(target).name}#transit" to the dependsOn of ${name}#${task}`,
         );
       }
   }
@@ -489,16 +523,15 @@ function unhashed(root, config) {
  */
 async function assertReadsAreFollowed(root, config, surveyed) {
   const changed = structuredClone(config);
-  for (const name of DROPPED_INPUT.tasks)
-    changed.tasks[name].inputs = changed.tasks[name].inputs.filter(
-      (glob) => glob !== DROPPED_INPUT.input,
-    );
-  assert(
-    (await taskInputProblems(root, changed, surveyed)).some((problem) =>
-      problem.startsWith(DROPPED_INPUT.problem),
-    ),
-    `without ${DROPPED_INPUT.input} in ${DROPPED_INPUT.tasks.join(" and ")}, the check must refuse "${DROPPED_INPUT.problem}…"`,
-  );
+  const task = "@clockgrove/kernel#check";
+  const read = "examples/world-packs/garden-rain-shelter.json";
+  const unused = "scripts/check-task-inputs.mjs";
+  const inputs = changed.tasks[task].inputs;
+  assert(inputs.includes(`$TURBO_ROOT$/${read}`));
+  inputs.splice(inputs.indexOf(`$TURBO_ROOT$/${read}`), 1, `$TURBO_ROOT$/${unused}`);
+  const problems = await taskInputProblems(root, changed, surveyed);
+  assert(problems.includes(`${task} reads ${read}: missing input`));
+  assert(problems.includes(`${task} never reads ${unused}: remove input`));
   for (const control of FOLLOWED_READS) {
     const changed = structuredClone(config);
     const task = changed.tasks[control.task];
@@ -531,7 +564,6 @@ export async function checkTaskInputs(root) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-  const problems = await taskInputProblems(root);
-  if (process.argv.includes("--list")) console.log(problems.join("\n"));
+  if (process.argv.includes("--list")) console.log((await taskInputProblems(root)).join("\n"));
   else await checkTaskInputs(root);
 }
