@@ -83,13 +83,13 @@ async function textSource(value: unknown) {
   const { id, placements, presentation, economy = {}, facts } = value;
   if (
     !record(economy) ||
-    Object.keys(economy).some((key) => !["kinds", "amounts", "shops"].includes(key)) ||
+    Object.keys(economy).some((key) => !["kinds", "amounts", "shops", "trading"].includes(key)) ||
     !record(economy.amounts ?? {})
   )
     throw new WorldPackError(
       "invalid-input",
       "economy",
-      "expected kinds, amounts by entity and optionally shops",
+      "expected kinds, amounts by entity and optionally shops and trading",
     );
   const amounts = new Map(Object.entries((economy.amounts ?? {}) as Record<string, unknown>));
   if (
@@ -127,17 +127,16 @@ async function textSource(value: unknown) {
   if (
     !policy.livingOnly ||
     !policy.sharedGuests ||
-    policy.maximumPlayers !== 1 ||
     policy.games?.length !== 1 ||
     !game ||
-    game.start.on !== "world" ||
-    game.players.max !== 1 ||
+    policy.maximumPlayers !== game.players.max ||
+    game.start.on !== (game.players.max === 1 ? "world" : "players") ||
     !game.score?.points?.length
   )
     throw new WorldPackError(
       "INVALID_POLICY",
       "policy.games",
-      "Declare one solo game starting on world with games[].endings and games[].score.points. Keep livingOnly and sharedGuests true and maximumPlayers 1.",
+      "Declare one game with games[].endings and games[].score.points. A solo game starts on world, one for several players on players. Set maximumPlayers to its players.max, and keep livingOnly and sharedGuests true.",
     );
   const places = new Set(policy.spaces.map((space) => space.id));
   if (!record(placements) || Object.keys(placements).length !== policy.entities.length)
@@ -255,6 +254,7 @@ async function textSource(value: unknown) {
         ...(policy.playerNeeds && briefWellbeing),
         ...(economy.kinds !== undefined && { amounts: { schemaVersion: 1, kinds: economy.kinds } }),
         ...(economy.shops !== undefined && { shops: economy.shops }),
+        ...(economy.trading !== undefined && { trading: economy.trading }),
       },
     }),
     await add("policies/visitors.json", "text.visitors", visitor),

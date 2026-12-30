@@ -13,7 +13,7 @@ choices for them and invite changes. When a choice matters, suggest an answer an
 Keep engine details to yourself. For an existing world, [resume](#resume-or-change-a-world)
 instead. For play through words, follow [text authoring](references/text.md) first because
 it changes look consent. Build a scored living game and use `play_start` for private play. Skip the browser handoff.
-For shops, lessons, hidden hands, resident decisions, seeds, playtests or saved wins, read
+For shops, trades, lessons, hidden hands, resident decisions, seeds, playtests or saved wins, read
 [shops, lessons, secrets and checks](references/craft.md).
 
 1. **Find the tools.** Use the harness file reader for setup, references and world files so

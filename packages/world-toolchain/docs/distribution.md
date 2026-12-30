@@ -30,13 +30,14 @@ Movable objects get containment. Tools and targets get a nonbreaking 500 g woode
 for use, with mobility governed by their archetype and bindings.
 Optional `facts` become the pack's [facts](../../world-pack-sdk/docs/facts.md). Optional `economy` declares counted
 goods: `kinds` as in [amounts](../../domain/docs/amounts.md), starting `amounts` by entity (`{"kind": "coin", "quantity": 5}`)
-and `shops` ([listings and offers](../../domain/docs/shops.md)).
+`shops` ([listings and offers](../../domain/docs/shops.md)) and `trading` between players (`{"schemaVersion": 1}`).
 Declaring `playerNeeds` includes the generated world's mild environment and wellbeing rules.
 The draft's top-level `presentation` sets the
 visitor policy's `presentation` in the built pack and is copied to `presentation.json` for
-authors. Supply a single solo game in `policy.games` starting on `world` with winning
-`endings` and `score.points`. Omit `game`. The compiler sets `livingOnly`, `sharedGuests`,
-a one-player limit, play time and baseline behavior. It checks
+authors. Supply one game in `policy.games` with winning `endings` and `score.points`. A solo game
+starts on `world`. One for several players starts on `players`, and the policy's `maximumPlayers` is its
+`players.max`. Omit `game`. The compiler sets `livingOnly`, `sharedGuests`, a one-player limit unless
+the policy sets another, play time and baseline behavior. It checks
 [living winnability](#checking-a-living-game) with the declared game ID.
 These preferences grant no permission to generate assets. The compiler runs a
 genesis scenario that checks the opening clock and saves it with its matching golden

@@ -150,6 +150,7 @@ async function buildCraft(
   const drafts = [...guide.matchAll(/```json\n([\s\S]*?)\n```/gu)].map((match) => match[1]!);
   const taught = [
     ["pickup", "pickup", "pickup", "shop-work", "shop-buy"],
+    ["trade-offer", "trade-accept"],
     ["pickup", "read", "use"],
     ["setup", "move"],
     ["pickup"],

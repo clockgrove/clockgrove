@@ -1,6 +1,6 @@
 # Shops, lessons, secrets and checks
 
-Read this after [text authoring](text.md) when the game needs money, something to learn, a hidden hand,
+Read this after [text authoring](text.md) when the game needs money, trades, something to learn, a hidden hand,
 a resident who decides or parts that hold each other up. Each draft below is complete. Build and win it with
 `clockgrove pack from-text --brief draft.json --out text-pack --search win`, then change one thing at a time.
 
@@ -155,9 +155,117 @@ starts with an empty purse, so the barrel can only be won by working for it.
 }
 ```
 
-The check finds the wage and the purchase, and reports a rent that would strand the player. Two
-players barter with `trade-offer` and `trade-accept`. That needs a full pack whose behavior policy sets
-`trading` to `{"schemaVersion": 1}` and a game for two or more, which `clockgrove pack winnability` also checks.
+The check finds the wage and the purchase, and reports a rent that would strand the player.
+
+## Let players trade
+
+`trading` in `economy` lets players barter. One makes a `trade-offer`, and nothing moves until the other
+answers with `trade-accept`. A game for several players starts on `players`, and the policy's `maximumPlayers` is the
+game's `max`. Each of the `starts` hands a player what they have to trade.
+
+```json
+{
+  "id": "craft.swap",
+  "presentation": {"voice": "Talk like a ferry hand in a hurry.", "media": ["text"]},
+  "placements": {"craft.purse": "craft.landing", "craft.basket": "craft.landing"},
+  "economy": {
+    "kinds": [
+      {
+        "kind": "coin",
+        "one": "coin",
+        "many": "coins",
+        "mass": 5,
+        "splits": true,
+        "archetypeId": "craft.purse-kind@1"
+      },
+      {
+        "kind": "loaf",
+        "one": "loaf",
+        "many": "loaves",
+        "mass": 400,
+        "splits": true,
+        "archetypeId": "craft.basket-kind@1"
+      }
+    ],
+    "amounts": {"craft.purse": {"kind": "coin", "quantity": 1}, "craft.basket": {"kind": "loaf", "quantity": 1}},
+    "trading": {"schemaVersion": 1}
+  },
+  "policy": {
+    "type": "clockgrove.visitor-policy",
+    "schemaVersion": 1,
+    "entrySpaceId": "craft.landing",
+    "maximumPlayers": 2,
+    "spaces": [
+      {
+        "id": "craft.landing",
+        "name": "Ferry landing",
+        "description": "The last ferry is loading. There is time for one trade.",
+        "exits": []
+      }
+    ],
+    "entities": [
+      {"id": "craft.purse", "name": "purse", "article": "the", "description": "One coin, the ferry fare."},
+      {"id": "craft.basket", "name": "basket", "article": "the", "description": "One loaf, still warm."}
+    ],
+    "mobility": {
+      "archetypes": [{"id": "craft.purse-kind", "mobility": "world"}, {"id": "craft.basket-kind", "mobility": "world"}],
+      "acceptsGifts": [],
+      "bindings": [
+        {
+          "policyId": "carry",
+          "policyVersion": "1",
+          "scopeType": "world",
+          "scopeId": "craft.swap",
+          "rules": {
+            "pickup": "allow",
+            "drop": "deny",
+            "moveWithinSpace": "allow",
+            "crossSpace": "allow",
+            "give": "allow"
+          }
+        }
+      ]
+    },
+    "games": [
+      {
+        "id": "craft.swap",
+        "name": "A fair swap",
+        "about": "One of you has a coin, the other a loaf. Trade before the ferry leaves.",
+        "space": "craft.landing",
+        "players": {"min": 2, "max": 2},
+        "start": {"on": "players"},
+        "starts": {
+          "allocation": {"by": "order"},
+          "initial": [
+            {"id": "payer", "amounts": [{"thing": "craft.purse", "quantity": 1}]},
+            {"id": "baker", "amounts": [{"thing": "craft.basket", "quantity": 1}]}
+          ],
+          "late": {"refuse": "The ferry is full."}
+        },
+        "score": {
+          "name": "Merit",
+          "points": [{"id": "swap", "worth": 1, "when": {"is": "acted", "act": "trade-accept"}}]
+        },
+        "endings": [
+          {
+            "id": "done",
+            "name": "A fair swap",
+            "how": "Agree on a trade.",
+            "says": "You shake hands and board.",
+            "result": "win",
+            "others": "win",
+            "when": {"is": "score", "atLeast": 1},
+            "world": "stops"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Only the player who accepts scores here, so `others` lets both win. The number of possible trades grows fast,
+so look for a win with `--search win`. A full check of a trade usually stops at its limit and says so.
 
 ## Teach a lesson that opens the way
 
