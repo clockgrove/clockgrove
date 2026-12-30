@@ -1416,7 +1416,7 @@ export class PostgreSqlCommandOwner {
     const { people = [], residents = [] } = look.ok ? look : {};
     return {
       people: people.map(({ id, name }) => ({ id, name })),
-      residents,
+      residents: residents.filter(({ silent }) => !silent),
       passed: await passedMedia(this.client, worldAuthorization(context), scope),
     };
   }

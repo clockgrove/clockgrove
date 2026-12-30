@@ -17,6 +17,7 @@
   "dependencies": {
     "@clockgrove/application": "workspace:*",
     "@clockgrove/contracts": "workspace:*",
+    "@clockgrove/domain": "workspace:*",
     "drizzle-orm": "0.45.4",
     "uuid": "14.0.3",
     "jose": "6.3.1"

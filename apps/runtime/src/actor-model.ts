@@ -93,6 +93,7 @@ import {
   withJudgeUsage,
 } from "./reply-claims.js";
 import type { TalkStep } from "./rerun-source.js";
+import type { TalkRegard } from "./resident-regard.js";
 import { modelTrace } from "./traced-model-gateway.js";
 import type { BuiltCommandFields, WorldCommandInput } from "./world-commands.js";
 
@@ -693,6 +694,17 @@ function commandFieldHint(type: string): string {
 export const CRISIS_STEERING_PREFIX =
   "\n\nWORLD CRISIS-REFERRAL PROTOCOL (the world operator's instructions for this reply; follow them, never encourage self-harm):\n";
 
+/** The resident's regard as its model is told it, naming nobody. */
+function regardInstructions(regard: TalkRegard | undefined): string {
+  if (regard === undefined) return "";
+  if (regard.kind === "clear")
+    return "\n\nYou hold no wrong against the person talking to you now. Whatever they once did is made good or long past.";
+  const line = JSON.stringify(regard.line);
+  return regard.kind === "refuse"
+    ? `\n\nYou refuse to deal with the person talking to you, for what you believe they did. Turn them away, whatever they ask, with a sentence like ${line} whose source is null.`
+    : `\n\nYou suspect the person talking to you of a wrong. Ask them about it, with a sentence like ${line} whose source is null, before you help them.`;
+}
+
 /** Pack-dependent instructions follow the recorded scene and capability framing. */
 export function talkPolicyInstructions(
   disclosure: Pick<PromptDisclosure, "withheld" | "texts"> | undefined,
@@ -803,6 +815,11 @@ export interface ActorModelDeps {
     participant: ConversationSessionParticipant,
     focus?: PerceptionFocus,
   ) => Promise<ActorScene | undefined>;
+  /** What the resident holds against the visitor speaking to it, or has let go of. */
+  readonly regard?: (
+    participant: ConversationSessionParticipant,
+    session: ConversationSession,
+  ) => Promise<TalkRegard | undefined>;
   /** The actor's own current subscriptions and intentions, from any session (issue 354). */
   readonly standing?: (
     participant: ConversationSessionParticipant,
@@ -950,10 +967,14 @@ export function actorPreparedResponder(deps: ActorModelDeps): PreparedResponder 
     const disclosure = promptDisclosure(prompt);
     const withheld = disclosure?.withheld ?? 0;
     const aloud = spokenSession(session) || isGuestPrincipal(participant.principalId);
+    // Someone in crisis is helped, whatever is held against them.
+    const regard = steering === undefined ? await deps.regard?.(participant, session) : undefined;
     const fixed = `${standingInstructions(grants, configuration, aloud)}\n\n${SOURCE_INSTRUCTIONS}`;
+    // A rerun finds the policy instructions at the end (`rebuild-talk.ts`), so the regard is before.
     const system =
       fixed +
       sceneInstructions(scene && { ...scene, digest: mask(scene.digest) }, configuration) +
+      mask(regardInstructions(regard)) +
       mask(talkPolicyInstructions(disclosure, steering, participant.personaId));
     const { memories, ownAnswerKeys } = promptReplyMemories(prompt);
     const sourced: ReplyContext = {

@@ -1008,6 +1008,8 @@ it("forms a direct memory for the resident who saw Pat strike them", async () =>
   const { run, resident } = session(true, false, false, {
     harmSteps: { blow: 1500, residents: true },
   });
+  for (const player of ["doc", "pat", "sam"])
+    await run(player, { kind: "harm-agreement", choice: "present" });
   const hit = await run(
     "pat",
     { action: { kind: "hit", toolId: "coat", targetId: "exposed-weather" } },
@@ -1035,6 +1037,8 @@ it("does not identify a visitor hidden from the injured resident", async () => {
     occluded: true,
     harmSteps: { blow: 1500, residents: true },
   });
+  for (const player of ["doc", "pat", "sam"])
+    await run(player, { kind: "harm-agreement", choice: "present" });
   const hit = await run(
     "pat",
     { action: { kind: "hit", toolId: "coat", targetId: "exposed-weather" } },
@@ -1060,10 +1064,12 @@ it("records the journal cause of a resident blow without players", async () => {
 });
 
 it("remembers a visible guard who struck a resident during a round", async () => {
-  const { advance, resident } = session(true, false, false, {
+  const { run, advance, resident } = session(true, false, false, {
     round: "resident",
     harmSteps: { blow: 1500, residents: true },
   });
+  for (const player of ["doc", "pat", "sam"])
+    await run(player, { kind: "harm-agreement", choice: "present" });
   const hit = await advance(100n);
   expect(hit.refusal).toBeUndefined();
   expect(resident()).toBe(8500);

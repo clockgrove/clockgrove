@@ -39,8 +39,8 @@ it("paints the visitor's look and only their recent perceptions through the budg
     }),
     JSON.stringify({
       panels: [
-        ...[...captions.slice(1, 5), six].map((caption) => panel(caption, person("Bo"))),
-        panel("Bo whispers to Cy."),
+        ...[...captions.slice(1, 5), six].map((caption) => panel(caption, person("visitor 2"))),
+        panel("visitor 2 whispers to visitor 3."),
       ],
     }),
   ];

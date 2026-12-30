@@ -64,6 +64,7 @@ it("keeps the comparison until the painting arrives", async () => {
           ["One.", "Two.", "Three."].map((text) => ({
             caption: `Told by Ada: “${text}”`,
             speaker: "Ada",
+            kind: "visitor",
           })),
         );
     },

@@ -12,6 +12,7 @@ const applicationSource = "^packages/application/src(?:/|$)";
 const persistenceSource = "^packages/persistence/src(?:/|$)";
 const applicationBoundarySource =
   "^(?:packages/application/src|tests/dependency-boundaries/forbidden-application-to-persistence\\.ts)(?:/|$)";
+const persistenceOutward = "^(?:apps|packages/(?!contracts|application|persistence)[^/]+)(?:/|$)";
 const persistenceBoundarySource =
   "^(?:packages/persistence/src|tests/dependency-boundaries/forbidden-persistence-outward\\.ts)(?:/|$)";
 const domainBoundarySource = "^packages/domain/(?:src|test/negative-boundaries)(?:/|$)";
@@ -230,9 +231,22 @@ export const forbidden = [
   {
     name: "persistence-points-inward",
     severity: "error",
-    comment: "Persistence adapters may not depend on runtime composition or other outward layers.",
+    comment:
+      "Persistence may import types from domain, never values. Runtime and other outward layers remain forbidden.",
     from: { path: persistenceBoundarySource },
-    to: { path: "^(?:apps|packages/(?!contracts|application|persistence)[^/]+)(?:/|$)" },
+    to: {
+      path: persistenceOutward,
+      dependencyTypesNot: ["type-only"],
+    },
+  },
+  {
+    name: "persistence-no-outward-imports",
+    severity: "error",
+    from: { path: persistenceBoundarySource },
+    to: {
+      path: persistenceOutward,
+      pathNot: "^packages/domain(?:/|$)",
+    },
   },
   {
     name: "no-pendulum-dependencies",
@@ -253,6 +267,7 @@ export const forbidden = [
 export default {
   forbidden,
   options: {
+    tsPreCompilationDeps: true,
     doNotFollow: { path: "node_modules" },
     exclude: {
       path: "(?:^|/)node_modules/|^packages/(?:domain|kernel|world-pack-sdk)/test/negative-boundaries/|^packages/simulator/test/negative-boundaries/",

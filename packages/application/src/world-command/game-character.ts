@@ -6,6 +6,7 @@ import {
   spentDecisionBudget,
 } from "../decision-shadow.js";
 import type { CharacterMemory } from "./resident-memory.js";
+import { type VisitorMention, visitorLabels } from "./visitor-labels.js";
 
 type Seat = NonNullable<NonNullable<GameDeclaration["turns"]>["characters"]>[number];
 export type CharacterModel = (
@@ -14,6 +15,11 @@ export type CharacterModel = (
   alias: string,
   ceiling: number,
 ) => ShadowDecider | undefined;
+/** What a seat was told: the option a model took, or why its fallback plays. */
+export interface CharacterReply {
+  readonly action?: string;
+  readonly modelStatus: LiveDecisionRecord["status"];
+}
 export interface CharacterAnswers {
   readonly gameCharacters: readonly {
     key: string;
@@ -28,7 +34,10 @@ export interface CharacterAnswers {
 export class CharactersPrepared extends Error {
   constructor(
     readonly recorded: { revision: string; keys: string[] },
-    readonly resolve: (memory?: CharacterMemory) => Promise<CharacterAnswers>,
+    readonly resolve: (
+      memory?: CharacterMemory,
+      players?: readonly VisitorMention[],
+    ) => Promise<CharacterAnswers>,
     readonly remember?: readonly string[],
   ) {
     super("Game characters ready to play");
@@ -42,6 +51,8 @@ export interface CharacterChoice {
   readonly index: number;
   readonly operand?: string;
   readonly state: object;
+  /** The players of this place, in the order the menu labels them. */
+  readonly visitors: readonly VisitorMention[];
   readonly memory: (stored?: CharacterMemory) => readonly object[];
   readonly options: Record<string, string>;
 }
@@ -66,8 +77,12 @@ async function ask(
   key: string,
   choice: CharacterChoice,
   stored?: CharacterMemory,
+  players: readonly VisitorMention[] = [],
 ) {
-  const { seat, state, options } = choice;
+  const { seat } = choice;
+  const { mask } = visitorLabels([...choice.visitors, ...players]);
+  const state = mask(choice.state);
+  const options = mask(choice.options);
   const { alias, maxCostMicrousd } = seat.model!;
   const decider = model(seat.actorId, commandId, alias, maxCostMicrousd);
   const instructions =
@@ -81,7 +96,8 @@ async function ask(
     bytes(JSON.stringify({ type: "choice", options, instructions })) -
     bytes(JSON.stringify({ ...state, memory: [] }));
   const memory = [];
-  for (const item of choice.memory(stored)) {
+  for (const seen of choice.memory(stored)) {
+    const item = mask(seen);
     const size = bytes(JSON.stringify(item)) + (memory.length ? 1 : 0);
     if (size > remaining) continue;
     memory.push(item);
@@ -104,7 +120,7 @@ async function ask(
 // the snapshot outside the lock and build each later menu from the selected act.
 // On settlement run the same turns synchronously from the recorded answers.
 export function characterChoices<T>(
-  turns: Generator<CharacterChoice, T, string | undefined>,
+  turns: Generator<CharacterChoice, T, CharacterReply>,
   commandId: string,
   revision: string,
   model: CharacterModel | undefined,
@@ -115,7 +131,7 @@ export function characterChoices<T>(
   if (!step.done && model && !answers) {
     throw new CharactersPrepared(
       { revision, keys: [choiceKey(step.value)] },
-      async (stored) => {
+      async (stored, players) => {
         const gameCharacters = [];
         while (!step.done) {
           const key = choiceKey(step.value);
@@ -125,9 +141,10 @@ export function characterChoices<T>(
             key,
             step.value,
             stored,
+            players,
           ).catch(() => ({ key, modelStatus: "unavailable" as const }));
           gameCharacters.push(answer);
-          step = turns.next(answer.action);
+          step = turns.next(answer);
         }
         return { revision, gameCharacters };
       },
@@ -136,9 +153,11 @@ export function characterChoices<T>(
   }
   const saved = new Map(
     answers?.revision === revision
-      ? answers.gameCharacters.map(({ key, action }) => [key, action] as const)
+      ? answers.gameCharacters.map((answer) => [answer.key, answer] as const)
       : [],
   );
-  while (!step.done) step = turns.next(saved.get(choiceKey(step.value)));
+  // An answer to another revision, or one that was lost, is not this menu's answer.
+  const unanswered = { modelStatus: answers ? "unavailable" : "off" } as const;
+  while (!step.done) step = turns.next(saved.get(choiceKey(step.value)) ?? unanswered);
   return step.value;
 }

@@ -165,6 +165,7 @@ function fixtureCruise() {
       cliFixture,
     ],
     {
+      maxDepth: 1,
       validate: true,
       ruleSet: { forbidden },
       doNotFollow: { path: "node_modules" },

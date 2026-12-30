@@ -8,6 +8,7 @@ import type { VisitorMap } from "../map.js";
 import { consentDenial } from "../owning.js";
 import type { MobilityState } from "../possessions.js";
 import { type Here, resolveVisitorTarget, unknown } from "../reach.js";
+import { visitorItemById } from "../things.js";
 
 /** A shove records contact without moving the target. Only a resident takes offence. */
 export function decideVisitorShove(
@@ -59,6 +60,8 @@ export function tearThing(eventId: EventId, ...place: Parameters<typeof mediaInH
   const [policy, { state }, visitor] = place;
   const theirs = consentDenial(policy, state, visitor, [targetId]);
   if (theirs) return theirs;
+  if (visitorItemById(policy, targetId)?.protected)
+    return { ok: false, code: "sealed", reason: "That condition is final." } as const;
   const entity = state.entities.find(({ objectId }) => objectId === targetId)!;
   const { spaceId } = entity;
   const useCondition = usableCondition(state, entity);

@@ -73,7 +73,9 @@ the landing room. Compare adjacent water states at each movement and rise.
 Charge only new exposure and each declared battle's losers. Residents with
 wellbeing participate when enabled.
 
-Every living player placed here must agree before any player loses health.
+Every living player placed here must agree before anyone loses health, a resident
+included. With no player here, residents' own blows land. Water that reaches only
+residents rises without the injury until everyone agrees.
 A live or following victim must also agree to harm while away. Reject the
 whole act on refusal. Zero still requires personal fatal confirmation.
 Keep changes private and project identities only through recognition.

@@ -47,6 +47,8 @@ jq -cn --argjson r "$routes" '$r+{kind:"line",voice:"luna",words:"Welcome home."
 
 For a line or a radio look, choose a `deepgram/aura-2` voice by name. Use `luna` for friendly, natural speech, `thalia` for clear, energetic speech, `orion` for a calm, steady voice or `apollo` for a confident, relaxed voice. For delivery instructions in a look, use `{"model":"google/gemini-3.8-flash-tts","voice":"Charon","delivery":"quietly"}`. Gemini offers Charon (informative), Kore (firm), Puck (upbeat) and Zephyr (bright).
 
+For a play, list in `visitors` the names of players its words mention who aren't in the answer. The voices call them "visitor", and the transcript keeps the names.
+
 Radio splits Aura speech at word boundaries where possible to fit the speech limit (30 µUSD per UTF-8 byte). Each piece has its own speech reservation and check.
 
 A clip needs the style's sounds. A play or `ambience` needs its radio settings. Ambience can use just the built-in set without routes or keys. Pass a custom `set` like set.json with its files in `files`. The line command speaks and checks one line through the live provider.

@@ -106,6 +106,7 @@ const look = lenient(
     load: lenient({ band: choice("easy", "heavy", "too-much"), words: string }),
     self: lenient({ wetness: integer, warm: flag, cold: flag }),
     fireCues: list(lenient({ cue: choice("firelight", "smoke", "crackling") }, { exit: string })),
+    waterCues: list(lenient({ cue: choice("splashing"), exit: string })),
     elementFacts: list(
       lenient({
         subject: string,
@@ -138,8 +139,13 @@ const look = lenient(
     ),
     /** The visitors this player recognises. */
     people: list(known(["id", "name", "kind", "article", "proper"], decodePrivateGamePerson)),
-    /** The characters this player can talk with. */
-    residents: list(lenient({ id: string, name: string }, reading)),
+    /** Whoever lives here and is in sight. The player can talk with all but the `silent`. */
+    residents: list(
+      lenient(
+        { id: string, name: string, kind: choice("inhabitant") },
+        { ...reading, silent: yes },
+      ),
+    ),
     enterable: list(string),
     sounds: list(string),
     withoutHearing: yes,

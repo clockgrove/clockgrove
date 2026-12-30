@@ -104,6 +104,7 @@ export function advanceLift(
     ...result.record,
     ...(examined && { receipt: { examined } }),
   });
+  if (append.outcome !== "committed") return append;
   // The helper's reply is what bears their name, and what falls because the thing went up. The asker's
   // own act may hold more than the ask: its return to play, an offer it ends, or whoever goes after them.
   const replied = append.events.filter(

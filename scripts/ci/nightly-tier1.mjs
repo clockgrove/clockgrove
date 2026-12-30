@@ -43,7 +43,7 @@ export function passedShares(jobs, sha) {
   return true;
 }
 
-// Comparisons can include a large patch. Admission only needs the ancestry fields.
+// Comparisons can include a large patch. Ancestry checks only need the ancestry fields.
 const readAncestry = (suffix) =>
   api(
     suffix,
@@ -72,16 +72,16 @@ async function admit(sha) {
 
 // A red non-tier job does not erase a passing tier 1 baseline. For a
 // pinned dispatch the job names, not the workflow head, identify that baseline.
-function* baselines() {
+function* passingRuns(filter, before = Infinity) {
   for (let page = 1; ; page++) {
     const runs = api(
-      `actions/workflows/qualification.yml/runs?branch=main&status=completed&per_page=100&page=${page}`,
+      `actions/workflows/qualification.yml/runs?branch=main&${filter}&per_page=100&page=${page}`,
       ".workflow_runs | map({id,run_attempt,run_number,display_title,repository:.head_repository.full_name})",
     );
     for (const run of runs) {
       if (
         run.repository !== CLOCKGROVE_REPOSITORY ||
-        run.run_number >= Number(process.env.GITHUB_RUN_NUMBER) ||
+        run.run_number >= before ||
         !["Qualification", "Qualification (only tier1)", "Tier 1 verification"].includes(
           run.display_title,
         )
@@ -92,10 +92,45 @@ function* baselines() {
         ".jobs | map({name,conclusion})",
       );
       const sha = firstShare(jobs)?.[2];
-      if (sha && passedShares(jobs, sha)) yield sha;
+      if (sha && passedShares(jobs, sha)) yield { run, sha };
     }
     if (runs.length < 100) return;
   }
+}
+
+function* baselines() {
+  for (const { sha } of passingRuns("status=completed", Number(process.env.GITHUB_RUN_NUMBER)))
+    yield sha;
+}
+
+function repaired(failed) {
+  const tip = readAncestry("branches/main").commit.sha;
+  if (tip === failed) return false;
+
+  // Pinned shares must be ancestors of their workflow head. Only heads on
+  // main beyond the failure can therefore contain a qualifying pass.
+  const heads = new Set();
+  for (let page = 1; ; page++) {
+    const commits = api(
+      `compare/${failed}...${tip}?per_page=100&page=${page}`,
+      ".commits | map(.sha)",
+    );
+    for (const sha of commits) heads.add(sha);
+    if (commits.length < 100) break;
+  }
+  for (const head of [...heads].reverse()) {
+    for (const { run, sha } of passingRuns(`head_sha=${head}`)) {
+      // The comparison can also list commits merged from a side branch.
+      if (!heads.has(sha)) continue;
+      const comparison = readAncestry(`compare/${failed}...${sha}`);
+      if (comparison.status !== "ahead" || comparison.merge_base_commit.sha !== failed) continue;
+      console.log(
+        `Skipping failure on ${failed}: tier 1 passed on ${sha} in run ${run.id} (attempt ${run.run_attempt})`,
+      );
+      return true;
+    }
+  }
+  return false;
 }
 
 function failures() {
@@ -214,6 +249,7 @@ function main(mode) {
   }
   assert.equal(mode, "report");
   assert(["failure", "success"].includes(RESULT));
+  const sha = /^[a-f0-9]{40}$/u.test(TESTED_SHA) ? TESTED_SHA : GITHUB_SHA;
   let tests = [];
   if (RESULT === "failure") {
     const diagnosis = path.join(process.env.RUNNER_TEMP, "tier1", "diagnosis.json");
@@ -224,10 +260,15 @@ function main(mode) {
     } catch {
       console.error("Tier 1 evidence unavailable.");
     }
+    try {
+      if (repaired(sha)) return;
+    } catch {
+      console.error("Could not confirm a later tier 1 pass. Reporting the failure.");
+    }
   }
   reconcile(
     {
-      sha: /^[a-f0-9]{40}$/u.test(TESTED_SHA) ? TESTED_SHA : GITHUB_SHA,
+      sha,
       result: RESULT,
       url: RUN_URL,
       attempt: GITHUB_RUN_ATTEMPT,

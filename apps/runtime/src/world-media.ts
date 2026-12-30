@@ -3,6 +3,7 @@ import { bandText, decodeAnswer } from "@clockgrove/client";
 import {
   type ClientPresents,
   DEFAULT_READER,
+  fitCaption,
   MAX_SHOWN_BYTES,
   MEDIA_REFUSAL_SENTENCES,
   type MediaKind,
@@ -11,6 +12,7 @@ import {
   paintingKey,
   paintingScene,
 } from "@clockgrove/contracts";
+import { turnNarrator } from "@clockgrove/contracts/client";
 import { broughtObjectId } from "@clockgrove/kernel";
 import { readCapped } from "./player-media.js";
 import { type Recordings, sendWithSounds, splitSounds } from "./sound-shelf.js";
@@ -63,22 +65,27 @@ const kinds = {
   radio: "voice",
 } as const;
 const text = (text: string) => ({ type: "text" as const, text });
-type Grant = { allowed: readonly MediaKind[]; granted: readonly MediaKind[] | undefined };
-// The factory letters no longer caption.
-const CAPTION = 200;
-
-/** One caption the factory can letter, cut between words. */
-export function lettered(text: string) {
-  const flat = text.normalize("NFC").trim().replace(/\s+/gu, " ");
-  if (flat.length <= CAPTION) return flat;
-  const cut = flat.slice(0, CAPTION);
-  const end = cut.lastIndexOf(" ");
-  // One very long word, or a script without spaces, is cut between characters.
-  const kept =
-    end > CAPTION / 2 ? cut.slice(0, end) : cut.slice(0, -1).replace(/[\uD800-\uDBFF]$/u, "");
-  return kept + "…";
+/** The players a turn's words name, wherever they are, as a recording spells them. */
+function namedIn(turn: object, players: readonly string[]) {
+  const plain = (words: string) => words.normalize("NFC").replace(/\s+/gu, " ");
+  const words: string[] = [];
+  JSON.stringify(turn, (_, value: unknown) => {
+    if (typeof value === "string") words.push(value);
+    return value;
+  });
+  const said = plain(words.join("\n"));
+  const { display } = turnNarrator([]);
+  const names = new Set(players.flatMap((name) => [name, display(name, "")]).map(plain));
+  return [...names].filter((name) => name !== "" && said.includes(name)).sort();
 }
-
+type Grant = { allowed: readonly MediaKind[]; granted: readonly MediaKind[] | undefined };
+/** The moments with captions the factory can letter. A cut one never holds part of a player's name. */
+const lettered = (moments: readonly object[], players: readonly string[]) =>
+  moments.map((moment) =>
+    "caption" in moment
+      ? { ...moment, caption: fitCaption(String(moment.caption), players) }
+      : moment,
+  );
 type Turn = {
   scope: RuntimeScope;
   holder: string;
@@ -100,6 +107,8 @@ type Turn = {
   story(): Promise<
     readonly object[] | { moments: readonly object[]; sourceEvents: readonly string[] } | undefined
   >;
+  /** Players' names, which the factory keeps from its models. */
+  players?(): Promise<readonly string[]>;
   privateGame?: boolean;
   shelfPrivacy?: ShelfPrivacy;
   automatic: boolean;
@@ -369,6 +378,12 @@ async function render(
         : undefined;
   if (form === "strip" && (!moments || moments.length < 3))
     return missing("A strip needs at least three moments you perceived.");
+  const spoken =
+    form === "radio" && !turn.memory && !turn.board
+      ? (turn.radio ?? { answer, before: turn.before })
+      : undefined;
+  const named = spoken ? namedIn(spoken, (await turn.players?.()) ?? []) : [];
+  const visitors = moments && !turn.privateGame ? ((await turn.players?.()) ?? []) : [];
   const verb = audio ? "sound" : free ? "draw" : "paint";
   const sources = new Set(turn.shelfPrivacy?.things);
   const input =
@@ -385,7 +400,14 @@ async function render(
             : moments
               ? turn.privateGame
                 ? { panels: moments }
-                : { chain: { world: scope.worldId, visitor: holder, moments } }
+                : {
+                    chain: {
+                      world: scope.worldId,
+                      visitor: holder,
+                      moments: lettered(moments, visitors),
+                      visitors,
+                    },
+                  }
               : form === "radio" && turn.radio
                 ? turn.radio
                 : {
@@ -394,6 +416,7 @@ async function render(
                     // Others share a painting, so what is new to this player stays out of it.
                     ...(form === "pictures" && { seen: turn.seen }),
                   })),
+        ...(named.length > 0 && { visitors: named }),
         ...(audio && turn.door && { door: true }),
         ...(!turn.privateGame &&
           (form === "painting" || form === "pictures") &&
@@ -570,10 +593,7 @@ export async function paintWhy(
       answer: {},
       presents: "pictures",
       automatic: false,
-      story: async () =>
-        moments.map((moment) =>
-          "caption" in moment ? { ...moment, caption: lettered(String(moment.caption)) } : moment,
-        ),
+      story: async () => moments,
     },
     "strip",
     new AbortController(),

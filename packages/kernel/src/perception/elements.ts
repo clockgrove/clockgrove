@@ -2,7 +2,7 @@ import type { AudienceInclusionReason, ElementCue, WaterReading } from "@clockgr
 import { type ElementChange, findEntity, type WorldState } from "@clockgrove/domain";
 import type { WorldPerceptionPolicy } from "../cognition/perceptions.js";
 import { sensesOf, visitorsOf } from "../visitor/bodies.js";
-import { burningSpaces, exposed } from "../visitor/light.js";
+import { burningSpaces, enclosures, type Lids } from "../visitor/light.js";
 import type { VisitorMap } from "../visitor/map.js";
 import type { FactSense } from "../visitor/plain-facts.js";
 import { openRooms } from "../visitor/routes.js";
@@ -15,6 +15,10 @@ interface FireCue {
   readonly cue: (typeof fire)[number][1];
   readonly exit?: string;
 }
+interface WaterCue {
+  readonly cue: (typeof water)[number][1];
+  readonly exit?: string;
+}
 interface Impression {
   readonly spaceId: string;
   readonly modality: Sense;
@@ -22,6 +26,7 @@ interface Impression {
   readonly reasonCode: AudienceInclusionReason;
   readonly cues: ElementCue[];
   readonly fireCues: FireCue[];
+  readonly waterCues: WaterCue[];
   readonly reducedFire: { modality: Sense; exit?: string }[];
   readonly waterLevels: WaterReading[];
 }
@@ -35,7 +40,7 @@ interface Listener {
   /** Scene replay compares fire between adjacent states, even on non-water events. */
   readonly fireOnly?: boolean;
   readonly previous?: Impression | undefined;
-  readonly map?: Pick<VisitorMap, "spaces"> | undefined;
+  readonly map?: (Pick<VisitorMap, "spaces"> & Lids) | undefined;
 }
 
 const fire = [
@@ -68,9 +73,11 @@ export function elementImpressions(
     modality: Sense,
     cues: readonly ElementCue[],
     reading?: WaterReading,
-    flame?: FireCue,
+    named?: FireCue | WaterCue,
     carriedByListener = false,
   ) {
+    const wet = named?.cue === "floodwater" || named?.cue === "splashing";
+    const flame = wet ? undefined : (named as FireCue | undefined);
     // Matching exit names (including no exit) belong to one room. Only a
     // flame the listener brings along keeps its local cues across a walk.
     if (
@@ -94,6 +101,7 @@ export function elementImpressions(
         detailLevel,
         modality,
         fireCues: [],
+        waterCues: [],
         reducedFire: previous?.reducedFire ?? [],
         waterLevels: detailLevel === "full" && reading ? [reading] : [],
         cues: detailLevel === "full" ? [...cues] : [],
@@ -103,8 +111,14 @@ export function elementImpressions(
       if (reading && previous.waterLevels.at(-1) !== reading) previous.waterLevels.push(reading);
       for (const cue of cues) if (!previous.cues.includes(cue)) previous.cues.push(cue);
     }
-    if (!flame) return;
     const impression = result.get(observerId)!;
+    if (
+      wet &&
+      detailLevel === "full" &&
+      !impression.waterCues.some((old) => old.cue === named.cue && old.exit === named.exit)
+    )
+      impression.waterCues.push(named as WaterCue);
+    if (!flame) return;
     if (detailLevel === "full") {
       if (!impression.fireCues.some((old) => old.cue === flame.cue && old.exit === flame.exit))
         impression.fireCues.push(flame);
@@ -117,6 +131,7 @@ export function elementImpressions(
   // Packs without a resolver use the same one open way as the turn game's fire cues.
   const rooms = listener?.map ? openRooms(openings(listener.map, state)) : undefined;
   const senses = policy && currentSenses(policy, state);
+  const around = enclosures(state, listener?.map ?? policy?.liftMap);
   const lit =
     !listener && senses?.darkRooms && (elements.water.length || elements.waters?.length)
       ? new Set<string>(
@@ -129,9 +144,10 @@ export function elementImpressions(
     signals: typeof fire | typeof water,
     reading?: WaterReading,
     carriedByListener = false,
+    open = true,
   ) {
     // A flame consumed by this event still lit the water at exposure.
-    if (signals === fire) lit?.add(spaceId);
+    if (signals === fire && open) lit?.add(spaceId);
     const dark =
       lit &&
       senses?.darkRooms &&
@@ -145,18 +161,16 @@ export function elementImpressions(
         ? rooms.get(listener.spaceId)?.exits.find((way) => way.to === spaceId)?.name
         : undefined;
     for (const [modality, cue] of signals) {
-      const flame =
-        listener && cue !== "floodwater" && cue !== "splashing"
-          ? { cue, ...(exit && { exit }) }
-          : undefined;
+      if (modality === "sight" && !open) continue;
       if (reading?.level === 0 && modality === "sound") continue;
-      const cues = reading?.level === 0 ? [] : [cue];
+      const dry = reading?.level === 0;
+      const cues = dry ? [] : [cue];
+      const named = listener && !dry ? { cue, ...(exit && { exit }) } : undefined;
       if (!listener && signals === water && modality === "sight" && dark) continue;
       if (listener) {
         if (remote) {
-          if (policy) {
-            if (modality !== "sound" || !soundNeighbors.has(listener.spaceId)) continue;
-          } else if ((signals === water && modality !== "sound") || !exit) continue;
+          if (modality !== "sound" && (signals === water || !exit)) continue;
+          if (policy ? !soundNeighbors.has(listener.spaceId) : !exit) continue;
         }
         if (
           !listener.senses.includes(modality === "sound" ? "hearing" : modality) ||
@@ -172,7 +186,7 @@ export function elementImpressions(
             modality,
             cues,
             remote ? undefined : reading,
-            flame,
+            named,
             carriedByListener,
           );
           continue;
@@ -185,9 +199,11 @@ export function elementImpressions(
         spaceId,
         subject,
         modality,
-        { soundNeighbors, ...(listener && { listener }) },
+        { soundNeighbors, ...(listener && { listener }), openWay: !!exit },
       )) {
         if (listener && reason.observerId !== listener.observerId) continue;
+        // Only a sound can be sensed without telling what it is or where it comes from.
+        if (remote && reason.detailLevel === "reduced" && modality !== "sound") continue;
         const code = reason.sources[0];
         if (code && reason.detailLevel !== "none")
           add(
@@ -197,8 +213,8 @@ export function elementImpressions(
             reason.detailLevel,
             modality,
             cues,
-            reading,
-            flame,
+            remote ? undefined : reading,
+            named,
             carriedByListener,
           );
       }
@@ -206,8 +222,8 @@ export function elementImpressions(
   }
   if (typeof source === "string") {
     const heated = findEntity(state.entities, source);
-    if (heated && exposed(heated) && elements.things[source]?.heat === "burning")
-      sense(heated.spaceId, source, fire);
+    const place = heated && elements.things[source]?.heat === "burning" && around(heated);
+    if (place) sense(place.root.spaceId, place.root.objectId, fire, undefined, false, place.open);
     return result;
   }
   const consumed = new Set(
@@ -218,11 +234,13 @@ export function elementImpressions(
       if (thing.heat === "burning") consumed.add(id);
     for (const id of [...consumed].sort()) {
       const entity = findEntity(state.entities, id);
-      if (!entity || !exposed(entity)) continue;
+      const place = entity && around(entity);
+      if (!place) continue;
+      const { root, open } = place;
       // A move journals the body and its load separately. Between those rows a
       // carried flame still travels with its holder. Shared personas can have
       // bodies in different rooms, in which case only the item's place is certain.
-      const holder = entity.heldBy;
+      const holder = root.heldBy;
       const carriers =
         listener && holder?.kind === "persona"
           ? state.visitors?.filter((body) => body.personaId === holder.personaId && body.spaceId)
@@ -230,7 +248,7 @@ export function elementImpressions(
       const carriedAt = carriers?.length === 1 && carriers[0]!.spaceId;
       const carriedByListener =
         !!carriedAt && holder?.kind === "persona" && holder.personaId === listener?.personaId;
-      sense(carriedAt || entity.spaceId, id, fire, undefined, carriedByListener);
+      sense(carriedAt || root.spaceId, root.objectId, fire, undefined, carriedByListener, open);
     }
   }
   if (listener?.fireOnly) return result;

@@ -1,10 +1,14 @@
 import { Buffer } from "node:buffer";
-import type { NotebookChange, NotebookPage } from "@clockgrove/contracts";
+import { NOTEBOOK_ASPECTS, type NotebookChange, type NotebookPage } from "@clockgrove/contracts";
 import { paintWhy, type WorldMedia } from "./world-media.js";
 
 function caption(step: NotebookChange) {
   if (step.kind === "missed") return "Something happened that you didn't see.";
   const { thing, from, how, to, tool, used, after } = step;
+  if (NOTEBOOK_ASPECTS.includes(how)) {
+    const did = step.act ? `Action: ${step.act}${tool ? " with " + tool : ""}. ` : "";
+    return `${did}${thing} ${from ? `went from ${from} to` : "was left"} ${to === "none" && !from ? "with none" : to}.`;
+  }
   const before = from ? `${thing} was ${from}. ` : "";
   const action =
     how === "collapse"

@@ -9,7 +9,11 @@ declare module "../family.js" {
     speech: true;
   }
   interface GuestLook {
-    readonly residents?: readonly { readonly id: unknown; readonly name: unknown }[];
+    readonly residents?: readonly {
+      readonly id: unknown;
+      readonly name: unknown;
+      readonly silent?: true;
+    }[];
     /** The voices the pack offers whoever tells the story, and the usual one. */
     readonly narrator?: Narrator;
   }
@@ -85,11 +89,13 @@ export const speechGuestFamily: GuestFamily<"speech"> = {
       residents: {
         order: 70,
         value(seen) {
-          const residents = list(seen.residents).map(({ id, name, proper, article }) => ({
+          const residents = list(seen.residents).map(({ id, name, proper, article, silent }) => ({
             id,
             name,
             proper,
             article,
+            kind: "inhabitant",
+            ...(silent === true && { silent: true as const }),
           }));
           return residents.length > 0 ? residents : undefined;
         },
@@ -104,7 +110,10 @@ export const speechGuestFamily: GuestFamily<"speech"> = {
       },
       {
         order: 60,
-        actions: (seen) => list(seen.residents).map(({ id }) => ({ kind: "talk", personId: id })),
+        actions: (seen) =>
+          list(seen.residents).flatMap(({ id, silent }) =>
+            silent ? [] : { kind: "talk", personId: id },
+          ),
       },
     ],
   },

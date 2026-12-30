@@ -26,6 +26,7 @@ import {
   type DoneDeed,
   deedChoices,
   deedIdOf,
+  dueWarning,
   hearDeed,
   learnedCognition,
   type ObservedDeed,
@@ -844,6 +845,33 @@ describe("regard", () => {
     expect(
       deedChoices({ ...guard, beliefs: [{ ...harm, deed: { ...unknown, allowed: true } }] }),
     ).toEqual(none);
+  });
+
+  it("warns a culprit of another's later wrong, though their own is older and unsaid", () => {
+    const wrongBy = (doerId: string, at: number) => {
+      const saw = mind("smith");
+      const { deedId: _id, ...seen } = sensed({ ...theft, ownerId: "smith", doerId }, "sight")!;
+      const deed = { ...seen.deed, at, atRevision: at, since: at };
+      saw.learn({ ...seen, deedId: deedIdOf("world", `event-${doerId}`), deed });
+      return saw.belief;
+    };
+    const warned = (listenerId: string) =>
+      dueWarning(
+        {
+          holderId: "smith",
+          at: 200,
+          beliefs: [wrongBy("bo", 100), wrongBy("ada", 150)],
+          relationships: [],
+          policy: DEFAULT_RELATIONSHIP_POLICY,
+          deeds: policyOf({ encounters: ["warn"] }),
+          away: new Set<string>(),
+          listenerId,
+          quiet: new Set<string>(),
+        },
+        undefined,
+        () => true,
+      )?.warned.personaId;
+    expect([warned("bo"), warned("ada"), warned("cy")]).toEqual(["ada", "bo", "bo"]);
   });
 
   it("fetches the friend elsewhere who trusts the caller most while afraid", () => {

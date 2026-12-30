@@ -2,7 +2,8 @@
 
 Supply the persona and its timeline’s `VisitorSenses` to `lookAsVisitor`. Use `"public"` for a look without a persona. It shares the world’s flames and no private discoveries. Pass the observer and map to `resolveAnchoredPerception`, or specify why the event needs no visitor light check. Reserve `"map-only"` in `decideVisitorAction` for routes without a world snapshot. A `dark` room blocks
 sight unless an exposed burning source is there or its room lists this neighbour in
-`lights`. Opening a declared lid exposes the light directly inside its box.
+`lights`. A light in containers shines out while each of them stands open:
+by its declared lid, or without one by its archetype, as a shelf does.
 A floor cover blocks light through that passage. Light does not propagate again. Pass the current world state with the observer
 to `decideVisitorAction`. In darkness it allows a `lit` exit or a previously crossed
 passage in either direction, subject to ordinary entry checks. When there is just
@@ -15,7 +16,8 @@ A resident with full sight of the doer and the light remembers lighting it,
 putting it out or covering it, including ignition by contact and dousing by pouring.
 An open lid leaves a light visible until someone shuts it. Judge sight on the lit
 side of the change. A resident acting on request or taking a turn is the doer.
-Witnesses remember a visible lamp running low or going out as its fuel is used.
+Witnesses remember a visible lamp running low or going out as its fuel is used,
+poured away or spent by a recipe.
 Private `light-seen` evidence fixes the witnesses for recovery. A physical
 placement without an attributed persona names no doer.
 

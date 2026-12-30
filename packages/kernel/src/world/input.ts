@@ -140,6 +140,8 @@ export interface WorldKernelInput
   readonly asMember?: true;
   /** A walk answering a recognized call. */
   readonly answeredCall?: ObjectId;
+  /** The wrong a call warns others of. */
+  readonly warned?: import("@clockgrove/domain").WarnedOf;
   /** Respondents still attending a frightened caller at the command boundary. */
   readonly attending?: ReadonlySet<ObjectId>;
   /** The installed rooms and their open exits, given to a `character.go`. */

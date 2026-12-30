@@ -54,6 +54,7 @@ export class ResidentIndex {
     { spaceId: WorldEntity["spaceId"]; pose: Pick<WorldEntity["pose"], "frameId" | "frameVersion"> }
   >();
   readonly #kinds = new Map<string, string>();
+  readonly #rooms = new Map<string, WorldEntity["spaceId"]>();
   readonly #life = new Map<string, Life>();
   readonly #births = new Map<string, Map<number, Range<bigint>>>();
   readonly #time = new Range<SimTimeMs>();
@@ -91,6 +92,8 @@ export class ResidentIndex {
       this.#actor(before as WorldEntity | undefined, -1);
       if (entity?.needs) this.#kinds.set(key, entity.archetypeId);
       else this.#kinds.delete(key);
+      if (entity) this.#rooms.set(key, entity.spaceId);
+      else this.#rooms.delete(key);
       if (entity && !entity.needs)
         this.#sites.set(key, {
           spaceId: entity.spaceId,
@@ -291,8 +294,9 @@ export class ResidentIndex {
       cursors.delete(round.actorId);
       const at = cursor ? roundDeadline(cursor) : BigInt(round.intervalMs);
       if (at === null || at > target) continue;
-      // Custody and inspection use named things. Travel and damage can
-      // change other residents' physical thresholds during the same leg.
+      // Custody and inspection use named things. Travel, including a walk back to the round, and
+      // damage can change other residents' physical thresholds during the same leg.
+      if (this.#rooms.get(round.actorId) !== round.startSpaceId) return;
       if (round.steps.some((step) => step.kind !== "drop" && step.kind !== "inspect")) return;
       named.add(round.actorId);
       for (const step of round.steps) if (step.kind === "drop") named.add(step.objectId);

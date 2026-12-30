@@ -35,7 +35,7 @@ import { driftingSupports } from "../world/waters.js";
 import { withAmounts } from "./amounts.js";
 import { isAsh } from "./ash.js";
 import { bankPlacement } from "./banking.js";
-import { loadOf, withDamage } from "./damage-matter.js";
+import { loadOf, substance, withDamage } from "./damage-matter.js";
 import type { VisitorObserver } from "./knowledge.js";
 import { visitorRoomSight } from "./light.js";
 import type { CarryingMap } from "./loads.js";
@@ -71,7 +71,11 @@ export function restoreTargets(
       const piece = damage.piece;
       remains.set(piece.whole?.objectId ?? piece.origin ?? piece.from, id);
     }
-    if (damage?.fallen || isAsh(state, id)) {
+    if (
+      damage?.fallen ||
+      isAsh(state, id) ||
+      (brokenInPlace(policy, entity) && !hasCharacter(entity))
+    ) {
       const item = shown(id);
       if (item) targets.set(item.id, { id, name: item.name });
     }
@@ -101,6 +105,11 @@ export function restoreTargets(
     }
   }
   return targets;
+}
+
+/** A use broke it where it stands, as it has no matter for pieces. A torn page stays torn. */
+function brokenInPlace(policy: CarryingMap, { objectId, useCondition }: WorldEntity) {
+  return !!useCondition?.broken && !visitorItemById(policy, objectId)?.media;
 }
 
 interface Attachments {
@@ -323,14 +332,26 @@ export function decideRestore(
     // Restoring ash spills the container's entire contents.
     for (const id of entitiesInside(state.entities, objectId))
       if (bankPlacement(policy, id, objectId)) return unavailable;
-    const { burning: _, useCondition, damage, ...rest } = live;
+    const { burning: _, damage, ...rest } = live;
+    const step = substance(policy, live)?.step ?? "whole";
     const thing = {
       ...rest,
       ...(live.resource &&
         !isAmount(policy, live) && { resource: withResourceQuantity(live.resource, 0) }),
-      damage: { cause, step: "whole" as const, ...(damage?.fallen && { fallen: damage.fallen }) },
+      damage: { ...(step !== "broken" && { step }), ...damage, cause },
     };
     effect = { cause, personaId, from: "ash", thing, removed: [] };
+  } else if (brokenInPlace(policy, live)) {
+    const { useCondition, ...rest } = live;
+    const { was, damageEventId } = useCondition!;
+    effect = {
+      cause,
+      personaId,
+      from: "broken",
+      ...(damageEventId && { lostAt: damageEventId }),
+      thing: { ...rest, ...(was && { useCondition: was }) },
+      removed: [],
+    };
   } else if (live.damage?.fallen) {
     const site = state.structure?.find((p) => p.id === objectId)?.standingAt;
     if (!site) return no("missing-site", "The standing place is missing.");

@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { expect, it, onTestFinished } from "vitest";
+import { PAINTING_RECIPE } from "../../contracts/src/painting.js";
 import { readPackDirectory } from "../../simulator/cli/pack-source.js";
 import { editVisitorPolicy, writePack } from "../../simulator/test/fixtures/winnability.js";
 import { installRuntime } from "./installed-runtime.js";
@@ -122,7 +123,7 @@ it("paints only missing living scenes and repaints one by place or key", async (
     spentMicrousd: 3000,
     reader: "google/gemini-3-flash",
     painter: "openai/gpt-image-2.6-sunburst",
-    recipe: 1,
+    recipe: PAINTING_RECIPE,
   });
   expect((await run(0)).stdout).toContain(gallery + " already painted");
   for (const target of ["Chart gallery", gallery!])
