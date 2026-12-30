@@ -72,7 +72,7 @@ export async function storeLivingReport(
     if ("batchId" in input.report) {
       const { batchId, modelCalls } = input.report;
       const result = await client.query(
-        "SELECT clockgrove.append_living_calls($1,$2,$3,$4,$5,$6,$7) AS accepted",
+        "SELECT 1 WHERE clockgrove.append_living_calls($1,$2,$3,$4,$5,$6,$7)",
         [
           worldId,
           timelineId,
@@ -83,7 +83,7 @@ export async function storeLivingReport(
           JSON.stringify(modelCalls),
         ],
       );
-      if (!result.rows[0]?.accepted) throw new AuthorizationRefusedError("client report required");
+      if (result.rows.length === 0) throw new AuthorizationRefusedError("client report required");
       return;
     }
     const { reportId: _id, words, ...data } = input.report;

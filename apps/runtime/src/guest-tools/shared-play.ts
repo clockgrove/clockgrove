@@ -1249,18 +1249,27 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             };
             const entering =
               name === "play_join" || name === "shared_join" || name === "play_start";
-            if (!entering) await attach(given.token);
+            const namedGuest =
+              report !== undefined &&
+              !entering &&
+              given.token === undefined &&
+              typeof given.guest === "string";
+            if (!entering && report !== undefined) await attach(given.token);
             const clip =
               name === "play_look" && typeof given.clip === "string" ? given.clip : undefined;
             const { answered, fresh } = await invoke(
-              makes ? { ...context, presents } : context,
+              namedGuest
+                ? { ...context, reportFor: attach }
+                : makes
+                  ? { ...context, presents }
+                  : context,
               given,
             ).catch(async (error: unknown) => {
               if (entering && error instanceof SharedRefusal)
                 await attach(error.body.token ?? given.token);
               throw error;
             });
-            if (entering) await attach(answered.token ?? given.token);
+            if (entering && report !== undefined) await attach(answered.token ?? given.token);
             const passed = await withPassage(context, String(given.token), answered);
             // Whoever goes to another place played nothing.
             const { result: opened, shown } =

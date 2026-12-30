@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 10
+// test-seconds: 15
 // test-claim: Living apps and watchers report play and append calls once without changing play, engine costs or conversation access.
 // test-reason: Requires guest MCP, Worker authorization and the real PostgreSQL inspector and cost queries.
 import { expect, it } from "vitest";
@@ -165,10 +165,6 @@ it("reports entry, play and shared tools, appends once, and isolates watcher and
   const joined = await play.join({ allowSkip: true, report: entry });
   if (!joined.ok) throw new Error(joined.reason);
   const { token } = joined.value;
-  const games = report();
-  expect(await play.games(token, { report: games })).toMatchObject({ ok: true });
-  const shared = report();
-  expect(await play.callTool("shared_look", { token }, shared)).toHaveProperty("structuredContent");
   const call = {
     feature: "describe",
     requestedModel: "small",
@@ -179,6 +175,11 @@ it("reports entry, play and shared tools, appends once, and isolates watcher and
     latencyMs: 50,
     firstTextMs: null,
   };
+  const initial = { ...call, feature: "parse" };
+  const games = { ...report(), modelCalls: [initial] };
+  expect(await play.games(token, { report: games })).toMatchObject({ ok: true });
+  const shared = report();
+  expect(await play.callTool("shared_look", { token }, shared)).toHaveProperty("structuredContent");
   const batch = { reportId: games.reportId, batchId: crypto.randomUUID(), modelCalls: [call] };
   for (const attempt of [
     batch,
@@ -208,7 +209,7 @@ it("reports entry, play and shared tools, appends once, and isolates watcher and
         {
           ...games,
           operation: "play_games",
-          modelCalls: [call, { ...call, feature: "translate" }],
+          modelCalls: [initial, call, { ...call, feature: "translate" }],
         },
         { ...entry, operation: "play_join" },
       ],
@@ -221,7 +222,7 @@ it("reports entry, play and shared tools, appends once, and isolates watcher and
   );
   expect(await costs.json()).toMatchObject({
     clientReports: {
-      total: { calls: 2, knownCostMicrousd: 24, inputTokens: 26, outputTokens: 14 },
+      total: { calls: 3, knownCostMicrousd: 36, inputTokens: 39, outputTokens: 21 },
     },
   });
   const refused = { ...report(), modelCalls: [{ ...call, costUsd: -1 }] };
