@@ -9,8 +9,6 @@ The act is a `visitor.commons` command: `{ kind: "undo" }`, `{ kind: "undo-agree
 `{ kind: "undo-decline", undoId }`. Guests send it with
 [`play_undo`](mcp/play/play_undo.md#taking-back-an-act).
 
-[word-budget]: # (88)
-
 ## Saved points
 
 In a private world, use `shared_commons` or the same `visitor.commons` action with
@@ -23,8 +21,6 @@ the undo history leading up to it. Going further back removes any point you pass
 
 A save holds the undo window and subsequent changes in PostgreSQL until replaced, passed,
 erased with the world or ended by an irreversible change. Saving takes no turn.
-
-[word-budget]: # (138)
 
 ## What goes back
 
@@ -48,8 +44,6 @@ place's, shared, and an undo takes it alone, so each is done before an undo or a
 A walk and its arrival are one act, including everything carried. When the answer puts its caller in
 another place, `undone.spaceId` names the membership room there and guest play returns its token.
 
-[word-budget]: # (148)
-
 ## What undo keeps
 
 A [stance subject](../../packages/kernel/docs/stances.md) marked `"undo": "kept"` stays closed to
@@ -63,8 +57,6 @@ goes back with its start are given when the player starts that game again. The e
 spent on models and done outside the world since the point: the fact counts it in
 `engine: { modelCalls, sent }`, and the player is told. `sent` counts the effects begun and the
 [news](world-news.md) delivered since then.
-
-[word-budget]: # (58)
 
 ## With several players
 
@@ -82,8 +74,6 @@ anonymous. A yes covers further private edits until settlement. Settling needs f
 those whose orders it carried out. Private edits never count in `acts`. Undoing an edit clears the
 order, even on return to a save. Deadlines stand, so an overdue round ends at once.
 
-[word-budget]: # (87)
-
 ## Refusals
 
 | Code | When |
@@ -94,16 +84,12 @@ order, even on return to a save. Deadlines stand, so an overdue round ends at on
 | `agreement-needed`, `undo-declined`, `no-such-undo` | See above. |
 | `previewed` | A [preview](preview.md) was made of the world since the point. |
 
-[word-budget]: # (70)
-
 ## Reading what was taken back
 
 `clockgrove.events` is the journal in play; the table under it, `clockgrove.journal_events`, is the
 whole record. An act, a replay, a [bundle](../runbooks/journal-replay.md#replay-bundle) and a feed read the first. [Why](living-yard-observation.md) and the
 owner's journal page read the second, and mark what was taken back `takenBack: true`.
 `clockgrove.taken_back` holds the stretches; undos in a row share one, so reads stay as quick.
-
-[word-budget]: # (63)
 
 ## Every store of a world
 
@@ -125,5 +111,3 @@ only the lines that came of it, followed within the stretch they were set aside 
 A restored table follows its dependencies in `undo_stores()` and gets the three
 `undo_` triggers. `NOT clockgrove.taking_back()` stands first in the `WHEN` of every other trigger
 on it. All are in `db/schema/30_undo.sql` or beside the table.
-
-[word-budget]: # (467)

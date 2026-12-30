@@ -25,8 +25,6 @@ A declaration can also name clothing and the knowledge used to interpret symptom
 A pack cannot give a player's consent to lasting
 harm or death.
 
-[word-budget]: # (145)
-
 ## Danger and recovery declarations
 
 With `game.harm` set to true, the SDK accepts either or both of these fields in
@@ -71,8 +69,6 @@ entity ids to drop even from inside a kept bag. Dropped containers keep their
 contents. An empty list keeps everything. Set `extinguish` to put out carried
 lights and unsealed fires, including those dropped. Deduct `healthCost` from
 10000 on waking. A cost of 0 through 9999 leaves the player alive.
-
-[word-budget]: # (269)
 
 ## Harm from others and the world
 

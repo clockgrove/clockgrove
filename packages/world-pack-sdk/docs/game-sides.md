@@ -33,5 +33,3 @@ one side across the policy.
 Choose what happens when the last member leaves. Use `{"kind":"hold"}` to keep the side
 as it stands, `invite` for an invited successor, or `dissolve` with `property` set to `release`
 to return what the side held to common use.
-
-[word-budget]: # (189)

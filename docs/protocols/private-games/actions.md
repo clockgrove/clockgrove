@@ -61,5 +61,3 @@ goes ahead. The `actionId` stays reserved while the judge decides: a retry under
 answers `duplicate-action`. An `actionId` the game already committed answers `duplicate-action`
 without being judged.
 Other text, and a `referee` action's text in every game, is judged in the background.
-
-[word-budget]: # (666)

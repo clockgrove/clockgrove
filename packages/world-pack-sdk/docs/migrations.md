@@ -18,8 +18,6 @@ are explicit `A.B.C`.
 
 So each declared `fromPackVersion` reaches `manifest.version` through exactly one chain.
 
-[word-budget]: # (152)
-
 ## Planning
 
 `planWorldPackMigration(pack, fromPackVersion, completedSteps)` returns frozen ordered
@@ -28,18 +26,12 @@ The current version yields no steps; unknown origins return `UNSUPPORTED_MIGRATI
 The cursor skips completed steps and must be an integer within the plan length
 (`INVALID_MIGRATION_CURSOR`).
 
-[word-budget]: # (42)
-
 ## Export
 
 `exportReviewedWorldPackFragment` exports reviewed changesets with dependency, license, provenance, schema and migration metadata. Review attestations bind the normalized hash. Source packs remain unchanged; publication requires separate review and signing.
-
-[word-budget]: # (30)
 
 ## Pinned upgrade intent
 
 `compilePinnedWorldPackUpgrade` verifies the candidate pin, plans from the installed version,
 and compiles v1 authoring steps through domain validation. It retains both artifact references
 and migration identities. Other commands are refused; preview and promotion remain application work.
-
-[word-budget]: # (46)

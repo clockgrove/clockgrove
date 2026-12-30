@@ -75,5 +75,3 @@ the pack needs a piece for is refused `needs-piece`.
 
 In a game with [fastenings](../../../packages/simulator/docs/private-game.md#fastenings), a lit
 answer also carries `fastenings`: `{target, kind, condition, words}` for each one in view.
-
-[word-budget]: # (977)

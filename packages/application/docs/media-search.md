@@ -16,5 +16,3 @@ can accompany a match. The ranker supplies no guest-facing text, counts or error
 Return up to ten possibilities in rank order. Follow cursors for up to 26 pages
 of ten so a stale first window of 256 hits cannot exhaust the search by itself.
 A longer run of stale hits may leave fewer results.
-
-[word-budget]: # (210)

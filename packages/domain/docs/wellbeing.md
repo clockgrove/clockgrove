@@ -28,5 +28,3 @@ exactly when the policy has wellbeing.
   `health.threshold-crossed` `{objectId, threshold: "critical", direction: "entered" | "left",
   health}` change no physical field.
 - `comfort.changed` `{objectId, comfort, causes}` sets the entry's comfort.
-
-[word-budget]: # (220)

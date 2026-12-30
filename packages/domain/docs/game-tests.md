@@ -21,5 +21,3 @@ The receipt gives `skill: {test, result, happens, words}`. The journal records t
 which settles first. Its receipt and fact say `source: "fair-default"`. Physical previews skip tests.
 
 Other refusals include `no-skill-test`, `unknown-skill-result` and `not-begun`.
-
-[word-budget]: # (233)

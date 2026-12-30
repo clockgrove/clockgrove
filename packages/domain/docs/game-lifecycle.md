@@ -2,8 +2,6 @@
 
 The pack declares how each game starts, when players earn points and which ending wins.
 
-[word-budget]: # (21)
-
 ## When they are decided
 
 After every committed act, and every control of the clock or the rules, the conditions are asked of the state it left, new hands dealt, in the pack's order: starts, then points, then endings. What follows is written with the
@@ -27,5 +25,3 @@ does not release the point. A bank point also requires evidence of the matching 
 
 A carried score belongs to one game and one set of players. It is complete after so many games or at so
 many points, and the next game between them starts another.
-
-[word-budget]: # (327)

@@ -50,5 +50,3 @@ Over `/mcp` a player calls [`play_act`](mcp/guest-play.md) with the act `talk`, 
 the answer as `speech` by an `inhabitant`; the [perception feed](perception-feed.md) gives a signed-in
 visitor a description that names the resident. A member's Talk stays
 [private](conversations.md#talk-and-say).
-
-[word-budget]: # (445)

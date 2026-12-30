@@ -23,5 +23,3 @@ Omit `cursor` for the first page. Set `limit` to an integer from 1 to 100
 `cursor` until it is null. Each page reads live data after the previous page's
 last sort key. New activity can move a game ahead of that key, so restart from
 the first page to refresh the list. Invalid paging parameters yield 400.
-
-[word-budget]: # (321)

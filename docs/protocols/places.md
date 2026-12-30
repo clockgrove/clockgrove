@@ -8,8 +8,6 @@ Code: `packages/domain/src/places.ts`, `packages/kernel/src/world/places.ts`,
 `packages/application/src/world-command/place-message.ts`, `packages/application/src/reading-order.ts`,
 `apps/runtime/src/place-messages.ts`. World time: [world and play](../world-and-play.md).
 
-[word-budget]: # (62)
-
 ## Declaring them
 
 The pack's `clockgrove.world-behavior-policy` may list `places`:
@@ -44,8 +42,6 @@ the pack lets any player do. A preview names the place's first room.
 A name is the world's: `object.create` refuses, with `place.name-taken`, an ID that anything in any place has ever had,
 on the way or gone, and any name of the forms the engine gives what it makes itself (`isEngineName`). Whatever makes a thing takes its name under one lock for the world, in the transaction that
 records it. The graph refuses to change what kind of node a name is, also to a writer who may not read that node.
-
-[word-budget]: # (237)
 
 ## Crossing
 
@@ -95,8 +91,6 @@ is as far off on arrival as it was. After a restart, the local timer and deploye
 unconsumed departures and refusals when their leases expire, even after publication.
 Dead letters still await [operator replay](../runbooks/runtime.md).
 
-[word-budget]: # (357)
-
 ## The clock, weather and news
 
 Pausing, resuming and turning the clock, and setting the weather, are given to the first place; another
@@ -115,8 +109,6 @@ At entry a recall can name a thing carried elsewhere. The owning place checks th
 before sending it by ordinary departure and arrival. It returns to its first placement. A change of
 hands before delivery can invalidate the request. Perception and conversation stay in the place. What is known elsewhere came with someone or
 something that crossed.
-
-[word-budget]: # (174)
 
 ## When an act is taken back
 
@@ -140,8 +132,6 @@ tells of the clock as the undo set it going. Until a pause on its way arrives, t
 place's time runs on, as with any pause. An advance that a place had not finished at the point goes on
 from there, its chunks under IDs that name the new undo line.
 
-[word-budget]: # (190)
-
 ## Reading them back
 
 Each place replays by itself from its own part of the birth
@@ -155,12 +145,8 @@ missing from the records is a `ReadingOrderError`.
 "Why" follows an arrival, return, clock change or weather back to its cause in the other place, and a
 departure on to its answer there, for a reader who may see both. It follows a player's joining again back to how they left.
 
-[word-budget]: # (115)
-
 ## Scale
 
 `apps/runtime/test/place-crossings.long-run.test.ts` runs 100 places, 100 travellers and 10,000
 crossings nightly, killing owners' connections at random.
 Dividing one place into lanes is refused for now (#1969).
-
-[word-budget]: # (27)
