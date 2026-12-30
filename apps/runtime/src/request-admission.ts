@@ -10,6 +10,9 @@ export interface RequestAdmissionEnvironment {
   /** The runtime's own origin, bound to this (world, environment)'s Worker alone. */
   readonly RUNTIME_ORIGIN?: string;
   readonly REQUEST_LIMIT?: RequestLimitBinding;
+  readonly RELAY_REQUEST_LIMIT?: RequestLimitBinding;
+  readonly RELAY_ISSUER?: string;
+  readonly RELAY_SUBJECT?: string;
 }
 
 /**
@@ -56,38 +59,34 @@ const callerOf = (credential: string | undefined, verify: CallerVerifier | undef
     ? Promise.resolve(undefined)
     : verify(credential).catch(() => undefined);
 
-const keyOf = (
-  request: Request,
-  env: RequestAdmissionEnvironment,
-  caller: { readonly issuer: string; readonly subject: string } | undefined,
-) => {
-  const scope = env.RUNTIME_ORIGIN ?? "";
-  return caller !== undefined
-    ? `${scope} sub:${caller.issuer} ${caller.subject}`
-    : `${scope} ip:${request.headers.get("cf-connecting-ip") ?? ""}`;
-};
+type Caller = Awaited<ReturnType<typeof callerOf>>;
 
-/**
- * The caller's rate-limit key: a verified token's (issuer, subject), or, on a scene upgrade with no
- * bearer, its verified connection ticket's (the same caller), else the client IP, so a forged
- * or invalid token is charged to its sender's address and never to the subject it names. Guest
- * tokens carry the guest as `sub`. Counters with the same namespace are shared across an account's
- * Workers, so every key is prefixed with this Worker's own runtime origin.
- */
-export async function requestLimitKey(
-  request: Request,
+const isRelay = (caller: Caller, env: RequestAdmissionEnvironment) =>
+  caller !== undefined &&
+  caller.issuer === env.RELAY_ISSUER &&
+  caller.subject === env.RELAY_SUBJECT;
+
+// Guest MCP keeps its address budget unless the operator selected this verified program.
+async function relayCaller(
+  program: string | null,
   env: RequestAdmissionEnvironment,
   verify?: CallerVerifier,
-  verifyTicket?: CallerVerifier,
-): Promise<string> {
-  const bearer = bearerOf(request);
-  const caller =
-    bearer !== undefined ? callerOf(bearer, verify) : callerOf(ticketOf(request), verifyTicket);
-  return keyOf(request, env, await caller);
+) {
+  if (!program || !env.RELAY_REQUEST_LIMIT) return undefined;
+  const caller = await callerOf(program, verify);
+  return isRelay(caller, env) ? caller : undefined;
 }
 
-async function charge(env: RequestAdmissionEnvironment, key: string) {
-  const { success } = (await env.REQUEST_LIMIT?.limit({ key })) ?? { success: true };
+async function charge(request: Request, env: RequestAdmissionEnvironment, caller: Caller) {
+  const relay = isRelay(caller, env);
+  const binding = relay ? (env.RELAY_REQUEST_LIMIT ?? env.REQUEST_LIMIT) : env.REQUEST_LIMIT;
+  // Cloudflare shares a namespace across Workers in an account. Scope every counter to this world.
+  const scope = env.RUNTIME_ORIGIN ?? "";
+  const key =
+    caller !== undefined
+      ? `${scope} sub:${caller.issuer} ${caller.subject}`
+      : `${scope} ip:${request.headers.get("cf-connecting-ip") ?? ""}`;
+  const { success } = (await binding?.limit({ key })) ?? { success: true };
   return success
     ? undefined
     : refusal(429, "rate_limited", { "retry-after": String(RETRY_AFTER_SECONDS) });
@@ -99,9 +98,14 @@ export async function admitRequest(
   env: RequestAdmissionEnvironment,
   verify?: CallerVerifier,
   verifyTicket?: CallerVerifier,
+  program: string | null = null,
 ): Promise<Response | undefined> {
   if (env.REQUEST_LIMIT === undefined) return undefined;
-  return charge(env, await requestLimitKey(request, env, verify, verifyTicket));
+  if (program) return charge(request, env, await relayCaller(program, env, verify));
+  const bearer = bearerOf(request);
+  const caller =
+    bearer !== undefined ? callerOf(bearer, verify) : callerOf(ticketOf(request), verifyTicket);
+  return charge(request, env, await caller);
 }
 
 /**
@@ -120,14 +124,17 @@ export async function admitPrivateGameRequest(
   request: Request,
   env: RequestAdmissionEnvironment,
   verify: CallerVerifier,
+  program: string | null = null,
 ): Promise<Request | Response> {
   const headers = new Headers(request.headers);
   headers.delete(ADMITTED_HEADER);
   if (env.REQUEST_LIMIT !== undefined) {
     const credential = bearerOf(request);
-    const caller = await callerOf(credential, verify);
+    const caller = program
+      ? await relayCaller(program, env, verify)
+      : await callerOf(credential, verify);
     if (credential !== undefined && caller === undefined) return new Request(request, { headers });
-    const refused = await charge(env, keyOf(request, env, caller));
+    const refused = await charge(request, env, caller);
     if (refused !== undefined) return refused;
   }
   headers.set(ADMITTED_HEADER, "1");

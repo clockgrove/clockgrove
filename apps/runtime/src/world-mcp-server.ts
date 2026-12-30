@@ -18,6 +18,7 @@ import {
 } from "@modelcontextprotocol/server/ext/events";
 import { createMcpHandler } from "agents/mcp/server";
 import { createParser } from "eventsource-parser";
+import { McpBodyTooLargeError } from "./mcp-file.js";
 import { memberPlay } from "./member-play.js";
 import { withParentTrace } from "./request-trace.js";
 import { submitWorldMcpCommand, type WorldMcpApplication } from "./world-mcp-commands.js";
@@ -265,6 +266,14 @@ const operationDescriptions: Partial<Record<WorldMcpOperationTool, string>> = {
 function refusal(status: number, message: string): Response {
   return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message } }, { status });
 }
+/** Size refusals have a server error code distinct from invalid JSON-RPC requests. */
+export function mcpBodyRefusal(error: unknown): Response {
+  if (!(error instanceof McpBodyTooLargeError)) return refusal(400, "invalid_request_body");
+  return Response.json(
+    { jsonrpc: "2.0", id: null, error: { code: -32013, message: "request_too_large" } },
+    { status: 413 },
+  );
+}
 export async function boundedWorldMcpBody(
   request: Pick<Request, "body">,
 ): Promise<{ readonly text: string; readonly byteLength: number }> {
@@ -278,8 +287,9 @@ export async function boundedWorldMcpBody(
       if (done) break;
       size += value.length;
       if (size > WORLD_MCP_MAX_REQUEST_BYTES) {
-        await reader.cancel();
-        throw new Error("request too large");
+        // A guest probe may be a clone whose other branch still awaits routing.
+        void reader.cancel().catch(() => undefined);
+        throw new McpBodyTooLargeError("request too large");
       }
       chunks.push(value);
     }
@@ -313,8 +323,8 @@ export async function handleWorldMcpRequest(
   let body: string;
   try {
     body = (await boundedWorldMcpBody(request)).text;
-  } catch {
-    return refusal(413, "invalid_request_body");
+  } catch (error) {
+    return mcpBodyRefusal(error);
   }
   const manage = application.manageWebhook;
   const webhook =

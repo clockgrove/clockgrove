@@ -203,7 +203,7 @@ import {
 import { PostgreSqlGraphInspector } from "./graph-inspector.js";
 import type { GuestActions, VisitorSql } from "./guest-actions.js";
 import { withGuestCitations } from "./guest-citations.js";
-import { handleGuestMcpRequest } from "./guest-mcp.js";
+import { handleGuestMcpRequest, PROGRAM_HEADER } from "./guest-mcp.js";
 import { readGuestPerceptions, readVisitorPage } from "./guest-perceptions.js";
 import { type GuestEnvironment, guestIssuerPort, isGuestRoute } from "./guest-shared.js";
 import { readPlainLine } from "./guest-talk.js";
@@ -342,7 +342,7 @@ import {
   admitPrivateGameRequest,
   admitRequest,
   type CallerVerifier,
-  type RequestLimitBinding,
+  type RequestAdmissionEnvironment,
   refusePlainHttp,
 } from "./request-admission.js";
 import { withRequestTrace } from "./request-trace.js";
@@ -2630,7 +2630,7 @@ export async function cancelWorldProvisioning(env: RuntimeEnvironment, input: un
   });
 }
 
-export interface RuntimeEnvironment {
+export interface RuntimeEnvironment extends RequestAdmissionEnvironment {
   readonly QUALIFICATION_VERSION?: { readonly id: string };
   readonly WORLD_MODEL_CONFIG?: string;
   /** The world owner's approver of protected writes, `{"principal":…}` or `{"role":…}` (issue 359). */
@@ -2675,9 +2675,6 @@ export interface RuntimeEnvironment {
    */
   readonly GUEST_ADMISSION_DATABASE_URL?: string;
   readonly WORLD_AUTHORIZATION_DATABASE_URL?: string;
-  /** The runtime's own exact origin; the world MCP resource is `${RUNTIME_ORIGIN}/mcp`. */
-  readonly RUNTIME_ORIGIN?: string;
-  readonly PROVIDER_ENVIRONMENT?: string;
   /** The token issuers this world trusts (issue 669): a JSON list of trusted issuer settings. */
   readonly TRUSTED_ISSUERS?: string;
   /** A JSON list of the browser origins whose pages may read answers (CORS); `cors.ts`. */
@@ -2723,8 +2720,6 @@ export interface RuntimeEnvironment {
   /** Optional secret: a JSON object mapping each shared-key issuer to its base64url key. */
   readonly TRUSTED_ISSUER_KEYS?: string;
   readonly HYPERDRIVE?: HyperdriveBinding;
-  /** `budgets.requestsPerMinute` per caller (`request-admission.ts`); absent, nothing is limited. */
-  readonly REQUEST_LIMIT?: RequestLimitBinding;
   readonly METRICS?: AnalyticsEngineDataset;
   /** `resources.buckets.artifacts` of the environment; without it, spilling artifacts fail closed. */
   readonly ARTIFACTS_BUCKET?: R2BucketBinding;
@@ -2881,7 +2876,7 @@ function bringingCap(setting: string | undefined): BringingCap | "invalid" | und
 export const runtimeBindingManifest = {
   hyperdrive: ["HYPERDRIVE"],
   analyticsEngine: ["METRICS"],
-  rateLimits: ["REQUEST_LIMIT"],
+  rateLimits: ["REQUEST_LIMIT", "RELAY_REQUEST_LIMIT"],
   /** Binding to its `resources.buckets` key in `infra/environments/<env>.json`. */
   r2Buckets: { ARTIFACTS_BUCKET: "artifacts", ASSETS_BUCKET: "assets" },
   secrets: [
@@ -5409,6 +5404,7 @@ export default {
             );
           }
           if (!guestMcp) return today(request);
+          const program = request.headers.get(PROGRAM_HEADER);
           if (!guestGames || games === undefined) {
             // Admitted first, as every request is, and charged once: only a shared_* call is
             // answered here, with the world's refusal; anything else is handed back unchanged to
@@ -5418,6 +5414,7 @@ export default {
               env,
               verifyCaller(env),
               verifyTicketCaller(env),
+              program,
             );
             if (refused !== undefined) return refused;
             const guest = await handleGuestMcpRequest(request, {
@@ -5427,7 +5424,7 @@ export default {
             return guest instanceof Response ? guest : runtimeFetch(guest, env);
           }
           // Charged here once for the whole exchange, an owner tool's fallback included.
-          const admitted = await admitPrivateGameRequest(request, env, verifyCaller(env));
+          const admitted = await admitPrivateGameRequest(request, env, verifyCaller(env), program);
           if (admitted instanceof Response) return admitted;
           const guest = await handleGuestMcpRequest(admitted, {
             games: (inner) => {

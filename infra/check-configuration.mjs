@@ -224,10 +224,10 @@ export function verifyWrangler(config, manifest, surface, root, configPath, visi
     ownerCreation === undefined || ["worker", "hint"].includes(ownerCreation),
     `${configPath}: OWNER_CREATION is worker (the default) or hint, how new Durable Objects are created (docs/runbooks/runtime.md#where-owners-run)`,
   );
-  // The deploy adds the Worker's one rate-limiting binding at publication, with a namespace derived
-  // from the (world, environment) pair (requestLimitBinding, scripts/ci/deployment-authority.mjs),
+  // The deploy adds the Worker's rate-limiting bindings at publication, with namespaces derived
+  // from the (world, environment) pair (requestLimits, scripts/ci/deployment-authority.mjs),
   // as it adds Hyperdrive's id; a committed file declares none.
-  assert.deepEqual(surface.manifest.rateLimits, ["REQUEST_LIMIT"]);
+  assert.deepEqual(surface.manifest.rateLimits, ["REQUEST_LIMIT", "RELAY_REQUEST_LIMIT"]);
   assert.equal(
     config.ratelimits,
     undefined,

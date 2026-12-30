@@ -13,6 +13,7 @@ const environmentName = z.union([
   z.enum(["local", "ci"]),
   z.string().regex(/^[a-z][a-z0-9-]{0,30}$/),
 ]);
+const requestsPerMinute = z.number().int().min(1).max(10000);
 const safe = z
   .string()
   .min(1)
@@ -194,7 +195,8 @@ const manifestShape = z.strictObject({
     }),
     budgets: z.strictObject({
       modelMonthlyUsd: z.number().nonnegative().max(10000),
-      requestsPerMinute: z.number().int().min(1).max(10000),
+      requestsPerMinute,
+      relay: z.strictObject({ issuer: safe, subject: safe, requestsPerMinute }).optional(),
       databaseMinCu: z.number().min(0.25).max(16),
       databaseMaxCu: z.number().min(0.25).max(16),
     }),
@@ -319,6 +321,13 @@ const schemaFor = (world: string | undefined) =>
     ]);
     if (new Set(names).size !== names.length)
       context.addIssue({ code: "custom", message: "queues must be distinct" });
+    const { relay } = manifest.budgets;
+    if (relay) {
+      if (!manifest.authentication.trustedIssuers.some(({ issuer }) => issuer === relay.issuer))
+        context.addIssue({ code: "custom", message: "the relay must name a trusted issuer" });
+      if (relay.requestsPerMinute <= manifest.budgets.requestsPerMinute)
+        context.addIssue({ code: "custom", message: "the relay needs a higher request budget" });
+    }
     if (manifest.budgets.databaseMinCu > manifest.budgets.databaseMaxCu)
       context.addIssue({ code: "custom", message: "invalid database compute budget" });
     // Every resource name, all but the database's fixed role names and its region, carries the

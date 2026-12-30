@@ -12,6 +12,7 @@ import type { NewsCall } from "./visitor-news.js";
 import {
   answerStatelessMcp,
   boundedWorldMcpBody,
+  mcpBodyRefusal,
   runsTool,
   WORLD_MCP_MAX_REQUEST_BYTES,
 } from "./world-mcp-server.js";
@@ -102,11 +103,8 @@ export async function handleGuestMcpRequest(
       ...guestFileTools(call, () => sharedPlay(guest, world, WORLD_MCP_MAX_REQUEST_BYTES)),
       runs: (...tried) => runsTool(request, ...tried),
     });
-  } catch {
-    return Response.json(
-      { jsonrpc: "2.0", id: null, error: { code: -32600, message: "invalid_request_body" } },
-      { status: 413 },
-    );
+  } catch (error) {
+    return mcpBodyRefusal(error);
   }
   if (exchange instanceof Response) return exchange;
   const { text: body, byteLength: bodyBytes, sent } = exchange;

@@ -230,7 +230,7 @@ fixtureIt(
         expect(await tooLarge.json()).toEqual({
           jsonrpc: "2.0",
           id: null,
-          error: { code: -32600, message: "invalid_request_body" },
+          error: { code: -32013, message: "request_too_large" },
         });
         expect(responses.every((response) => response.headers.get("mcp-session-id") === null)).toBe(
           true,

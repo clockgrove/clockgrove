@@ -67,10 +67,12 @@ function guest({
   const { authenticator } = fixture;
   for (const step of ["identify", "identifyAct"] as const) {
     const identify = authenticator[step].bind(authenticator);
-    vi.spyOn(authenticator, step).mockImplementation(async (request) => ({
-      ...(await identify(request)),
-      principalId,
-    }));
+    vi.spyOn(authenticator, step).mockImplementation(
+      async (request: Request, readBody?: () => Promise<unknown>) => ({
+        ...(await identify(request, readBody)),
+        principalId,
+      }),
+    );
   }
   vi.spyOn(authenticator, "authorize").mockResolvedValue(
     constructTrustedExecutionContext({
