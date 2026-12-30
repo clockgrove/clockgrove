@@ -1,3 +1,7 @@
+import type { LivingAction } from "./living-actions.js";
+
+export type { LivingAction } from "./living-actions.js";
+
 import { decodeNarrator } from "./narrator.js";
 import { decodeNotebookChange, decodeNotebookPage } from "./notebook.js";
 import { array, ContractDecodeError, integer, literal, record, string } from "./validation.js";
@@ -26,16 +30,9 @@ export interface LivingReport {
 
 type Player = { token: string };
 type Entry = { token?: string; name?: string };
-/** Acts are supplied by the world's registered families. Send a may.act choice unchanged. Supply missing fields only for may.inputs. */
-export type LivingAction = {
-  kind: string;
-  exit?: string | undefined;
-  text?: string | undefined;
-  thingId?: string | undefined;
-  target?: string | undefined;
-  personId?: string | undefined;
-  [field: string]: unknown;
-};
+/** A choice that still needs the player's input. */
+type Form<T extends LivingAction> = T extends LivingAction ? Pick<T, "kind"> & Partial<T> : never;
+export type LivingForm = Form<LivingAction>;
 
 /** Guest tool arguments before the MCP adapter adds program identity or presentation options. */
 export interface LivingInputs {
@@ -159,7 +156,7 @@ function speed(value: unknown, path: string) {
     throw new ContractDecodeError(path, "expected speed");
   return value;
 }
-const action: ReadField<LivingAction> = fields({
+const readAction = fields({
   kind: string,
   exit: maybe(string),
   text: maybe(string),
@@ -167,19 +164,311 @@ const action: ReadField<LivingAction> = fields({
   target: maybe(string),
   personId: maybe(string),
 });
-const named = fields({ id: string, name: maybe(string), description: maybe(string) });
+const action: ReadField<LivingAction> = (value, path) => readAction(value, path) as LivingAction;
+const nameFields = {
+  id: string,
+  name: maybe(string),
+  description: maybe(string),
+  proper: maybe(flag),
+  article: maybe(string),
+};
+const named = fields(nameFields);
+const person = fields({ id: string, name: string });
+const thing = fields({ ...nameFields, container: maybe(named), lit: maybe(flag) });
 const speech = fields({
   kind: string,
   text: string,
   private: maybe(flag),
   speaker: fields({ id: string, name: string, kind: string }),
 });
+const cue = fields({ cue: string, exit: maybe(string) });
+const price = { money: string, unitPrice: integer };
+const stock = { ...price, stockId: string };
+const piece = fields({
+  ...nameFields,
+  holdingId: maybe(string),
+  gameId: maybe(string),
+  private: maybe(flag),
+});
+const form: ReadField<LivingForm> = (value, path) => readAction(value, path) as LivingForm;
+const offered = fields({ act: form, says: string });
+const tradePerson = fields({ id: maybe(string), name: string });
+const tradeSide = fields({
+  id: maybe(string),
+  name: maybe(string),
+  kind: maybe(string),
+  quantity: maybe(integer),
+});
+const land = fields({
+  open: maybe(list(fields({ id: string, name: string, placeId: string, free: flag }))),
+  growers: maybe(list(fields({ id: string, name: string, placeId: string, growerId: string }))),
+  offers: maybe(
+    list(
+      fields({ id: string, from: tradePerson, to: tradePerson, give: tradeSide, want: tradeSide }),
+    ),
+  ),
+  sources: maybe(list(fields({ id: string, name: string, water: integer }))),
+  report: maybe(fields({ since: string, lines: list(string) })),
+  plot: nullable(
+    fields({
+      id: string,
+      name: string,
+      holder: maybe(tradePerson),
+      grower: maybe(tradePerson),
+      helpers: maybe(list(fields({ id: maybe(string), name: string, uses: list(string) }))),
+      crop: fields({ id: string, stage: nullable(string), food: integer, wetness: integer }),
+      water: maybe(integer),
+      food: maybe(integer),
+      seeds: maybe(integer),
+      fallow: maybe(flag),
+      claim: maybe(fields({ lapsesAt: string, tending: list(string) })),
+    }),
+  ),
+});
 const look = fields({
   you: maybe(fields({ id: string, name: string, kind: choice("visitor") })),
+  leader: maybe(fields({ id: string, name: string, notice: maybe(string) })),
+  watching: maybe(flag),
+  undo: maybe(
+    fields({ undoId: string, askedBy: maybe(string), needsYou: flag, saved: maybe(flag) }),
+  ),
+  restart: maybe(fields({ askedBy: maybe(string), privateWorldId: string, answer: string })),
+  acts: maybe(
+    list(
+      fields({
+        id: string,
+        act: string,
+        status: string,
+        startsAt: maybe(string),
+        placeId: maybe(string),
+        nextFreeAt: maybe(string),
+        performed: maybe(record),
+        code: maybe(string),
+        reason: maybe(string),
+        confirm: maybe(string),
+        text: maybe(string),
+        eventIds: maybe(list(string)),
+      }),
+    ),
+  ),
   place: named,
   speech: maybe(list(speech)),
-  things: list(named),
-  people: list(named),
+  things: list(thing),
+  people: list(
+    fields({ ...nameFields, kind: choice("visitor", "inhabitant"), carrying: maybe(list(person)) }),
+  ),
+  light: maybe(choice("dark", "lantern", "daylight")),
+  lightLeft: maybe(fields({ ...nameFields, left: integer, capacity: integer })),
+  burning: maybe(list(string)),
+  heard: maybe(
+    list(fields({ sound: string, text: string, distanceM: maybe(speed), exit: maybe(string) })),
+  ),
+  withoutHearing: maybe(flag),
+  pace: maybe(fields({ speedPercent: integer, says: string })),
+  moves: maybe(integer),
+  exits: list(fields({ ...nameFields, to: maybe(string) })),
+  carried: maybe(list(thing)),
+  load: maybe(fields({ band: string, words: string })),
+  loadGrams: maybe(integer),
+  gifts: maybe(
+    list(
+      fields({
+        id: string,
+        incoming: flag,
+        personId: string,
+        personName: string,
+        name: maybe(string),
+      }),
+    ),
+  ),
+  claims: maybe(
+    list(fields({ spaceId: string, name: string, lapsesAt: string, notice: maybe(string) })),
+  ),
+  owners: maybe(
+    list(
+      fields({
+        ...nameFields,
+        whose: string,
+        by: string,
+        yours: maybe(flag),
+        allowed: maybe(flag),
+        lapsesAt: maybe(string),
+        notice: maybe(string),
+      }),
+    ),
+  ),
+  proposals: maybe(
+    list(fields({ id: string, settingId: string, optionId: string, yes: integer, no: integer })),
+  ),
+  made: maybe(list(named)),
+  counted: maybe(list(fields({ id: string, count: integer, unit: string }))),
+  makes: maybe(list(person)),
+  orders: maybe(
+    list(
+      fields({
+        orderId: string,
+        characterId: string,
+        asked: string,
+        givenAt: string,
+        word: nullable(fields({ says: string, heardAt: string })),
+        waiting: maybe(flag),
+      }),
+    ),
+  ),
+  over: maybe(string),
+  holding: maybe(
+    fields({
+      pieces: list(piece),
+      others: maybe(list(fields({ id: string, name: string, count: integer }))),
+      crossing: maybe(list(record)),
+      tables: maybe(
+        list(
+          fields({
+            gameId: string,
+            holdingId: string,
+            piles: list(
+              fields({ id: string, face: string, count: integer, pieces: maybe(list(piece)) }),
+            ),
+          }),
+        ),
+      ),
+    }),
+  ),
+  holdChoices: maybe(list(offered)),
+  holdsFor: maybe(
+    list(
+      fields({
+        holdId: string,
+        agreed: flag,
+        asker: person,
+        helper: maybe(person),
+        name: maybe(string),
+      }),
+    ),
+  ),
+  wayHelp: maybe(
+    list(
+      fields({
+        exit: string,
+        help: string,
+        state: string,
+        actions: list(form),
+        personId: maybe(string),
+        personName: maybe(string),
+      }),
+    ),
+  ),
+  lifts: maybe(
+    list(
+      fields({
+        objectId: string,
+        name: string,
+        state: choice("carrying", "asked", "waiting"),
+        people: integer,
+        bearers: list(person),
+        asked: maybe(list(person)),
+        askedBy: maybe(person),
+        actions: list(form),
+      }),
+    ),
+  ),
+  care: maybe(list(offered)),
+  condition: maybe(
+    fields({
+      text: string,
+      hunger: integer,
+      thirst: integer,
+      health: integer,
+      wetness: integer,
+      worn: list(string),
+      hungry: flag,
+      thirsty: flag,
+      wet: flag,
+      critical: flag,
+      ill: flag,
+      injured: flag,
+      warm: flag,
+      cold: flag,
+      tired: flag,
+      fatal: flag,
+      thresholds: list(fields({ need: string, entered: flag, at: string })),
+      harmQuestion: maybe(string),
+      fatalQuestion: maybe(record),
+    }),
+  ),
+  tiredness: maybe(fields({ level: integer, limit: integer })),
+  knowHow: maybe(
+    list(
+      fields({
+        id: string,
+        name: string,
+        source: maybe(string),
+        writing: maybe(string),
+        by: maybe((v: unknown, p: string) =>
+          typeof v === "string" ? v : fields({ act: string, target: maybe(string) })(v, p),
+        ),
+      }),
+    ),
+  ),
+  standing: maybe(fields({ private: flag, instruction: maybe(record), ended: maybe(string) })),
+  fireCues: maybe(list(cue)),
+  waterCues: maybe(list(cue)),
+  waterLevels: maybe(list(fields({ level: integer, description: string }))),
+  elementFacts: maybe(
+    list(
+      fields({
+        subject: string,
+        fact: string,
+        senses: list(string),
+        words: string,
+        value: (value: unknown, path: string) =>
+          Array.isArray(value)
+            ? list(string)(value, path)
+            : typeof value === "number"
+              ? value
+              : string(value, path),
+      }),
+    ),
+  ),
+  self: maybe(fields({ wetness: integer, warm: flag, cold: flag })),
+  elements: maybe(
+    list(
+      fields({
+        id: string,
+        heat: maybe(string),
+        wetness: maybe(string),
+        ash: maybe(flag),
+        holds: maybe(string),
+        amount: maybe(integer),
+      }),
+    ),
+  ),
+  saleStories: maybe(list(fields({ id: string, words: string }))),
+  shopOffers: maybe(
+    list(
+      fields({
+        ...price,
+        offerId: string,
+        residentId: string,
+        purpose: string,
+        name: string,
+        goods: maybe(string),
+        service: maybe(string),
+        targetId: maybe(string),
+      }),
+    ),
+  ),
+  quotes: maybe(
+    list(
+      fields({
+        ...stock,
+        stockTag: maybe(string),
+        speakers: list(fields({ id: string, reason: string })),
+      }),
+    ),
+  ),
+  stalls: maybe(list(fields(stock))),
+  actions: maybe(list(fields({ kind: string }))),
   residents: maybe(
     list(
       fields({
@@ -192,7 +481,7 @@ const look = fields({
       }),
     ),
   ),
-  exits: list(named),
+
   inventory: maybe(list(string)),
   narrator: maybe(decodeNarrator),
 });
@@ -204,11 +493,20 @@ const item = fields({
   speech: maybe(speech),
 });
 const state = {
+  gameScore: maybe(
+    fields({
+      id: string,
+      game: string,
+      score: integer,
+      maximum: maybe(integer),
+      result: maybe(choice("win", "loss", "neither")),
+    }),
+  ),
   assists: maybe(flag),
   may: maybe(
     fields({
       act: list(action),
-      inputs: maybe(list(action)),
+      inputs: maybe(list(form)),
       refused: maybe(list(action)),
       needs: maybe(list(fields({ action, reason: string }))),
       undo: flag,
@@ -443,6 +741,9 @@ export const livingAnswers = {
   play_leave: turn,
   play_look: fields({
     ...view,
+    plot: maybe(land),
+    clip: maybe(string),
+    available: maybe(list(string)),
     look,
     roster: maybe(list(fields({ id: string, name: string, leader: flag, watching: maybe(flag) }))),
   }),

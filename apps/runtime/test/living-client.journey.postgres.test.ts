@@ -2,7 +2,8 @@
 // test-seconds: 16
 // test-claim: Two apps play a private living world to a shared win using the client and carry a player across.
 // test-reason: Guest play, perceptions and keeper decisions need the local Worker and PostgreSQL.
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -17,6 +18,7 @@ import { writePack } from "../../../packages/simulator/test/fixtures/winnability
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
+import { checkLivingTypes } from "./living-types.js";
 import { serving } from "./wickerfold-world.js";
 
 async function read<T>(result: Promise<LivingResult<T>>) {
@@ -34,15 +36,31 @@ it("wins the singing stone together through the living client", async ({ onTestF
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(fixture, worker, pack, join(work, "games"));
     await serve("provision", async (world) => {
-      async function app(name: string) {
+      async function connect(name: string) {
         const client = new Client({ name, version: "1.0.0" });
         onTestFinished(() => client.close());
         await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", world.origin)));
-        return new LivingWorldClient(client);
+        return client;
       }
-      const one = await app("one");
+      const app = async (name: string) => new LivingWorldClient(await connect(name));
+      const guide = await readFile(
+        new URL("../../../packages/client/release/README.md", import.meta.url),
+        "utf8",
+      );
+      expect(guide.match(/^## .+$/mu)?.[0]).toBe("## Start and play a living world");
+      expect(guide).not.toMatch(/private games?|start_game|resume_game|join_game/iu);
+      const example = guide.split("```ts\n")[1]!.split("```")[0]!;
+      const source = stripTypeScriptTypes(example);
+      const { firstTurn } = await import(`data:text/javascript,${encodeURIComponent(source)}`);
+      expect(await firstTurn(await app("reader"))).toMatchObject({
+        place: { id: "cave.hut" },
+        outcome: { status: "committed" },
+      });
+      const connection = await connect("one");
+      const one = new LivingWorldClient(connection);
       const two = await app("two");
       const first = await read(one.start());
+      await checkLivingTypes(connection, one, first.token);
       const id = first.world.worldId;
       const refused = await read(one.act(first.token, { action: { kind: "say", text: " " } }));
       expect(refused.outcome).toMatchObject({
@@ -84,7 +102,7 @@ it("wins the singing stone together through the living client", async ({ onTestF
         const reply = await read(app.act(token, { action }));
         expect(reply.outcome.status).toBe("committed");
       };
-      const go = (exit: string) => ({ kind: "go", exit });
+      const go = (exit: string): LivingAction => ({ kind: "go", exit });
       await act(one, ada.token, go("mouth"));
       const past = await read(one.recap(ada.token));
       expect(past.look.place.id).toBe("cave.mouth");
