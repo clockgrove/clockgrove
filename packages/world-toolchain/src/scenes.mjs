@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { runMedia } from "../../../apps/media-factory/runner.mjs";
 import { turnSnapshot } from "../../../apps/runtime/src/turn-radio.ts";
 import { pictureSettings } from "../../../infra/media-factory.ts";
-import { decodeAnswer } from "../../client/src/picture-view.ts";
+import { decodeAnswer } from "../../client/src/index.ts";
 import {
   DEFAULT_READER,
   PAINTING_RECIPE,
@@ -19,8 +19,15 @@ import { readPaintings, reportPaintings, savePainting } from "./shipped-scenes.m
 /** @typedef {import("../../contracts/src/painting.ts").PaintingScene} Scene */
 /** @typedef {{answer:ReturnType<typeof decodeAnswer>,scene:Scene,spaceId?:string}} Candidate */
 
-/** @param {string} pack @param {ReturnType<typeof pictureSettings>} settings @param {string} painter @param {string} [script] */
-export async function collectScenes(pack, { thingIds, pictureLookDigest }, painter, script) {
+/** @param {string} pack @param {ReturnType<typeof pictureSettings>} settings @param {string} painter @param {string} [script] @param {string} [launcher] */
+export async function collectScenes(
+  pack,
+  { thingIds, pictureLookDigest },
+  painter,
+  script,
+  launcher,
+  log = console.log,
+) {
   /** @type {Map<string,Candidate>} */
   const scenes = new Map();
   /** @param {unknown} raw @param {string} [spaceId] */
@@ -28,7 +35,7 @@ export async function collectScenes(pack, { thingIds, pictureLookDigest }, paint
     const answer = decodeAnswer(JSON.parse(JSON.stringify(raw)));
     const scene = paintingScene(answer, thingIds, "shipped");
     if (!scene) {
-      if (spaceId) console.log(spaceId, "dark for a newcomer");
+      if (spaceId) log(spaceId, "dark for a newcomer");
       return;
     }
     const key = await paintingKey(scene, pictureLookDigest, painter);
@@ -39,7 +46,7 @@ export async function collectScenes(pack, { thingIds, pictureLookDigest }, paint
   const loaded = await privateGameCommand(async ({ state, policy }) => {
     for (const turn of newcomerTurns(state, policy)) {
       if (turn.ok) await add(turn.answer, turn.spaceId);
-      else console.log(turn.spaceId, turn.reason);
+      else log(turn.spaceId, turn.reason);
     }
     return succeed(null);
   }).run({ "--pack": pack });
@@ -60,11 +67,12 @@ export async function collectScenes(pack, { thingIds, pictureLookDigest }, paint
         ...snapshot.view,
       });
       if (key && !recorded.has(key)) {
-        console.log("Recorded look", key);
+        log("Recorded look", key);
         recorded.add(key);
       }
     },
     script,
+    launcher,
   );
   return scenes;
 }
