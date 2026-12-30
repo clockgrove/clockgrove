@@ -14,8 +14,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
-import { availableParallelism, freemem } from "node:os";
+import { availableParallelism } from "node:os";
 import { join, relative } from "node:path";
+import { freeMemory } from "./free-memory.mjs";
 
 /** Decision: each unit keeps its last eight proofs, enough for a few branches sharing one ledger. */
 const PROOFS_PER_UNIT = 8;
@@ -258,10 +259,7 @@ export function recordProof(directory, id, digests, facts = {}) {
  * holds at MEMORY_PER_REPLAY each, whichever is fewer, and never more than `requested`.
  */
 export function replayLimit(requested = Number.POSITIVE_INFINITY) {
-  const memory =
-    typeof process.availableMemory === "function"
-      ? Math.min(freemem(), process.availableMemory())
-      : freemem();
+  const memory = freeMemory();
   const processors = availableParallelism();
   const byMemory = Math.floor(memory / MEMORY_PER_REPLAY);
   return {

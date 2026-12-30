@@ -138,6 +138,7 @@
         "$TURBO_ROOT$/scripts/product-eval/investigator.ts",
         "$TURBO_ROOT$/scripts/product-eval/player.ts",
         "$TURBO_ROOT$/scripts/product-eval/roles.ts",
+        "$TURBO_ROOT$/scripts/lib/free-memory.d.mts",
         "$TURBO_ROOT$/scripts/source-lists.d.mts",
         "$TURBO_ROOT$/scripts/test-tiers.d.mts",
         "$TURBO_ROOT$/scripts/test-timings-config.d.mts",

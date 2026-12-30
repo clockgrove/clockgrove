@@ -1,8 +1,9 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { availableParallelism, freemem } from "node:os";
+import { availableParallelism } from "node:os";
 import { relative } from "node:path";
 import { configDefaults, defineConfig } from "vitest/config";
 import { BaseSequencer, type TestSpecification } from "vitest/node";
+import { freeMemory } from "../../scripts/lib/free-memory.mjs";
 import { writeSourceLists } from "../../scripts/source-lists.mjs";
 import {
   outsideTier,
@@ -41,12 +42,12 @@ const holdsLocalWorlds = tiers
     Object.entries(tierList).some(
       ([file, { tier }]) => tier === 1 && named.some((argument) => argument.endsWith(file)),
     );
-// Four local worlds side by side peaked at 3.9 GB, their shared server and build included. A machine
-// that runs other work starts no more lanes than its available memory holds.
-const MEMORY_PER_LANE = 2 ** 30;
+// Twelve lanes of local worlds filled a 9 GB limit and timed out. A lane takes about half of this;
+// the other half is for the shared server and build, and for a command that runs beside the tests.
+const MEMORY_PER_LANE = 2 * 2 ** 30;
 const workers = Math.max(
   1,
-  Math.min(Math.floor(availableParallelism() / 2), Math.floor(freemem() / MEMORY_PER_LANE)),
+  Math.min(Math.floor(availableParallelism() / 2), Math.floor(freeMemory() / MEMORY_PER_LANE)),
 );
 
 // Files that take close to the per-file limit on their own run one at a time, after the rest
