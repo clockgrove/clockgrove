@@ -311,6 +311,8 @@ export async function authorizeRuntimePrincipal(
     !world.grants.some(
       (grant) =>
         grant === requiredGrant ||
+        (requiredGrant === "runtime:world-copy" &&
+          (grant === "runtime:world-command" || grant === "runtime:world-author")) ||
         (requiredGrant === "runtime:private-world-entry" && grant === "runtime:world-command"),
     )
   )

@@ -70,6 +70,7 @@ export type ForkFailurePoint = "barrier" | "snapshot" | "manifest";
 type Row = Readonly<Record<string, unknown>>;
 
 interface Fork {
+  readonly copyOnly: boolean;
   readonly request: ForkRequest;
   readonly context: TrustedExecutionContext;
   readonly commandId: string;
@@ -161,7 +162,42 @@ export class PostgreSqlTimelineForks {
     request: ForkRequest,
     options: { readonly failAt?: ForkFailurePoint } = {},
   ): Promise<ForkResult> {
-    const fork = authorize(context, decodeForkRequest(request));
+    return this.create(authorize(context, decodeForkRequest(request)), options);
+  }
+
+  /** An owner without inspector access can locate their own act by its command receipt. */
+  async copyPoint(context: TrustedExecutionContext, commandId: string): Promise<string> {
+    return withClientTransaction(this.client, { authorization: context }, async () => {
+      const { rows } = await this.client.query(
+        `SELECT journal_position::text AS position FROM clockgrove.events
+         WHERE (tenant_id,world_id,timeline_id,space_id,command_id,principal_id)=($1,$2,$3,$4,$6,$7)
+           AND privacy_class='public_scene' AND clockgrove.fork_point_owner($1,$2,$3,$4,$5)
+         ORDER BY journal_position LIMIT 1`,
+        [
+          context.tenantId,
+          context.worldId,
+          context.timelineId,
+          context.spaceId,
+          context.worldMembershipId,
+          commandId,
+          context.principalId,
+        ],
+      );
+      if (!rows.length) throw new AuthorizationRefusedError("owner command unavailable");
+      return (rows[0] as { position: string }).position;
+    });
+  }
+
+  /** The owner gets an address only. The cut and its private evidence stay inside storage. */
+  async openCopy(context: TrustedExecutionContext, request: ForkRequest) {
+    const fork = authorize(context, decodeForkRequest(request), true);
+    return (await this.create(fork, {})).branchTimelineId;
+  }
+
+  private async create(
+    fork: Fork,
+    options: { readonly failAt?: ForkFailurePoint },
+  ): Promise<ForkResult> {
     const prepared = await this.transaction(
       fork,
       async () => (await this.outcome(fork, false)) ?? (await this.prepare(fork, 1)),
@@ -476,6 +512,7 @@ export class PostgreSqlTimelineForks {
     requiredSlots: number,
   ): Promise<ForkRefusalCode | { readonly bound: number }> {
     const { tenantId, worldId, parentTimelineId } = fork.request;
+    await this.client.query("SELECT clockgrove.close_idle_copies($1,$2)", [tenantId, worldId]);
     const live = (
       await this.client.query(
         `SELECT timeline.kind = 'live' AND timeline.state = 'active'
@@ -758,9 +795,15 @@ export class PostgreSqlTimelineForks {
     if (prior !== undefined) return prior;
     const decisionId = await this.decide(fork, "allow");
     await this.client.query(
-      `INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id, kind, state, parent_timeline_id)
-         VALUES ($1, $2, $3, 'branch', 'active', $4)`,
-      [tenantId, worldId, fork.branchId, parentTimelineId],
+      `INSERT INTO clockgrove.timelines (tenant_id, world_id, timeline_id, kind, state, parent_timeline_id, copy_active_at)
+         VALUES ($1, $2, $3, 'branch', 'active', $4, CASE WHEN $5 THEN statement_timestamp() END)`,
+      [
+        tenantId,
+        worldId,
+        fork.branchId,
+        parentTimelineId,
+        fork.request.journalPosition !== undefined,
+      ],
     );
     if (failBeforeManifest) throw new Error("fork failed before its manifest");
     const manifestHash = forkManifestHash(manifest);
@@ -943,13 +986,14 @@ export class PostgreSqlTimelineForks {
     );
   }
 
-  /** Under the forking principal's own ceiling, which holds private_cognition (see `authorize`). */
+  /** Lock the live membership before any private read, including on retries. */
   private transaction<T>(fork: Fork, operation: () => Promise<T>): Promise<T> {
     return withClientTransaction(this.client, { authorization: fork.own }, async () => {
       if (fork.request.journalPosition !== undefined) {
         const { rows } = await this.client.query(
-          "SELECT 1 WHERE clockgrove.fork_point_owner($1,$2,$3,$4,$5)",
-          ownerScope(fork),
+          `SELECT 1 WHERE clockgrove.fork_point_owner($1,$2,$3,$4,$5)
+            AND ($6 OR ($2,$3) IN (SELECT * FROM clockgrove.runtime_private_timelines()))`,
+          [...ownerScope(fork), fork.copyOnly],
         );
         if (!rows.length)
           throw new AuthorizationRefusedError("historical fork requires a current owner");
@@ -969,16 +1013,23 @@ function ownerScope({ request, context }: Fork) {
   ];
 }
 
-function authorize(context: TrustedExecutionContext, request: ForkRequest): Fork {
+function authorize(context: TrustedExecutionContext, request: ForkRequest, copyOnly = false): Fork {
+  const author = context.grants.some((grant) => grant === FORK_AUTHOR_GRANT);
   if (
     context.tenantId !== request.tenantId ||
     context.worldId !== request.worldId ||
     context.timelineId !== request.parentTimelineId ||
-    context.worldMembershipId === undefined ||
-    !context.grants.some((grant) => grant === FORK_AUTHOR_GRANT) ||
-    // The cut and the manifest returned name cognitive events and belief revisions.
-    !context.privacyCeiling.allowedCategories.includes("private_cognition")
-  ) {
+    context.worldMembershipId === undefined
+  )
+    throw new AuthorizationRefusedError("forking requires a matching live membership");
+  if (copyOnly) {
+    if (
+      !request.journalPosition ||
+      request.modelCallLimit ||
+      (!author && !context.grants.some((grant) => grant === "runtime:world-command"))
+    )
+      throw new AuthorizationRefusedError("a copy requires a point and play authority");
+  } else if (!author || !context.privacyCeiling.allowedCategories.includes("private_cognition")) {
     throw new AuthorizationRefusedError(
       `forking needs a world membership with ${FORK_AUTHOR_GRANT} and a private_cognition ceiling on the live timeline`,
     );
@@ -986,10 +1037,11 @@ function authorize(context: TrustedExecutionContext, request: ForkRequest): Fork
   if (
     request.journalPosition !== undefined &&
     (!context.spaceId ||
-      !context.roles.some((role) => role === "owner") ||
       context.roles.some((role) => role === "actor") ||
-      !context.grants.some((grant) => grant === "runtime:world-inspect") ||
-      !context.privacyCeiling.allowedCategories.includes("public_scene"))
+      !context.privacyCeiling.allowedCategories.includes("public_scene") ||
+      (!copyOnly &&
+        (!context.roles.some((role) => role === "owner") ||
+          !context.grants.some((grant) => grant === "runtime:world-inspect"))))
   ) {
     throw new AuthorizationRefusedError("historical fork requires owner inspection authority");
   }
@@ -997,11 +1049,20 @@ function authorize(context: TrustedExecutionContext, request: ForkRequest): Fork
   const own: RuntimeAuthorizationContext = {
     tenantId: context.tenantId,
     principalId: context.principalId,
-    privacyCeiling: context.privacyCeiling,
+    // Snapshot and manifest storage need the private sidecar. The decision records
+    // the original caller's grants and ceiling, which also govern subsequent play.
+    privacyCeiling:
+      copyOnly && !context.privacyCeiling.allowedCategories.includes("private_cognition")
+        ? {
+            version: 1,
+            allowedCategories: [...context.privacyCeiling.allowedCategories, "private_cognition"],
+          }
+        : context.privacyCeiling,
     callerKind: context.callerKind,
     authentication: context.authentication,
   };
   return {
+    copyOnly,
     request,
     context,
     commandId,

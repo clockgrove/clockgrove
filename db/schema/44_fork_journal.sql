@@ -5,9 +5,12 @@ CREATE FUNCTION clockgrove.fork_journal_intact(t text,w text,tl text) RETURNS bo
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
 BEGIN
   IF clockgrove.runtime_can_access(t, 'private_cognition') IS NOT TRUE OR NOT EXISTS (
-    SELECT FROM clockgrove.world_memberships m
-     WHERE (m.tenant_id,m.world_id,m.timeline_id,m.principal_id) = (t,w,tl,clockgrove.runtime_principal_id())
-       AND 'runtime:world-author' = ANY(m.grants) AND clockgrove.membership_in_force(m)
+    WITH current_members AS (
+      SELECT m.grants,m.space_id,m.membership_id FROM clockgrove.world_memberships m
+       WHERE (m.tenant_id,m.world_id,m.timeline_id,m.principal_id) = (t,w,tl,clockgrove.runtime_principal_id())
+         AND clockgrove.membership_in_force(m))
+    SELECT FROM current_members WHERE 'runtime:world-author' = ANY(grants)
+       OR clockgrove.fork_point_owner(t,w,tl,space_id,membership_id)
   ) THEN RETURN false; END IF;
   RETURN NOT EXISTS (
     -- Visible events have a second immutable copy in the receipt. Private
