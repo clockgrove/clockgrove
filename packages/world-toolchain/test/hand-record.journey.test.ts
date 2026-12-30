@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1
+// test-reason: Its suite setup starts an installed package
 // test-seconds: 0.1
 // test-claim: The record of play by hand reads the response to its own call from an event stream, whatever else the stream carries.
 import { mkdtemp, readFile, rm } from "node:fs/promises";
