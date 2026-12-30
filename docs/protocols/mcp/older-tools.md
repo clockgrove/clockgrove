@@ -37,8 +37,6 @@ The private-game tools take `{gameId, token}` and answer as the
 [perceptions](../private-games/perceptions.md) `{position, cause, perception}` from a decimal position, or
 live without one.
 
-[word-budget]: # (340)
-
 ## Several acts in one call
 
 `shared_sequence {token, acts}` takes one to eight acts, each `{tool, …}` with that tool's own fields but the
@@ -52,5 +50,3 @@ the position that stopped them. Earlier acts stand. An act that is `waiting` kee
 A `pending` act with code `action-unknown` may have been done. Send only that act again, with its
 original `key`; without a key, look first, since repeating it could do it twice. The acts after it were
 never sent, so send them once it is `committed`.
-
-[word-budget]: # (150)

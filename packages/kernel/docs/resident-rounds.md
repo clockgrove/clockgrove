@@ -30,8 +30,6 @@ episode. With models off, guests can ask a question ending in `?` naming a thing
 The resident can describe admitted personal episodes and directly seen gifts
 using visitor names. Missed steps and other people's memories supply no answers.
 
-[word-budget]: # (230)
-
 A strike checks the same reach, matter, agreement and wear as a visitor blow.
 The private step carries the result or refusal. Only the cursor survives in
 round state. Drops and collapses can carry their own contact effects. Replay

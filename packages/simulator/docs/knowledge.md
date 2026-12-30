@@ -23,8 +23,6 @@ gives alternatives. Here the first answer follows from red and a print, or red,
 a sail and the log. The second needs the statement pier alone. Use distinct IDs
 for traces, stance claims and deductions. List only traces available to the player.
 
-[word-budget]: # (145)
-
 ## Reading the report
 
 Each claim lists its minimal true supports. Its `singles` point to individual replies
@@ -43,5 +41,3 @@ arbitrary conversation, changing history, movement, trace access or notebook val
 visited and rule expansion costs one step. If `complete` is false, `stoppedAt`
 names the interrupted phase. Lists are partial, supports may still shrink and
 unresolved claims are unknown. A probe's own completion flag covers asking alone.
-
-[word-budget]: # (185)

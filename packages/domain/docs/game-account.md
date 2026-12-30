@@ -19,5 +19,3 @@ of those players must have each entry in their own notebook when confirming. Onl
 confirmation returns `held`, one boolean. If a departure settles the vote, the game view shows
 `accountHeld`. A no allows another round. A yes lasts for this game.
 Use `{is:"account-held"}` in points or endings.
-
-[word-budget]: # (230)

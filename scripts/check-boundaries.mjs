@@ -1135,7 +1135,6 @@ function assertDocumentationLinkFixturesAreRejected() {
 
 function assertDocumentationPageFixturesAreRejected() {
   const opening = ["# Game", "", "See [news](game/news.md).", ""];
-  const budget = "[word-budget]: # (20)";
   const problemsIn = (...lines) => {
     const documents = new Map([
       ["docs/game.md", lines.join("\n")],
@@ -1145,7 +1144,7 @@ function assertDocumentationPageFixturesAreRejected() {
     ]);
     return documentationPageProblems(new Set(documents.keys()), (file) => documents.get(file));
   };
-  const problemsWith = (...list) => problemsIn(...opening, "## Pages", "", ...list, "", budget);
+  const problemsWith = (...list) => problemsIn(...opening, "## Pages", "", ...list);
   const acts = "- [Acts](game/acts.md)";
   const news = "- [News while away](game/news.md)";
   assert.deepEqual(problemsWith(acts, news), [], "a complete, sorted page list must pass");

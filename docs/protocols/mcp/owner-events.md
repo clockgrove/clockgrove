@@ -38,5 +38,3 @@ Model events read one `model_call_search` page/check in settlement order via `ev
   the child scope and original time, including elapsed idle periods between checks.
   Advance the SDK iterator after processing a batch before saving its cursor.
   Resume with identical arguments. Undo preserves occurrences until world expiry.
-
-[word-budget]: # (325)

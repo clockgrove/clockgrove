@@ -11,8 +11,6 @@ clockgrove pack make --pack <dir> --seed <n> --out <dir>
 clockgrove pack make --pack <dir> --record <made-world.json> --out <dir>
 ```
 
-[word-budget]: # (82)
-
 ## Making
 
 The seed is a nonnegative whole number. Every choice comes from one kernel
@@ -39,8 +37,6 @@ Layout version 1 keeps the original draws. The maker replaces the generator with
 
 The same pack, generator and seed always make the same files, byte for byte.
 
-[word-budget]: # (222)
-
 ## Checks
 
 A made world passes the checks an authored world passes, in order:
@@ -57,8 +53,6 @@ its refusal under `skipped` and tries the next seed, up to `attempts` seeds in a
 the command exits 1 with `NO_SOUND_WORLD` and `result.skipped`, and writes nothing. A generator pack
 that also holds a visitor policy or facts refuses `INVALID_GENERATOR_PACK`. One without a generator
 refuses `MISSING_GENERATOR`.
-
-[word-budget]: # (132)
 
 ## Record
 
@@ -81,13 +75,9 @@ when the pack's generator, the pack or the remade world differs. A record withou
 at `record`. Usage errors exit 2: neither or both of `--seed` and `--record` (`MALFORMED_VALUE`), and
 an existing `--out` (`OUT_EXISTS`).
 
-[word-budget]: # (224)
-
 ## Tower replay
 
 Maker 2 changes the pack and genesis hashes because play time, behavior and the game are part of the build.
 Player 1 still climbs with two to four `up` moves. The living game records a win at `arrival` and stops
 the private world. Blocked climbs report `TRAP` because the checker finds a reachable position without
 a route to the goal. The seed and move choices stay the same.
-
-[word-budget]: # (74)

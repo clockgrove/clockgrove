@@ -14,5 +14,3 @@ A missing, held or depleted allocation refuses admission.
 
 The admission records only physical placement for rule replay. The private
 `visitor.holding` fact records the assignment for recovery. Spent starts stay with the open game even after a seat is vacated.
-
-[word-budget]: # (160)

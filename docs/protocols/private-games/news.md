@@ -30,5 +30,3 @@ The engine's [delivery policy](../channels.md#governed-outbound-delivery) (`eval
 decides, with the agreement as its consent, so a signal in quiet hours is `delayed`. Ask again with
 the same `eventId` to settle it. If the agreement changed meanwhile it is refused for good, as
 `consent_changed`. Approved and delayed signals count toward `limit`; refused ones do not. Nothing sends signals yet.
-
-[word-budget]: # (384)

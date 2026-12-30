@@ -16,8 +16,6 @@ order: perishable arrival times (null exactly when empty), plant stage, growing 
 and collector integration. `ecology.state-matches-policy@1` is a precondition and post-state
 invariant of every command.
 
-[word-budget]: # (140)
-
 ## Closed world
 
 Genesis quantities are the declared initial inventory. A later increase needs one of:
@@ -43,8 +41,6 @@ are checked removals.
 - `resource.offer` and positive `object.create` inventory are refused (`resource.closed-world@1`,
   see [containment](containment.md)). Policy rules cannot declare unbacked creation.
 
-[word-budget]: # (142)
-
 ## Systems and ordering
 
 `world.advance` registers spoilage, weather-water and plant-growth systems through the catch-up
@@ -54,8 +50,6 @@ decisions. [Time](../../../docs/world-and-play.md#time) groups are indivisible. 
 `growth.integrated` and zero-delta weather integration are incidental events. Movement and portal
 commands run the same systems for time they pass
 ([spatial movement](spatial-movement.md#world-time-a-move-passes)).
-
-[word-budget]: # (73)
 
 ## Food
 
@@ -67,8 +61,6 @@ commands run the same systems for time they pass
 - `foodFreshnessBasisPoints` returns `floor(10000 × remaining / shelfLife)`, clamped to 0 to 10000,
   or null when empty. `resourceAvailability` is `available` or `unavailable`.
 - Water does not spoil.
-
-[word-budget]: # (79)
 
 ## Plant growth
 
@@ -94,8 +86,6 @@ plant's own food holder once, on entering the stage.
 - Reached stages never yield again; consumed food is not regenerated.
 - A `spoils: true` stage removes the plant's food on entry (`spoiled: {quantity}`, omitted at 0).
 
-[word-budget]: # (207)
-
 ## Water holders
 
 Optional `ecology.waterHolders` entries are `{objectId, capacity, catchment, evaporationPerHour}`.
@@ -120,8 +110,6 @@ Optional `ecology.waterHolders` entries are `{objectId, capacity, catchment, eva
 evaporationRemainder, integratedAt}`. Its reducer credits, debits and records integration
 atomically. Material water changes occur at their first due millisecond; other command boundaries
 may emit zero-delta incidental events.
-
-[word-budget]: # (197)
 
 ## Declared world processes
 
@@ -152,8 +140,6 @@ overflow simulation time.
 The runtime wakes for process deadlines through `next_process_due_at` (see the
 [runtime runbook](../../../docs/runbooks/runtime.md)).
 
-[word-budget]: # (216)
-
 ## Refusals
 
 Frozen, returned, never thrown.
@@ -171,8 +157,6 @@ Changed physical fixtures and scenario references are reviewed through the simul
 [reference review](../../simulator/docs/conformance.md#reviewing-a-changed-reference); a changed hash
 alone is not approval.
 
-[word-budget]: # (166)
-
 ## Plant damage and recovery
 
 A pack can declare damage on a plant object as a [surface channel](surfaces.md),
@@ -180,5 +164,3 @@ with an interaction that adds damage and a `growth` recovery driver that heals i
 during declared growing light bands. This damage does not reduce the plant stage
 or its finite food yield. The vegetation journey pins damage, recovery, finite
 yield and journal replay across live and bounded catch-up execution.
-
-[word-budget]: # (70)

@@ -21,5 +21,3 @@ The codes are as follows.
 | Expeditions | `confirm` |
 | Structures | `would-fall`: the act would bring parts down on the visitor or someone beside them. The journal keeps `{kind: "warned", action}`; the same act as their next goes ahead ([structures](../../../packages/simulator/docs/structures.md#the-warning)) |
 | Holdings | `needs-piece`, `not-held` |
-
-[word-budget]: # (233)

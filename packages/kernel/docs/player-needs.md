@@ -12,8 +12,6 @@ urgent thirst or work awaiting rest makes a player tired. Wet discomfort without
 A worn, held garment or an exposed fire in the room gives full protection, using the resident drying
 rate. Only declared clothing can be worn. Giving it up removes it.
 
-[word-budget]: # (155)
-
 ## Harm and care
 
 Critical health leaves illness until treated. A body at zero health is still alive. Record an injury
@@ -24,8 +22,6 @@ Treatment clears illness and reversible injury. It supplies neither food nor wat
 
 The latest cause of each current condition and the last treatment stay on the body. History belongs
 to the journal. Sight in the same lit room reveals signs. Only the declared know-how reveals causes.
-
-[word-budget]: # (120)
 
 ## Timed danger and recovery
 
@@ -46,8 +42,6 @@ Only full sight before recovery identifies the fallen player. Active cover scree
 The care fact records the room and resident witnesses for private perception replay. A
 resident who sees the fall remembers the player in a direct episode. A wake in another
 place produces no separate sight or sound of leaving.
-
-[word-budget]: # (159)
 
 ## Personal readings and relief
 
@@ -79,5 +73,3 @@ residents rises without the injury until everyone agrees.
 A live or following victim must also agree to harm while away. Reject the
 whole act on refusal. Zero still requires personal fatal confirmation.
 Keep changes private and project identities only through recognition.
-
-[word-budget]: # (127)

@@ -51,5 +51,3 @@ Never present a truncated or reconstructed source as canonical. If an artifact c
 - Would it be safe if published today?
 
 Routine original code needs no provenance note.
-
-[word-budget]: # (610)

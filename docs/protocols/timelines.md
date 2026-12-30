@@ -6,8 +6,6 @@
 | Tables | `clockgrove.timelines` (`db/schema/01_tenancy.sql`), `clockgrove.fork_manifests` (`db/schema/03_journal.sql`) |
 | Manifest schema version | 1 |
 
-[word-budget]: # (36)
-
 ## Timeline kinds
 
 - **`live`.** Each world's canonical history begins at birth. State, event, schedule and cognition reads carry its timeline.
@@ -16,8 +14,6 @@
 Branch IDs are opaque. Actor, object and space IDs persist across timelines. Actor addresses carry `timelineId` (`packages/contracts/src/actor-address.ts`).
 
 [Preview receipts, recipient access and controls](preview.md)
-
-[word-budget]: # (63)
 
 ## Forking
 
@@ -42,8 +38,6 @@ Branch IDs are opaque. Actor, object and space IDs persist across timelines. Act
 
   Failure leaves no active branch. Retries reuse committed live base snapshots.
 
-[word-budget]: # (138)
-
 ## Opening an earlier point
 
 Call `WorldClient.forkAt(credential, request, signal)` with the live browser scope,
@@ -63,8 +57,6 @@ Later commands and background work stay out. Current membership governs access. 
 returned branch as usual. A missing, unreadable, taken-back or incomplete point gives
 `fork_point_unavailable`.
 
-[word-budget]: # (162)
-
 ## The barrier
 
 The barrier locks live partition heads in `begin_command` order and existing perception cursors. Commands and cursor updates wait. One statement captures the cut. Snapshot and manifest writes follow lock release.
@@ -79,8 +71,6 @@ The barrier locks live partition heads in `begin_command` order and existing per
   [Runtime world commands](runtime-world-commands.md)
 - **Audit.** The manifest row stores the elapsed `barrier_pause_ms` and `pg_current_snapshot()`
   as `barrier_snapshot` for comparison with the journal.
-
-[word-budget]: # (145)
 
 ## The manifest
 
@@ -108,8 +98,6 @@ Manifest JSON encodes bigint counters as decimal strings and sorts lists by UTF-
 
 A world with no cognition records empty `cognitiveHeads` and `beliefRevisions`.
 
-[word-budget]: # (257)
-
 ## Verifying a branch's physical state
 
 `PostgreSqlBranchTimelines.verifyReplay` requires `runtime:world-inspect`. It checks the
@@ -131,8 +119,6 @@ perceptions, episodes and beliefs. Actor wakes, consolidation and automatic snap
 
 Cognitive histories, document versions and policy adoptions inherit the cut. Branch-local document paths shadow inherited paths.
 
-[word-budget]: # (220)
-
 ## Refusals
 
 | Code | When |
@@ -153,8 +139,6 @@ Cognitive histories, document versions and policy adoptions inherit the cut. Bra
 
 Rejected fork receipts retain the decision and reason for retries, except `fork_request_conflict`.
 
-[word-budget]: # (211)
-
 ## Writers and bounds
 
 - The forking principal commits its `runtime:world-author` decision, branch and immutable
@@ -166,5 +150,3 @@ Rejected fork receipts retain the decision and reason for retries, except `fork_
   replay end. Fork retries return `timeline_missing`. Authorized delivery replay and usage
   reconciliation preserve their original evidence. Live fork receipts and pinned snapshots survive.
   [Retention](../../db/retention.json)
-
-[word-budget]: # (130)
