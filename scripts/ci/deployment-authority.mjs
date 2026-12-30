@@ -287,7 +287,7 @@ export function verifyPlan(plan, config, stage, preservePublic) {
     }
     if (
       preservePublic &&
-      (change.address.startsWith("random_password.database[") ||
+      (change.address === 'random_password.database["runtime"]' ||
         change.address.startsWith("neon_role.database[") ||
         change.address.startsWith("neon_database.") ||
         change.address.startsWith("cloudflare_hyperdrive_config."))

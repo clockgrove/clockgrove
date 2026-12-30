@@ -47,7 +47,10 @@ export async function prepareDatabase({ source, destination, change, phase, work
 }
 
 export async function withReleaseLock(connectionString, operation) {
+  // The cross-deploy lock always lives in the primary database. The table
+  // locks must follow the live binding, which can point to either database.
   const client = new Client({ connectionString });
+  let writer;
   let lost = false;
   client.on("error", () => {
     lost = true;
@@ -60,8 +63,16 @@ export async function withReleaseLock(connectionString, operation) {
     );
     assert(result.rows[0].acquired, "another release holds the database");
     return await operation({
-      async freeze() {
-        await client.query(`DO $freeze$
+      async freeze(source) {
+        writer = new Client({
+          connectionString: databaseConnections({ owner: connectionString }, source).owner,
+        });
+        writer.on("error", () => {
+          lost = true;
+        });
+        await writer.connect();
+        await writer.query("BEGIN");
+        await writer.query(`DO $freeze$
           DECLARE item record;
           BEGIN
             FOR item IN SELECT schemaname, tablename FROM pg_tables
@@ -73,9 +84,11 @@ export async function withReleaseLock(connectionString, operation) {
       async verify() {
         assert(!lost, "database release lock lost");
         await client.query("SELECT 1");
+        await writer?.query("SELECT 1");
       },
     });
   } finally {
+    await writer?.end().catch(() => {});
     await client.end().catch(() => {});
   }
 }

@@ -1184,6 +1184,7 @@ export async function runDeployment() {
         ? roleConnections(priorCredentials, config, { migrationsOnly: true }).MIGRATION_DATABASE_URL
         : undefined;
       assert(!preservePublic || baseOwner, "serving database missing from owned state");
+      let undoRotation;
       const release = async (lock) => {
         const previous = preservePublic
           ? await servingWorker(config, env.CLOUDFLARE_API_TOKEN, inventory)
@@ -1250,8 +1251,45 @@ export async function runDeployment() {
           PGSSLROOTCERT: "system",
         };
         if (switchDatabase) {
-          if (change === "upgrade") await lock.freeze();
+          if (change === "upgrade") await lock.freeze(source);
           await prepareDatabase({ source, destination, change, phase, work, migrationEnv });
+        }
+        if (previous) {
+          // SQL login roles are project-wide. A deliberate reader password rotation
+          // must also be reversible if the grants commit and a later step fails.
+          const prior = restrictedRolePasswords(priorCredentials, config);
+          const readers = databaseConnections(roleConnections(priorCredentials, config), source);
+          await Promise.all(
+            Object.entries(readers)
+              .filter(([name]) => name !== "MIGRATION_DATABASE_URL")
+              .map(async ([name, connectionString]) => {
+                const client = new Client({ connectionString });
+                client.on("error", () => {});
+                try {
+                  await client.connect();
+                } catch {
+                  assert.fail(
+                    `serving ${name} credentials unavailable; check the pre-deploy state backup`,
+                  );
+                } finally {
+                  await client.end().catch(() => {});
+                }
+              }),
+          );
+          if (Object.keys(prior).some((key) => prior[key] !== rolePasswords[key])) {
+            undoRotation = async () => {
+              const restored = await stoppable(
+                "psql",
+                ["--no-psqlrc", "--set=ON_ERROR_STOP=1", "--single-transaction", "--file=-"],
+                {
+                  env: { ...migrationEnv, PGDATABASE: source },
+                  input: await deploymentRolesInput(prior),
+                  timeoutMs: tofuLimits.callSeconds * 1000,
+                },
+              );
+              assert(restored.status === 0, "serving role restoration failed");
+            };
+          }
         }
         const outcome = await deployDatabase({
           phase,
@@ -1264,6 +1302,8 @@ export async function runDeployment() {
           rolePasswords,
           migrationEnv,
         });
+        if (switchDatabase && change === "recreate")
+          output.log(`${target} database recreated in the inactive database (disposable data)`);
         output.log(`world: ${outcome}`);
         await apply("bindings");
         const hyperdrive = JSON.parse(
@@ -1384,8 +1424,15 @@ export async function runDeployment() {
         );
         result.status = "passed";
       };
-      if (baseOwner) await withReleaseLock(baseOwner, release);
-      else await release();
+      if (!baseOwner) return release();
+      await withReleaseLock(baseOwner, async (lock) => {
+        try {
+          await release(lock);
+        } catch (error) {
+          await undoRotation?.();
+          throw error;
+        }
+      });
     });
   } catch (error) {
     // A lock still held after a failed OpenTofu phase, or one stopped at its time limit, is named,

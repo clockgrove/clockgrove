@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 40
-// test-claim: Rolling back a published pack restores new starts and continues an earlier guest's private world.
+// test-claim: Rollback and failed deployment restore earlier guest play and new starts.
 // test-reason: Exercises the hosted Worker, its durable issuer and R2 across versions and PostgreSQL databases.
 import { randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -148,23 +148,45 @@ it.each(["rollback", "failed disposable deploy"])(
               `CREATE DATABASE ${destination} ${databaseCreateOptions}`,
             );
             try {
+              // biome-ignore format: @ts-expect-error covers only the next line.
               // @ts-expect-error -- repository-local JavaScript helper.
-              const { prepareDatabase, withReleaseLock } = await import(
-                "../../../scripts/ci/database-release.mjs"
-              );
+              const {prepareDatabase,withReleaseLock}=await import("../../../scripts/ci/database-release.mjs");
               const migrationEnv = { ...environment, PGDATABASE: destination };
               const result = { phases: [] };
               const phase = (name: string, command: string, args: string[], opts: object) =>
                 deploy.recordDeploymentPhase(result, {}, name, command, args, opts);
-              await withReleaseLock(admin.toString(), async () => {
-                await prepareDatabase({
-                  source,
-                  destination,
-                  change: "recreate",
-                  phase,
-                  work: root,
-                  migrationEnv,
-                });
+              // The serving DB may be the secondary after an earlier switch.
+              const primary = new URL(admin);
+              primary.pathname = destination;
+              const prepare = (change: string) =>
+                prepareDatabase({ source, destination, change, phase, work: root, migrationEnv });
+              await withReleaseLock(
+                primary.toString(),
+                async (lock: { freeze(name: string): Promise<void>; verify(): Promise<void> }) => {
+                  await lock.freeze(source);
+                  await prepare("upgrade");
+                  await lock.verify();
+                  expect(
+                    (
+                      await psqlQuery(
+                        tools,
+                        migrationEnv,
+                        `SELECT pack_version FROM clockgrove_birth.world_birth_states WHERE world_id = ${literal(world.worldId)}`,
+                      )
+                    ).trim(),
+                  ).toBe("8.0.0");
+                },
+              );
+              await sql("COMMENT ON SCHEMA clockgrove IS 'clockgrove baseline sha256:earlier'");
+              const change = await deploy.checkProvisioningCase({
+                connectionString: admin.toString(),
+                pack: await deploy.assertProvisionableWorld(join(root, "8.0.0")),
+                config: { disposableData: true },
+                target: "development",
+              });
+              expect(change).toBe("recreate");
+              await withReleaseLock(primary.toString(), async () => {
+                await prepare(change);
                 await applyMigrations(tools, migrationEnv);
                 database = destination;
                 const next = await publish("9.0.0");

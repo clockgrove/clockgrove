@@ -306,7 +306,7 @@ Passwords reach `psql` only on standard input ([`deployment-roles.mjs`](../../sc
 
 After fixture staging migration, the migrator applies [research grants](../../scripts/database/research-grants.sql) atomically. Deployment verifies effective privileges, forced RLS and migrator ownership before publication. Every world Worker receives a verified direct `GUEST_ADMISSION_DATABASE_URL`; only fixture staging’s also receives `MCP_SECRETS_DATABASE_URL` and `RESEARCH_EXECUTOR_DATABASE_URL`. Retirement destroys both passwords and their Neon project.
 
-**Rotating a generated password.** With the lock held and a backup taken, run `tofu state rm 'random_password.database["<key>"]'`, then deploy. A routed environment refuses changes to live database credentials. Retire its routing before rotating passwords this way.
+**Rotating a generated password.** With the lock held and a backup taken, run `tofu state rm 'random_password.database["<key>"]'`, then deploy. Reader connections fail until secret publication. The runtime key cannot rotate this way, because Hyperdrive carries its password. A failed release restores the prior reader passwords. Restore the pre-rotation state backup before attempting a new rotation.
 
 **Restricted roles** have no `neon_role`. Deployment rejects state containing one. `pnpm infra:state restore` rejects such backups when a corresponding generated password exists elsewhere.
 
