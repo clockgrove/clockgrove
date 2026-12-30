@@ -190,3 +190,90 @@ it("searches through the gallery to the tower with every trigger installed", asy
     },
   });
 });
+
+it("reads the crew's course in a rule and a game condition after the deciding vote", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "course-"));
+  onTestFinished(() => rm(cwd, { recursive: true, force: true }));
+  const source = await privateLighthouseSource();
+  const held = await buildHeldWorldSource();
+  const rising = held.manifest.rules[0]!;
+  const { path } = rising;
+  const rule = decodeResource(held.resources[path]!, path) as Json;
+  const bytes = encodeResource({
+    ...rule,
+    condition: {
+      op: "eq",
+      left: { op: "setting", settingId: "course" },
+      right: { op: "literal", type: "string", value: "mars" },
+    },
+  });
+  source.manifest.rules = [{ ...rising, sha256: await sha256Hex(bytes) }];
+  source.resources[path] = bytes;
+  await writePack(
+    cwd,
+    await editVisitorPolicy(source, (policy) => ({
+      ...policy,
+      livingOnly: true,
+      maximumPlayers: 2,
+      commons: {
+        quorum: 2,
+        settings: [
+          {
+            kind: "choice",
+            id: "course",
+            name: "Course",
+            initial: "moon",
+            options: [
+              { id: "moon", label: "Moon" },
+              { id: "mars", label: "Mars" },
+            ],
+          },
+        ],
+      },
+      games: [
+        {
+          id: "flight",
+          name: "Flight",
+          about: "Choose our course.",
+          players: { min: 1, max: 2 },
+          start: { on: "world" },
+          endings: [
+            {
+              id: "launched",
+              name: "Launched",
+              how: "Choose Mars.",
+              says: "On our way.",
+              result: "win",
+              when: { is: "setting", settingId: "course", optionId: "mars" },
+            },
+          ],
+        },
+      ],
+    })),
+  );
+  const world = await playWorld(cwd);
+  if (!world.ok) throw Error(world.error.message);
+  const first = await world.act(world.initial, 1, "visitor.join", {});
+  const joined = await world.act(first.position!, 2, "visitor.join", {});
+  const proposed = await world.act(joined.position!, 1, "visitor.commons", {
+    action: { kind: "propose", settingId: "course", optionId: "mars" },
+  });
+  expect(proposed.position?.document.state.commons?.settings).toEqual([
+    { settingId: "course", optionId: "moon" },
+  ]);
+  expect(proposed.position?.document.state.games?.ended).toEqual([]);
+  const pickup = { action: { kind: "pickup", objectId: "beacon.hammer" } };
+  const early = await world.act(proposed.position!, 1, "visitor.mobility", pickup);
+  expect(early.position?.document.state.weather.rainIntensity).toBe(0);
+  const voted = await world.act(proposed.position!, 2, "visitor.commons", {
+    action: { kind: "vote", proposalId: "proposal-1", choice: "yes" },
+  });
+  expect(voted.position?.document.state.commons?.settings).toEqual([
+    { settingId: "course", optionId: "mars" },
+  ]);
+  expect(voted.position?.document.state.games?.ended.map(({ ending }) => ending)).toEqual([
+    "launched",
+  ]);
+  const after = await world.act(voted.position!, 1, "visitor.mobility", pickup);
+  expect(after.position?.document.state.weather.rainIntensity).toBe(2000);
+});

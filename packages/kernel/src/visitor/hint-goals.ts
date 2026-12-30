@@ -116,6 +116,7 @@ export function perceivedGoal(
       }
       case "earned":
         return player.awarded.includes(c.point);
+      case "setting":
       case "elapsed":
       case "score":
         return true;

@@ -378,9 +378,9 @@ export type WorldStartRefusal =
   | "WORLD_LEFT";
 
 const START_REFUSALS: Readonly<Record<WorldStartRefusal, string>> = {
-  WORLD_LIMIT_REACHED: "You already keep as many worlds as this town allows one person.",
+  WORLD_LIMIT_REACHED: "You already keep as many worlds as this world allows one person.",
   WORLD_START_RULE_UNSET:
-    "This town's operator has not said how many worlds one person may keep, so none can start.",
+    "This world's operator has not said how many worlds one person may keep, so none can start.",
   TIME_NOT_OFFERED: "Time doesn't run that way in worlds started here. Leave out time.",
   WORLD_LEFT:
     "That key started a world you have since left for good. Use a new key to start another, or come back by a new invitation.",
@@ -427,7 +427,7 @@ export interface WorldStartRule {
 export interface KeptWorldStore {
   /** Commits a whole birth, or answers with the world an earlier start of the same case made. */
   start(input: WorldStart): Promise<ProvisionedWorld>;
-  /** Sets the tenant's rule; only an owner of the town world `worldId` may. */
+  /** Sets the tenant's rule; only an owner of the shared world `worldId` may. */
   configure(
     authorization: RuntimeAuthorizationContext,
     worldId: string,

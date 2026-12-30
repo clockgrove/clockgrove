@@ -255,11 +255,11 @@ const operationDescriptions: Partial<Record<WorldMcpOperationTool, string>> = {
   world_close_copy:
     "Close a copy permanently. Supply the live scope and the copy’s timelineId as branchTimelineId.",
   world_start:
-    "Start a world of your own from the pack of the town the scope names. The same key answers the same world. `time`, where the pack leaves it to you, is `own` (it runs by itself) or `play` (it moves only as you act). The answer's `world` is its scope for every other tool, and `invitation` lets others in to play. Supply key for a new start. For restart or give-up, pass operation and privateWorldId instead. Ask the returned question before repeating with confirmation. Friends each confirm restart before the keeper completes it.",
+    "Start a world of your own from the pack of the shared world the scope names. The same key answers the same world. `time`, where the pack leaves it to you, is `own` (it runs by itself) or `play` (it moves only as you act). The answer's `world` is its scope for every other tool, and `invitation` lets others in to play. Supply key for a new start. For restart or give-up, pass operation and privateWorldId instead. Ask the returned question before repeating with confirmation. Friends each confirm restart before the keeper completes it.",
   world_enter:
-    "Enter a private world by its invitation, or by privateWorldId when it is yours, open to anyone, or one you were let into. The scope names the town. On a play invitation, ask the player skipQuestion and pass their answer as allowSkip on visitor.join.",
+    "Enter a private world by its invitation, or by privateWorldId when it is yours, open to anyone, or one you were let into. The scope names the shared world. On a play invitation, ask the player skipQuestion and pass their answer as allowSkip on visitor.join.",
   play_remove:
-    "Remove another player, or someone who only watches, by persona id. Only the leader of a private world or the owner of a town may do so. The player leaves their belongings behind and existing invitations expire.",
+    "Remove another player, or someone who only watches, by persona id. Only the leader of a private world or the owner of a shared world may do so. The player leaves their belongings behind and existing invitations expire.",
   world_invite:
     "Invite people to the world you lead to play (default) or watch until validUntil (UTC). Each invitation stays open independently. Set singleUse for one admission. To readmit a removed player, pass their persona id as personId for a single-use play invitation only they can use. Set withdraw to end all invitations of this kind.",
 };
@@ -326,6 +326,11 @@ export async function handleWorldMcpRequest(
   } catch (error) {
     return mcpBodyRefusal(error);
   }
+  const play =
+    subscriber &&
+    application.play &&
+    memberPlay(application.play, subscriber.principalId, credential, new URL(request.url).origin);
+  const features = await play?.discover(body);
   const manage = application.manageWebhook;
   const webhook =
     manage && subscriber
@@ -358,15 +363,6 @@ export async function handleWorldMcpRequest(
           },
         );
       }
-      const play =
-        subscriber &&
-        application.play &&
-        memberPlay(
-          application.play,
-          subscriber.principalId,
-          credential,
-          new URL(request.url).origin,
-        );
       for (const name of WORLD_MCP_OPERATION_TOOLS) {
         const remove = name === "play_remove" && play;
         server.registerTool(
@@ -424,7 +420,7 @@ export async function handleWorldMcpRequest(
           },
         );
       }
-      play?.register(server, fail, sent);
+      play?.register(server, fail, sent, features);
       registerMediaTools(server, { application, credential, fail, sent });
       server.registerTool(
         "command_submit",

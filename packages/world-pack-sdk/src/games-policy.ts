@@ -74,6 +74,7 @@ export function parseGames(
   tell: Report = fail,
   ways: ReadonlySet<string> = new Set(),
   uses: readonly NamedUse[] = [],
+  settings: NonNullable<GameReader["settings"]> = new Map(),
 ): readonly GameDeclaration[] {
   // Each game's faults are told through its own report, which marks that game.
   let report = tell;
@@ -113,6 +114,7 @@ export function parseGames(
     spaces,
     things,
     sounds,
+    settings,
     ways,
     uses: new Map(uses.map((use) => [use.name, use])),
     pieces: (id) =>

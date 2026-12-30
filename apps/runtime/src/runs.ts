@@ -207,7 +207,7 @@ export class PostgreSqlRunInspector {
     return this.read(input, context, async (authorization) => {
       const roles = context.roles.map(String);
       if (!roles.includes("owner") || roles.includes("actor"))
-        throw new AuthorizationRefusedError("town owner required");
+        throw new AuthorizationRefusedError("world owner required");
       await inspectionSpaces(this.client, reader, authorization, input.scope);
       return queryOwnerWorlds(this.client, authorization, input);
     });

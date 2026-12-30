@@ -2102,8 +2102,13 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
   );
   const spaceEntries = parsedSpaces.map((item) => item.space);
   const spaceByKey = new Map(spaceEntries.map((item) => [commandKey(item.id, item.version), item]));
+  const settingIds =
+    (visitorPolicySeen && !visitorPolicy) ||
+    (visitorPolicy && unreadIn(visitorPolicy).has("commons"))
+      ? undefined
+      : new Set(visitorPolicy?.commons?.settings.map(({ id }) => id));
   const ruleList = checkedEntries(rules, (item) => ({
-    rule: parseRule(decode(item), item.entry, item.loc, ports.commandCatalog),
+    rule: parseRule(decode(item), item.entry, item.loc, ports.commandCatalog, settingIds),
     entry: item.entry,
     loc: item.loc,
   })).sort(

@@ -36,6 +36,7 @@ export function checkActRules(
     {
       time: state.simulationTime,
       visitors: act.locked.visitorListeners ?? [],
+      commons: state.commons,
       elements: state.elements,
       thing,
       ...(state.privateHoldings && { holdings: state.privateHoldings }),

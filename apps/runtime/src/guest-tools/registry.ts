@@ -7,6 +7,8 @@ import type { Claim, SharedPlay } from "./shared-play.js";
 /** What every guest tool registers with: one exchange's server and the guest's game and shared play. */
 export interface GuestToolContext extends PrivateAnswers {
   readonly server: McpServer;
+  /** Discovery is scoped to the published pack. Calls use the full validator and authorize per token. */
+  readonly sharedFeatures?: ReadonlySet<string> | undefined;
   readonly fail: (text: string) => void;
   /** One `/v1/private-games` request on this world, as the guest `token`. */
   readonly call: (path: string, token: string | undefined, init?: RequestInit) => Promise<Response>;
