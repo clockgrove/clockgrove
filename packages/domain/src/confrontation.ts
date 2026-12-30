@@ -173,17 +173,11 @@ export function confrontationDisagreement(
     return state.confrontations === undefined && state.confrontationMemories === undefined
       ? undefined
       : "state.confrontations";
-  if (
-    !state.confrontations ||
-    !state.confrontationMemories ||
-    state.confrontations.length !== policy.confrontations.length
-  )
+  if (!state.confrontations || state.confrontations.length !== policy.confrontations.length)
     return "state.confrontations";
-  if (
-    state.confrontationMemories.some(
-      (memory) => !policy.confrontations!.some((d) => d.id === memory.id),
-    )
-  )
+  // Private, so a stored partition leaves them out.
+  const memories = state.confrontationMemories ?? [];
+  if (memories.some((memory) => !policy.confrontations!.some((d) => d.id === memory.id)))
     return "state.confrontationMemories";
   const hasNeeds = (id: ObjectId) =>
     index ? index.hasNeeds(id) : findEntity(state.entities, id)?.needs !== undefined;
@@ -216,7 +210,7 @@ export function confrontationDisagreement(
       )
         return "policy.confrontations";
     }
-    const memory = state.confrontationMemories.find((m) => m.id === declaration.id);
+    const memory = memories.find((m) => m.id === declaration.id);
     if (progress.phase === "win" || progress.phase === "lose") {
       if (
         memory?.residentId !== declaration.residentId ||

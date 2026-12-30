@@ -1,5 +1,10 @@
 import { MAX_CONVERSATION_TEXT_OCTETS } from "@clockgrove/contracts";
-import { encodeResource, NAMED_RANDOM_ALGORITHM } from "@clockgrove/world-pack-sdk";
+import { MAX_GAME_POINTS, visitorNameKey } from "@clockgrove/domain";
+import {
+  encodeResource,
+  NAMED_RANDOM_ALGORITHM,
+  VISITOR_POLICY_TYPE,
+} from "@clockgrove/world-pack-sdk";
 import type { NamedBrief } from "./commands/brief.js";
 import { ports } from "./ports.js";
 
@@ -76,6 +81,82 @@ export const briefWellbeing = {
     urgentThirst: 10000,
   },
 };
+
+/** What a game tells its players holds at most 512 UTF-16 code units. */
+const told = (words: string) => personalityChunks(words)[0]?.trim() ?? "";
+
+/** An ID's words with a capital, as in "Tide table" for `beacon.tide-table`. */
+function readable(id: string) {
+  const words = id.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** The map, its things and, where the quest cues or wakes any, a game of examining them. */
+function visitorPolicy(brief: NamedBrief) {
+  const name = brief.name.trim() || "World";
+  const about = brief.pitch.trim() || name;
+  const taken = new Set([visitorNameKey(name)]);
+  // Names that differ only as a visitor would type them alike are refused, so each is distinct.
+  const named = (id: string, kind: string) => {
+    const base = readable(id) || id.trim() || kind;
+    const last = readable(id.split(".").at(-1)!);
+    for (let count = 0; ; count++) {
+      const choice = [last || base, base][count] ?? `${base} ${count}`;
+      const key = visitorNameKey(choice);
+      if (taken.has(key)) continue;
+      taken.add(key);
+      return choice;
+    }
+  };
+  const things = new Map<string, string>();
+  const entity = (thing: { id: string; sentence: string }, id: string, kind: string) => {
+    things.set(thing.id, id);
+    const label = named(thing.id, kind);
+    return { id, name: label, description: thing.sentence.trim() || `${label} is here.` };
+  };
+  const entities = [
+    ...brief.actors.map((entry, index) => entity(entry, actorId(index), "Resident")),
+    ...brief.landmarks.map((entry, index) => entity(entry, landmarkId(index), "Landmark")),
+  ];
+  const points = [...new Set(brief.quest.flatMap(({ cues, wakes }) => [...cues, ...wakes]))]
+    .slice(0, MAX_GAME_POINTS)
+    .map((id) => things.get(id)!)
+    .map((thing) => ({ id: thing, when: { is: "acted", act: "examine", thing }, worth: 1 }));
+  const chapters = brief.quest.map(({ when }) => when.trim()).filter(Boolean);
+  return {
+    type: VISITOR_POLICY_TYPE,
+    schemaVersion: 1,
+    livingOnly: true,
+    sharedGuests: true,
+    entrySpaceId: SPACE,
+    spaces: [{ id: SPACE, name, description: about, exits: [] }],
+    entities,
+    ...(points.length && {
+      maximumPlayers: 1,
+      games: [
+        {
+          id: "quest",
+          name: told(name),
+          about: told(about),
+          space: SPACE,
+          players: { min: 1, max: 1 },
+          start: { on: "world" },
+          score: { name: "Points", points, maximum: points.length },
+          endings: [
+            {
+              id: "complete",
+              name: "Quest complete",
+              how: told(chapters.join(" ")) || told(about),
+              says: told(chapters.at(-1) ?? "") || "The quest is complete.",
+              result: "win",
+              when: { is: "score", atLeast: points.length },
+            },
+          ],
+        },
+      ],
+    }),
+  };
+}
 
 export async function briefPack(brief: NamedBrief) {
   const dimensions = brief.view.dimension === "2d" ? 2 : 3;
@@ -198,6 +279,8 @@ export async function briefPack(brief: NamedBrief) {
   });
   await add("policies", "brief.clock", {
     type: "clockgrove.clock-policy",
+    // Time still runs on its own unless whoever starts a private world picks play.
+    time: "either",
     epoch: 0n,
     wallEpoch: "2026-01-01T00:00:00.000Z",
     simulationMillisecondsPerWallMillisecond: 1,
@@ -252,6 +335,7 @@ export async function briefPack(brief: NamedBrief) {
       },
     },
   });
+  await add("policies", "brief.visitors", visitorPolicy(brief));
   if (encounters)
     await add("policies", "brief.perception", {
       type: "clockgrove.perception-policy",

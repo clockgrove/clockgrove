@@ -205,6 +205,24 @@ wake. Generation pins the clock policy, named random streams, seed
 commands and `expectedSeedProjectionHash`, and records the scenario reference for conformance.
 Map reachability, collision clearance and emitter coverage checks remain a separate step.
 
+### The generated world
+
+The pack is also a [living world](../../../docs/world-and-play.md#game) that guests enter: its
+[visitor policy](../../world-pack-sdk/docs/visitors.md) has the map as its one place, named and
+described by the brief's `name` and `pitch`, and the actors and landmarks as its things. A thing is
+named from the last part of its ID (`beacon.tide-table` is "Tide table"), from the whole ID where
+that name is taken, and with a number where both are. Its `sentence` describes it.
+
+A quest that cues a landmark or wakes an actor becomes a solo game that starts with the world. Each
+distinct cued landmark and woken actor is a point, earned by examining it, up to the 32 points a
+game may have; earning all of them wins, and the world goes on. The chapters' `when` text says how
+to win and the last one is told at the end, each cut to 512 UTF-16 code units. Without such a
+chapter the world has no game. The generator writes no hints and hides nothing.
+
+The clock policy's [`time`](../../../docs/protocols/time-with-play.md#which-worlds-have-it) is
+`either`: time runs on its own, as in the in-page host, unless whoever starts a private world picks
+play. `pack winnability --pack <dir> --game quest --search win` plays the game.
+
 ### Generator ownership and hand edits
 
 The generator owns the initial layout, generated identities and resource references, landmark

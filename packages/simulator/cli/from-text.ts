@@ -1,5 +1,14 @@
-import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { constants, tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import {
   BEHAVIOR_POLICY_TYPE,
   buildWorldPack,
@@ -23,14 +32,66 @@ function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+type Files = Readonly<Record<string, Uint8Array>>;
+
+function writeFiles(directory: string, files: Files) {
+  for (const [path, data] of Object.entries(files)) {
+    const file = join(directory, path);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, data, { flag: "wx" });
+  }
+}
+
+/**
+ * Saves a finished pack at `out`, a new path, or leaves nothing behind: neither part of the pack
+ * nor a parent directory made for it. Synchronous, so no signal handler runs halfway.
+ */
+export function savePack(out: string, files: Files): void {
+  const parent = dirname(resolve(out));
+  const made: string[] = [];
+  for (let path = parent; !existsSync(path); path = dirname(path)) made.push(path);
+  let staging: string | undefined;
+  try {
+    mkdirSync(parent, { recursive: true });
+    staging = mkdtempSync(join(parent, ".pack-"));
+    writeFiles(staging, files);
+    renameSync(staging, out);
+  } catch (error) {
+    if (staging !== undefined) rmSync(staging, { recursive: true, force: true });
+    for (const path of made)
+      try {
+        rmdirSync(path);
+      } catch {
+        // Never made, or already in use by someone else.
+      }
+    throw error;
+  }
+}
+
 async function textSource(value: unknown) {
-  if (!record(value) || typeof value.id !== "string" || Object.keys(value).length !== 4)
+  const known = ["id", "policy", "placements", "presentation", "economy", "facts"];
+  if (
+    !record(value) ||
+    typeof value.id !== "string" ||
+    Object.keys(value).some((key) => !known.includes(key))
+  )
     throw new WorldPackError(
       "invalid-input",
       "--brief",
-      "expected id, policy, placements and presentation",
+      "expected id, policy, placements, presentation and optionally economy and facts",
     );
-  const { id, placements, presentation } = value;
+  const { id, placements, presentation, economy = {}, facts } = value;
+  if (
+    !record(economy) ||
+    Object.keys(economy).some((key) => !["kinds", "amounts", "shops"].includes(key)) ||
+    !record(economy.amounts ?? {})
+  )
+    throw new WorldPackError(
+      "invalid-input",
+      "economy",
+      "expected kinds, amounts by entity and optionally shops",
+    );
+  const amounts = new Map(Object.entries((economy.amounts ?? {}) as Record<string, unknown>));
   if (
     !record(presentation) ||
     Object.keys(presentation).length !== 2 ||
@@ -82,6 +143,10 @@ async function textSource(value: unknown) {
   if (!record(placements) || Object.keys(placements).length !== policy.entities.length)
     throw new WorldPackError("invalid-input", "placements", "place each entity exactly once");
 
+  for (const entity of amounts.keys())
+    if (!policy.entities.some((item) => item.id === entity))
+      throw new WorldPackError("invalid-input", `economy.amounts.${entity}`, "expected an entity");
+
   const resources: Record<string, Uint8Array> = {};
   async function add(path: string, id: string, data: unknown) {
     const bytes = encodeResource(data);
@@ -118,6 +183,7 @@ async function textSource(value: unknown) {
           ...(movable &&
             !manner &&
             component("clockgrove.containment", { kind: "object", capacity: 1 })),
+          ...(amounts.has(id) && component("clockgrove.resource", amounts.get(id))),
           // Text props use a nonbreaking, middle-weight body for ordinary tool interactions.
           ...((toolUses || targetUses) &&
             component("clockgrove.physics", {
@@ -187,6 +253,8 @@ async function textSource(value: unknown) {
         hungerWeight: 5000,
         shelterWeight: 5000,
         ...(policy.playerNeeds && briefWellbeing),
+        ...(economy.kinds !== undefined && { amounts: { schemaVersion: 1, kinds: economy.kinds } }),
+        ...(economy.shops !== undefined && { shops: economy.shops }),
       },
     }),
     await add("policies/visitors.json", "text.visitors", visitor),
@@ -209,6 +277,7 @@ async function textSource(value: unknown) {
     assets: [],
     migrations: [],
     seedCommands: [],
+    ...(facts !== undefined && { facts }),
     // Use the same pinned starting stream as the visual brief generator.
     randomStreams: [
       {
@@ -242,6 +311,11 @@ export const fromText = (check: CommandSpec["run"]): CommandSpec => ({
       if (await pathExists(out)) return exists();
       const bytes = await readBytes(optionValue(options, "--brief"));
       let staging: string | undefined;
+      const discard = () => staging && rmSync(staging, { recursive: true, force: true });
+      const interrupted = (signal: NodeJS.Signals) => {
+        discard();
+        process.exit(128 + constants.signals[signal]);
+      };
       try {
         const { gameId, source, presentation } = await textSource(decodeResource(bytes, "--brief"));
         const preview = await previewSeedProjection(source, ports);
@@ -276,8 +350,6 @@ export const fromText = (check: CommandSpec["run"]): CommandSpec => ({
             path: "scenario.assertions",
             message: "the opening clock did not start at the pack epoch",
           });
-        await mkdir(dirname(out), { recursive: true });
-        staging = await mkdtemp(join(dirname(out), ".text-"));
         const files = {
           "manifest.json": encodeResource(source.manifest),
           "presentation.json": encodeResource(presentation),
@@ -287,11 +359,10 @@ export const fromText = (check: CommandSpec["run"]): CommandSpec => ({
             Object.entries(source.resources).map(([path, bytes]) => [`resources/${path}`, bytes]),
           ),
         };
-        for (const [path, data] of Object.entries(files)) {
-          const file = join(staging, path);
-          await mkdir(dirname(file), { recursive: true });
-          await writeFile(file, data);
-        }
+        // The draft's hidden words are in these files, so no interruption may leave them behind.
+        for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, interrupted);
+        staging = mkdtempSync(join(tmpdir(), "clockgrove-text-"));
+        writeFiles(staging, files);
         const checked = await check({
           "--pack": staging,
           "--game": gameId,
@@ -299,8 +370,7 @@ export const fromText = (check: CommandSpec["run"]): CommandSpec => ({
         });
         if (checked.status !== "ok") return checked;
         if (await pathExists(out)) return exists();
-        await rename(staging, out);
-        staging = undefined;
+        savePack(out, files);
         return checked;
       } catch (error) {
         if (error instanceof WorldPackError) return failed(error);
@@ -308,7 +378,8 @@ export const fromText = (check: CommandSpec["run"]): CommandSpec => ({
           return usage("OUT_UNWRITABLE", "--out", "the output directory cannot be created");
         throw error;
       } finally {
-        if (staging !== undefined) await rm(staging, { recursive: true, force: true });
+        discard();
+        for (const signal of ["SIGINT", "SIGTERM"] as const) process.off(signal, interrupted);
       }
     }),
 });

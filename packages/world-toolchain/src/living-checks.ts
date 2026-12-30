@@ -425,8 +425,17 @@ async function check(
     }
   }
   let attempts = 0;
-  // Map iteration picks up newly admitted worlds in breadth-first order.
-  search: for (const [from, position] of pending) {
+  /** Oldest first, except that a search for one win goes on from the most points earned. */
+  function* unexplored() {
+    while (pending.size) {
+      let [next] = pending.keys();
+      if (witness)
+        for (const index of pending.keys())
+          if (visits[index]!.awarded.length > visits[next!]!.awarded.length) next = index;
+      yield [next!, pending.get(next!)!] as const;
+    }
+  }
+  search: for (const [from, position] of unexplored()) {
     if (stopped || (witness && foundWin)) break;
     pending.delete(from);
     if (plan && visits.length >= limit) {

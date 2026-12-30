@@ -253,6 +253,8 @@ it("builds a 3d scene with no landmarks or quest and separately scoped player ID
   expect(built.run.exitCode, Buffer.from(built.run.stdout).toString()).toBe(0);
   const map = JSON.parse(await readFile(join(out, "map.json"), "utf8"));
   expect(map.places).toEqual([]);
+  const policy = JSON.parse(await readFile(join(out, "resources/policies/3.json"), "utf8"));
+  expect(policy).not.toHaveProperty("games");
 });
 
 it("generates well-formed Personality strings within UTF-16 bounds", async () => {
