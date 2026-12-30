@@ -1,6 +1,6 @@
 import type { ObjectId, SimTimeMs } from "@clockgrove/contracts";
-
 import { DomainValidationError } from "../actor-process.js";
+import { type Attempt, stopAtFirst, together } from "../faults.js";
 import type { SurfaceRainSettlement } from "../surface.js";
 
 /** Versioned, optional world-behavior policy record; both cycles are anchored at simulation time 0. */
@@ -102,6 +102,7 @@ function exactObject(
   keys: readonly string[],
   path: string,
   optional: readonly string[] = [],
+  attempt: Attempt = stopAtFirst,
 ): Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value))
     return fail(path, "expected an object");
@@ -110,14 +111,17 @@ function exactObject(
     return fail(path, "expected a plain object");
   const descriptors = Object.getOwnPropertyDescriptors(value);
   for (const key of Reflect.ownKeys(descriptors)) {
-    if (typeof key !== "string" || !(keys.includes(key) || optional.includes(key)))
-      return fail(`${path}.${String(key)}`, "unknown field");
+    if (typeof key !== "string" || !(keys.includes(key) || optional.includes(key))) {
+      attempt(() => fail(`${path}.${String(key)}`, "unknown field"));
+      continue;
+    }
     const descriptor = descriptors[key]!;
     if (!("value" in descriptor)) return fail(`${path}.${key}`, "accessors are not data");
-    if (descriptor.value === undefined) return fail(`${path}.${key}`, "undefined is not data");
+    if (descriptor.value === undefined)
+      attempt(() => fail(`${path}.${key}`, "undefined is not data"));
   }
   for (const key of keys)
-    if (!Object.hasOwn(descriptors, key)) return fail(`${path}.${key}`, "missing field");
+    if (!Object.hasOwn(descriptors, key)) attempt(() => fail(`${path}.${key}`, "missing field"));
   return value as Record<string, unknown>;
 }
 
@@ -168,6 +172,10 @@ export function validateEnvironmentPolicy(
   value: unknown,
   path = "policy.environment",
 ): asserts value is EnvironmentPolicy {
+  together<void>((attempt) => checkPolicy(value, path, attempt));
+}
+
+function checkPolicy(value: unknown, path: string, attempt: Attempt): void {
   const root = exactObject(
     value,
     [
@@ -180,39 +188,49 @@ export function validateEnvironmentPolicy(
     ],
     path,
     ["shelterReflexThreshold"],
+    attempt,
   );
   if (root.schemaVersion !== ENVIRONMENT_POLICY_VERSION)
-    fail(`${path}.schemaVersion`, "unsupported environment schema version");
-  const dayLength = duration(root.dayLengthMs, `${path}.dayLengthMs`);
-  const phases = entries(root.phases, `${path}.phases`);
+    attempt(() => fail(`${path}.schemaVersion`, "unsupported environment schema version"));
+  const dayLength = attempt(() => duration(root.dayLengthMs, `${path}.dayLengthMs`));
+  const phases = attempt(() => entries(root.phases, `${path}.phases`)) ?? [];
   const names = new Set<string>();
   let previous = -1n;
-  for (const [index, entry] of phases.entries()) {
-    const at = `${path}.phases[${index}]`;
-    const phase = exactObject(entry, ["name", "startMs", "lightBand"], at);
-    const phaseName = name(phase.name, `${at}.name`);
-    if (names.has(phaseName)) fail(`${at}.name`, "phase names must be unique");
-    names.add(phaseName);
-    name(phase.lightBand, `${at}.lightBand`);
-    const start = phase.startMs;
-    if (typeof start !== "bigint" || start < 0n || start >= dayLength)
-      fail(`${at}.startMs`, "expected a bigint start offset below the day length");
-    if (index === 0 && start !== 0n) fail(`${at}.startMs`, "the first phase must start at 0");
-    if (start <= previous) fail(`${at}.startMs`, "phase starts must strictly increase");
-    previous = start;
-  }
-  const segments = entries(root.weatherSegments, `${path}.weatherSegments`);
-  for (const [index, entry] of segments.entries()) {
-    const at = `${path}.weatherSegments[${index}]`;
-    const segment = exactObject(entry, ["durationMs", "rainIntensity", "temperatureBand"], at);
-    duration(segment.durationMs, `${at}.durationMs`);
-    basisPoints(segment.rainIntensity, `${at}.rainIntensity`, 0);
-    name(segment.temperatureBand, `${at}.temperatureBand`);
-  }
-  basisPoints(root.wetThreshold, `${path}.wetThreshold`, 1);
-  basisPoints(root.discomfortThreshold, `${path}.discomfortThreshold`, 1);
-  if (Object.hasOwn(root, "shelterReflexThreshold"))
-    basisPoints(root.shelterReflexThreshold, `${path}.shelterReflexThreshold`, 1);
+  for (const [index, entry] of phases.entries())
+    attempt(() => {
+      const at = `${path}.phases[${index}]`;
+      const phase = exactObject(entry, ["name", "startMs", "lightBand"], at, [], attempt);
+      const phaseName = attempt(() => name(phase.name, `${at}.name`));
+      if (phaseName !== undefined && names.has(phaseName))
+        attempt(() => fail(`${at}.name`, "phase names must be unique"));
+      if (phaseName !== undefined) names.add(phaseName);
+      attempt(() => name(phase.lightBand, `${at}.lightBand`));
+      const start = phase.startMs;
+      if (
+        typeof start !== "bigint" ||
+        start < 0n ||
+        (dayLength !== undefined && start >= dayLength)
+      )
+        return fail(`${at}.startMs`, "expected a bigint start offset below the day length");
+      const before = previous;
+      previous = start;
+      if (index === 0 && start !== 0n) fail(`${at}.startMs`, "the first phase must start at 0");
+      if (start <= before) fail(`${at}.startMs`, "phase starts must strictly increase");
+    });
+  const segments = attempt(() => entries(root.weatherSegments, `${path}.weatherSegments`)) ?? [];
+  for (const [index, entry] of segments.entries())
+    attempt(() => {
+      const at = `${path}.weatherSegments[${index}]`;
+      const fields = ["durationMs", "rainIntensity", "temperatureBand"];
+      const segment = exactObject(entry, fields, at, [], attempt);
+      attempt(() => duration(segment.durationMs, `${at}.durationMs`));
+      attempt(() => basisPoints(segment.rainIntensity, `${at}.rainIntensity`, 0));
+      attempt(() => name(segment.temperatureBand, `${at}.temperatureBand`));
+    });
+  const threshold = (key: string) => attempt(() => basisPoints(root[key], `${path}.${key}`, 1));
+  threshold("wetThreshold");
+  threshold("discomfortThreshold");
+  if (Object.hasOwn(root, "shelterReflexThreshold")) threshold("shelterReflexThreshold");
 }
 
 const LEGACY_SHELTER_REFLEX_THRESHOLD = 9000n;

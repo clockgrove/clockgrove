@@ -1,8 +1,8 @@
 import { RELATIONSHIP_TYPES, type RelationshipType } from "./cognitive-events.js";
 import { DEED_KINDS, type DeedKind } from "./deeds.js";
 import {
-  array,
   ContractDecodeError,
+  each,
   exactKeys,
   freeze,
   integer,
@@ -12,6 +12,7 @@ import {
   optional,
   record,
   string,
+  together,
 } from "./validation.js";
 
 /** The pack resource type that says what deeds do to regard. */
@@ -79,16 +80,24 @@ function points(value: unknown, path: string, min = 0): number {
 }
 
 function decodeRegard(value: unknown, path: string): DeedRegard {
-  const input = record(value, path);
-  exactKeys(input, ["fadesOverMs"], RELATIONSHIP_TYPES, path);
-  const fades = input.fadesOverMs;
-  if (fades !== null && nonNegativeInteger(fades, `${path}.fadesOverMs`) === 0)
-    throw new ContractDecodeError(`${path}.fadesOverMs`, "expected null or a positive duration");
-  const weights = { ...NONE };
-  for (const type of RELATIONSHIP_TYPES)
-    weights[type] =
-      optional(input, type, (weight, at) => points(weight, at, -10000), path) ?? weights[type];
-  return freeze({ ...weights, authored: true, fadesOverMs: fades as number | null });
+  return together<DeedRegard>((attempt) => {
+    const input = record(value, path);
+    exactKeys(input, ["fadesOverMs"], RELATIONSHIP_TYPES, path, attempt);
+    const fades = input.fadesOverMs;
+    attempt(() => {
+      if (fades !== null && nonNegativeInteger(fades, `${path}.fadesOverMs`) === 0)
+        throw new ContractDecodeError(
+          `${path}.fadesOverMs`,
+          "expected null or a positive duration",
+        );
+    });
+    const weights = { ...NONE };
+    for (const type of RELATIONSHIP_TYPES)
+      weights[type] =
+        attempt(() => optional(input, type, (weight, at) => points(weight, at, -10000), path)) ??
+        weights[type];
+    return freeze({ ...weights, authored: true, fadesOverMs: fades as number | null });
+  });
 }
 
 /**
@@ -96,88 +105,86 @@ function decodeRegard(value: unknown, path: string): DeedRegard {
  * `ContractDecodeError`. Each absent part is `DEFAULT_DEED_POLICY`'s.
  */
 export function decodeDeedPolicy(value: unknown, path = "policy"): DeedPolicy {
-  const input = record(value, path);
-  exactKeys(
-    input,
-    ["type", "schemaVersion"],
-    ["confidence", "regard", "responses", "encounters", "lines"],
-    path,
-  );
-  literal(input.type, [DEED_POLICY_TYPE], `${path}.type`);
-  literalVersion(input.schemaVersion, 1, `${path}.schemaVersion`);
-  const confidence = optional(
-    input,
-    "confidence",
-    (raw, at) => {
-      const given = record(raw, at);
-      exactKeys(given, ["seen", "heard"], [], at);
-      return freeze({
-        seen: points(given.seen, `${at}.seen`),
-        heard: points(given.heard, `${at}.heard`),
-      });
-    },
-    path,
-  );
-  const regard = optional(
-    input,
-    "regard",
-    (raw, at) => {
-      const given = record(raw, at);
-      exactKeys(given, [], DEED_KINDS, at);
-      const decoded = { ...DEFAULT_DEED_POLICY.regard };
-      for (const kind of DEED_KINDS)
-        decoded[kind] = optional(given, kind, decodeRegard, at) ?? decoded[kind];
-      return freeze(decoded);
-    },
-    path,
-  );
-  const responses = optional(
-    input,
-    "responses",
-    (raw, at) => {
-      const given = record(raw, at);
-      exactKeys(given, ["questionAtDistrust", "refuseAtDistrust", "avoidAtFear"], [], at);
-      return freeze({
-        questionAtDistrust: points(given.questionAtDistrust, `${at}.questionAtDistrust`, 1),
-        refuseAtDistrust: points(given.refuseAtDistrust, `${at}.refuseAtDistrust`, 1),
-        avoidAtFear: points(given.avoidAtFear, `${at}.avoidAtFear`, 1),
-      });
-    },
-    path,
-  );
-  const lines = optional(
-    input,
-    "lines",
-    (raw, at) => {
-      const given = record(raw, at);
-      exactKeys(given, [], ["refuse", "question"], at);
-      const line = (value: unknown, key: string) => {
-        const words = string(value, key);
-        if (!words.trim()) throw new ContractDecodeError(key, "expected words");
-        return words;
-      };
-      const refuse = optional(given, "refuse", line, at);
-      const question = optional(given, "question", line, at);
-      return freeze({ ...(refuse && { refuse }), ...(question && { question }) });
-    },
-    path,
-  );
-  const encounters = optional(
-    input,
-    "encounters",
-    (raw, at) => {
-      const choices = array(raw, at, (item, key) => literal(item, ENCOUNTERS, key));
+  return together<DeedPolicy>((attempt) => {
+    const input = record(value, path);
+    exactKeys(
+      input,
+      ["type", "schemaVersion"],
+      ["confidence", "regard", "responses", "encounters", "lines"],
+      path,
+      attempt,
+    );
+    attempt(() => literal(input.type, [DEED_POLICY_TYPE], `${path}.type`));
+    attempt(() => literalVersion(input.schemaVersion, 1, `${path}.schemaVersion`));
+    const part = <T>(key: string, decode: (value: unknown, path: string) => T) =>
+      attempt(() => optional(input, key, decode, path));
+    const confidence = part("confidence", decodeConfidence);
+    const regard = part("regard", decodeRegards);
+    const responses = part("responses", decodeResponses);
+    const lines = part("lines", decodeLines);
+    const encounters = part("encounters", (raw, at) => {
+      const choices = each(raw, at, (item, key) => literal(item, ENCOUNTERS, key));
       if (new Set(choices).size !== choices.length)
         throw new ContractDecodeError(at, "expected distinct encounter choices");
       return choices;
-    },
-    path,
-  );
-  return freeze({
-    ...(lines && { lines }),
-    ...(encounters === undefined ? {} : { encounters }),
-    confidence: confidence ?? DEFAULT_DEED_POLICY.confidence,
-    regard: regard ?? DEFAULT_DEED_POLICY.regard,
-    responses: responses ?? DEFAULT_DEED_POLICY.responses,
+    });
+    return freeze({
+      ...(lines && { lines }),
+      ...(encounters === undefined ? {} : { encounters }),
+      confidence: confidence ?? DEFAULT_DEED_POLICY.confidence,
+      regard: regard ?? DEFAULT_DEED_POLICY.regard,
+      responses: responses ?? DEFAULT_DEED_POLICY.responses,
+    });
+  });
+}
+
+function decodeConfidence(raw: unknown, at: string): DeedPolicy["confidence"] {
+  return together<DeedPolicy["confidence"]>((attempt) => {
+    const given = record(raw, at);
+    exactKeys(given, ["seen", "heard"], [], at, attempt);
+    return freeze({
+      seen: attempt(() => points(given.seen, `${at}.seen`)),
+      heard: attempt(() => points(given.heard, `${at}.heard`)),
+    });
+  });
+}
+
+function decodeRegards(raw: unknown, at: string): DeedPolicy["regard"] {
+  return together<DeedPolicy["regard"]>((attempt) => {
+    const given = record(raw, at);
+    exactKeys(given, [], DEED_KINDS, at, attempt);
+    const decoded = { ...DEFAULT_DEED_POLICY.regard };
+    for (const kind of DEED_KINDS)
+      decoded[kind] = attempt(() => optional(given, kind, decodeRegard, at)) ?? decoded[kind];
+    return freeze(decoded);
+  });
+}
+
+function decodeResponses(raw: unknown, at: string): DeedResponses {
+  return together<DeedResponses>((attempt) => {
+    const given = record(raw, at);
+    exactKeys(given, ["questionAtDistrust", "refuseAtDistrust", "avoidAtFear"], [], at, attempt);
+    const threshold = (key: keyof DeedResponses) =>
+      attempt(() => points(given[key], `${at}.${key}`, 1));
+    return freeze({
+      questionAtDistrust: threshold("questionAtDistrust"),
+      refuseAtDistrust: threshold("refuseAtDistrust"),
+      avoidAtFear: threshold("avoidAtFear"),
+    });
+  });
+}
+
+function decodeLines(raw: unknown, at: string): NonNullable<DeedPolicy["lines"]> {
+  return together<NonNullable<DeedPolicy["lines"]>>((attempt) => {
+    const given = record(raw, at);
+    exactKeys(given, [], ["refuse", "question"], at, attempt);
+    const line = (value: unknown, key: string) => {
+      const words = string(value, key);
+      if (!words.trim()) throw new ContractDecodeError(key, "expected words");
+      return words;
+    };
+    const refuse = attempt(() => optional(given, "refuse", line, at));
+    const question = attempt(() => optional(given, "question", line, at));
+    return freeze({ ...(refuse && { refuse }), ...(question && { question }) });
   });
 }

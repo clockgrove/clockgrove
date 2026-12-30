@@ -15,7 +15,8 @@ interface HelpView {
   readonly self: WorldPersonaId;
   readonly actor: WorldPersonaId | undefined;
   readonly visible: (person: Holder) => boolean;
-  readonly name: (person: Holder) => string;
+  /** `initial` where a sentence begins with them. */
+  readonly name: (person: Holder, initial?: boolean) => string;
   readonly exit: (support: WaySupport) => string;
   readonly load: (id: string) => string;
   readonly tell: (text: string, direct: boolean, committed?: Holder) => void;
@@ -44,8 +45,6 @@ function task(one: WaySupport, exit: string) {
   }
 }
 
-const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-
 /** Direct notices follow the parties even when one has just moved. */
 export function helpChanges(
   before: WorldState,
@@ -67,10 +66,10 @@ export function helpChanges(
     const answer = one.agreed ? "agrees to" : "declines to";
     const job = task(one, exit(one));
     if (asking && (direct || witness))
-      tell(sentence(`${name(asker)} asks ${name(helper)} to ${job}.`), direct);
+      tell(`${name(asker, true)} asks ${name(helper)} to ${job}.`, direct);
     if ((!asking && (direct || witness)) || (asking && one.agreed && (witness || mine(asker))))
       tell(
-        sentence(`${name(helper)} ${answer} ${job} for ${name(asker)}.`),
+        `${name(helper, true)} ${answer} ${job} for ${name(asker)}.`,
         !witness,
         one.agreed ? helper : undefined,
       );
@@ -92,27 +91,23 @@ export function helpChanges(
       const job = task(one, exit(one));
       if (left) {
         tell(
-          sentence(
-            `${name(left)} ${mine(left) ? "leave" : "leaves"}. The ${one.agreed ? "help" : "request"} to ${job} has ended.`,
-          ),
+          `${name(left, true)} ${mine(left) ? "leave" : "leaves"}. The ${one.agreed ? "help" : "request"} to ${job} has ended.`,
           true,
         );
       } else if (one.agreed) {
         const by = actor === one.by && event?.type !== "way.released" ? asker : one.helper;
         tell(
-          sentence(`${name(by)} ${mine(by) ? "let" : "lets"} go. The help to ${job} has ended.`),
+          `${name(by, true)} ${mine(by) ? "let" : "lets"} go. The help to ${job} has ended.`,
           true,
         );
       } else if (fact?.action === "way-answer" && fact.support.agreed) {
         tell(
-          sentence(`${name(asker)} no longer ${mine(asker) ? "need" : "needs"} help to ${job}.`),
+          `${name(asker, true)} no longer ${mine(asker) ? "need" : "needs"} help to ${job}.`,
           true,
         );
       } else {
         tell(
-          sentence(
-            `${name(asker)} ${mine(asker) ? "withdraw" : "withdraws"} the request to ${job}.`,
-          ),
+          `${name(asker, true)} ${mine(asker) ? "withdraw" : "withdraws"} the request to ${job}.`,
           true,
         );
       }
@@ -141,17 +136,13 @@ export function helpChanges(
       const job = "lift " + load(lift.objectId);
       if (left)
         tell(
-          sentence(
-            `${name(left)} ${mine(left) ? "leave" : "leaves"}. The request to ${job} has ended.`,
-          ),
+          `${name(left, true)} ${mine(left) ? "leave" : "leaves"}. The request to ${job} has ended.`,
           true,
         );
-      else if (next?.up) tell(sentence(`The load is up. The request to ${job} has ended.`), true);
+      else if (next?.up) tell(`The load is up. The request to ${job} has ended.`, true);
       else
         tell(
-          sentence(
-            `${name(ask.by)} ${mine(ask.by) ? "withdraw" : "withdraws"} the request to ${job}.`,
-          ),
+          `${name(ask.by, true)} ${mine(ask.by) ? "withdraw" : "withdraws"} the request to ${job}.`,
           true,
         );
     }
@@ -159,9 +150,7 @@ export function helpChanges(
       const left = lift.bearers.find((person) => !standsIn(after, person, room));
       if (left)
         tell(
-          sentence(
-            `${name(left)} ${mine(left) ? "leave" : "leaves"}. The agreement to lift ${load(lift.objectId)} has ended.`,
-          ),
+          `${name(left, true)} ${mine(left) ? "leave" : "leaves"}. The agreement to lift ${load(lift.objectId)} has ended.`,
           true,
         );
     }

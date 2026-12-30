@@ -1,3 +1,4 @@
+import { together } from "../faults.js";
 import { exactRecord, literal, text } from "../spatial/parse.js";
 
 export const SUCCESSOR_POLICY_TYPE = "clockgrove.lifecycle-successor-policy";
@@ -8,9 +9,11 @@ export interface InstalledSuccessorPolicy {
 
 /** A named declaration for the existing lifecycle successor-intent primitive. */
 export function decodeSuccessorPolicy(value: unknown): string {
-  const policy = exactRecord(value, "policy", ["type", "rule"]);
-  literal(policy.type, "policy.type", SUCCESSOR_POLICY_TYPE);
-  return text(policy.rule, "policy.rule");
+  return together<{ rule: string }>((attempt) => {
+    const policy = exactRecord(value, "policy", ["type", "rule"], [], attempt);
+    attempt(() => literal(policy.type, "policy.type", SUCCESSOR_POLICY_TYPE));
+    return { rule: attempt(() => text(policy.rule, "policy.rule")) };
+  }).rule;
 }
 
 export function authoredSuccessor(

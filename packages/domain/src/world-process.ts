@@ -11,6 +11,7 @@ import {
   type ContainmentPayload,
 } from "./commands/containment-commands.js";
 import { EnvironmentValidationError } from "./environment/environment.js";
+import { type Attempt, stopAtFirst, together } from "./faults.js";
 import type { WorldBehaviorPolicy, WorldState } from "./world.js";
 
 /** A declared off-screen principal performs an ordinary inventory command, or takes a rule's turn, on a fixed cadence. */
@@ -59,11 +60,21 @@ const MAX_DURATION = 1n << 53n;
 function bad(path: string): never {
   throw new EnvironmentValidationError(path, "invalid declared process");
 }
-function record(value: unknown, keys: readonly string[], path: string): Record<string, unknown> {
+function record(
+  value: unknown,
+  keys: readonly string[],
+  path: string,
+  attempt: Attempt = stopAtFirst,
+): Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value)) bad(path);
   const raw = value as Record<string, unknown>;
-  if (Object.keys(raw).length !== keys.length || keys.some((key) => !Object.hasOwn(raw, key)))
-    bad(path);
+  const wrong = [
+    ...Object.keys(raw).filter((key) => !keys.includes(key)),
+    ...keys.filter((key) => !Object.hasOwn(raw, key)),
+  ];
+  // The record is named as it always was, then each of its fields at fault.
+  if (wrong.length > 0) attempt(() => bad(path));
+  for (const key of wrong) attempt(() => bad(`${path}.${key}`));
   return raw;
 }
 // Decision: use the existing command object-id text bound for process ids.
@@ -80,21 +91,29 @@ function name(value: unknown, path: string): void {
 export function validateWorldProcesses(value: unknown): asserts value is readonly WorldProcess[] {
   if (!Array.isArray(value) || value.length > 64) bad("policy.processes");
   const ids = new Set<string>();
-  value.forEach((candidate, i) => {
+  together<void>((attempt) => {
+    value.forEach((candidate, i) => attempt(() => checkProcess(candidate, i, ids)));
+  });
+}
+function checkProcess(candidate: unknown, i: number, ids: Set<string>): void {
+  together<void>((attempt) => {
     const path = `policy.processes[${i}]`;
-    const raw = record(candidate, ["id", "principalId", "firstAtMs", "periodMs", "command"], path);
-    name(raw.id, `${path}.id`);
-    if (ids.has(raw.id as string)) bad(`${path}.id`);
-    ids.add(raw.id as string);
+    const fields = ["id", "principalId", "firstAtMs", "periodMs", "command"];
+    const raw = record(candidate, fields, path, attempt);
+    attempt(() => {
+      name(raw.id, `${path}.id`);
+      if (ids.has(raw.id as string)) bad(`${path}.id`);
+      ids.add(raw.id as string);
+    });
     try {
       decodeOpaqueId(raw.principalId, "PrincipalId");
     } catch {
-      bad(`${path}.principalId`);
+      attempt(() => bad(`${path}.principalId`));
     }
     for (const key of ["firstAtMs", "periodMs"] as const)
       if (typeof raw[key] !== "bigint" || raw[key] <= 0n || raw[key] > MAX_DURATION)
-        bad(`${path}.${key}`);
-    const command = record(raw.command, ["type", "payload"], `${path}.command`);
+        attempt(() => bad(`${path}.${key}`));
+    const command = record(raw.command, ["type", "payload"], `${path}.command`, attempt);
     parseProcessCommand(command, (at) => bad(`${path}.command.${at}`));
   });
 }

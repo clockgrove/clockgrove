@@ -8,7 +8,7 @@ import {
 
 export { FACT_SIZES, MATERIAL_KINDS, type MaterialKind, materialKind } from "@clockgrove/domain";
 
-import { fail, type PolicyConflicts } from "./errors.js";
+import { fail, type PolicyConflicts, type Report, readAll, readTogether } from "./errors.js";
 import { array, compareText, exact, isRecord, text } from "./validation/shape.js";
 
 export const THING_FACTS = [
@@ -233,38 +233,44 @@ const byIdentity = (left: PlainFactRecord, right: PlainFactRecord) =>
   compareText(left.subject, right.subject) || compareText(left.fact, right.fact);
 
 /** `manifest.facts`: one entry per subject and fact, sorted by subject then fact. */
-export function parseFacts(manifest: Record<string, unknown>): PlainFactRecord[] {
+export function parseFacts(manifest: Record<string, unknown>, report: Report): PlainFactRecord[] {
   if (!Object.hasOwn(manifest, "facts")) return [];
-  const entries = array(manifest.facts, "manifest.facts").map((raw, index): PlainFactRecord => {
-    const loc = `manifest.facts[${index}]`;
-    const entry = exact(raw, ["subject", "fact", "status"], ["value", "secret"], loc);
-    const subject = text(entry.subject, `${loc}.subject`);
-    if (!isFactName(entry.fact)) return fail("MALFORMED_SOURCE", `${loc}.fact`, "expected a fact");
-    const fact = entry.fact;
-    if (!has(FACT_STATUSES, entry.status))
-      return fail("MALFORMED_SOURCE", `${loc}.status`, "expected proposed, confirmed or sealed");
-    const status = entry.status;
-    if (Object.hasOwn(entry, "secret") && entry.secret !== true)
-      fail("MALFORMED_SOURCE", `${loc}.secret`, "expected true; omit secret for a told fact");
-    let value: PlainFactValue | undefined;
-    if (Object.hasOwn(entry, "value")) {
-      value = factValue(fact, entry.value);
-      if (value === undefined)
-        fail("MALFORMED_SOURCE", `${loc}.value`, `expected a valid ${fact} value`);
-    } else if (status !== "proposed")
-      fail("MALFORMED_SOURCE", `${loc}.value`, `a ${status} fact needs a value`);
-    return {
-      subject,
-      fact,
-      status,
-      ...(value === undefined ? {} : { value }),
-      ...(entry.secret === true ? { secret: true as const } : {}),
-    };
-  });
+  const code = "MALFORMED_SOURCE";
+  const entries = readAll(report, array(manifest.facts, "manifest.facts"), (raw, index) =>
+    readTogether<PlainFactRecord>((attempt, tell) => {
+      const loc = `manifest.facts[${index}]`;
+      const known = ["subject", "fact", "status"];
+      const entry = exact(raw, known, ["value", "secret"], loc, undefined, tell);
+      const subject = attempt(() => text(entry.subject, `${loc}.subject`));
+      const fact = isFactName(entry.fact) ? entry.fact : undefined;
+      if (!fact) tell(code, `${loc}.fact`, "expected a fact");
+      const status = has(FACT_STATUSES, entry.status) ? entry.status : undefined;
+      if (!status) tell(code, `${loc}.status`, "expected proposed, confirmed or sealed");
+      if (Object.hasOwn(entry, "secret") && entry.secret !== true)
+        tell(code, `${loc}.secret`, "expected true; omit secret for a told fact");
+      let value: PlainFactValue | undefined;
+      if (Object.hasOwn(entry, "value")) {
+        value = fact && factValue(fact, entry.value);
+        if (fact && value === undefined)
+          tell(code, `${loc}.value`, `expected a valid ${fact} value`);
+      } else if (status && status !== "proposed")
+        tell(code, `${loc}.value`, `a ${status} fact needs a value`);
+      return {
+        subject,
+        fact,
+        status,
+        ...(value === undefined ? {} : { value }),
+        ...(entry.secret === true ? { secret: true as const } : {}),
+      };
+    }),
+  );
+  const seen = new Set<string>();
   entries.forEach((entry, index) => {
-    const order = index === 0 ? 1 : byIdentity(entry, entries[index - 1]!);
-    if (order === 0) fail("DUPLICATE_IDENTITY", `manifest.facts[${index}]`, "duplicate fact");
-    if (order < 0) fail("MALFORMED_SOURCE", `manifest.facts[${index}]`, "not sorted");
+    const loc = `manifest.facts[${index}]`;
+    const key = JSON.stringify([entry.subject, entry.fact]);
+    if (seen.has(key)) report("DUPLICATE_IDENTITY", loc, "duplicate fact");
+    else if (index && byIdentity(entry, entries[index - 1]!) < 0) report(code, loc, "not sorted");
+    seen.add(key);
   });
   // A holder's contents fit its capacity: what it holds needs a capacity, an amount a substance.
   const factOf = (subject: string, fact: PlainFactName) =>
@@ -281,18 +287,18 @@ export function parseFacts(manifest: Record<string, unknown>): PlainFactRecord[]
         "bears",
       ] as const)
         if (factOf(entry.subject, required) === undefined)
-          fail("MALFORMED_SOURCE", loc, `a carrier needs ${required}`);
+          report(code, loc, `a carrier needs ${required}`);
     }
     if (entry.fact === "holds" && factOf(entry.subject, "capacity") === undefined)
-      fail("MALFORMED_SOURCE", loc, "a thing that holds something needs a capacity");
+      report(code, loc, "a thing that holds something needs a capacity");
     if (entry.fact === "script" && factOf(entry.subject, "writing") === undefined)
-      fail("MALFORMED_SOURCE", loc, "a script needs the writing that is in it");
+      report(code, loc, "a script needs the writing that is in it");
     if (entry.fact !== "amount" || entry.value === undefined) return;
     if (factOf(entry.subject, "holds") === undefined)
-      fail("MALFORMED_SOURCE", loc, "an amount needs what the thing holds");
+      report(code, loc, "an amount needs what the thing holds");
     const capacity = factOf(entry.subject, "capacity");
     if (typeof capacity === "number" && (entry.value as number) > capacity)
-      fail("MALFORMED_SOURCE", loc, "expected an amount within the capacity");
+      report(code, loc, "expected an amount within the capacity");
   });
   return entries;
 }

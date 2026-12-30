@@ -97,6 +97,8 @@ export interface GameReader {
   /** Record a semantic conflict when the declaration is still safe to read. */
   readonly report?: (code: string, path: string, message: string) => void;
   readonly fail: (code: string, path: string, message: string) => never;
+  /** Reads one part on its own: undefined once its fault is reported, so that the rest is still read. */
+  readonly attempt: <T>(read: () => T) => T | undefined;
   readonly isRecord: (value: unknown) => value is Rec;
   readonly told: (value: unknown, path: string) => string;
   readonly whole: (value: unknown, path: string, least: number, most?: number) => number;
@@ -116,7 +118,7 @@ export interface GameReader {
   readonly thing: (value: unknown, path: string) => string;
   readonly spaces: ReadonlySet<string>;
   readonly ways?: ReadonlySet<string>;
-  readonly sounds?: ReadonlySet<string>;
+  readonly sounds?: Pick<ReadonlySet<string>, "has">;
   readonly things: ReadonlySet<string>;
   /** The private pieces dealt to the players of a game, by the game's id. */
   readonly pieces: (game: string) => ReadonlySet<string>;

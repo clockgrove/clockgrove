@@ -1,9 +1,9 @@
 // test-tier: 1
 // test-seconds: 29
-// test-claim: The published living games replay to their declared wins and distinguish witnesses from trap coverage.
+// test-claim: The published living games replay to their declared wins, keep them as saved wins that name what changed, and distinguish witnesses from trap coverage.
 // test-reason: Runs the installed CLI against the source folders and steps in the author guide.
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,11 +28,13 @@ it("checks and wins every game in the living examples guide", async ({ onTestFin
   ] as const) {
     const row = guide.split("\n").find((line) => line.startsWith(`| ${name} |`))!;
     const [, folder, , game, , options] = row.split("`");
-    const pack = join(root, folder!);
-    function run(command: string, ...args: string[]) {
+    const pack = join(cwd, game!, ending);
+    await cp(join(root, folder!), pack, { recursive: true });
+    const run = (command: string, ...args: string[]) => call(command, "--game", game!, ...args);
+    function call(command: string, ...args: string[]) {
       const { status, stdout, stderr } = spawnSync(
         process.execPath,
-        [cli, "pack", command, "--pack", pack, "--game", game!, ...args],
+        [cli, "pack", command, "--pack", pack, ...args],
         { cwd, encoding: "utf8" },
       );
       expect(stderr, name).toBe("");
@@ -61,17 +63,27 @@ it("checks and wins every game in the living examples guide", async ({ onTestFin
       });
     }
     for (const size of party ? [count, party] : [count]) {
-      const file = size === party ? "walkthrough-two.json" : "walkthrough.json";
-      const steps = await readFile(join(pack, file), "utf8");
+      const walk = size === party ? "walkthrough-two.json" : "walkthrough.json";
+      const steps = await readFile(join(pack, walk), "utf8");
       if (size === party) {
         const [joinStep, ...acts] = JSON.parse(steps);
         expect(joinStep).toEqual({ player: 2, kind: "join" });
         expect(acts).toContainEqual(expect.objectContaining({ player: 2 }));
       } else if (!party) expect(check.result.walkthrough).toEqual(JSON.parse(steps));
-      expect(run("walkthrough", "--steps", steps), name).toMatchObject({
-        status: "ok",
-        exitCode: 0,
-        result: { ending, steps: size },
+      const won = { status: "ok", exitCode: 0, result: { ending, steps: size } };
+      const save = () => run("walkthrough", "--steps", steps, "--save", `win-${size}`);
+      expect(save(), name).toMatchObject(won);
+      expect(save()).toMatchObject({ refusal: { code: "WIN_EXISTS" } });
+      expect(call("walkthrough", "--win", `win-${size}`), name).toMatchObject(won);
+      const file = join(pack, `wins/win-${size}.json`);
+      const win = JSON.parse(await readFile(file, "utf8"));
+      const { followed } = win.steps.at(-1);
+      expect(followed.ending).toBe(ending);
+      followed.place = "elsewhere";
+      await writeFile(file, JSON.stringify(win));
+      expect(call("walkthrough", "--win", `win-${size}`), name).toMatchObject({
+        refusal: { code: "WIN_CHANGED", message: expect.stringContaining(`Step ${size} (`) },
+        result: { step: size, field: "place", expected: "elsewhere", actual: expect.any(String) },
       });
     }
   }

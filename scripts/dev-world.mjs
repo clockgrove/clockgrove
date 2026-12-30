@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { runMedia } from "../apps/media-factory/runner.mjs";
 import { localFactory } from "../infra/media-factory.ts";
+import { handRecord } from "../packages/world-toolchain/src/hand-record.mjs";
 import { resolveMediaFactory } from "../packages/world-toolchain/src/media-factory.mjs";
 import { sceneAssets, sceneInputs } from "../packages/world-toolchain/src/shipped-scenes.mjs";
 
@@ -31,7 +32,7 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const SAFETY_RULE_NAMES = ["adults-only-free-text-chat"];
 const usage = `Usage: ${standalone ? "clockgrove world dev (--pack <pack-directory> | --example reference|fixture)" : "pnpm dev:world [--pack <pack-directory> | --example reference|fixture]"} [--ephemeral] [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>]
                      [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]...
-                     [--grant-player-move-object] [--referee-script <file>] [--media-file <file>]
+                     [--grant-player-move-object] [--referee-script <file>] [--media-file <file>] [--record <file>]
 
        ${standalone ? "clockgrove world" : "pnpm dev:world"} clear-private (--pack <pack-directory> | --example reference|fixture)
                      [--seed <text>] [--scenario <name>] [--grant-player-move-object]
@@ -50,6 +51,8 @@ const usage = `Usage: ${standalone ? "clockgrove world dev (--pack <pack-directo
   --referee-script
               private-game rulings keyed by exact attempt text in a JSON file; no key needed;
               a list of rulings answers repeats of that text in order, its last repeating
+  --record    keeps every guest's play_* calls in this file, without their tokens, so that a win
+              can be kept with \`world playtest save\`; it replaces the file
   --scenario  brings the world into the pack's named state (<pack>/local-scenarios/<name>.json)
               through ordinary protocol requests before it is ready
   --client-origin
@@ -92,6 +95,7 @@ async function launch() {
         "spend-cap": { type: "string" },
         "media-file": { type: "string" },
         "referee-script": { type: "string" },
+        record: { type: "string" },
         scenario: { type: "string" },
         "client-origin": { type: "string", multiple: true },
         "grant-player-move-object": { type: "boolean" },
@@ -237,6 +241,7 @@ async function launch() {
       grantPlayerMoveObject: values["grant-player-move-object"],
       seed: values.seed,
       scenario: values.scenario,
+      record: values.record && path.resolve(values.record),
       port,
       sessionMs: hours * 60 * 60_000,
     };
@@ -310,10 +315,12 @@ async function child(options) {
   if (stopping) return;
   if (!standalone) await import("../packages/simulator/cli/typescript-hooks.mjs");
   const { runLocalWorld } = await import("../apps/runtime/local/world.ts");
+  const { record, ...world } = options;
   try {
     await runLocalWorld(
       {
-        ...options,
+        ...world,
+        ...(record && { onGuestPlay: (pack) => handRecord(record, pack) }),
         onRuntimeLog: (line) => process.stderr.write(`${line}\n`),
         refereeScript: startup.refereeScript,
         mediaFactory: startup.mediaFactory,

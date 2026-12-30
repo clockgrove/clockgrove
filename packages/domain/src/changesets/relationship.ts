@@ -1,6 +1,7 @@
 import { CHANGESET_MAX_ID_LENGTH } from "@clockgrove/contracts";
 import { z } from "zod";
 import { compareUtf16 } from "../components/registry/index.js";
+import { together } from "../faults.js";
 import { exactRecord, fail, literal, text } from "../spatial/parse.js";
 import type { WorldState } from "../world.js";
 
@@ -23,16 +24,25 @@ export type StructuralRelationshipCatalog = z.infer<typeof declaration>;
 export function decodeStructuralRelationshipCatalog(value: unknown): StructuralRelationshipCatalog {
   const doc = declaration.parse(value);
   const kinds = new Set(doc.kinds);
-  if (kinds.size !== doc.kinds.length)
-    return fail("policy.kinds", "duplicate structural relationship kind");
-  const ids = new Set<string>();
-  for (const item of doc.relationships) {
-    if (!kinds.has(item.kind))
-      return fail("policy.relationships", "undeclared structural relationship kind");
-    if (ids.has(item.id))
-      return fail("policy.relationships", "duplicate structural relationship ID");
-    ids.add(item.id);
-  }
+  together<void>((attempt) => {
+    // The list is named as it always was, then each entry at fault.
+    const bad = (list: string, entry: string, message: string) => {
+      attempt(() => fail(`policy.${list}`, message));
+      attempt(() => fail(`policy.${list}${entry}`, message));
+    };
+    doc.kinds.forEach((kind, index) => {
+      if (doc.kinds.indexOf(kind) < index)
+        bad("kinds", `[${index}]`, "duplicate structural relationship kind");
+    });
+    const ids = new Set<string>();
+    for (const [index, item] of doc.relationships.entries()) {
+      if (!kinds.has(item.kind))
+        bad("relationships", `[${index}].kind`, "undeclared structural relationship kind");
+      if (ids.has(item.id))
+        bad("relationships", `[${index}].id`, "duplicate structural relationship ID");
+      ids.add(item.id);
+    }
+  });
   return {
     ...doc,
     kinds: doc.kinds.sort(compareUtf16),

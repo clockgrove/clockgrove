@@ -75,12 +75,12 @@ export function heldWords(
   const name =
     own.length && sensing === "sight"
       ? holdView(policy, current, { ...visitor, spaceId: anchor }).name
-      : () => "something";
+      : () => "Something";
   const words = refusalWords({
     ...(fastening && { fastening }),
     fastened: condition === "fastened",
     subject: "the way " + exit,
-    braces: [...own.map((b) => ({ name: name(b.objectId) })), ...far.map(() => ({}))],
+    braces: [...own.map((b) => ({ name: name(b.objectId, true) })), ...far.map(() => ({}))],
     attempt: { inside, carries },
     sensing,
     push: push(facts, false),

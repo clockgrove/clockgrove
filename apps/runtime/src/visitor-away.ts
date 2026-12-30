@@ -5,6 +5,7 @@ import {
   VISITOR_TRANSITION,
   type VisitorRefereePayload,
 } from "@clockgrove/application";
+import { sentenceName } from "@clockgrove/contracts";
 import {
   type ClaimLapsedPayload,
   claimOn,
@@ -165,10 +166,10 @@ async function happened(
     );
     return rows as Row[];
   };
-  const nameOf = (id: string) => {
+  const nameOf = (id: string, initial = false) => {
     const item = visitorItemById(sight.policy, id);
     const known = item && knownVisitorItem(sight.policy, sight.observer, item);
-    return known?.name;
+    return known && sentenceName(known, initial);
   };
   const behavior = behaviorPolicy(resources);
   const lines: Line[] = [];
@@ -181,15 +182,17 @@ async function happened(
       if (!mine.has(lapsed.objectId)) lost.set(lapsed.objectId, BigInt(row.at));
       mine.add(lapsed.objectId);
     }
+    const space =
+      lapsed.place === "space" && sight.policy.spaces.find(({ id }) => id === lapsed.spaceId);
     const name =
       lapsed.place === "thing"
         ? nameOf(lapsed.objectId)
         : lapsed.place === "plot"
           ? behavior?.plots?.entries.find(({ id }) => id === lapsed.plotId)?.name
-          : sight.policy.spaces.find(({ id }) => id === lapsed.spaceId)?.name;
+          : space && sentenceName(space);
     lines.push({
       at: kernel!.simulationTime,
-      text: `Your claim on ${name ?? "something"} lapsed. It was last tended on ${reportTime(lapsed.tendedAt)}.`,
+      text: `Your claim on ${name || "something"} lapsed. It was last tended on ${reportTime(lapsed.tendedAt)}.`,
     });
   }
   const theirs = (id: string, at: bigint) => mine.has(id) && at <= (lost.get(id) ?? at);
@@ -208,18 +211,21 @@ async function happened(
       used.set(objectId, { at, amount: (used.get(objectId)?.amount ?? 0) + quantity, kind });
     }
     if (kernel?.type === "lifecycle.died" && theirs(kernel.payload.objectId, at))
-      lines.push({ at, text: `${nameOf(kernel.payload.objectId) ?? "Someone of yours"} died.` });
+      lines.push({
+        at,
+        text: `${nameOf(kernel.payload.objectId, true) ?? "Someone of yours"} died.`,
+      });
     const { asked } = row.payload as { asked?: string };
     const doer = kernel
       ? undefined
       : asked
-        ? (nameOf(asked) ?? "Someone")
+        ? (nameOf(asked, true) ?? "Someone")
         : row.persona && person(row.persona).name;
     for (const { id, became } of changesOf(row, kernel))
       if (theirs(id, at))
         lines.push({
           at,
-          text: `${nameOf(id) ?? "Something of yours"} ${became}.${doer ? ` ${doer} did it.` : ""}`,
+          text: `${nameOf(id, true) ?? "Something of yours"} ${became}.${doer ? ` ${doer} did it.` : ""}`,
         });
   }
   for (const [id, { at, amount, kind }] of used)

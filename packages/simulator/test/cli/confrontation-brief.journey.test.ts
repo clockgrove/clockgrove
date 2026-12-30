@@ -1,7 +1,9 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { readEnvelope, runExecutable, temporaryDirectory } from "./helpers.js";
+import { parse } from "yaml";
+import { REPO_ROOT, readEnvelope, runExecutable, temporaryDirectory } from "./helpers.js";
+import { search } from "./living-search.js";
 
 let scratch: Awaited<ReturnType<typeof temporaryDirectory>>;
 beforeAll(async () => {
@@ -143,4 +145,37 @@ it("refuses confrontation travel beyond one native decision interval from origin
         message: `confrontation travel from ${landmarks[0].at[0] === 0 ? "origin" : "landmark-1"} to landmark-2 exceeds 60000 units (one decision interval at 1000 units/second)`,
       });
   }
+});
+
+it("makes a world whose quest a visitor wins by examining what it cues and wakes", async () => {
+  const source = parse(await readFile(join(REPO_ROOT, "worlds/fixture/world-brief.yaml"), "utf8"));
+  // Spelled alike, so each needs a name of its own; and one with nothing said of it.
+  source.landmarks.push({ id: "yard.lamp", at: [0, 0] }, { id: "yard.LAMP", at: [0, 0] });
+  const brief = join(scratch.path, "won.yaml");
+  const out = join(scratch.path, "won");
+  await writeFile(brief, JSON.stringify(source));
+  expect(
+    (await runExecutable(["pack", "from-brief", "--brief", brief, "--out", out])).exitCode,
+  ).toBe(0);
+  const policy = JSON.parse(await readFile(join(out, "resources/policies/3.json"), "utf8"));
+  expect(policy.entities.map((one: { name: string }) => one.name)).toEqual([
+    "Master",
+    "Lamp",
+    "Larder",
+    "Cistern",
+    "Yard lamp",
+    "Yard LAMP 2",
+  ]);
+  expect(policy.entities[4].description).toBe("Yard lamp is here.");
+  const won = await search(out, ["--game", "quest", "--search", "win"]);
+  expect(won.refusal).toBeNull();
+  const { walkthrough } = won.result as { walkthrough: { act: { target: string } }[] };
+  expect(walkthrough.map(({ act }) => act.target)).toEqual([
+    "brief.actor-1",
+    "brief.landmark-1",
+    "brief.landmark-2",
+    "brief.landmark-3",
+  ]);
+  const replayed = await search(out, ["--game", "quest", "--steps", JSON.stringify(walkthrough)]);
+  expect(replayed).toMatchObject({ status: "ok", result: { ending: "complete" } });
 });

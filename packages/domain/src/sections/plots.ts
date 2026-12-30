@@ -232,7 +232,8 @@ export const plotsSection: WorldSection<"plots"> = {
   policy: {
     plots: {
       order: 110,
-      check: (policy) => validatePlots(policy.plots, policy.ecology),
+      check: (policy, _, unread) =>
+        validatePlots(policy.plots, policy.ecology, !unread.has("ecology")),
       decode: (value) => value as PlotsPolicy,
     },
   },

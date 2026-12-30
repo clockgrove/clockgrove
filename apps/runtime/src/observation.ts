@@ -96,7 +96,7 @@ import {
   ECOLOGY_ENVELOPE_POLICY_TYPE,
   parseEcologyEnvelopePolicy,
 } from "@clockgrove/world-pack-sdk";
-import { awayVisitors } from "./away-visitors.js";
+import { awayNames, awayVisitors } from "./away-visitors.js";
 import { OBSERVE_GRANT } from "./inspector.js";
 import { interactionsOf } from "./interactions.js";
 import { installedMaterialityPolicy, rankMaterialFeed } from "./material-feed.js";
@@ -611,6 +611,24 @@ export function feedSentence(
   return sentence ?? fallback;
 }
 
+/** The same sentence, with the name it begins with, if any, written as a sentence's first word. */
+function namedSentence(
+  type: string,
+  payload: object | undefined,
+  fallback: string,
+  nameOf: ReturnType<typeof awayNames>,
+): string {
+  const ids: string[] = [];
+  const sentence = feedSentence(type, payload, fallback, (id) => {
+    ids.push(id);
+    return nameOf(id);
+  });
+  const first = ids.find((id) => sentence.startsWith(nameOf(id)));
+  return first === undefined
+    ? sentence
+    : nameOf(first, true) + sentence.slice(nameOf(first).length);
+}
+
 /** A feed miss may have an authored description at the actor's recorded detail level. */
 export function embeddingSentence(
   type: string,
@@ -1012,10 +1030,9 @@ export class PostgreSqlAwaySummaryReader {
     readThroughEventId?: EventId,
     afterEventId?: EventId,
   ): Promise<WorldAwaySummary> {
-    const { authorization } = await new PostgreSqlLivingSceneReader(this.reader).hydrateObserved(
-      scope,
-      context,
-    );
+    const { authorization, stored } = await new PostgreSqlLivingSceneReader(
+      this.reader,
+    ).hydrateObserved(scope, context);
     const cursors = new PostgreSqlFeedCursors(this.client);
     const cursor = await cursors.readCheckpoint(authorization, scope.worldId, scope.timelineId);
     const journal = new PostgreSqlSummaryEvents(this.client);
@@ -1065,6 +1082,12 @@ export class PostgreSqlAwaySummaryReader {
     }
     const installed = await this.reader.installedResources(authorization, scope, "policies");
     const materiality = installedMaterialityPolicy(installed.resources);
+    const visitorPolicy = visitorPolicyOf(
+      installed.resources
+        .filter((r) => r.kind === "policies")
+        .map((r) => decodeResource(r.content, r.path)),
+    );
+    const nameOf = awayNames(visitorPolicy, stored.document.state);
     const visitors = await awayVisitors(
       this.client,
       authorization,
@@ -1074,6 +1097,7 @@ export class PostgreSqlAwaySummaryReader {
       this.artifacts,
       context,
       this.memberships,
+      visitorPolicy,
     );
     const sources = new Map(
       rows.map(({ event, spaceId }) => [
@@ -1118,8 +1142,8 @@ export class PostgreSqlAwaySummaryReader {
           validateWorldPromise(payload, 0);
           const { task } = payload;
           social = task
-            ? `Promise ${status} by ${payload.promisorId} to go to ${task.spaceId} (due ${payload.deadline} ms).`
-            : `${needsAttention ? "Needs attention. " : ""}Promise ${status} from ${payload.promisorId} to ${payload.recipientId} (due ${payload.deadline} ms): ${payload.text}`;
+            ? `Promise ${status} by ${nameOf(payload.promisorId)} to go to ${nameOf(task.spaceId)} (due ${payload.deadline} ms).`
+            : `${needsAttention ? "Needs attention. " : ""}Promise ${status} from ${nameOf(payload.promisorId)} to ${nameOf(payload.recipientId)} (due ${payload.deadline} ms): ${payload.text}`;
         }
         if (
           event.type === "resource.weather-integrated" &&
@@ -1142,7 +1166,7 @@ export class PostgreSqlAwaySummaryReader {
             text:
               visitor?.text ??
               social ??
-              feedSentence(event.type, payload, FEED_FALLBACKS[category], (id) => id),
+              namedSentence(event.type, payload, FEED_FALLBACKS[category], nameOf),
             signals: {
               semanticImportance: 1,
               unresolvedPromises: needsAttention ? 1 : 0,

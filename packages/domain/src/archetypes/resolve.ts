@@ -10,6 +10,7 @@ import {
   compareUtf16,
   immutableCopy,
 } from "../components/registry/index.js";
+import { type Attempt, refuse, together } from "../faults.js";
 import {
   compareRefs,
   componentMap,
@@ -41,6 +42,10 @@ export interface ResolveEffectiveObjectInput {
 
 /** Pure composition only: no implicit migration, installation, or physical mutation. */
 export function resolveEffectiveObject(input: ResolveEffectiveObjectInput): EffectiveObject {
+  return together<EffectiveObject>((attempt) => resolve(input, attempt));
+}
+
+function resolve(input: ResolveEffectiveObjectInput, attempt: Attempt): EffectiveObject {
   let definition: WorldObjectDefinition;
   try {
     definition = immutableCopy(input.definition, "definition");
@@ -69,44 +74,66 @@ export function resolveEffectiveObject(input: ResolveEffectiveObjectInput): Effe
     visiting.delete(key);
     traits.set(key, trait);
   }
-  for (const ref of [...archetype.traits, ...definition.traits].sort(compareRefs)) visit(ref);
+  let traitsRead = true;
+  for (const ref of [...archetype.traits, ...definition.traits].sort(compareRefs)) {
+    const visited = attempt(() => {
+      visit(ref);
+      return true;
+    });
+    if (visited) continue;
+    traitsRead = false;
+    visiting.clear();
+  }
   const orderedTraits = [...traits.values()].sort(compareRefs);
   const traitPins = orderedTraits.map(({ id, version }) => ({ id, version }));
   if (
+    traitsRead &&
     canonicalSerialize([...context.expectedTraits].sort(compareRefs)) !==
-    canonicalSerialize(traitPins)
+      canonicalSerialize(traitPins)
   )
-    fail(
-      "IDENTITY_SCOPE_MISMATCH",
-      "context.expectedTraits",
-      "expected pins must match all resolved traits",
+    attempt(() =>
+      fail(
+        "IDENTITY_SCOPE_MISMATCH",
+        "context.expectedTraits",
+        "expected pins must match all resolved traits",
+      ),
     );
 
   const components: Record<string, ComponentSnapshot> = Object.create(null);
   function validateMap(values: ComponentMap, path: string): void {
     componentMap(values, path);
     for (const type of Object.keys(values).sort(compareUtf16))
-      components[type] = input.components.validate(
-        values[type]!,
-        context,
-        `${path}[${JSON.stringify(type)}]`,
-      );
+      attempt(() => {
+        components[type] = input.components.validate(
+          values[type]!,
+          context,
+          `${path}[${JSON.stringify(type)}]`,
+        );
+      });
   }
-  validateMap(archetype.components, "archetype.components");
+  attempt(() => validateMap(archetype.components, "archetype.components"));
 
   const writes = new Map<
     string,
     { writer: VersionedTraitRef; snapshot: ComponentSnapshot; canonical: string }[]
   >();
+  /** Components some trait's write of which could not be read: no writer of them is judged. */
+  const unread = new Set<string>();
   for (const trait of orderedTraits) {
     for (const type of Object.keys(trait.components).sort(compareUtf16)) {
       const path = `traits[${refKey(trait)}].components[${JSON.stringify(type)}]`;
-      const snapshot = input.components.validate(trait.components[type]!, context, path);
-      const write = {
-        writer: { id: trait.id, version: trait.version },
-        snapshot,
-        canonical: input.components.encode(snapshot, context, path),
-      };
+      const write = attempt(() => {
+        const snapshot = input.components.validate(trait.components[type]!, context, path);
+        return {
+          writer: { id: trait.id, version: trait.version },
+          snapshot,
+          canonical: input.components.encode(snapshot, context, path),
+        };
+      });
+      if (write === undefined) {
+        unread.add(type);
+        continue;
+      }
       const previous = writes.get(type) ?? [];
       previous.push(write);
       writes.set(type, previous);
@@ -123,27 +150,36 @@ export function resolveEffectiveObject(input: ResolveEffectiveObjectInput): Effe
         ? definition.conflictResolutions[type]
         : undefined;
     if (instance && refKey(instance) !== refKey(archetype.conflictResolutions![type]!))
-      fail(
-        "TRAIT_CONFLICT",
-        `definition.conflictResolutions[${JSON.stringify(type)}]`,
-        "cannot contradict an archetype's declared writer",
+      attempt(() =>
+        fail(
+          "TRAIT_CONFLICT",
+          `definition.conflictResolutions[${JSON.stringify(type)}]`,
+          "cannot contradict an archetype's declared writer",
+        ),
       );
   }
   for (const type of Object.keys(declared).sort(compareUtf16)) {
     const writer = declared[type]!;
-    if (!writes.get(type)?.some((write) => refKey(write.writer) === refKey(writer)))
-      fail(
-        "TRAIT_CONFLICT",
-        `conflictResolutions[${JSON.stringify(type)}]`,
-        "resolution must name a participating pinned trait writer",
+    if (
+      traitsRead &&
+      !unread.has(type) &&
+      !writes.get(type)?.some((write) => refKey(write.writer) === refKey(writer))
+    )
+      attempt(() =>
+        fail(
+          "TRAIT_CONFLICT",
+          `conflictResolutions[${JSON.stringify(type)}]`,
+          "resolution must name a participating pinned trait writer",
+        ),
       );
   }
   for (const type of [...writes.keys()].sort(compareUtf16)) {
+    if (unread.has(type)) continue;
     const candidates = writes.get(type)!;
     const first = candidates[0]!;
     const resolution = declared[type];
     const selected = resolution
-      ? candidates.find((write) => refKey(write.writer) === refKey(resolution))!
+      ? candidates.find((write) => refKey(write.writer) === refKey(resolution))
       : first;
     if (
       !resolution &&
@@ -152,12 +188,15 @@ export function resolveEffectiveObject(input: ResolveEffectiveObjectInput): Effe
           write.snapshot.version !== first.snapshot.version || write.canonical !== first.canonical,
       )
     )
-      fail(
-        "TRAIT_CONFLICT",
-        `traits.components[${JSON.stringify(type)}]`,
-        "distinct pinned trait writes require an explicit writer resolution",
+      attempt(() =>
+        fail(
+          "TRAIT_CONFLICT",
+          `traits.components[${JSON.stringify(type)}]`,
+          "distinct pinned trait writes require an explicit writer resolution",
+        ),
       );
-    components[type] = selected.snapshot;
+    // One named by no writer has been refused above.
+    if (selected) components[type] = selected.snapshot;
   }
   const overrides = [...definition.overrides].sort((left, right) =>
     compareUtf16(left.type, right.type),
@@ -166,17 +205,19 @@ export function resolveEffectiveObject(input: ResolveEffectiveObjectInput): Effe
   for (const override of overrides) {
     const path = `definition.overrides[${JSON.stringify(override.type)}]`;
     if (overridden.has(override.type))
-      fail("INVALID_OVERRIDE", path, "a component may be replaced only once");
+      attempt(() => fail("INVALID_OVERRIDE", path, "a component may be replaced only once"));
     overridden.add(override.type);
-    try {
-      exact(override, ["type", "version", "state"], [], path);
-      components[override.type] = input.components.validate(override, context, path);
-    } catch (error) {
-      if (error instanceof CompositionError) fail("INVALID_OVERRIDE", error.path, error.message);
-      fail("INVALID_OVERRIDE", path, "invalid whole-component replacement");
-    }
+    attempt(() => {
+      try {
+        exact(override, ["type", "version", "state"], [], path);
+        components[override.type] = input.components.validate(override, context, path);
+      } catch (error) {
+        refuseOverride(error);
+        fail("INVALID_OVERRIDE", path, "invalid whole-component replacement");
+      }
+    });
   }
-  validateMap(state.components, "state.components");
+  attempt(() => validateMap(state.components, "state.components"));
   const finalMap = Object.fromEntries(
     Object.keys(components)
       .sort(compareUtf16)
@@ -206,91 +247,140 @@ export function serializeEffectiveObject(object: EffectiveObject): string {
   return canonicalSerialize({ type: "clockgrove.effective-object", version: 1, object });
 }
 
+/** What composition refuses in an override is an invalid override. */
+function refuseOverride(error: unknown): void {
+  if (error instanceof CompositionError)
+    refuse(
+      [error, ...error.also].map(
+        ({ path, message }) => new CompositionError("INVALID_OVERRIDE", path, message),
+      ),
+    );
+}
+
 function objectShape(
   definition: WorldObjectDefinition,
   state: TimelineObjectState,
   context: ComponentValidationContext,
 ): void {
-  exact(
-    definition,
-    ["id", "worldId", "archetype", "traits", "overrides", "capabilities"],
-    ["owner", "conflictResolutions"],
-    "definition",
-  );
-  name(definition.id, "definition.id");
-  name(definition.worldId, "definition.worldId");
-  if (definition.owner !== undefined) name(definition.owner, "definition.owner");
-  reference(definition.archetype, "definition.archetype");
-  references(definition.traits, "definition.traits");
-  if (!Array.isArray(definition.overrides))
-    fail("INVALID_OVERRIDE", "definition.overrides", "expected whole-component replacements");
-  definition.overrides.forEach((override, index) => {
-    try {
-      exact(override, ["type", "version", "state"], [], `definition.overrides[${index}]`);
-      name(override.type, `definition.overrides[${index}].type`);
-    } catch (error) {
-      if (error instanceof CompositionError) fail("INVALID_OVERRIDE", error.path, error.message);
-      throw error;
-    }
-  });
-  if (definition.conflictResolutions !== undefined)
-    resolutions(definition.conflictResolutions, "definition.conflictResolutions");
-  if (!Array.isArray(definition.capabilities))
-    fail("INVALID_STATE", "definition.capabilities", "expected capability declarations");
-  const bindings = new Set<string>();
-  for (const binding of definition.capabilities) {
-    exact(binding, ["id", "capabilityId", "version"], [], "definition.capabilities");
-    name(binding.id, "definition.capabilities.id");
-    name(binding.capabilityId, "definition.capabilities.capabilityId");
-    positiveVersion(binding.version, "definition.capabilities.version");
-    if (bindings.has(binding.id))
-      fail("INVALID_STATE", "definition.capabilities.id", "duplicate binding identity");
-    bindings.add(binding.id);
-  }
-  exact(
-    state,
-    ["worldId", "timelineId", "objectId", "spaceId", "components", "lifecycleStatus", "revision"],
-    ["containerId"],
-    "state",
-  );
-  for (const key of ["worldId", "timelineId", "objectId", "spaceId"] as const)
-    name(state[key], `state.${key}`);
-  if (state.containerId !== undefined) {
-    name(state.containerId, "state.containerId");
-    if (state.containerId === state.objectId)
-      fail("INVALID_STATE", "state.containerId", "object cannot contain itself");
-  }
-  if (!["active", "dormant", "retired", "dead"].includes(state.lifecycleStatus))
-    fail("INVALID_STATE", "state.lifecycleStatus", "unknown lifecycle status");
-  if (typeof state.revision !== "bigint" || state.revision < 0n)
-    fail("INVALID_STATE", "state.revision", "expected nonnegative bigint revision");
-  for (const key of ["tenantId", "worldId", "timelineId", "objectId"] as const)
-    name(context[key], `context.${key}`);
-  if (
-    typeof context.simulationTime !== "bigint" ||
-    context.simulationTime < 0n ||
-    context.simulationTime > (1n << 63n) - 1n
-  )
-    fail(
-      "INVALID_STATE",
-      "context.simulationTime",
-      "expected nonnegative signed-64-bit simulation milliseconds",
-    );
-  reference(context.expectedArchetype, "context.expectedArchetype");
-  references(context.expectedTraits as readonly VersionedTraitRef[], "context.expectedTraits");
-  if (!Array.isArray(context.spatialFrames))
-    fail("INVALID_STATE", "context.spatialFrames", "expected spatial frames");
-  for (const [path, matches] of [
-    ["state.worldId", state.worldId === definition.worldId],
-    ["state.objectId", state.objectId === definition.id],
-    ["context.worldId", context.worldId === state.worldId],
-    ["context.timelineId", context.timelineId === state.timelineId],
-    ["context.objectId", context.objectId === state.objectId],
-    [
+  together<void>((attempt) => {
+    attempt(() => definitionShape(definition));
+    attempt(() => stateShape(state));
+    attempt(() => contextShape(context));
+    const matches = (path: string, matched: () => boolean) =>
+      attempt(() => {
+        if (!matched())
+          fail(
+            "IDENTITY_SCOPE_MISMATCH",
+            path,
+            "identity or scope does not match pinned object state",
+          );
+      });
+    matches("state.worldId", () => state.worldId === definition.worldId);
+    matches("state.objectId", () => state.objectId === definition.id);
+    matches("context.worldId", () => context.worldId === state.worldId);
+    matches("context.timelineId", () => context.timelineId === state.timelineId);
+    matches("context.objectId", () => context.objectId === state.objectId);
+    matches(
       "context.expectedArchetype",
-      refKey(context.expectedArchetype) === refKey(definition.archetype),
-    ],
-  ] as const)
-    if (!matches)
-      fail("IDENTITY_SCOPE_MISMATCH", path, "identity or scope does not match pinned object state");
+      () => refKey(context.expectedArchetype) === refKey(definition.archetype),
+    );
+  });
+}
+
+function definitionShape(definition: WorldObjectDefinition): void {
+  together<void>((attempt) => {
+    exact(
+      definition,
+      ["id", "worldId", "archetype", "traits", "overrides", "capabilities"],
+      ["owner", "conflictResolutions"],
+      "definition",
+      attempt,
+    );
+    attempt(() => name(definition.id, "definition.id"));
+    attempt(() => name(definition.worldId, "definition.worldId"));
+    if (definition.owner !== undefined) attempt(() => name(definition.owner, "definition.owner"));
+    attempt(() => reference(definition.archetype, "definition.archetype"));
+    attempt(() => references(definition.traits, "definition.traits"));
+    attempt(() => {
+      if (!Array.isArray(definition.overrides))
+        fail("INVALID_OVERRIDE", "definition.overrides", "expected whole-component replacements");
+      definition.overrides.forEach((override, index) =>
+        attempt(() => {
+          const path = `definition.overrides[${index}]`;
+          try {
+            exact(override, ["type", "version", "state"], [], path);
+            name(override.type, `${path}.type`);
+          } catch (error) {
+            refuseOverride(error);
+            throw error;
+          }
+        }),
+      );
+    });
+    if (definition.conflictResolutions !== undefined)
+      attempt(() => resolutions(definition.conflictResolutions!, "definition.conflictResolutions"));
+    if (!Array.isArray(definition.capabilities))
+      fail("INVALID_STATE", "definition.capabilities", "expected capability declarations");
+    const bindings = new Set<string>();
+    for (const binding of definition.capabilities)
+      attempt(() => {
+        const path = "definition.capabilities";
+        exact(binding, ["id", "capabilityId", "version"], [], path, attempt);
+        attempt(() => name(binding.id, `${path}.id`));
+        attempt(() => name(binding.capabilityId, `${path}.capabilityId`));
+        attempt(() => positiveVersion(binding.version, `${path}.version`));
+        if (bindings.has(binding.id))
+          fail("INVALID_STATE", `${path}.id`, "duplicate binding identity");
+        bindings.add(binding.id);
+      });
+  });
+}
+
+function stateShape(state: TimelineObjectState): void {
+  together<void>((attempt) => {
+    exact(
+      state,
+      ["worldId", "timelineId", "objectId", "spaceId", "components", "lifecycleStatus", "revision"],
+      ["containerId"],
+      "state",
+      attempt,
+    );
+    for (const key of ["worldId", "timelineId", "objectId", "spaceId"] as const)
+      attempt(() => name(state[key], `state.${key}`));
+    if (state.containerId !== undefined)
+      attempt(() => {
+        name(state.containerId, "state.containerId");
+        if (state.containerId === state.objectId)
+          fail("INVALID_STATE", "state.containerId", "object cannot contain itself");
+      });
+    if (!["active", "dormant", "retired", "dead"].includes(state.lifecycleStatus))
+      attempt(() => fail("INVALID_STATE", "state.lifecycleStatus", "unknown lifecycle status"));
+    if (typeof state.revision !== "bigint" || state.revision < 0n)
+      fail("INVALID_STATE", "state.revision", "expected nonnegative bigint revision");
+  });
+}
+
+function contextShape(context: ComponentValidationContext): void {
+  together<void>((attempt) => {
+    for (const key of ["tenantId", "worldId", "timelineId", "objectId"] as const)
+      attempt(() => name(context[key], `context.${key}`));
+    if (
+      typeof context.simulationTime !== "bigint" ||
+      context.simulationTime < 0n ||
+      context.simulationTime > (1n << 63n) - 1n
+    )
+      attempt(() =>
+        fail(
+          "INVALID_STATE",
+          "context.simulationTime",
+          "expected nonnegative signed-64-bit simulation milliseconds",
+        ),
+      );
+    attempt(() => reference(context.expectedArchetype, "context.expectedArchetype"));
+    attempt(() =>
+      references(context.expectedTraits as readonly VersionedTraitRef[], "context.expectedTraits"),
+    );
+    if (!Array.isArray(context.spatialFrames))
+      fail("INVALID_STATE", "context.spatialFrames", "expected spatial frames");
+  });
 }

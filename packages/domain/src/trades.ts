@@ -6,6 +6,7 @@ import { type AmountChange, amountChangeSchema, changeAmounts, isBuiltInKind } f
 import { materialQuantitySchema, resourceKindSchema } from "./components/catalog/index.js";
 import { findEntity, withEntities } from "./entity-list.js";
 import { EnvironmentValidationError } from "./environment/environment.js";
+import { refuse } from "./faults.js";
 import {
   applyOwnershipPass,
   isOwnershipPass,
@@ -203,8 +204,15 @@ export type TradeEventData =
 function validate(schema: z.ZodType, value: unknown, path: string): void {
   const parsed = schema.safeParse(value);
   if (!parsed.success) {
-    const at = parsed.error.issues[0]?.path.map(String).join(".");
-    throw new EnvironmentValidationError(at ? `${path}.${at}` : path, "invalid trading");
+    refuse(
+      parsed.error.issues.map(
+        (issue) =>
+          new EnvironmentValidationError(
+            [path, ...issue.path.map(String)].join("."),
+            "invalid trading",
+          ),
+      ),
+    );
   }
 }
 export function validateTradingPolicy(value: unknown): asserts value is TradingPolicy {

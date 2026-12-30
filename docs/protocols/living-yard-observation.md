@@ -349,6 +349,8 @@ Snapshot ≤100 authorized settled public events. Continue even empty pages via 
 
 Other visitors require event-time co-location and full-detail sight/sound. Group visible movement (join/arrival/departure) per visitor/room/kind/page. List say, emote and whisper individually as routine. Same-room whispers require exact recipient principal/membership/persona instead of sensory checks.
 
+Sentences name places, things, residents and players as the visitor policy and the players do, with a declared article. What a visitor may not know is “something”. A pack without a visitor policy names nothing, so its ids stand.
+
 Promises cite page events. Page-end pending, broken/expired need attention, kept remain history.
 
 Intervals span cursor (initially genesis/fork) and visible times including lagging spaces. Empty endpoints coincide.

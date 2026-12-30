@@ -11,6 +11,7 @@ import type {
 } from "@clockgrove/contracts";
 import type { ZodType } from "zod";
 import { DomainValidationError } from "../../actor-process.js";
+import { refuse } from "../../faults.js";
 import type { SpatialFrame } from "../../spatial.js";
 
 export interface DefinitionRef {
@@ -237,6 +238,22 @@ export function createCanonicalCodec<T>(
   };
 }
 
+/** Refuses a component's state with every issue in it, if there is any. */
+function refuseState(issues: readonly DomainIssue[], path: string): void {
+  const sorted = [...issues].sort(
+    (a, b) =>
+      compareUtf16(a.path, b.path) ||
+      compareUtf16(a.code, b.code) ||
+      compareUtf16(a.message, b.message),
+  );
+  refuse(
+    sorted.map(
+      ({ code, path: at, message }) =>
+        new CompositionError(code, `${path}.state${at ? `.${at}` : ""}`, message),
+    ),
+  );
+}
+
 export function createComponentRegistry(initial: readonly ComponentRegistration<unknown>[] = []) {
   const entries = new Map<string, ComponentRegistration<unknown>>();
   function lookup(
@@ -313,31 +330,17 @@ export function createComponentRegistry(initial: readonly ComponentRegistration<
     try {
       const parsed = registration.schema.safeParse(immutableCopy(input.state, `${path}.state`));
       if (!parsed.success) {
-        const issue = [...parsed.error.issues].sort(
-          (a, b) =>
-            compareUtf16(a.path.map(String).join("."), b.path.map(String).join(".")) ||
-            compareUtf16(a.message, b.message),
-        )[0]!;
-        fail(
-          `${path}.state${issue.path.length ? `.${issue.path.map(String).join(".")}` : ""}`,
-          issue.message,
-        );
+        const issues = parsed.error.issues.map((issue) => ({
+          code: "INVALID_STATE",
+          path: issue.path.map(String).join("."),
+          message: issue.message,
+        }));
+        refuseState(issues, path);
       }
       const state = immutableCopy(parsed.data, `${path}.state`);
       if (canonicalSerialize(state) !== canonicalSerialize(input.state))
         fail(`${path}.state`, "schema must validate without transforming canonical state");
-      const issues = [...registration.validateState(state, immutableCopy(context))].sort(
-        (a, b) =>
-          compareUtf16(a.path, b.path) ||
-          compareUtf16(a.code, b.code) ||
-          compareUtf16(a.message, b.message),
-      );
-      if (issues[0])
-        throw new CompositionError(
-          issues[0].code,
-          `${path}.state${issues[0].path ? `.${issues[0].path}` : ""}`,
-          issues[0].message,
-        );
+      refuseState(registration.validateState(state, immutableCopy(context)), path);
       return immutableCopy({ type: input.type, version: input.version, state });
     } catch (error) {
       if (error instanceof CompositionError) throw error;

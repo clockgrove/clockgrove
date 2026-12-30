@@ -1,4 +1,9 @@
-import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import {
+  type ObjectId,
+  type SpaceId,
+  sentenceName,
+  type WorldPersonaId,
+} from "@clockgrove/contracts";
 import { findEntity, isBorne, type WorldEntity, type WorldState } from "@clockgrove/domain";
 import { standingSoundActive } from "../standing-sounds.js";
 import { screenedByCover } from "../world/pursuit.js";
@@ -257,9 +262,10 @@ export function holdView(
   const sight = visitorRoomSight(policy, here.spaceId, state, here.senses).visible;
   let view: ReturnType<typeof visitorInView>;
   const local = () => (view ??= visitorInView(policy, current, observer, here.spaceId));
-  function name(id: string) {
+  function name(id: string, initial = false) {
     const item = sight && local()?.has(id) && visitorItemById(policy, id);
-    return (item && knownVisitorItem(policy, observer, item)?.name) || "something";
+    const known = item && knownVisitorItem(policy, observer, item);
+    return known ? sentenceName(known, initial) : initial ? "Something" : "something";
   }
   function barWords(id: string) {
     const bar = state.fastenings?.bars?.find((b) => b.targetId === id);
@@ -288,7 +294,10 @@ export function holdView(
       state,
     );
     const other = from === t.to ? t.objectId : t.to;
-    return describeHold(hold, "it", () => name(other)).trim() || `It is tied to ${name(other)}.`;
+    return (
+      describeHold(hold, "it", (_, initial) => name(other, initial)).trim() ||
+      `It is tied to ${name(other)}.`
+    );
   }
   return { name, shut, openFirst, tie, barWords };
 }

@@ -15,6 +15,7 @@ import type {
   CorePolicyField,
   CoreStateField,
   CoreThingField,
+  WorldBehaviorPack,
   WorldBehaviorPolicy,
   WorldEntity,
   WorldState,
@@ -74,13 +75,23 @@ export const POLICY_FIELDS = fieldsOf((section) => section.policy) as readonly (
 ])[];
 
 /** The checks of a policy, in order: each field it has, and those that must agree. */
-export const POLICY_CHECKS: readonly PolicyField["check"][] = Object.freeze(
+export const POLICY_CHECKS: readonly ((
+  policy: WorldBehaviorPolicy,
+  pack: WorldBehaviorPack,
+  unread: Set<string>,
+) => void)[] = Object.freeze(
   [
     ...POLICY_FIELDS.map(([key, { order = LAST, check }]) => ({
       order,
-      check: ((policy, pack) => {
-        if (Object.hasOwn(policy, key)) check(policy, pack);
-      }) as PolicyField["check"],
+      check(policy: WorldBehaviorPolicy, pack: WorldBehaviorPack, unread: Set<string>) {
+        if (!Object.hasOwn(policy, key)) return;
+        try {
+          check(policy, pack, unread);
+        } catch (error) {
+          unread.add(key);
+          throw error;
+        }
+      },
     })),
     ...sections.flatMap(({ agrees }) => (agrees ? [agrees] : [])),
   ]

@@ -1,10 +1,18 @@
 import type { VisitorDeclaration } from "../declaration.js";
-import { fail, forEachEntry } from "../errors.js";
+import {
+  fail,
+  forEachEntry,
+  isFaulty,
+  type KnownIds,
+  knownIds,
+  type Report,
+  readAll,
+  readTogether,
+} from "../errors.js";
 import { uses } from "../game/acts.js";
 import { actionList, flag, list, unique } from "../validation/policy-fields.js";
 import { exact, text } from "../validation/shape.js";
-import type { VisitorEntity } from "../visitor-policy.js";
-import type { StandingSound } from "./sounds.js";
+import type { VisitorEntity, VisitorExit } from "../visitor-policy.js";
 
 declare module "../declaration.js" {
   interface VisitorDeclarations {
@@ -50,46 +58,51 @@ function stateConditions(
   value: unknown,
   path: string,
   entities: readonly VisitorEntity[],
-  standingSounds: readonly StandingSound[],
+  soundIds: KnownIds,
+  report: Report,
 ): StateCondition[] {
   const targets = new Map(entities.map((entity) => [entity.id, entity]));
-  const soundIds = new Set(standingSounds.map((sound) => sound.id));
   const seen = new Set<string>();
-  return list(value, path).map((item, i) => {
-    const at = `${path}[${i}]`;
-    const row = exact(
-      item,
-      ["entityId", "state", "reason"],
-      ["actions", "dark", "soundId"],
-      at,
-      "INVALID_POLICY",
-    );
-    const entityId = text(row.entityId, `${at}.entityId`, "INVALID_POLICY");
-    const target = targets.get(entityId);
-    if (!target) fail("INVALID_POLICY", `${at}.entityId`, "expected a listed entity");
-    const state = states.find((name) => name === row.state);
-    if (!state) fail("INVALID_POLICY", `${at}.state`, "unknown visitor state");
-    if (state === "picked-up" && Object.hasOwn(row, "actions"))
-      fail("INVALID_POLICY", `${at}.actions`, "picked-up applies to pickup alone");
-    if (state === "found" && !target.discoverBy)
-      fail("INVALID_POLICY", `${at}.state`, "found requires discoverBy");
-    unique(`${state}:${entityId}`, at, seen);
-    const soundId = Object.hasOwn(row, "soundId")
-      ? text(row.soundId, `${at}.soundId`, "INVALID_POLICY")
-      : undefined;
-    if (soundId && !soundIds.has(soundId))
-      fail("INVALID_POLICY", `${at}.soundId`, "expected a listed standing sound");
-    return {
-      entityId,
-      state,
-      ...(Object.hasOwn(row, "actions")
-        ? { actions: actionList(row.actions, `${at}.actions`, actions) }
-        : {}),
-      ...(Object.hasOwn(row, "dark") ? { dark: flag(row.dark, `${at}.dark`) } : {}),
-      ...(soundId && { soundId }),
-      reason: conditionReason(row.reason, `${at}.reason`),
-    };
-  });
+  return readAll(report, list(value, path), (item, i) =>
+    readTogether<StateCondition>((attempt, tell) => {
+      const at = `${path}[${i}]`;
+      const row = exact(
+        item,
+        ["entityId", "state", "reason"],
+        ["actions", "dark", "soundId"],
+        at,
+        "INVALID_POLICY",
+        tell,
+      );
+      const field = <T>(key: string, read: (value: unknown, at: string) => T) =>
+        Object.hasOwn(row, key) ? attempt(() => read(row[key], `${at}.${key}`)) : undefined;
+      const words = (value: unknown, where: string) => text(value, where, "INVALID_POLICY");
+      const entityId = field("entityId", words);
+      const target = entityId === undefined ? undefined : targets.get(entityId);
+      if (entityId !== undefined && !target)
+        tell("INVALID_POLICY", `${at}.entityId`, "expected a listed entity");
+      const state = states.find((name) => name === row.state);
+      if (!state) tell("INVALID_POLICY", `${at}.state`, "unknown visitor state");
+      if (state === "picked-up" && Object.hasOwn(row, "actions"))
+        tell("INVALID_POLICY", `${at}.actions`, "picked-up applies to pickup alone");
+      if (state === "found" && target && !target.discoverBy && !isFaulty(target))
+        tell("INVALID_POLICY", `${at}.state`, "found requires discoverBy");
+      if (state && entityId !== undefined) attempt(() => unique(`${state}:${entityId}`, at, seen));
+      const soundId = field("soundId", words);
+      if (soundId && !soundIds.has(soundId))
+        tell("INVALID_POLICY", `${at}.soundId`, "expected a listed standing sound");
+      const acts = field("actions", (value, where) => actionList(value, where, actions));
+      const dark = field("dark", flag);
+      return {
+        entityId,
+        state,
+        ...(acts && { actions: acts }),
+        ...(dark !== undefined && { dark }),
+        ...(soundId && { soundId }),
+        reason: field("reason", conditionReason),
+      };
+    }),
+  );
 }
 
 export const conditionsDeclaration: VisitorDeclaration<"conditions"> = {
@@ -97,15 +110,17 @@ export const conditionsDeclaration: VisitorDeclaration<"conditions"> = {
   exit: {
     requires: {
       read(value, path) {
-        const row = exact(value, ["entityId", "state", "reason"], [], path, "INVALID_POLICY");
-        const state = row.state;
-        if (state !== "held" && state !== "burning" && state !== "opened")
-          return fail("INVALID_POLICY", `${path}.state`, "expected held, burning or opened");
-        return {
-          state,
-          entityId: text(row.entityId, `${path}.entityId`, "INVALID_POLICY"),
-          reason: conditionReason(row.reason, `${path}.reason`),
-        };
+        return readTogether<NonNullable<VisitorExit["requires"]>>((attempt, report) => {
+          const needed = ["entityId", "state", "reason"];
+          const row = exact(value, needed, [], path, "INVALID_POLICY", report);
+          const state = (["held", "burning", "opened"] as const).find((one) => one === row.state);
+          if (!state) report("INVALID_POLICY", `${path}.state`, "expected held, burning or opened");
+          return {
+            state,
+            entityId: attempt(() => text(row.entityId, `${path}.entityId`, "INVALID_POLICY")),
+            reason: attempt(() => conditionReason(row.reason, `${path}.reason`)),
+          };
+        });
       },
     },
   },
@@ -127,8 +142,14 @@ export const conditionsDeclaration: VisitorDeclaration<"conditions"> = {
   policy: {
     stateConditions: {
       order: 120,
-      read: (value, at, { policy }) =>
-        stateConditions(value, at, policy.entities, policy.standingSounds ?? []),
+      read: (value, at, { policy, report }) =>
+        stateConditions(
+          value,
+          at,
+          policy.entities,
+          knownIds(policy, "standingSounds", policy.standingSounds),
+          report,
+        ),
     },
   },
 };

@@ -18,11 +18,13 @@ export function recordedFactory({
   radio = RADIO,
   readings,
   allowance = 2000000,
+  limit = 100000,
   clips = false,
 }: {
   radio?: object;
   readings?: string[];
   allowance?: number;
+  limit?: number;
   clips?: boolean;
 } = {}) {
   const inputs: Body[] = [];
@@ -104,7 +106,7 @@ export function recordedFactory({
         ...files,
         ...(clips && { "place.wav": Buffer.from(tone(10, 300)).toString("base64") }),
       },
-      paid: { allowanceMicrousd: allowance, limitMicrousd: 100000, making },
+      paid: { allowanceMicrousd: allowance, limitMicrousd: limit, making },
     },
   };
   return { factory, inputs, results, mixes };

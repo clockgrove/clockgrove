@@ -1,4 +1,6 @@
 export class ContractDecodeError extends TypeError {
+  /** The value's other faults, when its decoder reads on past the first. */
+  also: readonly ContractDecodeError[] = [];
   constructor(
     readonly path: string,
     message: string,
@@ -7,6 +9,48 @@ export class ContractDecodeError extends TypeError {
     this.name = "ContractDecodeError";
   }
 }
+
+/** Reads one part of a value; undefined when it is at fault and the rest is read on. */
+export type Attempt = <T>(read: () => T) => T | undefined;
+/** A value whose parts may each be left unread. */
+type Partly<T> = { [Key in keyof T]: T[Key] | undefined };
+
+/** Reads parts without reading on: the first fault stops the caller. */
+export const stopAtFirst: Attempt = (read) => read();
+
+interface Refusal<E> extends Error {
+  readonly path: string;
+  also: readonly E[];
+}
+
+/**
+ * For one family of refusals, a reader that reads each part of a value on its own with `attempt`. It
+ * throws the first fault as it is, with the others in its `also`, one for each path.
+ */
+export function collector<E extends Refusal<E>>(family: abstract new (...given: never[]) => E) {
+  return <T>(read: (attempt: Attempt) => Partly<T>): T => {
+    const faults: E[] = [];
+    const attempt: Attempt = (part) => {
+      try {
+        return part();
+      } catch (error) {
+        if (error instanceof family) faults.push(error, ...error.also);
+        // Reading on may trip over the value already refused, which says nothing new.
+        else if (faults.length === 0) throw error;
+        return undefined;
+      }
+    };
+    const value = attempt(() => read(attempt));
+    const [first] = faults;
+    if (first === undefined) return value as T;
+    const byPath = new Map<string, E>();
+    for (const fault of faults) if (!byPath.has(fault.path)) byPath.set(fault.path, fault);
+    first.also = [...byPath.values()].slice(1);
+    throw first;
+  };
+}
+
+export const together = collector(ContractDecodeError);
 
 export function record(value: unknown, path: string): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -20,13 +64,20 @@ export function exactKeys(
   required: readonly string[],
   optional: readonly string[],
   path: string,
+  attempt: Attempt = stopAtFirst,
 ): void {
   const allowed = new Set([...required, ...optional]);
   for (const key of Object.keys(value)) {
-    if (!allowed.has(key)) throw new ContractDecodeError(`${path}.${key}`, "unknown field");
+    if (!allowed.has(key))
+      attempt(() => {
+        throw new ContractDecodeError(`${path}.${key}`, "unknown field");
+      });
   }
   for (const key of required) {
-    if (!(key in value)) throw new ContractDecodeError(`${path}.${key}`, "missing field");
+    if (!(key in value))
+      attempt(() => {
+        throw new ContractDecodeError(`${path}.${key}`, "missing field");
+      });
   }
 }
 
@@ -82,6 +133,17 @@ export function array<T>(
 ): readonly T[] {
   if (!Array.isArray(value)) throw new ContractDecodeError(path, "expected an array");
   return Object.freeze(value.map((item, index) => decode(item, `${path}[${index}]`)));
+}
+
+/** `array`, refused with the faults of every item. */
+export function each<T>(
+  value: unknown,
+  path: string,
+  decode: (item: unknown, itemPath: string) => T,
+): readonly T[] {
+  return together<readonly T[]>((attempt) =>
+    array(value, path, (item, at) => attempt(() => decode(item, at))),
+  );
 }
 
 export function freeze<T extends object>(value: T): Readonly<T> {

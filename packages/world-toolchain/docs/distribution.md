@@ -28,12 +28,16 @@ allowed `media` (an array containing `text` and optionally `image` or `audio`). 
 has its own archetype named `<entity-id>-kind`. An entity with a `manner` becomes an interpreted character.
 Movable objects get containment. Tools and targets get a nonbreaking 500 g wooden body
 for use, with mobility governed by their archetype and bindings.
+Optional `facts` become the pack's [facts](../../world-pack-sdk/docs/facts.md). Optional `economy` declares counted
+goods: `kinds` as in [amounts](../../domain/docs/amounts.md), starting `amounts` by entity (`{"kind": "coin", "quantity": 5}`)
+`shops` ([listings and offers](../../domain/docs/shops.md)) and `trading` between players (`{"schemaVersion": 1}`).
 Declaring `playerNeeds` includes the generated world's mild environment and wellbeing rules.
 The draft's top-level `presentation` sets the
 visitor policy's `presentation` in the built pack and is copied to `presentation.json` for
-authors. Supply a single solo game in `policy.games` starting on `world` with winning
-`endings` and `score.points`. Omit `game`. The compiler sets `livingOnly`, `sharedGuests`,
-a one-player limit, play time and baseline behavior. It checks
+authors. Supply one game in `policy.games` with winning `endings` and `score.points`. A solo game
+starts on `world`. One for several players starts on `players`, and the policy's `maximumPlayers` is its
+`players.max`. Omit `game`. The compiler sets `livingOnly`, `sharedGuests`, a one-player limit unless
+the policy sets another, play time and baseline behavior. It checks
 [living winnability](#checking-a-living-game) with the declared game ID.
 These preferences grant no permission to generate assets. The compiler runs a
 genesis scenario that checks the opening clock and saves it with its matching golden
@@ -42,7 +46,7 @@ its result and saves the directory only on success. Supply a fresh output path f
 
 `clockgrove pack check --pack <directory>` runs the simulator's
 [external pack checks](../../simulator/docs/conformance.md#installed-conformance) on one source pack.
-Staging bundles the worker with esbuild. Running it requires the optional peer `wrangler@4.171.0`
+Staging bundles the worker with esbuild. Running it requires the optional peer `wrangler@4.176.0`
 for Miniflare and real workerd. The CLI returns `result.reports` on success or the failed check in
 `refusal.code`, such as `golden-match` or `workers-runtime`. Only `pack check` and `world dev`
 need Wrangler. Pass an absolute path or one relative to the current directory.
@@ -271,7 +275,16 @@ Walkthroughs report the ending and step count. For games with a role list they a
 `guests`, `roles` and `eligible` on the result. A refused act fails a handwritten route.
 A saved route can include expected refusals.
 
-Save the winning steps in the pack's tests and replay them with the exported executable.
+To keep a win, add `--save NAME` to a `pack walkthrough` of flat steps, whether they came from a search,
+[a script](script-play.md) or your own hand. A winning route is written to `wins/NAME.json` in the pack:
+the game, each act and what followed for the player who acted (`place`, `carried`, `points` and
+`ending`). A saved win is never replaced. Replay it with
+`clockgrove pack walkthrough --pack . --win NAME`. The first step that goes another way fails with
+`WIN_CHANGED`, or `STEP_FAILED` if the act is now refused. The message and `result` give the one-based `step`, its
+`act`, the place, and what was `expected` and what is `actual`. Setup outcomes and skill claims are kept
+with the steps. A win played in a running world is kept [from its record](#keep-a-win-played-by-hand).
+
+You can also hold the steps in the pack's tests and replay them with the exported executable.
 For example, in a Node test, `execFileSync` throws on a refused step or a route that fails to win.
 
 ```js
@@ -390,6 +403,14 @@ Wait for the `clockgrove.world.ready` JSON line on stdout. Give the player only 
 credential. The [client SDK](../../client/README.md) uses `origin` and `scope` from that line.
 Send SIGTERM and wait for exit code 0 to finish cleanup. Diagnostics go to stderr.
 
+### Keep a win played by hand
+
+Add `--record FILE` to `world dev`. It writes every guest's `play_*` calls and their answers to that file as they
+play, with players numbered in the order they came and their tokens and invitations hidden. The file holds what
+the players said and is replaced by the next run. Once a game is won, keep it with
+`clockgrove world playtest save --pack <directory> --record FILE`. It is then a
+[playtest golden](#playtest-goldens), and `world playtest replay` names the step where a later replay differs.
+
 ### Owner inspection
 
 Use the ready line’s `mcpUrl` for the local [world MCP server](../../../docs/protocols/mcp.md).
@@ -406,6 +427,11 @@ Without a key, play stays scripted. With `VERCEL_AI_GATEWAY_API_KEY` in the envi
 
 The ready line adds `spendCapMicrousd` for paid runs. Send `GET /v1/runtime/spend` to the ready origin with `Authorization: Bearer <owner.credential>`. The reply gives `capMicrousd`, `spentMicrousd` (including outstanding reservations), `refusedCalls` and `code` (`null` or `spend-cap-reached`). `GET /v1/runtime/spend?for=referee` gives the referee's own calls instead: `pricedMicrousd` (the cost the gateway reported), `pricedCalls`, `unpricedCalls` and `refusedCalls`; a call the gateway gave no cost for is unpriced, even with token counts. A dollar is 1,000,000 microdollars. A ceiling above the balance blocks dispatch, even on the first call. Unknown costs keep the reserved amount. A spent model budget leaves the world running.
 
+Each model call also prints one line on stderr as it settles, such as
+`{"event":"model-call","feature":"visitor-referee","callIdSha256":"…","outcome":"succeeded","costMicrousd":1200}`.
+`feature` says what the call was for. For the model, tokens and cost of past calls use `model_call_search`
+from [owner inspection](#owner-inspection).
+
 The local Worker installs one host service with `installLocalSpend` for a keyed run.
 Each attempt, including decisions, reserves bounded input and output at trusted rates for
 `anthropic/claude-opus-5.5`. Other models are refused before dispatch. Existing budgets still apply.
@@ -414,19 +440,18 @@ Settlement rounds reported or rate-derived costs up to microdollars. Callers rec
 `spend-cap-reached` and can continue with their usual fallback. Embedding and transcription lack
 a priced ceiling and take their unavailable paths in keyed local runs.
 
-## Private games
+## Private worlds
 
-Run `clockgrove world dev --pack <directory>` with a visitor policy. Its optional
-`game` defines scoring and the win condition. Use the ready origin to [start a private game](../../../docs/protocols/private-games/start-and-resume.md)
-with `POST /v1/private-games`. Send the guest token as a bearer credential and post an
-action such as `{"kind":"move","exit":"north"}` to `/v1/private-games/{gameId}/act`.
-The private store survives shutdown. Reuse the same pack path, contents and seed to resume.
+Run `clockgrove world dev --pack <directory>` with a visitor policy whose `games` define the endings and
+points. At the ready line's `mcpUrl`, [`play_start`](../../../docs/protocols/mcp/guest-play.md) opens a world of the
+player's own and returns their token. Pass it to `play_look` for what they perceive and may do, and to `play_act` with an act such as
+`{"action":{"kind":"go","exit":"north"}}` or the player's own `words`. Friends enter with `play_join` and the
+invitation. The world survives shutdown. Reuse the same pack path, contents and seed to resume.
 
-Applications use `@clockgrove/client` to call the private-games HTTP API on the local world.
 A storyteller, the AI between a player and a world, plays over the local world's
 [guest tools](../../../docs/protocols/mcp/guest-play.md) at `/mcp`. A program that plays for guests,
 such as a storyteller reached by text message, can
-[resume a guest's game after a restart](../../../docs/protocols/private-games/programs.md).
+[resume a guest's game after a restart](../../../docs/protocols/mcp/guest-play.md).
 The local world trusts the ready line's `owner.credential`, so send it as the `Clockgrove-Program`
 header: `play_start` and `play_join` then take `guest`, its own name for the player, and after a restart
 the same name is the same guest, with a fresh token to use in memory. No guest token is stored.

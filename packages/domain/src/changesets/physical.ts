@@ -1,5 +1,6 @@
 import { isBuiltInKind } from "../amounts.js";
 import { findEntity } from "../entity-list.js";
+import { together } from "../faults.js";
 import { exactRecord, fail, literal, text } from "../spatial/parse.js";
 import { parseSpatialRegion, type SpatialRegion } from "../spatial/region.js";
 import type { WorldState } from "../world.js";
@@ -70,10 +71,13 @@ export function decodeAuthoredRain(payload: unknown): number {
 /** The installed pack may designate a finite existing holder for each kind of preview seed. */
 export type PreviewSeedStock = Readonly<Partial<Record<"water" | "food", string>>>;
 export function decodePreviewSeedStock(value: unknown): PreviewSeedStock {
-  const raw = exactRecord(value, "policy.previewSeedStock", [], ["food", "water"]);
-  return Object.fromEntries(
-    Object.entries(raw).map(([kind, id]) => [kind, text(id, `policy.previewSeedStock.${kind}`)]),
-  );
+  return together<PreviewSeedStock>((attempt) => {
+    const path = "policy.previewSeedStock";
+    const raw = exactRecord(value, path, [], ["food", "water"], attempt);
+    return Object.fromEntries(
+      Object.entries(raw).map(([kind, id]) => [kind, attempt(() => text(id, `${path}.${kind}`))]),
+    );
+  });
 }
 
 export function authoredSeedTransfer(

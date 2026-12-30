@@ -2,6 +2,7 @@ import { decodeOpaqueId, type SimTimeMs } from "@clockgrove/contracts";
 import { decimal, fail, integer, list, object, text, version } from "../decode.js";
 import { EnvironmentValidationError } from "../environment/environment.js";
 import { BY_ATTRIBUTION, declare } from "../events/declaration.js";
+import { note, together } from "../faults.js";
 import type { SectionReducer, WorldSection } from "../section.js";
 import { listPart, requireEntity, validateOwnedPart } from "../state-checks.js";
 import {
@@ -62,25 +63,30 @@ export const surfacesSection: WorldSection<"surfaces"> = {
   },
   agrees: {
     order: 90,
-    check(policy) {
+    check(policy, _, unread) {
       if (!Object.hasOwn(policy, "surfaces")) return;
-      const lightBands = new Set(policy.environment?.phases.map((phase) => phase.lightBand));
-      policy.surfaces!.channels.forEach((channel, i) => {
-        const recovery = channel.recovery;
-        if (recovery.driver !== "rain" && recovery.driver !== "growth") return;
-        if (policy.environment === undefined)
-          throw new EnvironmentValidationError(
-            `policy.surfaces.channels[${i}].recovery.driver`,
-            "surface driver requires an environment",
-          );
-        if (recovery.driver === "growth")
-          recovery.lightBands.forEach((band, k) => {
-            if (!lightBands.has(band))
-              throw new EnvironmentValidationError(
-                `policy.surfaces.channels[${i}].recovery.lightBands[${k}]`,
-                "growth light band is not a phase light band of the environment",
-              );
-          });
+      const { environment, surfaces } = policy;
+      const lightBands = unread.has("environment")
+        ? undefined
+        : new Set(environment?.phases.map((phase) => phase.lightBand));
+      together<void>((attempt) => {
+        const bad = (path: string, message: string) =>
+          note(attempt, new EnvironmentValidationError(path, message));
+        surfaces!.channels.forEach((channel, i) => {
+          const at = `policy.surfaces.channels[${i}].recovery`;
+          const recovery = channel?.recovery;
+          if (recovery?.driver !== "rain" && recovery?.driver !== "growth") return;
+          if (environment === undefined)
+            bad(`${at}.driver`, "surface driver requires an environment");
+          else if (recovery.driver === "growth" && Array.isArray(recovery.lightBands))
+            recovery.lightBands.forEach((band, k) => {
+              if (lightBands?.has(band) === false)
+                bad(
+                  `${at}.lightBands[${k}]`,
+                  "growth light band is not a phase light band of the environment",
+                );
+            });
+        });
       });
     },
   },

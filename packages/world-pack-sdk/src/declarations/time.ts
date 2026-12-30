@@ -1,5 +1,5 @@
 import type { VisitorDeclaration } from "../declaration.js";
-import { fail } from "../errors.js";
+import { fail, readEach, readTogether } from "../errors.js";
 import { list, spokenLine } from "../validation/policy-fields.js";
 import { exact, isRecord, text } from "../validation/shape.js";
 
@@ -42,20 +42,21 @@ const ROUSING_LIMIT = 64;
 
 function actLengths(value: unknown, path: string): Readonly<Record<string, number>> {
   if (!isRecord(value)) return fail("INVALID_POLICY", path, "expected an object of act lengths");
+  const kinds = Object.keys(value);
   return Object.fromEntries(
-    Object.entries(value).map(([kind, length]) => {
+    readEach(Object.values(value), (length, i) => {
       if (
         typeof length !== "number" ||
         !Number.isInteger(length) ||
         length < 0 ||
         length > LONGEST_ACT_MS
       )
-        fail(
+        return fail(
           "INVALID_POLICY",
-          `${path}.${kind}`,
+          `${path}.${kinds[i]}`,
           `expected an integer from 0 to ${LONGEST_ACT_MS}`,
         );
-      return [kind, length as number];
+      return [kinds[i], length];
     }),
   );
 }
@@ -64,21 +65,24 @@ function rousing(value: unknown, path: string): readonly RousingEvent[] {
   const marks = list(value, path);
   if (marks.length > ROUSING_LIMIT)
     fail("INVALID_POLICY", path, `expected at most ${ROUSING_LIMIT} rousing events`);
-  return marks.map((raw, i) => {
-    const at = `${path}[${i}]`;
-    const mark = exact(raw, ["event", "text"], ["when"], at, "INVALID_POLICY");
-    const event = text(mark.event, `${at}.event`, "INVALID_POLICY");
-    const told = spokenLine(mark.text, `${at}.text`);
-    if (!Object.hasOwn(mark, "when")) return { event, text: told };
-    if (!isRecord(mark.when))
-      return fail("INVALID_POLICY", `${at}.when`, "expected an object of payload fields");
-    const when = Object.entries(mark.when).map(([field, held]) => {
-      if (typeof held !== "string" && typeof held !== "number" && typeof held !== "boolean")
-        fail("INVALID_POLICY", `${at}.when.${field}`, "expected a text, a number or a boolean");
-      return [field, held as string | number | boolean] as const;
-    });
-    return { event, text: told, when: Object.fromEntries(when) };
-  });
+  return readEach(marks, (raw, i) =>
+    readTogether<RousingEvent>((attempt, report) => {
+      const at = `${path}[${i}]`;
+      const mark = exact(raw, ["event", "text"], ["when"], at, "INVALID_POLICY", report);
+      const event = attempt(() => text(mark.event, `${at}.event`, "INVALID_POLICY"));
+      const told = attempt(() => spokenLine(mark.text, `${at}.text`));
+      if (!Object.hasOwn(mark, "when")) return { event, text: told };
+      const { when } = mark;
+      if (!isRecord(when)) {
+        report("INVALID_POLICY", `${at}.when`, "expected an object of payload fields");
+        return { event, text: told };
+      }
+      for (const [field, held] of Object.entries(when))
+        if (typeof held !== "string" && typeof held !== "number" && typeof held !== "boolean")
+          report("INVALID_POLICY", `${at}.when.${field}`, "expected a text, a number or a boolean");
+      return { event, text: told, when: { ...when } as NonNullable<RousingEvent["when"]> };
+    }),
+  );
 }
 
 export const timeDeclaration: VisitorDeclaration<"time"> = {
@@ -87,7 +91,7 @@ export const timeDeclaration: VisitorDeclaration<"time"> = {
     workActs: {
       order: 55,
       read(value, path) {
-        return list(value, path).map((kind, index) =>
+        return readEach(list(value, path), (kind, index) =>
           text(kind, `${path}[${index}]`, "INVALID_POLICY"),
         );
       },

@@ -7,6 +7,7 @@ import {
   nonNegativeInteger,
   record,
   string,
+  together,
 } from "./validation.js";
 
 export const EXTERNAL_OBSERVATION_POLICY_TYPE = "clockgrove.external-observation-policy";
@@ -29,52 +30,67 @@ export interface ExternalObservationPolicy {
 }
 
 export function decodeExternalObservationPolicy(value: unknown): ExternalObservationPolicy {
-  const path = "externalObservationPolicy";
-  const input = record(value, path);
-  exactKeys(
-    input,
-    [
-      "type",
-      "schemaVersion",
-      "adapterId",
-      "adapterVersion",
-      "sourceId",
-      "principalId",
-      "maxAgeMs",
-      "timeMapping",
-    ],
-    ["previewCapture"],
-    path,
-  );
-  literalVersion(input.schemaVersion, 1, `${path}.schemaVersion`);
-  literalVersion(input.adapterVersion, 1, `${path}.adapterVersion`);
-  let previewCapture: ExternalObservationPolicy["previewCapture"];
-  if (input.previewCapture !== undefined) {
-    const capture = record(input.previewCapture, "previewCapture");
-    exactKeys(capture, ["spaceId", "actorId", "report"], [], "previewCapture");
-    const report = decodeCapturedWeatherReport(capture.report);
-    if (report.sourceId !== input.sourceId || report.adapterId !== input.adapterId)
-      throw new ContractDecodeError(
-        "previewCapture.report",
-        "capture must match the declared adapter and source",
-      );
-    previewCapture = {
-      spaceId: decodeOpaqueId(capture.spaceId, "SpaceId"),
-      actorId: decodeOpaqueId(capture.actorId, "ObjectId"),
+  return together<ExternalObservationPolicy>((attempt) => {
+    const path = "externalObservationPolicy";
+    const input = record(value, path);
+    exactKeys(
+      input,
+      [
+        "type",
+        "schemaVersion",
+        "adapterId",
+        "adapterVersion",
+        "sourceId",
+        "principalId",
+        "maxAgeMs",
+        "timeMapping",
+      ],
+      ["previewCapture"],
+      path,
+      attempt,
+    );
+    attempt(() => literalVersion(input.schemaVersion, 1, `${path}.schemaVersion`));
+    attempt(() => literalVersion(input.adapterVersion, 1, `${path}.adapterVersion`));
+    const previewCapture =
+      input.previewCapture === undefined
+        ? undefined
+        : attempt(() => decodePreviewCapture(input.previewCapture, input));
+    return {
+      ...(previewCapture ? { previewCapture } : {}),
+      type: attempt(() => literal(input.type, [EXTERNAL_OBSERVATION_POLICY_TYPE], `${path}.type`)),
+      schemaVersion: 1,
+      adapterVersion: 1,
+      adapterId: attempt(() => decodeOpaqueId(input.adapterId, "ExternalAdapterId")),
+      sourceId: attempt(() => decodeOpaqueId(input.sourceId, "ExternalSourceId")),
+      principalId: attempt(() => decodeOpaqueId(input.principalId, "PrincipalId")),
+      maxAgeMs: attempt(() => nonNegativeInteger(input.maxAgeMs, `${path}.maxAgeMs`)),
+      timeMapping: attempt(() => literal(input.timeMapping, ["pack-clock"], `${path}.timeMapping`)),
+    };
+  });
+}
+
+type PreviewCapture = NonNullable<ExternalObservationPolicy["previewCapture"]>;
+
+function decodePreviewCapture(value: unknown, policy: Record<string, unknown>): PreviewCapture {
+  return together<PreviewCapture>((attempt) => {
+    const capture = record(value, "previewCapture");
+    exactKeys(capture, ["spaceId", "actorId", "report"], [], "previewCapture", attempt);
+    const report = attempt(() => decodeCapturedWeatherReport(capture.report));
+    const differs = (key: "adapterId" | "sourceId") =>
+      key in policy && report?.[key] !== policy[key];
+    if (report && (differs("sourceId") || differs("adapterId")))
+      attempt(() => {
+        throw new ContractDecodeError(
+          "previewCapture.report",
+          "capture must match the declared adapter and source",
+        );
+      });
+    return {
+      spaceId: attempt(() => decodeOpaqueId(capture.spaceId, "SpaceId")),
+      actorId: attempt(() => decodeOpaqueId(capture.actorId, "ObjectId")),
       report,
     };
-  }
-  return {
-    ...(previewCapture ? { previewCapture } : {}),
-    type: literal(input.type, [EXTERNAL_OBSERVATION_POLICY_TYPE], `${path}.type`),
-    schemaVersion: 1,
-    adapterVersion: 1,
-    adapterId: decodeOpaqueId(input.adapterId, "ExternalAdapterId"),
-    sourceId: decodeOpaqueId(input.sourceId, "ExternalSourceId"),
-    principalId: decodeOpaqueId(input.principalId, "PrincipalId"),
-    maxAgeMs: nonNegativeInteger(input.maxAgeMs, `${path}.maxAgeMs`),
-    timeMapping: literal(input.timeMapping, ["pack-clock"], `${path}.timeMapping`),
-  };
+  });
 }
 
 function utcInstant(value: unknown, path: string): string {
@@ -112,22 +128,25 @@ export interface CapturedWeatherReport {
 }
 
 export function decodeCapturedWeatherReport(value: unknown): CapturedWeatherReport {
-  const path = "capturedWeatherReport";
-  const input = record(value, path);
-  exactKeys(
-    input,
-    ["schemaVersion", "adapterId", "sourceId", "observedAt", "rainIntensity"],
-    [],
-    path,
-  );
-  literalVersion(input.schemaVersion, 1, `${path}.schemaVersion`);
-  return {
-    schemaVersion: 1,
-    adapterId: decodeOpaqueId(input.adapterId, "ExternalAdapterId"),
-    sourceId: decodeOpaqueId(input.sourceId, "ExternalSourceId"),
-    observedAt: utcInstant(input.observedAt, `${path}.observedAt`),
-    rainIntensity: rainIntensity(input.rainIntensity, `${path}.rainIntensity`),
-  };
+  return together<CapturedWeatherReport>((attempt) => {
+    const path = "capturedWeatherReport";
+    const input = record(value, path);
+    exactKeys(
+      input,
+      ["schemaVersion", "adapterId", "sourceId", "observedAt", "rainIntensity"],
+      [],
+      path,
+      attempt,
+    );
+    attempt(() => literalVersion(input.schemaVersion, 1, `${path}.schemaVersion`));
+    return {
+      schemaVersion: 1,
+      adapterId: attempt(() => decodeOpaqueId(input.adapterId, "ExternalAdapterId")),
+      sourceId: attempt(() => decodeOpaqueId(input.sourceId, "ExternalSourceId")),
+      observedAt: attempt(() => utcInstant(input.observedAt, `${path}.observedAt`)),
+      rainIntensity: attempt(() => rainIntensity(input.rainIntensity, `${path}.rainIntensity`)),
+    };
+  });
 }
 
 export interface RecordedExternalObservation {

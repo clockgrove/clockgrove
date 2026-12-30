@@ -30,7 +30,13 @@ const STORE = `${HOST}private-game-store.ts`;
 const INDEX = `${ENGINE}index.ts`;
 const SIMULATOR = "@clockgrove/simulator";
 const DIRECTORIES = [ENGINE, HOST, "apps/runtime/local/"];
-const TOOLS = ["packages/simulator/cli/", "packages/world-toolchain/"];
+const TOOLS = [
+  "packages/create-clockgrove/",
+  "packages/simulator/cli/",
+  "packages/world-toolchain/",
+  "scripts/browser-host/",
+  "templates/game-target/",
+];
 const CODE = /\.[cm]?[jt]sx?$/u;
 const INSTEAD =
   "the private-game engine only shrinks; a new rule for games goes in the living path (CONTRIBUTING.md)";

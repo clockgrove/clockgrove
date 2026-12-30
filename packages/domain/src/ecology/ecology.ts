@@ -1,7 +1,7 @@
 import type { ObjectId, SimTimeMs } from "@clockgrove/contracts";
-
 import { findEntity } from "../entity-list.js";
 import { type EnvironmentPolicy, EnvironmentValidationError } from "../environment/environment.js";
+import { type Attempt, stopAtFirst, together } from "../faults.js";
 import type { WorldEntity } from "../world.js";
 
 /** Material kinds retained for historical journal decoding. */
@@ -139,6 +139,7 @@ function exactObject(
   keys: readonly string[],
   path: string,
   optional: readonly string[] = [],
+  attempt: Attempt = stopAtFirst,
 ): Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value))
     return fail(path, "expected an object");
@@ -147,14 +148,17 @@ function exactObject(
     return fail(path, "expected a plain object");
   const descriptors = Object.getOwnPropertyDescriptors(value);
   for (const key of Reflect.ownKeys(descriptors)) {
-    if (typeof key !== "string" || (!keys.includes(key) && !optional.includes(key)))
-      return fail(`${path}.${String(key)}`, "unknown field");
+    if (typeof key !== "string" || (!keys.includes(key) && !optional.includes(key))) {
+      attempt(() => fail(`${path}.${String(key)}`, "unknown field"));
+      continue;
+    }
     const descriptor = descriptors[key]!;
     if (!("value" in descriptor)) return fail(`${path}.${key}`, "accessors are not data");
-    if (descriptor.value === undefined) return fail(`${path}.${key}`, "undefined is not data");
+    if (descriptor.value === undefined)
+      attempt(() => fail(`${path}.${key}`, "undefined is not data"));
   }
   for (const key of keys)
-    if (!Object.hasOwn(descriptors, key)) return fail(`${path}.${key}`, "missing field");
+    if (!Object.hasOwn(descriptors, key)) attempt(() => fail(`${path}.${key}`, "missing field"));
   return value as Record<string, unknown>;
 }
 
@@ -208,122 +212,139 @@ export function validateEcologyPolicy(
   value: unknown,
   environment: EnvironmentPolicy | undefined,
   path = "policy.ecology",
+  /** False when the environment is refused itself: no light band is then unknown. */
+  environmentRead = true,
 ): asserts value is EcologyPolicy {
-  const root = exactObject(value, ["schemaVersion", "perishables", "plants"], path, [
-    "waterHolders",
-  ]);
-  if (root.schemaVersion !== ECOLOGY_POLICY_VERSION)
-    fail(`${path}.schemaVersion`, "unsupported ecology schema version");
-  if (environment === undefined) fail(path, "ecology requires an environment record");
-  const bands = new Set(environment.phases.map((phase) => phase.lightBand));
-  const perishableIds = new Set<string>();
-  const plantIds = new Set<string>();
-  const perishables = list(root.perishables, `${path}.perishables`, 0, MAX_ECOLOGY_ENTRIES);
-  for (const [index, entry] of perishables.entries()) {
-    const at = `${path}.perishables[${index}]`;
-    const holder = exactObject(entry, ["objectId", "shelfLifeMs"], at);
-    const id = name(holder.objectId, `${at}.objectId`);
-    if (perishableIds.has(id))
-      fail(`${at}.objectId`, "perishable holder object ids must be unique");
-    perishableIds.add(id);
-    positive(holder.shelfLifeMs, `${at}.shelfLifeMs`);
-  }
-  const waterIds = new Set<string>();
-  if (root.waterHolders !== undefined)
-    for (const [index, value] of list(
-      root.waterHolders,
-      `${path}.waterHolders`,
-      0,
-      MAX_ECOLOGY_ENTRIES,
-    ).entries()) {
-      const at = `${path}.waterHolders[${index}]`;
-      const holder = exactObject(
-        value,
-        ["objectId", "capacity", "catchment", "evaporationPerHour"],
-        at,
-      );
-      const id = name(holder.objectId, `${at}.objectId`);
-      if (waterIds.has(id) || perishableIds.has(id))
-        fail(`${at}.objectId`, "weather holders must be unique and separate from perishables");
-      waterIds.add(id);
-      safeInteger(holder.capacity, `${at}.capacity`, 1, Number.MAX_SAFE_INTEGER);
-      safeInteger(holder.catchment, `${at}.catchment`, 0, Number.MAX_SAFE_INTEGER);
-      safeInteger(
-        holder.evaporationPerHour,
-        `${at}.evaporationPerHour`,
-        0,
-        Number.MAX_SAFE_INTEGER,
-      );
-    }
-  const plants = list(root.plants, `${path}.plants`, 0, MAX_ECOLOGY_ENTRIES);
-  for (const [index, entry] of plants.entries()) {
-    const at = `${path}.plants[${index}]`;
-    const plant = exactObject(entry, ["objectId", "growingLightBands", "stages"], at);
-    const id = name(plant.objectId, `${at}.objectId`);
-    if (plantIds.has(id)) fail(`${at}.objectId`, "plant object ids must be unique");
-    plantIds.add(id);
-    if (perishableIds.has(id) || waterIds.has(id))
-      fail(`${at}.objectId`, "a plant is never also a perishable or weather holder");
-    const growing = list(
-      plant.growingLightBands,
-      `${at}.growingLightBands`,
-      1,
-      MAX_ECOLOGY_ENTRIES,
+  together<void>((attempt) => {
+    const root = exactObject(
+      value,
+      ["schemaVersion", "perishables", "plants"],
+      path,
+      ["waterHolders"],
+      attempt,
     );
-    const seenBands = new Set<string>();
-    for (const [bandIndex, band] of growing.entries()) {
-      const label = name(band, `${at}.growingLightBands[${bandIndex}]`);
-      if (seenBands.has(label))
-        fail(`${at}.growingLightBands[${bandIndex}]`, "light bands must be unique");
-      seenBands.add(label);
-      if (!bands.has(label))
-        fail(
-          `${at}.growingLightBands[${bandIndex}]`,
-          "no environment phase declares the light band",
-        );
-    }
-    const stages = list(plant.stages, `${at}.stages`, MIN_PLANT_STAGES, MAX_PLANT_STAGES);
-    const stageNames = new Set<string>();
-    let previous = -1n;
-    let totalYield = 0n;
-    for (const [stageIndex, stageEntry] of stages.entries()) {
-      const stageAt = `${at}.stages[${stageIndex}]`;
-      const stage = exactObject(stageEntry, ["name", "thresholdMs"], stageAt, ["yield", "spoils"]);
-      if (stage.spoils !== undefined) {
-        if (stage.spoils !== true) fail(`${stageAt}.spoils`, "expected true when present");
-        if (stageIndex === 0) fail(`${stageAt}.spoils`, "the initial stage cannot spoil");
-        if (stage.yield !== undefined) fail(`${stageAt}.spoils`, "a stage cannot yield and spoil");
-      }
-      if (stage.yield !== undefined) {
-        if (stageIndex === 0) fail(`${stageAt}.yield`, "the initial stage cannot yield");
-        const yieldPolicy = exactObject(stage.yield, ["quantity"], `${stageAt}.yield`);
-        totalYield += BigInt(
-          safeInteger(
-            yieldPolicy.quantity,
-            `${stageAt}.yield.quantity`,
-            1,
-            Number.MAX_SAFE_INTEGER,
-          ),
-        );
-        if (totalYield > BigInt(Number.MAX_SAFE_INTEGER))
-          fail(
-            `${stageAt}.yield.quantity`,
-            "total plant yield exceeds the material quantity range",
-          );
-      }
-      const label = name(stage.name, `${stageAt}.name`);
-      if (stageNames.has(label)) fail(`${stageAt}.name`, "stage names must be unique");
-      stageNames.add(label);
-      const threshold = stage.thresholdMs;
-      if (typeof threshold !== "bigint" || threshold < 0n || threshold > MAX_ECOLOGY_DURATION_MS)
-        fail(`${stageAt}.thresholdMs`, "expected a nonnegative bigint threshold within range");
-      if (stageIndex === 0 && threshold !== 0n)
-        fail(`${stageAt}.thresholdMs`, "the first stage threshold must be 0");
-      if (threshold <= previous)
-        fail(`${stageAt}.thresholdMs`, "thresholds must strictly increase");
-      previous = threshold;
-    }
-  }
+    if (root.schemaVersion !== ECOLOGY_POLICY_VERSION)
+      attempt(() => fail(`${path}.schemaVersion`, "unsupported ecology schema version"));
+    if (environment === undefined)
+      attempt(() => fail(path, "ecology requires an environment record"));
+    const bands =
+      environment && environmentRead
+        ? new Set(environment.phases.map((phase) => phase.lightBand))
+        : undefined;
+    const items = (key: string) =>
+      (attempt(() => list(root[key], `${path}.${key}`, 0, MAX_ECOLOGY_ENTRIES)) ?? []).entries();
+    const perishableIds = new Set<string>();
+    const plantIds = new Set<string>();
+    for (const [index, entry] of items("perishables"))
+      attempt(() => {
+        const at = `${path}.perishables[${index}]`;
+        const holder = exactObject(entry, ["objectId", "shelfLifeMs"], at, [], attempt);
+        attempt(() => {
+          const id = name(holder.objectId, `${at}.objectId`);
+          if (perishableIds.has(id))
+            fail(`${at}.objectId`, "perishable holder object ids must be unique");
+          perishableIds.add(id);
+        });
+        positive(holder.shelfLifeMs, `${at}.shelfLifeMs`);
+      });
+    const waterIds = new Set<string>();
+    if (root.waterHolders !== undefined)
+      for (const [index, entry] of items("waterHolders"))
+        attempt(() => {
+          const at = `${path}.waterHolders[${index}]`;
+          const fields = ["objectId", "capacity", "catchment", "evaporationPerHour"];
+          const holder = exactObject(entry, fields, at, [], attempt);
+          attempt(() => {
+            const id = name(holder.objectId, `${at}.objectId`);
+            if (waterIds.has(id) || perishableIds.has(id))
+              fail(
+                `${at}.objectId`,
+                "weather holders must be unique and separate from perishables",
+              );
+            waterIds.add(id);
+          });
+          const amount = (key: string, minimum: number) =>
+            attempt(() =>
+              safeInteger(holder[key], `${at}.${key}`, minimum, Number.MAX_SAFE_INTEGER),
+            );
+          amount("capacity", 1);
+          amount("catchment", 0);
+          amount("evaporationPerHour", 0);
+        });
+    for (const [index, entry] of items("plants"))
+      attempt(() => {
+        const at = `${path}.plants[${index}]`;
+        const fields = ["objectId", "growingLightBands", "stages"];
+        const plant = exactObject(entry, fields, at, [], attempt);
+        attempt(() => {
+          const id = name(plant.objectId, `${at}.objectId`);
+          if (plantIds.has(id)) fail(`${at}.objectId`, "plant object ids must be unique");
+          plantIds.add(id);
+          if (perishableIds.has(id) || waterIds.has(id))
+            fail(`${at}.objectId`, "a plant is never also a perishable or weather holder");
+        });
+        attempt(() => checkBands(plant.growingLightBands, `${at}.growingLightBands`, bands));
+        checkStages(plant.stages, `${at}.stages`);
+      });
+  });
+}
+
+function checkBands(value: unknown, path: string, known: ReadonlySet<string> | undefined): void {
+  const seen = new Set<string>();
+  together<void>((attempt) => {
+    for (const [index, band] of list(value, path, 1, MAX_ECOLOGY_ENTRIES).entries())
+      attempt(() => {
+        const label = name(band, `${path}[${index}]`);
+        if (seen.has(label)) fail(`${path}[${index}]`, "light bands must be unique");
+        seen.add(label);
+        if (known?.has(label) === false)
+          fail(`${path}[${index}]`, "no environment phase declares the light band");
+      });
+  });
+}
+
+function checkStages(value: unknown, path: string): void {
+  const names = new Set<string>();
+  let previous = -1n;
+  let totalYield = 0n;
+  together<void>((attempt) => {
+    for (const [index, entry] of list(value, path, MIN_PLANT_STAGES, MAX_PLANT_STAGES).entries())
+      attempt(() => {
+        const at = `${path}[${index}]`;
+        const fields = ["name", "thresholdMs"];
+        const stage = exactObject(entry, fields, at, ["yield", "spoils"], attempt);
+        if (stage.spoils !== undefined)
+          attempt(() => {
+            if (stage.spoils !== true) fail(`${at}.spoils`, "expected true when present");
+            if (index === 0) fail(`${at}.spoils`, "the initial stage cannot spoil");
+            if (stage.yield !== undefined) fail(`${at}.spoils`, "a stage cannot yield and spoil");
+          });
+        if (stage.yield !== undefined) {
+          if (index === 0) attempt(() => fail(`${at}.yield`, "the initial stage cannot yield"));
+          attempt(() => {
+            const { quantity } = exactObject(stage.yield, ["quantity"], `${at}.yield`, [], attempt);
+            totalYield += BigInt(
+              safeInteger(quantity, `${at}.yield.quantity`, 1, Number.MAX_SAFE_INTEGER),
+            );
+            if (totalYield > BigInt(Number.MAX_SAFE_INTEGER))
+              fail(`${at}.yield.quantity`, "total plant yield exceeds the material quantity range");
+          });
+        }
+        attempt(() => {
+          const label = name(stage.name, `${at}.name`);
+          if (names.has(label)) fail(`${at}.name`, "stage names must be unique");
+          names.add(label);
+        });
+        const threshold = stage.thresholdMs;
+        if (typeof threshold !== "bigint" || threshold < 0n || threshold > MAX_ECOLOGY_DURATION_MS)
+          return fail(`${at}.thresholdMs`, "expected a nonnegative bigint threshold within range");
+        const before = previous;
+        previous = threshold;
+        if (index === 0 && threshold !== 0n)
+          fail(`${at}.thresholdMs`, "the first stage threshold must be 0");
+        if (threshold <= before) fail(`${at}.thresholdMs`, "thresholds must strictly increase");
+      });
+  });
 }
 
 // Entries frozen before they were read that passed; their fields are primitives, so they cannot

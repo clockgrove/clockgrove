@@ -3,8 +3,8 @@ import { type BelievedDeed, deedWords, isDeedKind } from "./deeds.js";
 import { decodeOpaqueId } from "./ids.js";
 import type { ReplySource } from "./reply-sources.js";
 import {
-  array,
   ContractDecodeError,
+  each,
   exactKeys,
   freeze,
   literal,
@@ -12,6 +12,7 @@ import {
   optional,
   record,
   string,
+  together,
 } from "./validation.js";
 
 export const DISCLOSURE_POLICY_TYPE = "clockgrove.disclosure-policy";
@@ -63,7 +64,7 @@ function uniqueList<T>(
   if (!Array.isArray(value) || value.length < minimum || value.length > maximum)
     throw new ContractDecodeError(path, `expected an array of ${minimum} to ${maximum} entries`);
   const seen = new Set<string>();
-  return array(value, path, (item, itemPath) => {
+  return each(value, path, (item, itemPath) => {
     const entry = decode(item, itemPath);
     const id = key(entry);
     if (seen.has(id)) throw new ContractDecodeError(itemPath, "duplicate entry");
@@ -73,103 +74,101 @@ function uniqueList<T>(
 }
 
 function decodeRule(value: unknown, path: string): DisclosureRule {
-  const rule = record(value, path);
-  exactKeys(rule, ["id"], ["kinds", "about"], path);
-  const id = string(rule.id, `${path}.id`);
-  if (!DISCLOSURE_RULE_ID.test(id))
-    throw new ContractDecodeError(
-      `${path}.id`,
-      "expected a lowercase rule ID of up to 64 characters",
+  return together<DisclosureRule>((attempt) => {
+    const rule = record(value, path);
+    exactKeys(rule, ["id"], ["kinds", "about"], path, attempt);
+    const id = attempt(() => {
+      const id = string(rule.id, `${path}.id`);
+      if (!DISCLOSURE_RULE_ID.test(id))
+        throw new ContractDecodeError(
+          `${path}.id`,
+          "expected a lowercase rule ID of up to 64 characters",
+        );
+      return id;
+    });
+    const some = <T>(
+      key: string,
+      maximum: number,
+      decode: (item: unknown, itemPath: string) => T,
+    ) =>
+      attempt(() =>
+        optional(rule, key, (items, at) => uniqueList(items, at, 1, maximum, decode, String), path),
+      );
+    const kinds = some("kinds", MEMORY_KINDS.length, (item, loc) =>
+      literal(item, MEMORY_KINDS, loc),
     );
-  const kinds = optional(
-    rule,
-    "kinds",
-    (items, at) =>
-      uniqueList(
-        items,
-        at,
-        1,
-        MEMORY_KINDS.length,
-        (item, loc) => literal(item, MEMORY_KINDS, loc),
-        String,
-      ),
-    path,
-  );
-  const about = optional(
-    rule,
-    "about",
-    (items, at) =>
-      uniqueList(
-        items,
-        at,
-        1,
-        MAX_DISCLOSURE_OBJECTS,
-        (item, loc) => decodeOpaqueId(item, "ObjectId", loc),
-        String,
-      ),
-    path,
-  );
-  if (kinds === undefined && about === undefined)
-    throw new ContractDecodeError(path, "expected kinds, about, or both");
-  return freeze({
-    id,
-    ...(kinds === undefined ? {} : { kinds }),
-    ...(about === undefined ? {} : { about }),
+    const about = some("about", MAX_DISCLOSURE_OBJECTS, (item, loc) =>
+      decodeOpaqueId(item, "ObjectId", loc),
+    );
+    if (!("kinds" in rule) && !("about" in rule))
+      throw new ContractDecodeError(path, "expected kinds, about, or both");
+    return freeze({
+      id,
+      ...(kinds === undefined ? {} : { kinds }),
+      ...(about === undefined ? {} : { about }),
+    });
   });
 }
 
 function decodeActor(value: unknown, path: string): ActorDisclosure {
-  const actor = record(value, path);
-  exactKeys(actor, ["actorId", "withhold"], ["retrievalScopes"], path);
-  const actorId = decodeOpaqueId(actor.actorId, "ObjectId", `${path}.actorId`);
-  const withhold = uniqueList(
-    actor.withhold,
-    `${path}.withhold`,
-    0,
-    MAX_DISCLOSURE_RULES,
-    decodeRule,
-    (rule) => rule.id,
-  );
-  const retrievalScopes =
-    actor.retrievalScopes === undefined
-      ? undefined
-      : uniqueList(
-          actor.retrievalScopes,
-          `${path}.retrievalScopes`,
-          0,
-          6,
-          (value, at) =>
-            literal(
-              value,
-              ["session", "actor", "relationship", "space", "neighbourhood", "world"] as const,
-              at,
+  return together<ActorDisclosure>((attempt) => {
+    const actor = record(value, path);
+    exactKeys(actor, ["actorId", "withhold"], ["retrievalScopes"], path, attempt);
+    const actorId = attempt(() => decodeOpaqueId(actor.actorId, "ObjectId", `${path}.actorId`));
+    const withhold = attempt(() =>
+      uniqueList(
+        actor.withhold,
+        `${path}.withhold`,
+        0,
+        MAX_DISCLOSURE_RULES,
+        decodeRule,
+        (rule) => rule.id,
+      ),
+    );
+    const retrievalScopes =
+      actor.retrievalScopes === undefined
+        ? undefined
+        : attempt(() =>
+            uniqueList(
+              actor.retrievalScopes,
+              `${path}.retrievalScopes`,
+              0,
+              6,
+              (value, at) =>
+                literal(
+                  value,
+                  ["session", "actor", "relationship", "space", "neighbourhood", "world"] as const,
+                  at,
+                ),
+              (scope) => scope,
             ),
-          (scope) => scope,
-        );
-  return freeze({
-    actorId,
-    withhold,
-    ...(retrievalScopes === undefined ? {} : { retrievalScopes }),
+          );
+    return freeze({
+      actorId,
+      withhold,
+      ...(retrievalScopes === undefined ? {} : { retrievalScopes }),
+    });
   });
 }
 
 /** Decodes the immutable pack resource. The SDK separately checks its pack references. */
 export function decodeDisclosurePolicy(value: unknown, path = "disclosure"): DisclosurePolicy {
-  const input = record(value, path);
-  exactKeys(input, ["type", "schemaVersion", "actors"], [], path);
-  literal(input.type, [DISCLOSURE_POLICY_TYPE], `${path}.type`);
-  literalVersion(input.schemaVersion, 1, `${path}.schemaVersion`);
-  return freeze({
-    type: DISCLOSURE_POLICY_TYPE,
-    schemaVersion: 1,
-    actors: uniqueList(
-      input.actors,
-      `${path}.actors`,
-      0,
-      MAX_DISCLOSURE_ACTORS,
-      decodeActor,
-      (actor) => actor.actorId,
-    ),
+  return together<DisclosurePolicy>((attempt) => {
+    const input = record(value, path);
+    exactKeys(input, ["type", "schemaVersion", "actors"], [], path, attempt);
+    attempt(() => literal(input.type, [DISCLOSURE_POLICY_TYPE], `${path}.type`));
+    attempt(() => literalVersion(input.schemaVersion, 1, `${path}.schemaVersion`));
+    const actors = attempt(() =>
+      uniqueList(
+        input.actors,
+        `${path}.actors`,
+        0,
+        MAX_DISCLOSURE_ACTORS,
+        decodeActor,
+        (actor) => actor.actorId,
+      ),
+    );
+    return freeze({ type: DISCLOSURE_POLICY_TYPE, schemaVersion: 1, actors });
   });
 }
 

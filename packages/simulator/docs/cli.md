@@ -14,7 +14,7 @@ node packages/simulator/cli/clockgrove.mjs <group> <command> [--option value]...
 
 The TypeScript module hook may trigger Node’s `ExperimentalWarning` on stderr.
 
-Except for `capabilities --json`, every option takes exactly one value and is required. These are usage errors: an unknown group or
+Except for `capabilities --json`, every option takes exactly one value. Options in square brackets in a command's usage line may be left out, and the others are required. These are usage errors: an unknown group or
 command; a missing, unknown or duplicate option; an option without a value or whose value starts with
 `--`; an empty value; an `--out` path that already exists.
 
@@ -115,6 +115,13 @@ carries a [file](../../world-pack-sdk/docs/visitor-policy/found-media.md) for, t
 file's name, `assetId` and words, and the thing's `media` says `"withheld": true`. The copy passes `pack test` as its pack. Publishing refuses a pack that tells
 one of the three anywhere else, naming the thing and place, and an output that overlaps its source.
 Keep the full artifact private.
+
+Publishing also refuses a pack that hides anything else, since its policy is in the copy. It writes
+nothing and lists every field at once: a fastening's `word`; a game's `hints`, `walkthroughHints`,
+`question` and `starts` with `beliefs` or a `holding`; the `pieces` of `holdings`; a thing's
+`discoverBy` or `group`, its manner's `knew` or a promise's `kept` line, and the words of media
+without a carried file; a resident's stance other than `tell`, and which claims are `true`; and
+`secret` facts. Host such a world instead.
 
 ## Pack commands
 

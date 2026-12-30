@@ -1,11 +1,12 @@
 import type { ObjectId } from "@clockgrove/contracts";
 import { z } from "zod";
 import { DomainValidationError } from "../actor-process.js";
-import { amountKind, changeAmounts } from "../amounts.js";
+import { amountKind, amountsRead, changeAmounts } from "../amounts.js";
 import { materialQuantitySchema, resourceKindSchema } from "../components/catalog/index.js";
 import { EnvironmentValidationError } from "../environment/environment.js";
 import type { ContainmentEventData } from "../events/containment-events.js";
 import { declare } from "../events/declaration.js";
+import { note, refusedBy, together } from "../faults.js";
 import { livesKept } from "../lifecycle/lifecycle.js";
 import { isOwnershipPass, type OwnershipPass } from "../ownership.js";
 import type { WorldSection } from "../section.js";
@@ -296,58 +297,44 @@ export const shopsSection: WorldSection<"shops"> = {
     shops: {
       decode: (value) => value as z.infer<typeof shops>,
       check(policy) {
-        const result = shops.safeParse(policy.shops);
-        if (!result.success) {
-          const issue = result.error.issues[0]!;
-          throw new EnvironmentValidationError(
-            ["policy.shops", ...issue.path].join("."),
-            issue.message,
-          );
-        }
-        if (!amountKind(policy, result.data.money)?.splits)
-          throw new EnvironmentValidationError(
-            "policy.shops.money",
-            "expected a declared amount that splits",
-          );
-        const services = new Set<string>();
-        const offerIds = new Set<string>();
-        for (const [index, offer] of result.data.playerOffers?.entries() ?? []) {
-          if (offerIds.has(offer.id))
-            throw new EnvironmentValidationError(
-              `policy.shops.playerOffers.${index}.id`,
-              "expected a unique player offer",
-            );
-          offerIds.add(offer.id);
-          if ("service" in offer) {
+        together<void>((attempt) => {
+          const issues = shops.safeParse(policy.shops).error?.issues ?? [];
+          const bad = (path: string, message: string) =>
+            note(attempt, new EnvironmentValidationError(`policy.shops${path}`, message));
+          for (const { path, message } of issues) bad(["", ...path.map(String)].join("."), message);
+          const refused = refusedBy(issues);
+          const { money, playerOffers = [], listings } = policy.shops!;
+          if (!refused("money") && !amountKind(policy, money)?.splits && amountsRead(policy))
+            bad(".money", "expected a declared amount that splits");
+          const services = new Set<string>();
+          const offerIds = new Set<string>();
+          for (const [index, offer] of playerOffers.entries()) {
+            if (refused("playerOffers", index)) continue;
+            if (offerIds.has(offer.id))
+              bad(`.playerOffers.${index}.id`, "expected a unique player offer");
+            offerIds.add(offer.id);
+            if (!("service" in offer)) continue;
             const job = `${offer.service}:${offer.targetId}`;
             if (services.has(job))
-              throw new EnvironmentValidationError(
-                `policy.shops.playerOffers.${index}.targetId`,
-                "expected one wage per service and target",
-              );
+              bad(`.playerOffers.${index}.targetId`, "expected one wage per service and target");
             services.add(job);
           }
-        }
-        const stock = new Set<string>();
-        const sellers = new Set(result.data.listings.map((entry) => entry.actorId));
-        for (const [index, entry] of result.data.listings.entries()) {
-          if (stock.has(entry.stockId) || sellers.has(entry.stockId))
-            throw new EnvironmentValidationError(
-              `policy.shops.listings.${index}.stockId`,
-              "expected distinct stock separate from sellers",
-            );
-          if (
-            entry.pricing &&
-            !Number.isSafeInteger(
-              entry.unitPrice + entry.pricing.replacementCost + entry.pricing.premium,
+          const stock = new Set<string>();
+          const sellers = new Set(listings.map((entry) => entry.actorId));
+          for (const [index, entry] of listings.entries()) {
+            if (refused("listings", index)) continue;
+            if (stock.has(entry.stockId) || sellers.has(entry.stockId))
+              bad(`.listings.${index}.stockId`, "expected distinct stock separate from sellers");
+            if (
+              entry.pricing &&
+              !Number.isSafeInteger(
+                entry.unitPrice + entry.pricing.replacementCost + entry.pricing.premium,
+              )
             )
-          )
-            throw new EnvironmentValidationError(
-              `policy.shops.listings.${index}.pricing`,
-              "price exceeds safe units",
-            );
-          stock.add(entry.stockId);
-        }
+              bad(`.listings.${index}.pricing`, "price exceeds safe units");
+            stock.add(entry.stockId);
+          }
+        });
       },
     },
   },

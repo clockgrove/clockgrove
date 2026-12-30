@@ -5,7 +5,15 @@ import {
   readPolicyFields,
   SPACE_FIELDS,
 } from "./declaration-list.js";
-import { checkGroup, fail, forEachEntry, PolicyConflicts, readableEntries } from "./errors.js";
+import {
+  checkGroup,
+  fail,
+  forEachEntry,
+  isFaulty,
+  PolicyConflicts,
+  type Report,
+  readEntries,
+} from "./errors.js";
 import { deepFreeze } from "./validation/collections.js";
 import { checkLivingRoles } from "./validation/living-roles.js";
 import { list, unique } from "./validation/policy-fields.js";
@@ -126,27 +134,34 @@ export interface VisitorPolicy {
   readonly entities: readonly VisitorEntity[];
 }
 
-function description(record: Rec, path: string, ids: Set<string>): Description {
-  const id = unique(record.id, `${path}.id`, ids);
-  const name = text(record.name, `${path}.name`, "INVALID_POLICY");
+function description(
+  record: Rec,
+  path: string,
+  ids: Set<string>,
+  report: Report,
+  spelled: boolean,
+): Description {
+  const id = text(record.id, `${path}.id`, "INVALID_POLICY");
+  checkGroup(report, () => unique(id, `${path}.id`, ids));
+  const words = (key: string) =>
+    checkGroup(report, () => text(record[key], `${path}.${key}`, "INVALID_POLICY"));
+  const name = (spelled ? words("name") : undefined) ?? id;
   if (Object.hasOwn(record, "proper") && record.proper !== true)
-    fail(
+    report(
       "INVALID_POLICY",
       `${path}.proper`,
       "expected true; omit proper for a name that is not proper",
     );
   const proper = record.proper === true ? (true as const) : undefined;
-  const article = Object.hasOwn(record, "article")
-    ? text(record.article, `${path}.article`, "INVALID_POLICY")
-    : undefined;
+  const article = Object.hasOwn(record, "article") ? words("article") : undefined;
   if (proper && article !== undefined)
-    fail("INVALID_POLICY", `${path}.article`, "a proper name takes no article");
+    report("INVALID_POLICY", `${path}.article`, "a proper name takes no article");
   return {
     id,
     name,
     ...(proper && { proper }),
     ...(article !== undefined && { article }),
-    description: text(record.description, `${path}.description`, "INVALID_POLICY"),
+    description: words("description") ?? id,
   };
 }
 
@@ -158,6 +173,7 @@ function checkPassages(
   const routes = new Map(
     spaces.map((room) => [room.id, new Map(room.exits.map((exit) => [exit.name, exit]))]),
   );
+  const broken = new Set(spaces.filter(isFaulty).map(({ id }) => id));
   const pairs = new Map<VisitorExit, VisitorExit>();
   const open = new Set(spaces.flatMap((room) => (room.denyEntry === undefined ? [room.id] : [])));
   forEachEntry(spaces, (space, i) => {
@@ -167,6 +183,7 @@ function checkPassages(
         const destination = routes.get(exit.to);
         if (!destination)
           fail("INVALID_POLICY", `${at}.to`, "exit must lead to a listed visitor space");
+        if (isFaulty(space) || broken.has(exit.to)) return;
         // A way that takes two leaves nobody stranded: one person alone can always come back, and
         // the one left behind can always leave, into a place that lets them in.
         const alone = (way: VisitorExit) => !way.way?.high && !way.way?.steady;
@@ -204,6 +221,7 @@ function readExit(
   path: string,
   names: Set<string>,
   spellings: VisitorNames,
+  report: Report,
 ): VisitorExit {
   const raw = exact(
     value,
@@ -211,18 +229,20 @@ function readExit(
     ["reverse", "way", ...EXIT_FIELDS.keys],
     path,
     "INVALID_POLICY",
+    report,
   );
-  spellings.add(raw.name, path + ".name");
-  const exit: Partial<VisitorExit> = {
-    ...(Object.hasOwn(raw, "way") ? { way: way(raw.way, `${path}.way`) } : {}),
-  };
-  EXIT_FIELDS.read(raw, path, exit, undefined);
+  const spelled = spellings.add(raw.name, path + ".name", report);
+  const exit: Partial<VisitorExit> = {};
+  const add = (read: () => Partial<VisitorExit>) =>
+    checkGroup(report, () => Object.assign(exit, read()));
+  if (Object.hasOwn(raw, "way")) add(() => ({ way: way(raw.way, `${path}.way`) }));
+  EXIT_FIELDS.read(raw, path, exit, undefined, report);
+  if (Object.hasOwn(raw, "reverse"))
+    add(() => ({ reverse: text(raw.reverse, `${path}.reverse`, "INVALID_POLICY") }));
+  if (spelled) add(() => ({ name: unique(raw.name, `${path}.name`, names) }));
   return {
     ...exit,
-    ...(Object.hasOwn(raw, "reverse")
-      ? { reverse: text(raw.reverse, `${path}.reverse`, "INVALID_POLICY") }
-      : {}),
-    name: unique(raw.name, `${path}.name`, names),
+    name: spelled ? text(raw.name, `${path}.name`, "INVALID_POLICY") : String(raw.name).trim(),
     to: text(raw.to, `${path}.to`, "INVALID_POLICY"),
   };
 }
@@ -240,23 +260,25 @@ function readSpace(
     ["denyEntry", "proper", "article", ...SPACE_FIELDS.keys],
     path,
     "INVALID_POLICY",
+    report,
   );
-  visitorNames.add(raw.name, path + ".name");
+  const spelled = visitorNames.add(raw.name, path + ".name", report);
   const spellings = new VisitorNames();
   const names = new Set<string>();
-  const exits = readableEntries(
-    list(raw.exits, `${path}.exits`).map((item, i) =>
-      checkGroup(report, () => readExit(item, `${path}.exits[${i}]`, names, spellings)),
-    ),
+  const exits = readEntries(
+    report,
+    checkGroup(report, () => list(raw.exits, `${path}.exits`)) ?? [],
+    (item, i, note) => readExit(item, `${path}.exits[${i}]`, names, spellings, note),
   );
+  const denyEntry = Object.hasOwn(raw, "denyEntry")
+    ? checkGroup(report, () => text(raw.denyEntry, `${path}.denyEntry`, "INVALID_POLICY"))
+    : undefined;
   const space: VisitorSpace = {
-    ...description(raw, path, ids),
-    ...(Object.hasOwn(raw, "denyEntry")
-      ? { denyEntry: text(raw.denyEntry, `${path}.denyEntry`, "INVALID_POLICY") }
-      : {}),
+    ...description(raw, path, ids, report, spelled),
+    ...(denyEntry !== undefined && { denyEntry }),
     exits,
   };
-  SPACE_FIELDS.read(raw, path, space, { space });
+  SPACE_FIELDS.read(raw, path, space, { space }, report);
   return space;
 }
 
@@ -265,6 +287,7 @@ function readEntity(
   path: string,
   ids: Set<string>,
   names: VisitorNames,
+  report: Report,
 ): VisitorEntity {
   const raw = exact(
     value,
@@ -272,14 +295,15 @@ function readEntity(
     ["proper", "article", ...ENTITY_FIELDS.keys],
     path,
     "INVALID_POLICY",
+    report,
   );
-  names.add(raw.name, path + ".name");
-  names.add(raw.group, path + ".group");
+  const spelled = names.add(raw.name, path + ".name", report);
+  names.add(raw.group, path + ".group", report);
   const entity: Partial<VisitorEntity> = {};
-  const reading = { id: String(raw.id), entity };
-  ENTITY_FIELDS.read(raw, path, entity, reading, true);
-  const named = Object.assign(entity, description(raw, path, ids));
-  ENTITY_FIELDS.read(raw, path, entity, reading);
+  const reading = { report, id: String(raw.id), entity };
+  ENTITY_FIELDS.read(raw, path, entity, reading, report, true);
+  const named = Object.assign(entity, description(raw, path, ids, report, spelled));
+  ENTITY_FIELDS.read(raw, path, entity, reading, report);
   return named;
 }
 
@@ -308,36 +332,41 @@ export function readVisitorPolicy(
     POLICY_KEYS,
     path,
     "INVALID_POLICY",
+    conflicts.report,
   );
   if (raw.type !== VISITOR_POLICY_TYPE)
     fail("INVALID_POLICY", `${path}.type`, "expected visitor policy");
   if (raw.schemaVersion !== 1)
     fail("INVALID_POLICY", `${path}.schemaVersion`, "expected visitor policy schema version 1");
-  const entrySpaceId = text(raw.entrySpaceId, `${path}.entrySpaceId`, "INVALID_POLICY");
+  const { report } = conflicts;
+  const entrySpaceId =
+    checkGroup(report, () => text(raw.entrySpaceId, `${path}.entrySpaceId`, "INVALID_POLICY")) ??
+    "";
   const spaceIds = new Set<string>();
   const entityIds = new Set<string>();
   // Its spaces and things follow, and no field that reads them comes before.
   const policy = { type: VISITOR_POLICY_TYPE, schemaVersion: 1, entrySpaceId } as {
     -readonly [Key in CorePolicyField]: VisitorPolicy[Key];
   };
-  const { report } = conflicts;
   const reading = { path, policy, spaceIds, entityIds, report };
   readPolicyFields(raw, reading, true);
-  // A malformed entry cannot supply an ID to dependent declarations. Keep its siblings
-  // and their original indices for the remaining checks.
-  const spaces = readableEntries(
-    list(raw.spaces, `${path}.spaces`).map((item, i) =>
-      checkGroup(report, () => readSpace(item, `${path}.spaces[${i}]`, spaceIds, names, report)),
-    ),
+  // An entry with a fault keeps its ID for dependent declarations. One without an ID is left out,
+  // and its siblings keep their original indices for the remaining checks.
+  const spaces = readEntries(report, list(raw.spaces, `${path}.spaces`), (item, i, note) =>
+    readSpace(item, `${path}.spaces[${i}]`, spaceIds, names, note),
   );
-  if (!spaces.some((space) => space.id === entrySpaceId && space.denyEntry === undefined))
+  // The entry may be a space whose ID could not be read.
+  const allRead = Array.isArray(raw.spaces) && spaces.length === raw.spaces.length;
+  if (
+    entrySpaceId &&
+    allRead &&
+    !spaces.some((space) => space.id === entrySpaceId && space.denyEntry === undefined)
+  )
     report("INVALID_POLICY", `${path}.entrySpaceId`, "entry must name an open visitor space");
   checkPassages(spaces, path, report);
   policy.spaces = spaces;
-  policy.entities = readableEntries(
-    list(raw.entities, `${path}.entities`).map((item, i) =>
-      checkGroup(report, () => readEntity(item, `${path}.entities[${i}]`, entityIds, names)),
-    ),
+  policy.entities = readEntries(report, list(raw.entities, `${path}.entities`), (item, i, note) =>
+    readEntity(item, `${path}.entities[${i}]`, entityIds, names, note),
   );
   reading.spaceIds = new Set(spaces.map(({ id }) => id));
   reading.entityIds = new Set(policy.entities.map(({ id }) => id));

@@ -15,7 +15,7 @@ it("installed pack check replays fixture goldens in Node and workerd and rejects
     const options = await installRuntime(scratch);
     const pack = join(scratch, "sample");
     await cp(join(root, "worlds/fixture"), pack, { recursive: true });
-    const check = () =>
+    const check = (name = "sample") =>
       spawnSync(
         process.execPath,
         [
@@ -28,7 +28,7 @@ it("installed pack check replays fixture goldens in Node and workerd and rejects
           "pack",
           "check",
           "--pack",
-          "sample",
+          name,
         ],
         options,
       );
@@ -46,6 +46,12 @@ it("installed pack check replays fixture goldens in Node and workerd and rejects
         bundleHash: node.bundleHash,
       });
     }
+    // A pack with several facts, a list its format keeps sorted, builds the same from any order,
+    // so its check gets as far as the scenarios it does not have.
+    await cp(join(root, "examples/world-packs/bellwater"), join(scratch, "facts"), {
+      recursive: true,
+    });
+    expect(JSON.parse(check("facts").stdout).refusal.code).toBe("scenario-golden-layout");
     const golden = join(pack, "goldens/neutral-conformance.json");
     const original = await readFile(golden);
     await writeFile(golden, "{}");

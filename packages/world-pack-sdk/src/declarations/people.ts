@@ -1,4 +1,5 @@
 import type { VisitorDeclaration } from "../declaration.js";
+import { knownIds } from "../errors.js";
 import { type KnowHow, parseKnowHow, parseTiredness, type Tiredness } from "../people-policy.js";
 import { flag } from "../validation/policy-fields.js";
 
@@ -28,12 +29,13 @@ export const peopleDeclaration: VisitorDeclaration<"people"> = {
   policy: {
     knowHow: {
       order: 162,
-      read: (value, at, { entityIds, policy }) =>
+      read: (value, at, { entityIds, policy, report }) =>
         parseKnowHow(
           value,
           at,
           entityIds,
-          new Set(policy.standingSounds?.map((sound) => sound.id)),
+          knownIds(policy, "standingSounds", policy.standingSounds),
+          report,
         ),
     },
     tiredness: {

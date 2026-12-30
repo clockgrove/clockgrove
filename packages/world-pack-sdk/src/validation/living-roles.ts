@@ -1,5 +1,5 @@
 import { type GameCondition, returnExit, type WorldBehaviorPolicy } from "@clockgrove/domain";
-import { forEachEntry, type PolicyConflicts } from "../errors.js";
+import { forEachEntry, isFaulty, type PolicyConflicts, unreadIn } from "../errors.js";
 import { uses as objectUses } from "../game/acts.js";
 import { characterEntityMovable } from "../game/subjects/characters.js";
 import type { VisitorPolicy } from "../visitor-policy.js";
@@ -16,6 +16,8 @@ export interface RoleActor {
 
 export function carryingRules(policy: VisitorPolicy, actors?: ReadonlyMap<string, RoleActor>) {
   const profiles = new Map(policy.mobility?.archetypes.map((p) => [p.id, p]));
+  /** Things with a reported fault of their own. What they can do is unknown, and no other fault. */
+  const unsure = new Set(policy.entities.filter(isFaulty).map(({ id }) => id));
   function canCarry(
     id: string,
     action:
@@ -26,6 +28,7 @@ export function carryingRules(policy: VisitorPolicy, actors?: ReadonlyMap<string
       | "removeFromContainer"
       | "drop" = "pickup",
   ) {
+    if (unsure.has(id)) return true;
     const actor = actors?.get(id);
     const profile = actor && profiles.get(actor.kind);
     if (
@@ -46,7 +49,7 @@ export function carryingRules(policy: VisitorPolicy, actors?: ReadonlyMap<string
     );
   }
 
-  return { profiles, canCarry };
+  return { profiles, canCarry, unsure };
 }
 
 /** Check author-visible roles as soon as the policy is read. Pack validation adds
@@ -60,12 +63,15 @@ export function checkLivingRoles(
   actKinds?: readonly string[],
 ) {
   const entities = new Map(policy.entities.map((e) => [e.id, e]));
-  const { profiles, canCarry } = carryingRules(policy, actors);
+  if (unreadIn(policy).has("mobility")) return;
+  const { profiles, canCarry, unsure } = carryingRules(policy, actors);
   const residents = new Set<string>();
   const walkers = new Set(policy.residentRounds?.map((round) => round.actorId));
   function resident(id: string, at: string) {
     const entity = entities.get(id);
     if (!entity) return report(code, at, "expected a visitor entity");
+    residents.add(id);
+    if (unsure.has(id)) return;
     const actor = actors?.get(id);
     const profile = actor && profiles.get(actor.kind);
     // The kernel bars pickup of characters even when their own travel requires world mobility.
@@ -80,7 +86,6 @@ export function checkLivingRoles(
     if (entity.targetUses?.includes("consume")) report(code, at, "a resident cannot be consumed");
     if (actor?.resourceKind) report(code, at, "a resident cannot be a resource");
     if (actors && !actor?.space) report(code, at, "expected a placed resident");
-    residents.add(id);
   }
   forEachEntry(policy.knowHow, ({ knownBy, learnedBy }, i) => {
     const at = path + ".knowHow[" + i + "]";
@@ -133,7 +138,7 @@ export function checkLivingRoles(
     // An unavailable line only customizes a reply when someone cannot talk.
     if (manner) resident(id, `${path}.entities[${i}].manner`);
     else if (cast.has(id) && !residents.has(id)) resident(id, `${path}.entities[${i}].id`);
-    manner?.trusts?.forEach(({ resident: other }, j) => {
+    forEachEntry(manner?.trusts, ({ resident: other }, j) => {
       if (other !== id && entities.has(other))
         resident(other, `${path}.entities[${i}].manner.trusts[${j}].resident`);
     });
@@ -150,6 +155,7 @@ export function checkLivingRoles(
 
   function portable(id: string, at: string, light = false) {
     const entity = entities.get(id);
+    if (unsure.has(id) && !residents.has(id)) return;
     if (!entity || residents.has(id) || (light && !entity.light))
       report(code, at, light ? "expected a portable light" : "expected a carryable thing");
     if (!canCarry(id) || (light && !canCarry(id, "crossSpace")))
@@ -172,7 +178,7 @@ export function checkLivingRoles(
   );
 
   forEachEntry(policy.entities, ({ manner }, i) => {
-    if (!manner?.promise) return;
+    if (!manner?.promise?.want) return;
     const want = manner.promise.want;
     const at = `${path}.entities[${i}].manner.promise.want`;
     // An archetype request is satisfiable by any one of its available instances.
@@ -186,7 +192,8 @@ export function checkLivingRoles(
     const gifts = candidates.filter(
       (id) => !residents.has(id) && !spent.has(id) && canCarry(id) && canCarry(id, "give"),
     );
-    if (!gifts.length) report(code, at, "expected an available, movable gift");
+    if (!gifts.length && (entities.has(want) || !unsure.size))
+      report(code, at, "expected an available, movable gift");
     const only = gifts[0]!;
     if (
       gifts.length === 1 &&
@@ -278,7 +285,9 @@ export function checkLivingRoles(
     "play",
     ...uses,
   ]);
+  const latchesRead = !unreadIn(policy).has("fastenings") && !policy.fastenings?.some(isFaulty);
   function canTarget(act: string, thing: string) {
+    if (unsure.has(thing)) return true;
     const entity = entities.get(thing);
     const way = () => policy.spaces.some((room) => room.exits.some((exit) => exit.name === thing));
     switch (act) {
@@ -295,15 +304,19 @@ export function checkLivingRoles(
         );
       case "fasten":
       case "unfasten":
-        return policy.fastenings?.some(({ on }) =>
-          "entityId" in on
-            ? on.entityId === thing
-            : on.exit === thing || returnExit(policy.spaces, on.spaceId, on.exit) === thing,
+        return (
+          !latchesRead ||
+          policy.fastenings?.some(({ on }) =>
+            "entityId" in on
+              ? on.entityId === thing
+              : on.exit === thing || returnExit(policy.spaces, on.spaceId, on.exit) === thing,
+          )
         );
       case "force":
       case "pry":
         // A brace can hold a passage without a latch. Ordinary tool use also permits prying.
         return (
+          !latchesRead ||
           way() ||
           policy.fastenings?.some(({ on }) => "entityId" in on && on.entityId === thing) ||
           (act === "pry" &&
@@ -336,7 +349,11 @@ export function checkLivingRoles(
         if (actKinds && (!acts.has(when.act) || when.act === "use"))
           report(code, at + ".act", "expected a living act or declared tool use");
         if (when.thing === undefined) {
-          if ((when.act === "fasten" || when.act === "unfasten") && !policy.fastenings?.length)
+          if (
+            (when.act === "fasten" || when.act === "unfasten") &&
+            latchesRead &&
+            !policy.fastenings?.length
+          )
             report(code, at + ".act", "expected a declared fastening");
         } else if (!canTarget(when.act, when.thing))
           report(code, at + ".thing", "this act cannot target that subject");
@@ -366,7 +383,12 @@ export function checkLivingRoles(
           report(code, at + ".thing", "expected a thing that can be dropped there");
         break;
       case "thing-in":
-        if (actors && actors.get(when.thing)?.space !== when.space && !residents.has(when.thing)) {
+        if (
+          actors &&
+          !unsure.has(when.thing) &&
+          actors.get(when.thing)?.space !== when.space &&
+          !residents.has(when.thing)
+        ) {
           available(when.thing, at + ".thing");
           if (!canCarry(when.thing, "crossSpace"))
             report(code, at + ".thing", "expected a thing that can leave its room");
@@ -394,13 +416,15 @@ export function checkLivingRoles(
         const actor = actors?.get(when.container);
         if (
           when.thing === when.container ||
-          (actors && (!actor?.space || !profiles.get(actor.kind)?.container))
+          (actors &&
+            !unsure.has(when.container) &&
+            (!actor?.space || !profiles.get(actor.kind)?.container))
         )
           report(code, at + ".container", "expected a separate placed container");
         break;
       }
       case "thing-state":
-        if (when.state === "burning" && !entities.get(when.thing)?.light)
+        if (when.state === "burning" && !unsure.has(when.thing) && !entities.get(when.thing)?.light)
           report(code, at + ".thing", "expected a light");
         break;
     }

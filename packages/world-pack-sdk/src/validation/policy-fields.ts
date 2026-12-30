@@ -1,4 +1,4 @@
-import { fail } from "../errors.js";
+import { fail, readEach } from "../errors.js";
 import { text } from "./shape.js";
 
 // What the declarations of a visitor policy read their fields with.
@@ -23,7 +23,7 @@ export function actionList<T extends string>(
   const entries = list(value, path);
   if (!entries.length) fail("INVALID_POLICY", path, "expected at least one action");
   const seen = new Set<string>();
-  return entries.map((item, i) => {
+  return readEach(entries, (item, i) => {
     const at = `${path}[${i}]`;
     const name = unique(item, at, seen);
     const use = allowed.find((verb) => verb === name);
@@ -39,7 +39,7 @@ export function flag(value: unknown, path: string) {
 
 export function roomList(value: unknown, path: string, rooms: ReadonlySet<string>) {
   const seen = new Set<string>();
-  return list(value, path).map((item, i) => {
+  return readEach(list(value, path), (item, i) => {
     const at = `${path}[${i}]`;
     const id = unique(item, at, seen);
     if (!rooms.has(id)) fail("INVALID_POLICY", at, "expected an eligible visitor space");

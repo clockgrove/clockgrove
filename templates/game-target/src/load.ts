@@ -1,6 +1,6 @@
 import type { ConfrontationDeclaration } from "@clockgrove/domain";
-import { decodeCanonicalBytes } from "@clockgrove/simulator";
 import { decodeResource, WITHHELD_WORDS } from "@clockgrove/world-pack-sdk";
+import { decodeCanonicalBytes } from "../../../packages/simulator/src/canonical-decode.js";
 import type { CueTable, Layout, TargetPack } from "./target.js";
 
 /** The built artifact envelope uses the existing CLI artifact format and base64 resource bytes. */

@@ -1,6 +1,6 @@
 import { discoveryNeedSenses } from "@clockgrove/domain";
 import type { VisitorDeclaration } from "../declaration.js";
-import { forEachEntry } from "../errors.js";
+import { forEachEntry, isFaulty, knownIds, unreadIn } from "../errors.js";
 import { uses } from "../game/acts.js";
 import { type GameDeclaration, parseGames } from "../games-policy.js";
 
@@ -29,7 +29,7 @@ export const gamesDeclaration: VisitorDeclaration<"games"> = {
           spaceIds,
           entityIds,
           policy.holdings,
-          new Set(policy.standingSounds?.map((sound) => sound.id)),
+          knownIds(policy, "standingSounds", policy.standingSounds),
           report,
           new Set(policy.spaces.flatMap((room) => room.exits.map((exit) => exit.name))),
         ),
@@ -39,10 +39,14 @@ export const gamesDeclaration: VisitorDeclaration<"games"> = {
     // After games and know-how have both been read.
     order: 166,
     check({ path, policy, report }) {
+      const lessons = knownIds(policy, "knowHow", policy.knowHow);
+      // A thing or a room with a fault may have had what a need asks for.
+      const thingsRead = !policy.entities.some(isFaulty);
+      const roomsRead = !policy.spaces.some(isFaulty);
       forEachEntry(policy.games, ({ needs }, i) => {
         needs?.forEach((need, j) => {
           const { when } = need;
-          if ("skill" in need && !policy.knowHow?.some((one) => one.id === need.skill))
+          if ("skill" in need && !lessons.has(need.skill))
             report(
               "INVALID_POLICY",
               `${path}.games[${i}].needs[${j}].skill`,
@@ -62,7 +66,7 @@ export const gamesDeclaration: VisitorDeclaration<"games"> = {
                     )?.actions;
                     return discoveryNeedSenses(item.discoverBy, actions).includes(sense);
                   });
-            if (!available)
+            if (!available && thingsRead && !unreadIn(policy).has("standingSounds"))
               report(
                 "INVALID_POLICY",
                 `${at}.sense`,
@@ -72,12 +76,14 @@ export const gamesDeclaration: VisitorDeclaration<"games"> = {
           if (
             when.kind === "use" &&
             when.use === "tear" &&
+            thingsRead &&
             !policy.entities.some((item) => item.id === when.targetId && item.media)
           )
             report("INVALID_POLICY", `${at}.targetId`, "expected visitor media");
           if (
             when.kind === "use" &&
             when.use !== "strike" &&
+            thingsRead &&
             uses.some((use) => use === when.use)
           ) {
             const target = policy.entities.find((item) => item.id === when.targetId);
@@ -93,6 +99,7 @@ export const gamesDeclaration: VisitorDeclaration<"games"> = {
           }
           if (
             when.kind === "moved" &&
+            roomsRead &&
             !policy.spaces.some((space) => space.exits.some((exit) => exit.to === when.spaceId))
           )
             report(
@@ -117,7 +124,7 @@ export const gamesDeclaration: VisitorDeclaration<"games"> = {
             if (place !== undefined && closed.has(place))
               report("INVALID_POLICY", `${at}.place`, "expected an open visitor space");
             knowHow?.forEach((id, k) => {
-              if (!known.has(id))
+              if (!known.has(id) && !unreadIn(policy).has("knowHow"))
                 report(
                   "INVALID_POLICY",
                   `${at}.knowHow[${k}]`,

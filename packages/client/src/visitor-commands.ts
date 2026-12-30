@@ -62,6 +62,8 @@ export interface VisitorReceipt {
 export interface VisitorExamined {
   readonly targetId: string;
   readonly name: string;
+  /** The article the pack declares for the name in a sentence. */
+  readonly article?: string;
   readonly text: string;
   readonly facts: readonly {
     readonly fact: string;
@@ -207,10 +209,11 @@ function factValue(value: unknown, path: string): number | string | readonly str
 }
 
 function decodeExamined(value: unknown): VisitorExamined {
-  const { targetId, name, text, facts } = record(value, "examined");
+  const { targetId, name, article, text, facts } = record(value, "examined");
   return {
     targetId: string(targetId, "examined.targetId"),
     name: string(name, "examined.name"),
+    ...(article !== undefined && { article: string(article, "examined.article") }),
     text: string(text, "examined.text"),
     facts: array(facts, "examined.facts", (each, path) => {
       const { fact, senses, value, words } = record(each, path);

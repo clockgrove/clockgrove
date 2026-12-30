@@ -73,7 +73,12 @@ export interface ThingField<Key extends keyof WorldEntity = keyof WorldEntity> e
 export interface PolicyField<Key extends keyof WorldBehaviorPolicy = keyof WorldBehaviorPolicy>
   extends Ordered {
   /** Checks the field of a policy that has it. */
-  check(policy: WorldBehaviorPolicy, pack: WorldBehaviorPack): void;
+  check(
+    policy: WorldBehaviorPolicy,
+    pack: WorldBehaviorPack,
+    /** The fields refused already, on which nothing that depends on them is blamed. */
+    unread: ReadonlySet<string>,
+  ): void;
   /** Reads the field from a scenario's policy, which may not have a field without this. */
   decode?(input: unknown, path: string): NonNullable<WorldBehaviorPolicy[Key]>;
 }

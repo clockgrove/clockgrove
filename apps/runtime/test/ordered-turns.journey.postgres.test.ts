@@ -97,7 +97,7 @@ it("rotates a town table and preserves a private turn across idle expiry and res
       expect(await take(a.token, "beacon.axe-01")).toMatchObject({ status: "committed" });
       const notices = async (token: string) =>
         (await call("shared_notebook", { token })).value.entries.filter(
-          (entry: { text: string }) => entry.text === "It is your turn in game-1.",
+          (entry: { text: string }) => entry.text === "It is your turn in Table.",
         );
       expect(await notices(b.token)).toMatchObject([{ private: true }]);
       expect((await call("news", { token: b.token })).value.offered).toContainEqual(

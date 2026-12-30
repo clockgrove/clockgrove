@@ -351,13 +351,17 @@ it("names each author tool and its path to the engine through helpers and mixed 
   const cli = "packages/simulator/cli/check.ts";
   const media = "packages/world-toolchain/src/media.mjs";
   const helper = "packages/world-toolchain/src/view.mjs";
-  for (const file of [cli, media])
+  const others = ["packages/create-clockgrove/", "scripts/browser-host/", "templates/game-target/"];
+  const pages = others.map((folder) => folder + "src/load.ts");
+  for (const file of [cli, media, ...pages])
     await mkdir(path.dirname(path.join(directory, file)), { recursive: true });
   await write(cli, 'import "../src/cave.js";');
   await write(media, 'await import("./view.mjs");');
   await write(helper, 'import { seedGenesis } from "@clockgrove/simulator";');
+  for (const page of pages) await write(page, 'import "@clockgrove/simulator";');
   expect(await check()).toEqual(
     expect.arrayContaining([
+      ...pages.map((page) => page + " -> " + INDEX + " -> " + GAME),
       cli + " -> " + CAVE,
       media + " -> " + helper + " -> " + INDEX + " -> " + GAME,
     ]),

@@ -1,5 +1,5 @@
 import type { PolicyReading, VisitorDeclaration } from "../declaration.js";
-import { fail } from "../errors.js";
+import { fail, readAll, readEach, readTogether, unreadIn } from "../errors.js";
 import { list, spokenLine, unique } from "../validation/policy-fields.js";
 import { exact, isRecord, nonNegativeInteger, text } from "../validation/shape.js";
 
@@ -33,6 +33,8 @@ declare module "../visitor-policy.js" {
   }
 }
 
+type Choice = ResidentDecision["choices"][number];
+
 function trigger(value: unknown, path: string): ResidentDecision["when"] {
   if (isRecord(value) && value.kind === "act") {
     const raw = exact(value, ["kind", "label"], [], path, "INVALID_POLICY");
@@ -46,8 +48,9 @@ function trigger(value: unknown, path: string): ResidentDecision["when"] {
 function effect(
   value: unknown,
   path: string,
-  exits: ReadonlySet<string>,
-): ResidentDecision["choices"][number]["effect"] {
+  /** Absent where the decision's space is unknown. */
+  exits: ReadonlySet<string> | undefined,
+): Choice["effect"] {
   if (isRecord(value) && value.kind === "say") {
     const raw = exact(value, ["kind", "line"], [], path, "INVALID_POLICY");
     return { kind: "say", line: spokenLine(raw.line, path + ".line") };
@@ -55,7 +58,7 @@ function effect(
   if (isRecord(value) && value.kind === "go") {
     const raw = exact(value, ["kind", "exit"], [], path, "INVALID_POLICY");
     const exit = text(raw.exit, path + ".exit", "INVALID_POLICY");
-    if (!exits.has(exit))
+    if (exits && !exits.has(exit))
       fail("INVALID_POLICY", path + ".exit", "expected an exit from the decision space");
     return { kind: "go", exit };
   }
@@ -65,24 +68,46 @@ function effect(
 }
 
 function model(value: unknown, path: string) {
-  const raw = exact(value, ["alias", "maxCostMicrousd"], [], path, "INVALID_POLICY");
-  const alias = text(raw.alias, path + ".alias", "INVALID_POLICY");
-  const maxCostMicrousd = nonNegativeInteger(
-    raw.maxCostMicrousd,
-    path + ".maxCostMicrousd",
-    "INVALID_POLICY",
-  );
-  if (!maxCostMicrousd)
-    fail("INVALID_POLICY", path + ".maxCostMicrousd", "expected a positive spending ceiling");
-  return { alias, maxCostMicrousd };
+  return readTogether<NonNullable<ResidentDecision["model"]>>((attempt, report) => {
+    const raw = exact(value, ["alias", "maxCostMicrousd"], [], path, "INVALID_POLICY", report);
+    const alias = attempt(() => text(raw.alias, path + ".alias", "INVALID_POLICY"));
+    const at = path + ".maxCostMicrousd";
+    const maxCostMicrousd = attempt(() =>
+      nonNegativeInteger(raw.maxCostMicrousd, at, "INVALID_POLICY"),
+    );
+    if (maxCostMicrousd === 0) report("INVALID_POLICY", at, "expected a positive spending ceiling");
+    return { alias, maxCostMicrousd };
+  });
+}
+
+function readChoice(
+  item: unknown,
+  at: string,
+  names: Set<string>,
+  exits: ReadonlySet<string> | undefined,
+) {
+  return readTogether<Choice>((attempt, report) => {
+    const needed = ["id", "label", "effect"];
+    const choice = exact(item, needed, ["cue"], at, "INVALID_POLICY", report);
+    const cue = (["trust", "doubt"] as const).find((one) => one === choice.cue);
+    if (choice.cue !== undefined && !cue)
+      report("INVALID_POLICY", at + ".cue", "expected trust or doubt");
+    return {
+      id: attempt(() => unique(choice.id, at + ".id", names)),
+      ...(cue && { cue }),
+      label: attempt(() => spokenLine(choice.label, at + ".label")),
+      effect: attempt(() => effect(choice.effect, at + ".effect", exits)),
+    };
+  });
 }
 
 function readDecisions(
   value: unknown,
   path: string,
-  { policy, entityIds }: PolicyReading,
+  { policy, entityIds, report }: PolicyReading,
 ): ResidentDecision[] {
-  if (!policy.livingOnly) fail("INVALID_POLICY", path, "resident decisions require livingOnly");
+  if (!policy.livingOnly && !unreadIn(policy).has("livingOnly"))
+    fail("INVALID_POLICY", path, "resident decisions require livingOnly");
   const points = list(value, path);
   if (!points.length) fail("INVALID_POLICY", path, "expected at least one decision");
   const ids = new Set<string>();
@@ -90,62 +115,65 @@ function readDecisions(
   const rooms = new Map(
     policy.spaces.map((room) => [room.id, new Set(room.exits.map((exit) => exit.name))]),
   );
-  return points.map((point, i) => {
-    const at = path + "[" + i + "]";
-    const raw = exact(
-      point,
-      ["id", "actorId", "spaceId", "when", "choices", "fallback"],
-      ["model"],
-      at,
-      "INVALID_POLICY",
-    );
-    const id = unique(raw.id, at + ".id", ids);
-    const actorId = text(raw.actorId, at + ".actorId", "INVALID_POLICY");
-    if (!entityIds.has(actorId))
-      fail("INVALID_POLICY", at + ".actorId", "expected a visitor entity");
-    const spaceId = text(raw.spaceId, at + ".spaceId", "INVALID_POLICY");
-    const exits = rooms.get(spaceId);
-    if (!exits) fail("INVALID_POLICY", at + ".spaceId", "expected a visitor space");
-    const when = trigger(raw.when, at + ".when");
-    const key = JSON.stringify([spaceId, when.kind === "act" ? when.label.toLowerCase() : null]);
-    if (triggers.has(key)) fail("INVALID_POLICY", at + ".when", "duplicate trigger in this space");
-    triggers.add(key);
-    const names = new Set<string>();
-    const choices: ResidentDecision["choices"] = list(raw.choices, at + ".choices").map(
-      (item, j) => {
-        const here = at + ".choices[" + j + "]";
-        const choice = exact(item, ["id", "label", "effect"], ["cue"], here, "INVALID_POLICY");
-        const cue = choice.cue;
-        if (cue !== undefined && cue !== "trust" && cue !== "doubt")
-          fail("INVALID_POLICY", here + ".cue", "expected trust or doubt");
-        return {
-          id: unique(choice.id, here + ".id", names),
-          ...(cue !== undefined && { cue }),
-          label: spokenLine(choice.label, here + ".label"),
-          effect: effect(choice.effect, here + ".effect", exits),
-        };
-      },
-    );
-    if (choices.length < 2)
-      fail("INVALID_POLICY", at + ".choices", "expected at least two alternatives");
-    const fallback = text(raw.fallback, at + ".fallback", "INVALID_POLICY");
-    const selected = choices.find((choice) => choice.id === fallback);
-    if (!selected || selected.effect.kind === "go")
-      fail(
+  return readAll(report, points, (point, i) =>
+    readTogether<ResidentDecision>((attempt, tell) => {
+      const at = path + "[" + i + "]";
+      const raw = exact(
+        point,
+        ["id", "actorId", "spaceId", "when", "choices", "fallback"],
+        ["model"],
+        at,
         "INVALID_POLICY",
-        at + ".fallback",
-        "expected a choice that remains possible if exits close",
+        tell,
       );
-    return {
-      id,
-      actorId,
-      spaceId,
-      when,
-      choices,
-      fallback,
-      ...(Object.hasOwn(raw, "model") && { model: model(raw.model, at + ".model") }),
-    };
-  });
+      const words = (key: string) =>
+        attempt(() => text(raw[key], `${at}.${key}`, "INVALID_POLICY"));
+      const id = attempt(() => unique(raw.id, at + ".id", ids));
+      const actorId = words("actorId");
+      if (actorId !== undefined && !entityIds.has(actorId))
+        tell("INVALID_POLICY", at + ".actorId", "expected a visitor entity");
+      const spaceId = words("spaceId");
+      const exits = spaceId === undefined ? undefined : rooms.get(spaceId);
+      if (spaceId !== undefined && !exits)
+        tell("INVALID_POLICY", at + ".spaceId", "expected a visitor space");
+      const when = attempt(() => trigger(raw.when, at + ".when"));
+      if (when && spaceId !== undefined) {
+        const label = when.kind === "act" ? when.label.toLowerCase() : null;
+        const key = JSON.stringify([spaceId, label]);
+        if (triggers.has(key))
+          tell("INVALID_POLICY", at + ".when", "duplicate trigger in this space");
+        triggers.add(key);
+      }
+      const names = new Set<string>();
+      const choices = attempt(() =>
+        readEach(list(raw.choices, at + ".choices"), (item, j) =>
+          readChoice(item, at + ".choices[" + j + "]", names, exits),
+        ),
+      );
+      if (choices && choices.length < 2)
+        tell("INVALID_POLICY", at + ".choices", "expected at least two alternatives");
+      const fallback = words("fallback");
+      const selected = choices?.find((choice) => choice.id === fallback);
+      if (choices && fallback !== undefined && (!selected || selected.effect.kind === "go"))
+        tell(
+          "INVALID_POLICY",
+          at + ".fallback",
+          "expected a choice that remains possible if exits close",
+        );
+      const chosen = Object.hasOwn(raw, "model")
+        ? attempt(() => model(raw.model, at + ".model"))
+        : undefined;
+      return {
+        id,
+        actorId,
+        spaceId,
+        when,
+        choices,
+        fallback,
+        ...(chosen && { model: chosen }),
+      };
+    }),
+  );
 }
 
 export const residentDecisionsDeclaration: VisitorDeclaration<"residentDecisions"> = {

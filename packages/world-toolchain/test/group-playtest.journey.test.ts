@@ -251,9 +251,9 @@ it("runs Claude Code players at once in a shared and a private world and checks 
       call: i + 2,
       text,
       status: "refused",
-      code: "unavailable",
+      code: "referee-off",
       reply:
-        "That couldn't be worked out just now. Try again, or try one of the actions look lists.",
+        "Free-form words are switched off in this world. Named actions still work; try one of the actions look lists.",
       ruled: false,
     })),
   );
@@ -354,7 +354,7 @@ it("runs Claude Code players at once in a shared and a private world and checks 
   expect(comparison.stdout).toContain("Case overall: before 6 runs, after 3 runs");
   expect(comparison.stdout).toContain("scores reached after: 0: 3, 1: 2");
   expect(comparison.stdout).toContain("0.67 (2/3)");
-  expect(comparison.stdout).toContain("refused unavailable");
+  expect(comparison.stdout).toContain("refused referee-off");
   expect(comparison.stdout).toContain(`after ${apart.report.setId}\t$0.750000`);
   expect(odd).toMatchObject({ odd: true, outcome: "stopped", reached: false, toolCalls: 7 });
   expect(odd.parts).toEqual([{ part: "won", met: true, call: 7 }, unruled]);
@@ -365,9 +365,9 @@ it("runs Claude Code players at once in a shared and a private world and checks 
       call: i + 3,
       text,
       status: "refused",
-      code: "unavailable",
+      code: "referee-off",
       reply:
-        "That couldn't be worked out just now. Try again, or try one of the actions look lists.",
+        "Free-form words are switched off in this world. Named actions still work; try one of the actions look lists.",
       ruled: false,
     })),
   );

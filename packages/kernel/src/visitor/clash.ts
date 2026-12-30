@@ -1,4 +1,4 @@
-import type { ObjectId } from "@clockgrove/contracts";
+import { type ObjectId, sentenceName } from "@clockgrove/contracts";
 import { amountKind, type Clash, isBorne, type WorldBehaviorPolicy } from "@clockgrove/domain";
 import {
   drawNamedRandomStream,
@@ -65,7 +65,7 @@ export function prepareClash(
       objectId,
       kind,
       quantity,
-      name: item.name,
+      name: sentenceName(item),
       allowed: item.targetUses?.includes("strike") && item.visitorUses?.includes("strike"),
       pressure: 1 + Number(force > 0n ? force / 5n : 0n),
       protection: cover + (orders === "hold" ? 1 : 0),

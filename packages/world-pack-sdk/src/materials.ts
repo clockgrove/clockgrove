@@ -4,7 +4,7 @@ import {
   MATERIAL_CLASS_NAMES,
   type MaterialClass,
 } from "@clockgrove/domain";
-import { fail } from "./errors.js";
+import { fail, type Report, readAll, readTogether } from "./errors.js";
 import type {
   MaterialClassRecord,
   MaterialDecisionPort,
@@ -21,28 +21,39 @@ function physicsOf(document: TraitDefinitionDocument): Record<string, unknown> |
 }
 
 /** `manifest.materialClasses`: one entry per free-text material, sorted by material. */
-export function parseMaterialClasses(manifest: Record<string, unknown>): MaterialClassRecord[] {
+export function parseMaterialClasses(
+  manifest: Record<string, unknown>,
+  report: Report,
+): MaterialClassRecord[] {
   if (!Object.hasOwn(manifest, "materialClasses")) return [];
-  const entries = array(manifest.materialClasses, "manifest.materialClasses").map(
-    (raw, index): MaterialClassRecord => {
-      const loc = `manifest.materialClasses[${index}]`;
-      const entry = exact(raw, ["material", "class", "classified"], [], loc);
-      const material = text(entry.material, `${loc}.material`);
-      if (material.length > 512 || isMaterialClass(material))
-        fail("MALFORMED_SOURCE", `${loc}.material`, "expected a free-text physics material");
-      if (typeof entry.class !== "string" || !isMaterialClass(entry.class))
-        fail("MALFORMED_SOURCE", `${loc}.class`, "expected a material class");
-      if (typeof entry.classified !== "boolean")
-        fail("MALFORMED_SOURCE", `${loc}.classified`, "expected a boolean");
-      return { material, class: entry.class as MaterialClass, classified: entry.classified };
-    },
+  const entries = readAll(
+    report,
+    array(manifest.materialClasses, "manifest.materialClasses"),
+    (raw, index) =>
+      readTogether<MaterialClassRecord>((attempt, tell) => {
+        const loc = `manifest.materialClasses[${index}]`;
+        const entry = exact(raw, ["material", "class", "classified"], [], loc, undefined, tell);
+        const material = attempt(() => text(entry.material, `${loc}.material`));
+        if (material !== undefined && (material.length > 512 || isMaterialClass(material)))
+          tell("MALFORMED_SOURCE", `${loc}.material`, "expected a free-text physics material");
+        if (typeof entry.class !== "string" || !isMaterialClass(entry.class))
+          tell("MALFORMED_SOURCE", `${loc}.class`, "expected a material class");
+        if (typeof entry.classified !== "boolean")
+          tell("MALFORMED_SOURCE", `${loc}.classified`, "expected a boolean");
+        return {
+          material,
+          class: entry.class as MaterialClass,
+          classified: entry.classified as boolean,
+        };
+      }),
   );
-  entries.forEach((entry, index) => {
-    const order = index === 0 ? 1 : compareText(entry.material, entries[index - 1]!.material);
-    if (order === 0)
-      fail("DUPLICATE_IDENTITY", `manifest.materialClasses[${index}]`, "duplicate material");
-    if (order < 0)
-      fail("MALFORMED_SOURCE", `manifest.materialClasses[${index}].material`, "not sorted");
+  const seen = new Set<string>();
+  entries.forEach(({ material }, index) => {
+    const loc = `manifest.materialClasses[${index}]`;
+    if (seen.has(material)) report("DUPLICATE_IDENTITY", loc, "duplicate material");
+    else if (index && compareText(material, entries[index - 1]!.material) < 0)
+      report("MALFORMED_SOURCE", loc + ".material", "not sorted");
+    seen.add(material);
   });
   return entries;
 }

@@ -112,9 +112,11 @@ export const elementsFamily: VisitorFamily<"elements"> = {
         return [];
       const inHand = held.some((id) => id === result.subject);
       const item = identifiableItem(act.policy, act, result.subject, sight, inHand);
-      if (item && sight && !result.touchOnly) return [result.words(item.name)];
-      if (item && inHand && senses.includes("touch") && result.touch)
-        return [result.touch(item.name)];
+      if (item) {
+        const name = (initial?: boolean) => sentenceName(item, initial);
+        if (sight && !result.touchOnly) return [result.words(name)];
+        if (inHand && senses.includes("touch") && result.touch) return [result.touch(name)];
+      }
       if (result.splash && senses.includes("hearing")) return ["You hear a splash."];
       return [];
     });

@@ -1,8 +1,8 @@
 import type { ObjectId, SimTimeMs } from "@clockgrove/contracts";
-
 import type { AmountLoss } from "../amounts.js";
 import { entitiesMentioning, findEntity, withEntities } from "../entity-list.js";
 import { EnvironmentValidationError } from "../environment/environment.js";
+import { type Attempt, stopAtFirst, together } from "../faults.js";
 import type { WellbeingPolicy, WellbeingState } from "../wellbeing/wellbeing.js";
 import type { WorldEntity } from "../world.js";
 import { isSealedLifecycleLineage } from "./sealed-lineage.js";
@@ -225,6 +225,7 @@ function exactObject(
   keys: readonly string[],
   path: string,
   optional: readonly string[] = [],
+  attempt: Attempt = stopAtFirst,
 ): Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value))
     return fail(path, "expected an object");
@@ -233,14 +234,17 @@ function exactObject(
     return fail(path, "expected a plain object");
   const descriptors = Object.getOwnPropertyDescriptors(value);
   for (const key of Reflect.ownKeys(descriptors)) {
-    if (typeof key !== "string" || (!keys.includes(key) && !optional.includes(key)))
-      return fail(`${path}.${String(key)}`, "unknown field");
+    if (typeof key !== "string" || (!keys.includes(key) && !optional.includes(key))) {
+      attempt(() => fail(`${path}.${String(key)}`, "unknown field"));
+      continue;
+    }
     const descriptor = descriptors[key]!;
     if (!("value" in descriptor)) return fail(`${path}.${key}`, "accessors are not data");
-    if (descriptor.value === undefined) return fail(`${path}.${key}`, "undefined is not data");
+    if (descriptor.value === undefined)
+      attempt(() => fail(`${path}.${key}`, "undefined is not data"));
   }
   for (const key of keys)
-    if (!Object.hasOwn(descriptors, key)) return fail(`${path}.${key}`, "missing field");
+    if (!Object.hasOwn(descriptors, key)) attempt(() => fail(`${path}.${key}`, "missing field"));
   return value as Record<string, unknown>;
 }
 
@@ -296,6 +300,8 @@ export function validateLifecyclePolicy(
   value: unknown,
   wellbeing: WellbeingPolicy | undefined,
   path = "policy.lifecycle",
+  /** False when the wellbeing record is refused itself: nothing is held to its critical health. */
+  wellbeingRead = true,
 ): asserts value is LifecyclePolicy {
   // The version is checked first, so a record of another version is refused for it, not its fields.
   if (
@@ -304,57 +310,85 @@ export function validateLifecyclePolicy(
     (value as { schemaVersion?: unknown }).schemaVersion !== LIFECYCLE_POLICY_VERSION
   )
     fail(`${path}.schemaVersion`, "unsupported lifecycle schema version");
-  const root = exactObject(value, ["schemaVersion", "kinds"], path);
-  if (wellbeing === undefined) fail(path, "lifecycle requires a wellbeing record");
-  const kinds = array(root.kinds, `${path}.kinds`, 1, LIFECYCLE_MAX_KINDS);
-  const claimed = new Set<string>();
-  for (const [index, kind] of kinds.entries()) {
-    const at = `${path}.kinds[${index}]`;
-    const record = exactObject(kind, [...KIND_KEYS, "archetypes"], at, ["seasonal"]);
-    for (const [position, archetype] of array(
-      record.archetypes,
-      `${at}.archetypes`,
+  together<void>((attempt) => {
+    const root = exactObject(value, ["schemaVersion", "kinds"], path, [], attempt);
+    if (wellbeing === undefined) attempt(() => fail(path, "lifecycle requires a wellbeing record"));
+    const claimed = new Set<string>();
+    for (const [index, kind] of array(
+      root.kinds,
+      `${path}.kinds`,
       1,
-      LIFECYCLE_MAX_ENTRIES,
-    ).entries()) {
-      const id = name(archetype, `${at}.archetypes[${position}]`);
-      if (claimed.has(id))
-        fail(`${at}.archetypes[${position}]`, "an archetype is in one kind only");
-      claimed.add(id);
-    }
-    validateKind(record, wellbeing, at);
-  }
+      LIFECYCLE_MAX_KINDS,
+    ).entries())
+      attempt(() => {
+        const at = `${path}.kinds[${index}]`;
+        const fields = [...KIND_KEYS, "archetypes"];
+        const record = exactObject(kind, fields, at, ["seasonal"], attempt);
+        const archetypes = attempt(() =>
+          array(record.archetypes, `${at}.archetypes`, 1, LIFECYCLE_MAX_ENTRIES),
+        );
+        for (const [position, archetype] of (archetypes ?? []).entries())
+          attempt(() => {
+            const id = name(archetype, `${at}.archetypes[${position}]`);
+            if (claimed.has(id))
+              fail(`${at}.archetypes[${position}]`, "an archetype is in one kind only");
+            claimed.add(id);
+          });
+        validateKind(record, wellbeingRead ? wellbeing?.criticalHealth : undefined, at);
+      });
+  });
 }
 
 function validateKind(
   root: Record<string, unknown>,
-  wellbeing: WellbeingPolicy | undefined,
+  criticalHealth: number | undefined,
   path: string,
 ): void {
-  if (wellbeing === undefined) fail(path, "lifecycle requires a wellbeing record");
-  const stageList = array(root.stages, `${path}.stages`, 2, LIFECYCLE_MAX_STAGES);
-  const stageNames = new Set<string>();
+  together<void>((attempt) => {
+    const stages = attempt(() => {
+      const names = new Set<string>();
+      const last = validateStarts(root.stages, `${path}.stages`, names);
+      return { names, last };
+    });
+    attempt(() => {
+      const lifespan = duration(root.lifespanMs, `${path}.lifespanMs`, 1n);
+      if (stages && lifespan <= stages.last)
+        fail(`${path}.lifespanMs`, "the lifespan must exceed the last stage start");
+    });
+    attempt(() => {
+      const deathHealth = integer(root.deathHealth, `${path}.deathHealth`, 0, 10_000);
+      if (criticalHealth !== undefined && deathHealth >= criticalHealth)
+        fail(`${path}.deathHealth`, "must be below the wellbeing critical health");
+    });
+    attempt(() => validateReproduction(root.reproduction, stages?.names, `${path}.reproduction`));
+    if (root.successorRule !== null)
+      attempt(() => name(root.successorRule, `${path}.successorRule`));
+    if (Object.hasOwn(root, "seasonal")) validateSeasonal(root.seasonal, `${path}.seasonal`);
+  });
+}
+
+/** Checks the stages, collecting their names, and gives the last one's start. */
+function validateStarts(value: unknown, path: string, names: Set<string>): bigint {
   let previousStart = -1n;
-  for (const [index, stage] of stageList.entries()) {
-    const at = `${path}.stages[${index}]`;
-    const record = exactObject(stage, ["name", "startsAtAgeMs"], at);
-    const stageName = name(record.name, `${at}.name`);
-    if (stageNames.has(stageName)) fail(`${at}.name`, "stage names must be unique");
-    stageNames.add(stageName);
-    const start = duration(record.startsAtAgeMs, `${at}.startsAtAgeMs`, 0n);
-    if (index === 0 && start !== 0n) fail(`${at}.startsAtAgeMs`, "the first stage starts at age 0");
-    if (start <= previousStart) fail(`${at}.startsAtAgeMs`, "stage starts must strictly increase");
-    previousStart = start;
-  }
-  const lifespan = duration(root.lifespanMs, `${path}.lifespanMs`, 1n);
-  if (lifespan <= previousStart)
-    fail(`${path}.lifespanMs`, "the lifespan must exceed the last stage start");
-  const deathHealth = integer(root.deathHealth, `${path}.deathHealth`, 0, 10_000);
-  if (deathHealth >= wellbeing.criticalHealth)
-    fail(`${path}.deathHealth`, "must be below the wellbeing critical health");
-  validateReproduction(root.reproduction, stageNames, `${path}.reproduction`);
-  if (root.successorRule !== null) name(root.successorRule, `${path}.successorRule`);
-  if (Object.hasOwn(root, "seasonal")) validateSeasonal(root.seasonal, `${path}.seasonal`);
+  together<void>((attempt) => {
+    for (const [index, stage] of array(value, path, 2, LIFECYCLE_MAX_STAGES).entries())
+      attempt(() => {
+        const at = `${path}[${index}]`;
+        const record = exactObject(stage, ["name", "startsAtAgeMs"], at, [], attempt);
+        attempt(() => {
+          const stageName = name(record.name, `${at}.name`);
+          if (names.has(stageName)) fail(`${at}.name`, "stage names must be unique");
+          names.add(stageName);
+        });
+        const start = duration(record.startsAtAgeMs, `${at}.startsAtAgeMs`, 0n);
+        const before = previousStart;
+        previousStart = start;
+        if (index === 0 && start !== 0n)
+          fail(`${at}.startsAtAgeMs`, "the first stage starts at age 0");
+        if (start <= before) fail(`${at}.startsAtAgeMs`, "stage starts must strictly increase");
+      });
+  });
+  return previousStart;
 }
 
 /** The lifecycle an actor of this pinned archetype follows; `undefined` when its kind declares none. */
@@ -365,86 +399,136 @@ export function lifecycleForKind(
   return policy.kinds.find((kind) => kind.archetypes.includes(archetypeId));
 }
 
-function validateReproduction(value: unknown, stageNames: ReadonlySet<string>, path: string): void {
-  const root = exactObject(
-    value,
-    [
-      "fertileStages",
-      "conceptionIntervalMs",
-      "conceptionChance",
-      "coParent",
-      "gestationMs",
-      "gestationMilestones",
-      "cooldownMs",
-      "maxPopulation",
-    ],
-    path,
-  );
-  const fertile = array(root.fertileStages, `${path}.fertileStages`, 1, LIFECYCLE_MAX_STAGES);
+function validateReproduction(
+  value: unknown,
+  /** Absent when the stages could not be read: no stage is undeclared. */
+  stageNames: ReadonlySet<string> | undefined,
+  path: string,
+): void {
+  together<void>((attempt) => {
+    const root = exactObject(
+      value,
+      [
+        "fertileStages",
+        "conceptionIntervalMs",
+        "conceptionChance",
+        "coParent",
+        "gestationMs",
+        "gestationMilestones",
+        "cooldownMs",
+        "maxPopulation",
+      ],
+      path,
+      [],
+      attempt,
+    );
+    attempt(() =>
+      validateNamed(
+        array(root.fertileStages, `${path}.fertileStages`, 1, LIFECYCLE_MAX_STAGES),
+        `${path}.fertileStages`,
+        stageNames,
+        ["names an undeclared stage", "fertile stages must be unique"],
+      ),
+    );
+    attempt(() => duration(root.conceptionIntervalMs, `${path}.conceptionIntervalMs`, 1n));
+    attempt(() => integer(root.conceptionChance, `${path}.conceptionChance`, 0, 10_000));
+    if (root.coParent !== "required" && root.coParent !== "none")
+      attempt(() => fail(`${path}.coParent`, "expected required or none"));
+    const gestation = attempt(() => duration(root.gestationMs, `${path}.gestationMs`, 1n));
+    const milestones = attempt(() =>
+      array(root.gestationMilestones, `${path}.gestationMilestones`, 0, 8),
+    );
+    const milestoneNames = new Set<string>();
+    let previous = 0n;
+    for (const [index, milestone] of (milestones ?? []).entries())
+      attempt(() => {
+        const at = `${path}.gestationMilestones[${index}]`;
+        const record = exactObject(milestone, ["name", "atMs"], at, [], attempt);
+        attempt(() => {
+          const milestoneName = name(record.name, `${at}.name`);
+          if (milestoneNames.has(milestoneName))
+            fail(`${at}.name`, "milestone names must be unique");
+          milestoneNames.add(milestoneName);
+        });
+        const atMs = duration(record.atMs, `${at}.atMs`, 0n);
+        const before = previous;
+        previous = atMs;
+        if (atMs <= before || (gestation !== undefined && atMs >= gestation))
+          fail(
+            `${at}.atMs`,
+            "milestones must lie strictly inside the gestation and strictly increase",
+          );
+      });
+    attempt(() => duration(root.cooldownMs, `${path}.cooldownMs`, 0n));
+    attempt(() => integer(root.maxPopulation, `${path}.maxPopulation`, 1, LIFECYCLE_MAX_ENTRIES));
+  });
+}
+
+/** Checks a list of names, each once and one of `known`. */
+function validateNamed(
+  values: readonly unknown[],
+  path: string,
+  known: ReadonlySet<string> | undefined,
+  [undeclared, repeated]: readonly [string, string],
+): void {
   const seen = new Set<string>();
-  for (const [index, stage] of fertile.entries()) {
-    const at = `${path}.fertileStages[${index}]`;
-    const stageName = name(stage, at);
-    if (!stageNames.has(stageName)) fail(at, "names an undeclared stage");
-    if (seen.has(stageName)) fail(at, "fertile stages must be unique");
-    seen.add(stageName);
-  }
-  duration(root.conceptionIntervalMs, `${path}.conceptionIntervalMs`, 1n);
-  integer(root.conceptionChance, `${path}.conceptionChance`, 0, 10_000);
-  if (root.coParent !== "required" && root.coParent !== "none")
-    fail(`${path}.coParent`, "expected required or none");
-  const gestation = duration(root.gestationMs, `${path}.gestationMs`, 1n);
-  const milestones = array(root.gestationMilestones, `${path}.gestationMilestones`, 0, 8);
-  const milestoneNames = new Set<string>();
-  let previous = 0n;
-  for (const [index, milestone] of milestones.entries()) {
-    const at = `${path}.gestationMilestones[${index}]`;
-    const record = exactObject(milestone, ["name", "atMs"], at);
-    const milestoneName = name(record.name, `${at}.name`);
-    if (milestoneNames.has(milestoneName)) fail(`${at}.name`, "milestone names must be unique");
-    milestoneNames.add(milestoneName);
-    const atMs = duration(record.atMs, `${at}.atMs`, 0n);
-    if (atMs <= previous || atMs >= gestation)
-      fail(`${at}.atMs`, "milestones must lie strictly inside the gestation and strictly increase");
-    previous = atMs;
-  }
-  duration(root.cooldownMs, `${path}.cooldownMs`, 0n);
-  integer(root.maxPopulation, `${path}.maxPopulation`, 1, LIFECYCLE_MAX_ENTRIES);
+  together<void>((attempt) => {
+    for (const [index, value] of values.entries())
+      attempt(() => {
+        const at = `${path}[${index}]`;
+        const found = name(value, at);
+        if (known?.has(found) === false) fail(at, undeclared);
+        if (seen.has(found)) fail(at, repeated);
+        seen.add(found);
+      });
+  });
 }
 
 function validateSeasonal(value: unknown, path: string): void {
-  const root = exactObject(
-    value,
-    ["schemaVersion", "yearLengthMs", "seasons", "conceptionSeasons"],
-    path,
-  );
-  if (root.schemaVersion !== 1)
-    fail(`${path}.schemaVersion`, "unsupported seasonal schema version");
-  const year = duration(root.yearLengthMs, `${path}.yearLengthMs`, 1n);
-  const seasons = array(root.seasons, `${path}.seasons`, 1, 16);
+  together<void>((attempt) => {
+    const root = exactObject(
+      value,
+      ["schemaVersion", "yearLengthMs", "seasons", "conceptionSeasons"],
+      path,
+      [],
+      attempt,
+    );
+    if (root.schemaVersion !== 1)
+      attempt(() => fail(`${path}.schemaVersion`, "unsupported seasonal schema version"));
+    const year = attempt(() => duration(root.yearLengthMs, `${path}.yearLengthMs`, 1n));
+    const names = attempt(() => validateSeasons(root.seasons, `${path}.seasons`, year));
+    validateNamed(
+      array(root.conceptionSeasons, `${path}.conceptionSeasons`, 1, 16),
+      `${path}.conceptionSeasons`,
+      names,
+      ["names an undeclared season", "conception seasons must be unique"],
+    );
+  });
+}
+
+function validateSeasons(value: unknown, path: string, year: bigint | undefined): Set<string> {
   const names = new Set<string>();
   let previous = -1n;
-  for (const [index, season] of seasons.entries()) {
-    const at = `${path}.seasons[${index}]`;
-    const record = exactObject(season, ["name", "startMs"], at);
-    const seasonName = name(record.name, `${at}.name`);
-    if (names.has(seasonName)) fail(`${at}.name`, "season names must be unique");
-    names.add(seasonName);
-    const start = duration(record.startMs, `${at}.startMs`, 0n);
-    if (index === 0 && start !== 0n) fail(`${at}.startMs`, "the first season starts at 0");
-    if (start <= previous) fail(`${at}.startMs`, "season starts must strictly increase");
-    if (start >= year) fail(`${at}.startMs`, "season starts must lie inside the year");
-    previous = start;
-  }
-  const conception = array(root.conceptionSeasons, `${path}.conceptionSeasons`, 1, 16);
-  const seen = new Set<string>();
-  for (const [index, season] of conception.entries()) {
-    const at = `${path}.conceptionSeasons[${index}]`;
-    const seasonName = name(season, at);
-    if (!names.has(seasonName)) fail(at, "names an undeclared season");
-    if (seen.has(seasonName)) fail(at, "conception seasons must be unique");
-    seen.add(seasonName);
-  }
+  together<void>((attempt) => {
+    for (const [index, season] of array(value, path, 1, 16).entries())
+      attempt(() => {
+        const at = `${path}[${index}]`;
+        const record = exactObject(season, ["name", "startMs"], at, [], attempt);
+        attempt(() => {
+          const seasonName = name(record.name, `${at}.name`);
+          if (names.has(seasonName)) fail(`${at}.name`, "season names must be unique");
+          names.add(seasonName);
+        });
+        const start = duration(record.startMs, `${at}.startMs`, 0n);
+        const before = previous;
+        previous = start;
+        if (index === 0 && start !== 0n) fail(`${at}.startMs`, "the first season starts at 0");
+        if (start <= before) fail(`${at}.startMs`, "season starts must strictly increase");
+        if (year !== undefined && start >= year)
+          fail(`${at}.startMs`, "season starts must lie inside the year");
+      });
+  });
+  return names;
 }
 
 /** Validates an untrusted lifecycle state record; throws `LifecycleValidationError`. */

@@ -239,6 +239,8 @@ type LocalEnvironment = RuntimeEnvironment & {
   readonly LOCAL_ORIGIN: { fetch(url: string): Promise<Response> };
   readonly PRIVATE_LEDGER_ACCESS?: { fetch(request: Request): Promise<Response> };
   readonly LOCAL_SPEND?: SpendBinding;
+  /** Keeps guest play for the author (`world dev --record`). */
+  readonly LOCAL_RECORD?: { fetch(url: string, init: RequestInit): Promise<Response> };
   readonly LIVING_GUESTS?: { fetch(request: Request): Promise<Response> };
   readonly PRIVATE_GAMES?: { fetch(request: Request): Promise<Response> };
   /** A direct connection under the `clockgrove_mcp_secrets` role; never the runtime's Hyperdrive. */
@@ -550,6 +552,8 @@ export default {
         // A preflight goes on to the worker, whose CORS answers it.
         const origins = clientOrigins(env.CLIENT_ORIGINS);
         let owner: Request | undefined;
+        const played =
+          env.LOCAL_RECORD && request.method === "POST" ? await request.clone().text() : undefined;
         const answer = await withCors(request, origins, async () => {
           const runtimeEnv = { ...env, RUNTIME_ORIGIN: origin };
           const guest = await handleGuestMcpRequest(request, {
@@ -569,7 +573,14 @@ export default {
           owner = guest;
           return new Response(null, { status: 204 });
         });
-        if (owner === undefined) return answer;
+        if (owner === undefined) {
+          if (played !== undefined && answer.ok)
+            await env.LOCAL_RECORD!.fetch("https://local/record", {
+              method: "POST",
+              body: JSON.stringify({ request: played, answer: await answer.clone().text() }),
+            });
+          return answer;
+        }
         request = owner;
       }
       return worker.fetch(request, { ...env, RUNTIME_ORIGIN: origin });

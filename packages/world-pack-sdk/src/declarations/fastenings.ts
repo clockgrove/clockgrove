@@ -16,8 +16,8 @@ export const fasteningsDeclaration: VisitorDeclaration<"fastenings"> = {
   id: "fastenings",
   policy: {
     fastenings: {
-      read(value, at, { policy }) {
-        return parseFastenings(value, at, policy, "living");
+      read(value, at, { policy, report }) {
+        return parseFastenings(value, at, policy, "living", report);
       },
     },
   },

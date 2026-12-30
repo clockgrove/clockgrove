@@ -155,7 +155,7 @@ it("names visible holds and masks their unseen ends on looks and moves", async (
     tipped: { objectId: "chair", spaceId: zone, exit: "out" },
   });
   for (const [map, chair, post, board] of [
-    [policy, "Red chair", "oak post", "pine plank"],
+    [policy, "red chair", "oak post", "pine plank"],
     [hidden, "Something", "something", "something"],
   ] as const) {
     const look = lookAsVisitor(map, zone, state, [], visitor);

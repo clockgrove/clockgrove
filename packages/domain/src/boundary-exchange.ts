@@ -4,6 +4,7 @@ import type { ObjectId } from "@clockgrove/contracts";
 import { z } from "zod";
 import { materialQuantitySchema, resourceKindSchema } from "./components/catalog/index.js";
 import { EnvironmentValidationError } from "./environment/environment.js";
+import { refuse } from "./faults.js";
 import type { WorldBehaviorPolicy, WorldState } from "./world.js";
 
 const name = z
@@ -85,8 +86,15 @@ export type BoundaryExchangeEventData =
 function validate(schema: z.ZodType, value: unknown, path: string): void {
   const parsed = schema.safeParse(value);
   if (!parsed.success) {
-    const at = parsed.error.issues[0]?.path.map(String).join(".");
-    throw new EnvironmentValidationError(at ? `${path}.${at}` : path, "invalid boundary exchange");
+    refuse(
+      parsed.error.issues.map(
+        (issue) =>
+          new EnvironmentValidationError(
+            [path, ...issue.path.map(String)].join("."),
+            "invalid boundary exchange",
+          ),
+      ),
+    );
   }
 }
 const declarations = z

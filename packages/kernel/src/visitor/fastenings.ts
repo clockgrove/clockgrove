@@ -227,7 +227,7 @@ export function refusalWords(input: {
   readonly fastened: boolean;
   readonly subject: string;
   readonly to?: string;
-  /** What the visitor knows of each thing set against it: by name on their side, else unseen. */
+  /** What the visitor knows of each thing set against it: by name on their side, as a sentence begins with it, else unseen. */
   readonly braces: readonly { readonly name?: string }[];
   readonly attempt: OpeningTry;
   /** The name of the visitor's own key, when they hold it. */
@@ -251,7 +251,7 @@ export function refusalWords(input: {
     said.push(
       brace.name === undefined
         ? "Something set against the far side holds it shut."
-        : `${capitalized(brace.name)} is set against it; take it away first.`,
+        : `${brace.name} is set against it; take it away first.`,
     );
   if (!sensing) return said.join(" ");
   if (fastening && input.fastened) {
@@ -603,7 +603,7 @@ export function passageHeld(
 export function describeHold(
   hold: FasteningHold | undefined,
   subject: string,
-  name: (id: string) => string = () => "something",
+  name: (id: string, initial?: boolean) => string,
 ) {
   if (!hold) return "";
   const words =
@@ -619,7 +619,7 @@ export function describeHold(
   return (
     words +
     forceMarks(hold) +
-    hold.own.map((b) => ` ${capitalized(name(b.objectId))} braces ${subject}.`).join("") +
+    hold.own.map((b) => ` ${name(b.objectId, true)} braces ${subject}.`).join("") +
     (hold.far.length ? ` Something braces ${subject} from the other side.` : "")
   );
 }

@@ -2,6 +2,7 @@ import { decodeOpaqueId, type SimTimeMs } from "@clockgrove/contracts";
 import type { ThingWant } from "../belief-acts.js";
 import { decimal, fail, integer, list, object, text, version } from "../decode.js";
 import { EnvironmentValidationError } from "../environment/environment.js";
+import { note, refuse, together } from "../faults.js";
 import type { WorldSection } from "../section.js";
 import { MAX_SIM_TIME, validateOwnedPart } from "../state-checks.js";
 import {
@@ -42,42 +43,52 @@ export const utilitySection: WorldSection<"utility"> = {
   policy: {
     utility: {
       order: 150,
-      check(policy) {
-        validateUtilityPolicy(policy.utility, policy.wellbeing);
-        const repertoire = policy.utility!.repertoire;
-        if (
-          repertoire !== undefined &&
-          policy.decisionIntervalMs + repertoire.timingJitterMs > MAX_SIM_TIME
-        )
-          throw new EnvironmentValidationError(
-            "policy.utility.repertoire.timingJitterMs",
-            "decision interval plus timing jitter exceeds simulation-time range",
-          );
-        if (Object.hasOwn(policy.utility!, "work"))
-          validateWorkPolicy(policy.utility!.work, policy);
+      check(policy, _, unread) {
+        together<void>((attempt) => {
+          attempt(() => validateUtilityPolicy(policy.utility, policy.wellbeing));
+          const jitter = policy.utility!.repertoire?.timingJitterMs;
+          if (typeof jitter === "bigint" && policy.decisionIntervalMs + jitter > MAX_SIM_TIME)
+            note(
+              attempt,
+              new EnvironmentValidationError(
+                "policy.utility.repertoire.timingJitterMs",
+                "decision interval plus timing jitter exceeds simulation-time range",
+              ),
+            );
+          if (Object.hasOwn(policy.utility!, "work"))
+            validateWorkPolicy(policy.utility!.work, policy, unread);
+        });
       },
       decode: utilityPolicy,
     },
   },
   agrees: {
     order: 170,
-    check(policy) {
+    check(policy, _, unread) {
       const familySafety = policy.utility?.familySafety;
       if (familySafety === undefined) return;
-      if (policy.lifecycle === undefined)
+      const { lifecycle } = policy;
+      if (lifecycle === undefined)
         throw new EnvironmentValidationError(
           "policy.utility.familySafety",
           "family safety requires lifecycle",
         );
+      if (unread.has("lifecycle")) return;
       const stages = new Set(
-        policy.lifecycle.kinds.flatMap((kind) => kind.stages.map((stage) => stage.name)),
+        lifecycle.kinds.flatMap((kind) => kind.stages.map((stage) => stage.name)),
       );
-      for (const [i, stage] of familySafety.dependentStages.entries())
-        if (!stages.has(stage))
-          throw new EnvironmentValidationError(
-            `policy.utility.familySafety.dependentStages[${i}]`,
-            "unknown lifecycle stage",
-          );
+      refuse(
+        familySafety.dependentStages.flatMap((stage, i) =>
+          stages.has(stage)
+            ? []
+            : [
+                new EnvironmentValidationError(
+                  `policy.utility.familySafety.dependentStages[${i}]`,
+                  "unknown lifecycle stage",
+                ),
+              ],
+        ),
+      );
     },
   },
   state: {

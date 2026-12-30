@@ -55,7 +55,9 @@ export type BirthSectionName =
   | "structure"
   | "plots"
   | "claims"
-  | "trades";
+  | "trades"
+  | "confrontations"
+  | "confrontationMemories";
 export type BirthElementKind = "frame" | "region" | "anchor-graph" | "entity";
 
 export interface BirthSectionRow {
@@ -147,6 +149,8 @@ const STATE_KEYS: ReadonlySet<string> = new Set([
   "plots",
   "claims",
   "trades",
+  "confrontations",
+  "confrontationMemories",
   "wellbeing",
   "lifecycle",
   "scriptedCognition",
@@ -170,6 +174,8 @@ const SECTIONS: readonly BirthSectionName[] = [
   "plots",
   "claims",
   "trades",
+  "confrontations",
+  "confrontationMemories",
 ];
 
 function refuse(code: string, path: string, message: string): never {

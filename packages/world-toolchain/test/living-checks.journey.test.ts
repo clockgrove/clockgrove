@@ -373,7 +373,7 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
   ];
   expect(replay(stairs(9))).toMatchObject({ status: "ok", result: { elapsedMs: "60000" } });
   expect(replay(stairs(11))).toMatchObject({
-    refusal: { message: "fastened" },
+    refusal: { message: expect.stringMatching(/^Step 12 \(move by player 1 in .+\): fastened$/) },
     result: { index: 11 },
   });
   expect(check("--max-positions", "20")).toMatchObject({
@@ -550,7 +550,7 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
     result: { ending: "light", elapsedMs: "2468" },
   });
   expect(replay([{ player: 2, kind: "game-pass" }])).toMatchObject({
-    refusal: { code: "STEP_FAILED", message: "out-of-turn" },
+    refusal: { code: "STEP_FAILED", message: expect.stringContaining("out-of-turn") },
   });
   await pack(1, "visible");
   expect(replay(hammer)).toMatchObject({ status: "ok", result: { ending: "light" } });

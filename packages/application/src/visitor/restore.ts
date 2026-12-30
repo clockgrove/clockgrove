@@ -3,6 +3,7 @@ import {
   decodeOpaqueId,
   encodeCanonicalNode,
   type ObjectId,
+  sentenceName,
 } from "@clockgrove/contracts";
 import { createWorldState, samePerson, type WorldState } from "@clockgrove/domain";
 import {
@@ -38,7 +39,7 @@ export function restore(act: VisitorAct, target: ObjectId, confirmation?: string
   const targets = restoreTargets(policy, current, act, spaceId);
   const choice = targets.get(target);
   if (!choice) return unavailable();
-  const { id, name, loss } = choice;
+  const { id, loss } = choice;
   const result = decideRestore(
     handsMap(act.installed),
     current,
@@ -54,12 +55,13 @@ export function restore(act: VisitorAct, target: ObjectId, confirmation?: string
       const item = visitorItemById(policy, id);
       return item && knownVisitorItem(policy, act, item);
     };
-    const lost = new Map([...targets.values()].map((t) => [String(t.id), t.name]));
+    const lost = new Map([...targets.values()].map((t) => [String(t.id), sentenceName(t)]));
     const names =
       "supports" in result
-        ? result.supports.flatMap(
-            (s) => lost.get(s) ?? (view?.has(s) ? (shown(s)?.name ?? []) : []),
-          )
+        ? result.supports.flatMap((s) => {
+            const seen = view?.has(s) && shown(s);
+            return lost.get(s) ?? (seen ? sentenceName(seen) : []);
+          })
         : [];
     return {
       ...refused({
@@ -95,7 +97,7 @@ export function restore(act: VisitorAct, target: ObjectId, confirmation?: string
               : "come back as it was before it burned, but cold, dry and empty"
             : "stand again at its original site";
     return confirm.warn(
-      `${name} will ${change}.${help ? " This counts as help in your game." : ""}`,
+      `${sentenceName(choice, true)} will ${change}.${help ? " This counts as help in your game." : ""}`,
     );
   }
   const next = createWorldState({ ...result.state, revision: state.revision + 1n });

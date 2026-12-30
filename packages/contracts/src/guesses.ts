@@ -2,6 +2,7 @@ import { DEED_KINDS, type DeedKind, isDeedKind } from "./deeds.js";
 import {
   array,
   ContractDecodeError,
+  each,
   exactKeys,
   freeze,
   literal,
@@ -9,6 +10,7 @@ import {
   optional,
   record,
   string,
+  together,
 } from "./validation.js";
 
 /** The relations of a belief that is not about a deed. */
@@ -70,43 +72,47 @@ function id(value: unknown, path: string): string {
 
 function term(value: unknown, path: string): GuessTerm {
   if (typeof value === "string") return id(value, path);
-  const input = record(value, path);
-  exactKeys(input, ["any"], [], path);
-  return freeze({ any: id(input.any, `${path}.any`) });
+  return together<{ readonly any: string }>((attempt) => {
+    const input = record(value, path);
+    exactKeys(input, ["any"], [], path, attempt);
+    return freeze({ any: attempt(() => id(input.any, `${path}.any`)) });
+  });
 }
 
 function premise(value: unknown, path: string): GuessPremise {
-  const input = record(value, path);
-  const relation = literal(
-    input.relation,
-    [...BELIEF_RELATIONS, ...DEED_KINDS],
-    `${path}.relation`,
-  );
-  const parts: readonly GuessPart[] = isDeedKind(relation)
-    ? ["doerId", "thingId", "ownerId", "placeId"]
-    : relation === "is-at"
-      ? ["subjectId", "placeId"]
-      : ["subjectId"];
-  exactKeys(input, ["relation"], parts, path);
-  const made: { relation: GuessPremise["relation"] } & Partial<Record<GuessPart, GuessTerm>> = {
-    relation,
-  };
-  for (const part of parts) {
-    const given = optional(input, part, term, path);
-    if (given !== undefined) made[part] = given;
-  }
-  return freeze(made);
+  return together<GuessPremise>((attempt) => {
+    const input = record(value, path);
+    const relation = literal(
+      input.relation,
+      [...BELIEF_RELATIONS, ...DEED_KINDS],
+      `${path}.relation`,
+    );
+    const parts: readonly GuessPart[] = isDeedKind(relation)
+      ? ["doerId", "thingId", "ownerId", "placeId"]
+      : relation === "is-at"
+        ? ["subjectId", "placeId"]
+        : ["subjectId"];
+    exactKeys(input, ["relation"], parts, path, attempt);
+    const made: { relation: GuessPremise["relation"] } & Partial<Record<GuessPart, GuessTerm>> = {
+      relation,
+    };
+    for (const part of parts) {
+      const given = attempt(() => optional(input, part, term, path));
+      if (given !== undefined) made[part] = given;
+    }
+    return freeze(made);
+  });
 }
 
 function conclusion(value: unknown, path: string): GuessConclusion {
-  const input = record(value, path);
-  const relation = literal(input.relation, BELIEF_RELATIONS, `${path}.relation`);
-  const placed = relation === "is-at";
-  exactKeys(input, ["relation", "subjectId", ...(placed ? ["placeId"] : [])], [], path);
-  return freeze({
-    relation,
-    subjectId: term(input.subjectId, `${path}.subjectId`),
-    ...(placed ? { placeId: term(input.placeId, `${path}.placeId`) } : {}),
+  return together<GuessConclusion>((attempt) => {
+    const input = record(value, path);
+    const relation = literal(input.relation, BELIEF_RELATIONS, `${path}.relation`);
+    const placed = relation === "is-at";
+    exactKeys(input, ["relation", "subjectId", ...(placed ? ["placeId"] : [])], [], path, attempt);
+    const subjectId = attempt(() => term(input.subjectId, `${path}.subjectId`));
+    const placeId = placed ? attempt(() => term(input.placeId, `${path}.placeId`)) : undefined;
+    return freeze({ relation, subjectId, ...(placeId === undefined ? {} : { placeId }) });
   });
 }
 
@@ -116,55 +122,78 @@ function bounded<T>(
   most: number,
   item: (value: unknown, path: string) => T,
 ): readonly T[] {
-  const list = array(value, path, item);
+  // A list past its bound is not read on.
+  const read = Array.isArray(value) && value.length > most ? array : each;
+  const list = read(value, path, item);
   if (list.length < 1 || list.length > most)
     throw new ContractDecodeError(path, `expected 1 to ${most}`);
   return freeze(list);
 }
 
 function rule(value: unknown, path: string): GuessRule {
-  const input = record(value, path);
-  exactKeys(input, ["id", "actorIds", "when", "conclude", "confidence"], [], path);
-  const actorIds = bounded(input.actorIds, `${path}.actorIds`, Number.POSITIVE_INFINITY, id);
-  actorIds.forEach((actorId, index) => {
-    if (index > 0 && actorIds[index - 1]! >= actorId)
-      throw new ContractDecodeError(
-        `${path}.actorIds[${index}]`,
-        "expected unique IDs in sorted order",
-      );
-  });
-  const when = bounded(input.when, `${path}.when`, MAX_GUESS_PREMISES, premise);
-  const concluded = conclusion(input.conclude, `${path}.conclude`);
-  const bound = new Set(
-    when.flatMap((one) =>
-      GUESS_PARTS.flatMap((part) => (typeof one[part] === "object" ? [one[part].any] : [])),
-    ),
-  );
-  for (const part of ["subjectId", "placeId"] as const) {
-    const term = concluded[part];
-    if (typeof term === "object" && !bound.has(term.any))
-      throw new ContractDecodeError(`${path}.conclude.${part}.any`, "expected a name used in when");
-  }
-  const confidence = nonNegativeInteger(input.confidence, `${path}.confidence`);
-  if (confidence < 1 || confidence > 9999)
-    throw new ContractDecodeError(`${path}.confidence`, "expected 1 to 9999 basis points");
-  return freeze({
-    id: id(input.id, `${path}.id`),
-    actorIds,
-    when,
-    conclude: concluded,
-    confidence,
+  return together<GuessRule>((attempt) => {
+    const input = record(value, path);
+    exactKeys(input, ["id", "actorIds", "when", "conclude", "confidence"], [], path, attempt);
+    const actorIds = attempt(() =>
+      bounded(input.actorIds, `${path}.actorIds`, Number.POSITIVE_INFINITY, id),
+    );
+    actorIds?.forEach((actorId, index) => {
+      if (index > 0 && actorIds[index - 1]! >= actorId)
+        attempt(() => {
+          throw new ContractDecodeError(
+            `${path}.actorIds[${index}]`,
+            "expected unique IDs in sorted order",
+          );
+        });
+    });
+    const when = attempt(() => bounded(input.when, `${path}.when`, MAX_GUESS_PREMISES, premise));
+    const conclude = attempt(() => conclusion(input.conclude, `${path}.conclude`));
+    const bound = new Set(
+      when?.flatMap((one) =>
+        GUESS_PARTS.flatMap((part) => (typeof one[part] === "object" ? [one[part].any] : [])),
+      ),
+    );
+    for (const part of ["subjectId", "placeId"] as const) {
+      const term = conclude?.[part];
+      if (when && typeof term === "object" && !bound.has(term.any))
+        attempt(() => {
+          throw new ContractDecodeError(
+            `${path}.conclude.${part}.any`,
+            "expected a name used in when",
+          );
+        });
+    }
+    const confidence = attempt(() => {
+      const confidence = nonNegativeInteger(input.confidence, `${path}.confidence`);
+      if (confidence < 1 || confidence > 9999)
+        throw new ContractDecodeError(`${path}.confidence`, "expected 1 to 9999 basis points");
+      return confidence;
+    });
+    return freeze({
+      id: attempt(() => id(input.id, `${path}.id`)),
+      actorIds,
+      when,
+      conclude,
+      confidence,
+    });
   });
 }
 
 /** Decodes the `guesses` of a belief policy; any breach throws `ContractDecodeError`. */
 export function decodeGuessRules(value: unknown, path = "guesses"): readonly GuessRule[] {
-  const rules = bounded(value, path, MAX_GUESS_RULES, rule);
-  rules.forEach((one, index) => {
-    if (index > 0 && rules[index - 1]!.id >= one.id)
-      throw new ContractDecodeError(`${path}[${index}].id`, "expected unique IDs in sorted order");
+  return together<readonly GuessRule[]>((attempt) => {
+    const rules = attempt(() => bounded(value, path, MAX_GUESS_RULES, rule));
+    rules?.forEach((one, index) => {
+      if (index > 0 && rules[index - 1]!.id >= one.id)
+        attempt(() => {
+          throw new ContractDecodeError(
+            `${path}[${index}].id`,
+            "expected unique IDs in sorted order",
+          );
+        });
+    });
+    return rules ?? [];
   });
-  return rules;
 }
 
 /** Decodes the `guess` member of a `BeliefRevised` payload; any breach throws. */

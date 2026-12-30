@@ -1,6 +1,7 @@
 import { ContractDecodeError, PERCEPTION_MODALITIES } from "@clockgrove/contracts";
 import { DomainValidationError } from "../actor-process.js";
 import { list, object, text } from "../decode.js";
+import { note, together } from "../faults.js";
 import type { WorldSection } from "../section.js";
 import { requireName, uniqueNames } from "../state-checks.js";
 import type { WorldBehaviorPolicy } from "../world.js";
@@ -41,25 +42,25 @@ export const resourcesSection: WorldSection<"resources"> = {
         if (!Array.isArray(entries) || entries.length > 64)
           throw new DomainValidationError("policy.resourceAccess", "expected at most 64 holders");
         const seen = new Set<string>();
-        entries.forEach((entry, index) => {
-          const path = `policy.resourceAccess[${index}]`;
-          if (
-            entry === null ||
-            typeof entry !== "object" ||
-            Object.keys(entry).length !== 2 ||
-            !Object.hasOwn(entry, "objectId") ||
-            !Object.hasOwn(entry, "mode")
-          )
-            throw new DomainValidationError(path, "expected objectId and mode");
-          requireName(entry.objectId, `${path}.objectId`);
-          if (entry.objectId.length > 512 || seen.has(entry.objectId))
-            throw new DomainValidationError(
-              `${path}.objectId`,
-              "holder must be unique and at most 512 characters",
-            );
-          if (entry.mode !== "share" && entry.mode !== "compete")
-            throw new DomainValidationError(`${path}.mode`, "expected share or compete");
-          seen.add(entry.objectId);
+        together<void>((attempt) => {
+          entries.forEach((entry, index) => {
+            const path = `policy.resourceAccess[${index}]`;
+            const bad = (at: string, message: string) =>
+              note(attempt, new DomainValidationError(`${path}${at}`, message));
+            if (entry === null || typeof entry !== "object")
+              return bad("", "expected objectId and mode");
+            const { objectId, mode, ...others } = entry;
+            // The holder is named as it always was, then each of its fields at fault.
+            const fields = Object.keys(entry).length;
+            if (fields !== 2 || !Object.hasOwn(entry, "objectId") || !Object.hasOwn(entry, "mode"))
+              bad("", "expected objectId and mode");
+            attempt(() => requireName(objectId, `${path}.objectId`));
+            if (typeof objectId === "string" && (objectId.length > 512 || seen.has(objectId)))
+              bad(".objectId", "holder must be unique and at most 512 characters");
+            if (mode !== "share" && mode !== "compete") bad(".mode", "expected share or compete");
+            for (const key of Object.keys(others)) bad(`.${key}`, "expected objectId and mode");
+            seen.add(objectId);
+          });
         });
       },
       decode: (input, path) =>
@@ -97,6 +98,8 @@ export function validateResourcePerception(
       path,
       "expected actors, modalities and a version 3 audience policy",
     );
-  uniqueNames(record.actors, `${path}.actors`);
-  uniqueNames(record.modalities, `${path}.modalities`);
+  together<void>((attempt) => {
+    attempt(() => uniqueNames(record.actors as string[], `${path}.actors`));
+    attempt(() => uniqueNames(record.modalities as string[], `${path}.modalities`));
+  });
 }

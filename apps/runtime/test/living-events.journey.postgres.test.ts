@@ -246,7 +246,7 @@ it("replays a personal ending once in a world with separate places", async ({ on
     expect.objectContaining({
       category: "turn",
       private: true,
-      text: "It is your turn in game-1.",
+      text: "It is your turn in Visit.",
     }),
   );
   expect(items.items).toContainEqual(

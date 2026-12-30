@@ -100,11 +100,11 @@ export async function visibleDamage(
       continue;
     if (change.spaceId !== here || change.to === "broken" || change.to === "fallen") continue;
     const item = await shown(change.objectId);
-    const name = handlingName(item, "Something");
+    const name = subjectName(item, "Something");
     if (change.how === "mend") {
       if (change.made && change.made !== change.objectId) {
         const made = await shown(change.made);
-        if (made) text += ` ${handlingName(made)} is whole again.`;
+        if (made) text += ` ${subjectName(made)} is whole again.`;
       }
       continue;
     }
@@ -143,7 +143,7 @@ export async function visibleUse(
   if (use === "show") text = `${who} shows ${handlingName(tool)} to ${what}.`;
   if (condition?.broken && use !== "tear") text += " It breaks.";
   else if (condition?.mark && (use === "strike" || use === "pry")) text += " It bears a mark.";
-  if (toolCondition?.broken) text += ` ${handlingName(tool, "The tool")} breaks.`;
+  if (toolCondition?.broken) text += ` ${subjectName(tool, "The tool")} breaks.`;
   text += await visibleDamage(damage, here, shown, use === "hit" ? targetId : undefined);
   return { text, targetId: target?.id, related: tool?.id };
 }
@@ -156,12 +156,12 @@ interface Notice {
 
 export async function visibleNotice(notice: Notice, atLanding: boolean, shown: Shown) {
   const { change, spilled } = notice;
-  const name = handlingName(await shown(change.objectId), "Something");
+  const name = subjectName(await shown(change.objectId), "Something");
   const on = atLanding && change.on && (await shown(change.on));
   if (change.to === "fallen") {
     const impact =
       atLanding && notice.impact
-        ? ` ${on ? handlingName(on) : "Something"} ${notice.impact === "cracked" ? "cracks" : "is marked"}.`
+        ? ` ${on ? subjectName(on) : "Something"} ${notice.impact === "cracked" ? "cracks" : "is marked"}.`
         : "";
     return `${name} falls${on ? ` onto ${handlingName(on)}` : ""}.${impact}`;
   }
@@ -178,7 +178,7 @@ export async function visibleNotice(notice: Notice, atLanding: boolean, shown: S
   if (remains.length) text = `${name} breaks into ${remains.join(" and ")}.`;
   for (const id of spilled ?? []) {
     const item = await shown(id);
-    if (item) text += ` ${handlingName(item)} comes out.`;
+    if (item) text += ` ${subjectName(item)} comes out.`;
   }
   return text;
 }

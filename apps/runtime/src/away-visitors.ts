@@ -13,13 +13,21 @@ import {
   type EventId,
   FLASHBACK_BOUNDS,
   type SpaceId,
+  sentenceName,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import type { WorldState } from "@clockgrove/domain";
 import { perceptionPolicyOf, placeAfter, placeBefore, visitorsOf } from "@clockgrove/kernel";
 import type { InstalledWorldResources, PostgreSqlClient } from "@clockgrove/persistence";
-import { decodeResource } from "@clockgrove/world-pack-sdk";
+import { decodeResource, type VisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { sceneHistory } from "./scene-perception-history.js";
-import { hearsResident, perceivesVisitor, visitorSpeechAt } from "./scene-perceptions.js";
+import {
+  hearsResident,
+  perceivesVisitor,
+  residentPlayer,
+  visitorSpeechAt,
+} from "./scene-perceptions.js";
+import { publicVisitor } from "./world-commands.js";
 
 interface VisitorLine {
   readonly category: "movement" | "routine";
@@ -28,6 +36,29 @@ interface VisitorLine {
 }
 
 const verbs = { say: "said", emote: "emoted", whisper: "whispered" };
+
+type Naming = (id: string, initial?: boolean) => string;
+
+/**
+ * Names a pack's places, things and residents, and its players, as an away summary says them. What a
+ * reader may not know of stays "something". Only a pack that names nothing leaves ids.
+ */
+export function awayNames(policy: VisitorPolicy | undefined, state: WorldState): Naming {
+  if (!policy) return (id) => id;
+  const named = new Map(
+    [...policy.spaces, ...policy.entities].map((item) => {
+      if ("discoverBy" in item && item.discoverBy) return [item.id, undefined];
+      return [item.id, "group" in item && item.group ? { name: item.group } : item];
+    }),
+  );
+  const players = new Set(state.visitors?.map(({ personaId }) => personaId as string));
+  return (id, initial) => {
+    const item = named.get(id);
+    if (item) return sentenceName(item, initial);
+    if (players.has(id)) return sentenceName(publicVisitor(state, id), initial);
+    return initial ? "Something" : "something";
+  };
+}
 
 export async function awayVisitors(
   client: PostgreSqlClient,
@@ -38,6 +69,7 @@ export async function awayVisitors(
   artifacts: ArtifactStore | undefined,
   context: TrustedExecutionContext,
   memberships: WorldAuthorizationPort | undefined,
+  visitors: VisitorPolicy | undefined,
 ) {
   const lines = new Map<EventId, VisitorLine>();
   const visits = rows.filter(
@@ -112,7 +144,7 @@ export async function awayVisitors(
         if (!event) continue;
         const { state } = entry;
         const spaceId = visitorsOf(state).body(listener)?.spaceId ?? route.spaceId;
-        const told = lineOf(event, spaceId, listener);
+        const told = lineOf(event, spaceId, listener, visitors, state);
         if (!told) continue;
         const { line, modality, speaker } = told;
         const anchor = {
@@ -146,15 +178,23 @@ function lineOf(
   event: StoredEvent,
   spaceId: SpaceId,
   listener: Parameters<typeof visitorSpeechAt>[2],
+  visitors: VisitorPolicy | undefined,
+  state: WorldState,
 ): ToldLine | undefined {
   const persona = event.attribution.personaId!;
+  const nameOf = awayNames(visitors, state);
+  const who = () =>
+    sentenceName(
+      residentPlayer(visitors, event.attribution) ?? publicVisitor(state, persona),
+      true,
+    );
   if (event.type === VISITOR_SPEECH) {
     const speech = decodeVisitorSpeech(event);
     if (!visitorSpeechAt(speech, spaceId, listener)) return undefined;
     const { kind, text, speakerActorId: speaker } = speech;
     const line = {
       category: "routine",
-      text: `${speaker ?? persona} ${verbs[kind]}: ${text}`,
+      text: `${speaker ? nameOf(speaker, true) : who()} ${verbs[kind]}: ${text}`,
     } as const;
     return kind === "whisper"
       ? { line }
@@ -174,7 +214,7 @@ function lineOf(
       modality: "sight",
       line: {
         category: "movement",
-        text: `${persona} ${action} ${spaceId}.`,
+        text: `${who()} ${action} ${nameOf(spaceId)}.`,
         visitorMovement: JSON.stringify([
           event.partitionId,
           event.principalId,

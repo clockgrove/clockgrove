@@ -1,4 +1,4 @@
-import { fail } from "./errors.js";
+import { fail, readEach, readTogether, writtenIds } from "./errors.js";
 import { exact, text } from "./validation/shape.js";
 
 const actions = [
@@ -62,70 +62,83 @@ export function parseVisitorMobility(
   spaces: ReadonlySet<string>,
   entities: ReadonlySet<string>,
 ): VisitorMobility {
-  const policy = exact(
-    value,
-    ["archetypes", "acceptsGifts", "bindings"],
-    [],
-    path,
-    "INVALID_POLICY",
-  );
-  const ids = new Set<string>();
-  const archetypes = list(policy.archetypes, `${path}.archetypes`).map((item, i) => {
-    const loc = `${path}.archetypes[${i}]`;
-    const record = exact(item, ["id", "mobility"], ["container"], loc, "INVALID_POLICY");
-    return {
-      id: unique(record.id, `${loc}.id`, ids),
-      mobility: choice(record.mobility, ["anchored", "space", "world"], `${loc}.mobility`),
-      ...(Object.hasOwn(record, "container")
-        ? { container: container(record.container, `${loc}.container`) }
-        : {}),
-    };
-  });
-  const recipients = new Set<string>();
-  const acceptsGifts = list(policy.acceptsGifts, `${path}.acceptsGifts`).map((item, i) => {
-    const loc = `${path}.acceptsGifts[${i}]`;
-    const id = unique(item, loc, recipients);
-    if (!entities.has(id)) fail("INVALID_POLICY", loc, "expected a visitor entity");
-    return id;
-  });
-  const targets = new Set<string>();
-  const references = { space: spaces, object: entities, archetype: ids };
-  const bindings = list(policy.bindings, `${path}.bindings`).map(
-    (item, i): MobilityPolicyBinding => {
-      const loc = `${path}.bindings[${i}]`;
-      const record = exact(
-        item,
-        ["policyId", "policyVersion", "scopeType", "scopeId", "rules"],
-        [],
-        loc,
-        "INVALID_POLICY",
+  return readTogether<VisitorMobility>((attempt, report) => {
+    const needed = ["archetypes", "acceptsGifts", "bindings"];
+    const policy = exact(value, needed, [], path, "INVALID_POLICY", report);
+    const each = <T>(key: string, read: (item: unknown, at: string) => T) =>
+      attempt(() =>
+        readEach(list(policy[key], `${path}.${key}`), (item, i) =>
+          read(item, `${path}.${key}[${i}]`),
+        ),
       );
-      const scopeType = choice(record.scopeType, scopes, `${loc}.scopeType`);
-      const scopeId = text(record.scopeId, `${loc}.scopeId`, "INVALID_POLICY");
-      if (
-        (scopeType === "space" || scopeType === "object" || scopeType === "archetype") &&
-        !references[scopeType].has(scopeId)
-      )
-        fail("INVALID_POLICY", `${loc}.scopeId`, "unknown mobility target");
-      const target = scopeType === "world" ? "world" : `${scopeType}:${scopeId}`;
-      if (targets.has(target))
-        fail("INVALID_POLICY", `${loc}.scopeId`, "duplicate mobility target");
-      targets.add(target);
-      const raw = exact(record.rules, [], actions, `${loc}.rules`, "INVALID_POLICY");
-      const rules: Partial<Record<(typeof actions)[number], (typeof values)[number]>> = {};
-      for (const action of actions) {
-        if (Object.hasOwn(raw, action))
-          rules[action] = choice(raw[action], values, `${loc}.rules.${action}`);
-      }
-      return {
-        policyId: text(record.policyId, `${loc}.policyId`, "INVALID_POLICY"),
-        policyVersion: text(record.policyVersion, `${loc}.policyVersion`, "INVALID_POLICY"),
-        scopeType,
-        scopeId,
-        rules,
-      };
-    },
-  );
-  if (!targets.has("world")) fail("INVALID_POLICY", `${path}.bindings`, "expected a world default");
-  return { archetypes, acceptsGifts, bindings };
+    const ids = new Set<string>();
+    const archetypes = each("archetypes", (item, loc) =>
+      readTogether<VisitorMobility["archetypes"][number]>((attempt, tell) => {
+        const record = exact(item, ["id", "mobility"], ["container"], loc, "INVALID_POLICY", tell);
+        const kinds = ["anchored", "space", "world"] as const;
+        const holds = Object.hasOwn(record, "container")
+          ? attempt(() => container(record.container, `${loc}.container`))
+          : undefined;
+        return {
+          id: attempt(() => unique(record.id, `${loc}.id`, ids)),
+          mobility: attempt(() => choice(record.mobility, kinds, `${loc}.mobility`)),
+          ...(holds && { container: holds }),
+        };
+      }),
+    );
+    const recipients = new Set<string>();
+    const acceptsGifts = each("acceptsGifts", (item, loc) => {
+      const id = unique(item, loc, recipients);
+      if (!entities.has(id)) fail("INVALID_POLICY", loc, "expected a visitor entity");
+      return id;
+    });
+    const targets = new Set<string>();
+    const kinds = archetypes ? ids : writtenIds(policy.archetypes);
+    const references = { space: spaces, object: entities, archetype: kinds };
+    const bindings = each("bindings", (item, loc) =>
+      readTogether<MobilityPolicyBinding>((attempt, tell) => {
+        const needed = ["policyId", "policyVersion", "scopeType", "scopeId", "rules"];
+        const record = exact(item, needed, [], loc, "INVALID_POLICY", tell);
+        const words = (key: string) =>
+          attempt(() => text(record[key], `${loc}.${key}`, "INVALID_POLICY"));
+        const scopeType = attempt(() => choice(record.scopeType, scopes, `${loc}.scopeType`));
+        const scopeId = words("scopeId");
+        if (scopeType && scopeId !== undefined) {
+          if (
+            (scopeType === "space" || scopeType === "object" || scopeType === "archetype") &&
+            !references[scopeType].has(scopeId)
+          )
+            tell("INVALID_POLICY", `${loc}.scopeId`, "unknown mobility target");
+          const target = `${scopeType}:${scopeType === "world" ? "" : scopeId}`;
+          if (targets.has(target))
+            tell("INVALID_POLICY", `${loc}.scopeId`, "duplicate mobility target");
+          targets.add(target);
+        }
+        const readRules = () =>
+          readTogether<Partial<Record<(typeof actions)[number], (typeof values)[number]>>>(
+            (attempt, tell) => {
+              const at = `${loc}.rules`;
+              const raw = exact(record.rules, [], actions, at, "INVALID_POLICY", tell);
+              const rules: Partial<Record<(typeof actions)[number], (typeof values)[number]>> = {};
+              for (const action of actions) {
+                if (!Object.hasOwn(raw, action)) continue;
+                const rule = attempt(() => choice(raw[action], values, `${at}.${action}`));
+                if (rule) rules[action] = rule;
+              }
+              return rules;
+            },
+          );
+        return {
+          policyId: words("policyId"),
+          policyVersion: words("policyVersion"),
+          scopeType,
+          scopeId,
+          rules: attempt(readRules),
+        };
+      }),
+    );
+    if (bindings && !targets.has("world:"))
+      report("INVALID_POLICY", `${path}.bindings`, "expected a world default");
+    return { archetypes, acceptsGifts, bindings };
+  });
 }

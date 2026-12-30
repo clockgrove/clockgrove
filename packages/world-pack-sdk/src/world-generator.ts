@@ -1,4 +1,4 @@
-import { fail } from "./errors.js";
+import { fail, readEach, readTogether } from "./errors.js";
 import {
   factKind,
   factValue,
@@ -77,25 +77,29 @@ function count(value: unknown, path: string, min: number, max: number): number {
 }
 
 function bounds(value: unknown, path: string, min: number, max: number): Bounds {
-  const record = exact(value, ["min", "max"], [], path, "INVALID_POLICY");
-  const low = count(record.min, `${path}.min`, min, max);
-  const high = count(record.max, `${path}.max`, low, max);
-  return { min: low, max: high };
+  return readTogether<Bounds>((attempt, report) => {
+    const record = exact(value, ["min", "max"], [], path, "INVALID_POLICY", report);
+    const low = attempt(() => count(record.min, `${path}.min`, min, max));
+    const high = attempt(() => count(record.max, `${path}.max`, low ?? min, max));
+    return { min: low, max: high };
+  });
 }
 
 function facts(value: unknown, path: string, kind: "thing" | "place"): GeneratedFacts {
   if (!isRecord(value)) return fail("INVALID_POLICY", path, "expected a record of facts");
   const vocabulary: readonly PlainFactName[] = kind === "thing" ? THING_FACTS : PLACE_FACTS;
-  const result: Partial<Record<PlainFactName, PlainFactValue>> = {};
-  for (const name of Object.keys(value).sort(compareText)) {
-    const fact = vocabulary.find((item) => item === name);
-    if (!fact || factKind(fact) !== kind)
-      fail("INVALID_POLICY", `${path}.${name}`, `expected a ${kind} fact`);
-    const checked = factValue(fact, value[name]);
-    if (checked === undefined) fail("INVALID_POLICY", `${path}.${name}`, "invalid fact value");
-    result[fact] = checked;
-  }
-  return result;
+  const names = Object.keys(value).sort(compareText);
+  return Object.fromEntries(
+    readEach(names, (name): [PlainFactName, PlainFactValue] => {
+      const fact = vocabulary.find((item) => item === name);
+      if (!fact || factKind(fact) !== kind)
+        return fail("INVALID_POLICY", `${path}.${name}`, `expected a ${kind} fact`);
+      const checked = factValue(fact, value[fact]);
+      if (checked === undefined)
+        return fail("INVALID_POLICY", `${path}.${name}`, "invalid fact value");
+      return [fact, checked];
+    }),
+  );
 }
 
 function partId(value: unknown, path: string, seen: Set<string>): string {
@@ -107,43 +111,40 @@ function partId(value: unknown, path: string, seen: Set<string>): string {
 }
 
 function room(value: unknown, path: string, seen: Set<string>): RoomPart {
-  const record = exact(
-    value,
-    ["id", "name", "description", "facts"],
-    ["at", "denyEntry"],
-    path,
-    "INVALID_POLICY",
-  );
-  const at = record.at;
-  if (at !== undefined && !POSITIONS.some((position) => position === at))
-    fail("INVALID_POLICY", `${path}.at`, "expected first, middle or last");
-  return {
-    id: partId(record.id, `${path}.id`, seen),
-    name: text(record.name, `${path}.name`, "INVALID_POLICY"),
-    description: text(record.description, `${path}.description`, "INVALID_POLICY"),
-    facts: facts(record.facts, `${path}.facts`, "place"),
-    ...(at === undefined ? {} : { at: at as "first" | "middle" | "last" }),
-    ...(record.denyEntry === undefined
-      ? {}
-      : { denyEntry: text(record.denyEntry, `${path}.denyEntry`, "INVALID_POLICY") }),
-  };
+  return readTogether<RoomPart>((attempt, report) => {
+    const needed = ["id", "name", "description", "facts"];
+    const record = exact(value, needed, ["at", "denyEntry"], path, "INVALID_POLICY", report);
+    const words = (key: string) =>
+      attempt(() => text(record[key], `${path}.${key}`, "INVALID_POLICY"));
+    const at = POSITIONS.find((position) => position === record.at);
+    if (record.at !== undefined && !at)
+      report("INVALID_POLICY", `${path}.at`, "expected first, middle or last");
+    const denyEntry = record.denyEntry === undefined ? undefined : words("denyEntry");
+    return {
+      id: attempt(() => partId(record.id, `${path}.id`, seen)),
+      name: words("name"),
+      description: words("description"),
+      facts: attempt(() => facts(record.facts, `${path}.facts`, "place")),
+      ...(at && { at }),
+      ...(denyEntry !== undefined && { denyEntry }),
+    };
+  });
 }
 
 function item(value: unknown, path: string, seen: Set<string>): ThingPart {
-  const record = exact(
-    value,
-    ["id", "name", "description", "archetype", "facts"],
-    [],
-    path,
-    "INVALID_POLICY",
-  );
-  return {
-    id: partId(record.id, `${path}.id`, seen),
-    name: text(record.name, `${path}.name`, "INVALID_POLICY"),
-    description: text(record.description, `${path}.description`, "INVALID_POLICY"),
-    archetype: identity(record.archetype, `${path}.archetype`),
-    facts: facts(record.facts, `${path}.facts`, "thing"),
-  };
+  return readTogether<ThingPart>((attempt, report) => {
+    const needed = ["id", "name", "description", "archetype", "facts"];
+    const record = exact(value, needed, [], path, "INVALID_POLICY", report);
+    const words = (key: string) =>
+      attempt(() => text(record[key], `${path}.${key}`, "INVALID_POLICY"));
+    return {
+      id: attempt(() => partId(record.id, `${path}.id`, seen)),
+      name: words("name"),
+      description: words("description"),
+      archetype: attempt(() => identity(record.archetype, `${path}.archetype`)),
+      facts: attempt(() => facts(record.facts, `${path}.facts`, "thing")),
+    };
+  });
 }
 
 /**
@@ -152,82 +153,79 @@ function item(value: unknown, path: string, seen: Set<string>): ThingPart {
  * `MISSING_FIELD`) at the faulty field under `loc`.
  */
 export function parseWorldGenerator(value: unknown, loc = "generator"): WorldGenerator {
-  const record = exact(
-    value,
-    ["type", "schemaVersion", "id", "version", "attempts", "places", "attach", "rooms", "joins"],
-    ["things", "items", "requires"],
-    loc,
-    "INVALID_POLICY",
-  );
-  if (record.type !== WORLD_GENERATOR_TYPE)
-    fail("INVALID_POLICY", `${loc}.type`, `expected ${WORLD_GENERATOR_TYPE}`);
-  if (record.schemaVersion !== 1)
-    fail("INVALID_POLICY", `${loc}.schemaVersion`, "expected schema version 1");
-  if (record.attach !== "previous" && record.attach !== "any")
-    fail("INVALID_POLICY", `${loc}.attach`, "expected previous or any");
-  const rooms = new Set<string>();
-  const parsedRooms = array(record.rooms, `${loc}.rooms`).map((entry, index) =>
-    room(entry, `${loc}.rooms[${index}]`, rooms),
-  );
-  const things = new Set<string>();
-  const items = array(record.items ?? [], `${loc}.items`).map((entry, index) =>
-    item(entry, `${loc}.items[${index}]`, things),
-  );
-  const joins = array(record.joins, `${loc}.joins`).map((entry, index) => {
-    const path = `${loc}.joins[${index}]`;
-    const join = exact(entry, ["exit", "back"], [], path, "INVALID_POLICY");
+  return readTogether<WorldGenerator>((attempt, report) => {
+    const record = exact(
+      value,
+      ["type", "schemaVersion", "id", "version", "attempts", "places", "attach", "rooms", "joins"],
+      ["things", "items", "requires"],
+      loc,
+      "INVALID_POLICY",
+      report,
+    );
+    const refuse = (field: string, message: string) =>
+      report("INVALID_POLICY", `${loc}.${field}`, message);
+    const each = <T>(field: string, read: (entry: unknown, path: string) => T) =>
+      attempt(() =>
+        readEach(array(record[field], `${loc}.${field}`), (entry, index) =>
+          read(entry, `${loc}.${field}[${index}]`),
+        ),
+      );
+    if (record.type !== WORLD_GENERATOR_TYPE) refuse("type", `expected ${WORLD_GENERATOR_TYPE}`);
+    if (record.schemaVersion !== 1) refuse("schemaVersion", "expected schema version 1");
+    const attach = (["previous", "any"] as const).find((one) => one === record.attach);
+    if (!attach) refuse("attach", "expected previous or any");
+    const seenRooms = new Set<string>();
+    const rooms = each("rooms", (entry, path) => room(entry, path, seenRooms));
+    const seenThings = new Set<string>();
+    const items =
+      record.items === undefined
+        ? []
+        : each("items", (entry, path) => item(entry, path, seenThings));
+    const joins = each("joins", (entry, path) =>
+      readTogether<GeneratorJoin>((attempt, report) => {
+        const join = exact(entry, ["exit", "back"], [], path, "INVALID_POLICY", report);
+        return {
+          exit: attempt(() => text(join.exit, `${path}.exit`, "INVALID_POLICY")),
+          back: attempt(() => text(join.back, `${path}.back`, "INVALID_POLICY")),
+        };
+      }),
+    );
+    const places = attempt(() => bounds(record.places, `${loc}.places`, 1, GENERATOR_PLACE_LIMIT));
+    const things =
+      record.things === undefined
+        ? { min: 0, max: 0 }
+        : attempt(() => bounds(record.things, `${loc}.things`, 0, GENERATOR_THING_LIMIT));
+    const most = places?.max ?? 1;
+    for (const position of POSITIONS) {
+      const needed = position === "middle" ? most > 2 : position === "first" || most > 1;
+      if (needed && rooms && !rooms.some(({ at }) => at === undefined || at === position))
+        refuse("rooms", `no room may stand ${position}`);
+    }
+    if (most > 1 && joins?.length === 0) refuse("joins", "places beyond the first need a join");
+    if (things && things.max > 0 && items?.length === 0)
+      refuse("items", "things per place need a thing part");
+    const readRequires = (): WorldGenerator["requires"] => {
+      const at = `${loc}.requires`;
+      const { walkthrough } = exact(record.requires, [], ["walkthrough"], at, "INVALID_POLICY");
+      if (walkthrough === undefined) return {};
+      const range = bounds(walkthrough, `${at}.walkthrough`, 0, Number.MAX_SAFE_INTEGER);
+      return { walkthrough: range };
+    };
     return {
-      exit: text(join.exit, `${path}.exit`, "INVALID_POLICY"),
-      back: text(join.back, `${path}.back`, "INVALID_POLICY"),
+      type: WORLD_GENERATOR_TYPE,
+      schemaVersion: 1 as const,
+      id: attempt(() => identity(record.id, `${loc}.id`)),
+      version: attempt(() => text(record.version, `${loc}.version`, "INVALID_POLICY")),
+      attempts: attempt(() =>
+        count(record.attempts, `${loc}.attempts`, 1, GENERATOR_ATTEMPT_LIMIT),
+      ),
+      places,
+      things,
+      attach,
+      rooms,
+      items,
+      joins,
+      requires: record.requires === undefined ? {} : attempt(readRequires),
     };
   });
-  const places = bounds(record.places, `${loc}.places`, 1, GENERATOR_PLACE_LIMIT);
-  const perPlace =
-    record.things === undefined
-      ? { min: 0, max: 0 }
-      : bounds(record.things, `${loc}.things`, 0, GENERATOR_THING_LIMIT);
-  const fits = (position: "first" | "middle" | "last") =>
-    parsedRooms.some((part) => part.at === undefined || part.at === position);
-  for (const position of POSITIONS) {
-    const needed = position === "middle" ? places.max > 2 : position === "first" || places.max > 1;
-    if (needed && !fits(position))
-      fail("INVALID_POLICY", `${loc}.rooms`, `no room may stand ${position}`);
-  }
-  if (places.max > 1 && joins.length === 0)
-    fail("INVALID_POLICY", `${loc}.joins`, "places beyond the first need a join");
-  if (perPlace.max > 0 && items.length === 0)
-    fail("INVALID_POLICY", `${loc}.items`, "things per place need a thing part");
-  let requires: WorldGenerator["requires"] = {};
-  if (record.requires !== undefined) {
-    const declared = exact(
-      record.requires,
-      [],
-      ["walkthrough"],
-      `${loc}.requires`,
-      "INVALID_POLICY",
-    );
-    if (declared.walkthrough !== undefined)
-      requires = {
-        walkthrough: bounds(
-          declared.walkthrough,
-          `${loc}.requires.walkthrough`,
-          0,
-          Number.MAX_SAFE_INTEGER,
-        ),
-      };
-  }
-  return {
-    type: WORLD_GENERATOR_TYPE,
-    schemaVersion: 1,
-    id: identity(record.id, `${loc}.id`),
-    version: text(record.version, `${loc}.version`, "INVALID_POLICY"),
-    attempts: count(record.attempts, `${loc}.attempts`, 1, GENERATOR_ATTEMPT_LIMIT),
-    places,
-    things: perPlace,
-    attach: record.attach,
-    rooms: parsedRooms,
-    items,
-    joins,
-    requires,
-  };
 }

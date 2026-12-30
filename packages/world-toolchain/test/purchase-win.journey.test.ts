@@ -1,7 +1,7 @@
 // test-tier: 1 (30s)
 // test-reason: Starts an installed package
 // test-seconds: 11
-// test-claim: Living search and fresh walkthroughs settle purchases, wages, sales and accepted exchanges.
+// test-claim: Living search and fresh walkthroughs settle purchases, rent, wages, sales and accepted exchanges, and report rent that strands the player.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,7 +20,13 @@ it("wins by accepting another player's exchange", () => market("trade"));
 
 it("exchanges a coin for a barrel by quantity", () => market("amount"));
 
-async function market(mode: "buy" | "shop-work" | "shop-sell" | "trade" | "amount") {
+it("wins by paying the rent", () => market("rent-win"));
+it("reports the rent that spends the price of the barrel", () => market("rent-trap"));
+
+async function market(
+  mode: "buy" | "rent-win" | "rent-trap" | "shop-work" | "shop-sell" | "trade" | "amount",
+) {
+  const rent = mode.startsWith("rent");
   const whole = mode === "trade";
   const trade = whole || mode === "amount";
   const earn = mode === "shop-work" || mode === "shop-sell";
@@ -47,6 +53,10 @@ async function market(mode: "buy" | "shop-work" | "shop-sell" | "trade" | "amoun
       if (earn) {
         const terms = doc.policy.shops.playerOffers[mode === "shop-work" ? 0 : 1];
         doc.policy.shops.playerOffers = [{ ...terms, amount: price }];
+      }
+      if (rent) {
+        doc.policy.shops.playerOffers = [{ ...doc.policy.shops.playerOffers[2], amount: price }];
+        if (mode === "rent-win") doc.policy.shops.listings = [];
       }
       if (trade) {
         delete doc.policy.shops;
@@ -132,7 +142,9 @@ async function market(mode: "buy" | "shop-work" | "shop-sell" | "trade" | "amoun
                 : {
                     is: "all",
                     of: [
-                      { is: "amount", thing: goodsId, atLeast: 1 },
+                      ...(mode === "rent-win"
+                        ? []
+                        : [{ is: "amount" as const, thing: goodsId, atLeast: 1 }]),
                       { is: "amount", thing: purseId, atMost: 0 },
                     ],
                   },
@@ -149,13 +161,30 @@ async function market(mode: "buy" | "shop-work" | "shop-sell" | "trade" | "amoun
   const found = await commands
     .get("pack winnability")!
     .run({ ...options, ...(trade && { "--max-positions": "150" }) });
+  if (mode === "rent-trap") {
+    const { traps, routes } = found.result as {
+      traps: { edge: number }[];
+      routes: { edges: { step: object }[] };
+    };
+    expect(found).toMatchObject({ refusal: { code: "TRAP" }, result: { complete: true } });
+    expect(traps.length).toBeGreaterThan(0);
+    for (const { edge } of traps)
+      expect(routes.edges[edge]!.step).toMatchObject({ act: { kind: "shop-rent" } });
+    return;
+  }
   if (!trade) expect(found).toMatchObject({ status: "ok", result: { reached: ["paid"] } });
   else expect(found.result).toMatchObject({ reached: ["paid"], complete: false });
   const route = (found.result as { walkthrough: object[] }).walkthrough;
   const purchase = {
     player: 1,
     kind: "offer",
-    act: { kind: "shop-buy", stockId: "tallowmere.barrels", unitPrice: price, purseId, goodsId },
+    act: {
+      unitPrice: price,
+      purseId,
+      ...(rent
+        ? { kind: "shop-rent", offerId: "loft" }
+        : { kind: "shop-buy", stockId: "tallowmere.barrels", goodsId }),
+    },
   };
 
   const replay = (steps: object[]) =>

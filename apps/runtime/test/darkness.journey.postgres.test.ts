@@ -319,7 +319,7 @@ it("replays personal discoveries and hearing evidence after shared light changes
         {
           code: "group",
           path: "payload",
-          reason: "You cannot tell the glasses apart in the light.",
+          reason: "You cannot tell glasses apart in the light.",
         },
       );
       expect(await submit("take", "mobility", pickup(axe.id), 200, 0n)).toHaveProperty(

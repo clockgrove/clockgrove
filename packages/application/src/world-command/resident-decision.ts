@@ -103,6 +103,16 @@ function answer(
       memoryFocus(acting, step, actorId),
     );
   }
+  // A search tries every reply a model could give, the fallback first.
+  if (config && !locked.characterAnswers && locked.exploreOutcome) {
+    const others = choices.filter((one) => one.id !== point.fallback);
+    const choice = others[locked.exploreOutcome("resident", others.length + 1) - 1];
+    return {
+      choice,
+      reason: choice && "Searched reply",
+      modelStatus: choice ? ("picked" as const) : ("off" as const),
+    };
+  }
   const saved = locked.characterAnswers;
   const selected =
     saved?.revision === revision

@@ -1,5 +1,5 @@
 import type { VisitorDeclaration } from "../declaration.js";
-import { fail } from "../errors.js";
+import { fail, readEach, readTogether } from "../errors.js";
 import { list } from "../validation/policy-fields.js";
 import { exact } from "../validation/shape.js";
 import type { VisitorPolicy } from "../visitor-policy.js";
@@ -21,16 +21,21 @@ declare module "../visitor-policy.js" {
 }
 
 function presentation(value: unknown, path: string): NonNullable<VisitorPolicy["presentation"]> {
-  const { voice, media } = exact(value, ["voice", "media"], [], path, "INVALID_POLICY");
-  if (typeof voice !== "string" || !voice.trim())
-    fail("INVALID_POLICY", `${path}.voice`, "expected a nonblank narrator voice");
-  const allowed = list(media, `${path}.media`).map((item, i) => {
-    if (item !== "text" && item !== "image" && item !== "audio")
-      fail("INVALID_POLICY", `${path}.media[${i}]`, "expected text, image or audio");
-    return item;
+  return readTogether((attempt, report) => {
+    const raw = exact(value, ["voice", "media"], [], path, "INVALID_POLICY", report);
+    const voice = typeof raw.voice === "string" && raw.voice.trim() ? raw.voice : undefined;
+    if (!voice) report("INVALID_POLICY", `${path}.voice`, "expected a nonblank narrator voice");
+    const media = attempt(() =>
+      readEach(list(raw.media, `${path}.media`), (item, i) => {
+        if (item !== "text" && item !== "image" && item !== "audio")
+          fail("INVALID_POLICY", `${path}.media[${i}]`, "expected text, image or audio");
+        return item;
+      }),
+    );
+    if (media && !media.includes("text"))
+      report("INVALID_POLICY", `${path}.media`, "text is required");
+    return { voice, media };
   });
-  if (!allowed.includes("text")) fail("INVALID_POLICY", `${path}.media`, "text is required");
-  return { voice, media: allowed };
 }
 
 export const presentationDeclaration: VisitorDeclaration<"presentation"> = {

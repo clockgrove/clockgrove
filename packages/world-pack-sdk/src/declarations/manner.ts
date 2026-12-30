@@ -1,5 +1,15 @@
-import type { PolicyReading, VisitorDeclaration } from "../declaration.js";
-import { checkGroup, fail, forEachEntry } from "../errors.js";
+import type { EntityReading, PolicyReading, VisitorDeclaration } from "../declaration.js";
+import {
+  checkGroup,
+  fail,
+  forEachEntry,
+  isFaulty,
+  type Report,
+  readEntries,
+  readTogether,
+  unreadIn,
+  writtenIds,
+} from "../errors.js";
 import { actionList, list, spokenLine, unique } from "../validation/policy-fields.js";
 import { exact, nonNegativeInteger, text } from "../validation/shape.js";
 
@@ -35,6 +45,8 @@ export const ASKED_ACTS = [
   "hold",
 ] as const;
 
+const CODE = "INVALID_POLICY";
+
 const HELPS = ["lift", "leg-up", "steady", "hold"] as const;
 
 /** A character's own rules for what visitors offer it and ask of it. */
@@ -58,89 +70,101 @@ export interface VisitorManner {
   readonly heeds?: readonly (typeof ASKED_ACTS)[number][];
 }
 
-function manner(value: unknown, path: string): VisitorManner {
+function manner(value: unknown, path: string, { report }: EntityReading): VisitorManner {
   const raw = exact(
     value,
     [],
     ["wants", "keeps", "heeds", "declines", "promise", "home", "knew", "trusts"],
     path,
-    "INVALID_POLICY",
+    CODE,
+    report,
   );
-  const things = (key: "wants" | "keeps") => {
-    const seen = new Set<string>();
-    return Object.hasOwn(raw, key)
-      ? {
-          [key]: list(raw[key], `${path}.${key}`).map((id, i) =>
-            unique(id, `${path}.${key}[${i}]`, seen),
-          ),
-        }
-      : {};
+  const read: { -readonly [Key in keyof VisitorManner]: VisitorManner[Key] } = {};
+  // What can be read is kept, so that what it refers to is checked beside the other faults.
+  const field = <Key extends keyof VisitorManner>(
+    key: Key,
+    parse: (value: unknown, at: string) => NonNullable<VisitorManner[Key]>,
+  ) => {
+    if (!Object.hasOwn(raw, key)) return;
+    const part = checkGroup(report, () => parse(raw[key], `${path}.${key}`));
+    if (part === undefined) unreadIn(read).set(key, raw[key]);
+    else read[key] = part;
   };
-  const questions = new Set<string>();
-  const people = new Set<string>();
-  return {
-    ...(Object.hasOwn(raw, "home") && { home: text(raw.home, path + ".home", "INVALID_POLICY") }),
-    ...(Object.hasOwn(raw, "knew") && {
-      knew: list(raw.knew, path + ".knew").map((item, i) => {
-        const at = path + ".knew[" + i + "]";
-        // Same memory allowance as the private character declaration.
-        if (i >= 16) fail("INVALID_POLICY", at, "expected at most 16 answers");
-        const fact = exact(item, ["question", "answer"], [], at, "INVALID_POLICY");
-        const question = spokenLine(fact.question, at + ".question");
-        unique(question.trim().toLowerCase(), at + ".question", questions);
-        return { question, answer: spokenLine(fact.answer, at + ".answer") };
-      }),
-    }),
-    ...(Object.hasOwn(raw, "trusts") && {
-      trusts: list(raw.trusts, path + ".trusts").map((item, i) => {
-        const at = path + ".trusts[" + i + "]";
-        const tie = exact(item, ["resident", "amount"], [], at, "INVALID_POLICY");
-        const amount = nonNegativeInteger(tie.amount, at + ".amount", "INVALID_POLICY");
-        if (amount > 10000)
-          fail("INVALID_POLICY", at + ".amount", "expected at most 10000 basis points");
-        return { resident: unique(tie.resident, at + ".resident", people), amount };
-      }),
-    }),
-    ...(Object.hasOwn(raw, "declines") && {
-      declines: readDecline(raw.declines, path + ".declines"),
-    }),
-    ...(Object.hasOwn(raw, "promise") && { promise: readPromise(raw.promise, path + ".promise") }),
-    ...things("wants"),
-    ...things("keeps"),
-    ...(Object.hasOwn(raw, "heeds") && {
-      heeds: actionList(raw.heeds, `${path}.heeds`, ASKED_ACTS),
-    }),
-  };
+  field("home", (home, at) => text(home, at, CODE));
+  field("knew", (knew, from) => {
+    const questions = new Set<string>();
+    return readEntries(report, list(knew, from), (item, i, tell) => {
+      const at = `${from}[${i}]`;
+      // Same memory allowance as the private character declaration.
+      if (i >= 16) fail(CODE, at, "expected at most 16 answers");
+      const fact = exact(item, ["question", "answer"], [], at, CODE, tell);
+      const question = checkGroup(tell, () => {
+        const asked = spokenLine(fact.question, at + ".question");
+        unique(asked.trim().toLowerCase(), at + ".question", questions);
+        return asked;
+      });
+      const answer = spokenLine(fact.answer, at + ".answer");
+      return { question: question ?? "", answer };
+    });
+  });
+  field("trusts", (trusts, from) => {
+    const people = new Set<string>();
+    return readEntries(report, list(trusts, from), (item, i, tell) => {
+      const at = `${from}[${i}]`;
+      const tie = exact(item, ["resident", "amount"], [], at, CODE, tell);
+      const amount = checkGroup(tell, () => nonNegativeInteger(tie.amount, at + ".amount", CODE));
+      if (amount !== undefined && amount > 10000)
+        tell(CODE, at + ".amount", "expected at most 10000 basis points");
+      return { resident: unique(tie.resident, at + ".resident", people), amount: amount ?? 0 };
+    });
+  });
+  field("declines", readDecline);
+  field("promise", (promise, at) => readPromise(promise, at, report));
+  for (const key of ["wants", "keeps"] as const)
+    field(key, (things, from) => {
+      const seen = new Set<string>();
+      return list(things, from).map((item, i) => {
+        const id = checkGroup(report, () => unique(item, `${from}[${i}]`, seen));
+        // Whether the list holds another thing can't be told without this one.
+        if (id === undefined) unreadIn(read).set(key, things);
+        return id ?? String(item);
+      });
+    });
+  field("heeds", (heeds, at) => actionList(heeds, at, ASKED_ACTS));
+  return read;
 }
 
-function readPromise(value: unknown, path: string) {
-  const raw = exact(value, ["want", "ask", "kept"], ["unfasten"], path, "INVALID_POLICY");
-  const want = text(raw.want, path + ".want", "INVALID_POLICY");
-  const ask = spokenLine(raw.ask, path + ".ask");
-  const kept = spokenLine(raw.kept, path + ".kept");
-  if (ask.trim() === kept.trim())
-    fail("INVALID_POLICY", path + ".kept", "expected a different line after the gift");
-  return {
-    want,
-    ask,
-    kept,
-    ...(Object.hasOwn(raw, "unfasten") && {
-      unfasten: text(raw.unfasten, path + ".unfasten", "INVALID_POLICY"),
-    }),
-  };
+function readPromise(value: unknown, path: string, report: Report) {
+  const raw = exact(value, ["want", "ask", "kept"], ["unfasten"], path, CODE, report);
+  const line = (key: string, read: (value: unknown, at: string) => string) =>
+    checkGroup(report, () => read(raw[key], `${path}.${key}`)) ?? "";
+  const id = (value: unknown, at: string) => text(value, at, CODE);
+  const want = line("want", id);
+  const ask = line("ask", spokenLine);
+  const kept = line("kept", spokenLine);
+  if (ask && ask.trim() === kept.trim())
+    report(CODE, path + ".kept", "expected a different line after the gift");
+  const unfasten = Object.hasOwn(raw, "unfasten") && line("unfasten", id);
+  return { want, ask, kept, ...(unfasten && { unfasten }) };
 }
 
 function readDecline(value: unknown, path: string) {
-  const raw = exact(value, ["help", "line"], [], path, "INVALID_POLICY");
-  return {
-    help: actionList(raw.help, path + ".help", HELPS),
-    line: spokenLine(raw.line, path + ".line"),
-  };
+  return readTogether<NonNullable<VisitorManner["declines"]>>((attempt, report) => {
+    const raw = exact(value, ["help", "line"], [], path, CODE, report);
+    return {
+      help: attempt(() => actionList(raw.help, path + ".help", HELPS)),
+      line: attempt(() => spokenLine(raw.line, path + ".line")),
+    };
+  });
 }
 
 function checkManners({ policy, path, entityIds, spaceIds, report }: PolicyReading): void {
   const homes = new Set<string>();
-  const kinds = new Set(policy.mobility?.archetypes.map(({ id }) => id));
+  const mobility = unreadIn(policy).get("mobility");
+  const mobilityRead = mobility === undefined;
+  const kinds = mobilityRead
+    ? new Set(policy.mobility?.archetypes.map(({ id }) => id))
+    : writtenIds((mobility as { archetypes?: unknown } | null)?.archetypes);
   forEachEntry(policy.entities, ({ id, manner }, i) => {
     const home = manner?.home;
     if (home !== undefined) {
@@ -148,7 +172,7 @@ function checkManners({ policy, path, entityIds, spaceIds, report }: PolicyReadi
       if (!spaceIds.has(home)) report("INVALID_POLICY", at, "expected a visitor space");
       else checkGroup(report, () => unique(home, at, homes));
     }
-    manner?.trusts?.forEach(({ resident }, j) => {
+    forEachEntry(manner?.trusts, ({ resident }, j) => {
       if (resident === id || !entityIds.has(resident))
         report(
           "INVALID_POLICY",
@@ -161,7 +185,9 @@ function checkManners({ policy, path, entityIds, spaceIds, report }: PolicyReadi
       const at = path + ".entities[" + i + "].manner.promise";
       if (unfasten !== undefined) {
         const latch = policy.fastenings?.find((item) => item.id === unfasten);
-        if (
+        if (latch ? isFaulty(latch) : unreadIn(policy).has("fastenings")) {
+          // Its own fault is told already.
+        } else if (
           !latch ||
           !("exit" in latch.on) ||
           latch.keyId !== undefined ||
@@ -173,12 +199,13 @@ function checkManners({ policy, path, entityIds, spaceIds, report }: PolicyReadi
             "expected an exit fastening that opens by hand",
           );
       }
-      if (!policy.mobility?.acceptsGifts.includes(id))
+      if (mobilityRead && !policy.mobility?.acceptsGifts.includes(id))
         report("INVALID_POLICY", at, "expected a resident who accepts gifts");
       if (
-        want === id ||
-        (!entityIds.has(want) && !kinds.has(want)) ||
-        (manner.wants && !manner.wants.includes(want))
+        want &&
+        (want === id ||
+          (!entityIds.has(want) && !kinds.has(want)) ||
+          (manner.wants && !unreadIn(manner).has("wants") && !manner.wants.includes(want)))
       )
         report("INVALID_POLICY", at + ".want", "expected an accepted thing or mobility archetype");
     }

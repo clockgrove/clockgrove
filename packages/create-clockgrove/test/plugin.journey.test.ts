@@ -207,13 +207,17 @@ it("packed plugin installs each harness layout with real bundled tools and prese
       "pack build",
       "pack check",
       "pack from-text",
+      "pack knowledge",
+      "pack make",
       "pack walkthrough",
       "pack winnability",
       "world dev",
+      "world playtest",
     ]);
     for (const command of toolCommands) {
-      if (command === "world dev") {
-        expect(run(cli, ["world", "dev", "--help"])).toContain("--pack");
+      if (command?.startsWith("world ")) {
+        const help = spawnSync(cli, [...command.split(" "), "--help"], { encoding: "utf8" });
+        expect(help.stdout + help.stderr).toContain("Usage: ");
       } else {
         // Omit required fields to check dispatch without writing a pack.
         const probe = spawnSync(cli, command!.split(" "), { cwd: scratch, encoding: "utf8" });

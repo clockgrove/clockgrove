@@ -42,7 +42,7 @@ import type { CarryingMap } from "./loads.js";
 import { fitDenial, isAmount } from "./loads.js";
 import type { InstalledMap, MobilityState } from "./possessions.js";
 import { visitorInView } from "./reach.js";
-import { knownVisitorItem, visitorItemById } from "./things.js";
+import { knownVisitorItem, nameReading, visitorItemById } from "./things.js";
 
 /** The menu and the locked command must agree on what a visitor can name. */
 export function restoreTargets(
@@ -52,7 +52,10 @@ export function restoreTargets(
   spaceId: string,
 ) {
   const { state } = current;
-  const targets = new Map<string, { id: ObjectId; name: string; loss?: OutstandingBreak }>();
+  const targets = new Map<
+    string,
+    { id: ObjectId; name: string; loss?: OutstandingBreak } & ReturnType<typeof nameReading>
+  >();
   if (
     policy.allowRestore === false ||
     !visitorRoomSight(policy, spaceId, state, who.senses).visible
@@ -77,7 +80,7 @@ export function restoreTargets(
       (brokenInPlace(policy, entity) && !hasCharacter(entity))
     ) {
       const item = shown(id);
-      if (item) targets.set(item.id, { id, name: item.name });
+      if (item) targets.set(item.id, { id, name: item.name, ...nameReading(item) });
     }
   }
   // Rebuild absent heaps separately so they never appear in a look or displace live pieces.
@@ -97,7 +100,7 @@ export function restoreTargets(
       (lost && (visitorItemById(lost, loss.source) ?? visitorItemById(lost, id)));
     const item = description && knownVisitorItem(policy, who, description);
     if (!item) continue;
-    const choice = { id, name: item.name, loss };
+    const choice = { id, name: item.name, ...nameReading(item), loss };
     targets.set(item.id, choice);
     for (const p of loss.pieces) {
       const fragment = view.has(p) && shown(p);

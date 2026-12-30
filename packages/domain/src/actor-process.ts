@@ -91,6 +91,8 @@ export function validateActorProcessSegment(
 
 /** A validation refusal. `path` is the canonical path of the offending field; the message embeds it for people only. */
 export class DomainValidationError extends TypeError {
+  /** The value's other faults, when its check reads on past the first. */
+  also: readonly DomainValidationError[] = [];
   readonly path: string;
   constructor(path: string, message: string) {
     super(`${path}: ${message}`);

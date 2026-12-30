@@ -718,11 +718,13 @@ it("says a thing whose recording the pack carries can be opened in the world", a
       entities: [{ id: "brief.landmark-2", ...about, media }],
     });
     await writeFile(path.join(directory, "resources/policies/visitors.json"), policy);
+    await rm(path.join(directory, "resources/policies/3.json"));
     await mkdir(path.join(directory, "media"));
     await writeFile(path.join(directory, "media/a.m4a"), SOUND);
     const file = path.join(directory, "manifest.json");
     const manifest = JSON.parse(await readFile(file, "utf8"));
     const entry = { id: "brief.visitors", path: "policies/visitors.json", version: 1 };
+    manifest.policies = manifest.policies.filter(({ id }: { id: string }) => id !== entry.id);
     manifest.policies.push({ ...entry, sha256: sha256(Buffer.from(policy)) });
     await writeFile(file, JSON.stringify(manifest));
   });

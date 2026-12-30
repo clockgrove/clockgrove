@@ -1,4 +1,5 @@
 import { DomainValidationError } from "../actor-process.js";
+import { type Attempt, stopAtFirst, together } from "../faults.js";
 import type { FixedPoint } from "../spatial.js";
 
 /** Fixed-point scalar extents, costs and speeds have |value| <= this bound. */
@@ -24,18 +25,20 @@ export function exactRecord(
   path: string,
   required: readonly string[],
   optional: readonly string[] = [],
+  attempt: Attempt = stopAtFirst,
 ): Record<string, unknown> {
   if (!isPlainRecord(value)) return fail(path, "must be a plain object");
   const keys = Reflect.ownKeys(value);
   for (const key of keys) {
     if (typeof key !== "string") return fail(path, "must not have symbol keys");
     if (!required.includes(key) && !optional.includes(key))
-      return fail(`${path}.${key}`, "is not a permitted field");
+      attempt(() => fail(`${path}.${key}`, "is not a permitted field"));
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     if (descriptor === undefined || !("value" in descriptor) || descriptor.value === undefined)
       return fail(`${path}.${key}`, "must be a defined data property");
   }
-  for (const key of required) if (!keys.includes(key)) return fail(`${path}.${key}`, "is required");
+  for (const key of required)
+    if (!keys.includes(key)) attempt(() => fail(`${path}.${key}`, "is required"));
   return value;
 }
 
@@ -103,11 +106,22 @@ export function list(value: unknown, path: string, minimum: number, maximum: num
   return [...(value as unknown[])];
 }
 
+const coordinate = (item: unknown, path: string): FixedPoint =>
+  typeof item === "bigint" && item >= -COORDINATE_LIMIT && item <= COORDINATE_LIMIT
+    ? (item as FixedPoint)
+    : fail(path, "must be a bigint safe-integer coordinate");
+
 export function point(value: unknown, path: string, dimensions: 2 | 3): FixedPoint[] {
   return list(value, path, dimensions, dimensions).map((item, index) =>
-    typeof item === "bigint" && item >= -COORDINATE_LIMIT && item <= COORDINATE_LIMIT
-      ? (item as FixedPoint)
-      : fail(`${path}[${index}]`, "must be a bigint safe-integer coordinate"),
+    coordinate(item, `${path}[${index}]`),
+  );
+}
+
+/** `point`, refused with the faults of every coordinate. */
+export function wholePoint(value: unknown, path: string, dimensions: 2 | 3): FixedPoint[] {
+  const items = list(value, path, dimensions, dimensions);
+  return together<FixedPoint[]>((attempt) =>
+    items.map((item, index) => attempt(() => coordinate(item, `${path}[${index}]`))),
   );
 }
 

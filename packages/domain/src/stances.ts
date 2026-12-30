@@ -2,6 +2,7 @@
 
 import { z } from "zod";
 import { DomainValidationError } from "./actor-process.js";
+import { type Attempt, keyPath, note, refuse, refusedBy, together } from "./faults.js";
 
 /** What a character does with a subject it knows about ([stances](../../kernel/docs/stances.md)). */
 export const STANCES = ["tell", "keep", "dodge", "lie"] as const;
@@ -158,12 +159,10 @@ export type StancesAnswered = z.infer<typeof answeredSchema>;
 export type StanceEventData = Readonly<{ type: "social.answered"; payload: StancesAnswered }>;
 
 function parse(schema: z.ZodType, value: unknown, at: string): void {
-  const parsed = schema.safeParse(value);
-  if (parsed.success) return;
-  const issue = parsed.error.issues[0];
-  const path = issue?.path.map((key) => (typeof key === "number" ? `[${key}]` : `.${String(key)}`));
-  throw new DomainValidationError(`${at}${path?.join("") ?? ""}`, issue?.message ?? "invalid");
+  refuse(schemaFaults(schema.safeParse(value).error?.issues ?? [], at));
 }
+const schemaFaults = (issues: readonly z.core.$ZodIssue[], at: string) =>
+  issues.map(({ path, message }) => new DomainValidationError(`${at}${keyPath(path)}`, message));
 
 export function validateStancesState(value: unknown): asserts value is StancesState {
   parse(stateSchema, value, "state.stances");
@@ -644,28 +643,33 @@ export function guardedSubjects(
 const allClaims = (policy: Pick<StancesPolicy, "subjects">): readonly StanceClaim[] =>
   policy.subjects.flatMap(({ facts }) => facts).flatMap(({ claims }) => claims);
 
-/** The first of `values` that an earlier one repeats. */
-const repeated = (values: readonly string[]) =>
-  values.findIndex((value, index) => values.indexOf(value) < index);
-
 export function validateStancesPolicy(value: unknown): asserts value is StancesPolicy {
+  together<void>((attempt) => checkStances(value, attempt));
+}
+
+function checkStances(value: unknown, attempt: Attempt): void {
   const root = "policy.stances";
-  parse(policySchema, value, root);
+  const issues = policySchema.safeParse(value).error?.issues ?? [];
+  attempt(() => refuse(schemaFaults(issues, root)));
+  const refused = refusedBy(issues);
   const policy = value as StancesPolicy;
-  const refuse = (path: string, message: string): never => {
-    throw new DomainValidationError(`${root}.${path}`, message);
-  };
+  const bad = (path: string, message: string) =>
+    note(attempt, new DomainValidationError(`${root}.${path}`, message));
   const distinct = (values: readonly string[], path: string, member = "") => {
-    const at = repeated(values);
-    if (at >= 0) refuse(`${path}[${at}]${member}`, "named twice");
+    values.forEach((one, at) => {
+      if (one !== undefined && values.indexOf(one) < at)
+        bad(`${path}[${at}]${member}`, "named twice");
+    });
   };
   distinct(
-    policy.subjects.map((one) => one.id),
+    policy.subjects.map((one) => one?.id),
     "subjects",
     ".id",
   );
   const claimIds = new Set<string>();
-  for (const [s, { asked, facts }] of policy.subjects.entries()) {
+  for (const [s, subject] of policy.subjects.entries()) {
+    if (refused("subjects", s)) continue;
+    const { asked, facts } = subject;
     const at = `subjects[${s}]`;
     distinct(
       asked.map((wording) => tokensOf(wording).join(" ")),
@@ -679,27 +683,30 @@ export function validateStancesPolicy(value: unknown): asserts value is StancesP
     for (const [f, { claims }] of facts.entries()) {
       const here = `${at}.facts[${f}].claims`;
       if (claims.filter((one) => one.true).length !== 1)
-        refuse(here, "exactly one claim of a fact is true");
+        bad(here, "exactly one claim of a fact is true");
       const wordings = new Set<string>();
       for (const [c, one] of claims.entries()) {
-        if (claimIds.has(one.id)) refuse(`${here}[${c}].id`, "named twice");
+        if (claimIds.has(one.id)) bad(`${here}[${c}].id`, "named twice");
         claimIds.add(one.id);
         for (const [w, wording] of one.heard.entries()) {
           const key = tokensOf(wording).join(" ");
           if (wordings.has(key))
-            refuse(`${here}[${c}].heard[${w}]`, "one wording claims two things of one fact");
+            bad(`${here}[${c}].heard[${w}]`, "one wording claims two things of one fact");
           wordings.add(key);
         }
       }
     }
   }
   distinct(
-    policy.characters.map((one) => one.actorId),
+    policy.characters.map((one) => one?.actorId),
     "characters",
     ".actorId",
   );
+  // What a character is held to is in the subjects.
+  if (refused("subjects")) return;
   for (const [index, character] of policy.characters.entries())
-    checkCharacter(policy, character, `characters[${index}]`, distinct, refuse);
+    if (!refused("characters", index))
+      checkCharacter(policy, character, `characters[${index}]`, distinct, bad);
 }
 
 function checkCharacter(
@@ -707,7 +714,7 @@ function checkCharacter(
   character: StanceCharacter,
   at: string,
   distinct: (values: readonly string[], path: string, member?: string) => void,
-  refuse: (path: string, message: string) => never,
+  bad: (path: string, message: string) => void,
 ): void {
   const { believes, subjects, closed } = character;
   const facts = policy.subjects.flatMap((one) => one.facts);
@@ -715,9 +722,9 @@ function checkCharacter(
     facts.find(({ claims }) => claims.some((one) => one.id === claimId));
   const claimOf = (claimId: string) => factOf(claimId)?.claims.find((one) => one.id === claimId);
   for (const [b, claimId] of believes.entries()) {
-    if (factOf(claimId) === undefined) refuse(`${at}.believes[${b}]`, "unknown claim");
+    if (factOf(claimId) === undefined) bad(`${at}.believes[${b}]`, "unknown claim");
     if (believes.slice(0, b).some((other) => factOf(other) === factOf(claimId)))
-      refuse(`${at}.believes[${b}]`, "believes two claims of one fact");
+      bad(`${at}.believes[${b}]`, "believes two claims of one fact");
   }
   distinct(
     subjects.map(({ subject: subjectId }) => subjectId),
@@ -729,7 +736,7 @@ function checkCharacter(
     distinct(claims, `${path}.claims`);
     for (const [c, claimId] of claims.entries())
       if (!believes.includes(claimId))
-        refuse(
+        bad(
           `${path}.claims[${c}]`,
           factOf(claimId) === undefined
             ? "unknown claim"
@@ -741,15 +748,15 @@ function checkCharacter(
     const treatment = treatmentOf(character, one);
     if (!treatment?.undeclared) continue;
     if (treatment.tell.says.length > 500)
-      refuse(
-        `${at}.believes`,
-        `says over 500 characters of "${one.id}", which it has no stance for`,
-      );
+      bad(`${at}.believes`, `says over 500 characters of "${one.id}", which it has no stance for`);
   }
   for (const [t, treatment] of subjects.entries()) {
     const here = `${at}.subjects[${t}]`;
     const declared = policy.subjects.find((one) => one.id === treatment.subject);
-    if (declared === undefined) return refuse(`${here}.subject`, "unknown subject");
+    if (declared === undefined) {
+      bad(`${here}.subject`, "unknown subject");
+      continue;
+    }
     honest(treatment.tell, `${here}.tell`);
     honest(treatment.closed, `${here}.closed`);
     if (treatment.stance === "tell") continue;
@@ -757,21 +764,21 @@ function checkCharacter(
       const fact = declared.facts.find(({ claims }) =>
         claims.some((one) => one.id === treatment.claim),
       );
-      if (fact === undefined) refuse(`${here}.claim`, "a lie is one claim about its subject");
-      if (claimOf(treatment.claim)?.true) refuse(`${here}.claim`, "a lie claims something false");
+      if (fact === undefined) bad(`${here}.claim`, "a lie is one claim about its subject");
+      if (claimOf(treatment.claim)?.true) bad(`${here}.claim`, "a lie claims something false");
       if (
         believes.includes(treatment.claim) ||
-        !fact!.claims.some((one) => believes.includes(one.id))
+        !fact?.claims.some((one) => believes.includes(one.id))
       )
-        refuse(`${here}.claim`, "a lie is against what the character believes");
+        bad(`${here}.claim`, "a lie is against what the character believes");
       const { claims } = treatment.line;
       if (claims.length !== 1 || claims[0] !== treatment.claim)
-        refuse(`${here}.line.claims`, "a lie's line makes its one claim and no other");
+        bad(`${here}.line.claims`, "a lie's line makes its one claim and no other");
     } else honest(treatment.line, `${here}.line`);
     if (treatment.stance === "dodge")
       for (const [c, claimId] of treatment.line.claims.entries())
         if (!claimOf(claimId)?.true)
-          refuse(`${here}.line.claims[${c}]`, "a dodge says only what is true");
+          bad(`${here}.line.claims[${c}]`, "a dodge says only what is true");
     const { heard } = treatment.ends;
     if (heard === "any") continue;
     distinct(heard, `${here}.ends.heard`);
@@ -780,7 +787,7 @@ function checkCharacter(
         !claimOf(claimId)?.true ||
         !declared.facts.some(({ claims }) => claims.some((one) => one.id === claimId))
       )
-        refuse(`${here}.ends.heard[${h}]`, "only a true claim about the subject ends a stance");
+        bad(`${here}.ends.heard[${h}]`, "only a true claim about the subject ends a stance");
   }
 }
 

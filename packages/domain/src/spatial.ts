@@ -10,6 +10,7 @@ import {
 } from "@clockgrove/contracts";
 
 import { DomainValidationError } from "./actor-process.js";
+import { type Attempt, note, together } from "./faults.js";
 
 declare const fixedPointBrand: unique symbol;
 export type FixedPoint = bigint & { readonly [fixedPointBrand]: true };
@@ -98,69 +99,46 @@ export function fixedPoint(value: bigint): FixedPoint {
 }
 
 export function validateSpatialFrame<D extends SpatialDimensions>(frame: SpatialFrame<D>): void {
-  if (!Number.isSafeInteger(frame.version) || frame.version < 1) {
-    throw new DomainValidationError("spatialFrame.version", "must be a positive safe integer");
-  }
-  if (metresPerUnit(frame.unit.name) === undefined) {
-    throw new DomainValidationError(
-      "spatialFrame.unit.name",
-      `must be a unit the engine knows: ${SPATIAL_UNIT_NAMES.join(", ")}`,
-    );
-  }
+  together<void>((attempt) => checkFrame(frame, attempt));
+}
+
+function checkFrame<D extends SpatialDimensions>(frame: SpatialFrame<D>, attempt: Attempt): void {
+  const bad = (field: string, message: string) =>
+    note(attempt, new DomainValidationError(`spatialFrame.${field}`, message));
+  const sized = (value: readonly unknown[], field: string) =>
+    attempt(() => assertLength(value, frame.dimensions, `spatialFrame.${field}`));
+  if (!Number.isSafeInteger(frame.version) || frame.version < 1)
+    bad("version", "must be a positive safe integer");
+  if (metresPerUnit(frame.unit.name) === undefined)
+    bad("unit.name", `must be a unit the engine knows: ${SPATIAL_UNIT_NAMES.join(", ")}`);
   if (
     !Number.isSafeInteger(frame.unit.fractionalDigits) ||
     frame.unit.fractionalDigits < 0 ||
     frame.unit.fractionalDigits > 18
-  ) {
-    throw new DomainValidationError(
-      "spatialFrame.unit.fractionalDigits",
-      "must be an integer from zero through eighteen",
-    );
-  }
+  )
+    bad("unit.fractionalDigits", "must be an integer from zero through eighteen");
 
-  assertLength(frame.origin, frame.dimensions, "spatialFrame.origin");
-  assertLength(frame.gravity.vector, frame.dimensions, "spatialFrame.gravity.vector");
-  assertLength(frame.axes.axes, frame.dimensions, "spatialFrame.axes.axes");
+  sized(frame.origin, "origin");
+  sized(frame.gravity.vector, "gravity.vector");
+  sized(frame.axes.axes, "axes.axes");
   const axisNames = new Set<string>();
   for (const [index, axis] of frame.axes.axes.entries()) {
-    if (axis.name.length === 0 || axis.positiveDirection.length === 0) {
-      throw new DomainValidationError(`spatialFrame.axes.axes[${index}]`, "must be declared");
-    }
-    if (axisNames.has(axis.name)) {
-      throw new DomainValidationError(`spatialFrame.axes.axes[${index}].name`, "must be unique");
-    }
+    if (axis.name.length === 0 || axis.positiveDirection.length === 0)
+      bad(`axes.axes[${index}]`, "must be declared");
+    if (axisNames.has(axis.name)) bad(`axes.axes[${index}].name`, "must be unique");
     axisNames.add(axis.name);
   }
 
-  if ((frame.parentFrameId === undefined) !== (frame.parentTransform === undefined)) {
-    throw new DomainValidationError(
-      "spatialFrame.parentTransform",
-      "parent frame and transform must be declared together",
-    );
-  }
-  if (frame.parentFrameId === frame.frameId) {
-    throw new DomainValidationError("spatialFrame.parentFrameId", "a frame cannot parent itself");
-  }
+  if ((frame.parentFrameId === undefined) !== (frame.parentTransform === undefined))
+    bad("parentTransform", "parent frame and transform must be declared together");
+  if (frame.parentFrameId === frame.frameId) bad("parentFrameId", "a frame cannot parent itself");
   if (frame.parentTransform !== undefined) {
-    if (!Number.isSafeInteger(frame.parentTransform.version) || frame.parentTransform.version < 1) {
-      throw new DomainValidationError(
-        "spatialFrame.parentTransform.version",
-        "must be a positive safe integer",
-      );
-    }
-    assertLength(
-      frame.parentTransform.translation,
-      frame.dimensions,
-      "spatialFrame.parentTransform.translation",
-    );
-    assertLength(
-      frame.parentTransform.basis,
-      frame.dimensions,
-      "spatialFrame.parentTransform.basis",
-    );
-    for (const [index, row] of frame.parentTransform.basis.entries()) {
-      assertLength(row, frame.dimensions, `spatialFrame.parentTransform.basis[${index}]`);
-    }
+    const { version, translation, basis } = frame.parentTransform;
+    if (!Number.isSafeInteger(version) || version < 1)
+      bad("parentTransform.version", "must be a positive safe integer");
+    sized(translation, "parentTransform.translation");
+    sized(basis, "parentTransform.basis");
+    for (const [index, row] of basis.entries()) sized(row, `parentTransform.basis[${index}]`);
   }
 }
 

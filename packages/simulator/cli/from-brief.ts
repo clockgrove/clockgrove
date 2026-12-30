@@ -1,5 +1,3 @@
-import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
 import { DomainValidationError, parseDestination } from "@clockgrove/domain";
 import { buildWorldPack, encodeResource } from "@clockgrove/world-pack-sdk";
 import { previewSeedProjection } from "../src/genesis.js";
@@ -9,6 +7,7 @@ import { briefPack, FRAME } from "./brief-pack.js";
 import { briefScenario, briefSidecars } from "./brief-scenario.js";
 import { checkBrief, type NamedBrief } from "./commands/brief.js";
 import { failed, succeed, usage } from "./envelope.js";
+import { savePack } from "./from-text.js";
 import { isFileSystemError, pathExists } from "./input.js";
 import { packPorts, ports } from "./ports.js";
 import { referenceBytes, scenarioReference } from "./reference.js";
@@ -70,25 +69,14 @@ export const fromBrief: CommandSpec = {
       ),
     };
     // Publish only a completely generated pack; a failed invocation owns no partial output.
-    let staging: string | undefined;
     try {
-      await mkdir(dirname(out), { recursive: true });
-      staging = await mkdtemp(join(dirname(out), ".brief-"));
-      for (const [path, bytes] of Object.entries(files)) {
-        const target = join(staging, path);
-        await mkdir(dirname(target), { recursive: true });
-        await writeFile(target, bytes, { flag: "wx" });
-      }
       if (await pathExists(out))
         return usage("OUT_EXISTS", "--out", "the output path already exists");
-      await rename(staging, out);
-      staging = undefined;
+      savePack(out, files);
     } catch (error) {
       if (isFileSystemError(error))
         return usage("OUT_UNWRITABLE", "--out", "the output directory cannot be created");
       throw error;
-    } finally {
-      if (staging !== undefined) await rm(staging, { recursive: true, force: true });
     }
     return succeed({
       artifact: built.value.artifact,

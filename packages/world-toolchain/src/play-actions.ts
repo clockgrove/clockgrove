@@ -5,17 +5,25 @@ import {
   type VisitorOffer,
   visitorsOf,
 } from "../../application/src/index.js";
+import { withOperands } from "../../application/src/visitor/operands.js";
 import {
   type GameCondition,
   type GameDeclaration,
   TRY_RESULTS,
   type TryResult,
+  type WorldState,
 } from "../../domain/src/index.js";
-import { visitorDark, visitorHandle, visitorInView, visitorItem } from "../../kernel/src/index.js";
+import {
+  validSpeechText,
+  visitorDark,
+  visitorHandle,
+  visitorInView,
+  visitorItem,
+} from "../../kernel/src/index.js";
 import type { VisitorPolicy } from "../../world-pack-sdk/src/index.js";
 import { accountAction } from "./play-account.js";
 import { type PieceAction, pieces } from "./play-pieces.js";
-import { type Position, person } from "./play-world.js";
+import { economyOf, type Position, person } from "./play-world.js";
 
 type Ordinary =
   | { kind: "offer"; act: VisitorOffer["act"] }
@@ -179,6 +187,61 @@ function tradeTerms(offer: VisitorOffer, act: VisitorOffer["act"]) {
   return isDeepStrictEqual(base, offer.act) ? amounts : undefined;
 }
 
+/** The offered act with the terms it asks for filled in, or undefined when `terms` is not that act. */
+export function fillOffer(
+  offer: VisitorOffer,
+  terms: Readonly<Record<string, unknown>>,
+  bounded = true,
+): VisitorOffer | undefined {
+  const rest = { ...terms };
+  let filled = offer;
+  if (offer.whole) {
+    const { text } = rest;
+    if (!validSpeechText(text)) return;
+    delete rest.text;
+    const { whole: _, ...spoken } = offer;
+    filled = {
+      ...spoken,
+      act: { ...offer.act, text },
+      payload: { ...offer.payload, text },
+    };
+  }
+  const given: Record<string, string | number | readonly string[]> = {};
+  const picked: Record<string, number> = {};
+  for (const [field, ask] of Object.entries(offer.asks ?? {})) {
+    const value = rest[field];
+    delete rest[field];
+    if (value === undefined) {
+      if (ask.kind === "one" && !ask.needed) continue;
+      return;
+    }
+    if (ask.kind === "one") {
+      const at = ask.of.findIndex((one) => one.value === value || one.says === value);
+      if (at < 0) return;
+      picked[field] = at;
+      given[field] = ask.of[at]!.value;
+    } else if (ask.kind === "some") {
+      const chosen = typeof value === "string" ? value.split(",").filter(Boolean) : value;
+      if (
+        !Array.isArray(chosen) ||
+        !(chosen.length || ask.orNone) ||
+        !chosen.every((one) => ask.keep?.includes(one) || ask.of.some((o) => o.value === one))
+      )
+        return;
+      given[field] = [...new Set([...(ask.keep ?? []), ...chosen])];
+    } else if (ask.kind === "amount") {
+      if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) return;
+      if (bounded && value > ask.most) return;
+      given[field] = value;
+    } else {
+      if (!validSpeechText(value) || value.length > (ask.most ?? Number.POSITIVE_INFINITY)) return;
+      given[field] = value;
+    }
+  }
+  if (!isDeepStrictEqual(rest, offer.act)) return;
+  return offer.asks ? withOperands(filled, { given, picked }, "") : filled;
+}
+
 // The asking family resolves identifiable possessions even when a look won't suggest them.
 function unresolved(offer: VisitorOffer) {
   return offer.whole || offer.resident || (offer.unseen && offer.type !== "visitor.ask");
@@ -188,6 +251,12 @@ function ordinary(action: Ordinary, offers: readonly VisitorOffer[]) {
   switch (action.kind) {
     case "offer": {
       for (const offer of offers) {
+        if (offer.whole || Object.values(offer.asks ?? {}).some((ask) => ask.kind !== "amount")) {
+          const filled = fillOffer(offer, action.act);
+          if (!filled) continue;
+          const { schemaVersion: _, ...payload } = filled.payload;
+          return { type: filled.type, payload };
+        }
         if (unresolved(offer)) continue;
         const { schemaVersion: _, ...payload } = offer.payload;
         if (offer.act.kind === "trade-offer") {
@@ -360,6 +429,39 @@ function* handling(
   }
 }
 
+// These acts cannot change a place, possession, amount, way, element or anyone's health.
+const QUIET = new Set([
+  // Words, gestures and shown things only inform whoever perceives them. The search
+  // supplies spoken passwords itself, and scripted encounters are never quiet.
+  "say",
+  "emote",
+  "whisper",
+  "talk",
+  "show",
+  "write",
+  "reply",
+  "question",
+  "hear",
+  // A look only informs the player.
+  "examine",
+  "observe",
+  // A shove is contact without movement. A torn photo stays in hand, and a game that
+  // tests its condition already tries every use.
+  "shove",
+  "tear",
+  // A title can always be released or lent again by the one who claimed it.
+  "own-keep",
+  "own-release",
+  "own-allow",
+  "own-disallow",
+  "claim",
+  "keep",
+  "name",
+  "describe",
+  // A thing made from the town's supply is new, so no declaration can name it.
+  "make",
+]);
+
 // Follow declarations through boolean conditions and through the ways that
 // can lead to them. A tool or key need not itself occur in an ending.
 export function actionScope(
@@ -442,7 +544,47 @@ export function actionScope(
     conditions.has("amount") ||
     policy.carrying;
   const words = policy.fastenings?.some((f) => f.word);
-  function relevant({ act: { kind, help }, type, asks }: VisitorOffer) {
+  const { shops, trading } = economyOf(policy) ?? {};
+  const removal = policy.mobility?.bindings.map((b) => b.rules.removeFromContainer) ?? [];
+  const removable = removal.includes("allow") && !removal.includes("deny");
+  const declared = JSON.stringify([game, exits, policy.fastenings]);
+  /** Breaking this thing can lose a goal, close a way or free what it contains. */
+  function matters(id: unknown, { entities }: WorldState) {
+    const item = policy.entities.find((one) => visitorHandle(policy, one) === id);
+    const kind = entities.find((e) => e.objectId === item?.id)?.archetypeId.split("@")[0];
+    return (
+      !item ||
+      !!item.light ||
+      declared.includes(JSON.stringify(item.id)) ||
+      policy.mobility?.archetypes.some((a) => a.container && a.id === kind)
+    );
+  }
+  /** Whether an act the search leaves out demonstrably cannot affect the game. */
+  function quiet({ act, type }: VisitorOffer) {
+    const { kind } = act;
+    if (QUIET.has(kind) || type === "visitor.sound") return true;
+    // Exits, handling and turns generate these themselves, or their outcome is undeclared.
+    if (["move", "pickup", "drop", "leave", "game-invite", "game-pass", "game-join"].includes(kind))
+      return true;
+    if (kind === "game-agree" || kind === "game-give-up") return true;
+    if (kind === "game-start") return !policy.games?.some((g) => g.id === act.game && g.starts);
+    // Nothing here is timed, hidden, wet, burning or in need of another pair of hands.
+    if (type === "visitor.wait" || type === "visitor.sense") return true;
+    if (["hold-for", "ask-hold", "accept-hold", "decline-hold", "end-hold"].includes(kind))
+      return true;
+    if (["steady", "leg-up", "hold-open"].includes(String(act.help ?? kind))) return true;
+    if (kind === "put") return removable;
+    // Too few players to carry a vote leave the shared settings as they are.
+    if (kind === "propose" || kind === "vote") return players < (policy.commons?.quorum ?? 1);
+    if (kind === "hit" || kind === "mend" || kind === "use") return true;
+    // Quantities matter only where they are counted, spent or eaten.
+    if (kind.startsWith("amount-"))
+      return kind !== "amount-clash" && !shops && !trading && !policy.playerNeeds;
+    // A stall needs a claimed pile and another player as its customer.
+    return kind === "own-claim" && (!shops || players < 2);
+  }
+  function relevant({ act, type, asks }: VisitorOffer, state: WorldState) {
+    const { kind, help } = act;
     if (
       [
         "move",
@@ -462,6 +604,8 @@ export function actionScope(
     if (type === "visitor.ask") return true;
     if (type === "visitor.shove") return shove;
     if (acts.has(kind)) return true;
+    // A lesson that opens a use is learned by reading what it is in.
+    if (kind === "read" && policy.knowHow?.some((lesson) => lesson.readIn?.length)) return !asks;
     if (words && ["examine", "read", "teach", "whisper"].includes(kind)) return !asks;
     if (allActs || (rules && type === "visitor.mobility")) return true;
     if (type === event || (policy.playerNeeds && type === "visitor.care")) return true;
@@ -478,13 +622,17 @@ export function actionScope(
     if (kind === "give" || kind === "accept-gift" || kind === "bar" || kind === "brace")
       return true;
     if (type === "visitor.mobility") return kind !== "put" || contents || policy.carrying;
-    if (type === "visitor.use" || type === "visitor.tear") return use;
+    if (use && (type === "visitor.use" || type === "visitor.tear")) return true;
+    if (kind === "hit" || kind === "mend" || kind === "use") return matters(act.targetId, state);
     if (["fasten", "unfasten", "force"].includes(kind))
       return policy.fastenings?.length || policy.carrying;
     if (kind.startsWith("amount-")) return conditions.has("amount");
     if (kind === "say" && type === "visitor.say") return true;
     if (type !== "visitor.commons") return false;
-    if (["shop-buy", "shop-work", "shop-sell"].includes(kind) || kind.startsWith("trade-"))
+    if (
+      ["shop-buy", "shop-rent", "shop-work", "shop-sell"].includes(kind) ||
+      kind.startsWith("trade-")
+    )
       return true;
     if (["hold-for", "ask-hold", "accept-hold", "decline-hold", "end-hold"].includes(kind))
       return (
@@ -513,6 +661,7 @@ export function actionScope(
     departure,
     reentry,
     relevant,
+    quiet,
     use: allActs || use || event === "visitor.use",
     contents: rules || contents || policy.carrying || event === "visitor.mobility",
     light: allActs || light || tested("sensed") || event === "visitor.sense",
@@ -587,7 +736,10 @@ export async function* choices(
             incomplete("unresolved operands: " + offer.act.kind);
           continue;
         }
-        if (!scope.relevant(offer)) continue;
+        if (!scope.relevant(offer, state)) {
+          if (!scope.quiet(offer)) incomplete("untried act: " + offer.act.kind);
+          continue;
+        }
         if (offer.act.kind.startsWith("game-") && offer.act.gameId !== open?.gameId) continue;
         if (offer.act.kind === "trade-offer") {
           const give = offer.asks?.giveQuantity;

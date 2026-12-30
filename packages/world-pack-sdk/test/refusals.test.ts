@@ -405,7 +405,7 @@ const cases: Case[] = [
   ],
   [
     "INVALID_POLICY",
-    "manifest.policies[2]",
+    "manifest.policies[2].relationships",
     (c) => addStructuralCatalog(c, "unit.unknown", "unit.actor"),
   ],
   [
@@ -947,7 +947,7 @@ describe("world pack refusals", () => {
     await built(withProvider("openrouter"));
     await built(withProvider("vercel-ai-gateway"));
     expect(await buildWorldPack(await build(withProvider("openai")), ports)).toEqual(
-      refusal("INVALID_POLICY", "manifest.policies[2]"),
+      refusal("INVALID_POLICY", "manifest.policies[2].alias.routes[0].provider"),
     );
   });
 

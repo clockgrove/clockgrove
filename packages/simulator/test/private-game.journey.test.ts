@@ -336,7 +336,8 @@ it("restores a discovered light, remembers crossed exits and undoes placement in
   expect(continued.act({ kind: "put", objectId, containerId })).toMatchObject({
     turn: 5,
     inventory: [],
-    look: { name: "Darkness" },
+    // The chest stands open, so the lamp in it still lights the hall.
+    look: { name: "Lighthouse hall" },
   });
   expect(continued.undo()).toMatchObject({
     turn: 4,
@@ -445,7 +446,7 @@ it("replays discoveries, remembered passages and a score caused by hearing the h
   expect(game.act({ kind: "pickup", objectId: decodeOpaqueId("Chair", "ObjectId") })).toMatchObject(
     {
       turn: 2,
-      refusal: { code: "group", reason: "You cannot tell the shapes apart in the light." },
+      refusal: { code: "group", reason: "You cannot tell shapes apart in the light." },
     },
   );
   const returns = {

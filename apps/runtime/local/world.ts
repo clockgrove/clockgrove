@@ -204,6 +204,13 @@ export interface LocalWorldOptions {
   readonly qualificationTenants?: readonly string[];
   /** Receives each line the Worker logs, instead of the console. */
   readonly onRuntimeLog?: ((message: string) => void) | undefined;
+  /** Called with the world's pack; what it returns receives each guest request and its answer. */
+  readonly onGuestPlay?:
+    | ((pack: {
+        id: string;
+        version: string;
+      }) => (exchange: { request: string; answer: string }) => void)
+    | undefined;
   /** Verified folder snapshot for the local Worker’s assets binding. */
   readonly paintings?: {
     settings: Pick<
@@ -881,6 +888,10 @@ export async function runLocalWorld(
             current: "local-kek-1",
             keys: { "local-kek-1": artifactKey },
           });
+          const record = options.onGuestPlay?.({
+            id: artifact.packId,
+            version: artifact.version,
+          });
           const runtime = new Miniflare(
             convertV4MiniflareOptions({
               name: "clockgrove-world",
@@ -909,6 +920,12 @@ export async function runLocalWorld(
               },
               serviceBindings: {
                 LOCAL_ORIGIN: () => new Response(origin),
+                ...(record && {
+                  LOCAL_RECORD: async (request: Request) => {
+                    record((await request.json()) as Parameters<typeof record>[0]);
+                    return new Response(null, { status: 204 });
+                  },
+                }),
                 LOCAL_WALL_CLOCK: async (request: Request): Promise<Response> => {
                   const [spaces, actors] = await Promise.all([
                     runtime.listDurableObjectIds("SpaceDO"),
