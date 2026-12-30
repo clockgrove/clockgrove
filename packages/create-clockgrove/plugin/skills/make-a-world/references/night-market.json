@@ -1,0 +1,101 @@
+{
+  "id": "night.market",
+  "time": "own",
+  "presentation": {
+    "voice": "Tell it like a city detective. Use hard shadows and short sentences.",
+    "media": ["text"]
+  },
+  "placements": {
+    "night.purse": "night.arcade",
+    "night.basket": "night.arcade"
+  },
+  "economy": {
+    "kinds": [
+      {
+        "kind": "coin",
+        "one": "coin",
+        "many": "coins",
+        "mass": 5,
+        "splits": true,
+        "archetypeId": "night.purse-kind@1"
+      },
+      {
+        "kind": "loaf",
+        "one": "loaf",
+        "many": "loaves",
+        "mass": 400,
+        "splits": true,
+        "archetypeId": "night.basket-kind@1"
+      }
+    ],
+    "amounts": {
+      "night.purse": {
+        "kind": "coin",
+        "quantity": 1
+      },
+      "night.basket": {
+        "kind": "loaf",
+        "quantity": 1
+      }
+    },
+    "trading": {
+      "schemaVersion": 1
+    }
+  },
+  "policy": {
+    "type": "clockgrove.visitor-policy",
+    "schemaVersion": 1,
+    "entrySpaceId": "night.arcade",
+    "maximumPlayers": 2,
+    "spaces": [
+      {
+        "id": "night.arcade",
+        "name": "Midnight Arcade",
+        "description": "Rain drums on the iron roof. A red neon sign cuts the wet pavement in two. A purse and a basket sit under the shuttered bakery window.",
+        "exits": []
+      }
+    ],
+    "entities": [
+      {
+        "id": "night.purse",
+        "name": "purse",
+        "article": "the",
+        "description": "One coin. A face scratched off the silver."
+      },
+      {
+        "id": "night.basket",
+        "name": "basket",
+        "article": "the",
+        "description": "One warm loaf wrapped in yesterday’s crime page."
+      }
+    ],
+    "mobility": {
+      "archetypes": [
+        {
+          "id": "night.purse-kind",
+          "mobility": "world"
+        },
+        {
+          "id": "night.basket-kind",
+          "mobility": "world"
+        }
+      ],
+      "acceptsGifts": [],
+      "bindings": [
+        {
+          "policyId": "carry",
+          "policyVersion": "1",
+          "scopeType": "world",
+          "scopeId": "night.market",
+          "rules": {
+            "pickup": "allow",
+            "drop": "deny",
+            "moveWithinSpace": "allow",
+            "crossSpace": "allow",
+            "give": "allow"
+          }
+        }
+      ]
+    }
+  }
+}

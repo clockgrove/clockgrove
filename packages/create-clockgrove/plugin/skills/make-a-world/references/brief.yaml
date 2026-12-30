@@ -6,7 +6,7 @@ view:
   camera: overhead
   size: [500, 500]
 look:
-  preset: neutral
+  preset: cozy-storybook
   mood: calm
   light: daylight
 player:

@@ -759,6 +759,47 @@ async function walkthrough(options: Options, playSteps: PlaySteps): Promise<Outc
   );
 }
 
+/** Check the staged pack once at its opening, then search each game from that same seed. */
+async function checkText(options: Options): Promise<Outcome> {
+  const world = await playWorld(optionValue(options, "--pack"));
+  if (!world.ok) return failed(world.error);
+  const games = world.policy.games ?? [];
+  if (!games.length) {
+    const initial = {
+      ...world.initial,
+      seating: seating(world.policy, 1, { min: 1, max: 1 }, new PlayBranches()),
+    };
+    const joined = await world.act(initial, 1, "visitor.join", {});
+    if (!joined.position)
+      return failed({
+        code: "JOIN_FAILED",
+        path: "policy",
+        message: joined.refusal ?? joined.stopped,
+      });
+    const action = { kind: "listen" };
+    const heard = await world.act(joined.position, 1, "visitor.sense", { action });
+    if (!heard.position)
+      return failed({
+        code: "STEP_FAILED",
+        path: "policy",
+        message: heard.refusal ?? heard.stopped,
+      });
+    return succeed({
+      players: playerState(heard.position),
+      walkthrough: [{ player: 1, ...action }],
+    });
+  }
+  const reports = [];
+  for (const game of games) {
+    const outcome = await check({ ...options, "--game": game.id }, world);
+    if (games.length === 1) return outcome;
+    if (outcome.status !== "ok")
+      return { ...outcome, result: { game: game.id, report: outcome.result } };
+    reports.push({ game: game.id, report: outcome.result });
+  }
+  return succeed({ games: reports });
+}
+
 export function livingCommands(commands: Map<string, CommandSpec>, playSteps: PlaySteps) {
   commands.set("pack visible", {
     options: ["--pack"],
@@ -775,7 +816,10 @@ export function livingCommands(commands: Map<string, CommandSpec>, playSteps: Pl
   commands.set("pack make", makeCommand);
   const run = (options: Options) =>
     readingOption("--pack", () => check(options, undefined, playSteps));
-  commands.set("pack from-text", fromText(run));
+  commands.set(
+    "pack from-text",
+    fromText((options) => readingOption("--pack", () => checkText(options))),
+  );
   commands.set("pack winnability", {
     options: ["--pack"],
     optional: ["--max-positions", "--game", "--steps", "--search"],
