@@ -20,25 +20,18 @@ import { readPaintings, reportPaintings, savePainting } from "./shipped-scenes.m
 /** @typedef {{answer:ReturnType<typeof decodeAnswer>,scene:Scene,spaceId?:string}} Candidate */
 
 /** @param {string} pack @param {ReturnType<typeof pictureSettings>} settings @param {string} painter @param {string} [script] @param {string} [launcher] */
-export async function collectScenes(
-  pack,
-  { thingIds, pictureLookDigest },
-  painter,
-  script,
-  launcher,
-  log = console.log,
-) {
+export async function collectScenes(pack, settings, painter, script, launcher, log = console.log) {
   /** @type {Map<string,Candidate>} */
   const scenes = new Map();
   /** @param {unknown} raw @param {string} [spaceId] */
   async function add(raw, spaceId) {
     const answer = decodeAnswer(JSON.parse(JSON.stringify(raw)));
-    const scene = paintingScene(answer, thingIds, "shipped");
+    const scene = paintingScene(answer, settings, "shipped");
     if (!scene) {
       if (spaceId) log(spaceId, "dark for a newcomer");
       return;
     }
-    const key = await paintingKey(scene, pictureLookDigest, painter);
+    const key = await paintingKey(scene, settings.pictureLookDigest, painter);
     if (!scenes.has(key)) scenes.set(key, { scene, answer, ...(spaceId && { spaceId }) });
     return key;
   }

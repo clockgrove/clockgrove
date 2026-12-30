@@ -23,6 +23,7 @@ export interface WorldMediaSettings {
   shippedOnly?: boolean;
   pictureLookDigest?: string;
   thingIds?: readonly string[];
+  namedPieces?: readonly string[];
   look?: object;
   set?: Record<string, string>;
   files?: Record<string, string>;
@@ -265,11 +266,11 @@ const pictureAnswer = (value: object) => decodeAnswer(JSON.parse(JSON.stringify(
 
 /** Author artwork is independent of shelf privacy. Never accept a link or a holder from the manifest. */
 export async function shippedPainting(factory: WorldMedia, answer: object, grant: Turn["grant"]) {
-  const { shipped, pictureLookDigest, thingIds } = factory.settings;
+  const { shipped, pictureLookDigest } = factory.settings;
   const assets = factory.assets;
   if (!shipped || !pictureLookDigest || !assets || !gate("painting", await grant()).allowed) return;
   const view = pictureAnswer(answer);
-  const scene = paintingScene(view, thingIds, "shipped");
+  const scene = paintingScene(view, factory.settings, "shipped");
   if (!scene) return;
   const key = await paintingKey(scene, pictureLookDigest, shipped.painter);
   async function checked(digest: string, suffix = "") {
@@ -419,7 +420,7 @@ async function render(
   } else {
     if (!paid) return missing("This world has paid media off.");
     const view = form === "painting" ? pictureAnswer(answer) : undefined;
-    const scene = view && paintingScene(view, factory.settings.thingIds);
+    const scene = view && paintingScene(view, factory.settings);
     if (form === "painting" && (!scene || automatic)) return missing();
     const privacy = turn.shelfPrivacy ?? { personal: false, personas: [], things: [] };
     const things = [...sources];
