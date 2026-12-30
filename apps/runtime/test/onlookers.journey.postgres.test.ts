@@ -164,7 +164,7 @@ it("remembers what spilled in sight and names the presenter", async ({ onTestFin
   await journalOf(world).replays();
 });
 
-it("names the bearer who releases a load or leaves", async ({ onTestFinished }) => {
+it("names who says whose a thing is, releases a load or leaves", async ({ onTestFinished }) => {
   const { call } = await (await guestWorlds(onTestFinished))("down", true, undefined, {
     policy: ({ mobility }) => ({
       carrying: true,
@@ -201,6 +201,34 @@ it("names the bearer who releases a load or leaves", async ({ onTestFinished }) 
       personId: a.personaId,
     });
   };
+  // Whose a thing is and whom its owner lets use it: the one named is told, and whoever is there.
+  const own = async (kind: string, to?: string) => {
+    const { value } = await call("shared_commons", {
+      token: a.token,
+      kind,
+      objectId: hammer,
+      ...(to && { to }),
+    });
+    expect(value.outcome, JSON.stringify(value.outcome)).toMatchObject({ status: "committed" });
+  };
+  await own("own-claim");
+  await own("own-allow", b.personaId);
+  await own("own-disallow", b.personaId);
+  await own("own-release");
+  const told = (await call("shared_look", { token: b.token })).value.perceived;
+  const [ada, bo] = [a, b].map(({ personaId }) => name(personaId));
+  for (const [perceived, to] of [
+    [told, "you"],
+    [await look(), bo],
+  ])
+    expect(perceived).toEqual(
+      expect.arrayContaining([
+        `${ada} claims Hammer.`,
+        `${ada} lets ${to} use Hammer.`,
+        `${ada} no longer lets ${to} use Hammer.`,
+        `${ada} gives up Hammer.`,
+      ]),
+    );
   await lift();
   await call("shared_commons", { token: b.token, kind: "let-go" });
   expect(await look()).toContain(

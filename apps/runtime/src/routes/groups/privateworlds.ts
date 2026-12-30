@@ -27,7 +27,9 @@ export const privateworldsRoutes: RouteGroup<"privateworlds"> = {
         grant:
           action === "list" || action === "start" || action === "enter"
             ? "runtime:private-world-entry"
-            : "runtime:world-command",
+            : action === "leave"
+              ? "runtime:world-observe"
+              : "runtime:world-command",
         access: action === "list" || action === "roster" ? "read" : "command",
       },
       handle: (server, request, note, right) => privateWorld(server, request, note, right, action),

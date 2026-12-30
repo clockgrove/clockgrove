@@ -16,14 +16,30 @@ import {
   type VisitorUsePayload,
   visitorOf,
 } from "@clockgrove/application";
-import { decodeCanonicalNode, type SpaceId, type WorldPersonaId } from "@clockgrove/contracts";
 import {
+  decodeCanonicalNode,
+  type ObjectId,
+  type SpaceId,
+  type WorldPersonaId,
+} from "@clockgrove/contracts";
+import {
+  type CommonsFact,
+  findEntity,
   giftFact,
+  type Holder,
   type HoldFact,
   holdFact,
+  parseHoldFact,
   parseOwningFact,
+  parseVisitorAmountFact,
   parseVisitorElementFact,
+  parseVisitorTradeFact,
+  personaHolder,
   returnExit,
+  sameHolder,
+  type TradeSide,
+  tradeParties,
+  type VisitorPlotFact,
   type WorldState,
 } from "@clockgrove/domain";
 import type { DamageEffects } from "@clockgrove/kernel";
@@ -91,6 +107,218 @@ export function claimedThing(payload: unknown) {
   if (fact?.action !== "own-pass") return;
   const pass = parseOwningFact(fact);
   return pass?.action === "own-pass" && pass.by === "claim" ? pass.objectId : undefined;
+}
+
+/** Neither who a room admits nor how anyone votes shows in what they do. */
+type SeenCommons = Exclude<CommonsFact, { action: "access" | "keep" | "propose" | "vote" }>;
+const SEEN_COMMONS = new Set<unknown>([
+  "claim",
+  "release",
+  "build",
+  "make",
+  "name",
+  "describe",
+  "share",
+] satisfies SeenCommons["action"][]);
+
+/** What a player did about places, plots, amounts, trades or whose a thing is, but for a claim on one. */
+export function friendFact(payload: unknown) {
+  const fact = (payload as { fact?: { action?: unknown } } | null)?.fact;
+  const action = fact?.action;
+  if (typeof action !== "string") return;
+  const amounts = action === "amounts" ? parseVisitorAmountFact(fact) : undefined;
+  if (amounts) return amounts.changes.length ? amounts : undefined;
+  const owning = parseOwningFact(fact);
+  if (owning)
+    return owning.action === "own-allow" ||
+      (owning.action === "own-pass" && owning.by === "release")
+      ? owning
+      : undefined;
+  const helped = parseHoldFact(fact);
+  if (helped) return helped;
+  if (action.startsWith("trade-")) return parseVisitorTradeFact(fact);
+  if (action.startsWith("plot-")) return fact as VisitorPlotFact;
+  return SEEN_COMMONS.has(action) ? (fact as SeenCommons) : undefined;
+}
+
+interface FriendView {
+  readonly self: WorldPersonaId;
+  readonly actor: WorldPersonaId;
+  /** Where the act was done. */
+  readonly room: SpaceId;
+  /** Whether the reader saw it done. */
+  readonly seen: boolean;
+  readonly shown: Shown;
+  /** Whether the reader can tell the thing from every other. */
+  readonly known: (id: string) => boolean;
+  readonly person: (id: string) => { name: string };
+  readonly place: (spaceId: string, state: WorldState) => string;
+  readonly plant: (plotId: string) => string | undefined;
+  /** How much of what an offer moves, told only to a party to it. */
+  readonly side: (side: TradeSide) => Promise<string>;
+}
+
+/** An act by its recorded fact, for whoever it names or whoever saw it. */
+export async function describeFriendAct(
+  event: StoredEvent,
+  before: WorldState,
+  after: WorldState,
+  map: VisitorMap,
+  view: FriendView,
+): Promise<{ text: string; direct?: boolean; targetId?: string | undefined } | undefined> {
+  const { self, seen, shown, place } = view;
+  const who = view.person(view.actor).name;
+  const named = async (id: string) => handlingName(await shown(id));
+  const here = (id: string) =>
+    [before, after].some((state) => findEntity(state.entities, id)?.spaceId === view.room);
+  if (event.type !== VISITOR_COMMONS) {
+    const act = thingAct(event, before, after, map);
+    if (!seen || !act) return;
+    const other = act.other ? ` with ${await named(act.other)}` : "";
+    const item = await shown(act.id);
+    return { text: `${who} ${act.present} ${handlingName(item)}${other}.`, targetId: item?.id };
+  }
+  const fact = friendFact(event.payload);
+  if (!fact) return;
+  const saw = (text: string, targetId?: string) => (seen ? { text, targetId } : undefined);
+  const me = personaHolder(self);
+  const called = async (one: Holder) =>
+    sameHolder(one, me)
+      ? "you"
+      : one.kind === "persona"
+        ? view.person(one.personaId).name
+        : handlingName(await shown(one.objectId), "someone");
+  /** Whoever it names is told wherever they are; the others only if they saw it. */
+  const toward = async (one: Holder, words: (name: string) => string) => {
+    const direct = sameHolder(one, me);
+    return direct || seen ? { text: words(await called(one)), direct } : undefined;
+  };
+  switch (fact.action) {
+    case "own-allow": {
+      if (!sameHolder(fact.to, me) && !(here(fact.objectId) && view.known(fact.objectId))) return;
+      const item = await shown(fact.objectId);
+      const told = await toward(
+        fact.to,
+        (to) =>
+          `${who} ${fact.allowed ? "lets" : "no longer lets"} ${to} use ${handlingName(item)}.`,
+      );
+      return told && { ...told, targetId: item?.id };
+    }
+    case "own-pass": {
+      if (!here(fact.objectId) || !view.known(fact.objectId)) return;
+      const item = await shown(fact.objectId);
+      return saw(`${who} gives up ${handlingName(item)}.`, item?.id);
+    }
+    case "hold-for": {
+      const helper = handlingName(await shown(fact.helper), "Someone");
+      return saw(`${helper} is holding ${await named(fact.objectId)} for ${who}.`);
+    }
+    case "release-holds": {
+      const lines: string[] = [];
+      for (const { objectId, returned } of fact.roots) {
+        if (!here(objectId)) continue;
+        const thing = await named(objectId);
+        const by = findEntity(before.entities, objectId)?.heldBy;
+        const helper =
+          by?.kind === "character" ? handlingName(await shown(by.objectId), "Someone") : "Someone";
+        lines.push(
+          returned
+            ? `${helper} gives ${thing} back to ${who}.`
+            : `${thing} is set down where ${helper} stands.`,
+        );
+      }
+      return lines.length ? saw(lines.join(" ")) : undefined;
+    }
+    case "claim":
+      return saw(`${who} claims ${place(fact.spaceId, after)}.`);
+    case "release":
+      return saw(`${who} gives up their claim to ${place(fact.spaceId, before)}.`);
+    case "build":
+      return saw(`${who} builds ${fact.name}.`);
+    case "share":
+      return toward(
+        personaHolder(fact.sharedWith as WorldPersonaId),
+        (to) => `${who} shares ${place(fact.spaceId, after)} with ${to}.`,
+      );
+    case "describe": {
+      const old = before.commons?.rooms.find(({ spaceId }) => spaceId === fact.spaceId)?.name;
+      if (fact.spaceId !== view.room || old === fact.name) return;
+      return saw(`${who} gives ${old ?? "this place"} the name ${fact.name}.`);
+    }
+    case "make":
+      return saw(`${who} makes ${fact.name}.`);
+    case "name": {
+      const thing = before.commons?.objects.find(({ objectId }) => objectId === fact.objectId);
+      if (thing?.spaceId !== view.room || thing.name === fact.name) return;
+      return saw(`${who} gives ${thing.name} the name ${fact.name}.`);
+    }
+    case "amounts": {
+      const lines: string[] = [];
+      for (const { type, payload } of fact.changes) {
+        if (type === "amount.made")
+          lines.push(
+            `${who} makes ${await named(payload.made.objectId)} from ${(await Promise.all(payload.used.map(({ objectId }) => named(objectId)))).join(" and ")}.`,
+          );
+        else if (type === "amount.divided")
+          lines.push(`${who} takes some of ${await named(payload.fromObjectId)}.`);
+        else
+          lines.push(
+            `${who} adds ${await named(payload.fromObjectId)} to ${await named(payload.toObjectId)}.`,
+          );
+      }
+      return saw(lines.join(" "));
+    }
+    case "trade-offer":
+    case "trade-accept":
+    case "trade-decline":
+    case "trade-withdraw": {
+      const offer =
+        fact.action === "trade-offer"
+          ? fact.offer
+          : before.trades?.find(({ tradeId }) => tradeId === fact.tradeId);
+      if (!offer) return;
+      const { from, to } = tradeParties(offer);
+      const direct = sameHolder(from, me) || sameHolder(to, me);
+      if (!direct && !seen) return;
+      const words = (side: TradeSide) => (direct ? view.side(side) : named(side.objectId));
+      const goods = `${await words(offer.give)} for ${await words(offer.want)}`;
+      const maker = await called(from);
+      const whose = maker === "you" ? "your" : `${maker}'s`;
+      const text = {
+        "trade-offer": `${who} offers ${await called(to)} ${goods}.`,
+        "trade-accept": `${who} accepts ${whose} offer of ${goods}.`,
+        "trade-decline": `${who} declines ${whose} offer of ${goods}.`,
+        "trade-withdraw": `${who} withdraws the offer to ${await called(to)} of ${goods}.`,
+      }[fact.action];
+      return { text, direct };
+    }
+    default: {
+      const id = view.plant(fact.plotId);
+      const item = id === undefined ? undefined : await shown(id);
+      const plot = handlingName(item);
+      if (fact.action === "plot-allow") {
+        const helper: Holder =
+          "helperPersonaId" in fact
+            ? personaHolder(fact.helperPersonaId as WorldPersonaId)
+            : { kind: "character", objectId: fact.helperActorId as ObjectId };
+        const lets = fact.uses.length ? "lets" : "no longer lets";
+        return toward(helper, (to) => `${who} ${lets} ${to} help with ${plot}.`);
+      }
+      if (fact.action === "plot-fill")
+        return saw(
+          `${who} fills ${await named(fact.toObjectId)} from ${await named(fact.fromObjectId)}.`,
+        );
+      const does = {
+        "plot-claim": "claims",
+        "plot-release": "gives up",
+        "plot-water": "waters",
+        "plot-harvest": "harvests",
+        "plot-clear": "clears",
+        "plot-plant": "plants",
+      }[fact.action];
+      return saw(`${who} ${does} ${plot}.`, item?.id);
+    }
+  }
 }
 
 function brokenDrop(event: StoredEvent) {

@@ -28,7 +28,9 @@ import {
   MAX_SCRIPTED_ENTRIES,
   type PrivateHoldings,
   type StancesState,
+  type UndoneFact,
   type VisitorBody,
+  type VisitorIdentity,
   type WorldBehaviorPack,
   type WorldEntity,
 } from "@clockgrove/domain";
@@ -144,6 +146,8 @@ export type TakenBack =
       readonly returned?: { readonly memberRoom: SpaceId; readonly anchor: SpaceId };
       /** Subjects closed in any place before, but for those that are again elsewhere since it went back. */
       readonly closures?: StancesState["closed"];
+      /** Whose stay had ended for good since the moment the world went back to: it stays ended. */
+      readonly ended?: UndoneFact["ended"];
       readonly engine: EngineKept;
       /** The world's other places, each as it was before the undo. */
       readonly places: readonly PlaceLeft[];
@@ -189,6 +193,8 @@ export interface LockedPartitionState {
   readonly players?: readonly VisitorBody[];
   /** The member being removed under lock. Null when they already left voluntarily. */
   readonly departing?: VisitorBody | null;
+  /** Whose stay ends for good while they are in no place, when `departing` is null and they ever played. */
+  readonly away?: VisitorIdentity;
   readonly visitorListeners?: Settlement["listeners"];
   readonly utilityAnswer?: unknown;
   readonly characterAnswers?: import("./game-character.js").CharacterAnswers;
@@ -668,6 +674,8 @@ export type WorldCommandValue =
       refereeToolId?: ObjectId;
       /** The act a player's own words became, which the owner's caller submits next. */
       chosen?: VisitorOffer;
+      /** A digest of all they could do when it was chosen. */
+      refereeOptions?: string;
       inventory?: readonly string[];
       found?: SenseResult["found"];
       sounds?: readonly string[];

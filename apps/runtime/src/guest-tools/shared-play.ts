@@ -1275,6 +1275,8 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               refusal.error !== "sensitive-text" &&
               refusal.error !== "world-full" &&
               refusal.error !== "name-taken" &&
+              refusal.error !== "personal-details" &&
+              refusal.error !== "personal-details-unavailable" &&
               refusal.error !== "player-removed"
             ) {
               try {

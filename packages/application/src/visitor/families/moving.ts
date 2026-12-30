@@ -27,10 +27,11 @@ import { encodeCanonicalNode } from "../../canonical-node.js";
 import { PlacesUnreadError } from "../../world-command/errors.js";
 import { heldBy, refused, settling, type VisitorAct } from "../act.js";
 import { carryTogether } from "../bearing.js";
-import { transitionFacts, visitorOf } from "../bodies.js";
+import { endedFacts, transitionFacts, visitorOf } from "../bodies.js";
 import { crossPlaces, outOfPlace } from "../crossing.js";
 import { actsOfMove, perceivingActs } from "../deeds.js";
-import { VISITOR_MOBILITY, VISITOR_TRANSITION } from "../events.js";
+import { endingOf, isEndedStay, leavesForGood } from "../ending.js";
+import { VISITOR_ENDED, VISITOR_LEAVE, VISITOR_MOBILITY, VISITOR_TRANSITION } from "../events.js";
 import { endExchanges } from "../exchanges.js";
 import type {
   InstalledVisitorPolicy,
@@ -53,7 +54,6 @@ import { actionOf, holdsOnly } from "../reading.js";
 import { decodeVisitorTransition, witnessedVisit } from "../transitions.js";
 
 export const VISITOR_JOIN = "visitor.join";
-export const VISITOR_LEAVE = "visitor.leave";
 export const VISITOR_MOVE = "visitor.move";
 
 declare module "../family.js" {
@@ -205,7 +205,7 @@ function perceivePassage(event: RecordedVisitorEvent): PerceiveRecorded {
 export const movingFamily: VisitorFamily<"moving"> = {
   id: "moving",
   commands: [VISITOR_JOIN, VISITOR_LEAVE, VISITOR_MOVE],
-  events: [VISITOR_TRANSITION, VISITOR_MOBILITY],
+  events: [VISITOR_TRANSITION, VISITOR_MOBILITY, VISITOR_ENDED],
   perceived: true,
   unlearned: [VISITOR_JOIN, VISITOR_MOVE],
   recover: (event) => (event.type === VISITOR_TRANSITION ? perceivePassage(event) : undefined),
@@ -326,8 +326,12 @@ export const movingFamily: VisitorFamily<"moving"> = {
         // What was held was in the open already, so putting it down changes no light.
         actsOfMove({ ...act, after: state }, held, action),
       );
-      const append = act.append(VISITOR_TRANSITION, witnessedVisit(transition, state, act), {
+      const by = locked.departing ? act.request.authorityDecision.inputs.personaId : undefined;
+      const forGood = leavesForGood(act.request.command, locked) && endingOf(state, act, by);
+      const visit = { ...witnessedVisit(transition, state, act), ...(forGood && { forGood }) };
+      const append = act.append(VISITOR_TRANSITION, visit, {
         visitorSpaceId: undefined,
+        ...(forGood && state.place && { announced: true }),
         ...(putDown && { putDown, changed: putDown.next }),
         ...endExchanges(act, putDown?.next ?? state, { leaves: true }),
       });
@@ -390,6 +394,18 @@ export const movingFamily: VisitorFamily<"moving"> = {
     }
     const settlement = settling(act);
     const last = transition?.kind === "joined" ? locked.elsewhere?.last : undefined;
+    // A new stay takes the name of the one that ended, and nothing else.
+    const ended =
+      transition?.kind === "joined"
+        ? state.visitors?.find(
+            (body) =>
+              body.principalId === principalId &&
+              body.personaId === personaId &&
+              body.worldMembershipId !== worldMembershipId &&
+              isEndedStay(body),
+          )
+        : undefined;
+    const name = playerName ?? last?.playerName ?? ended?.playerName;
     // A name-only transfer would replace the returning body's knowledge and fatigue.
     const forbidden =
       moved && state.holdsFor
@@ -413,9 +429,9 @@ export const movingFamily: VisitorFamily<"moving"> = {
         ...(forbidden.length && { forbiddenHolds: forbidden }),
         ...(water?.changes.length && { waterHarm: { changes: water.changes, criticalHealth } }),
         ...(transition.kind === "joined" && act.policy.playerNeeds && { playerNeeds: true }),
-        ...((last || namingNewVisitor) && {
+        ...((last || ended || namingNewVisitor) && {
           from: encodeCanonicalNode({
-            ...((playerName ?? last?.playerName) && { playerName: playerName ?? last?.playerName }),
+            ...(name && { playerName: name }),
             ...(last?.moves && { moves: last.moves }),
             ...(last?.needs && { needs: last.needs }),
             ...(last?.knowHow && { knowHow: last.knowHow }),
@@ -454,6 +470,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
   replay: { [VISITOR_MOBILITY]: replayMobility },
   facts: {
     [VISITOR_TRANSITION]: transitionFacts,
+    [VISITOR_ENDED]: endedFacts,
     // Whoever crosses still holds what they carry.
     [VISITOR_MOBILITY]: (state, { payload }) =>
       actionOf(payload)?.kind === "crossSpace" ? state : undefined,

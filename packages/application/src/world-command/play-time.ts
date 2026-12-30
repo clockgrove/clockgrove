@@ -12,7 +12,7 @@ import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
 import { computePayloadHash, verifyJournalRequest } from "../journal-verification.js";
 import { reportPlay } from "../play-report.js";
 import { type BusyEnd, shareTime } from "../shared-time.js";
-import { cancelWaits, proposeSkip, resolveSkip } from "../skip.js";
+import { cancelWaits, forgetChoices, proposeSkip, resolveSkip } from "../skip.js";
 import {
   CLOCK_POLICY_CHANGED,
   clockChange,
@@ -21,6 +21,7 @@ import {
   type TimelineClockPolicy,
 } from "../timeline-clock.js";
 import type { VisitorAct } from "../visitor/act.js";
+import { leavesForGood } from "../visitor/ending.js";
 import { VISITOR_REFEREE } from "../visitor/families.list.js";
 import { isRecord } from "../visitor/reading.js";
 import { WorldRousedEarlierError } from "./errors.js";
@@ -196,6 +197,21 @@ function ownTime(
   });
 }
 
+/** Records that a player who left for good permits no skip any more, whether or not the clock runs. */
+export function withoutChoices(
+  request: JournalExecuteRequest,
+  append: WorldCommandAppend,
+  now: SimTimeMs,
+  clock: TimelineClockPolicy | undefined,
+  principalId: string,
+): WorldCommandAppend {
+  if (append.outcome !== "committed" || append.clockPolicy !== undefined || !clock) return append;
+  const next = forgetChoices(clock, principalId);
+  return next === clock
+    ? append
+    : withClock(request, append, now, clock, { ...next, version: clock.version + 1n });
+}
+
 type TimedAct = { readonly type: string; readonly payload: unknown };
 
 export function rosterChoice(policy: VisitorMap, { type, payload }: TimedAct) {
@@ -232,7 +248,10 @@ export function rosterSkip(player: VisitorAct, act: TimedAct) {
     length === 0
       ? clock
       : afterTimedAct(clock, player.state.simulationTime, BigInt(length), [player.personaId]);
-  const changed = cancelWaits(spent, player);
+  const withdrawn = cancelWaits(spent, player);
+  const changed = leavesForGood(act, player.locked)
+    ? forgetChoices(withdrawn, player.principalId)
+    : withdrawn;
   if (!changed.skip?.some(({ until }) => until !== undefined)) return;
   if (!roster) throw new TypeError("placed visitors unavailable");
   const key = visitorKey(player);
@@ -250,7 +269,7 @@ export function rosterSkip(player: VisitorAct, act: TimedAct) {
  */
 export function takingTime(
   request: JournalExecuteRequest,
-  { clockPolicy, players, departing }: LockedPartitionState,
+  locked: LockedPartitionState,
   policy: VisitorMap,
   now: SimTimeMs,
   /** The act whose length it takes: the command itself, or the one it carries. */
@@ -260,6 +279,16 @@ export function takingTime(
   workTurn?: bigint,
   behind?: bigint,
 ): WorldCommandAppend {
+  const { clockPolicy, players, departing } = locked;
+  const forGood = leavesForGood(act, locked);
+  if (forGood && clockPolicy && !clockPolicy.running && !clockPolicy.shared)
+    return withoutChoices(
+      request,
+      append,
+      now,
+      clockPolicy,
+      departing?.principalId ?? request.authorization.principalId,
+    );
   if (
     !clockPolicy ||
     (!clockPolicy.running && !clockPolicy.shared) ||
@@ -303,7 +332,8 @@ export function takingTime(
 
   const spent =
     length === 0 ? clockPolicy : afterTimedAct(clockPolicy, now, BigInt(length), participants);
-  const changed = cancelWaits(spent, player);
+  const withdrawn = cancelWaits(spent, player);
+  const changed = forGood ? forgetChoices(withdrawn, player.principalId) : withdrawn;
   if (changed === clockPolicy && !clockPolicy.reports?.some((r) => r.player === visitorKey(player)))
     return append;
   const next = length === 0 ? { ...changed, version: clockPolicy.version + 1n } : changed;

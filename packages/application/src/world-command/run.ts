@@ -5,6 +5,7 @@ import {
   type LearnedCognition,
   observerCandidates,
   placeOfSpace,
+  type VisitorIdentity,
 } from "@clockgrove/domain";
 import {
   answerRecall,
@@ -46,7 +47,13 @@ import {
 } from "../timeline-clock.js";
 import type { VisitorAct } from "../visitor/act.js";
 import { refused } from "../visitor/act.js";
-import { VISITOR_COMMONS, VISITOR_MOBILITY, VISITOR_USE } from "../visitor/events.js";
+import { type EndedPlayer, endingOf, leavesForGood } from "../visitor/ending.js";
+import {
+  VISITOR_COMMONS,
+  VISITOR_ENDED,
+  VISITOR_MOBILITY,
+  VISITOR_USE,
+} from "../visitor/events.js";
 import { RefereePrepared, undoActionOf, withBrought } from "../visitor/families.list.js";
 import { handsMap } from "../visitor/mobility.js";
 import { actionOf, isRecord } from "../visitor/reading.js";
@@ -68,8 +75,9 @@ import { type GameResponse, refusedAfterTheEnd, withGames } from "./games.js";
 import { withHoldings } from "./holdings.js";
 import { runKernel, WORLD_INPUT_ELSEWHERE } from "./kernel-step.js";
 import type { PlaceMessage } from "./place-message.js";
+import { withoutChoices } from "./play-time.js";
 import { watchQuotes } from "./quotes.js";
-import { appendControl, headOf, worldReactionDispatches } from "./record.js";
+import { appendControl, type ControlRecord, headOf, worldReactionDispatches } from "./record.js";
 import { decideEncounter } from "./resident-decision.js";
 import { playResidents } from "./resident-play.js";
 import { withRounds } from "./rounds.js";
@@ -405,6 +413,8 @@ export async function runWorldCommand(
         const residents = behavior && installed?.games?.some((game) => game.turns?.characters);
         if (
           (placeMessage?.kind === "recall" ||
+            placeMessage?.kind === "ended" ||
+            leavesForGood(command, locked) ||
             decision ||
             residents ||
             battles ||
@@ -521,10 +531,20 @@ export async function runWorldCommand(
           throw new PlaceMessageRefusedError("undo: it is recorded with the undo itself");
         if (placeMessage?.kind === "clock")
           return settled(followClock(journalRequest, placeMessage, locked));
-        // Removing someone already away changes only membership. Keep the caller's
-        // decision and receipt without inventing a second departure in the world.
+        if (placeMessage?.kind === "ended")
+          return settled(
+            endAway(journalRequest, locked, placeMessage.player, placeMessage.by, {
+              causationId: decodeOpaqueId(placeMessage.eventId, "CausationId"),
+            }),
+          );
+        // The stay of someone already away ends without a second departure for anyone to see.
+        // One who never played has none to end.
         if (command.type === "visitor.leave" && locked.departing === null)
-          return appendControl(journalRequest, locked, command.type, null);
+          return locked.away
+            ? endAway(journalRequest, locked, locked.away, undefined, {
+                announced: place !== undefined,
+              })
+            : appendControl(journalRequest, locked, command.type, null);
         if (request.clockCommand !== undefined) {
           // How fast a place's own time runs is its owner's to set; the world's clock is the first's.
           if (place && !place.first && request.clockCommand.type !== SET_PLACE_SPEED)
@@ -998,6 +1018,57 @@ function runClock(
       clockPolicy,
       announced: headOf(locked).place !== undefined && isWorldClockControl(request.command.type),
     },
+  );
+}
+
+/** Records in this place the end of the stay of a player who is not in it. */
+function endAway(
+  request: JournalExecuteRequest,
+  locked: LockedPartitionState,
+  player: VisitorIdentity | EndedPlayer,
+  by: string | undefined,
+  record: Pick<ControlRecord, "announced" | "causationId">,
+): WorldCommandAppend {
+  const { principalId, personaId } = player;
+  const { authorization, authorityDecision, command } = request;
+  const mine = "worldMembershipId" in player;
+  // As with a removal in place, the event is the player's and names whoever acted.
+  const asked = mine
+    ? {
+        ...request,
+        command: {
+          ...command,
+          attribution: {
+            ...command.attribution,
+            initiatorId: authorization.principalId,
+            effectiveActorId: personaId,
+            principalId,
+            personaId,
+            worldMembershipId: player.worldMembershipId,
+          },
+        },
+      }
+    : request;
+  const self = principalId === authorization.principalId;
+  const remover = mine && !self ? authorityDecision.inputs.personaId : by;
+  const { simulationTime } = headOf(locked);
+  return withoutChoices(
+    asked,
+    appendControl(
+      asked,
+      locked,
+      VISITOR_ENDED,
+      {
+        principalId,
+        personaId,
+        forGood: endingOf(locked.document.state, player, remover),
+        ...(!mine && { elsewhere: true }),
+      },
+      record,
+    ),
+    simulationTime,
+    locked.clockPolicy,
+    principalId,
   );
 }
 

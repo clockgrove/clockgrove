@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 25
-// test-claim: Friends see an open find, learn a gift and recall held and abandoned things, with undo.
+// test-claim: Friends see an open find, learn a gift and recall held, bagged and abandoned things in view of others, with undo.
 // test-reason: The admitted recipient, views and undo depend on the served PostgreSQL world.
 import { expect, it } from "vitest";
 import { guestWorlds } from "./guest-shared-world.js";
@@ -91,4 +91,43 @@ it("shares a find, returns it from a friend or a distant floor and rewinds both"
   await undo(a);
   expect((await look(a)).things).not.toContainEqual(home);
   expect((await act(a, { kind: "go", exit: "north" })).things).toContainEqual(home);
+});
+
+it("calls a thing back out of a friend's bag and from one who stepped out", async ({
+  onTestFinished,
+}) => {
+  const hammer = "beacon.hammer",
+    chest = "beacon.chest";
+  const { call } = await (await guestWorlds(onTestFinished))("bag", true, undefined, {
+    time: "play",
+    policy: ({ mobility }) => ({
+      steppedOutBody: "out",
+      mobility: {
+        ...mobility,
+        archetypes: mobility!.archetypes.map((k) =>
+          k.id === "beacon.chest-kind" ? { ...k, mobility: "world" } : k,
+        ),
+      },
+    }),
+  });
+  const { token: a, invitation } = (await call("play_start", { name: "Ada" })).value;
+  const join = async (name: string) => (await call("play_join", { invitation, name })).value.token;
+  const b = await join("Bo"),
+    c = await join("Cy");
+  const act = async (token: string, action: object) => {
+    const { outcome } = (await call("play_act", { token, action })).value;
+    expect(outcome, JSON.stringify([action, outcome])).toMatchObject({ status: "committed" });
+  };
+  const carry = (token: string, kind: string, thingId: string) =>
+    act(token, { kind: "carry", act: kind, thingId });
+  const seen = async (token: string) => (await call("play_look", { token })).value.perceived;
+  await carry(b, "pickup", hammer);
+  await act(b, { kind: "put", objectId: hammer, containerId: chest });
+  await carry(b, "pickup", chest);
+  await carry(a, "recall", hammer);
+  for (const token of [b, c]) expect(await seen(token)).toContain("Ada called back Hammer.");
+  await carry(b, "pickup", hammer);
+  const stepped = (await call("play_leave", { token: b, stepOut: true })).value.outcome;
+  expect(stepped, JSON.stringify(stepped)).toMatchObject({ status: "committed" });
+  await carry(a, "recall", hammer);
 });

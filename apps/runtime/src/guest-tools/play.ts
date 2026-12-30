@@ -90,7 +90,8 @@ export async function tell(
   fresh: boolean,
   receipt?: typeof deletionReceipt,
 ): Promise<Fields> {
-  if (result.historical === true) return result;
+  // Whoever stopped watching has nothing left there to read.
+  if (result.historical === true || result.stoppedWatching === true) return result;
   const { suggestions: _suggestions, ...told } = result;
   const seen = message(result.look);
   try {

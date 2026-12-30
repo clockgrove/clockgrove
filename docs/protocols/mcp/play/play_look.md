@@ -8,7 +8,7 @@ The place, its exits, things and people, what the player carries, and with `plot
 
 A player’s `look.you` gives their id, name and kind. `people` lists others they recognise. A watcher has no `you`.
 
-With `roster: true`, current players privately receive `roster` in join order, including players who stepped out. Each entry gives the world persona `id`, public `name` and whether they are the private world's `leader`. This tells you nothing about their whereabouts. Leaving ends a stay. Returning starts a new one.
+With `roster: true`, current players privately receive `roster` in join order, including players who stepped out. Each entry gives the world persona `id`, public `name` and whether they are the private world's `leader`. The leader also gets each watcher, with `watching: true`. This tells you nothing about their whereabouts. Leaving ends a stay. Returning starts a new one.
 
 ## Shared things
 

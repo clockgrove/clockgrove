@@ -19,8 +19,8 @@ export interface WorldNewsRules {
   readonly residents?: boolean;
   /** A game there has ordered turns, together or sealed rounds, which wait for its players. */
   readonly turns?: boolean;
-  /** Time skips ahead only on every player's word. */
-  readonly skips?: boolean;
+  /** Skipping ahead, taking back or starting over waits for every player's word. */
+  readonly asks?: boolean;
   /** An untended claim ends. */
   readonly lapses?: boolean;
 }
@@ -47,9 +47,9 @@ export const WORLD_NEWS_KINDS = {
     description: "It is your turn in a game you are in.",
   },
   skip: {
-    where: "skips",
+    where: "asks",
     staleAfterHours: 24,
-    description: "The others want to skip ahead and wait for your word.",
+    description: "The others wait for your word: to skip ahead, take something back or start over.",
   },
   friend: {
     where: "others",

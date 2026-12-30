@@ -4,6 +4,7 @@
 
 import {
   type EnteredWorld,
+  type EntryRefusal,
   type PackBirth,
   ProvisioningCaseConflictError,
   type RuntimeAuthorizationResult,
@@ -56,9 +57,20 @@ export const PRIVATE_WORLD_ROUTES = {
   "/v1/runtime/private-worlds/enter": "enter",
   "/v1/runtime/private-worlds/invite": "invite",
   "/v1/runtime/private-worlds/remove": "remove",
+  "/v1/runtime/private-worlds/leave": "leave",
   "/v1/runtime/private-worlds/rule": "rule",
 } as const;
 export type PrivateWorldAction = (typeof PRIVATE_WORLD_ROUTES)[keyof typeof PRIVATE_WORLD_ROUTES];
+
+const NOT_INVITED: Record<Exclude<EntryRefusal, "removed">, string> = {
+  lapsed: "That invitation has lapsed. Each lasts 24 hours. Ask for a new one.",
+  withdrawn: "That invitation was withdrawn. Ask for a new one.",
+  used: "That invitation was for one person and has been used. Ask for a new one.",
+  cancelled: "That invitation ended when someone was removed from the world. Ask for a new one.",
+  addressed: "That invitation is for someone else.",
+  unknown: "That invitation is unknown here. Check that all of it was copied.",
+  left: "You left this world for good. Only a play invitation made after you left lets you back in.",
+};
 
 type Way = { readonly invitation: string } | { readonly worldId: string };
 
@@ -81,7 +93,7 @@ export interface PrivateWorldsPort {
   roster(
     scope: RuntimeScope,
     context: TrustedExecutionContext,
-  ): Promise<{ id: string; name: string; leader: boolean }[]>;
+  ): Promise<{ id: string; name: string; leader: boolean; watching?: true }[]>;
   leader(scope: RuntimeScope, context: TrustedExecutionContext): Promise<Leader | undefined>;
   list(
     town: RuntimeScope,
@@ -94,6 +106,7 @@ export interface PrivateWorldsPort {
       spaceId: string;
       keeper: boolean;
       lastVisit: string;
+      watching?: true;
     }[]
   >;
   /** Starts the caller's own world from the town's pack; the same `key` again answers the same world. */
@@ -107,6 +120,8 @@ export interface PrivateWorldsPort {
     change?: ChangeWorld,
   ): Promise<EnteredWorld | ChangeAnswer>;
   remove(scope: RuntimeScope, context: TrustedExecutionContext, personId: string): Promise<boolean>;
+  /** Ends the caller's own watch. False: they aren't watching. */
+  stopWatching(scope: RuntimeScope, context: TrustedExecutionContext): Promise<boolean>;
   carryover(
     scope: RuntimeScope,
     context: TrustedExecutionContext,
@@ -115,7 +130,10 @@ export interface PrivateWorldsPort {
     operation?: string,
   ): Promise<boolean>;
   cancelEntry(scope: RuntimeScope, context: TrustedExecutionContext): Promise<void>;
-  enter(context: TrustedExecutionContext, way: Way): Promise<EnteredWorld | "removed" | undefined>;
+  enter(
+    context: TrustedExecutionContext,
+    way: Way,
+  ): Promise<EnteredWorld | EntryRefusal | undefined>;
   /**
    * A member came back to the world they name: a private one lives through the time it rested. While
    * too much of it is left, `WorldCatchingUpError`.
@@ -180,6 +198,18 @@ export function privateWorldsPort(
   };
   const letIn = (context: TrustedExecutionContext, way: Way) =>
     store((kept) => kept.enter(worldAuthorization(context), way));
+  const endWatch = (scope: RuntimeScope, context: TrustedExecutionContext, personId?: string) =>
+    withClient((client) =>
+      withClientTransaction(client, { authorization: worldAuthorization(context) }, async () => {
+        const { rows } = await client.query("SELECT clockgrove.end_watch($1,$2,$3,$4) AS ended", [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          personId ?? null,
+        ]);
+        return (rows[0] as { ended: boolean }).ended;
+      }),
+    );
   return {
     roster: (scope, context) =>
       withClient((client) =>
@@ -190,12 +220,18 @@ export function privateWorldsPort(
             scope.timelineId,
           ]);
           return rows.map((row) => {
-            const { id, name, leader } = row as {
+            const { id, name, leader, watching } = row as {
               id: string;
               name: string | null;
               leader: boolean;
+              watching: boolean;
             };
-            return { id, name: name ?? guestLabel(id) ?? "A visitor", leader };
+            return {
+              id,
+              name: name ?? guestLabel(id) ?? "A visitor",
+              leader,
+              ...(watching && { watching }),
+            };
           });
         }),
       ),
@@ -222,12 +258,13 @@ export function privateWorldsPort(
             town.worldId,
           ]);
           return rows.map((row) => {
-            const { world_id, timeline_id, space_id, keeper, last_visit } = row as {
+            const { world_id, timeline_id, space_id, keeper, last_visit, watching } = row as {
               world_id: string;
               timeline_id: string;
               space_id: string;
               keeper: boolean;
               last_visit: string | Date;
+              watching: boolean;
             };
             return {
               ...namedWorld(world_id),
@@ -235,14 +272,17 @@ export function privateWorldsPort(
               spaceId: space_id,
               keeper,
               lastVisit: new Date(last_visit).toISOString(),
+              ...(watching && { watching }),
             };
           });
         }),
       ),
-    remove: (scope, context, personId) =>
+    remove: async (scope, context, personId) =>
+      (await endWatch(scope, context, personId)) ||
       withClient((client) =>
         new PostgreSqlCommandOwner(client).removePlayer(scope, context, personId),
       ),
+    stopWatching: (scope, context) => endWatch(scope, context),
     carryover: (scope, context, gameId, text, operation) =>
       withClient((client) =>
         withClientTransaction(client, { authorization: worldAuthorization(context) }, async () => {
@@ -303,6 +343,8 @@ export function privateWorldsPort(
             );
         if ("status" in born) return born;
         const entered = await kept.enter(authorization, { worldId: born.worldId });
+        // Only a repeat of the start can meet a world its keeper gave up or was removed from.
+        if (entered === undefined && !change) throw new WorldStartRefusedError("WORLD_LEFT");
         if (entered === undefined || entered.as === "oversee")
           throw new Error("a started world did not let its keeper in");
         await new PostgreSqlCommandOwner(client).followClock(
@@ -326,7 +368,7 @@ export function privateWorldsPort(
       ),
     enter: async (context, way) => {
       const entered = await store((kept) => kept.entryDecision(worldAuthorization(context), way));
-      if (entered === "removed") return entered;
+      if (typeof entered === "string") return entered;
       // An owner's views of a world are no place in it: they come in as anyone does.
       return attended(context.tenantId, entered?.as === "oversee" ? undefined : entered);
     },
@@ -380,6 +422,7 @@ const FIELDS: Record<PrivateWorldAction, readonly string[]> = {
   carryover: ["gameId", "text", "operation"],
   start: ["key", "entry", "time", "operation", "privateWorldId", "confirmation"],
   remove: ["personId"],
+  leave: [],
   enter: ["invitation", "privateWorldId"],
   invite: ["kind", "withdraw", "singleUse", "personId"],
   rule: ["worldsPerPerson", "guestLimit", "guestIdleDays", "personIdleDays"],
@@ -459,6 +502,10 @@ export async function privateWorldAnswer(
       ? answer(200, { removed: true })
       : leaderRefusal("removal-refused", "You cannot remove that player.");
   }
+  if (action === "leave")
+    return (await port.stopWatching(scope, context))
+      ? answer(200, { left: true })
+      : refuse(409, "not-watching", "Only someone who watches leaves this way.");
   if (action === "carryover") {
     const { operation } = fields;
     if (
@@ -551,6 +598,8 @@ export async function privateWorldAnswer(
     );
     if (entered === "removed")
       return refuse(403, "player-removed", "You were removed from this world.");
+    if (typeof entered === "string")
+      return answer(403, { error: "not-invited", why: entered, reason: NOT_INVITED[entered] });
     return entered === undefined
       ? refuse(403, "not-invited", "That invitation is not to a world you can enter now.")
       : answer(200, {

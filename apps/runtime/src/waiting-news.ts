@@ -31,9 +31,20 @@ export function skipRequests(
   );
 }
 
-/** Progress within a turn does not change its identity. */
+/**
+ * Progress within a turn does not change its identity. A round's reminder does: it is told again to
+ * whoever still owes orders, in place of the opening.
+ */
 export function turnKey(gameId: string, turn: GameTurn, present = false) {
-  return key("turn", gameId, turn.phase, turn.round, turn.deadline, present);
+  return key(
+    "turn",
+    gameId,
+    turn.phase,
+    turn.round,
+    turn.deadline,
+    present,
+    ...(turn.remindAt ? ["reminder due"] : []),
+  );
 }
 
 /** Whether this seat still owes a move, including its phase's presence rule. */

@@ -38,12 +38,11 @@ import {
 } from "../timeline-clock.js";
 import { refused } from "../visitor/act.js";
 import { visitorOf } from "../visitor/bodies.js";
-import { VISITOR_COMMONS, VISITOR_TRANSITION } from "../visitor/events.js";
+import { VISITOR_COMMONS, VISITOR_LEAVE, VISITOR_TRANSITION } from "../visitor/events.js";
 import { commonsRevision } from "../visitor/facts.js";
 import {
   undoActionOf,
   VISITOR_JOIN,
-  VISITOR_LEAVE,
   VISITOR_TRY,
   VISITOR_WITHDRAW,
 } from "../visitor/families.list.js";

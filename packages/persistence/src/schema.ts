@@ -102,6 +102,11 @@ export const events = clockgrove.table(
       .where(
         sql`${table.eventType} = 'VisitorTransition' AND ${table.payload}->>'kind' = 'joined'`,
       ),
+    index("events_for_good_idx")
+      .on(table.tenantId, table.timelineId, table.principalId, table.journalPosition.desc())
+      .where(
+        sql`${table.eventType} IN ('VisitorTransition', 'visitor.ended') AND ${table.payload} ? 'forGood'`,
+      ),
     index("events_presence_idx")
       .on(
         table.tenantId,

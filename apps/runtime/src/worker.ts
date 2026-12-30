@@ -20,6 +20,7 @@ import {
   JournalRevisionConflictError,
   JournalRouteNotFoundError,
   mediaReceipt,
+  OPTIONS_UNCHANGED,
   PartitionStateIntegrityError,
   READ_HOLDINGS,
   type RuntimeAuthorizationDenial,
@@ -780,7 +781,8 @@ export class RuntimeWorker {
   ): Promise<Response> {
     let visitor: WorldCommandInput["command"] | undefined;
     let scope: RuntimeScope | undefined;
-    let chosen: ChosenAct | undefined;
+    let ruled: Ruled | undefined;
+    let trusted: TrustedContext | undefined;
     let said: string | undefined;
     const answer = await this.submitWorldCommand(
       request,
@@ -801,6 +803,9 @@ export class RuntimeWorker {
             },
           };
         }
+        // Only this worker says what an attempt was last asked on.
+        if (input.command.type === VISITOR_REFEREE && "unless" in (input.command.payload as object))
+          throw new ContractDecodeError("payload", "expected an action");
         scope = input.scope;
         let writing: HeldWords | undefined;
         let attempt: HeldWords | undefined;
@@ -876,16 +881,10 @@ export class RuntimeWorker {
         };
       },
       (result, replayed, _personaId, context) => {
-        const { value } = result;
-        if (value.status === "committed" && value.chosen && value.visitorSpaceId && context)
-          chosen = {
-            attemptId: result.commandId,
-            offer: value.chosen,
-            spaceId: value.visitorSpaceId,
-            context,
-            ...(said !== undefined && { said }),
-            ...(mcpClientId !== undefined && { mcpClientId }),
-          };
+        if (visitor?.type === VISITOR_REFEREE && !preview) {
+          ruled = result;
+          trusted = context;
+        }
         return worldResult(note, result, replayed, visitor);
       },
       {
@@ -893,7 +892,111 @@ export class RuntimeWorker {
         ...(preview && { preview: true, recordDenial: false, authorizeFirst: true }),
       },
     );
-    return chosen && scope ? this.playChosen(request, note, scope, chosen) : answer;
+    if (!ruled || !trusted || !scope) return answer;
+    const {
+      held: _held,
+      confirmCommandId: _confirm,
+      ...payload
+    } = (visitor as unknown as WorldCommandInput["command"]).payload as Record<string, unknown>;
+    return this.settleAttempt(request, note, ruled, answer, {
+      scope,
+      context: trusted,
+      payload,
+      ...(said !== undefined && { said }),
+      ...(mcpClientId !== undefined && { mcpClientId }),
+    });
+  }
+
+  /**
+   * A ruling on a player's own words counts while what they could do is unchanged. Otherwise the
+   * referee is asked again, as a command of its own whose id comes from the last: each ask has its
+   * receipt, so asking for the same command again answers from them all and no model is asked twice.
+   */
+  private async settleAttempt(
+    request: Request,
+    note: RequestNote,
+    ruled: Ruled,
+    answer: Response,
+    attempt: Attempt,
+  ): Promise<Response> {
+    for (let ask = 1; ; ask++) {
+      const { commandId, value } = ruled;
+      let unless: string | undefined;
+      if (value.status === "committed" && value.chosen && value.visitorSpaceId) {
+        const played = await this.playChosen(request, note, attempt, {
+          attemptId: commandId,
+          offer: value.chosen,
+          spaceId: value.visitorSpaceId,
+        });
+        ({ answer } = played);
+        // Others may have acted since the choice was made: asked again, if that changed the options.
+        unless = value.refereeOptions;
+        if (!played.refused || unless === undefined) return answer;
+      } else if (value.status !== "refused" || value.refusal.code !== "scene-changed")
+        return answer;
+      if (ask === REFEREE_ASKS) return answer;
+      const next = await this.askAgain(request, note, attempt, `${commandId}:again`, unless);
+      if (!next.ruled) return next.answer;
+      if (
+        next.ruled.value.status === "refused" &&
+        next.ruled.value.refusal.code === OPTIONS_UNCHANGED
+      )
+        return answer;
+      ({ ruled, answer } = next as { ruled: Ruled; answer: Response });
+    }
+  }
+
+  private async askAgain(
+    request: Request,
+    note: RequestNote,
+    { scope, context, payload, said, mcpClientId }: Attempt,
+    id: string,
+    unless: string | undefined,
+  ): Promise<{ readonly ruled?: Ruled | undefined; readonly answer: Response }> {
+    const { personaId, worldMembershipId, correlationId } = context;
+    if (personaId === undefined || worldMembershipId === undefined)
+      throw new AuthorizationRefusedError(VISITOR_DENIED);
+    const attempt = said === undefined ? undefined : await this.holdWords("attempt", id, said);
+    return this.playedNow(request, note, {
+      scope,
+      who: { ...context, personaId, worldMembershipId },
+      correlationId,
+      id,
+      type: VISITOR_REFEREE,
+      payload: {
+        ...payload,
+        ...(attempt && { held: attempt.id }),
+        ...(unless !== undefined && { unless }),
+      },
+      revision: true,
+      mcpClientId,
+      attempt,
+    });
+  }
+
+  /** Submits a command of this worker's making, again while the world moves before its lock. */
+  private async playedNow(
+    request: Request,
+    note: RequestNote,
+    command: BuiltVisitorCommand,
+    heard?: readonly string[],
+  ): Promise<{ readonly ruled?: Ruled | undefined; readonly answer: Response }> {
+    for (let attempt = 1; ; attempt++) {
+      let ruled: Ruled | undefined;
+      const answer = await this.visitorCommand(
+        request,
+        command,
+        note,
+        (settled) => {
+          ruled = settled;
+        },
+        heard,
+      );
+      if (ruled || note.code !== "world_command_conflict" || attempt === CHOSEN_ATTEMPTS)
+        return { ruled, answer };
+      delete note.code;
+      delete note.failureClass;
+    }
   }
 
   /**
@@ -904,9 +1007,9 @@ export class RuntimeWorker {
   private async playChosen(
     request: Request,
     note: RequestNote,
-    scope: RuntimeScope,
-    { attemptId, offer, spaceId, context, said, mcpClientId }: ChosenAct,
-  ): Promise<Response> {
+    { scope, context, said, mcpClientId }: Attempt,
+    { attemptId, offer, spaceId }: ChosenAct,
+  ): Promise<{ readonly answer: Response; readonly refused?: boolean }> {
     const { act, says, type, resident, heard: composed, invited, writes } = offer;
     const id = `${attemptId}:act`;
     // The choice says where in the player's words the writing stands: they themselves are in no record.
@@ -944,17 +1047,19 @@ export class RuntimeWorker {
       if (answered?.ok) {
         const value = { status: "committed", visitorSpaceId: spaceId, ruling };
         const talked = { resident, answer: await answered.json() };
-        return jsonResponse(
-          encodeCanonicalNode({
-            commandId: attemptId,
-            outcome: "committed",
-            value: { ...value, talked },
-            events: [],
-          }),
-          200,
-        );
+        return {
+          answer: jsonResponse(
+            encodeCanonicalNode({
+              commandId: attemptId,
+              outcome: "committed",
+              value: { ...value, talked },
+              events: [],
+            }),
+            200,
+          ),
+        };
       }
-      if (answered) return answered;
+      if (answered) return { answer: answered };
       // No one there can take a turn: the sound is made, and heard, all the same.
       delete note.code;
       delete note.failureClass;
@@ -982,26 +1087,20 @@ export class RuntimeWorker {
       ...{ scope, who, correlationId, type, payload, spaceId, invited, writing },
       ...own,
     };
-    for (let attempt = 1; ; attempt++) {
-      let result: WorldCommandResult | undefined;
-      const response = await this.visitorCommand(
-        request,
-        // Speech stands on nothing that moves; any other act names the state it is judged on.
-        { ...command, revision: speech === undefined },
-        note,
-        (settled) => {
-          result = settled;
-        },
-        heard,
-      );
-      if (result) {
-        // The receipt as the named command's sender reads it, with what the words became.
-        return told(decodeCanonicalNode(await response.json()) as WorldCommandResult);
-      }
-      if (note.code !== "world_command_conflict" || attempt === CHOSEN_ATTEMPTS) return response;
-      delete note.code;
-      delete note.failureClass;
-    }
+    // Speech stands on nothing that moves; any other act names the state it is judged on.
+    const { ruled: result, answer } = await this.playedNow(
+      request,
+      note,
+      { ...command, revision: speech === undefined },
+      heard,
+    );
+    if (!result) return { answer };
+    const { value } = result;
+    return {
+      // The receipt as the named command's sender reads it, with what the words became.
+      answer: told(decodeCanonicalNode(await answer.json()) as WorldCommandResult),
+      refused: value.status === "refused" && value.refusal.code !== "confirmation-required",
+    };
   }
 
   async submitWorldCommand(
@@ -1844,6 +1943,7 @@ export class RuntimeWorker {
           prepared,
           ...texts,
           ...(built.writing && { writing: built.writing }),
+          ...(built.attempt && { attempt: built.attempt }),
         };
       },
       (result, replayed) => {
@@ -2167,17 +2267,27 @@ const UNAVAILABLE_RETRY = { "retry-after": "1" } as const;
 
 /** How often a chosen act is judged again when the world moved between its reading and its lock. */
 const CHOSEN_ATTEMPTS = 3;
+/** How often one attempt asks the referee, when what the player could do keeps changing. */
+const REFEREE_ASKS = 3;
 const AI_DECISION = { voiceMode: "interpreted", text: "AI decision" } as const;
+
+type Ruled = Pick<WorldCommandResult, "commandId" | "value">;
+
+/** A player's attempt in their own words, as each ask of the referee sends it. */
+interface Attempt {
+  readonly scope: RuntimeScope;
+  readonly context: TrustedContext;
+  /** Its payload, without the words when they are held apart. */
+  readonly payload: object;
+  readonly said?: string;
+  readonly mcpClientId?: string;
+}
 
 /** What a player's own words became, and where they stood when they said them. */
 interface ChosenAct {
   readonly attemptId: CommandId;
   readonly offer: VisitorOffer;
   readonly spaceId: SpaceId;
-  readonly context: TrustedContext;
-  /** The player's words, when the record of the choice leaves them out. */
-  readonly said?: string;
-  readonly mcpClientId?: string;
 }
 
 interface BuiltVisitorCommand {
@@ -2199,6 +2309,8 @@ interface BuiltVisitorCommand {
   readonly invited?: VisitorOffer["invited"];
   /** The words of a writing, kept apart from the command that names their id. */
   readonly writing?: HeldWords | undefined;
+  /** The words of an attempt, kept apart likewise. */
+  readonly attempt?: HeldWords | undefined;
 }
 
 /** What visitors hear, sense and hold unseen, and who goes after them: no answer to a command carries it. */
@@ -2366,6 +2478,7 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
       arrivals: _arrivals,
       departures: _departures,
       from: _from,
+      forGood: _forGood,
       ...payload
     } = decodeVisitorTransition(event);
     return { ...event, payload, payloadHash: computePayloadHash(payload) };

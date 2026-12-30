@@ -26,7 +26,7 @@ A world offers a kind only where its rules let that happen while the player is a
 | Kind | Tells of | Offered where | Stale after |
 | --- | --- | --- | --- |
 | `turn` | It is your turn. | A game there has ordered or together [turns](../../packages/domain/docs/game-turns.md#ordered-seats) or [sealed rounds](../../packages/domain/docs/sealed-rounds.md). | 72 h |
-| `skip` | The others wait for your word to skip ahead. | Time skips on every player's word. | 24 h |
+| `skip` | The others wait for your word: to skip ahead, take something back or start over. | Time skips on every player's word, or it is a private world for several. | 24 h |
 | `friend` | Someone you share the world with did something. | Its pack admits more than one player, and it was not started for one person. | 24 h |
 | `resident` | Someone who lives there said or did something where you are. | Its pack's perception policy names actors. | 24 h |
 | `claim` | A place you claimed is about to lapse. | Its pack says when an untended [claim](../../packages/domain/docs/claims.md) lapses. | 24 h |
@@ -41,6 +41,9 @@ activity by those people. A signal still covers all the selected news together.
 Only a personal turn entry triggers turn news. A together round asks unfinished players according
 to its presence rule. In a multiplayer world where time moves with play, a held skip asks only
 players whose word is missing. Their private entry names neither the requester nor the destination.
+An [undo or return](undo.md#with-several-players) and a [restart](private-worlds.md#starting-again-or-giving-up)
+ask each player whose yes is missing, once per question. No event tells of these: asking puts the question with
+the member's waiting news, so it is found while the world rests, and the look shows it.
 The sweep drops requests that no longer need their word, including on delayed or retried posts.
 
 ## Where it is kept
@@ -82,7 +85,8 @@ addresses in it:
   `{handle}`, the subscription's id, and its `eventId` means nothing elsewhere. It names no world, kind
   or time of the news.
 - Later news joins a signal that waits for quiet hours to end. Each skip request and game turn is kept
-  separately, so withdrawing one leaves the others. A paused clock keeps a turn past its deadline
+  separately, so withdrawing one leaves the others. A sealed round's reminder is
+  a wait of its own and replaces its opening. A paused clock keeps a turn past its deadline
   while the player can still move. For other news the latest of each kind is kept.
 - Each distinct wait can trigger a signal. For other news, once told of a kind, they hear no more of
   it until they act or the news is stale. What comes meanwhile waits and goes then if still fresh.

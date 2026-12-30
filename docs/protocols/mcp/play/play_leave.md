@@ -6,7 +6,9 @@
 
 Normally `play_join` with the same token brings you back. Set `permanent: true` to leave a private
 world for good. Another player must remain to lead. To return, present a new play invitation issued after you left.
-Use `stepOut` separately for a pause.
+You come back with your name and nothing else: what you owned is nobody's, and what you learned is forgotten.
+You can also send it after an ordinary leave, without coming back first.
+Use `stepOut` separately for a pause. Someone who only watches stops watching.
 
 ## Stepping out while play moves time
 

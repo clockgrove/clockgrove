@@ -109,6 +109,20 @@ export async function takeBack(
   const carried = restored.flatMap(({ effective }) =>
     effective.filter((one) => !there.has(one.id) && !current.has(key(one))),
   );
+  const { rows: ended } = await client.query(
+    `SELECT DISTINCT gone.principal_id AS "principalId", gone.attribution->>'personaId' AS "personaId"
+       FROM clockgrove.journal_events AS gone
+      WHERE (gone.tenant_id, gone.timeline_id) = ($1, $2)
+        AND gone.event_type IN ('VisitorTransition', 'visitor.ended') AND gone.payload ? 'forGood'
+        AND NOT gone.payload ? 'elsewhere'
+        AND NOT EXISTS (SELECT FROM clockgrove.events AS kept
+             WHERE (kept.tenant_id, kept.event_id) = (gone.tenant_id, gone.event_id))
+        AND NOT EXISTS (SELECT FROM clockgrove.events AS back
+             WHERE (back.tenant_id, back.timeline_id, back.principal_id) = ($1, $2, gone.principal_id)
+               AND back.event_type = 'VisitorTransition' AND back.payload->>'kind' = 'joined'
+               AND back.journal_position > gone.journal_position)`,
+    [scope.tenantId, scope.timelineId],
+  );
   const lost = [...closed.filter(({ id }) => !there.has(id)), ...carried];
   const taken = {
     acts,
@@ -118,6 +132,12 @@ export async function takeBack(
     engine,
     wallTime: BigInt(wallTime),
     closures: lost,
+    ...(ended.length && {
+      ended: (ended as { principalId: string; personaId: string }[]).map((one) => ({
+        principalId: decodeOpaqueId(one.principalId, "PrincipalId"),
+        personaId: decodeOpaqueId(one.personaId, "WorldPersonaId"),
+      })),
+    }),
   };
   return {
     takenBack: { ...before, ...taken, reached, ...(line !== undefined && { line }) },
@@ -312,37 +332,39 @@ export async function mayUndo(
 
 /**
  * The undo someone asks this world's players to agree to, if there is one, as the caller may see it:
- * without who asks when the act was given in secret.
+ * without who asks when the act was given in secret; and the restart that waits for the caller's yes.
  */
-export async function readAskedUndo(
+export async function readQuestions(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
   scope: { readonly worldId: string; readonly timelineId: string; readonly spaceId?: string },
-): Promise<
-  | {
-      readonly undoId: string;
-      readonly askedBy?: string;
-      readonly saved?: true;
-      readonly needsYou: boolean;
-    }
-  | undefined
-> {
-  const { rows } = await withClientTransaction(client, { authorization }, () =>
-    client.query("SELECT * FROM clockgrove.asked_undo($1, $2, $3)", [
-      scope.worldId,
-      scope.timelineId,
-      scope.spaceId,
-    ]),
-  );
-  const row = rows[0] as
+): Promise<{
+  readonly undo?: {
+    readonly undoId: string;
+    readonly askedBy?: string;
+    readonly saved?: true;
+    readonly needsYou: boolean;
+  };
+  readonly restart?: { readonly askedBy?: string };
+}> {
+  const at = [scope.worldId, scope.timelineId, scope.spaceId];
+  const [undos, restarts] = await withClientTransaction(client, { authorization }, async () => [
+    (await client.query("SELECT * FROM clockgrove.asked_undo($1, $2, $3)", at)).rows,
+    (await client.query("SELECT asked_by FROM clockgrove.asked_restart($1, $2, $3)", at)).rows,
+  ]);
+  const restart = restarts?.[0] as { asked_by: string | null } | undefined;
+  const row = undos?.[0] as
     | { undo_id: string; asked_by: string | null; saved: boolean; needs_you: boolean }
     | undefined;
-  return (
-    row && {
-      undoId: row.undo_id,
-      ...(row.saved && { saved: true as const }),
-      ...(row.asked_by !== null && { askedBy: row.asked_by }),
-      needsYou: row.needs_you,
-    }
-  );
+  return {
+    ...(row && {
+      undo: {
+        undoId: row.undo_id,
+        ...(row.saved && { saved: true as const }),
+        ...(row.asked_by !== null && { askedBy: row.asked_by }),
+        needsYou: row.needs_you,
+      },
+    }),
+    ...(restart && { restart: restart.asked_by === null ? {} : { askedBy: restart.asked_by } }),
+  };
 }

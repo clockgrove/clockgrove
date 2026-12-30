@@ -1,6 +1,7 @@
 import {
   decodeOpaqueId,
   type EventId,
+  encodeCanonicalNodeJson,
   type ObjectId,
   type PrincipalId,
   type SpaceId,
@@ -24,6 +25,7 @@ import {
   replayVisitorRefereeStrike,
   requestSuccessorIntent,
   resolveVisitorTarget,
+  sha256Hex,
   usableProperty,
   type VisitorMap,
   type VisitorObserver,
@@ -39,6 +41,7 @@ import {
 } from "@clockgrove/kernel";
 import { computePayloadHash } from "../../journal-verification.js";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
+import type { WorldCommandAppend } from "../../world-command/types.js";
 import { heldBy, refused, settling, type VisitorAct, withPerceptions } from "../act.js";
 import { causedEvents } from "../causing.js";
 import { confirmationOf, confirming } from "../confirming.js";
@@ -60,6 +63,8 @@ import { HELD_WORDS_ID, joined } from "../reading.js";
 import { tooTired, worked } from "../working.js";
 
 export const VISITOR_REFEREE = "visitor.referee";
+/** Refuses an attempt sent `unless` its options are the ones named: the model is not asked. */
+export const OPTIONS_UNCHANGED = "options-unchanged";
 
 declare module "../family.js" {
   interface VisitorFamilies {
@@ -72,6 +77,8 @@ declare module "../family.js" {
         readonly targetId?: ObjectId;
       };
       readonly confirmCommandId?: string;
+      /** Asks only when the options differ from these (`optionsOf`): the act chosen on them was refused. */
+      readonly unless?: string;
     };
   }
 }
@@ -279,10 +286,26 @@ export function prepareVisitorReferee(
       ...(menu && { menu }),
     },
     ...(pair && { pair }),
+    ...(eligible && { effects: eligible.offers }),
     timelineId,
     partitionId,
     revision,
   } as const;
+}
+
+/**
+ * What the player could do when the request was prepared, as one digest. How things look and who has
+ * acted since are left out: a ruling holds until an act or effect it was picked from changes.
+ */
+function optionsOf({ request, pair, effects }: Prepared): string {
+  const { spaceId, offers = [], menu } = request;
+  const listed = [
+    ...(effects ?? offers),
+    ...(menu?.acts ?? []).map(({ hint: _, ...act }) => act),
+  ].map((option) => encodeCanonicalNodeJson(option));
+  return sha256Hex(
+    new TextEncoder().encode(encodeCanonicalNodeJson([spaceId, pair ?? null, listed.sort()])),
+  );
 }
 
 /** The private record of one ruling: the words, what was chosen for them, and the call's receipt. */
@@ -507,18 +530,10 @@ export function settleVisitorReferee(
         simulationTime: state.simulationTime.toString(),
       },
     }) as const;
-  // A mark or find can be checked against this head. Keep the original fence for
-  // other proposals, in particular destructive ones.
   const later = state.revision !== prepared.revision;
-  const proposed = reply.status === "completed" && reply.value.proposal;
-  const recheck =
-    proposed &&
-    typeof proposed === "object" &&
-    "kind" in proposed &&
-    (proposed.kind === "mark" || proposed.kind === "found");
-  if (recheck && visitor.spaceId && visitor.spaceId !== request.spaceId)
+  if (visitor.spaceId && visitor.spaceId !== request.spaceId)
     return unchanged("You are no longer in the place where you tried that.", "unknown-target");
-  if (visitor.spaceId !== request.spaceId || (later && !recheck))
+  if (visitor.spaceId !== request.spaceId)
     return unchanged("The scene changed before the action could take effect.", undefined, true);
   const notOffered = () => unchanged("That change was not offered to the referee.", "not-offered");
   if (reply.status === "failed") {
@@ -782,24 +797,25 @@ const unavailable = {
   reason: "The referee is unavailable for this action.",
 };
 
-/** Finds what the visitor names and leaves the attempt to the referee, or says why it can't. */
-function prepare(
+/** Finds what the visitor names and all they could do with it now, or says why it can't be asked. */
+function preparing(
   act: VisitorAct,
   context: Context,
   { action, toolId, targetId, onlyNamed }: Hints & { action: string },
-) {
+): { readonly prepared: Prepared } | { readonly refusal: WorldCommandAppend } {
+  const no = (refusal: { code: string; reason: string }) => ({ refusal: refused(refusal) });
   const resolve = (operand: ObjectId) =>
     resolveVisitorTarget(context.policy, context.current, act, operand);
   const tool = toolId && resolve(toolId);
   const target = targetId && resolve(targetId);
-  if (target && !target.ok && target.code === "group") return refused(target);
-  if (tool && !tool.ok && tool.code === "group") return refused(tool);
-  if (!act.referee) return refused(toolId || targetId ? unavailable : off);
-  if (tool && !tool.ok) return refused(tool);
-  if (target && !target.ok) return refused(target);
+  if (target && !target.ok && target.code === "group") return no(target);
+  if (tool && !tool.ok && tool.code === "group") return no(tool);
+  if (!act.referee) return no(toolId || targetId ? unavailable : off);
+  if (tool && !tool.ok) return no(tool);
+  if (target && !target.ok) return no(target);
   const { alias, words } = act.referee;
   const alone = toolId === undefined && targetId === undefined;
-  if (alone && !words) return refused(off);
+  if (alone && !words) return no(off);
   const scene = alone && words && visitorScene(act, action, words.around);
   const prepared = prepareVisitorReferee(
     context,
@@ -812,15 +828,52 @@ function prepare(
     scene ? wordsMenu(scene) : undefined,
   );
   if (!prepared.ok)
-    return refused({
+    return no({
       code: "code" in prepared ? prepared.code : "invalid-input",
       reason: prepared.reason,
     });
+  return { prepared };
+}
+
+const again = {
+  code: "scene-changed",
+  reason:
+    "What you could do here changed before that was decided, so nothing happened. Look again.",
+};
+
+/** Whether what the player could do has changed since `asked`. */
+function changedSince(
+  act: VisitorAct,
+  context: Context,
+  named: Hints & { action: string },
+  asked: Prepared,
+) {
+  // With no referee nothing can be asked again: the acts' own rules judge the ruling.
+  if (!act.referee) return false;
+  const now = preparing(act, context, named);
+  return "refusal" in now || optionsOf(now.prepared) !== optionsOf(asked);
+}
+
+/** Leaves the attempt to the referee, or says why it can't. */
+function ask(
+  act: VisitorAct,
+  context: Context,
+  named: Hints & { action: string },
+  unless: string | undefined,
+) {
+  const found = preparing(act, context, named);
+  if ("refusal" in found) return found.refusal;
+  const { prepared } = found;
+  if (unless === optionsOf(prepared))
+    return {
+      ...refused({ code: OPTIONS_UNCHANGED, reason: "Nothing you could do has changed." }),
+      visitorDenial: "policy-denied",
+    };
   const { offers, menu } = prepared.request;
   if (offers?.length === 0 && !menu?.acts.length)
     return {
       ...refused({
-        code: onlyNamed ? "invalid_output" : "no-effect",
+        code: named.onlyNamed ? "invalid_output" : "no-effect",
         reason: "That action has no supported effect here.",
       }),
       visitorDenial: "policy-denied",
@@ -828,7 +881,7 @@ function prepare(
   throw new RefereePrepared(
     prepared,
     act.spaceId,
-    act.referee.held !== undefined || words?.held !== undefined,
+    act.referee?.held !== undefined || act.referee?.words?.held !== undefined,
   );
 }
 
@@ -840,7 +893,19 @@ const REFEREE_FIELDS = [
   "targetId",
   "onlyNamed",
   "confirmCommandId",
+  "unless",
 ];
+
+/** Whether a saved ruling is this player's own, made in this part of the world. */
+function asksFor({ current: { state }, visitor }: Context, { request, ...at }: Prepared) {
+  return (
+    request.principalId === visitor.principalId &&
+    request.personaId === visitor.personaId &&
+    request.worldId === state.worldId &&
+    at.timelineId === state.timelineId &&
+    at.partitionId === state.partitionId
+  );
+}
 
 function perceived(event: Omit<RecordedVisitorEvent, "type">): PerceiveRecorded {
   const { effect, deed } = event.payload as VisitorRefereePayload;
@@ -874,7 +939,8 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
         (payload.onlyNamed !== true || !("toolId" in payload || "targetId" in payload))) ||
       (held === undefined
         ? !validSpeechText(action)
-        : typeof held !== "string" || !HELD_WORDS_ID.test(held) || "action" in payload)
+        : typeof held !== "string" || !HELD_WORDS_ID.test(held) || "action" in payload) ||
+      ("unless" in payload && typeof payload.unless !== "string")
     )
       return undefined;
     const referee = {
@@ -883,12 +949,16 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
       ...("toolId" in payload && { toolId: decodeOpaqueId(payload.toolId, "ObjectId") }),
       ...("targetId" in payload && { targetId: decodeOpaqueId(payload.targetId, "ObjectId") }),
     };
-    return joined({ referee, ...confirmation });
+    return joined({
+      referee,
+      ...confirmation,
+      ...("unless" in payload && { unless: payload.unless as string }),
+    });
   },
   // Its own strikes and finds are ruled by this step itself, beside the acts the others offer.
   offers: offersFrom(() => []),
-  run(act, { referee: named, confirmCommandId }) {
-    const { spaceId, commandId } = act;
+  run(act, { referee: named, confirmCommandId, unless }) {
+    const { commandId } = act;
     const action = named.action ?? act.referee?.held ?? act.referee?.words?.held;
     if (action === undefined) return refused(act.referee?.words ? unavailable : off);
     const decision = act.locked.refereeDecision;
@@ -920,14 +990,19 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     };
     const referee = { ...named, action };
     const confirmed = confirmCommandId !== undefined;
-    const confirm = confirming(act, referee, confirmed);
-    if (!confirm.matches() || (confirmed && !decision))
-      return { ...confirm.mismatch(), referee: undecided() };
+    const mismatch = () => ({
+      ...refused({
+        code: "invalid-input",
+        reason: "This confirmation does not match the warned act.",
+      }),
+      referee: undecided(),
+    });
+    if (confirmed && !(decision && asksFor(context, decision.prepared))) return mismatch();
     if (!decision) {
       // Words alone may ask for what is no work, so only a strike at something named is one yet.
       const tired =
         (referee.toolId ?? referee.targetId) !== undefined && tooTired(act, actingHolder(act));
-      return { ...(tired || prepare(act, context, referee)), referee: undecided() };
+      return { ...(tired || ask(act, context, referee, unless)), referee: undecided() };
     }
     const { answer } = decision;
     if (!answer.ok) {
@@ -951,8 +1026,26 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     const { request } = decision.prepared;
     const prepared = { ...decision.prepared, request: { ...request, action } };
     const chosen = chosenOf(prepared, reply);
-    // An act chosen for another room is not one for this room: that settles as a changed scene.
-    if (chosen === "none" || (chosen && spaceId === prepared.request.spaceId)) {
+    const askAgain = (): WorldCommandAppend => {
+      const picked = pickedOf(prepared.request.menu, reply);
+      return {
+        ...refused(again),
+        visitorDenial: "policy-denied",
+        referee: {
+          ...askedOf(prepared, reply),
+          ...(picked
+            ? { chosen: picked.act }
+            : { interpreted: interpretation(context.policy, prepared, reply) }),
+        },
+      };
+    };
+    const changed = () => changedSince(act, context, referee, prepared);
+    // A confirmed act stands or falls by its warned effect alone, compared once that is known.
+    if (!confirmed && reply.status === "completed" && changed()) {
+      verifyReply(context, prepared, reply);
+      return askAgain();
+    }
+    if (chosen) {
       verifyReply(context, prepared, reply);
       const { menu } = prepared.request;
       const evidence: RefereeEvidence = askedOf(prepared, reply);
@@ -972,7 +1065,7 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
       // choice is recorded: it changes nothing and says nothing in the world.
       return {
         ...act.append(VISITOR_REFEREE, null, {
-          receipt: { chosen },
+          receipt: { chosen, refereeOptions: optionsOf(prepared) },
         }),
         referee: { ...evidence, chosen: chosen.act },
         takesNoTime: true,
@@ -989,7 +1082,6 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
           ? { kind: "discovery", senses: discoverySenses(act.policy, discovery.objectId) }
           : undefined,
     );
-    if (denial) return { ...denial, referee: settled.evidence };
     const support = transition?.condition?.broken
       ? afterSupportChange(
           act,
@@ -999,6 +1091,27 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
           transition.targetId,
         )
       : undefined;
+    // The warning holds for these words, this effect on this thing and what it brings down.
+    const confirm = confirming(
+      act,
+      {
+        referee,
+        ...(transition && {
+          targetId: transition.targetId,
+          killed: transition.killed === true,
+          broken: transition.condition?.broken === true,
+        }),
+        falls: support?.ok
+          ? support.notices
+              .filter(({ change }) => change.to === "fallen")
+              .map(({ change }) => change.objectId)
+          : [],
+      },
+      confirmed,
+      { anyScene: true },
+    );
+    if (confirmed && !(transition && confirm.matches())) return changed() ? askAgain() : mismatch();
+    if (denial) return { ...denial, referee: settled.evidence };
     if (support && !support.ok) return { ...refused(support), referee: settled.evidence };
     const person = actingHolder(act);
     if (transition) {
