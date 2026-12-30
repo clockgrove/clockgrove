@@ -172,6 +172,8 @@ it.each(["rollback", "failed disposable deploy"])(
               const prepare = (change: string) =>
                 prepareDatabase({ source, destination, change, phase, work: root, migrationEnv });
               const stale = new Client({ connectionString: connection("clockgrove_admin") });
+              const candidate = new Client({ connectionString: primary.toString() });
+              await candidate.connect();
               await stale.connect();
               try {
                 const pid = (await stale.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
@@ -236,10 +238,12 @@ it.each(["rollback", "failed disposable deploy"])(
                     { version: "earlier" },
                     async () => {
                       expect(await sql(`SELECT cardinality(pg_blocking_pids(${pid}))`)).toBe("0");
+                      await expect(candidate.query(write)).rejects.toMatchObject({ code: "25006" });
                       await expect(queued).resolves.toMatchObject({ code: "25006" });
                     },
                     async () => {},
                     lock,
+                    destination,
                   );
                 });
                 await expect(stale.query(write)).rejects.toMatchObject({ code: "25006" });
@@ -269,6 +273,9 @@ it.each(["rollback", "failed disposable deploy"])(
                       deploy.activateRelease(
                         { version: "earlier" },
                         async () => {
+                          await expect(candidate.query(write)).rejects.toMatchObject({
+                            code: "25006",
+                          });
                           throw new Error("routing");
                         },
                         async () => {
@@ -282,13 +289,16 @@ it.each(["rollback", "failed disposable deploy"])(
                             if (failure === "commit response") throw new Error(failure);
                           },
                         },
+                        failure === "routing" ? destination : undefined,
                       ),
                     ).rejects.toThrow(failure);
                     expect(restored).toBe(failure === "routing");
                     expect((await stale.query(write)).rowCount).toBe(1);
                   });
                 }
+                await expect(candidate.query(write)).rejects.toMatchObject({ code: "25006" });
               } finally {
+                await candidate.end();
                 await stale.end();
               }
               await sql("COMMENT ON SCHEMA clockgrove IS 'clockgrove baseline sha256:earlier'");
@@ -299,23 +309,39 @@ it.each(["rollback", "failed disposable deploy"])(
                 target: "development",
               });
               expect(change).toBe("recreate");
-              await withReleaseLock(primary.toString(), async () => {
+              await withReleaseLock(primary.toString(), async (lock: unknown) => {
                 await prepare(change);
                 await applyMigrations(tools, migrationEnv);
                 database = destination;
                 const next = await publish("9.0.0");
+                // Prove the new definition can start a game before testing its publication fence.
+                await worker.setOptions(next);
+                await start("9.0.0");
+                await worker.setOptions(earlier);
                 await expect(
                   deploy.activateRelease(
                     { version: "earlier" },
                     async () => {
                       await worker.setOptions(next);
-                      await start("9.0.0");
+                      const writer = new Client({ connectionString: primary.toString() });
+                      await writer.connect();
+                      try {
+                        await expect(
+                          writer.query(
+                            "UPDATE clockgrove_birth.world_start_rules SET worlds_per_person = 2",
+                          ),
+                        ).rejects.toMatchObject({ code: "25006" });
+                      } finally {
+                        await writer.end();
+                      }
                       await phase("routing", "node", ["-e", "process.exit(1)"], {});
                     },
                     async (version: string) => {
                       expect(version).toBe("earlier");
                       await worker.setOptions(earlier);
                     },
+                    lock,
+                    destination,
                   ),
                 ).rejects.toThrow("routing");
               });

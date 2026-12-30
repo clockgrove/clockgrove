@@ -22,7 +22,12 @@ import { recreatedNotice } from "../database/migrate.mjs";
 import { ownedSubprocess } from "../lib/subprocess.mjs";
 import { withProviderIpc } from "../provider-ipc.mjs";
 import { readWorld, readWorldEnvironment } from "../world/repository.mjs";
-import { databaseConnections, prepareDatabase, withReleaseLock } from "./database-release.mjs";
+import {
+  ActivationUnknownError,
+  databaseConnections,
+  prepareDatabase,
+  withReleaseLock,
+} from "./database-release.mjs";
 import {
   assertNoUnrecordedDuplicates,
   assertWorkersDevSubdomain,
@@ -1021,7 +1026,7 @@ export async function deployDatabase({
 }
 // Wrangler may have switched traffic even when its process exits unsuccessfully.
 // Recovery has its own bounded call, including when the forward budget expired.
-export async function activateRelease(previous, publish, restore, lock) {
+export async function activateRelease(previous, publish, restore, lock, destination) {
   const resume = async () => {
     try {
       await lock?.resumeSource();
@@ -1031,7 +1036,9 @@ export async function activateRelease(previous, publish, restore, lock) {
       else output.error("write fence recovery failed; verify serving database");
     }
   };
+  let openCandidate;
   try {
+    if (destination) openCandidate = await lock.fenceCandidate(destination);
     await lock?.retireSource();
   } catch (error) {
     // No traffic has moved. Even an unacknowledged commit needs undoing.
@@ -1041,7 +1048,9 @@ export async function activateRelease(previous, publish, restore, lock) {
   try {
     await publish();
     await lock?.markRetired();
+    await openCandidate?.();
   } catch (error) {
+    if (error instanceof ActivationUnknownError) throw error;
     if (previous) {
       await restore(previous.version);
       await resume();
@@ -1445,6 +1454,7 @@ export async function runDeployment() {
             output.log(`restored Worker version ${version}`);
           },
           lock,
+          switchDatabase ? destination : undefined,
         );
         result.status = "passed";
       };
@@ -1455,7 +1465,7 @@ export async function runDeployment() {
           try {
             await release(lock);
           } catch (error) {
-            await undoRotation?.();
+            if (!(error instanceof ActivationUnknownError)) await undoRotation?.();
             throw error;
           }
         },

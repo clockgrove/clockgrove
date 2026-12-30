@@ -49,17 +49,22 @@ export async function prepareDatabase({ source, destination, change, phase, work
 
 // Give a transient disconnect two more connections. Keep exclusive lock queues
 // short for readers and let PostgreSQL cancel before the client gives up.
+function recoveryClient(connectionString) {
+  const recovery = new Client({
+    connectionString,
+    connectionTimeoutMillis: 5000,
+    query_timeout: 5000,
+    statement_timeout: 4000,
+    lock_timeout: 500,
+  });
+  recovery.on("error", () => {});
+  return recovery;
+}
+
 async function removeFence(connectionString, source, report) {
   const attempts = 3;
   for (let attempt = 1; attempt <= attempts; attempt++) {
-    const recovery = new Client({
-      connectionString,
-      connectionTimeoutMillis: 5000,
-      query_timeout: 5000,
-      statement_timeout: 4000,
-      lock_timeout: 500,
-    });
-    recovery.on("error", () => {});
+    const recovery = recoveryClient(connectionString);
     try {
       await recovery.connect();
       // Serialize with an in-flight COMMIT before looking up its function.
@@ -82,6 +87,51 @@ async function removeFence(connectionString, source, report) {
   }
 }
 
+export class ActivationUnknownError extends Error {}
+
+async function installFence(client, temporary) {
+  const allowAfterDisconnect = temporary
+    ? `IF pg_catalog.pg_try_advisory_xact_lock_shared(pg_catalog.hashtext('clockgrove.retire')) THEN
+         RETURN NULL;
+       END IF;`
+    : "";
+  await client.query(`CREATE FUNCTION clockgrove.reject_retired_write() RETURNS trigger
+  LANGUAGE plpgsql AS $body$
+  BEGIN
+    ${allowAfterDisconnect}
+    RAISE EXCEPTION 'database retired by deployment' USING ERRCODE = '25006';
+  END $body$;
+  REVOKE ALL ON FUNCTION clockgrove.reject_retired_write() FROM PUBLIC;
+  DO $freeze$
+  DECLARE item record;
+  BEGIN
+    FOR item IN SELECT schemaname, tablename FROM pg_tables
+        WHERE schemaname ~ '^clockgrove(_.*)?$' ORDER BY schemaname, tablename LOOP
+      EXECUTE format('LOCK TABLE %I.%I IN SHARE ROW EXCLUSIVE MODE NOWAIT',
+                     item.schemaname,item.tablename);
+      EXECUTE format('CREATE TRIGGER reject_retired_write BEFORE INSERT OR UPDATE OR DELETE OR TRUNCATE
+                      ON %I.%I FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_retired_write()',
+                     item.schemaname,item.tablename);
+    END LOOP;
+  END $freeze$`);
+}
+
+// Both the opener and a fresh observer take this lock. A lost COMMIT
+// response must never send traffic back after candidate writes were possible.
+async function candidateTransaction(connectionString, operation) {
+  const client = recoveryClient(connectionString);
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('clockgrove.retire'))");
+    const result = await operation(client);
+    assert.equal((await client.query("COMMIT")).command, "COMMIT");
+    return result;
+  } finally {
+    await client.end().catch(() => {});
+  }
+}
+
 export async function withReleaseLock(connectionString, operation, report = console.error) {
   // The cross-deploy lock always lives in the primary database. The table
   // locks must follow the live binding, which can point to either database.
@@ -100,6 +150,29 @@ export async function withReleaseLock(connectionString, operation, report = cons
     );
     assert(result.rows[0].acquired, "another release holds the database");
     return await operation({
+      async fenceCandidate(database) {
+        const owner = databaseConnections({ owner: connectionString }, database).owner;
+        await candidateTransaction(owner, (client) => installFence(client, false));
+        return async () => {
+          try {
+            await candidateTransaction(owner, (client) =>
+              client.query("DROP FUNCTION clockgrove.reject_retired_write() CASCADE"),
+            );
+          } catch (error) {
+            const closed = await candidateTransaction(owner, async (client) => {
+              const result = await client.query(
+                "SELECT to_regprocedure('clockgrove.reject_retired_write()') IS NOT NULL AS closed",
+              );
+              return result.rows[0].closed;
+            }).catch(() => {
+              throw new ActivationUnknownError(
+                `verify write access on database ${database} before recovery`,
+              );
+            });
+            if (closed) throw error;
+          }
+        };
+      },
       async freeze(source) {
         frozenSource = source;
         const sourceConnection = databaseConnections({ owner: connectionString }, source).owner;
@@ -112,27 +185,7 @@ export async function withReleaseLock(connectionString, operation, report = cons
         await writer.query("SELECT pg_advisory_lock(hashtext('clockgrove.retire'))");
         // Stage the fence before anyone queues behind our locks. pg_dump sees
         // only committed objects, so the candidate never inherits the triggers.
-        await writer.query(`CREATE FUNCTION clockgrove.reject_retired_write() RETURNS trigger
-          LANGUAGE plpgsql AS $body$
-          BEGIN
-            IF pg_catalog.pg_try_advisory_xact_lock_shared(pg_catalog.hashtext('clockgrove.retire')) THEN
-              RETURN NULL;
-            END IF;
-            RAISE EXCEPTION 'database retired by deployment' USING ERRCODE = '25006';
-          END $body$;
-          REVOKE ALL ON FUNCTION clockgrove.reject_retired_write() FROM PUBLIC;
-          DO $freeze$
-          DECLARE item record;
-          BEGIN
-            FOR item IN SELECT schemaname, tablename FROM pg_tables
-                WHERE schemaname ~ '^clockgrove(_.*)?$' ORDER BY schemaname, tablename LOOP
-              EXECUTE format('LOCK TABLE %I.%I IN SHARE ROW EXCLUSIVE MODE NOWAIT',
-                             item.schemaname,item.tablename);
-              EXECUTE format('CREATE TRIGGER reject_retired_write BEFORE INSERT OR UPDATE OR DELETE OR TRUNCATE
-                              ON %I.%I FOR EACH STATEMENT EXECUTE FUNCTION clockgrove.reject_retired_write()',
-                             item.schemaname,item.tablename);
-            END LOOP;
-          END $freeze$`);
+        await installFence(writer, true);
       },
       // Expose the triggers while the session still owns the exclusive lock.
       // If this session dies before publication, writers can share the lock.
