@@ -217,3 +217,29 @@ it("a street scuffle ends with flight and surrender instead of wiping out either
   });
   expect(here(done.state).choices).toEqual([]);
 });
+
+it("bounds clash suggestions while allowing an unlisted pair and orders", async () => {
+  const orders = Array.from({ length: 8 }, (_, i) => ({ ...stand, id: `hold-${i}` }));
+  const { state, here } = await encounter(
+    {
+      id: "field",
+      left: { kind: "guard", orders },
+      right: { kind: "rider", orders },
+    },
+    [
+      ["spent", "guard", 1],
+      ["red", "guard", 25],
+      ["blue", "rider", 22],
+      ["grey", "rider", 15],
+    ],
+  );
+  const scene = here(state);
+  expect(scene.choices).toHaveLength(64);
+  expect(scene.choices.every((c) => c.left === "red" && c.right === "blue")).toBe(true);
+  const id = JSON.stringify(["field", "red", "grey", "hold-7", "hold-7"]);
+  expect(scene.prepare(id)).toMatchObject({
+    ok: true,
+    says: expect.stringContaining("losses 3 (stand) and 5 (stand)"),
+  });
+  expect(scene.commit(id).right).toMatchObject({ objectId: "grey", quantity: 5, order: "hold-7" });
+});

@@ -162,7 +162,9 @@ Wipeout empties a placed amount or removes a made one. At or below `retreat.atMo
 can `flee` (break contact in this space) or `surrender` (leave combat everywhere).
 Each outcome adjusts the opposing group's supplies by `opponentSupplies` alongside its order.
 
-Send the offered `{kind:"amount-clash", id}` through `visitor.commons`. A fixed pair with
+A look suggests the first 64 eligible combinations across all rules in rule, group and order sequence.
+You can also request any other eligible combination directly using the same id format.
+Send the `{kind:"amount-clash", id}` through `visitor.commons`. A fixed pair with
 one order each uses the rule id. Other choices use a JSON array encoded as a string containing
 the rule id, both public object handles and both order ids in left-to-right order. Rule ids cannot start
 with `[`. The offer and confirmation warning give the outcomes. Repeat the same action with
