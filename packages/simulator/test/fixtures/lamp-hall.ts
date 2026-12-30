@@ -198,13 +198,16 @@ export async function buildLampHallSource(options: FixtureOptions = {}): Promise
   return { manifest, resources, dependencyArtifacts: [] };
 }
 
-/** Same facts, different incidental order: every manifest list but seedCommands, and the inventory. */
+/** Lists whose order the format fixes: commands run in turn, the others must be sorted. */
+const ORDERED = ["seedCommands", "facts", "materialClasses", "elementClasses"];
+
+/** Same facts, different incidental order: every manifest list not in ORDERED, and the inventory. */
 export function reorderSource(source: FixtureSource): FixtureSource {
   const manifest: Json = {};
   for (const key of Object.keys(source.manifest).reverse()) {
     const value = source.manifest[key];
     manifest[key] =
-      Array.isArray(value) && key !== "seedCommands" ? structuredClone(value).reverse() : value;
+      Array.isArray(value) && !ORDERED.includes(key) ? structuredClone(value).reverse() : value;
   }
   const resources: Record<string, Uint8Array> = {};
   for (const key of Object.keys(source.resources).reverse())

@@ -1,13 +1,17 @@
 import { loopbackTransport, type SceneProjection, SceneProjectionClient } from "@clockgrove/client";
 import { movementCompletionTime } from "@clockgrove/domain";
-import { createInMemoryWorldHost, SCENARIO_LIMITS, seedGenesis } from "@clockgrove/simulator";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
+import { seedGenesis } from "../../../packages/simulator/src/genesis.js";
+import { createInMemoryWorldHost } from "../../../packages/simulator/src/host.js";
 import type { ScenarioRun } from "../../../packages/simulator/src/scenario/bundle.js";
 import {
   evaluateAssertion,
   evaluateEquivalence,
 } from "../../../packages/simulator/src/scenario/compare.js";
-import { decodeScenario } from "../../../packages/simulator/src/scenario/document.js";
+import {
+  decodeScenario,
+  SCENARIO_LIMITS,
+} from "../../../packages/simulator/src/scenario/document.js";
 import type { Cue, Feedback, GameTarget, TargetPack } from "./target.js";
 
 const sha256 = async (bytes: Uint8Array) =>
