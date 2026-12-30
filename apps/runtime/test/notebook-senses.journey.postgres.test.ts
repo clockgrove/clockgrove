@@ -34,7 +34,7 @@ it("keeps what a player finds, hears and brings about, and nothing from another 
       notebook: true,
       spaces: spaces.map((room) => (room.id === "beacon.hall" ? { ...room, dark: true } : room)),
       entities: entities.map((item) => {
-        if (item.id === "beacon.hammer") return { ...item, light: true };
+        if (item.id === "beacon.hammer") return { ...item, light: { flame: true, heat: true } };
         return item.id === "beacon.axe-01"
           ? { ...item, discoverBy: "touch", group: "driftwood" }
           : item;
@@ -62,6 +62,7 @@ it("keeps what a player finds, hears and brings about, and nothing from another 
     "You come into Darkness. It is too dark to see.",
     "You listen. Mice scratch in the wall.",
     "You find: Axe, Larder, Cistern, Hammer, Desk, Chair, Chest, Glass.",
+    "Light reaches you now.",
     "The scratching stops.",
     "The tool left a mark on the target.",
     "You come into Chart gallery. A brass rail holds old charts flat against the sea breeze. You see: Pilot.",
@@ -85,7 +86,7 @@ it("lets a watcher see an emote by a player's held lamp", async ({ onTestFinishe
     policy: ({ spaces, entities }) => ({
       spaces: spaces.map((room) => (room.id === "beacon.hall" ? { ...room, dark: true } : room)),
       entities: entities.map((item) =>
-        item.id === "beacon.hammer" ? { ...item, light: true } : item,
+        item.id === "beacon.hammer" ? { ...item, light: { flame: true, heat: true } } : item,
       ),
     }),
     refereeScript: {

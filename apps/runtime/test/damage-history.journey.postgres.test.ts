@@ -55,7 +55,9 @@ it("traces damage only as far as the player knows it", async ({ onTestFinished }
             ? { ...room, dark: true, exits: room.exits.map((exit) => ({ ...exit, lit: true })) }
             : room,
         ),
-        entities: entities.map((item) => (item.id === toolId ? { ...item, light: true } : item)),
+        entities: entities.map((item) =>
+          item.id === toolId ? { ...item, light: { flame: true, heat: true } } : item,
+        ),
         livingOnly: true,
         fire: true,
         maximumPlayers: 4,
@@ -172,6 +174,7 @@ it("traces damage only as far as the player knows it", async ({ onTestFinished }
       expect((await history(friend.token, board)).changes).toEqual([]);
       const fallen = await history(starter.token, desk);
       expect(fallen.changes.map((c: { to: string }) => c.to)).toEqual([
+        "warm",
         "cracked",
         "whole",
         "cracked",
@@ -187,7 +190,8 @@ it("traces damage only as far as the player knows it", async ({ onTestFinished }
         tool: toolId,
       });
       expect((await history(starter.token, chest)).changes).toEqual([
-        ...fallen.changes,
+        { ...fallen.changes[0], thing: chest },
+        ...fallen.changes.slice(1),
         expect.objectContaining({ thing: chest, after: desk, to: "fallen" }),
       ]);
       expect((await history(token, board)).changes.at(-1)).toMatchObject({
@@ -204,9 +208,18 @@ it("traces damage only as far as the player knows it", async ({ onTestFinished }
         (await history(starter.token, board)).changes,
       );
       const personal = await history(friend.token);
-      expect(personal.changes.filter((c: { thing: string }) => c.thing === chair)).toEqual(
-        (await history(friend.token, board)).changes,
-      );
+      expect(personal.changes.filter((c: { thing: string }) => c.thing === chair)).toEqual([
+        {
+          kind: "change",
+          thing: chair,
+          act: "exposure",
+          how: "heat",
+          from: "cold",
+          to: "warm",
+          cause: expect.stringMatching(/^perceived:[0-9a-f]{64}$/u),
+        },
+        ...(await history(friend.token, board)).changes,
+      ]);
       expect(personal.changes).not.toContainEqual(expect.objectContaining({ how: "collapse" }));
       const all = await history(starter.token);
       expect(all.changes).toContainEqual(expect.objectContaining({ how: "burned", to: "ash" }));

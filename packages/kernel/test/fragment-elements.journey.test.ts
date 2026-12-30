@@ -42,7 +42,7 @@ const policy: InstalledMap = {
   spaces: [{ ...describe("zone"), exits: [] }],
   spaceDefinitions: [],
   entities: [
-    { ...describe(hammer), toolUses: ["consume"] },
+    { ...describe(hammer), light: { flame: true, heat: true }, toolUses: ["consume"] },
     { ...describe(jug), visitorUses: ["consume"], targetUses: ["consume"] },
   ],
   facts,

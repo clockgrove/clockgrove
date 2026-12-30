@@ -24,13 +24,16 @@ it("warns of danger through play and undoes the confirmed fall alone and with fr
     undefined,
     {
       time: "play",
+      facts: [{ subject: "beacon.hall", fact: "sky", value: "covered" }],
       policy: ({ entities, spaces }) => ({
         spaces: spaces.map((room) => (room.id === gallery ? { ...room, dark: true } : room)),
         // Finish care before the first point of passive healing.
         actLengths: { care: 1 },
         carrying: true,
         harm: true,
-        entities: entities.map((item) => (item.id === hammer ? { ...item, light: true } : item)),
+        entities: entities.map((item) =>
+          item.id === hammer ? { ...item, light: { flame: true, heat: true } } : item,
+        ),
         playerNeeds: {
           dangers: [
             {

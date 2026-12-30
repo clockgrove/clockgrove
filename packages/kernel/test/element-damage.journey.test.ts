@@ -34,7 +34,10 @@ const facts = names.flatMap((subject) => [
   },
 ]);
 const map = {
-  entities: names.map(description),
+  entities: names.map((id) => ({
+    ...description(id),
+    ...(id === "lamp" && { light: { flame: true, heat: true } }),
+  })),
   spaces: [{ ...description("zone"), exits: [] }],
   entrySpaceId: "zone",
   spaceDefinitions: [],

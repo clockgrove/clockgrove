@@ -99,7 +99,7 @@ function states(
     if (element || policy.fire) tell("ash", ["ash"], status.ash ? "ash" : undefined, status.ash);
     if (view && status.ash) return { facts, vocabulary };
     if (item.light) {
-      const lit = status.burning ? "lit" : "unlit";
+      const lit = status.lit ? "lit" : "unlit";
       tell("lit", ["lit", "unlit"], lit, `It is ${lit}.`);
     }
     if (item.light || element || policy.fire || status.burning)
@@ -130,7 +130,12 @@ function states(
     }
     if (!other && item.light && thing.resource?.capacity) {
       const fuel = level(thing.resource.quantity, thing.resource.capacity);
-      tell("fuel", levels, fuel, `Its fuel supply is ${fuel}.`);
+      tell(
+        "fuel",
+        levels,
+        fuel,
+        item.light.flame ? `Its fuel supply is ${fuel}.` : `Its supply is ${fuel}.`,
+      );
     }
   }
   const kind = amountKind(policy, thing.resource?.kind);

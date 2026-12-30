@@ -1,5 +1,6 @@
 import type { SpaceId } from "@clockgrove/contracts";
 import type { EnvironmentPolicy, WorldState } from "@clockgrove/domain";
+import { ambientDark } from "./light.js";
 import { type CarryingMap, visitorFactRecord } from "./loads.js";
 import type { VisitorMap } from "./map.js";
 import { factInWords } from "./plain-facts.js";
@@ -12,7 +13,7 @@ function exposure(policy: CarryingMap, state: WorldState, id: string) {
   const covered = sky?.value === "covered" || state.elements?.covered?.includes(id);
   const open = !sky?.secret && !covered;
   const room = visitorSpace(policy, id);
-  const phaseLight = open && !room?.dark && !light ? state.environment : undefined;
+  const phaseLight = open && !ambientDark(room, state) && !light ? state.environment : undefined;
   const phase = phaseLight?.phase;
   const phrases = policy.phaseLightWords;
   const words = light?.secret

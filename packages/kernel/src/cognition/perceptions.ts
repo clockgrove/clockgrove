@@ -192,7 +192,9 @@ export function perceptionPolicyOf(
       soundMap: { spaces: visitors.spaces },
       ...passageSenses(visitors),
     }),
-    ...(visitors?.spaces.some((room) => room.exits.some((exit) => exit.way?.covers)) && {
+    ...(visitors?.spaces.some(
+      (room) => room.darkWhen || room.exits.some((exit) => exit.way?.covers),
+    ) && {
       coveredMap: { spaces: visitors.spaces },
     }),
     policyVersion: `${only.id}@${only.version}`,

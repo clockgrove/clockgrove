@@ -218,7 +218,7 @@ it("carries a pack's declared name readings, and only those, in the answer's JSO
       policy: {
         ...policy,
         entities: policy.entities.map((item) =>
-          item.id === "bellwater.key" ? { ...item, light: true } : item,
+          item.id === "bellwater.key" ? { ...item, light: { flame: true, heat: true } } : item,
         ),
         spaceDefinitions: validated.value.spaces,
       },

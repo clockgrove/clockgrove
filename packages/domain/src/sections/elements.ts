@@ -15,6 +15,7 @@ import {
 import { entitiesInside, findEntity, withEntities } from "../entity-list.js";
 import { declare } from "../events/declaration.js";
 import { pourRules, poursSchema } from "../matter.js";
+import { waterSensitiveLight } from "../people.js";
 import type { WorldSection } from "../section.js";
 import { validateOwnedPart } from "../state-checks.js";
 import type { WorldEntity, WorldState } from "../world.js";
@@ -149,12 +150,13 @@ function burnAway(state: WorldState, changes: readonly ElementChange[]) {
   const { entities } = state;
   const updates = new Map<string, WorldEntity>();
   for (const change of changes) {
-    if (change.kind !== "burned") continue;
+    if (change.kind !== "burned" && change.kind !== "put-out") continue;
     const id = change.objectId;
     const fuel = findEntity(entities, id);
-    if (!fuel) continue;
-    const { burning: _, ...ash } = updates.get(id) ?? fuel;
+    if (!fuel || (change.kind === "put-out" && !waterSensitiveLight(fuel))) continue;
+    const { burning: _, light: _light, ...ash } = updates.get(id) ?? fuel;
     updates.set(id, ash);
+    if (change.kind === "put-out") continue;
     let root = fuel;
     while (root.containment?.containerId)
       root = findEntity(entities, root.containment.containerId)!;

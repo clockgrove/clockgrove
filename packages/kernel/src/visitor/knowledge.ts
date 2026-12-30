@@ -1,5 +1,5 @@
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
-import type { VisitedPlace } from "@clockgrove/domain";
+import type { VisitedPlace, WorldEntity } from "@clockgrove/domain";
 import { op, visit } from "./steps.js";
 
 /** Which half of a way between two places this one records; `returns` when the other turned them away. */
@@ -74,6 +74,7 @@ export type VisitorSenseFact =
       readonly personaId: WorldPersonaId;
       readonly objectId: ObjectId;
       readonly burning: boolean;
+      readonly light?: NonNullable<WorldEntity["light"]>;
       readonly asked?: ObjectId;
     };
 

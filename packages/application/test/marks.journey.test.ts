@@ -153,7 +153,7 @@ it("keeps sheltered marks through rain and leaves none under permanent rain", as
 it("names things in sentences with the article each declares, or none", async () => {
   const [lamp, pegs, box] = ["beacon.hammer", "beacon.chest", "beacon.axe-01"] as const;
   const named: Record<string, object> = {
-    [lamp]: { article: "an", name: "hurricane lamp", light: true },
+    [lamp]: { article: "an", name: "hurricane lamp", light: { flame: true, heat: true } },
     [pegs]: { article: "those", name: "pegs" },
     [box]: { proper: true, name: "iBox Blue" },
     "beacon.chair": { group: "sorry stools", discoverBy: "touch" },

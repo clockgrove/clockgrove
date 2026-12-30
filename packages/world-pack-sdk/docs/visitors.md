@@ -66,6 +66,6 @@ Use these fields alongside `entrySpaceId`, `spaces` and `entities`. A path with
 | `entities[].irreversible`, `entities[].irreversibleUses` | [Uses that need confirmation](visitor-policy/uses.md) |
 | `entities[].protected` | [Protection from damage](visitor-policy/games.md#protecting-a-delivery) |
 | `phaseLightWords`, `spaces[].lightWords` | [Wording for local light and time of day](visitor-policy/darkness.md) |
-| `entities[].light`, `spaces[].dark`, `spaces[].lights`, `spaces[].exits[].lit` | [Light sources and travel in darkness](visitor-policy/darkness.md) |
+| `entities[].light`, `spaces[].dark`, `spaces[].darkWhen`, `spaces[].lights`, `spaces[].exits[].lit` | [Light sources and travel in darkness](visitor-policy/darkness.md) |
 | `spaces[].exits[].showsDestination`, `spaces[].exits[].destinationLesson` | Whether the exit shows its destination and which [lesson](visitor-policy/people.md#know-how) reveals it |
 | `spaces[].exits[].requires` | [Conditions for passage](visitor-policy/conditions.md) |

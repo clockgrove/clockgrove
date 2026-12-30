@@ -22,7 +22,9 @@ it("witnesses the last light, a burning fragment and the effects of sun and cold
       fire: true,
       actLengths: { pickup: 0, pour: 0, light: 0, hold: 0 },
       spaces: spaces.map((room) => (room.id === "beacon.hall" ? { ...room, dark: true } : room)),
-      entities: entities.map((item) => (item.id === hammer ? { ...item, light: true } : item)),
+      entities: entities.map((item) =>
+        item.id === hammer ? { ...item, light: { flame: true, heat: true } } : item,
+      ),
     }),
     elementClasses: [{ material: "wood", class: "wood", status: "confirmed" }],
     facts: [

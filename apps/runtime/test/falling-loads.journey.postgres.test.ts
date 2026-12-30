@@ -25,7 +25,9 @@ it("warns before a spoken strike and ignition and tells witnesses what the fire 
     },
     policy: ({ entities }) => ({
       livingOnly: true,
-      entities: entities.map((item) => (item.id === hammer ? { ...item, light: true } : item)),
+      entities: entities.map((item) =>
+        item.id === hammer ? { ...item, light: { flame: true, heat: true } } : item,
+      ),
       fire: true,
       structure: [
         { id: glass, part: "post", bears: 30000 },

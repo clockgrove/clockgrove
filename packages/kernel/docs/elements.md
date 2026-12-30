@@ -39,7 +39,8 @@ mass lost and any spilled contents. The caller owns placement, authorization and
 Genesis takes each non-character object's material from its fact or, if absent, its
 physics. A material fact with an id in the table enables exposure even without a
 classification record. Pack material rows, fire, water, sky, heat, wetness or capacity
-also enable exposure. Physics and classification records alone add no deadlines. The visitor
+also enable exposure. A water-sensitive light schedules exposure even without tracked
+materials. The timed load includes lit objects so rain can put them out. Physics and classification records alone add no deadlines. The visitor
 policy's explicit `fire` enables combustion. The physical header keeps the resulting
 rules, current readings, last integrated time and decision interval. Live places and PostgreSQL
 include the next exposure in the earliest wake even without actor schedules. A timed load includes those things and their

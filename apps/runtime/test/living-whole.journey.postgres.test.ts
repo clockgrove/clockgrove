@@ -13,7 +13,7 @@ const board = `${desk}.piece-1`;
 const names: Record<string, object> = {
   [mallet]: { name: "Hammer" },
   [flask]: { name: "Flask" },
-  [lamp]: { name: "Lamp", light: true },
+  [lamp]: { name: "Lamp", light: { flame: true, heat: true } },
 };
 const wick = { schemaVersion: 1, kind: "oil", objectId: lamp, quantity: 1, change: "use" };
 const wear = { schemaVersion: 1, criticalHealth: 2000, healthRecoveryPerInterval: 0 };

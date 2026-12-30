@@ -340,6 +340,7 @@ interface ScriptedSeeds {
 interface SourceFacts {
   readonly commons?: NonNullable<WorldState["commons"]>;
   readonly fire: boolean;
+  readonly waterSensitiveLights: ReadonlySet<string>;
   readonly firstRounds: ReadonlyMap<string, number>;
   readonly protectedThings: ReadonlySet<string>;
   readonly covers: NonNullable<WorldState["fastenings"]>["braces"];
@@ -365,6 +366,7 @@ function readVisitorFacts(
   | "protectedThings"
   | "known"
   | "fire"
+  | "waterSensitiveLights"
   | "structure"
   | "waters"
   | "latches"
@@ -376,6 +378,7 @@ function readVisitorFacts(
   const firstRounds = new Map<string, number>();
   const protectedThings = new Set<string>();
   let fire = false;
+  const waterSensitiveLights = new Set<string>();
   let covers: SourceFacts["covers"] = [];
   let ties: SourceFacts["ties"];
   let waters: SourceFacts["waters"];
@@ -397,7 +400,10 @@ function readVisitorFacts(
       if (!round.learnFromDrops) firstRounds.set(round.actorId, round.intervalMs);
     structure = visitor.structure ?? structure;
     fire = visitor.fire === true;
-    for (const item of visitor.entities) if (item.protected) protectedThings.add(item.id);
+    for (const item of visitor.entities) {
+      if (item.protected) protectedThings.add(item.id);
+      if (item.light?.waterSensitive ?? item.light?.flame) waterSensitiveLights.add(item.id);
+    }
     covers = visitor.spaces.flatMap((space) =>
       space.exits.flatMap((exit) =>
         (exit.way?.covers ?? []).map((objectId) => ({
@@ -448,6 +454,7 @@ function readVisitorFacts(
     known,
     firstRounds,
     protectedThings,
+    waterSensitiveLights,
     fire,
     waters,
     latches,
@@ -571,6 +578,7 @@ function withSections(pack: ValidatedWorldPack, state: WorldState, facts: Source
         .map(({ objectId, physics }) => ({
           id: objectId,
           protected: facts.protectedThings.has(objectId),
+          waterSensitiveLight: facts.waterSensitiveLights.has(objectId),
           ...(physics && { material: physics.material }),
         })),
       facts: pack.facts ?? [],

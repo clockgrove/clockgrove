@@ -163,7 +163,7 @@ it("tells who asked a resident only to those who heard, and a seated one's own m
       entities: entities.map((item) => ({
         ...item,
         ...(item.id === hammer && { media: { kind: "film", description: "A gull." } }),
-        ...(item.id === axe && { light: true }),
+        ...(item.id === axe && { light: { flame: true, heat: true } }),
         ...(item.id === keeper && { manner: { heeds: ["go", "light", "take"] } }),
       })),
       spaces: spaces.map((room) => (room.id === gallery ? { ...room, dark: true } : room)),

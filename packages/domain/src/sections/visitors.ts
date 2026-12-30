@@ -1,6 +1,7 @@
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import { z } from "zod";
 import { DomainValidationError } from "../actor-process.js";
+import { lightProperties } from "../people.js";
 import type { WorldSection } from "../section.js";
 import type { SemanticPose } from "../spatial.js";
 import { validateOwnedPart } from "../state-checks.js";
@@ -16,7 +17,14 @@ declare module "../section.js" {
   interface WorldSections {
     visitors: {
       state: "visitors" | "keptPromises";
-      thing: "leftOnDeparture" | "quietFor" | "carriage" | "heldBy" | "heldFor" | "burning";
+      thing:
+        | "leftOnDeparture"
+        | "quietFor"
+        | "carriage"
+        | "heldBy"
+        | "heldFor"
+        | "burning"
+        | "light";
     };
   }
 }
@@ -48,6 +56,7 @@ declare module "../world.js" {
     };
     /** It was lit and not put out since. */
     readonly burning?: true;
+    readonly light?: z.infer<typeof lightProperties>;
   }
 }
 
@@ -108,6 +117,10 @@ export const visitorsSection: WorldSection<"visitors"> = {
     },
     heldBy: {
       check: (thing) => validateOwnedPart(thing.heldBy, holderSchema.parse),
+      kept: () => true,
+    },
+    light: {
+      check: (thing) => validateOwnedPart(thing.light, lightProperties.parse),
       kept: () => true,
     },
     burning: {

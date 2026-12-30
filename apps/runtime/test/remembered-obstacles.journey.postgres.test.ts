@@ -14,7 +14,9 @@ it("explains a refusal after looking and after the last light goes out", async (
     policy: ({ entities, spaces }) => ({
       livingOnly: true,
       carrying: true,
-      entities: entities.map((item) => (item.id === hammer ? { ...item, light: true } : item)),
+      entities: entities.map((item) =>
+        item.id === hammer ? { ...item, light: { flame: true, heat: true } } : item,
+      ),
       spaces: spaces.map((room) => (room.id === "beacon.hall" ? { ...room, dark: true } : room)),
     }),
   });

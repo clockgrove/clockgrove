@@ -83,7 +83,13 @@ async function look(policy: VisitorMap, state: WorldState, visitor = ada) {
 
 it("lists each matching lamp with wear, flame and total grams, and keeps a hand private", async () => {
   const policy = {
-    ...map(["one", "two"].map((key) => ({ ...thing(key), group: "lamps", light: true }))),
+    ...map(
+      ["one", "two"].map((key) => ({
+        ...thing(key),
+        group: "lamps",
+        light: { flame: true, heat: true },
+      })),
+    ),
     carrying: true as const,
     facts: ["one", "two"].map((subject) => ({ subject, fact: "mass" as const, value: 123 })),
   };
@@ -116,7 +122,10 @@ it("lists each matching lamp with wear, flame and total grams, and keeps a hand 
 });
 
 it("shows a lamp through an open lid in darkness without naming its box", async () => {
-  const policy = map([thing("box"), { ...thing("lamp"), light: true }, thing("coin")], true);
+  const policy = map(
+    [thing("box"), { ...thing("lamp"), light: { flame: true, heat: true } }, thing("coin")],
+    true,
+  );
   const inside = { containment: { kind: "object" as const, capacity: 1, containerId: id("box") } };
   const state = await join(policy, {
     box: { containment: { kind: "object", capacity: 3 } },

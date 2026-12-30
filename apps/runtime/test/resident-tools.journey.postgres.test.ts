@@ -85,7 +85,9 @@ async function toolWorld() {
       archetypes: [...policy.mobility!.archetypes, { id: "beacon.glass-kind", mobility: "world" }],
     },
     entities: policy.entities.map((e) =>
-      e.id === lantern ? { ...e, light: true, toolUses: ["strike", "pry"] } : e,
+      e.id === lantern
+        ? { ...e, light: { flame: true, heat: true }, toolUses: ["strike", "pry"] }
+        : e,
     ),
     fastenings: [
       {

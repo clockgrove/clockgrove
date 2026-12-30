@@ -7,9 +7,11 @@ import {
   identifiableItem,
   isAsh,
   perceiveVisitorElements,
+  usableProperty,
   type VisitorElementAction,
   visitorBodySenses,
   visitorInventory,
+  visitorItemById,
   visitorRoomSight,
 } from "@clockgrove/kernel";
 import { settling } from "../act.js";
@@ -58,7 +60,11 @@ export const elementsFamily: VisitorFamily<"elements"> = {
       const reading = elements.things[source.objectId];
       const objectId = source.id;
       const pour = reading?.amount;
-      const hot = reading?.heat === "burning" || act.senses.burning.includes(source.objectId);
+      const hot =
+        reading?.heat === "burning" ||
+        (usableProperty(act.state, visitorItemById(act.policy, source.objectId), "light")?.flame ===
+          true &&
+          act.senses.burning.includes(source.objectId));
       if (!pour && !hot) continue;
       const name = sentenceName(source.item);
       if (pour) add({ kind: "pour", objectId }, `pour ${name} onto the ground`);

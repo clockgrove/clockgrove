@@ -22,7 +22,9 @@ it("refuses unchanged lights, ineffective contacts and uncarried sources without
       decisionAndTideIntervalMs: 3_600_000n,
       steadyWeather: true,
       policy: ({ entities }) => ({
-        entities: entities.map((item) => (item.id === lamp ? { ...item, light: true } : item)),
+        entities: entities.map((item) =>
+          item.id === lamp ? { ...item, light: { flame: true, heat: true } } : item,
+        ),
       }),
       elementClasses: [{ material: "oak", status: "confirmed", class: "wood" }],
       facts: [

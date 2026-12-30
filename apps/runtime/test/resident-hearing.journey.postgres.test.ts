@@ -15,6 +15,7 @@ import {
   editVisitorPolicy,
   writePack,
 } from "../../../packages/simulator/test/fixtures/winnability.js";
+import { lid } from "./resident-witness.js";
 import { advanceCommand } from "./world-fixture.js";
 import {
   isNativeWorldOwnerChild,
@@ -51,7 +52,10 @@ it("remembers the hum breaking off and returning from above", async ({ onTestFin
     });
     const source = await editVisitorPolicy(fixture, (policy) => ({
       ...policy,
-      entities: policy.entities.map((e) => (e.id === "beacon.hammer" ? { ...e, light: true } : e)),
+      fastenings: [{ ...lid, fastened: true }],
+      entities: policy.entities.map((e) =>
+        e.id === "beacon.hammer" ? { ...e, light: { flame: true, heat: true } } : e,
+      ),
       standingSounds: [
         {
           id: "hum",

@@ -46,7 +46,7 @@ it("lets two named visitors share one game: own places, things and finds, a hum 
     ...policy,
     entities: policy.entities.map((item) => ({
       ...item,
-      ...(item.id === hammer ? { light: true } : {}),
+      ...(item.id === hammer ? { light: { flame: true, heat: true } } : {}),
       ...(item.id === "beacon.axe-01" ? { discoverBy: "listen" as const } : {}),
     })),
     standingSounds: [
@@ -267,7 +267,9 @@ it("a settled round's reads tell each visitor the sound changes they heard, thei
   const kinds = ["light", "wait"];
   const { definition, issuer, world } = await lighthouse((policy) => ({
     ...policy,
-    entities: policy.entities.map((item) => (item.id === hammer ? { ...item, light: true } : item)),
+    entities: policy.entities.map((item) =>
+      item.id === hammer ? { ...item, light: { flame: true, heat: true } } : item,
+    ),
     standingSounds: [
       {
         id: "hum",
@@ -465,7 +467,7 @@ it("lets visitors in one place see and hear each other, whisper, give and share 
         space.id === "beacon.gallery" ? { ...space, dark: true } : space,
       ),
       entities: policy.entities.map((item) =>
-        item.id === hammer ? { ...item, light: true } : item,
+        item.id === hammer ? { ...item, light: { flame: true, heat: true } } : item,
       ),
       mobility: {
         ...policy.mobility!,

@@ -52,7 +52,7 @@ export async function nightTown(
         }),
       })),
       entities: entities.map((item) =>
-        item.id === "beacon.glass" ? { ...item, light: true } : item,
+        item.id === "beacon.glass" ? { ...item, light: { flame: true, heat: true } } : item,
       ),
       ...(games && { games }),
       ...(lapse && {

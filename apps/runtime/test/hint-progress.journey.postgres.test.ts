@@ -19,7 +19,7 @@ it("previews without advancing and resets for discoveries and a resolved pickup"
         item.id === "beacon.axe-01"
           ? { ...item, discoverBy: "touch" }
           : item.id === "beacon.hammer"
-            ? { ...item, light: true }
+            ? { ...item, light: { flame: true, heat: true } }
             : item,
       ),
       spaces: p.spaces.map(({ denyEntry, ...space }) => ({

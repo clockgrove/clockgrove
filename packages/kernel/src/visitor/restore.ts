@@ -335,7 +335,7 @@ export function decideRestore(
     // Restoring ash spills the container's entire contents.
     for (const id of entitiesInside(state.entities, objectId))
       if (bankPlacement(policy, id, objectId)) return unavailable;
-    const { burning: _, damage, ...rest } = live;
+    const { burning: _, light: _light, damage, ...rest } = live;
     const step = substance(policy, live)?.step ?? "whole";
     const thing = {
       ...rest,

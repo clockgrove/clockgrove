@@ -42,7 +42,7 @@ const policy = {
     label("keeper", { pursuitMs: 3000 }),
     label("crate", { cover: "in" }),
     label("screen", { cover: "behind" }),
-    label("lamp", { light: true }),
+    label("lamp", { light: { flame: true, heat: true } }),
     label("fish", { smell: true }),
   ],
 };

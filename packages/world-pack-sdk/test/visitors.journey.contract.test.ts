@@ -523,7 +523,7 @@ it("binds darkness, return passages, protected identities and sounds to visitor 
     id: "beacon.larder",
     name: "Larder",
     description: "A cupboard.",
-    light: true,
+    light: { flame: true, heat: true },
     discoverBy: "touch",
     group: "cupboards",
   };
@@ -581,6 +581,12 @@ it("binds darkness, return passages, protected identities and sounds to visitor 
       "spaces[0].exits[0].reverse",
     ],
     [{ entities: [{ ...item, light: 1 }] }, "entities[0].light"],
+    [{ entities: [{ ...item, light: { flame: false, heat: 1 } }] }, "entities[0].light.heat"],
+    [{ spaces: [{ ...room, darkWhen: [{ phase: "night" }] }] }, "spaces[0].darkWhen"],
+    [
+      { spaces: [{ ...hall, darkWhen: [{ thing: "beacon.ghost", state: "gone" }] }] },
+      "spaces[0].darkWhen[0].thing",
+    ],
     [{ entities: [{ ...item, discoverBy: "look" }] }, "entities[0].discoverBy"],
     [{ entities: [{ ...item, name: "visitor-group-0" }] }, "entities[0].name"],
     [
@@ -959,7 +965,7 @@ it("binds cave guards and fixed decisions to the visitor map and distinct item r
     id,
     name: id,
     description: id,
-    ...(id === "lamp" && { light: true }),
+    ...(id === "lamp" && { light: { flame: true, heat: true } }),
   }));
   const guards = [
     { from: hall.id, exit: "down", keyId: "key", refusal: "Bring the key." },

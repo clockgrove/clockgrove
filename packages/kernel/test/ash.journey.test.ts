@@ -66,7 +66,7 @@ const policy: InstalledMap = {
   ],
   entities: names.map((id) => ({
     ...named(id),
-    light: id === box,
+    ...(id === box && { light: { flame: true, heat: true } }),
     toolUses: ["open"],
     targetUses: ["open"],
     visitorUses: ["open"],

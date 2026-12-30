@@ -40,6 +40,8 @@ async function soundingWorld() {
       ["chair", "material", "pine"],
       ["chair", "mass", 2000],
       ["desk", "material", "oak"],
+      ["desk", "mass", 30000],
+      ["hammer", "mass", 500],
       ["hammer", "material", "brass"],
       ["glass", "material", "clay"],
       ["glass", "capacity", 4],
@@ -97,7 +99,9 @@ async function soundingWorld() {
       ...policy.mobility,
       archetypes: [...policy.mobility!.archetypes, { id: "beacon.glass-kind", mobility: "world" }],
     },
-    entities: policy.entities.map((e) => (e.id === lantern ? { ...e, light: true } : e)),
+    entities: policy.entities.map((e) =>
+      e.id === lantern ? { ...e, light: { flame: true, heat: true } } : e,
+    ),
     fastenings: [
       { id: "lid", kind: "latch", on: { entityId: crate }, withstands: 1, fastened: false },
     ],
@@ -196,7 +200,9 @@ it("remembers the last audible bearing and hears fire change the hall", async ({
       await act("close", "visitor.fasten", { target: crate });
       await lamp("out", "extinguish");
       await act("drop", "visitor.mobility", { action: { kind: "drop", objectId: jug } });
-      await confirm("break", "visitor.use", { toolId: lantern, targetId: jug, use: "strike" });
+      await confirm("break", "visitor.use", {
+        action: { kind: "hit", toolId: lantern, targetId: jug },
+      });
       const blow = { action: { kind: "hit", toolId: lantern, targetId: desk } };
       for (const key of ["mark", "crack"]) await confirm(key, "visitor.use", blow);
       await confirm("shatter", "visitor.use", blow);

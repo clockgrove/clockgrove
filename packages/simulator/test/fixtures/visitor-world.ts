@@ -288,7 +288,7 @@ export async function buildBellWorldSource(): Promise<FixtureSource> {
   const visitors = read("policies/visitors.json");
   visitors.entities.push({ id: "beacon.bell", name: "Bell", description: "A bronze bell on an iron bracket.", targetUses: ["strike"], visitorUses: ["strike"] });
   visitors.mobility.archetypes.push({ id: "beacon.bell-kind", mobility: "anchored" });
-  visitors.entities.find((item: Json) => item.id === "beacon.hammer").light = true;
+  visitors.entities.find((item: Json) => item.id === "beacon.hammer").light = { flame: true, heat: true };
   visitors.entities.find((item: Json) => item.id === "beacon.chair").discoverBy = "touch";
   // As long as a phrase may be, so the words called must take their room from it.
   visitors.eventPhrasing = [...(visitors.eventPhrasing ?? []), { type: "character.called", text: "Someone calls. ".repeat(300).slice(0, 4096).trim() }];

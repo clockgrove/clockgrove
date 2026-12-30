@@ -3,7 +3,7 @@ import { isCharacter, ownerOf, type WorldState } from "@clockgrove/domain";
 import { canCount, visitorBodySenses } from "./body-senses.js";
 import { describeCondition, visitorCondition } from "./condition.js";
 import type { VisitorObserver } from "./knowledge.js";
-import { visitorRoomSight } from "./light.js";
+import { ambientDark, visitorRoomSight } from "./light.js";
 import type { CarryingMap } from "./loads.js";
 import type { VisitorMap } from "./map.js";
 import { visiblePlayerFacts } from "./player-care.js";
@@ -75,7 +75,7 @@ export function livingLook(read: Read): LivingScene {
   const sight = !sightless;
   const light = !visible
     ? "dark"
-    : visitorSpace(policy, base.spaceId)?.dark
+    : ambientDark(visitorSpace(policy, base.spaceId), state)
       ? "illuminated"
       : "ambient";
 
@@ -84,6 +84,7 @@ export function livingLook(read: Read): LivingScene {
   const loose = new Map(base.entities.map((item) => [item.id, item]));
   const residents = new Set<string>();
   const shown = new Map<string, Thing>();
+  const flames = new Set<string>();
   const placements = new Map<string, Thing>();
   // A pack may let either hearing or touch find the same object.
   const touched =
@@ -163,13 +164,14 @@ export function livingLook(read: Read): LivingScene {
         };
         carriedLight = seen.held;
       }
-      if (lamp || (visible && (item.light || status.burning))) thing.lit = status.burning;
-      else if (sight && !visible && seen.held && item.light && !status.burning) {
+      if (lamp || (visible && (item.light || status.lit))) thing.lit = status.lit;
+      else if (sight && !visible && seen.held && item.light && !status.lit) {
         thing.lit = false;
       }
     }
     if (individual && isCharacter(seen.entity)) residents.add(view.id);
     shown.set(id, thing);
+    if (thing.lit && status.burning) flames.add(thing.id);
   }
   // Collapse groups separately at each public placement, in pack order.
   for (const item of visitorItemsOf(policy, shown.keys())) {
@@ -196,9 +198,6 @@ export function livingLook(read: Read): LivingScene {
   const carried = visitorInventory(possessions, observer.personaId).flatMap(
     (id) => shown.get(id) ?? [],
   );
-  // Include visible carried lights alongside room fires.
-  const flames = new Set<string>();
-  for (const thing of shown.values()) if (thing.lit) flames.add(thing.id);
   const ways = waysToTry(policy, base, observer, visible);
   const made =
     visible && policy.commons

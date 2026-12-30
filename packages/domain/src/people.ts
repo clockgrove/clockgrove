@@ -577,12 +577,26 @@ export function heldAtBody(state: Pick<WorldState, "entities">, body: VisitorBod
   );
 }
 
+/** A lit source carries its physical properties through replay without a visitor policy. */
+export const lightProperties = z.strictObject({
+  flame: z.boolean(),
+  heat: z.boolean(),
+  waterSensitive: z.boolean().exactOptional(),
+});
+
+export function waterSensitiveLight(thing: WorldEntity) {
+  return !!thing.burning && (thing.light?.waterSensitive ?? thing.light?.flame ?? true);
+}
+
 export function playerWarmth(state: WorldState) {
   const isAsh = (id: string) => state.elements?.things[id]?.ash === true;
   const fires = new Set<string>();
   for (const thing of state.entities) {
     if (!exposed(thing) || isAsh(thing.objectId)) continue;
-    if (thing.burning || state.elements?.things[thing.objectId]?.heat === "burning")
+    if (
+      (thing.burning && (thing.light?.heat ?? true)) ||
+      state.elements?.things[thing.objectId]?.heat === "burning"
+    )
       fires.add(thing.spaceId);
   }
   return (body: VisitorBody) =>

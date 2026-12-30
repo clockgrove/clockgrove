@@ -75,7 +75,9 @@ beforeAll(async () => {
     opening: "You wake in a dark cave.",
     spaces: policy.spaces.map((space) => ({ ...space, dark: space.id === "beacon.hall" })),
     entities: policy.entities.map((item) =>
-      item.id === "beacon.hammer" ? { ...item, discoverBy: "touch", light: true } : item,
+      item.id === "beacon.hammer"
+        ? { ...item, discoverBy: "touch", light: { flame: true, heat: true } }
+        : item,
     ),
     game: {
       hints: {

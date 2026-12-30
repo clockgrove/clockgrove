@@ -31,7 +31,7 @@ it("suggests informative senses and separates authored refusals", async ({ onTes
           ? {
               ...item,
               name: "secret " + hidden.get(item.id),
-              ...(item.id === "beacon.desk" && { light: true }),
+              ...(item.id === "beacon.desk" && { light: { flame: true, heat: true } }),
               discoverBy: hidden.get(item.id),
             }
           : item,
