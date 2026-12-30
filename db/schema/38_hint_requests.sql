@@ -1,14 +1,14 @@
 -- A kept world restarts under a fresh id. Only the opaque screen key and ruling
--- belong to its governing town. The town retains no candidate or knowledge list.
+-- belong to its governing town. A player has a new public id in each world, so a
+-- ruling names only their principal. The town retains no candidate or knowledge list.
 CREATE TABLE clockgrove.hint_rulings (
   tenant_id text NOT NULL,
   town_id text NOT NULL,
   principal_id text NOT NULL,
-  persona_id text NOT NULL,
   screen text NOT NULL,
   claim uuid NOT NULL,
   ruling text,
-  PRIMARY KEY (tenant_id,town_id,principal_id,persona_id,screen),
+  PRIMARY KEY (tenant_id,town_id,principal_id,screen),
   FOREIGN KEY (tenant_id,town_id) REFERENCES clockgrove.worlds ON DELETE CASCADE
 );
 ALTER TABLE clockgrove.hint_rulings ENABLE ROW LEVEL SECURITY;
@@ -55,18 +55,18 @@ BEGIN
   END IF;
   IF charge IS NOT NULL AND NOT EXISTS (SELECT FROM clockgrove.referee_budgets
     WHERE tenant_id=t AND world_id=town AND enabled) THEN RETURN 'referee-off'; END IF;
-  INSERT INTO clockgrove.hint_rulings VALUES (t,town,who,v,key_hash,ticket,NULL)
+  INSERT INTO clockgrove.hint_rulings VALUES (t,town,who,key_hash,ticket,NULL)
     ON CONFLICT DO NOTHING;
   IF NOT FOUND THEN
     SELECT ruling INTO answer FROM clockgrove.hint_rulings
-      WHERE (tenant_id,town_id,principal_id,persona_id,screen)=(t,town,who,v,key_hash);
+      WHERE (tenant_id,town_id,principal_id,screen)=(t,town,who,key_hash);
     RETURN coalesce(answer,'pending');
   END IF;
   IF charge IS NOT NULL THEN
     answer := clockgrove.reserve_referee_model_call_result(t,w,tl,p,s,m,v,charge);
     IF answer <> 'admitted' THEN
       DELETE FROM clockgrove.hint_rulings
-        WHERE (tenant_id,town_id,principal_id,persona_id,screen)=(t,town,who,v,key_hash);
+        WHERE (tenant_id,town_id,principal_id,screen)=(t,town,who,key_hash);
       RETURN answer;
     END IF;
   END IF;
@@ -103,12 +103,12 @@ BEGIN
     -- A failed call belongs in history but leaves no verdict to reuse.
     IF decision IN ('failed','invalid','referee-budget') THEN
       DELETE FROM clockgrove.hint_rulings
-        WHERE (tenant_id,town_id,principal_id,persona_id,screen,claim)=
-          (t,clockgrove.governing_world(t,w),who,v,key_hash,ticket) AND ruling IS NULL;
+        WHERE (tenant_id,town_id,principal_id,screen,claim)=
+          (t,clockgrove.governing_world(t,w),who,key_hash,ticket) AND ruling IS NULL;
     ELSE
       UPDATE clockgrove.hint_rulings SET ruling=decision
-        WHERE (tenant_id,town_id,principal_id,persona_id,screen,claim)=
-          (t,clockgrove.governing_world(t,w),who,v,key_hash,ticket) AND ruling IS NULL;
+        WHERE (tenant_id,town_id,principal_id,screen,claim)=
+          (t,clockgrove.governing_world(t,w),who,key_hash,ticket) AND ruling IS NULL;
     END IF;
     IF NOT FOUND THEN RAISE EXCEPTION 'missing hint claim'; END IF;
   END IF;
