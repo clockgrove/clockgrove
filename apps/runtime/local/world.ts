@@ -758,6 +758,7 @@ export async function runLocalWorld(
             const settings = mediaSettings!;
             // Node can use the runtime login directly, without the Worker loopback bridge.
             const url = adminConnection(fixture.environment);
+            const soundCache: import("../src/sound-shelf.js").SoundCache = new Map();
             privateMedia = {
               settings,
               service: { fetch: (input, init) => media(new Request(input, init)) },
@@ -766,6 +767,7 @@ export async function runLocalWorld(
                   (run) => withHyperdrivePostgreSqlClient(url, run),
                   target,
                   settings.paid?.allowanceMicrousd ?? 0,
+                  soundCache,
                 ),
               retain(job) {
                 settling.add(job);

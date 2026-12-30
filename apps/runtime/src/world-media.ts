@@ -13,6 +13,7 @@ import {
 } from "@clockgrove/contracts";
 import { broughtObjectId } from "@clockgrove/kernel";
 import { readCapped } from "./player-media.js";
+import { type Recordings, soundInput, splitSounds } from "./sound-shelf.js";
 import type { RuntimeScope } from "./types.js";
 import type { MediaRequest, Outcome, ShelfPrivacy, worldMediaStore } from "./world-media-store.js";
 
@@ -223,12 +224,13 @@ export async function mediaBill(
   }
   if (!response.ok) throw new Error("Media command failed");
   // Same maximum frame as the local runner and container.
-  const frame = await readCapped(response, 32 * 1024 * 1024);
-  if (acknowledge && frame?.length === 0) {
+  const raw = await readCapped(response, 32 * 1024 * 1024);
+  if (acknowledge && raw?.length === 0) {
     failed(discarded);
     return { spentMicrousd: 0 };
   }
-  if (!frame) throw new Error("Incomplete command");
+  if (!raw) throw new Error("Incomplete command");
+  const { frame, made } = audio && !clip ? splitSounds(raw) : { frame: raw, made: undefined };
   const {
     content,
     spentMicrousd,
@@ -239,7 +241,7 @@ export async function mediaBill(
     checkFailure,
     providerRefusal,
   } = unpack(frame, audio, clip);
-  if (why === "busy") return { spentMicrousd, rejection: "busy" as const };
+  if (why === "busy") return { made, spentMicrousd, rejection: "busy" as const };
   const qualification = { reader, qualifiedReader, checkFailure, providerRefusal };
   if (painting && (!painted || !content || why)) {
     if (!providerRefusal && why === "budget" && spentMicrousd === 0)
@@ -254,7 +256,7 @@ export async function mediaBill(
   }
   if (why === "budget") failed(MEDIA_REFUSAL_SENTENCES.budget_spent);
   else if (why) failed("The world couldn't verify the result.");
-  return { ...qualification, spentMicrousd, ...(content && !why && { frame }) };
+  return { made, ...qualification, spentMicrousd, ...(content && !why && { frame }) };
 }
 const paintingPending = "The world is still painting this scene. Look again to see it.";
 const foregroundMs = 2000;
@@ -377,7 +379,7 @@ async function render(
           },
     ) + "\n";
   let failure: string | undefined;
-  async function run(qualifiedReader?: string) {
+  async function run(qualifiedReader?: string, recordings?: Recordings) {
     if (free && signal.aborted) return { spentMicrousd: 0 };
     // The direct private binding acknowledges a free job before cold startup.
     const acknowledge = free && !!turn.privateGame && !factory.dispatch;
@@ -386,7 +388,7 @@ async function render(
     try {
       response = await factory.service.fetch("https://factory/" + verb, {
         method: "POST",
-        body: qualifiedInput(input, qualifiedReader),
+        body: soundInput(qualifiedInput(input, qualifiedReader), recordings),
         ...(free && { signal }),
         ...(acknowledge && { headers: { Prefer: "respond-async" } }),
       });
@@ -447,8 +449,10 @@ async function render(
             ),
           ),
         ).toString("hex"));
+    const soundModel = audio && (paid.making as { sound?: { model: string } }).sound?.model;
     const request: PaidJob["request"] = {
       holder,
+      ...(soundModel && { soundModel }),
       ...(scene ? { shelf: { ...privacy, things, personal, scene, readerModel } } : { things }),
       ...(sourceEvents && { sourceEvents }),
       // A radio collection id must never collect a hearing under the voice grant.
@@ -468,10 +472,13 @@ async function render(
       ({ result, failure } = await factory.dispatch({ scope, request, input }));
       if ("frame" in result && !(await allowed())) return missing();
     } else {
-      result = await factory.store(scope)({ ...request, allowed }, async (_, qualifiedReader) => {
-        pending();
-        return run(qualifiedReader);
-      });
+      result = await factory.store(scope)(
+        { ...request, allowed },
+        async (_, qualifiedReader, recordings) => {
+          pending();
+          return run(qualifiedReader, recordings);
+        },
+      );
     }
     if (result.status === "busy") return busy();
     if (result.status === "paused") {
@@ -563,7 +570,7 @@ async function turnBand(factory: WorldMedia, turn: Turn) {
         }) + "\n",
     });
     if (!response.ok) return;
-    const frame = await readCapped(response, 32 * 1024 * 1024);
+    const raw = await readCapped(response, 32 * 1024 * 1024);
     if (!frame) return;
     const result = unpack(frame, false, false);
     const image = result.content?.[1];

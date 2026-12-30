@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer";
 import { now } from "./clock.js";
+import { type Recordings, soundInput } from "./sound-shelf.js";
 import {
   mediaBill,
   mediaRetrySeconds,
@@ -182,7 +183,7 @@ export function mediaSlot(
     enableInternet: !!key,
     env: key ? { AI_GATEWAY_API_KEY: key } : {},
   });
-  function run(job: string, body: string) {
+  function run(job: string, body: string, recordings?: Recordings) {
     return dispatch(job, async () => {
       const input = JSON.parse(body);
       if (input.digest) {
@@ -195,7 +196,7 @@ export function mediaSlot(
         const { look, set, files } = JSON.parse(new TextDecoder().decode(bytes));
         body = JSON.stringify({ ...input, look, set, files }) + "\n";
       }
-      return body;
+      return soundInput(body, recordings);
     });
   }
 
@@ -205,10 +206,10 @@ export function mediaSlot(
     // The object alone owns the reservation, command and final transaction.
     const result = await store(scope)(
       { ...request, allowed: async () => true },
-      async (_, qualifiedReader) => {
+      async (_, qualifiedReader, recordings) => {
         const audio = request.medium === "sound";
         return mediaBill(
-          await run(audio ? "sound" : "paint", qualifiedInput(input, qualifiedReader)),
+          await run(audio ? "sound" : "paint", qualifiedInput(input, qualifiedReader), recordings),
           audio,
           false,
           false,
