@@ -3,7 +3,6 @@
 // test-claim: A copy requires fresh consent to a collapse and preserves a pending fatal question without inheriting refusals.
 // test-reason: Snapshot visibility, private history and branch commands must share the real journal.
 import { fatalScene } from "@clockgrove/application";
-
 import { readFatalQuestion } from "@clockgrove/persistence";
 import { decodeResource, parseVisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
@@ -15,7 +14,7 @@ import { putResource, visitorFixture } from "./visitor-fixture.js";
 import { playCopy, settleVisitorRules, visitorFork } from "./visitor-fork-fixture.js";
 import { type DatabaseFixture, withClient } from "./world-fixture.js";
 
-it("requires fresh harm agreement, carries a waiting question and leaves refusals behind", async () => {
+it("requires fresh harm agreement and carries a waiting question", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
     const world = await visitorFixture(
       fixture,
@@ -106,6 +105,29 @@ it("requires fresh harm agreement, carries a waiting question and leaves refusal
       );
     const warning = await fatal("pending", live);
     expect(warning.value).toMatchObject({ refusal: { code: "confirmation-required" } });
+    const waiting = await open("waiting", sequence);
+    const at: Parameters<typeof fatalScene> = [await state(waiting), identity, sequence];
+    const question = await withClient(fixture.environment, (client) =>
+      readFatalQuestion(client, authorization, fatalScene(...at), at),
+    );
+    expect(question?.question).toContain("Take the fatal step?");
+    expect(question?.yes.confirm).not.toBe("pending");
+    expect((await fatal("old-answer", waiting, "pending")).value.status).toBe("refused");
+    expect((await fatal("answer", waiting, question!.yes.confirm)).value.status).toBe("committed");
+    expect((await state(live)).visitors?.[0]?.needs?.diedBy).toBeUndefined();
+  });
+});
+
+it("leaves the original player's refusals out of the copy", async () => {
+  await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+    const world = await visitorFixture(fixture);
+    const { target, route, authorization, submit } = world;
+    const live = target.timelineId;
+    const fork = await visitorFork(fixture, world);
+    const joined = await submit("join");
+    const sequence = joined.events[0]!.partitionSequence;
+    const refused = await submit("blocked", "up");
+    expect(refused.value).toMatchObject({ status: "refused", refusal: { code: "no-exit" } });
     const history = (tl: typeof live, request: Parameters<typeof playerHistory>[3]) =>
       withClient(fixture.environment, (client) =>
         playerHistory(client, authorization, { ...target, ...route, timelineId: tl }, request, {
@@ -113,35 +135,15 @@ it("requires fresh harm agreement, carries a waiting question and leaves refusal
           sequence,
         }),
       );
-    const refused = await submit(
-      "without-consent",
-      { action: { kind: "fatal", agree: [] } },
-      null,
-      identity,
-      "visitor.care",
-    );
-    expect(refused.value.status).toBe("refused");
     await history(live, {
-      save: {
-        id: "without-consent",
-        kind: "fatal",
-        operands: undefined,
-        outcome: { status: "refused" },
-      },
+      save: { id: "blocked", kind: "go", operands: { exit: "up" }, outcome: { status: "refused" } },
     });
-    expect(await history(live, { refusalId: "without-consent" })).toMatchObject({
-      refusal: { kind: "fatal" },
+    expect(await history(live, { refusalId: "blocked" })).toMatchObject({
+      refusal: { kind: "go" },
     });
-    const waiting = await open("waiting", sequence);
-    expect(await history(waiting, { recent: 10 })).toEqual({ acts: [] });
-    expect(await history(waiting, { refusalId: "without-consent" })).toEqual({});
-    const at: Parameters<typeof fatalScene> = [await state(waiting), identity, sequence];
-    const question = await withClient(fixture.environment, (client) =>
-      readFatalQuestion(client, authorization, fatalScene(...at), at),
-    );
-    expect(question?.question).toContain("Take the fatal step?");
-    expect(question?.yes.confirm).not.toBe("pending");
-    expect((await fatal("answer", waiting, question!.yes.confirm)).value.status).toBe("committed");
-    expect((await state(live)).visitors?.[0]?.needs?.diedBy).toBeUndefined();
+    await settleVisitorRules(fixture, world, sequence);
+    const copy = await playCopy(fixture, world, (await fork("alone")).branchTimelineId);
+    expect(await history(copy, { recent: 10 })).toEqual({ acts: [] });
+    expect(await history(copy, { refusalId: "blocked" })).toEqual({});
   });
 });

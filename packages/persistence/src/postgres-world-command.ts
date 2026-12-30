@@ -1170,8 +1170,10 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                       referee_dispatch->'prepared' AS prepared, referee_answer AS answer
                  FROM clockgrove.command_receipts
                 WHERE tenant_id=$1 AND command_id=$2 AND status='rejected'
+                  AND target_address->>'timelineId'=$3
+                  AND attribution->>'principalId'=clockgrove.runtime_principal_id()
                   AND result#>>'{value,refusal,code}'='confirmation-required'`,
-              [request.authorization.tenantId, fields.confirmCommandId],
+              [request.authorization.tenantId, fields.confirmCommandId, key.timelineId],
             );
             if (warning.rows.length) {
               const row = record(warning.rows[0], "visitor warning");
