@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 2
+// test-seconds: 5
 // test-claim: At publication only a complete tier 1 pass on a strict main descendant suppresses a failure.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -63,6 +63,7 @@ function report({
       },
     };
     writeFileSync(path.join(dir, "calls"), "");
+    writeFileSync(path.join(dir, "unexpected"), "");
     writeFileSync(
       path.join(dir, "gh"),
       `#!/usr/bin/env node
@@ -73,11 +74,11 @@ const answers = ${JSON.stringify(answers)};
 if (command === "run") {
   fs.writeFileSync(root + "downloaded", "");
 } else if (command === "label" || arg === "--method") {
-  fs.appendFileSync(root + "calls", (endpoint ? method + " " + endpoint : "label") + "\\n");
+  fs.appendFileSync(root + "calls", (command !== "label" ? method + " " + endpoint : "label") + "\\n");
   console.log(7);
 } else {
   const key = arg.slice("repos/clockgrove/clockgrove/".length);
-  if (!(key in answers)) throw Error(key);
+  if (!(key in answers)) fs.writeFileSync(root + "unexpected", key);
   const waiting = ${late} && !fs.existsSync(root + "downloaded");
   console.log(JSON.stringify(waiting && key.startsWith("actions/workflows/") ? [] : answers[key]));
 }
@@ -88,6 +89,7 @@ if (command === "run") {
       encoding: "utf8",
       env: {
         PATH: dir + path.delimiter + process.env.PATH,
+        TMPDIR: dir,
         RUNNER_TEMP: dir,
         GITHUB_REPOSITORY: repo,
         GITHUB_REF: "refs/heads/main",
@@ -101,6 +103,7 @@ if (command === "run") {
         VERIFICATION: Buffer.from("red").toString("base64"),
       },
     });
+    expect(readFileSync(path.join(dir, "unexpected"), "utf8")).toBe("");
     return { stdout, writes: readFileSync(path.join(dir, "calls"), "utf8") };
   } finally {
     rmSync(dir, { recursive: true, force: true });
