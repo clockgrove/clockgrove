@@ -184,9 +184,8 @@ it("checks local pairs and serves only matching scenes from the selected release
                     seated: 1,
                     town: true,
                     action: { kind: "words", text },
-                    ruled: true,
-                    changed: false,
-                    outcome: "playing",
+                    status: "refused",
+                    outcome: "no-effect",
                     state: { place: hall.place, carried: [], score: null },
                   },
                   {
