@@ -65,17 +65,9 @@ type Outcome = ReturnType<typeof livingAnswers.play_act>["outcome"];
 
 function markOutcome(outcome: Outcome) {
   if (outcome.status === "refused") return livingCode(outcome);
-  if (outcome.status !== "preview") return outcome;
-  const { warning, results } = outcome.stakes;
-  const mark = (result: typeof results.good) => ("code" in result ? livingCode(result) : result);
-  return {
-    ...(outcome.code === undefined ? outcome : livingCode({ ...outcome, code: outcome.code })),
-    stakes: {
-      ...outcome.stakes,
-      ...(warning && { warning: livingCode(warning) }),
-      results: { good: mark(results.good), fair: mark(results.fair), poor: mark(results.poor) },
-    },
-  };
+  return outcome.status === "preview" && outcome.code !== undefined
+    ? livingCode({ ...outcome, code: outcome.code })
+    : outcome;
 }
 
 function turn(value: unknown, path: string) {

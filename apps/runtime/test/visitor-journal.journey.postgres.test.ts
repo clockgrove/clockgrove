@@ -236,7 +236,7 @@ it("binds the warning for a visible load to the pickup, player and current scene
     ).toEqual({
       act: "pickup",
       code: "confirmation-required",
-      rule: "Confirmation before a consequential act",
+      rule: "Warning before bringing a load down",
     });
     expect(await lift("other", 0n, "warn", alice)).toMatchObject(warning);
     expect(

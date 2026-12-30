@@ -779,7 +779,7 @@ const playedResult = fields({
   score: maybe(integer),
   ending: maybe(nullable(gameResult)),
 });
-const blockedResult = fields({ code: string, reason: string });
+const blockedResult = fields({ code: choice("needs-piece"), reason: string });
 function stake(value: unknown, path: string) {
   return record(value, path).code === undefined
     ? playedResult(value, path)
@@ -792,7 +792,7 @@ const preview = fields({
   stakes: fields({
     test: string,
     does: string,
-    warning: maybe(fields({ code: string, reason: string })),
+    warning: maybe(fields({ code: choice("confirmation-required"), reason: string })),
     results: fields({ good: stake, fair: stake, poor: stake }),
   }),
 });

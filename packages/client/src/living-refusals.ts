@@ -288,7 +288,7 @@ export function livingCode<D extends { code: string }>(
 ): D & { readonly unknownCode?: true } {
   if (!known.has(detail.code)) return { ...detail, unknownCode: true };
   if (!("unknownCode" in detail)) return detail;
-  const clean = { ...detail };
+  const clean: D = { ...detail };
   Reflect.deleteProperty(clean, "unknownCode");
   return clean;
 }
