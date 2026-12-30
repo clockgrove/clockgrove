@@ -255,7 +255,7 @@ async function sound(
         ? result
         : { ...result, audio: undefined };
   const clip = audio === undefined ? undefined : Buffer.from(audio, "base64");
-  if (!recordings.size) return { ...meta, bytes: clip };
+  if (!recordings.size) return clip ? { ...meta, bytes: clip } : meta;
   return {
     ...meta,
     length: clip?.length ?? 0,

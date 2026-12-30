@@ -570,7 +570,7 @@ async function turnBand(factory: WorldMedia, turn: Turn) {
         }) + "\n",
     });
     if (!response.ok) return;
-    const raw = await readCapped(response, 32 * 1024 * 1024);
+    const frame = await readCapped(response, 32 * 1024 * 1024);
     if (!frame) return;
     const result = unpack(frame, false, false);
     const image = result.content?.[1];

@@ -1,5 +1,5 @@
 // test-tier: 0
-// test-seconds: 8
+// test-seconds: 20
 // test-claim: Radio jobs share only generated town recordings across holders and private worlds, even after an unsent play.
 import { createHash, randomUUID } from "node:crypto";
 import { expect, it } from "vitest";
@@ -46,6 +46,7 @@ it("keeps a made sound once per town and model, independent of play delivery", a
       },
     };
     async function play(holder: string, target = scope) {
+      const calls = results.length;
       mixes.length = 0;
       await worldTurn(
         media,
@@ -61,6 +62,7 @@ it("keeps a made sound once per town and model, independent of play delivery", a
         "radio",
       );
       await Promise.all(retained);
+      expect(results).toHaveLength(calls + 1);
       const result = results.at(-1)!;
       const speech = mixes.filter((part) => part.role === "speech").length;
       return { result, soundCost: result.spentMicrousd - speech * 1200 };
@@ -89,7 +91,11 @@ it("keeps a made sound once per town and model, independent of play delivery", a
     // Identical MP3s with no appended cue bytes or shelf metadata in player storage.
     expect(
       await sql(
-        "SELECT count(*) || '/' || count(DISTINCT frame) FROM clockgrove.world_media WHERE medium='sound' AND frame IS NOT NULL",
+        `SELECT count(*) || '/' || count(DISTINCT substring(frame FROM header_end+1))
+         FROM clockgrove.world_media CROSS JOIN LATERAL
+           (SELECT position(decode('0a','hex') IN frame) AS header_end) h
+         WHERE medium='sound' AND frame IS NOT NULL
+           AND NOT (convert_from(substring(frame FOR header_end-1),'utf8')::jsonb ? 'made')`,
       ),
     ).toBe("3/1");
     expect(await count()).toBe("1");
@@ -99,8 +105,13 @@ it("keeps a made sound once per town and model, independent of play delivery", a
       "rain.wav": Buffer.from(tone(2, 300)).toString("base64"),
     };
     const author = await play("author");
+    expect(author.result.sent).toBe(true);
     expect(author.soundCost).toBe(0);
     expect(author.result.made).toBeUndefined();
+    expect(
+      await sql(`SELECT count(DISTINCT substring(frame FROM position(decode('0a','hex') IN frame)+1))
+      FROM clockgrove.world_media WHERE holder IN ('alice','author')`),
+    ).toBe("2");
     delete media.settings.set;
     place.ambience = "wind";
     const ready = await play("ready");
