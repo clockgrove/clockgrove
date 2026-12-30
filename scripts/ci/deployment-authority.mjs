@@ -22,18 +22,25 @@ export const scopeVars = (scope) => [
   `-var=world=${scope.world}`,
 ];
 
-// The Worker's Workers Rate Limiting binding (Wrangler's `ratelimits` entry), which holds
-// `budgets.requestsPerMinute` per caller over Cloudflare's 60-second period. Counters are shared by
-// every Worker in an account that names the same namespace, so the namespace is derived from the
-// (world, environment) prefix: a positive 31-bit integer from its SHA-256, distinct per pair.
-export function requestLimitBinding(config, scope) {
-  const digest = createHash("sha256")
-    .update(resourcePrefix(scope.world, scope.environment))
-    .digest();
+// Each budget has its own namespace for this (world, environment). Cloudflare shares counters
+// between Workers in the same account and limits namespace ids to positive 31-bit integers.
+export function requestLimits({ budgets }, scope) {
+  const prefix = resourcePrefix(scope.world, scope.environment);
+  const binding = (name, namespace, limit) => {
+    const digest = createHash("sha256").update(namespace).digest();
+    return {
+      name,
+      namespace_id: String((digest.readUInt32BE(0) % 0x7fffffff) + 1),
+      simple: { limit, period: 60 },
+    };
+  };
+  const ratelimits = [binding("REQUEST_LIMIT", prefix, budgets.requestsPerMinute)];
+  const { relay } = budgets;
+  if (relay)
+    ratelimits.push(binding("RELAY_REQUEST_LIMIT", `${prefix}:relay`, relay.requestsPerMinute));
   return {
-    name: "REQUEST_LIMIT",
-    namespace_id: String((digest.readUInt32BE(0) % 0x7fffffff) + 1),
-    simple: { limit: config.budgets.requestsPerMinute, period: 60 },
+    ratelimits,
+    vars: { RELAY_ISSUER: relay?.issuer ?? "", RELAY_SUBJECT: relay?.subject ?? "" },
   };
 }
 

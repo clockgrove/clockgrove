@@ -34,6 +34,7 @@ function answered(talkId: string, resident: Fields, answer: Fields): Fields {
   const reply = message(answer.reply);
   return {
     status: "committed",
+    revision: answer.revision,
     talkId,
     reply: reply
       ? {

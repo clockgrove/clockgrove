@@ -24,6 +24,13 @@ after a CORS preflight is answered and before any route, passes `request-admissi
   Cloudflare counts per location, so the limit is approximate. Without the binding (`local`, `ci`)
   nothing is limited.
 
+To give one program a higher budget, set `budgets.relay` in the world's environment file, for example
+`{"issuer":"https://game.example","subject":"storyteller","requestsPerMinute":240}`.
+Name a trusted issuer and the exact subject of the program's token. Choose a limit above
+`budgets.requestsPerMinute` and at most 10,000. Deploy to publish the separate
+`RELAY_REQUEST_LIMIT` binding. Only that verified identity spends this budget. Other callers at the
+same address keep the usual limit. The setting grants no access to the world.
+
 ## Trusted token issuers
 
 The engine authenticates; it signs no one up or in. The game's app signs players in

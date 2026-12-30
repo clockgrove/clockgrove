@@ -635,6 +635,7 @@ const CODE_OUTCOMES: Readonly<Record<RuntimeResponseCode, RuntimeLogOutcome>> = 
   authentication_refused: "refused",
   authorization_refused: "refused",
   invalid_noop_command: "refused",
+  request_too_large: "refused",
   invalid_world_command: "refused",
   invalid_inspection_request: "refused",
   world_not_ready: "refused",
@@ -798,12 +799,13 @@ export class RuntimeWorker {
     let ruled: Ruled | undefined;
     let trusted: TrustedContext | undefined;
     let said: string | undefined;
+    let body: unknown;
+    let envelope: string | undefined;
     const answer = await this.submitWorldCommand(
       request,
       note,
       async () => {
-        // Read from a copy: an act the player's words become is asked for with the same request.
-        let input = decodeWorldCommandInput(await request.clone().json());
+        let input = decodeWorldCommandInput(body);
         if (preview) {
           if (!isVisitorCommand(input.command.type))
             throw new ContractDecodeError("command.type", "expected visitor act");
@@ -902,6 +904,13 @@ export class RuntimeWorker {
         return worldResult(note, result, replayed, visitor);
       },
       {
+        // Allow the same envelope as MCP. Keep it for an act the player's words become.
+        readBody: async () => {
+          envelope = await readBoundedText(request, 128 * 1024);
+          if (envelope === undefined) throw new BodyTooLargeError();
+          body = JSON.parse(envelope);
+          return body;
+        },
         physicalCommand: mcpClientId === undefined,
         ...(preview && { preview: true, recordDenial: false, authorizeFirst: true }),
       },
@@ -912,7 +921,13 @@ export class RuntimeWorker {
       confirmCommandId: _confirm,
       ...payload
     } = (visitor as unknown as WorldCommandInput["command"]).payload as Record<string, unknown>;
-    return this.settleAttempt(request, note, ruled, answer, {
+    const replay = new Request(request.url, {
+      method: request.method,
+      headers: request.headers,
+      signal: request.signal,
+      body: envelope!,
+    });
+    return this.settleAttempt(replay, note, ruled, answer, {
       scope,
       context: trusted,
       payload,
@@ -1162,6 +1177,7 @@ export class RuntimeWorker {
       readonly modeExempt?: true;
       /** Whether even a stored receipt is answered only to an authorized caller. */
       readonly authorizeFirst?: true;
+      readonly readBody?: () => Promise<unknown>;
       readonly physicalCommand?: boolean;
       readonly preview?: true;
     } = {},
@@ -1171,7 +1187,7 @@ export class RuntimeWorker {
     // before its place does (issue 2051).
     const afterwards: (() => void)[] = [];
     try {
-      const identified = await this.authenticator.identifyAct(request.clone());
+      const identified = await this.authenticator.identifyAct(request, options.readBody);
       const decoded = await decode(identified);
       // A reuse conflict reveals placement just as a missing route or unready partition does.
       // Exact retries still replay their stored receipt below.
@@ -1508,6 +1524,7 @@ export class RuntimeWorker {
       }
       return refusal(note, "authorization_refused", 403);
     }
+    if (error instanceof BodyTooLargeError) return refusal(note, "request_too_large", 413);
     if (
       decodingInput &&
       (error instanceof ContractDecodeError ||
@@ -1698,6 +1715,7 @@ export class RuntimeWorker {
         jsonResponse({
           version: 1,
           said: said === undefined ? null : { commandId: said.commandId },
+          ...(said?.value.status === "committed" && { revision: said.value.revision }),
           ...body,
         });
       if (said !== undefined) {

@@ -233,11 +233,14 @@ export function openGuestIssuer(options: {
     if (!sharedGuests && !privateGuests) return notShared();
     const auth = request.headers.get("authorization");
     const minting = request.method === "POST";
-    if (minting && auth === null)
+    if (minting && auth === null) {
+      const fields = await fieldsOf(request);
+      if (fields instanceof Response) return fields;
       return json(
         { token: await mintGuest(), scope: guestScope(), narrator: narrator ?? null },
         201,
       );
+    }
     const bearer = /^Bearer (\S+)$/iu.exec(auth ?? "")?.[1];
     const verified = bearer && (await verifier.verifyToken(bearer).catch(() => undefined));
     if (!verified || verified.callerKind === "service" || verified.issuer !== guest.issuer)

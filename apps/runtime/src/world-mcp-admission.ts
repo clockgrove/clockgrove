@@ -11,6 +11,7 @@ import { memberFileTools } from "./world-mcp-media.js";
 import {
   answerStatelessMcp,
   handleWorldMcpRequest,
+  mcpBodyRefusal,
   runsTool,
   WORLD_MCP_MAX_REQUEST_BYTES,
 } from "./world-mcp-server.js";
@@ -48,8 +49,7 @@ export async function handleAdmittedWorldMcpRequest(
       await admission.chargeBody(principalId, 0);
       return refusal(405, "method_refused");
     }
-    let body: McpExchange | Response = { text: "", byteLength: 0 };
-    let invalidBody = false;
+    let body: McpExchange | Response;
     let charged = false;
     try {
       body = await readMcpExchange(request, WORLD_MCP_MAX_REQUEST_BYTES, {
@@ -68,16 +68,15 @@ export async function handleAdmittedWorldMcpRequest(
       });
     } catch (error) {
       if (error instanceof WorldMcpAdmissionRefusedError) throw error;
-      invalidBody = true;
+      body = mcpBodyRefusal(error);
     }
     // Oversized/invalid encodings consume the maximum body-work reservation before refusing.
     if (!charged)
       await admission.chargeBody(
         principalId,
-        invalidBody || body instanceof Response ? WORLD_MCP_MAX_REQUEST_BYTES : body.byteLength,
+        body instanceof Response ? WORLD_MCP_MAX_REQUEST_BYTES : body.byteLength,
       );
     if (body instanceof Response) return body;
-    if (invalidBody) return refusal(413, "invalid_request_body");
     if (playOnly && play) {
       const sent = body.sent;
       return await answerStatelessMcp(

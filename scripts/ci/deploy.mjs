@@ -30,7 +30,7 @@ import {
   hostedTofuEnv,
   ownedInventory,
   priorDatabaseCredentials,
-  requestLimitBinding,
+  requestLimits,
   resourceAddresses,
   restrictedRolePasswords,
   retainedZoneRulesetArgs,
@@ -1240,9 +1240,11 @@ export async function runDeployment() {
       );
       wrangler.main = path.join(evidenceDirectory, "build/worker/cloudflare-entry.js");
       wrangler.hyperdrive = [{ binding: "HYPERDRIVE", id: hyperdrive }];
-      wrangler.ratelimits = [requestLimitBinding(config, scope)];
+      const limits = requestLimits(config, scope);
+      wrangler.ratelimits = limits.ratelimits;
       wrangler.vars = {
         ...workerVariables(config, wrangler.vars, wrangler.keep_vars === true),
+        ...limits.vars,
         ...gateway.vars,
         ...search.vars,
       };

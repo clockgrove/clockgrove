@@ -342,7 +342,7 @@ import {
   admitPrivateGameRequest,
   admitRequest,
   type CallerVerifier,
-  type RequestLimitBinding,
+  type RequestAdmissionEnvironment,
   refusePlainHttp,
 } from "./request-admission.js";
 import { withRequestTrace } from "./request-trace.js";
@@ -2580,7 +2580,7 @@ export async function cancelWorldProvisioning(env: RuntimeEnvironment, input: un
   });
 }
 
-export interface RuntimeEnvironment {
+export interface RuntimeEnvironment extends RequestAdmissionEnvironment {
   readonly QUALIFICATION_VERSION?: { readonly id: string };
   readonly WORLD_MODEL_CONFIG?: string;
   /** The world owner's approver of protected writes, `{"principal":…}` or `{"role":…}` (issue 359). */
@@ -2625,9 +2625,6 @@ export interface RuntimeEnvironment {
    */
   readonly GUEST_ADMISSION_DATABASE_URL?: string;
   readonly WORLD_AUTHORIZATION_DATABASE_URL?: string;
-  /** The runtime's own exact origin; the world MCP resource is `${RUNTIME_ORIGIN}/mcp`. */
-  readonly RUNTIME_ORIGIN?: string;
-  readonly PROVIDER_ENVIRONMENT?: string;
   /** The token issuers this world trusts (issue 669): a JSON list of trusted issuer settings. */
   readonly TRUSTED_ISSUERS?: string;
   /** A JSON list of the browser origins whose pages may read answers (CORS); `cors.ts`. */
@@ -2673,8 +2670,6 @@ export interface RuntimeEnvironment {
   /** Optional secret: a JSON object mapping each shared-key issuer to its base64url key. */
   readonly TRUSTED_ISSUER_KEYS?: string;
   readonly HYPERDRIVE?: HyperdriveBinding;
-  /** `budgets.requestsPerMinute` per caller (`request-admission.ts`); absent, nothing is limited. */
-  readonly REQUEST_LIMIT?: RequestLimitBinding;
   readonly METRICS?: AnalyticsEngineDataset;
   /** `resources.buckets.artifacts` of the environment; without it, spilling artifacts fail closed. */
   readonly ARTIFACTS_BUCKET?: R2BucketBinding;
@@ -2830,7 +2825,7 @@ function bringingCap(setting: string | undefined): BringingCap | "invalid" | und
 export const runtimeBindingManifest = {
   hyperdrive: ["HYPERDRIVE"],
   analyticsEngine: ["METRICS"],
-  rateLimits: ["REQUEST_LIMIT"],
+  rateLimits: ["REQUEST_LIMIT", "RELAY_REQUEST_LIMIT"],
   /** Binding to its `resources.buckets` key in `infra/environments/<env>.json`. */
   r2Buckets: { ARTIFACTS_BUCKET: "artifacts", ASSETS_BUCKET: "assets" },
   secrets: [

@@ -6,6 +6,8 @@
 
 One act, in the player's own [words](../../visitor-anchors.md) or as data. Named operands restrict strikes to that tool, target or pair and exclude discoveries. If others change what the player can do while the words are judged, they are judged again, up to three times. After a warning about a blow, send the same words with its `confirm`. A warning naming an act in `ruling` is confirmed by that act.
 
+When an act commits a world command, `outcome.revision` is the decimal string for the partition revision that command produced. Repeating its key returns the same revision. The accompanying look may already reflect later changes. For talk, the revision belongs to the player’s words, before the resident answers.
+
 ## Acting
 
 Use `{kind: "talk", personId}` to greet a resident here with “Hello.” Supply `text` to choose the words.

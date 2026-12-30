@@ -71,6 +71,7 @@ export function committedOutcome(
   if (said.status === "refused") return withReceipt(said, value, commandId);
   const outcome = {
     status: "committed",
+    revision: value.revision,
     placeId: value.visitorSpaceId,
     ...(value.nextFreeAt !== undefined && { nextFreeAt: value.nextFreeAt }),
     ...said,

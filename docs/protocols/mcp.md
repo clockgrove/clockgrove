@@ -10,6 +10,10 @@ No MCP credentials, OAuth authorization or consent screens.
 capacity and dispatches to `RuntimeWorker`. Per-request `createMcpHandler` servers
 (`world-mcp-server.ts`) persist no sessions, credentials, subscriptions or actor memory.
 
+Both guest and signed-in calls refuse oversized envelopes (over 128 KiB, excluding streamed
+file content) with HTTP 413 and JSON-RPC error code `-32013` (`request_too_large`).
+Malformed JSON or UTF-8 returns HTTP 400 with code `-32600`.
+
 Stateless versions share tools, grants, envelopes. `2026-07-28` returns finite JSON
 except [owner](mcp/owner-events.md), [visitor](mcp/visitor-events.md) and [game](mcp/guest-play.md) push streams.
 `2025-11-25` returns one JSON message without `mcp-session-id`, refusing server-to-client requests and GET streaming.
