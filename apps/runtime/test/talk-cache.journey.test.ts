@@ -1,8 +1,11 @@
-// test-tier: 0
+// test-tier: 1 (30s)
 // test-seconds: 0.4
 // test-claim: Resident talk sends a stable marked prefix and charges each usage category once on both gateways.
+// test-reason: Both SDKs send serialized requests to a loopback HTTP server.
 
+import { once } from "node:events";
 import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { actorCommandPolicyOf, CAPABILITY_REGISTRY, estimateTokens } from "@clockgrove/application";
 import type { ConversationSession } from "@clockgrove/contracts";
 import {
@@ -56,22 +59,31 @@ const openrouter = [
 
 it.each(["vercel", "openrouter"] as const)(
   "reuses only Keeper's fixed text and prices cache reads and writes via %s",
-  async (name) => {
+  async (name, { onTestFinished }) => {
     const bodies: string[] = [];
     const records: ModelCallRecord[] = [];
-    const adapter = new AiSdkRouteAdapter(
-      () => crypto.randomUUID(),
-      async (_, init) => {
-        bodies.push(String(init?.body));
-        const events = name === "vercel" ? vercel : openrouter;
-        return new Response(
-          events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("") + "data: [DONE]\n\n",
-          { headers: { "content-type": "text/event-stream" } },
-        );
-      },
-    );
+    const server = createServer(async (request, response) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(chunk);
+      bodies.push(Buffer.concat(chunks).toString("utf8"));
+      const events = name === "vercel" ? vercel : openrouter;
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end(
+        events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("") + "data: [DONE]\n\n",
+      );
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    onTestFinished(() => server[Symbol.asyncDispose]());
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("missing loopback address");
+    const baseURL = `http://127.0.0.1:${address.port}/v1`;
+    const adapter = new AiSdkRouteAdapter(() => crypto.randomUUID());
     const gateway = createModelGateway({
-      aliases: aliasesThroughGateway(PRODUCTION_ALIASES, name),
+      aliases: aliasesThroughGateway(PRODUCTION_ALIASES, name).map((alias) => ({
+        ...alias,
+        routes: alias.routes.map((route) => ({ ...route, baseURL })),
+      })),
       adapters: { "vercel-ai-gateway": adapter, openrouter: adapter, anthropic: adapter },
       budget: new InMemoryModelBudget(() => 5_000_000),
       accounting: { record: (record) => void records.push(record) },
