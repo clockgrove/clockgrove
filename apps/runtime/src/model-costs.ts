@@ -6,7 +6,7 @@ import {
 import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
 import { z } from "@clockgrove/model-gateway";
 import { type PostgreSqlClient, withClientTransaction } from "@clockgrove/persistence";
-import { type CostRow, costTotals } from "./cost-totals.js";
+import { type CostRow, type CostTotals, costTotals } from "./cost-totals.js";
 import { assertIdLengths, INSPECT_GRANT } from "./inspector.js";
 
 const milliseconds = z.number().int().nonnegative().max(8_640_000_000_000_000); // ECMAScript Date range
@@ -68,12 +68,14 @@ export async function inspectionSpaces(
   return allowed;
 }
 
+export type ModelCostResult = CostTotals & { clientReports?: CostTotals };
+
 export async function queryModelCosts(
   client: PostgreSqlClient,
   reader: WorldAuthorizationPort,
   authorization: RuntimeAuthorizationContext,
   { scope, fromMs, toMs, groupBy }: ModelCostQuery,
-) {
+): Promise<ModelCostResult> {
   const { tenantId, worldId, timelineId } = scope;
   const allowed = await inspectionSpaces(client, reader, authorization, scope);
   const { rows } = await withClientTransaction(client, { authorization }, () =>
