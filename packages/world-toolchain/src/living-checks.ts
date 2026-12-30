@@ -46,12 +46,17 @@ async function check(
   worstCase = false,
   comparison?: (routes: ReturnType<ReturnType<typeof playReport>["finish"]>["routes"]) => void,
 ): Promise<Outcome> {
-  const shortest = options["--search"] !== undefined;
+  const shortest = options["--search"] === "shortest";
+  const witness = options["--search"] === "win";
   if (
-    shortest &&
-    (options["--search"] !== "shortest" || !options["--game"] || options["--steps"] !== undefined)
+    options["--search"] !== undefined &&
+    ((!shortest && !witness) || !options["--game"] || options["--steps"] !== undefined)
   )
-    return usage("MALFORMED_VALUE", "--search", "use shortest with --game and without --steps");
+    return usage(
+      "MALFORMED_VALUE",
+      "--search",
+      "use win or shortest with --game and without --steps",
+    );
   const limit = Number(options["--max-positions"] ?? DEFAULT_POSITIONS);
   if (!Number.isSafeInteger(limit) || limit < 1 || !/^\d+$/.test(options["--max-positions"] ?? "1"))
     return usage("MALFORMED_VALUE", "--max-positions", "expected a positive integer");
@@ -323,6 +328,7 @@ async function check(
   const { visits } = report;
   const pending = new Map<number, Position>();
   let started = false;
+  let foundWin = false;
   async function admit(position: Position) {
     if (hasWords && !ending(position)) await observeWords(position);
     const index = visits.length;
@@ -340,6 +346,7 @@ async function check(
       ...(end && { ending: end.ending }),
       incoming: [],
     });
+    foundWin ||= visits[index]!.won;
     report.observe(index, position);
     if (!end) pending.set(index, position);
     return index;
@@ -389,7 +396,7 @@ async function check(
   let attempts = 0;
   // Map iteration picks up newly admitted worlds in breadth-first order.
   search: for (const [from, position] of pending) {
-    if (stopped) break;
+    if (stopped || (witness && foundWin)) break;
     pending.delete(from);
     if (plan && visits.length >= limit) {
       stopped = "max-positions";
@@ -532,6 +539,7 @@ async function check(
             position,
             next,
           );
+          if (witness && foundWin) break search;
           successors.push(to);
           advanced = true;
         }
@@ -551,6 +559,21 @@ async function check(
       break;
     }
     if (!advanced) visits[from]!.deadEnd = true;
+  }
+  if (witness && foundWin) {
+    // A single favourable branch establishes possibility only.
+    const { walkthrough, reached, elapsedMs } = report.finish(
+      false,
+      outcomes.forced(visits, false),
+    );
+    return succeed({
+      search: "win",
+      walkthrough,
+      reached,
+      elapsedMs,
+      positions: visits.length,
+      routes: { complete: false },
+    });
   }
   if (!stopped && game.start.on === "event" && !started)
     stopped = `event not observed: ${game.start.type}`;

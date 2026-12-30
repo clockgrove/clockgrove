@@ -1,5 +1,7 @@
 # Private games
 
+For the living games, see [pack folders, play instructions, checks and winning walks](../../world-toolchain/docs/distribution.md#play-the-living-examples).
+
 This engine is being retired, and nothing is added to it: `pnpm check` refuses a new kind of act, rule
 file or stored field, here or in its store. `scripts/private-game-engine.json` lists what there is, and
 only `node scripts/check-private-game-engine.mjs --shrink` edits it, dropping what is gone.
@@ -1093,14 +1095,13 @@ The pack guide records the differences on both winning walks.
 
 ## Humming Cave
 
-The [two-seat cave](../test/fixtures/humming-cave.ts) plays in a private world.
+The [two-seat cave](../../../examples/world-packs/humming-cave/manifest.json) plays in a private world.
 The [radio checks](../../../apps/media-factory/test/radio-check.journey.test.mjs) exercise the command.
-Pick up the lantern, enter the mouth, light it twice, enter the seep, extinguish it and
+Pick up the lantern, enter the mouth, light it, enter the seep, extinguish it and
 touch the stone. Take the found stone through the mouth to the hut and put it on the shelf.
 
 - Private play gives a token and invitation. The clock records elapsed play time in place of
-  turn numbers. A second light now commits without changing the flame. The living sense command
-  treats the already lit lantern as a no-op, where the turn engine refused it.
+  turn numbers. Trying to light an already lit lantern returns `light-unchanged`.
 - Use `go` for move and `carry` for pickup. Discovery supplies a visitor handle for both pickup
   and `put`, keeping the hidden object's identity private.
 - Each listener scores when the hum returns in the seep. Read the shared win and shelf point in `play_games`
