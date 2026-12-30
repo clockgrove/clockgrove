@@ -37,7 +37,7 @@ export function decideVisitorTending(
   visitor: {
     readonly personaId: WorldPersonaId;
     readonly spaceId: SpaceId;
-    readonly senses?: VisitorSenses;
+    readonly senses: VisitorSenses;
   },
   action: { readonly toolId: ObjectId; readonly targetId: ObjectId; readonly use: TendingUse },
 ) {
@@ -46,7 +46,7 @@ export function decideVisitorTending(
   const refuse = <C extends string>(code: C, reason: string) =>
     ({ ok: false, code, reason }) as const;
   for (const id of [toolId, targetId]) {
-    const denial = visitorTargetDenial(policy, state, spaceId, id, senses && { personaId, senses });
+    const denial = visitorTargetDenial(policy, state, spaceId, id, { personaId, senses });
     if (denial) return denial;
   }
   const target = state.entities.find(({ objectId }) => objectId === targetId);

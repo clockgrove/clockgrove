@@ -4,6 +4,7 @@ import {
   bodyLimits,
   type MobilityAction,
   perceiveVisitorSpeech,
+  sensesOf,
   visitorAudience,
   visitorItem,
   visitorItemById,
@@ -111,7 +112,7 @@ export function display(
       : visitorAudience(
           act.state,
           act.spaceId,
-          { ...detail.to, policy: act.policy },
+          { ...detail.to, policy: act.policy, senses: sensesOf(visitorsOf(act.state), detail.to) },
           act.perception.policy,
         ).seen;
   const handling: Handling = {

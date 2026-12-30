@@ -30,6 +30,7 @@ import {
 } from "../src/index.js";
 import { possessionOf } from "../src/visitor/bodies.js";
 import { decideVisitorAmount, mostVisitorAmount } from "../src/visitor/families/amounts.js";
+import { emptyVisitorSenses } from "../src/visitor/knowledge.js";
 import { decideVisitorMobility } from "../src/visitor/mobility.js";
 import type { InstalledMap } from "../src/visitor/possessions.js";
 import { executeWorldKernel } from "../src/world.js";
@@ -422,6 +423,7 @@ it.each([
       personaId: "ada" as WorldPersonaId,
       spaceId: body.spaceId,
       roles: [],
+      senses: emptyVisitorSenses,
       presentPersonas: ["ben" as WorldPersonaId],
       policy: map,
     };
@@ -744,6 +746,7 @@ it.each(["steady", "steady without carrying", "lift", "free"])(
       personaId: "ada" as WorldPersonaId,
       spaceId: body.spaceId,
       roles: [],
+      senses: emptyVisitorSenses,
       presentPersonas: [],
     };
     const loose = (objectId: string) => ({

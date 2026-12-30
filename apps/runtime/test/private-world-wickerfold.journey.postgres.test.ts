@@ -10,6 +10,7 @@ import { expect, it } from "vitest";
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
 import { guestScope } from "./guest-shared-world.js";
+import { packWith } from "./private-world-undo-fixture.js";
 import { HAWTHORN, HOUR, STILE, serving, wickerfold } from "./wickerfold-world.js";
 import { truthOf } from "./world-fixture.js";
 
@@ -38,7 +39,7 @@ const ACTS: readonly (number | readonly [0 | 1, string, Args] | readonly [0 | 1,
   [1, ...commons("plot-water", { plotId: STILE, quantity: 4 })],
   13,
   [1, ...commons("plot-harvest", { plotId: STILE, quantity: 3 })],
-  [0, ...commons("plot-fill", { plotId: STILE, sourceObjectId: "wick.well", quantity: 1 })],
+  [0, ...commons("plot-fill", { plotId: STILE, sourceObjectId: "wick.well" })],
   [0, ...offer("B", 9)],
   [0, ...offer("wick.no-one", 1)],
   [0, ...offer("B", 1)],
@@ -63,17 +64,16 @@ it("gives the same acts the same outcome in a shared and a private Wickerfold", 
   const directory = await mkdtemp(path.join(tmpdir(), "private-wickerfold-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
   const workerScript = bundleLocalWorker(directory);
+  // The private world draws from the same streams as the shared one, not from its own.
+  const pack = await packWith(wickerfold, directory, {
+    visitors: (policy) => {
+      policy.fixedPrivateSeed = true;
+    },
+  });
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
-    const serve = serving(
-      fixture,
-      workerScript,
-      wickerfold,
-      path.join(directory, "games"),
-      undefined,
-      {
-        "Whistle for rain.": { kind: "none" },
-      },
-    );
+    const serve = serving(fixture, workerScript, pack, path.join(directory, "games"), undefined, {
+      "Whistle for rain.": { kind: "none" },
+    });
     await serve("provision", async (world, call) => {
       /** `text` with every minted ID, and the name a visitor's ID gives them, by first appearance. */
       const unnamed = (text: string) => {

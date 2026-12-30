@@ -80,7 +80,7 @@ export function bindExpedition({ policy, state }: PrivateGameDefinition, home: S
   )
     throw new Error("Expeditions require plain visitor spaces and items");
   function requireItem(space: SpaceId, id: string) {
-    const look = lookAsVisitor(policy, space, state);
+    const look = lookAsVisitor(policy, space, state, [], "public");
     const entity = look.ok && look.entities.find((entity) => entity.id === id);
     if (!entity) throw new Error(`Missing expedition item ${id} at ${space}`);
     return entity.name;
@@ -94,7 +94,7 @@ export function bindExpedition({ policy, state }: PrivateGameDefinition, home: S
     const from = decodeOpaqueId(space.id, "SpaceId");
     const exits = new Map<ExpeditionAction, SpaceId>();
     for (const { name } of space.exits) {
-      const move = decideVisitorAction(policy, from, { kind: "move", exit: name });
+      const move = decideVisitorAction(policy, from, { kind: "move", exit: name }, "map-only");
       if (!move.ok) continue;
       exits.set(`go ${name}`, move.spaceId);
       if (move.spaceId === hazard && from !== hazard) approaches.add(from);
@@ -171,7 +171,7 @@ export function bindExpedition({ policy, state }: PrivateGameDefinition, home: S
   }
   /** The things lying in view at the visitor's place. */
   function near(s: ExpeditionState): readonly string[] {
-    const look = lookAsVisitor(policy, s.place, world(s));
+    const look = lookAsVisitor(policy, s.place, world(s), [], "public");
     const fixtures = look.ok ? look.entities.map(({ id }) => id as string) : [];
     return [
       ...fixtures.filter((id) => id !== lightId && id !== treasureId),
