@@ -19,6 +19,20 @@ export function contents(files) {
   return files.map((file) => [file, readFileSync(path.join(root, file), "utf8")]);
 }
 
+// Standalone invocations and the Turbo runner must identify the same tools.
+export function compilerKey() {
+  const native = new URL(import.meta.resolve("@typescript/native/package.json"));
+  const toolFiles = [
+    path.join(root, "node_modules/.bin/tsc"),
+    native,
+    new URL(JSON.parse(readFileSync(native)).bin.tsc, native),
+    new URL(import.meta.resolve("typescript/package.json")),
+  ];
+  const digest = createHash("sha256").update(process.version);
+  for (const file of toolFiles) digest.update(readFileSync(file));
+  return digest.digest("hex");
+}
+
 let toolKey;
 
 export async function prove(module, group, fixtures, check) {
@@ -26,12 +40,12 @@ export async function prove(module, group, fixtures, check) {
   // lockfile to identify the tools whose results would be reused.
   if (!existsSync(path.join(root, "pnpm-lock.yaml"))) return check();
   toolKey ??= createHash("sha256")
-    .update(JSON.stringify([process.version, contents(common)]))
+    .update(JSON.stringify([compilerKey(), contents(common)]))
     .digest("hex");
   const rule = path.relative(root, fileURLToPath(module));
   const record = path.join(cache, path.basename(rule) + "-" + group);
   const digest = createHash("sha256")
-    .update(JSON.stringify([toolKey, process.env.CHECK_COMPILER, contents([rule]), fixtures]))
+    .update(JSON.stringify([toolKey, contents([rule]), fixtures]))
     .digest("hex");
   if (
     !["push", "merge_group"].includes(process.env.GITHUB_EVENT_NAME) &&
