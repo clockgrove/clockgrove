@@ -69,9 +69,7 @@ export const elementsLookFamily: LookFamily<"elements"> = {
           state,
           view.spaceId,
           available,
-        )
-          .filter(({ fact, value }) => fact === "water" || value === "rain")
-          .map((fact) => ({ subject: "here", ...fact }));
+        ).map((fact) => ({ subject: "here", ...fact }));
         const readings = () => (elementFacts.length ? { elementFacts } : {});
         if (!state.elements) return { ...self, ...readings() };
         const observerId = `scene:${visitor.personaId}`;
