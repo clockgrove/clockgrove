@@ -326,10 +326,10 @@ function choicesFor(
   // Keep descriptions, never a world's worth of changed state per option.
   const legal = new Map<string, { move: Move; kind: string; says: string }>();
 
-  // A draw has the same label even when the resident now holds a different hand.
+  // Draws can repeat with a different hand, and different rooms can share an exit name.
   let used: Set<string> | undefined;
   if (history) {
-    const view = sha256Hex(new TextEncoder().encode(JSON.stringify([hand, seen])));
+    const view = sha256Hex(new TextEncoder().encode(JSON.stringify([body.spaceId, hand, seen])));
     used = history.get(view) ?? new Set<string>();
     history.set(view, used);
   }

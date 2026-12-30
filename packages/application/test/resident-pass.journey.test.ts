@@ -1,14 +1,20 @@
 // test-tier: 0
 // test-seconds: 2
-// test-claim: Ordered residents pass after cycling but can prepare an ending, including repeated draws.
+// test-claim: Ordered residents pass after cycling but can prepare an ending, including repeated moves and draws.
 import { expect, it } from "vitest";
 import { living } from "./living-lighthouse.js";
 
 const objectId = "beacon.hammer";
 
-async function play(end: "accept-gift" | "drop") {
+async function startTurn(end: "accept-gift" | "drop", route: readonly string[] = []) {
   const world = await living((policy) => ({
     ...policy,
+    spaces: policy.spaces.map((room) => {
+      const index = route.indexOf(room.id);
+      if (index < 0) return room;
+      const to = route[index + 1];
+      return { ...room, exits: to ? [{ name: "forward", to }] : [] };
+    }),
     games: [
       {
         id: "table",
@@ -17,10 +23,15 @@ async function play(end: "accept-gift" | "drop") {
         players: { min: 2, max: 2 },
         start: { on: "players" },
         turns: {
-          acts: ["take", "drop", "accept-gift"],
+          acts: ["take", "drop", "accept-gift", ...(route.length ? ["move"] : [])],
           pieces: [objectId],
           leaveOnExit: false,
-          characters: [{ actorId: "beacon.master", fallback: ["take", "drop"] }],
+          characters: [
+            {
+              actorId: "beacon.master",
+              fallback: route.length ? ["take", "move", "drop"] : ["take", "drop"],
+            },
+          ],
           phases: [{ id: "turn", rule: "ordered", end: { act: end } }],
         },
         endings: [
@@ -41,6 +52,11 @@ async function play(end: "accept-gift" | "drop") {
   const turn = await world.act("ada", "visitor.commons", {
     action: { kind: "game-pass", gameId: "game-1" },
   });
+  return { world, turn };
+}
+
+async function play(end: "accept-gift" | "drop") {
+  const { world, turn } = await startTurn(end);
   const next = await world.act("ada", "visitor.mobility", { action: { kind: "pickup", objectId } });
   expect(next.refusal).toBeUndefined();
   expect(world.thing(objectId)?.heldBy).toEqual({ kind: "persona", personaId: "visitor-person-1" });
@@ -131,4 +147,15 @@ it("draws twice from the same pile to prepare a legal meld", async () => {
       .privateHoldings![0]!.table?.map((card) => card.piece)
       .sort(),
   ).toEqual([...deck.hands[1]!.pieces, ...deck.pile].sort());
+});
+
+it("prepares a drop by following same-named exits through distinct rooms", async () => {
+  const { world } = await startTurn("drop", [
+    "beacon.hall",
+    "beacon.gallery",
+    "beacon.tower",
+    "beacon.store",
+  ]);
+  expect(world.thing(objectId)?.spaceId).toBe("beacon.store");
+  expect(world.thing(objectId)?.heldBy).toBeUndefined();
 });
