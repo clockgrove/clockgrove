@@ -139,7 +139,7 @@ it("refuses publication when a name or description repeats a carried file's word
     for (const sidecar of ["map.json", "presentation.json"])
       await writeFile(join(built.pack, sidecar), "{}");
     await expect(publishPack(page, { pack: built.pack, artifact: built.out }, [])).rejects.toThrow(
-      `"beacon.lamp" has a file whose words policies/visitors.json.entities[4].${field} also tells`,
+      `"beacon.lamp" repeats private media words at policies/visitors.json.entities[4].${field}. Change the public text before publishing.`,
     );
     await expect(readFile(join(page, "pack/artifact.json"))).rejects.toMatchObject({
       code: "ENOENT",

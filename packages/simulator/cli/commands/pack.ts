@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { linkSync, lstatSync, readFileSync, renameSync, unlinkSync } from "node:fs";
-import { rm, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { open, realpath, rm } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import {
   buildWorldPack,
   encodeResource,
@@ -68,67 +68,72 @@ async function saveBuild(
   const next = join(directory, `.manifest.json.${nonce}.tmp`);
   const previous = `${next}.previous`;
   const run = join(directory, `.${OPENING_FILE}.${nonce}.tmp`);
-  let output = true;
-  let reason = "the pack manifest cannot be rewritten";
+  const temporary = new Set<string>();
+  async function stage(path: string, bytes: Uint8Array, mode?: number) {
+    const file = await open(path, "wx", mode);
+    temporary.add(path);
+    try {
+      await file.writeFile(bytes);
+    } finally {
+      await file.close();
+    }
+  }
+  let reason: string | undefined;
   try {
-    await writeFile(staged, artifact, { flag: "wx" });
-    output = false;
-    if (manifest) await writeFile(next, manifest, { flag: "wx" });
+    await stage(staged, artifact);
+    if (manifest) {
+      reason = "the pack manifest cannot be rewritten";
+      await stage(next, manifest);
+    }
     if (opening) {
       reason = "cannot save the opening record";
-      await writeFile(run, opening, { flag: "wx", mode: 0o600 });
+      await stage(run, opening, 0o600);
+    }
+    // Do not yield between checking the author's bytes and committing the staged files.
+    if (manifest) {
+      reason = "the pack manifest cannot be rewritten";
+      if (lstatSync(target).isSymbolicLink())
+        return usage("PACK_UNWRITABLE", "--pack", "the pack manifest is a symbolic link");
+      if (Buffer.compare(readFileSync(target), original) !== 0)
+        return usage("PACK_UNWRITABLE", "--pack", "the pack manifest changed during the build");
+      if (opening) {
+        linkSync(target, previous);
+        temporary.add(previous);
+      }
     }
     // Link exclusively, even if another writer created the output during staging.
-    output = true;
+    reason = undefined;
     linkSync(staged, out);
-    output = false;
-    let replaced = false;
     try {
       if (manifest) {
         reason = "the pack manifest cannot be rewritten";
-        if (lstatSync(target).isSymbolicLink()) {
-          unlinkSync(out);
-          return usage("PACK_UNWRITABLE", "--pack", "the pack manifest is a symbolic link");
-        }
-        if (Buffer.compare(readFileSync(target), original) !== 0) {
-          unlinkSync(out);
-          return usage("PACK_UNWRITABLE", "--pack", "the pack manifest changed during the build");
-        }
-        if (opening) linkSync(target, previous);
         renameSync(next, target);
-        replaced = true;
+        temporary.delete(next);
       }
       if (opening) {
         reason = "cannot save the opening record";
         renameSync(run, record);
+        temporary.delete(run);
       }
     } catch (error) {
-      if (replaced) renameSync(previous, target);
       unlinkSync(out);
+      if (manifest && opening && !temporary.has(next)) {
+        temporary.delete(previous);
+        renameSync(previous, target);
+      }
       throw error;
     }
     return null;
   } catch (error) {
     if (!isFileSystemError(error)) throw error;
-    return output
-      ? usage("OUT_UNWRITABLE", "--out", "the output file cannot be created")
-      : usage("PACK_UNWRITABLE", "--pack", reason);
+    return reason
+      ? usage("PACK_UNWRITABLE", "--pack", reason)
+      : usage("OUT_UNWRITABLE", "--out", "the output file cannot be created");
   } finally {
-    await Promise.all(
-      [
-        staged,
-        ...(manifest ? [next] : []),
-        ...(opening ? [run] : []),
-        ...(manifest && opening ? [previous] : []),
-      ].map((file) => rm(file, { force: true })),
-    );
+    await Promise.all(Array.from(temporary, (file) => rm(file, { force: true })));
   }
 }
 
-/**
- * `pack build` under `ports`. It writes the build's recorded material classes back into the pack's
- * `manifest.json`, so a later build of the directory makes no decision call and gives the same file.
- */
 /** `ports`, or how to make them when the command runs (the model the environment configures). */
 export function packBuildCommand(ports: WorldPackPorts | (() => WorldPackPorts)): CommandSpec {
   return {
@@ -166,7 +171,10 @@ export function packBuildCommand(ports: WorldPackPorts | (() => WorldPackPorts))
         const seeded = await seedGenesis({ source, artifact: built.value.artifact }, ports);
         if (!seeded.ok) return failed(seeded.error);
         if (declaresOpening(source)) {
-          if (resolve(out) === resolve(record))
+          if (
+            basename(out) === OPENING_FILE &&
+            (await realpath(dirname(out)).catch(() => undefined)) === (await realpath(directory))
+          )
             return usage("OUT_UNWRITABLE", "--out", "output would overwrite the opening record");
           const recorded = await recordOpening(source, seeded.value, ports);
           if (!recorded.ok) return failed(recorded.error);

@@ -66,3 +66,32 @@ export function optionValue(options: Options, name: string): string {
   if (value === undefined) throw new Error(`option ${name} was not parsed`);
   return value;
 }
+
+function commandUsage(command: string, spec: CommandSpec): string {
+  return [
+    "Usage: clockgrove",
+    command,
+    ...(spec.positionals ?? []),
+    ...spec.options.map((name) => `${name} <value>`),
+    ...(spec.optional ?? []).map((name) => `[${name} <value>]`),
+  ].join(" ");
+}
+
+/** The simulator and installed world toolchain share command-specific diagnostics. */
+export async function runCommand(
+  argv: readonly string[],
+  commands: CommandTable,
+): Promise<Outcome> {
+  const parsed = parseArguments(argv, commands);
+  const command = argv.slice(0, 2).join(" ");
+  const spec = commands.get(command);
+  let outcome: Outcome = parsed.ok ? await parsed.spec.run(parsed.options) : parsed.outcome;
+  if (spec && outcome.status === "usage" && outcome.refusal) {
+    const { refusal } = outcome;
+    outcome = {
+      ...outcome,
+      refusal: { ...refusal, message: `${refusal.message}. ${commandUsage(command, spec)}` },
+    };
+  }
+  return outcome;
+}

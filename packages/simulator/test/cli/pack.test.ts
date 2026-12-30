@@ -123,7 +123,10 @@ describe("pack build", () => {
 });
 
 /** A copy of the fixture pack whose keeper archetype declares physics with a free-text material. */
-async function physicalPack(name: string): Promise<string> {
+async function physicalPack(
+  name: string,
+  material: "generic" | "ice" = "generic",
+): Promise<string> {
   const directory = join(scratch.path, name);
   await cp(join(REPO_ROOT, "worlds/fixture"), directory, { recursive: true });
   const path = "archetypes/keeper.json";
@@ -151,8 +154,13 @@ async function physicalPack(name: string): Promise<string> {
     components: { type: string; version: number }[];
   };
   manifest.components.push({ type, version: 1 });
+  // The keeper's added physics changes the seed projection, including the chosen class.
+  const expectedSeedProjectionHash =
+    material === "ice"
+      ? "afef86a1c80a437d494dc96abcb0a7c98d3394f4b456481e5e7a6545b7efb2ee"
+      : "0c5185e772a73d141005deeccbc1af8b2d9fbe126639f45bce6f39fa213e3adf";
   for (const entry of manifest.archetypes) if (entry.path === path) entry.sha256 = sha256Hex(bytes);
-  await writeFile(manifestPath, encodeResource(manifest));
+  await writeFile(manifestPath, encodeResource({ ...manifest, expectedSeedProjectionHash }));
   return directory;
 }
 
@@ -183,7 +191,7 @@ describe("pack build records material classes in the pack", () => {
   });
 
   it("decides once with a decision model; the rebuild of the written pack makes no call", async () => {
-    const pack = await physicalPack("decided");
+    const pack = await physicalPack("decided", "ice");
     const asked: string[] = [];
     const decision: MaterialDecisionPort = {
       budget: 4,
@@ -220,7 +228,7 @@ describe("pack build records material classes in the pack", () => {
   });
 
   it("refuses, keeping the newer manifest, when the author saves it during the build", async () => {
-    const pack = await physicalPack("edited");
+    const pack = await physicalPack("edited", "ice");
     const manifestPath = join(pack, "manifest.json");
     let saved: Uint8Array = new Uint8Array();
     const command = packBuildCommand({

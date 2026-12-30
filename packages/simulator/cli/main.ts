@@ -1,5 +1,5 @@
 import { performance } from "node:perf_hooks";
-import { type CommandSpec, type CommandTable, parseArguments } from "./args.js";
+import { type CommandTable, runCommand } from "./args.js";
 import { COMMANDS } from "./commands/index.js";
 import {
   EXIT_CODES,
@@ -7,7 +7,6 @@ import {
   type HostRuntime,
   INTERNAL_DEFECT_EXIT_CODE,
   type Observations,
-  type Outcome,
 } from "./envelope.js";
 
 export interface Streams {
@@ -27,16 +26,6 @@ function observe(startedAt: number, observed: HostRuntime | undefined): Observat
   };
 }
 
-function commandUsage(command: string, spec: CommandSpec): string {
-  return [
-    "Usage: clockgrove",
-    command,
-    ...(spec.positionals ?? []),
-    ...spec.options.map((name) => `${name} <value>`),
-    ...(spec.optional ?? []).map((name) => `[${name} <value>]`),
-  ].join(" ");
-}
-
 /**
  * Runs one invocation: parses the arguments, runs the command and writes exactly one result document
  * to stdout. A thrown value is an internal defect (exit 70): it writes a diagnostic to stderr and
@@ -49,17 +38,8 @@ export async function runCli(
 ): Promise<number> {
   const startedAt = performance.now();
   try {
-    const parsed = parseArguments(argv, commands);
     const command = argv.slice(0, 2).join(" ");
-    const spec = commands.get(command);
-    let outcome: Outcome = parsed.ok ? await parsed.spec.run(parsed.options) : parsed.outcome;
-    if (spec && outcome.status === "usage" && outcome.refusal) {
-      const { refusal } = outcome;
-      outcome = {
-        ...outcome,
-        refusal: { ...refusal, message: `${refusal.message}. ${commandUsage(command, spec)}` },
-      };
-    }
+    const outcome = await runCommand(argv, commands);
     streams.stdout(encodeEnvelope(command, outcome, observe(startedAt, outcome.observed)));
     return EXIT_CODES[outcome.status];
   } catch (error) {

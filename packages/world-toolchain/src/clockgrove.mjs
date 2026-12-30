@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { resolve } from "node:path";
 import { performance } from "node:perf_hooks";
-import { parseArguments } from "../../simulator/cli/args.ts";
+import { runCommand } from "../../simulator/cli/args.ts";
 import { EXIT_CODES, encodeEnvelope, failed, succeed } from "../../simulator/cli/envelope.ts";
 
 const args = process.argv.slice(2);
@@ -30,8 +30,7 @@ if (args[0] === "media") {
           : args[0] === "world"
             ? await worldCommands()
             : new Map();
-    const parsed = parseArguments(args, commands);
-    const outcome = parsed.ok ? await parsed.spec.run(parsed.options) : parsed.outcome;
+    const outcome = await runCommand(args, commands);
     process.stdout.write(
       encodeEnvelope(args.slice(0, 2).join(" "), outcome, {
         runtime: `node/${process.version}`,

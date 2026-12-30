@@ -49,7 +49,7 @@ function publishedArtifact(
         const match = said.find(([text]) => text.includes(secret));
         if (match)
           throw new Error(
-            `"${thing.id}" has a file whose ${label} ${match[1]} also tells: the page would give it to anyone. Change one of them.`,
+            `"${thing.id}" repeats private media ${label} at ${match[1]}. Change the public text before publishing.`,
           );
       }
     }
