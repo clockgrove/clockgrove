@@ -89,12 +89,13 @@ export const option: GameOption = {
             if (offer?.cost && offer.quote === action.quote)
               return {
                 ok: true,
-                says: game.hintCostSays?.[level] ?? offer.points,
+                says: game.hintCostSays?.[level] ?? `Hint (${level})`,
                 fact: {
                   action: "game-points",
                   ...personOf(member),
                   gameId: open.gameId,
                   points: offer.points,
+                  when: { is: "hint-paid", level },
                   worth: -offer.cost,
                   hint: game.allowNegativeHintScore ? "negative" : "floor",
                 },

@@ -64,7 +64,18 @@ function refusal(content: unknown): LivingResult<never> {
 type Outcome = ReturnType<typeof livingAnswers.play_act>["outcome"];
 
 function markOutcome(outcome: Outcome) {
-  return outcome.status === "refused" ? livingCode(outcome) : outcome;
+  if (outcome.status === "refused") return livingCode(outcome);
+  if (outcome.status !== "preview") return outcome;
+  const { warning, results } = outcome.stakes;
+  const mark = (result: typeof results.good) => ("code" in result ? livingCode(result) : result);
+  return {
+    ...(outcome.code === undefined ? outcome : livingCode({ ...outcome, code: outcome.code })),
+    stakes: {
+      ...outcome.stakes,
+      ...(warning && { warning: livingCode(warning) }),
+      results: { good: mark(results.good), fair: mark(results.fair), poor: mark(results.poor) },
+    },
+  };
 }
 
 function turn(value: unknown, path: string) {
@@ -133,7 +144,23 @@ export class LivingWorldClient {
       name,
     );
     if (reply.isError === true) return refusal(reply.content);
-    return { ok: true, value: decode(reply.structuredContent, name) };
+    const value = decode(reply.structuredContent, name);
+    // A look can carry the results of queued acts, even on a successful turn.
+    const look = (value as { look?: ReturnType<typeof livingAnswers.play_look>["look"] }).look;
+    if (look?.acts)
+      return {
+        ok: true,
+        value: {
+          ...value,
+          look: {
+            ...look,
+            acts: look.acts.map((act) =>
+              act.code === undefined ? act : livingCode({ ...act, code: act.code }),
+            ),
+          },
+        },
+      };
+    return { ok: true, value };
   }
 
   /** Start from the pack. A repeatable start uses the same guest token and key. */

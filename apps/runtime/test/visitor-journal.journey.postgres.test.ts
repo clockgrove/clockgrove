@@ -936,6 +936,7 @@ it("journals pickup, carrying and drop under the installed policies and replays 
         "SELECT result->'projectionDelta' FROM clockgrove.command_receipts WHERE command_id='private'",
       ).then(JSON.parse),
     ).toMatchObject({
+      binding: { policyId: "private-lantern-room", policyVersion: "3", rule: "drop" },
       diagnostic: "Visitors cannot drop carried objects here under private-lantern-room@3.",
       refusal: { act: "drop", code: "policy-denied", rule: "Visitor action policy" },
     });

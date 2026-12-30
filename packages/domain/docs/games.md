@@ -74,7 +74,7 @@ actor when you perceived them doing it, otherwise it appears as `world`. A share
 perceived contributions in `sharedChanges`. Add both lists and `unseenWorth` (zero if absent) to get the shared or individual score. `truncated` marks discarded changes, even if they cancel.
 A multiplayer ending names the triggering `actor` by id and name only to that actor and those who perceived the act.
 A running table names the previous game in `fromGameId`. Each score lists the last 32 game totals in `parts` by `fromGameId`,
-with `truncated` and `unseenWorth` for earlier games. A change kept through undo into a new game also carries its original `fromGameId`. Each declared award records its point id, worth and full `when` condition in the owner journal. An ending bonus is a final
+with `truncated` and `unseenWorth` for earlier games. A change kept through undo into a new game also carries its original `fromGameId`. Each declared award records its point id, worth and full `when` condition in the owner journal. Hint charges record the level paid for as `hint-paid`. An ending bonus is a final
 `game-points` fact marked `ending`, separate from the declared points that can survive undo.
 
 Players act with `visitor.commons`: `game-start {game}`, `game-invite {gameId, personaId}`, and `game-join`,

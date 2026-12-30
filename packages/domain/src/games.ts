@@ -260,7 +260,9 @@ export type GameFact =
       readonly ending?: true;
       readonly gameId: string;
       readonly points: string;
-      readonly when?: GameCondition;
+      readonly when?:
+        | GameCondition
+        | { readonly is: "hint-paid"; readonly level: (typeof GAME_HINT_LEVELS)[number] };
       readonly hint?: z.infer<typeof hintPayment> | undefined;
       readonly credit?: z.infer<typeof credit> | undefined;
       readonly worth: number;
@@ -463,7 +465,12 @@ const factSchema = z.discriminatedUnion("action", [
     ending: z.literal(true).optional(),
     ...person,
     points: id,
-    when: awardCondition.optional(),
+    when: z
+      .union([
+        awardCondition,
+        z.strictObject({ is: z.literal("hint-paid"), level: z.enum(GAME_HINT_LEVELS) }),
+      ])
+      .optional(),
     worth: points,
     hint: hintPayment.optional(),
     credit: credit.optional(),

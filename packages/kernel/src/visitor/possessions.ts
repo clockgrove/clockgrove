@@ -330,6 +330,8 @@ export function resolve(
     if (denied)
       return {
         versions,
+        binding: { policyId: binding.policyId, policyVersion: binding.policyVersion, rule: denied },
+        playerReason: `Visitors cannot ${verbs[denied]} here.`,
         denial: `Visitors cannot ${verbs[denied]} here under ${binding.policyId}@${binding.policyVersion}.`,
       };
   }
