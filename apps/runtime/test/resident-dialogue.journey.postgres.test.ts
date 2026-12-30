@@ -246,7 +246,7 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
         WHERE tenant_id='${tenantId}' AND world_id='${worldId}' AND timeline_id='${timelineId}'
           AND actor_id='beacon.pilot' AND subject='id:persona-runtime'
         ORDER BY actor_sequence DESC LIMIT 512; ROLLBACK`);
-      expect(plan).toContain("Index Scan Backward using resident_recall_pkey");
+      expect(plan).toContain("Index Only Scan Backward using resident_recall_pkey");
       expect(plan).toMatch(/Index Cond: .*actor_id.*subject.*persona-runtime/u);
       console.log(plan);
       const snapshot = () =>

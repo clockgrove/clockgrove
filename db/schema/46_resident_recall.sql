@@ -4,7 +4,7 @@ CREATE TABLE clockgrove.resident_recall (
   tenant_id text NOT NULL, world_id text NOT NULL, timeline_id text NOT NULL,
   actor_id text NOT NULL, subject text NOT NULL, actor_sequence bigint NOT NULL,
   event_id text NOT NULL,
-  PRIMARY KEY (tenant_id,world_id,timeline_id,actor_id,subject,actor_sequence),
+  PRIMARY KEY (tenant_id,world_id,timeline_id,actor_id,subject,actor_sequence,event_id),
   FOREIGN KEY (tenant_id,event_id) REFERENCES clockgrove.cognitive_events(tenant_id,event_id) ON DELETE CASCADE
 );
 CREATE INDEX resident_recall_event ON clockgrove.resident_recall (tenant_id,event_id);

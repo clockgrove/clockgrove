@@ -1805,6 +1805,8 @@ async function readCharacterMemory(
   actors: readonly string[],
   focus: CharactersPrepared["focus"],
 ) {
+  // Keep the extracted ids on the outside of each lateral lookup. Under RLS,
+  // a JSON expression in the join condition can turn an id probe into an actor scan.
   const result = await client.query(
     `SELECT actor."actorId" AS actor_id, recent.priority, p.payload,
             CASE WHEN e.event_type='visitor.commons' AND e.payload#>>'{fact,action}' IN ('play','game-ended')
@@ -1833,7 +1835,9 @@ async function readCharacterMemory(
          GROUP BY candidate.event_id, candidate.actor_sequence
        ) recent
        CROSS JOIN LATERAL (
-         SELECT episode.payload FROM clockgrove.cognitive_events episode
+         SELECT episode.payload#>>'{perceptionIds,0}' AS perception_id,
+                episode.payload->>'sourceEventId' AS source_id
+           FROM clockgrove.cognitive_events episode
          WHERE episode.tenant_id=$1 AND episode.event_id=recent.event_id
         AND episode.world_id=$2 AND episode.timeline_id=$3 AND episode.actor_id=actor."actorId"
         AND NOT EXISTS (
@@ -1846,17 +1850,17 @@ async function readCharacterMemory(
         OFFSET 0
        ) episode
        CROSS JOIN LATERAL (
-         SELECT p.payload FROM clockgrove.cognitive_events p
+         SELECT p.payload, p.payload->>'sourceEventId' AS source_id FROM clockgrove.cognitive_events p
          WHERE p.tenant_id=$1 AND p.world_id=$2 AND p.timeline_id=$3 AND p.actor_id=actor."actorId"
         AND p.event_type='PerceptionRecorded' AND p.schema_version=2
-        AND p.event_id=episode.payload#>>'{perceptionIds,0}'
-        AND p.payload->>'sourceEventId'=episode.payload->>'sourceEventId'
+        AND p.event_id=episode.perception_id
+        AND p.payload->>'sourceEventId'=episode.source_id
         OFFSET 0
        ) p
        LEFT JOIN LATERAL (
          SELECT e.payload,e.event_type FROM clockgrove.events e
          WHERE e.tenant_id=$1 AND e.world_id=$2 AND e.timeline_id=$3
-        AND e.event_id=p.payload->>'sourceEventId' AND e.event_type IN ('VisitorSpeech','visitor.commons','visitor.media')
+        AND e.event_id=p.source_id AND e.event_type IN ('VisitorSpeech','visitor.commons','visitor.media')
         AND p.payload->>'detailLevel'='full' AND e.event_type=p.payload->>'sourceEventType' AND e.privacy_class='public_scene'
         OFFSET 0
        ) e ON true
