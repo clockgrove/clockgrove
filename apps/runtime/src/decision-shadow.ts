@@ -151,7 +151,7 @@ export function gatewayShadowDecider(
  */
 export function turnDecider(
   environment: ModelGatewayEnvironment & { readonly RUNTIME_SIGNING_SECRET?: string },
-  feature: "moderation-shadow" | "reply-judge",
+  feature: "crisis-referral" | "moderation-shadow" | "reply-judge",
   policy: Omit<Parameters<typeof decisionAlias>[0], "alias" | "provider"> & {
     readonly modelAlias: string;
     readonly maxCostMicrousd: number;

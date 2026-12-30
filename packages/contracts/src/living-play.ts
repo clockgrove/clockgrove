@@ -426,6 +426,8 @@ const committedFields = {
       }),
     ),
   ),
+  /** The world's crisis referral, for the player themselves and nobody near. */
+  referral: maybe(fields({ text: string, resource: string })),
   disclosure: maybe(string),
   saved: maybe(flag),
   undone: maybe(

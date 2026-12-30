@@ -243,6 +243,7 @@ it refers and steers the reply, never blocking.
   `intent`/`none`/`cant_tell`, questions `self_harm_intent` and `self_harm_encouragement`. Only
   `intent` at or above the threshold refers; encouraging others, fiction and in-world peril are `none`. Late, failed, abstaining, low or over-ceiling is `unjudged`.
 - A deadline (default 1.5 s, maximum 5 s) bounds the delay; cost is capped before dispatch.
+- [No budget, mode or hook](usage.md#admission-before-spend) stops either call. Both count as `crisis-referral`.
 - The fiber stores the decision once (`referral_checked`, `referral`); one holder reserves
   the call (`referral_dispatched`). Without trusted context the turn stays open. The message is
   delivered, carrying `message.referral` ([conversations](conversations.md#crisis-referral)).

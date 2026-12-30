@@ -1713,16 +1713,21 @@ export class RuntimeWorker {
       if (say instanceof Response && sayNote.dropped !== true) return say;
       const said = say instanceof Response ? undefined : say;
       note.outcome = "committed";
-      const answered = (body: object) =>
-        jsonResponse({
+      let receipt: TalkReceipt | undefined;
+      const answered = (body: object) => {
+        // For the person who spoke alone, whatever the resident answers: nobody near hears it.
+        const referral = receipt?.message.referral;
+        return jsonResponse({
           version: 1,
           said: said === undefined ? null : { commandId: said.commandId },
+          ...(referral && { referral: { text: referral.text, resource: referral.resource } }),
           ...(said?.value.status === "committed" && {
             changeNumber: said.value.changeNumber,
             revision: said.value.revision,
           }),
           ...body,
         });
+      };
       if (said !== undefined) {
         const spoken = ownEvent(said.events);
         const heard = (spoken?.payload as { witnesses?: unknown } | undefined)?.witnesses;
@@ -1732,7 +1737,6 @@ export class RuntimeWorker {
 
       const turnContext = guestTurnContext(context);
       const participant = { ...turnContext, personaId };
-      let receipt: TalkReceipt | undefined;
       let refused: string | undefined;
       let session: ConversationSession | undefined;
       try {

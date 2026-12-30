@@ -148,8 +148,8 @@ BEGIN
     SELECT placed.space_id INTO placed_space
       FROM clockgrove.space_placements(NEW.tenant_id, NEW.world_id, NEW.timeline_id) AS placed
      WHERE placed.actor_id = NEW.actor_id;
-    -- A guest addresses a resident through a line it heard in the physical place.
-    -- The event id selects evidence only. It grants nothing without the guest's own
+    -- A player, with an account or as a guest, addresses a resident through a line it heard in the
+    -- physical place. The event id selects evidence only. It grants nothing without the player's own
     -- membership, participant row and the journal's witness list.
     IF NEW.wake_of IS NULL AND NULLIF(current_setting('app.heard_guest_event', true), '') IS NOT NULL
        AND EXISTS (
@@ -170,7 +170,7 @@ BEGIN
                  AND other.principal_id<>cp.principal_id)
             AND e.command_id LIKE 'guest-talk:%:said'
             AND e.event_type = 'VisitorSpeech' AND e.payload->'witnesses' ? NEW.actor_id
-            AND 'world-guest'=ANY(m.roles) AND clockgrove.membership_in_force(m)
+            AND clockgrove.membership_in_force(m)
        ) THEN
       placed_space := NEW.space_id;
     END IF;

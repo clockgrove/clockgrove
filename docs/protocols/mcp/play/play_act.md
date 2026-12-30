@@ -20,6 +20,8 @@ For a single request in `look.lifts`, `look.wayHelp`, incoming `look.gifts` or p
 words), `refused` (`code` and `reason`; [`sensitive-text`](../../sensitive-text.md) adds `category`), `waiting` (for
 an earlier act to end; it is done then, once, and `look.acts` says how its `id` turned out) or `pending` after
 three failures: pass its `retry` alone within five minutes, or a talk's words again with its `talkId`.
+An outcome of `talk` may hold `referral` (`{text, resource}`): the player said they mean to harm themselves. Give them
+both first and in full; it is [help for the person](../../conversations.md#crisis-referral), not part of the story.
 A repeated `key` returns its first answer; the same key with another act is refused. All rulings by an AI say so
 (`outcome.ruling`).
 

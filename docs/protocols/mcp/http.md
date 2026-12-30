@@ -153,7 +153,8 @@ See [event data](visitor-events.md). Polling leaves unread perceptions intact.
 Use Observe as a player. Send scope plus `actorId, messageId, text` to a resident in
 the same room. Keep the message ID on retry. Send nonblank text up to
 [1,024 UTF-8 bytes](../../../packages/contracts/src/conversations.ts).
-[Talk](../guest-talk.md) returns `{version,said,reply,code?,act?,reason?,disclosure?}`.
+[Talk](../guest-talk.md) returns `{version,said,referral?,reply,code?,act?,reason?,disclosure?}`.
+Show a `referral`'s `text` and `resource` first: it is help for the person, not part of the story.
 Others can hear both lines. A null reply can mean refusal even if the player spoke.
 When moderation blocks a turn, show the `reason` to the guest and use the
 [refusal code](refusals.md#request-and-service-errors) to decide what to do next.

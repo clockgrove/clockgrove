@@ -37,6 +37,7 @@ function answered(talkId: string, resident: Fields, answer: Fields): Fields {
     changeNumber: answer.changeNumber,
     revision: answer.revision,
     talkId,
+    ...(answer.referral !== undefined && { referral: answer.referral }),
     reply: reply
       ? {
           speaker: resident,

@@ -4106,8 +4106,9 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
   }
 
   /**
-   * The live crisis-referral judge's decider (issue 268). Not usage-admitted: a spent budget must
-   * never suppress a referral, and the policy's per-call ceiling bounds the cost.
+   * The live crisis-referral judge's decider (issue 268). Not usage-admitted: a spent budget, a
+   * restricted world or a refusing hook must never suppress a referral. Each call is counted as
+   * `crisis-referral`, and the policy's per-call ceiling bounds its cost.
    */
   protected crisisReferralDecider(
     policy: CrisisReferralPolicy,
@@ -4122,6 +4123,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
         this.shadowAccounting(),
         undefined,
         recordDecision,
+        "crisis-referral",
       ),
       runtimeConnection(this.environment),
       fiber.scope,

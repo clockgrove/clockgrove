@@ -99,11 +99,12 @@ export function moderationShadowDecider(
   connect: FeatureConnection,
   adapter?: DecisionAdapter,
   recordDecision?: DecisionRecorder,
+  feature: "crisis-referral" | "moderation-shadow" = "moderation-shadow",
 ): ShadowDecider | undefined {
   const { modelAlias, model, maxCostMicrousd } = policy;
   return turnDecider(
     environment,
-    "moderation-shadow",
+    feature,
     { modelAlias, model, maxCostMicrousd },
     fiber,
     connect,

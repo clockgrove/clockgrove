@@ -198,7 +198,9 @@ stops the world. Then a private world's clock pauses and its acts are refused. A
 These are set for the town and hold in every world started from it:
 
 - [Budgets](usage.md#budgets), the admission hook and the shared referee's allowance are spent
-  together by the town and its private worlds. They cannot be set on a private world.
+  together by the town and its private worlds. They cannot be set on a private world. The
+  [check for a person in crisis](usage.md#admission-before-spend) alone goes on, at its own small cost, when they are
+  spent or refuse.
 - A town that is [paused or restricted](usage.md#world-modes) is so in its private worlds. One of them
   may also have a mode alone; then what either mode refuses is refused.
 - Moderation terms are copied when a world starts and whenever the town's change.

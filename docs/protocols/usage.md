@@ -139,9 +139,15 @@ identical body and `webhook-id`. Delivery is at least once and in order; dedupe 
 
 ## Admission before spend
 
+**One check goes on when a budget is spent.** The [live crisis referral](decision-shadow.md#live-crisis-referral)
+judge is held to no budget, mode or hook and uses up no budget, so that none of them leaves a person in crisis
+without the world's referral. It makes at most two calls a Talk turn, one for the person's message and, if that
+refers them, one for the reply. Each costs at most `maxCostMicrousd` (1,000, a tenth of a US cent, unless the operator
+[sets it](../runbooks/runtime.md#crisis-referral)). [Model costs](model-costs.md) list them as `crisis-referral`.
+A turn the world refuses, as while it is `paused` or `read_only`, starts none.
+
 The engine asks before a turn's every model call, fallback and tool execution, and before each shadow's and
-the [personal-details](personal-details.md#the-doors) judge's model call. It doesn't ask before the
-[live crisis referral](decision-shadow.md#live-crisis-referral) judge, whose call is counted. Order: the space's
+the [personal-details](personal-details.md#the-doors) judge's model call. Order: the space's
 [world mode](#world-modes), budgets, then hook. A tool call is asked once, before its effect intent.
 
 A live turn whose model call is refused returns `usage_refused`. Its model step ends `failed`
