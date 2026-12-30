@@ -41,7 +41,7 @@ async function search(
   const when = {
     rope: goal.when,
     cards: { is: "player-laid", piece: "red", pile: "top" },
-    return: { is: "player-holds", thing: "beacon.hammer" },
+    return: goal.when,
     ask: { is: "acted", act: "ask" },
     wait: { is: "elapsed", ms: 60000 },
     sound: { is: "sensed", sound: "hum" },
@@ -57,6 +57,8 @@ async function search(
       livingOnly: true,
       sharedGuests: true,
       maximumPlayers: n,
+      // Let the keeper finish walking before asking for the hammer after a pickup and drop.
+      ...(mode === "return" && { actLengths: { pickup: 600000 } }),
       spaces: p.spaces.map(({ denyEntry: _, ...s }) => ({
         ...s,
         exits:
@@ -218,6 +220,7 @@ it("asks for the hammer back even without an acted condition", async () => {
       kind: "ask",
       characterId: "beacon.master",
       act,
+      ...(act === "give" && { toId: "guest-1" }),
       thingId: "beacon.hammer",
     });
   const take = routes.edges.find(
