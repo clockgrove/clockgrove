@@ -38,22 +38,26 @@ try {
   }).trim();
   const inputs = new Set();
   await stageLocalWorld(root, scratch, stage, inputs);
-  const built = await build({
-    entryPoints: [path.join(directory, "src/clockgrove.mjs")],
-    outfile: path.join(stage, "bin/clockgrove.mjs"),
-    absWorkingDir: root,
-    metafile: true,
-    bundle: true,
-    minify: true,
-    platform: "node",
-    // Conformance progress belongs on stderr. The CLI writes one JSON envelope to stdout.
-    define: { CLOCKGROVE_STANDALONE: "true", "console.info": "console.error" },
-    format: "esm",
-    target: "node24",
-    banner: {
-      js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
-    },
-  });
+  const buildNode = (/** @type {string} */ entry, /** @type {string} */ output) =>
+    build({
+      entryPoints: [path.join(directory, entry)],
+      outfile: path.join(stage, output),
+      absWorkingDir: root,
+      metafile: true,
+      bundle: true,
+      minify: true,
+      platform: "node",
+      // Conformance progress belongs on stderr. The CLI writes one JSON envelope to stdout.
+      define: { CLOCKGROVE_STANDALONE: "true", "console.info": "console.error" },
+      format: "esm",
+      target: "node24",
+      banner: {
+        js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
+      },
+    });
+  const built = await buildNode("src/clockgrove.mjs", "bin/clockgrove.mjs");
+  const play = await buildNode("src/play.ts", "bin/play.mjs");
+  await copyFile(path.join(directory, "src/play-api.d.ts"), path.join(stage, "bin/play.d.ts"));
   const web = await build({
     entryPoints: [path.join(directory, "src/web.mjs")],
     outfile: path.join(stage, "bin/web.mjs"),
@@ -76,7 +80,7 @@ try {
     format: "esm",
     target: "es2024",
   });
-  for (const output of [built, web, worker].flatMap(({ metafile }) =>
+  for (const output of [built, play, web, worker].flatMap(({ metafile }) =>
     Object.values(metafile.outputs),
   ))
     for (const [name, contribution] of Object.entries(output.inputs))
@@ -148,6 +152,7 @@ try {
     exports: {
       "./package.json": "./package.json",
       "./clockgrove": "./bin/clockgrove.mjs",
+      "./play": { types: "./bin/play.d.ts", import: "./bin/play.mjs" },
       "./web": "./bin/web.mjs",
     },
     clockgroveRevision: revision,

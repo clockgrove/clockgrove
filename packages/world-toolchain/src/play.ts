@@ -1,0 +1,146 @@
+import type { VisitorOffer } from "../../application/src/index.js";
+import { samePerson } from "../../domain/src/index.js";
+import type { Act, Game, Options, Step } from "./play-api.js";
+import { PlayBranches } from "./play-branches.js";
+import { Feedback } from "./play-feedback.js";
+import { seating } from "./play-starters.js";
+import { type Position, person, playWorld } from "./play-world.js";
+
+const normalize = (line: string) => line.trim().replace(/\s+/gu, " ").toLowerCase();
+
+function match(offers: readonly VisitorOffer[], line: string) {
+  const words = normalize(line);
+  const matches = offers.filter(({ act, says }) => {
+    if (normalize(says) === words) return true;
+    if (
+      act.kind === "move" &&
+      typeof act.exit === "string" &&
+      [act.exit, "go " + act.exit].some((s) => normalize(s) === words)
+    )
+      return true;
+    if (typeof act.label === "string" && normalize(act.label) === words) return true;
+    return normalize(Object.values(act).join(" ")) === words || act.kind === words;
+  });
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+export async function play(directory: string, options: Options = {}): Promise<Game> {
+  const world = await playWorld(directory, true);
+  if (!world.ok) throw new Error(world.error.code + ": " + world.error.message);
+  const { policy, views, menu, submit } = world;
+  const game =
+    options.game === undefined
+      ? policy.games?.[0]
+      : policy.games?.find((g) => g.id === options.game);
+  if (!game) throw new Error("Select a declared game");
+  const seats = seating(policy, 1, game.players, new PlayBranches());
+  const roles = seats[0]!.roles;
+  async function perform(position: Position, type: string, payload: object, feedback: Feedback) {
+    return submit(position, 1, type, payload, roles, undefined, undefined, undefined, feedback);
+  }
+
+  async function present(position: Position, feedback: Feedback) {
+    const identity = person(1, position);
+    const { games, simulationTime } = position.document.state;
+    const ended = games?.ended.find(
+      (g) => g.game === game?.id && g.players.some((p) => samePerson(p, identity)),
+    );
+    const seat = ended?.players.find((p) => samePerson(p, identity));
+    const open = games?.open.find((g) => g.game === game?.id);
+    const score = seat?.score ?? open?.players.find((p) => samePerson(p, identity))?.score ?? 0;
+    const how = game?.endings.find((e) => e.id === ended?.ending)?.how;
+    const ending =
+      ended && seat
+        ? {
+            id: ended.ending,
+            name: ended.name,
+            says: ended.says,
+            result: seat.result,
+            ...(how && { how }),
+          }
+        : undefined;
+    const offers =
+      (await menu(position, 1, roles))?.filter(
+        (o) => !o.unseen && !o.asks && !o.whole && !o.resident && o.act.kind !== "leave",
+      ) ?? [];
+    const place = views.get(position)?.place;
+    const acts = ending
+      ? []
+      : offers.map(({ act, says }) =>
+          Object.freeze({ kind: act.kind, says, terms: Object.freeze({ ...act }) }),
+        );
+    const messages = [...feedback.messages];
+    if (place) messages.push(place.description);
+    if (ending) messages.push(ending.says);
+    const step: Step = {
+      time: simulationTime,
+      ...(place && { place: { ...place } }),
+      acts: Object.freeze(acts),
+      messages,
+      score,
+      points: feedback.points,
+      decisions: feedback.decisions,
+      ...(ending && { ending }),
+    };
+    return { position, step: Object.freeze(step), offers };
+  }
+  const feedback = new Feedback(options.choices);
+  const joined = await perform({ ...world.initial, seating: seats }, "visitor.join", {}, feedback);
+  if (!joined.position) throw new Error(joined.refusal ?? joined.stopped ?? "Cannot join");
+  let position = joined.position;
+  if (game.start.on === "players") {
+    const started = await perform(
+      position,
+      "visitor.commons",
+      { action: { kind: "game-start", game: game.id } },
+      feedback,
+    );
+    if (!started.position) throw new Error(started.refusal ?? started.stopped ?? "Cannot start");
+    position = started.position;
+  }
+  const opening = await present(position, feedback);
+  let current = opening;
+  const history: (typeof opening)[] = [];
+  function refuse(code: string, reason = code): Step {
+    return {
+      ...current.step,
+      points: [],
+      decisions: [],
+      messages: [reason],
+      refusal: { code, reason },
+    };
+  }
+  return {
+    get current() {
+      return current.step;
+    },
+    async act(input: Act | string, choices?: Options["choices"]) {
+      const { step, offers, position } = current;
+      if (step.ending) return refuse("game-ended", step.ending.says);
+      const offer =
+        typeof input === "string" ? match(offers, input) : offers[step.acts.indexOf(input)];
+      if (!offer) return refuse("not-understood", "Choose one of the offered acts.");
+      const feedback = new Feedback(choices);
+      const result = await perform(position, offer.type, offer.payload, feedback);
+      if (!result.position)
+        return refuse(result.refusal ?? result.stopped ?? "confirmation-required", result.reason);
+      const next = await present(result.position, feedback);
+      history.push(current);
+      // Private worlds retain the last hundred acts (docs/protocols/undo.md).
+      if (history.length > 100) history.shift();
+      current = next;
+      return current.step;
+    },
+    undo() {
+      const previous = history.pop();
+      if (!previous) return refuse("nothing-to-undo", "There is no earlier act.");
+      current = previous;
+      return current.step;
+    },
+    startOver() {
+      history.length = 0;
+      current = opening;
+      return current.step;
+    },
+  };
+}

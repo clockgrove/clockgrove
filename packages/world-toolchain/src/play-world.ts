@@ -21,6 +21,7 @@ import {
   type VisitorOffer,
   visitorsOf,
 } from "../../application/src/index.js";
+import type { VisitorWordsMenu } from "../../application/src/visitor/families/attempting.js";
 import {
   constructActorAddress,
   decodeActorTargetBinding,
@@ -49,12 +50,11 @@ import {
   parseVisitorPolicy,
   VISITOR_POLICY_TYPE,
 } from "../../world-pack-sdk/src/index.js";
-
 import { type Accounts, accountEvidence, noteAccounts } from "./play-account.js";
+import { arrival, passivePack } from "./play-arrival.js";
 import type { PlayBranches } from "./play-branches.js";
-
+import { answers, type Feedback } from "./play-feedback.js";
 import { type PlayRuleState, playRules } from "./play-rules.js";
-
 import type { seating } from "./play-starters.js";
 import { hear, remember } from "./play-words.js";
 
@@ -81,7 +81,7 @@ export function person(player: number, position: Position) {
   };
 }
 
-export async function playWorld(directory: string) {
+export async function playWorld(directory: string, script = false) {
   const source = readableSdkSource(await readPackDirectory(directory));
   const built = await buildWorldPack(source, packPorts);
   if (!built.ok) return built;
@@ -90,13 +90,23 @@ export async function playWorld(directory: string) {
     ports,
   );
   if (!seed.ok) return seed;
-  return seededPlayWorld(source, seed.value);
+  return seededPlayWorld(
+    source,
+    seed.value,
+    false,
+    script ? { arrival: await arrival(source, seed.value) } : undefined,
+  );
 }
 
-export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftSeals = false) {
+export function seededPlayWorld(
+  source: SdkSource,
+  seed: SeedGenesisValue,
+  liftSeals = false,
+  script?: { arrival: Awaited<ReturnType<typeof arrival>> },
+) {
   const pack = seededPack(seed)!;
   const bundle = seed.bundle;
-  const behavior = behaviorPackOf(pack, bundle.artifact);
+  const behavior = behaviorPackOf(pack, bundle.artifact) ?? (script ? passivePack(seed) : null);
   const policies = pack.policies.map(({ id, version, path }) => ({
     id,
     version,
@@ -110,9 +120,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
   if (
     !behavior ||
     !raw ||
-    pack.openingRun ||
-    !pack.clockPolicy.time ||
-    pack.clockPolicy.time === "own"
+    (!script && (pack.openingRun || !pack.clockPolicy.time || pack.clockPolicy.time === "own"))
   )
     return {
       ok: false,
@@ -128,15 +136,18 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
     liftSeals && parsed.fastenings
       ? { ...parsed, fastenings: parsed.fastenings.map(({ sealed, ...item }) => item) }
       : parsed;
-  const { state, randomState, schedules } = bundle;
+  const { state, randomState, schedules } = script?.arrival?.document ?? bundle;
+  const own = !pack.clockPolicy.time || pack.clockPolicy.time === "own";
+  const initialClock = createTimelineClockPolicy(
+    own ? pack.clockPolicy : { ...pack.clockPolicy, time: "play" },
+    state.simulationTime,
+    0n,
+  );
   const initial: Position = {
     // Genesis has just run the kernel. Its public bundle erases the schedule payload type.
     document: { state, randomState, schedules: schedules as PartitionStateDocument["schedules"] },
-    clock: createTimelineClockPolicy(
-      { ...pack.clockPolicy, time: "play" },
-      state.simulationTime,
-      0n,
-    ),
+    clock: own ? { ...initialClock, running: true } : initialClock,
+    ...(script?.arrival?.rules && { rules: script.arrival.rules }),
     seating: [],
     sequence: 0,
     awards: [],
@@ -178,6 +189,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
     branches?: PlayBranches,
     warningActHash?: string,
     inspect?: (offers: readonly VisitorOffer[]) => void,
+    feedback?: Feedback,
   ) {
     const identity = person(player, before);
     const memberships = new Map(before.seating.map((s) => [s.persona, s.roles]));
@@ -196,9 +208,10 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
         : undefined;
     const question = instance && policy.games?.find((g) => g.id === instance.game);
     const evidence = question && accountEvidence(before, player, question);
-    const seats = words.size
-      ? new Map(before.seating.map((seat, index) => [seat.persona, index + 1]))
-      : undefined;
+    const seats =
+      words.size || feedback
+        ? new Map(before.seating.map((seat, index) => [seat.persona, index + 1]))
+        : undefined;
     const sequence = before.sequence + 1;
     const id = `play-${sequence}`;
     const authorization = {
@@ -316,7 +329,12 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
               ? bodies.filter((body) => body.spaceId === anchor && body.personaId === to.personaId)
               : [];
           const recipient = local.length === 1 ? local[0] : undefined;
+          const picks =
+            feedback && request.command.commandId === command.commandId
+              ? answers(policy, state.revision, feedback.choices)
+              : undefined;
           const locked: LockedPartitionState = {
+            ...(picks && { characterAnswers: picks }),
             ...(branches && { exploreOutcome: branches.pick }),
             document,
             ...(!snapshot && { live }),
@@ -366,6 +384,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
             live = new LivePartition(decodePartitionState(append.state));
           if (append.outcome === "committed") {
             for (const event of append.events) {
+              feedback?.decision(event);
               if (questions)
                 noteAccounts(
                   knowledge,
@@ -384,6 +403,11 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
                   perception,
                   request.command.commandId,
                   event,
+                  feedback
+                    ? (seat, text) => {
+                        if (seat === player) feedback.messages.push(text);
+                      }
+                    : undefined,
                 );
               const { type, payload } = event;
               if (
@@ -394,6 +418,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
               )
                 continue;
               const fact = gameFactOf(payload.fact);
+              feedback?.award(fact, identity);
               if (fact?.action === "game-try") {
                 deedHappened = fact.happens;
                 if (fact.source === "fair-default") defaultedGame = fact.gameId;
@@ -452,16 +477,26 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
     }
     if (result.value.status !== "committed")
       return {
+        reason: result.value.status === "refused" ? result.value.refusal.reason : undefined,
         refusal:
           result.value.status === "refused" ? result.value.refusal.code : result.value.reasonCode,
       } as const;
-    if (words.size && "examined" in result.value) {
+    if ((words.size || feedback) && "examined" in result.value) {
       const seen = result.value.examined;
-      if (seen && typeof seen === "object" && "text" in seen && typeof seen.text === "string")
+      if (seen && typeof seen === "object" && "text" in seen && typeof seen.text === "string") {
+        feedback?.messages.push(seen.text);
         remember(knowledge, player, words, [seen.text]);
+      }
     }
+    if (feedback)
+      feedback.messages.push(
+        ...(result.value.sounds ?? []),
+        ...(result.value.elementOutcomes ?? []),
+      );
+    const through =
+      own && result.value.nextFreeAt ? BigInt(result.value.nextFreeAt) : clock.simulationAnchor;
     const due = await advanceDueWork(
-      { authorization, target, route, through: clock.simulationAnchor, settle: true },
+      { authorization, target, route, through, settle: true },
       runtime,
     );
     if (rules?.stopped) return { stopped: rules.stopped } as const;
@@ -535,6 +570,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
 
   // Stop at the same preparation boundary as the words client. There is no
   // referee journal or provider here. Keep only this expansion's menus.
+  const views = new WeakMap<Position, VisitorWordsMenu>();
   const typedMenus = new WeakMap<Position, Set<number>>();
   const menus = new WeakMap<Position, Map<number, readonly VisitorOffer[]>>();
   async function menu(
@@ -568,6 +604,7 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
     } catch (error) {
       if (!(error instanceof RefereePrepared)) throw error;
       const view = error.prepared.request.menu;
+      if (script && view) views.set(position, view);
       let offers = view?.acts.map(routeOffer);
       // The words menu only lists props mentioned in the prompt. A typed look offers every loose prop in view.
       for (const offer of typed ?? []) {
@@ -618,6 +655,8 @@ export function seededPlayWorld(source: SdkSource, seed: SeedGenesisValue, liftS
   return {
     ok: true,
     initial,
+    views,
+    submit,
     hasWords: words.size > 0,
     genesis: { source, seed },
     act,
