@@ -161,6 +161,7 @@ it("settles priced calls, releases refusals and retains the ceiling after a part
       primary: [
         { kind: "reply", chunks: ['{"q":"none"}'], inputTokens: 30, outputTokens: 8 },
         { kind: "stall", chunks: ['{"proposal":'] },
+        { kind: "reply", chunks: ['{"q":"none"}'], inputTokens: 31, outputTokens: 7 },
       ],
     });
     let gatewayLimit = 1000;
@@ -303,7 +304,7 @@ it("settles priced calls, releases refusals and retains the ceiling after a part
               answer: { type: "choice", label: "safe", confidence: 1 },
               inputTokens: 1,
               outputTokens: 1,
-              reportedCostUsd: 0,
+              reportedCostUsd: 0.000003,
               responseModel: null,
             };
           },
@@ -319,9 +320,39 @@ it("settles priced calls, releases refusals and retains the ceiling after a part
         }),
       ).toMatchObject({ status: "completed" });
       expect(await sql("SELECT last_value FROM writes")).toBe("7");
+      await sql(`UPDATE clockgrove.referee_budgets SET limit_microusd=680;
+        CREATE TRIGGER fail_settlement BEFORE DELETE ON clockgrove.usage_reservations
+        FOR EACH ROW EXECUTE FUNCTION fail_cost()`);
+      expect(await dispatch("priced", true)).toMatchObject({
+        ok: true,
+        reply: { status: "completed" },
+      });
+      expect(await sql("SELECT last_value FROM writes")).toBe("11");
       expect(errors.mock.calls.map(([line]) => JSON.parse(line))).toEqual([
-        { event: "visitor-referee-accounting-failed", callId: "unsent" },
-        { event: "personal-details-accounting-failed", callId: "screen" },
+        {
+          event: "visitor-referee-accounting-failed",
+          callId: "unsent",
+          costMicrousd: 0,
+          usage: { calls: 0, inputTokens: 0, outputTokens: 0 },
+        },
+        {
+          event: "personal-details-accounting-failed",
+          callId: "screen",
+          costMicrousd: 3,
+          usage: { calls: 1, inputTokens: 1, outputTokens: 1 },
+        },
+        {
+          event: "visitor-words-settlement-failed",
+          callId: "priced",
+          costMicrousd: 35,
+          usage: { calls: 1, inputTokens: 31, outputTokens: 7 },
+        },
+        {
+          event: "visitor-words-accounting-failed",
+          callId: "priced",
+          costMicrousd: 35,
+          usage: { calls: 1, inputTokens: 31, outputTokens: 7 },
+        },
       ]);
     });
   });

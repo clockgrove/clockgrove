@@ -507,10 +507,11 @@ function personalDetailsPort<
     scope: RuntimeScope,
     call: string,
     usage: Parameters<PostgreSqlCommandOwner["settlePersonalDetailsUsage"]>[3],
+    costMicrousd: number | null,
   ) =>
     waitUntil(
       beside.then(() =>
-        recordModelCost("personal-details", call, "settlement", () =>
+        recordModelCost("personal-details", call, "settlement", costMicrousd, usage, () =>
           withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
             owner.settlePersonalDetailsUsage(asker, scope, call, usage),
           ),
@@ -552,14 +553,15 @@ function personalDetailsPort<
         () => env.USAGE_WEBHOOK_SECRET,
       ),
     // An unsettled hold expires with its reservation; the budget then misses this call's usage.
-    settle: (scope, context, call, usage) =>
-      settle(authorization(scope, context), scope, call, usage),
+    settle: (scope, context, call, usage, costMicrousd) =>
+      settle(authorization(scope, context), scope, call, usage, costMicrousd),
     release: (scope, principalId, call) =>
       settle(
         { tenantId: scope.tenantId, principalId, privacyCeiling: NO_PRIVACY_CEILING },
         scope,
         call,
         SHADOW_NO_CALL,
+        0,
       ),
     defer: () => {
       const { promise, resolve } = Promise.withResolvers<void>();

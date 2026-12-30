@@ -430,13 +430,11 @@ export default {
       const clients = await games.fetch(privateRequest);
       if (!clients.ok)
         return withCors(request, clientOrigins(env.CLIENT_ORIGINS), async () => clients);
-      const totals = mergeCostTotals(
-        (await engine.json()) as CostTotals,
-        (await clients.json()) as CostTotals,
-      );
+      const result = (await engine.json()) as CostTotals & { clientReports?: CostTotals };
+      const totals = mergeCostTotals(result, (await clients.json()) as CostTotals);
       const headers = new Headers(engine.headers);
       headers.delete("content-length");
-      return Response.json(totals, { headers });
+      return Response.json({ ...totals, clientReports: result.clientReports }, { headers });
     }
     if (isWorldMcpRoute(pathname)) {
       const origin = await (await env.LOCAL_ORIGIN.fetch("https://local/origin")).text();

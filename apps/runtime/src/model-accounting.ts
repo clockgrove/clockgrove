@@ -12,6 +12,7 @@ import {
   withClientTransaction,
 } from "@clockgrove/persistence";
 
+import { type TalkUsage, talkUsage } from "./character-talk.js";
 import { logModelCall } from "./local-model-log.js";
 
 /** Retry only the idempotent database operation. A lost acknowledgement must never repeat a call. */
@@ -19,6 +20,8 @@ export async function recordModelCost(
   feature: string,
   callId: string,
   kind: "accounting" | "settlement",
+  costMicrousd: number | null,
+  usage: TalkUsage,
   write: () => Promise<unknown>,
 ) {
   try {
@@ -26,7 +29,9 @@ export async function recordModelCost(
       .then(write)
       .catch(() => write());
   } catch {
-    console.error(JSON.stringify({ event: `${feature}-${kind}-failed`, callId }));
+    console.error(
+      JSON.stringify({ event: `${feature}-${kind}-failed`, callId, costMicrousd, usage }),
+    );
   }
 }
 
@@ -121,7 +126,16 @@ export function featureAccounting(
     };
     const append = () => appendFeatureCall(connect, scope, entry, attribution);
     if (feature === "personal-details" || feature === "utility") {
-      const write = () => recordModelCost(feature, call.callId, "accounting", append);
+      const usage =
+        "attempts" in call
+          ? talkUsage(call)
+          : {
+              calls: call.providerCalled ? 1 : 0,
+              inputTokens: call.inputTokens,
+              outputTokens: call.outputTokens,
+            };
+      const write = () =>
+        recordModelCost(feature, call.callId, "accounting", call.costMicrousd, usage, append);
       return defer ? defer(write) : write();
     }
     try {

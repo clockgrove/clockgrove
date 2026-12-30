@@ -12,6 +12,12 @@ Daily results contain `days`, one such breakdown per populated UTC date in
 ascending order with `day` as YYYY-MM-DD. The source time is the call's recording
 time or the [private client call](private-games/client-calls.md) completion time.
 
+When the window contains [living app receipts](runs.md#living-client-reports),
+`clientReports` contains a separate breakdown with the same grouping. Each reported
+call counts once under its feature at receipt time, with no actor. Round each known
+USD price to the nearest microdollar, rounding ties up. App receipts never affect
+the engine totals or admission.
+
 Each total includes `calls`, `knownCostMicrousd`, `unknownCalls`, `lowerBound`,
 `inputTokens`, `cachedInputTokens`, `cacheWriteInputTokens`, `outputTokens` and
 `reasoningTokens`. Quantities above the safe JSON integer range use decimal strings.
@@ -28,6 +34,8 @@ as `hint-check`. Each asks for space admission under `private_referee` as the pl
 The referee allowance keeps the ceiling for unknown usage and releases unused funds
 for measured or unsent calls. Local worlds log one `model-call` line per consultation,
 personal-details check or resident model choice, with a hashed call ID, outcome and cost.
+If accounting or settlement still fails after one retry, the runtime logs the feature,
+operation, call ID, cost and usage without the text.
 
 [Preview calls](#preview-a-recorded-model-call) appear as `rerun` in
 the world's `byFeature` breakdown. They have no game ID and contribute to

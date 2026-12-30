@@ -93,7 +93,7 @@ export async function runRefereeCall<T extends { record: RecordOfCall }>(
   if (row.decision !== "admitted") return { ruling: "referee-budget", claimed: false };
 
   const settle = (usage: typeof NO_CALL, cost: number | null) =>
-    recordModelCost(feature, callId, "settlement", () =>
+    recordModelCost(feature, featureCallId(callId), "settlement", cost, usage, () =>
       withClientTransaction(client, { authorization }, () =>
         client.query("SELECT clockgrove.settle_referee_usage($1,$2,$3,$4,$5,$6,$7,$8,$9)", [
           tenantId,
@@ -131,7 +131,7 @@ export async function runRefereeCall<T extends { record: RecordOfCall }>(
   const id = featureCallId(record.callId);
   logModelCall(feature, id, outcome, cost);
   const sink = featureAccounting(
-    (operation) => recordModelCost(feature, id, "accounting", () => operation(client)),
+    (operation) => recordModelCost(feature, id, "accounting", cost, usage, () => operation(client)),
     scope,
     feature,
   );

@@ -231,4 +231,5 @@ Successful [pass transfers](private-games/carry-on.md) say `reportedBy: "runtime
 `operation: "carried-on"`. For older reports
 pass non-null `nextBefore` as `clientReports.before`. Words require conversation access
 or appear as `redacted`. These reports expire with the timeline and never
-enter engine costs, reservations or usage.
+enter engine costs, reservations or usage. The [cost query](model-costs.md)
+totals their calls separately under `clientReports`.
