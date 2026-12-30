@@ -40,7 +40,7 @@ it("separates storyteller receipts and protects misunderstood words", async ({
     version: "1.2",
     tool: "walk",
     words: "Go north",
-    modelCalls: [call],
+    modelCalls: [call, { ...call, feature: "describe", costUsd: 0.0000095 }],
   };
   expect(await play.act(token, { action: { kind: "go", exit: "north" }, report })).toMatchObject({
     ok: true,
@@ -93,13 +93,50 @@ it("separates storyteller receipts and protects misunderstood words", async ({
     reports: [{ ...report, personaId, operation: "play_act", reportedBy: "client" }],
     nextBefore: null,
   });
-  const costs = await post(
-    "/v1/runtime/model-costs/query",
-    { ...scope, fromMs: 0, toMs: Date.now() + 1000, groupBy: "world" },
-    world.owner.credential,
-  );
-  expect(await costs.json()).toMatchObject({
+  const costs = async (groupBy: string) =>
+    (
+      await post(
+        "/v1/runtime/model-costs/query",
+        { ...scope, fromMs: 0, toMs: Date.now() + 1000, groupBy },
+        world.owner.credential,
+      )
+    ).json();
+  const reported = {
+    total: {
+      calls: 3,
+      knownCostMicrousd: 10,
+      unknownCalls: 1,
+      lowerBound: true,
+      inputTokens: 63,
+      outputTokens: 12,
+    },
+    byFeature: [
+      { feature: "describe", calls: 1, knownCostMicrousd: 10 },
+      { feature: "parse", calls: 2, knownCostMicrousd: 0, unknownCalls: 1 },
+    ],
+  };
+  expect(await costs("world")).toMatchObject({
     total: { calls: 1, knownCostMicrousd: 17, unknownCalls: 0 },
+    clientReports: reported,
+  });
+  await sql(
+    "UPDATE clockgrove.living_reports SET recorded_at=CASE WHEN operation='play_act' THEN timestamptz '2020-01-01 23:59:59+00' ELSE timestamptz '2020-01-02 00:00:00+00' END",
+  );
+  expect(await costs("day")).toMatchObject({
+    clientReports: {
+      days: [
+        {
+          day: "2020-01-01",
+          total: { calls: 2, knownCostMicrousd: 10 },
+          byFeature: reported.byFeature.map(({ feature }) => ({ feature })),
+        },
+        {
+          day: "2020-01-02",
+          total: { calls: 1, unknownCalls: 1 },
+          byFeature: [{ feature: "parse" }],
+        },
+      ],
+    },
   });
   await sql(
     `UPDATE clockgrove.world_memberships SET privacy_ceiling='{"version":1,"allowedCategories":["public_scene","operator_evidence"]}' WHERE principal_id='${world.owner.principalId}'`,

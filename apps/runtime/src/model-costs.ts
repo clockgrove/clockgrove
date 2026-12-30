@@ -6,7 +6,7 @@ import {
 import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
 import { z } from "@clockgrove/model-gateway";
 import { type PostgreSqlClient, withClientTransaction } from "@clockgrove/persistence";
-import { type CostRow, costTotals } from "./cost-totals.js";
+import { type CostRow, type CostTotals, costTotals } from "./cost-totals.js";
 import { assertIdLengths, INSPECT_GRANT } from "./inspector.js";
 
 const milliseconds = z.number().int().nonnegative().max(8_640_000_000_000_000); // ECMAScript Date range
@@ -68,31 +68,46 @@ export async function inspectionSpaces(
   return allowed;
 }
 
+export type ModelCostResult = CostTotals & { clientReports?: CostTotals };
+
 export async function queryModelCosts(
   client: PostgreSqlClient,
   reader: WorldAuthorizationPort,
   authorization: RuntimeAuthorizationContext,
   { scope, fromMs, toMs, groupBy }: ModelCostQuery,
-) {
+): Promise<ModelCostResult> {
   const { tenantId, worldId, timelineId } = scope;
   const allowed = await inspectionSpaces(client, reader, authorization, scope);
   const { rows } = await withClientTransaction(client, { authorization }, () =>
     client.query(
-      `${modelCallsSql("detail")}
+      `${modelCallsSql("detail")}, sources AS (
+       SELECT false AS reported, * FROM calls
+       UNION ALL
+       SELECT true, NULL, r.recorded_at, item->>'feature',
+         round((item->>'costUsd')::numeric * 1000000),
+         (item->>'inputTokens')::numeric, (item->>'outputTokens')::numeric, NULL, NULL, NULL
+       FROM clockgrove.living_reports r CROSS JOIN LATERAL jsonb_array_elements(r.receipt->'modelCalls') item
+       WHERE r.tenant_id=$1 AND r.world_id=$2 AND r.timeline_id=$3 AND r.space_id=ANY($4::text[])
+     )
      SELECT CASE WHEN $7 THEN to_char(recorded_at AT TIME ZONE 'UTC','YYYY-MM-DD') ELSE '' END AS day,
-       actor_id AS "actorId",feature,
+       actor_id AS "actorId",feature,reported,
        count(*)::text AS calls,count(*) FILTER (WHERE cost IS NULL)::text AS "unknownCalls",
        coalesce(sum(cost),0)::text AS "knownCostMicrousd",
        coalesce(sum(input),0)::text AS "inputTokens",coalesce(sum(output),0)::text AS "outputTokens",
        coalesce(sum(cached),0)::text AS "cachedInputTokens",coalesce(sum(written),0)::text AS "cacheWriteInputTokens",
        coalesce(sum(reasoning),0)::text AS "reasoningTokens"
-     FROM calls
+     FROM sources
      WHERE recorded_at>=to_timestamp($5::double precision/1000) AND recorded_at<to_timestamp($6::double precision/1000)
-     GROUP BY 1,2,3`,
+     GROUP BY 1,2,3,4`,
       [tenantId, worldId, timelineId, [...allowed], fromMs, toMs, groupBy === "day"],
     ),
   );
-  return costTotals(rows as CostRow[], groupBy);
+  const engine: CostRow[] = [];
+  const reports: CostRow[] = [];
+  for (const row of rows as (CostRow & { reported: boolean })[])
+    (row.reported ? reports : engine).push(row);
+  const totals = costTotals(engine, groupBy);
+  return reports.length ? { ...totals, clientReports: costTotals(reports, groupBy) } : totals;
 }
 
 // $1 is the tenant. The page supplies each live timeline by a lateral join.

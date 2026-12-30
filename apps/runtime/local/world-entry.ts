@@ -50,6 +50,8 @@ import { type CostTotals, mergeCostTotals } from "../src/cost-totals.js";
 import { handleGuestMcpRequest } from "../src/guest-mcp.js";
 import { withHyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
 import { LOCAL_CLOCK_ADVANCE_ROUTE, type LocalClockAdvance } from "../src/local-clock.js";
+import { enableLocalModelLog } from "../src/local-model-log.js";
+import type { ModelCostResult } from "../src/model-costs.js";
 import { researchArtifactStore } from "../src/research.js";
 import { RunNotFoundError } from "../src/runs.js";
 import { decisionWords, installLocalReferee } from "../src/visitor-referee.js";
@@ -74,6 +76,8 @@ declare module "cloudflare:workers" {
     readonly LOCAL_REFEREE_SCRIPT?: string;
   }
 }
+
+enableLocalModelLog();
 
 // Each isolate, including one woken by an alarm without an HTTP request, shares the host account.
 if (workerEnv.LOCAL_SPEND) installLocalSpend(workerEnv.LOCAL_SPEND);
@@ -427,13 +431,11 @@ export default {
       const clients = await games.fetch(privateRequest);
       if (!clients.ok)
         return withCors(request, clientOrigins(env.CLIENT_ORIGINS), async () => clients);
-      const totals = mergeCostTotals(
-        (await engine.json()) as CostTotals,
-        (await clients.json()) as CostTotals,
-      );
+      const result = (await engine.json()) as ModelCostResult;
+      const totals = mergeCostTotals(result, (await clients.json()) as CostTotals);
       const headers = new Headers(engine.headers);
       headers.delete("content-length");
-      return Response.json(totals, { headers });
+      return Response.json({ ...totals, clientReports: result.clientReports }, { headers });
     }
     if (isWorldMcpRoute(pathname)) {
       const origin = await (await env.LOCAL_ORIGIN.fetch("https://local/origin")).text();

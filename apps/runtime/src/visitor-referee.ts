@@ -30,13 +30,14 @@ import {
   type PostgreSqlClient,
   playerMentions,
   type RefereeVisitor,
-  reserveRefereeModelCallResult,
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { type ActorModelKeys, actorGateway, actorModelConfiguration } from "./actor-model.js";
 import { worldModelGateway } from "./model-gateway-choice.js";
 import { modelPlayers } from "./model-players.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
+
+import { runRefereeCall, type Visit } from "./referee-spend.js";
 
 interface ScriptedRefusal {
   readonly code: "referee-off" | "referee-budget" | "referee-unavailable";
@@ -50,6 +51,7 @@ const UNAVAILABLE: Refusal = {
 };
 
 interface RefereeModel {
+  readonly usageSecret?: string;
   readonly gateway: ModelGateway | ((action: string) => ModelGateway | ScriptedRefusal | undefined);
   readonly alias: ModelAliasDefinition;
   /** Picks one act for words that name no thing; without it, such words are unavailable. */
@@ -83,6 +85,7 @@ interface WordsCall {
 }
 
 export interface WordsModel {
+  readonly usageSecret?: string;
   /** The name its calls are recorded under. */
   readonly alias: string;
   /** Undefined when the questions are too long for the model. */
@@ -232,8 +235,16 @@ export function installLocalReferee(model: RefereeModel) {
   localReferee = model;
 }
 
-export function refereeModel(keys: ActorModelKeys): RefereeModel | undefined {
-  if (localReferee) return localReferee;
+export function refereeModel(
+  keys: ActorModelKeys & { USAGE_WEBHOOK_SECRET?: string },
+): RefereeModel | undefined {
+  const secret = keys.USAGE_WEBHOOK_SECRET ? { usageSecret: keys.USAGE_WEBHOOK_SECRET } : {};
+  if (localReferee)
+    return {
+      ...localReferee,
+      ...secret,
+      ...(localReferee.words && { words: { ...localReferee.words, ...secret } }),
+    };
   const gateway = actorGateway(keys);
   if (!gateway) return undefined;
   const configuration = actorModelConfiguration(keys.WORLD_MODEL_CONFIG);
@@ -256,11 +267,14 @@ export function refereeModel(keys: ActorModelKeys): RefereeModel | undefined {
     return {
       gateway,
       alias,
+      ...secret,
       // Only Vercel's decisions take an output limit, without which a call has no most it can cost.
-      words:
-        choice.name === "vercel" && choice.key
+      words: {
+        ...secret,
+        ...(choice.name === "vercel" && choice.key
           ? hostedWords(choice, keys.RUNTIME_SIGNING_SECRET)
-          : structuredWords(gateway, alias),
+          : structuredWords(gateway, alias)),
+      },
     };
   return undefined;
 }
@@ -333,12 +347,20 @@ export function listQuestion(request: WordsRequest) {
   };
 }
 
+function refusal(code: string): Refusal {
+  if (code === "referee-off")
+    return { ok: false, code, reason: "The referee is off for this game." };
+  if (code === "referee-budget")
+    return { ok: false, code, reason: "The referee has no budget left for this action." };
+  return UNAVAILABLE;
+}
+
 /** Asks for the act, then for what that act still takes from the words, each call admitted first. */
 async function answerWords(
   model: WordsModel,
   request: WordsRequest,
   { mask, json }: ReturnType<typeof modelPlayers>,
-  admit: (ceilingMicrousd: number) => Promise<Refusal | undefined>,
+  visit: Visit,
   signal?: AbortSignal,
 ): Promise<RefereeAnswer> {
   const { action, callId, menu } = request;
@@ -365,9 +387,16 @@ async function answerWords(
       });
     if (!asked || !call) return UNAVAILABLE;
     if ("code" in call) return { ok: false, ...call };
-    const refusal = await admit(call.ceilingMicrousd);
-    if (refusal) return refusal;
-    const answer = await call.send(signal);
+    const result = await runRefereeCall(
+      visit,
+      "visitor-words",
+      asked.callId,
+      call,
+      model.usageSecret,
+      signal,
+    );
+    if ("ruling" in result) return refusal(result.ruling);
+    const { answer } = result;
     // An answer outside the options is no answer.
     return answer.status === "completed" &&
       Object.entries(asked.questions).some(
@@ -458,17 +487,7 @@ export async function dispatchVisitorReferee(
     visitor.personaId !== request.personaId
   )
     return { ok: false, reason: "This action is outside your current visit." } as const;
-  async function admit(ceilingMicrousd: number): Promise<Refusal | undefined> {
-    // As for actor steps, count even a free route against the owner's limit.
-    const ceiling = Math.max(1, Math.ceil(ceilingMicrousd));
-    const code = await reserveRefereeModelCallResult(client, authorization, visitor, ceiling);
-    if (code === "admitted") return undefined;
-    if (code === "referee-off")
-      return { ok: false, code, reason: "The referee is off for this game." };
-    if (code === "referee-budget")
-      return { ok: false, code, reason: "The referee has no budget left for this action." };
-    return UNAVAILABLE;
-  }
+  const visit = { client, authorization, visitor };
   if (!model || (request.menu && !model.words))
     return { ok: false, code: "referee-off", reason: "The referee is off for this game." };
   // Settle a failed dispatch once, even if admission or the provider threw.
@@ -481,7 +500,7 @@ export async function dispatchVisitorReferee(
       ...identities,
     ]);
     const { menu } = request;
-    if (menu) return await answerWords(model.words!, { ...request, menu }, players, admit, signal);
+    if (menu) return await answerWords(model.words!, { ...request, menu }, players, visit, signal);
     const call = strikeCall(model, {
       ...request,
       action: players.mask(request.action),
@@ -496,9 +515,16 @@ export async function dispatchVisitorReferee(
     });
     if (!call) return UNAVAILABLE;
     if ("code" in call) return { ok: false, ...call };
-    const refused = await admit(call.ceilingMicrousd);
-    if (refused) return refused;
-    const reply = await call.send(signal);
+    const result = await runRefereeCall(
+      visit,
+      "visitor-referee",
+      request.callId,
+      call,
+      model.usageSecret,
+      signal,
+    );
+    if ("ruling" in result) return refusal(result.ruling);
+    const reply = result.answer;
     if (reply.status === "failed" && primaryFailure(reply.code, reply.record) !== reply.code)
       return { ok: true, reply: { ...reply, code: "unavailable" } };
     return { ok: true, reply };

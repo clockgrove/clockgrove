@@ -1,0 +1,142 @@
+import type { RuntimeAuthorizationContext } from "@clockgrove/application";
+import {
+  type DecisionCallRecord,
+  httpFailureBilling,
+  type ModelCallRecord,
+} from "@clockgrove/model-gateway";
+import {
+  type HintClaim,
+  joinsWorldCommandGroup,
+  type PostgreSqlClient,
+  type RefereeVisitor,
+  withClientTransaction,
+} from "@clockgrove/persistence";
+import { NO_CALL, talkUsage } from "./character-talk.js";
+import { logModelCall } from "./local-model-log.js";
+import { featureAccounting, recordModelCost } from "./model-accounting.js";
+import { featureCallId, modelTrace } from "./traced-model-gateway.js";
+import { admitSpaceSpend, spaceAdmission } from "./usage-admission.js";
+
+type RecordOfCall = ModelCallRecord | DecisionCallRecord;
+export interface Visit {
+  client: PostgreSqlClient;
+  authorization: RuntimeAuthorizationContext;
+  visitor: RefereeVisitor;
+}
+type Feature = "visitor-words" | "visitor-referee" | "hint-check";
+
+/** Only the primary route is allowed. A timeout before the first byte can still be billable. */
+function billed(record: RecordOfCall) {
+  if ("providerCalled" in record) {
+    const { providerCalled, inputTokens, outputTokens, costMicrousd, outcome } = record;
+    return {
+      usage: providerCalled ? { calls: 1, inputTokens, outputTokens } : NO_CALL,
+      cost: providerCalled ? costMicrousd : 0,
+      outcome,
+    };
+  }
+  const attempt = record.attempts[0];
+  const outcome = attempt?.outcome ?? record.decision;
+  if (
+    !attempt ||
+    outcome === "credential_missing" ||
+    outcome === "skipped_breaker_open" ||
+    (outcome === "request_rejected" && attempt.httpStatus === null)
+  )
+    return { usage: NO_CALL, cost: 0, outcome };
+  const free =
+    attempt.httpStatus !== null && httpFailureBilling(attempt.httpStatus).kind === "none";
+  return { usage: talkUsage(record), cost: free ? 0 : attempt.costMicrousd, outcome };
+}
+
+/** Commit both holds (and any hint claim) before asking the hook. Never hold locks across the network. */
+export async function runRefereeCall<T extends { record: RecordOfCall }>(
+  { client, authorization, visitor: v }: Visit,
+  feature: Feature,
+  callId: string,
+  call: { ceilingMicrousd: number; send(signal?: AbortSignal): Promise<T> },
+  usageSecret?: string,
+  signal?: AbortSignal,
+  hint?: HintClaim,
+): Promise<{ answer: T } | { ruling: string; claimed: boolean }> {
+  const ceiling = Math.max(1, Math.ceil(call.ceilingMicrousd));
+  if (
+    authorization.callerKind !== "person" ||
+    authorization.authentication?.method !== "issuer-token" ||
+    !Number.isSafeInteger(ceiling) ||
+    joinsWorldCommandGroup(client)
+  )
+    return { ruling: "unavailable", claimed: false };
+  const invocation = hint?.ticket ?? crypto.randomUUID();
+  const { tenantId } = authorization;
+  const { worldId, timelineId, spaceId } = v;
+  const scope = { tenantId, worldId, timelineId, spaceId };
+  const row = await withClientTransaction(client, { authorization }, async () => {
+    const result = await client.query(
+      "SELECT * FROM clockgrove.admit_referee_usage($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+      [
+        tenantId,
+        worldId,
+        timelineId,
+        v.partitionId,
+        spaceId,
+        v.worldMembershipId,
+        v.personaId,
+        ceiling,
+        invocation,
+        hint?.screen ?? null,
+      ],
+    );
+    return result.rows[0] as Record<string, unknown>;
+  });
+  if (row.decision === "skipped") return { ruling: String(row.cause), claimed: false };
+  if (row.decision !== "admitted") return { ruling: "referee-budget", claimed: false };
+
+  const settle = (usage: typeof NO_CALL, cost: number | null) =>
+    recordModelCost(feature, featureCallId(callId), "settlement", cost, usage, () =>
+      withClientTransaction(client, { authorization }, () =>
+        client.query("SELECT clockgrove.settle_referee_usage($1,$2,$3,$4,$5,$6,$7,$8,$9)", [
+          tenantId,
+          worldId,
+          timelineId,
+          spaceId,
+          invocation,
+          usage.calls,
+          usage.inputTokens,
+          usage.outputTokens,
+          cost,
+        ]),
+      ),
+    );
+  const grant = spaceAdmission(scope, "private_referee", row);
+  const admission = await admitSpaceSpend(grant, globalThis.fetch, usageSecret).catch(() => ({
+    admitted: false,
+  }));
+  if (!admission.admitted || signal?.aborted) {
+    await settle(NO_CALL, 0);
+    return { ruling: signal?.aborted ? "failed" : "referee-budget", claimed: true };
+  }
+  let answer: T;
+  try {
+    answer = await call.send(signal);
+  } catch {
+    // Without a gateway receipt we cannot rule out dispatch.
+    await settle({ calls: 1, inputTokens: null, outputTokens: null }, ceiling);
+    return { ruling: "failed", claimed: true };
+  }
+  const { record } = answer;
+  const { usage, cost, outcome } = billed(record);
+  // A null cost leaves the whole ceiling spent but stays unknown in operator totals.
+  await settle(usage, cost);
+  const id = featureCallId(record.callId);
+  logModelCall(feature, id, outcome, cost);
+  const sink = featureAccounting(
+    (operation) => recordModelCost(feature, id, "accounting", cost, usage, () => operation(client)),
+    scope,
+    feature,
+  );
+  const amounts = { callId: id, costMicrousd: cost, reservedMicrousd: ceiling };
+  if ("attempts" in record) await sink.record({ ...record, ...amounts }, modelTrace());
+  else await sink.recordDecision?.({ ...record, ...amounts }, modelTrace());
+  return { answer };
+}

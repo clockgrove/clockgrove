@@ -73,7 +73,13 @@ export interface PersonalDetailsPort<Caller extends PersonalDetailsCaller = Trus
    * Settles an admitted call once: releases its hold and adds what it used to the space's budget
    * tallies (no usage event). A call admission let through but never made settles `SHADOW_NO_CALL`.
    */
-  settle?(scope: RuntimeScope, context: Caller, call: string, usage: ShadowUsage): void;
+  settle?(
+    scope: RuntimeScope,
+    context: Caller,
+    call: string,
+    usage: ShadowUsage,
+    costMicrousd: number | null,
+  ): void;
   /** Counts a judge call admission did not let through, by its closed cause. */
   count?(scope: RuntimeScope, cause: UsageRefusalCause): void;
   /** The judge for this caller; undefined when models are on but no judge is configured. */
@@ -215,9 +221,10 @@ function settle<Caller extends PersonalDetailsCaller>(
   port: PersonalDetailsPort<Caller>,
   attempt: Attempt,
   usage: ShadowUsage,
+  costMicrousd: number | null,
 ) {
   try {
-    port.settle?.(door.scope, door.context, attempt.call, usage);
+    port.settle?.(door.scope, door.context, attempt.call, usage, costMicrousd);
   } catch {
     // An unsettled hold expires; the budget then misses this call's usage.
   }
@@ -240,7 +247,7 @@ async function admitted<Caller extends PersonalDetailsCaller>(
     .catch((): SpendAdmission => ({ admitted: false, cause: "usage_admission_unavailable" }));
   attempt.asking = false;
   // A refusal may follow the database's admission (the hook's), so its hold is released too.
-  if (!admission.admitted || attempt.late) settle(door, port, attempt, SHADOW_NO_CALL);
+  if (!admission.admitted || attempt.late) settle(door, port, attempt, SHADOW_NO_CALL, 0);
   if (attempt.late) return false;
   if (admission.admitted) return true;
   const cause = unadmittedCause(admission.cause);
@@ -278,7 +285,7 @@ async function judged<Caller extends PersonalDetailsCaller>(
       // A world that opted out is never asked about the confirmable kinds.
       kinds: judge.port.optOut ? ALWAYS_REFUSED_PERSONAL_DETAILS : PERSONAL_DETAIL_KINDS,
     });
-    settle(door, judge.port, attempt, answer.usage);
+    settle(door, judge.port, attempt, answer.usage, answer.costMicrousd);
     return { ...answer, open: world.open };
   };
   try {

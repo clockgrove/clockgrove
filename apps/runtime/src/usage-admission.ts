@@ -6,6 +6,7 @@ import type {
 } from "@clockgrove/application";
 import {
   decodeUsageAdmissionAnswer,
+  type SpaceUsageAdmissionSource,
   type TurnUsageAdmissionSource,
   type UsageAdmissionRequestBody,
 } from "@clockgrove/contracts";
@@ -37,6 +38,43 @@ export interface SpaceAdmissionGrant {
   readonly cause: string | null;
   readonly hook: { readonly hookId: string; readonly url: string } | null;
   readonly admission: UsageAdmissionRequestBody["admission"];
+}
+
+/** `admit_space_usage`'s row as the grant its caller goes on with. */
+export function spaceAdmission(
+  scope: { worldId: string; timelineId: string; spaceId: string },
+  source: SpaceUsageAdmissionSource,
+  answered: Readonly<Record<string, unknown>>,
+): SpaceAdmissionGrant {
+  const row = answered as {
+    readonly decision: "admitted" | "refused";
+    readonly cause: string | null;
+    readonly hook_id: string | null;
+    readonly hook_url: string | null;
+    readonly principal_id: string;
+    readonly persona_id: string | null;
+  };
+  return {
+    decision: row.decision,
+    cause: row.cause,
+    hook:
+      row.hook_id === null || row.hook_url === null
+        ? null
+        : { hookId: row.hook_id, url: row.hook_url },
+    admission: {
+      category: "model_call",
+      source,
+      resource: null,
+      worldId: scope.worldId,
+      timelineId: scope.timelineId,
+      spaceId: scope.spaceId,
+      principalId: row.principal_id,
+      personaId: row.persona_id,
+      actorId: null,
+      sessionId: null,
+      runId: null,
+    },
+  };
 }
 
 const UNAVAILABLE: AdmissionAnswer = { admitted: false, cause: "usage_admission_unavailable" };
