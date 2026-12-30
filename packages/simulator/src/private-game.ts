@@ -4643,7 +4643,9 @@ export function createPrivateGameWorld(
           subject: hold.subject,
           ...(hold.to !== undefined && { to: hold.to }),
           braces: [
-            ...hold.own.map((brace) => ({ name: called(entityOf(brace.objectId)!) })),
+            ...hold.own.map((brace) => ({
+              name: capitalized(called(entityOf(brace.objectId)!)),
+            })),
             ...hold.far.map(() => ({})),
           ],
           attempt: {

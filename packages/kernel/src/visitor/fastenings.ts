@@ -251,7 +251,7 @@ export function refusalWords(input: {
     said.push(
       brace.name === undefined
         ? "Something set against the far side holds it shut."
-        : `${capitalized(brace.name)} is set against it; take it away first.`,
+        : `${brace.name} is set against it; take it away first.`,
     );
   if (!sensing) return said.join(" ");
   if (fastening && input.fastened) {
