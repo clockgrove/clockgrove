@@ -211,6 +211,13 @@ const operationSchemas: Record<WorldMcpOperationTool, JsonSchemaType> = {
   }),
   changeset_prepare: envelope(operationScope),
   changeset_apply: envelope(operationScope),
+  world_copy_point: envelope({ ...scoped, commandId: id }),
+  world_fork: envelope({
+    ...scoped,
+    forkRequestId: id,
+    journalPosition: { type: "string", pattern: "^[1-9][0-9]{0,18}$" },
+  }),
+  world_close_copy: envelope({ ...scoped, branchTimelineId: id }),
   world_start: envelope(
     {
       ...scoped,
@@ -239,6 +246,12 @@ const operationSchemas: Record<WorldMcpOperationTool, JsonSchemaType> = {
 const operationDescriptions: Partial<Record<WorldMcpOperationTool, string>> = {
   changeset_prepare: "Placeholder: unavailable until Wave 7; always refuses without mutation.",
   changeset_apply: "Placeholder: unavailable until Wave 7; always refuses without mutation.",
+  world_copy_point:
+    "Find the journalPosition of your own public command in the live place by commandId.",
+  world_fork:
+    "Open a playable copy from the live scope and a world_journal entry's journalPosition. Retry with the same forkRequestId. Returns the copy scope.",
+  world_close_copy:
+    "Close a copy permanently. Supply the live scope and the copy’s timelineId as branchTimelineId.",
   world_start:
     "Start a world of your own from the pack of the town the scope names. The same key answers the same world. `time`, where the pack leaves it to you, is `own` (it runs by itself) or `play` (it moves only as you act). The answer's `world` is its scope for every other tool, and `invitation` lets others in to play. Supply key for a new start. For restart or give-up, pass operation and privateWorldId instead. Ask the returned question before repeating with confirmation. Friends each confirm restart before the keeper completes it.",
   world_enter:
@@ -358,7 +371,9 @@ export async function handleWorldMcpRequest(
             ),
             annotations: {
               readOnlyHint:
-                name !== "runtime_action" && name !== "play_remove" && !name.startsWith("world_"),
+                name !== "runtime_action" &&
+                name !== "play_remove" &&
+                (!name.startsWith("world_") || name === "world_copy_point"),
             },
             ...(operationDescriptions[name] && { description: operationDescriptions[name] }),
           },

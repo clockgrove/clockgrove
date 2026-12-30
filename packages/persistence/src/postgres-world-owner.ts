@@ -843,8 +843,9 @@ export class PostgreSqlWorldOwnerReader {
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeAuthorizationScope,
     kind?: string | readonly string[],
+    forkPack?: Pick<InstalledWorldResources, "packId" | "packVersion" | "contentHash">,
   ): Promise<InstalledWorldResources> {
-    return this.resources(authorization, scope, kind);
+    return this.resources(authorization, scope, kind, forkPack);
   }
 
   /** Keep the private quote salt out of authoring and general resource reads. */

@@ -1,7 +1,7 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
 // test-seconds: 8
-// test-claim: MCP and HTTP page a live world's visible records in engine order under each place's inspection authority.
+// test-claim: MCP and HTTP page live and copied records in engine order under each place's inspection authority.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -14,6 +14,7 @@ import { PostgreSqlCommandOwner } from "../src/world-commands.js";
 import { handleWorldMcpRequest } from "../src/world-mcp-server.js";
 import { packWith } from "./private-world-undo-fixture.js";
 import { advanceCommand, withClient } from "./world-fixture.js";
+import { forkFixtureWorld } from "./world-owner/fork.js";
 import { nativeMcpApplication, nativeMcpClient } from "./world-owner/mcp.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
@@ -73,6 +74,14 @@ it("pages both places through MCP and HTTP under each membership", async ({ onTe
         );
         expect(advanced).toMatchObject({ status: 200 });
       }
+      // Keep a visible event in the upper place after the latest one becomes private.
+      expect(
+        (
+          await owner.submit(advanceCommand(owner.world, "advance-upper-again", 240_000n, null), {
+            spaceId: upper,
+          })
+        ).status,
+      ).toBe(200);
       const records = [];
       const rows = [];
       for (const [spaceId, placeId] of [
@@ -111,6 +120,16 @@ it("pages both places through MCP and HTTP under each membership", async ({ onTe
         if (i + 1 < expected.length) expect(cursor).toHaveLength(2);
       }
       expect(cursor).toBeNull();
+      const positions = JSON.parse(
+        await sql(
+          `SELECT json_object_agg(event_id,journal_position::text) FROM clockgrove.journal_events WHERE timeline_id='${scope.timelineId}'`,
+        ),
+      );
+      for (const row of rows) expect(row.journalPosition).toBe(positions[row.eventId]);
+      await sql(`UPDATE clockgrove.world_memberships SET grants=array_append(grants,'runtime:world-author'),
+        privacy_ceiling='{"version":1,"allowedCategories":["public_scene","operator_evidence","private_cognition"]}'
+        WHERE principal_id='principal-runtime' AND space_id='${scope.spaceId}'`);
+      const { branchTimelineId } = await forkFixtureWorld(owner, "journal-places");
       const hidden = rows.find((row) => row.spaceId === upper)!;
       await sql(
         `UPDATE clockgrove.events SET privacy_class='private_cognition' WHERE event_id='${hidden.eventId}'`,
@@ -129,6 +148,26 @@ it("pages both places through MCP and HTTP under each membership", async ({ onTe
         maxEvents: 4096,
       });
       expect((await owner.submit(burst)).status).toBe(200);
+      // Neither place has materialized. The live burst lies beyond the cut, and the
+      // parent record now hidden by its ceiling stays hidden in the copy too.
+      const copy = { ...local, timelineId: branchTimelineId };
+      const copyLocal = await http(copy);
+      expect(copyLocal.status).toBe(200);
+      const inherited = rows.filter(
+        (row) => row.privacyClass === "public_scene" && row.eventId !== hidden.eventId,
+      );
+      expect((copyLocal.body as JournalPage).events).toEqual(
+        inherited.filter((row) => row.spaceId === scope.spaceId),
+      );
+      const both = { ...copy, allPlaces: true };
+      const copyMerged = await tool(both);
+      expect(copyMerged.ok).toBe(true);
+      expect((copyMerged.value as JournalPage).events).toEqual(
+        expected.flatMap((event) => inherited.filter((row) => row.eventId === event.eventId)),
+      );
+      expect(new Set((copyMerged.value as JournalPage).events.map((row) => row.placeId))).toEqual(
+        new Set(["town", "upper"]),
+      );
       // The other place receives the weather while its own clock is still behind. The cause
       // lies beyond the first 100 positions, so sorting only the two visible windows is wrong.
       const rain = await owner.submit({
@@ -193,6 +232,7 @@ it("pages both places through MCP and HTTP under each membership", async ({ onTe
       await sql(
         `UPDATE clockgrove.world_memberships SET revoked_at=now() WHERE space_id='${upper}'`,
       );
+      expect((await http(both)).status).toBe(403);
       expect(await tool(next)).toMatchObject({ ok: false, status: 403 });
       await sql(
         `INSERT INTO clockgrove.inspector_accesses (tenant_id,principal_id,world_id,timeline_id,space_id,command_id,decision,reason_code) SELECT '${scope.tenantId}','principal-runtime','w','t','s','filler','deny','authority-mismatch' FROM generate_series(1,300)`,
