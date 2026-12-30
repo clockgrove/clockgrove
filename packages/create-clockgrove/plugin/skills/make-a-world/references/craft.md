@@ -157,7 +157,7 @@ starts with an empty purse, so the barrel can only be won by working for it.
 
 The check finds the wage and the purchase, and reports a rent that would strand the player. Two
 players barter with `trade-offer` and `trade-accept`. That needs a full pack whose behavior policy sets
-`trading` to `{"schemaVersion": 1}` and a game for two or more, which `pack winnability` also checks.
+`trading` to `{"schemaVersion": 1}` and a game for two or more, which `clockgrove pack winnability` also checks.
 
 ## Teach a lesson that opens the way
 
@@ -474,7 +474,7 @@ lays it out. The same seed gives the same world. A failed build or check writes 
 - **Keep the win.** `clockgrove pack walkthrough --pack text-pack --game <id> --steps '<json>' --save first`
   writes `wins/first.json`. After each edit run `clockgrove pack walkthrough --pack text-pack --win first`.
   It names the step, the act and both sides of the first difference.
-- **Play from a test.** `import { play } from "clockgrove/play"` starts a pack without a server or a model.
+- **Play from a test.** The `play` function of `clockgrove/play` starts a pack without a server or a model.
   Act by menu entry or typed words, supply a resident's choice, read refusals with their reasons, undo and start over.
   See [script play](https://github.com/clockgrove/clockgrove/blob/main/packages/world-toolchain/docs/script-play.md).
 - **Play while you write.** `clockgrove world dev --pack text-pack --record hand.json` keeps what you play. A win by hand
@@ -482,5 +482,5 @@ lays it out. The same seed gives the same world. A failed build or check writes 
 - **Cap the spending.** A model key needs `--spend-cap <dollars>`. Get the person's yes to the amount first. Each call prints its cost,
   and [session spend](https://github.com/clockgrove/clockgrove/blob/main/packages/world-toolchain/docs/distribution.md#session-spend) reads the total.
 - **Let agents try it.** `clockgrove world playtest` plays alone or with `--players`, and records the
-  score, refusals and cost. `world playtest cost` totals a folder of runs. `world playtest compare` sets two sets of runs side by side.
+  score, refusals and cost. `clockgrove world playtest cost` totals a folder of runs. `clockgrove world playtest compare` sets two sets of runs side by side.
   [Agent playtests](https://github.com/clockgrove/clockgrove/blob/main/packages/world-toolchain/docs/distribution.md#agent-playtests) lists the options. The playing agent's own bill is separate, so ask before starting one.

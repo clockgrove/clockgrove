@@ -266,8 +266,9 @@ it("plays the installed local world through the packed client and shuts down cle
     VERCEL_AI_GATEWAY_API_KEY: "",
     XDG_STATE_HOME: scratch,
     PATH: `${postgres}:${process.env.PATH}`,
-    // Restrict the launcher and its Node child to the installation and PostgreSQL tools.
-    NODE_OPTIONS: `--permission --allow-fs-read="${scratch}" --allow-fs-write="${scratch}" --allow-fs-read="${postgres}" --allow-child-process ${NET.join(" ")}`,
+    // Restrict the launcher and its Node child to the installation and PostgreSQL tools,
+    // and to procfs, where stopping checks that a saved server is its own.
+    NODE_OPTIONS: `--permission --allow-fs-read="${scratch}" --allow-fs-write="${scratch}" --allow-fs-read="${postgres}" --allow-fs-read=/proc --allow-child-process ${NET.join(" ")}`,
   };
   const runClient = async (script: string, input: string) => {
     const pending = promisify(execFile)(process.execPath, ["--input-type=module", "-e", script], {

@@ -25,7 +25,8 @@ async function lighthouse() {
   const source = await lighthouseGameSource("tower");
   const path = "policies/visitors.json";
   const policy = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
-  const game = policy.games![0]!;
+  // Parsing fills in what giving up does. Written back, it would be the author's own losing end.
+  const { givingUp: _, ...game } = policy.games![0]!;
   async function pack(roles: string[], guests?: boolean) {
     const players = { ...game.players, roles, ...(guests !== undefined && { guests }) };
     source.resources[path] = encodeResource({ ...policy, games: [{ ...game, players }] });
