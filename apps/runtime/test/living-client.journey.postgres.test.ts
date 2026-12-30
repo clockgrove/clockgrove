@@ -95,7 +95,10 @@ it("wins the singing stone together through the living client", async ({ onTestF
         (await read(one.why(fresh.token, { eventIds: privateIds }))).events?.[0]?.eventId,
       ).toBe(privateIds[0]);
       const guest = await read(two.join({ invitation }));
-      expect((await read(two.why(guest.token, { eventIds: privateIds }))).events).toEqual([]);
+      const unseen = await read(two.why(guest.token, { eventIds: privateIds }));
+      expect(unseen.events).toEqual([]);
+      expect(unseen.unknown).toBe(true);
+      expect(unseen.unknownEventIndexes).toEqual(privateIds.map((_, index) => index));
       if (!guest.personaId) throw new Error("Expected a player");
       expect((await read(one.remove(fresh.token, guest.personaId))).removed).toBe(true);
       const give = await read(one.giveUp(fresh.token, fresh.world.worldId));

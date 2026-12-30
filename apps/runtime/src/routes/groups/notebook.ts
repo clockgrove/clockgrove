@@ -84,21 +84,27 @@ export const notebookRoutes: RouteGroup<"notebook"> = {
               ...(damage && { damage: true as const }),
               ...(place && { before: place }),
             });
-            if (why !== undefined && !("ok" in answer))
+            if ("ok" in answer) return { answer, ok: false };
+            const changes = answer.changes?.map((step) =>
+              step.kind === "change" && step.cause
+                ? { ...step, cause: guestCitation(step.cause) }
+                : step,
+            );
+            const page = changes ? { ...answer, changes } : answer;
+            if (why !== undefined)
               return {
                 ok: true,
-                answer: await whyComic(answer, why, server.bindings.worldMedia, {
+                answer: await whyComic(page, why, server.bindings.worldMedia, {
                   scope,
                   holder: JSON.stringify([context.principalId, context.personaId]),
                   grant: () => server.mediaGrant(scope, context),
                 }),
               };
-            if ("ok" in answer) return { answer, ok: false };
             const entries = answer.entries.map((entry) => ({
               ...entry,
               eventId: guestCitation(entry.eventId),
             }));
-            return { answer: { ...answer, entries }, ok: true };
+            return { answer: { ...page, entries }, ok: true };
           },
         }),
     }),
