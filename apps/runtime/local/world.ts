@@ -890,6 +890,13 @@ export async function runLocalWorld(
               },
               serviceBindings: {
                 LOCAL_ORIGIN: () => new Response(origin),
+                LOCAL_ALARM_OWNERS: async (): Promise<Response> => {
+                  const [spaces, actors] = await Promise.all([
+                    runtime.listDurableObjectIds("SpaceDO"),
+                    runtime.listDurableObjectIds("ActorAgentDO"),
+                  ]);
+                  return Response.json({ spaces, actors });
+                },
                 ...(media ? { MEDIA_FACTORY: media } : {}),
                 ...(check && {
                   MEDIA_CHECK_SLOT: (request: Request) => check.fetch(request),

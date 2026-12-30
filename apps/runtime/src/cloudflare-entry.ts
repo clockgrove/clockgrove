@@ -230,7 +230,11 @@ import {
 } from "./inspector.js";
 import { journalReplayPorts, PostgreSqlJournalInspector } from "./journal-inspector.js";
 import { storeLivingReport } from "./living-reports.js";
-import { handleLocalClockAdvance, LOCAL_CLOCK_ADVANCE_ROUTE } from "./local-clock.js";
+import {
+  handleLocalClockAdvance,
+  LOCAL_CLOCK_ADVANCE_ROUTE,
+  LOCAL_WALL_ADVANCE_ROUTE,
+} from "./local-clock.js";
 import { mcpApps } from "./mcp-apps.js";
 import { composeMcpOperator } from "./mcp-composition.js";
 import { checkSlot, containerFactory, type FactoryState, mediaSlot } from "./media-container.js";
@@ -4050,6 +4054,9 @@ export interface MessageBatch {
 }
 
 async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<Response> {
+  // Only the local launcher supplies wall-clock control.
+  if (new URL(request.url).pathname === LOCAL_WALL_ADVANCE_ROUTE)
+    return Response.json({ error: "local_clock_unavailable" }, { status: 404 });
   if (new URL(request.url).pathname === LOCAL_CLOCK_ADVANCE_ROUTE) {
     if (env.PROVIDER_ENVIRONMENT !== "local")
       return Response.json({ error: "local_clock_unavailable" }, { status: 404 });

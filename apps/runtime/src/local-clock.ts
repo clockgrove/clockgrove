@@ -15,6 +15,7 @@ import type { RuntimeScope } from "./types.js";
 import { type ClockAdvanceTarget, WorldCatchingUpError } from "./world-commands.js";
 
 /** The local-only clock advance route (issue 679). */
+export const LOCAL_WALL_ADVANCE_ROUTE = "/v1/runtime/clock/advance-wall";
 export const LOCAL_CLOCK_ADVANCE_ROUTE = "/v1/runtime/clock/advance";
 
 /** The grant a clock control needs, as for the clock commands (issue 679). */
@@ -36,7 +37,7 @@ export interface LocalClockPorts {
   ): Promise<LocalClockAdvance>;
 }
 
-class InvalidClockAdvanceError extends Error {}
+export class InvalidClockAdvanceError extends Error {}
 
 /** A positive safe integer of milliseconds, or undefined when absent; throws on anything else. */
 function milliseconds(value: unknown): bigint | undefined {
@@ -53,7 +54,13 @@ function milliseconds(value: unknown): bigint | undefined {
  */
 export async function handleLocalClockAdvance(
   request: Request,
-  ports: LocalClockPorts,
+  ports:
+    | LocalClockPorts
+    | {
+        readonly authentication: RuntimeAuthenticationDependencies;
+        readonly worldId: string;
+        advanceWall(spanMs: number): Promise<number>;
+      },
 ): Promise<Response> {
   const headers = { "cache-control": "no-store" };
   if (request.method !== "POST") return new Response(null, { status: 405, headers });
@@ -72,6 +79,15 @@ export async function handleLocalClockAdvance(
     // Exactly one of the two.
     if ((spanMs === undefined) === (throughMs === undefined)) throw new InvalidClockAdvanceError();
     const context = await auth.authorize(identified, undefined, LOCAL_CLOCK_GRANT);
+    if ("advanceWall" in ports) {
+      if (spanMs === undefined) throw new InvalidClockAdvanceError();
+      if (
+        identified.principalId !== "principal-runtime" ||
+        identified.scope.worldId !== ports.worldId
+      )
+        throw new AuthorizationRefusedError("local owner required");
+      return Response.json({ nowMs: await ports.advanceWall(Number(spanMs)) }, { headers });
+    }
     const advanced = await ports.advance(
       identified.scope,
       context,

@@ -26,6 +26,7 @@ import {
   ScriptedModelProvider,
 } from "@clockgrove/model-gateway";
 import { WebCryptoKeyring } from "@clockgrove/persistence";
+import { installRuntimeClock, now, offsetClock, toPlatform } from "../src/clock.js";
 import worker, {
   composeRuntime,
   expireKeptWorlds,
@@ -37,6 +38,7 @@ import worker, {
   ActorAgentDO as ProductionActorAgentDO,
   IngestionWorkflow as ProductionIngestionWorkflow,
   McpOperatorDO as ProductionMcpOperatorDO,
+  SpaceDO as ProductionSpaceDO,
   processWorldReactionDispatches,
   type RuntimeEnvironment,
   recoverPlayerMedia,
@@ -49,7 +51,13 @@ import { clientOrigins, withCors } from "../src/cors.js";
 import { type CostTotals, mergeCostTotals } from "../src/cost-totals.js";
 import { handleGuestMcpRequest } from "../src/guest-mcp.js";
 import { withHyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
-import { LOCAL_CLOCK_ADVANCE_ROUTE, type LocalClockAdvance } from "../src/local-clock.js";
+import {
+  handleLocalClockAdvance,
+  InvalidClockAdvanceError,
+  LOCAL_CLOCK_ADVANCE_ROUTE,
+  LOCAL_WALL_ADVANCE_ROUTE,
+  type LocalClockAdvance,
+} from "../src/local-clock.js";
 import { enableLocalModelLog } from "../src/local-model-log.js";
 import type { ModelCostResult } from "../src/model-costs.js";
 import { researchArtifactStore } from "../src/research.js";
@@ -225,6 +233,7 @@ if (workerEnv.LOCAL_REFEREE_SCRIPT) {
 type LocalEnvironment = RuntimeEnvironment & {
   readonly LOCAL_PLACE_RECOVERY?: string;
   readonly LOCAL_TOWN_WORLD_ID: string;
+  readonly LOCAL_ALARM_OWNERS: { fetch(url: string): Promise<Response> };
   readonly LOCAL_ORIGIN: { fetch(url: string): Promise<Response> };
   readonly PRIVATE_LEDGER_ACCESS?: { fetch(request: Request): Promise<Response> };
   readonly LOCAL_SPEND?: SpendBinding;
@@ -321,7 +330,41 @@ const scriptedDecision: DecisionAdapter & { maxCostMicrousd: number } = {
   },
 };
 
+// A local launcher runs one world in its own workerd instance.
+let offsetMs = 0;
+installRuntimeClock(offsetClock(() => offsetMs));
+
+export class SpaceDO extends ProductionSpaceDO {
+  async advanceWallClock() {
+    const storage = this.state.storage;
+    if ((await storage.getAlarm()) === null) return;
+    const mark = await storage.get<{ at: number }>("clock-alarm-at");
+    // Await a due delivery so the news sweep sees the facts it commits. The
+    // normal alarm handler also replans the next wake from canonical state.
+    if (!mark || mark.at <= now()) await this.alarm();
+    else await storage.setAlarm(toPlatform(mark.at));
+  }
+}
+
 export class ActorAgentDO extends ProductionActorAgentDO {
+  async advanceWallClock(spanMs: number) {
+    const storage = this.objectState.storage;
+    const planned = await storage.list<{ id: string; at: number } | null>({
+      prefix: "activation-alarm:",
+    });
+    for (const schedule of await this.listSchedules({ type: "scheduled" })) {
+      await this.cancelSchedule(schedule.id);
+      const moved = await this.schedule(
+        new Date(Math.max(toPlatform(now()), schedule.time * 1000 - spanMs)),
+        schedule.callback as keyof this,
+        schedule.payload,
+        { idempotent: true },
+      );
+      for (const [key, value] of planned)
+        if (value?.id === schedule.id) await storage.put(key, { ...value, id: moved.id });
+    }
+  }
+
   protected override triageAdapter(): DecisionAdapter {
     return scriptedDecision;
   }
@@ -353,6 +396,31 @@ const ledgerReads = new Set([
   "/v1/runtime/usage/query",
   "/v1/runtime/model-costs/query",
 ]);
+
+interface AlarmOwners {
+  idFromString(id: string): unknown;
+  get(id: unknown): { advanceWallClock(spanMs: number): Promise<void> };
+}
+
+let advancing: Promise<unknown> = Promise.resolve();
+function advanceWall(env: LocalEnvironment, spanMs: number) {
+  const jump = async () => {
+    if (!Number.isFinite(new Date(now() + spanMs).getTime())) throw new InvalidClockAdvanceError();
+    const response = await env.LOCAL_ALARM_OWNERS.fetch("https://local/alarms");
+    const { spaces, actors } = (await response.json()) as { spaces: string[]; actors: string[] };
+    offsetMs += spanMs;
+    const wake = (binding: unknown, ids: string[]) => {
+      const owners = binding as AlarmOwners;
+      return ids.map((id) => owners.get(owners.idFromString(id)).advanceWallClock(spanMs));
+    };
+    await Promise.all([...wake(env.SPACE_DO, spaces), ...wake(env.ACTOR_AGENT_DO, actors)]);
+    await signalNews(env);
+    return now();
+  };
+  const result = advancing.then(jump, jump);
+  advancing = result;
+  return result;
+}
 
 let sweeping: Promise<unknown> = Promise.resolve();
 /** One sweep at a time: worlds that advance together would each replay the other's partition too. */
@@ -421,6 +489,14 @@ export default {
       return response;
     }
     await compose(env);
+    if (pathname === LOCAL_WALL_ADVANCE_ROUTE && env.PROVIDER_ENVIRONMENT === "local")
+      return withCors(request, clientOrigins(env.CLIENT_ORIGINS), () =>
+        handleLocalClockAdvance(request, {
+          authentication: composeRuntime(env).authentication,
+          worldId: env.LOCAL_TOWN_WORLD_ID,
+          advanceWall: (spanMs) => advanceWall(env, spanMs),
+        }),
+      );
     if (games && request.method === "POST" && pathname === "/v1/runtime/model-costs/query") {
       const privateRequest = request.clone();
       const engine = await worker.fetch(request, env);
