@@ -48,16 +48,22 @@ type WitnessedVisit = VisitorTransition &
 export function witnessedVisit(
   transition: VisitorTransition,
   state: WorldState,
-  act?: Pick<VisitorAct, "principalId" | "worldMembershipId" | "personaId" | "perception"> &
-    Partial<Pick<VisitorAct, "senses" | "current">> & {
-      readonly policy: VisitorMap;
-      readonly installed?: Pick<VisitorAct["installed"], "facts">;
-      readonly crossingInventory?: readonly string[];
-      readonly sharedPassenger?: boolean;
-    },
+  actor:
+    | "no-visitor-map"
+    | (Pick<
+        VisitorAct,
+        "principalId" | "worldMembershipId" | "personaId" | "perception" | "senses"
+      > &
+        Partial<Pick<VisitorAct, "current">> & {
+          readonly policy: VisitorMap;
+          readonly installed?: Pick<VisitorAct["installed"], "facts">;
+          readonly crossingInventory?: readonly string[];
+          readonly sharedPassenger?: boolean;
+        }),
   after = state,
 ): WitnessedVisit {
-  if (act) {
+  if (actor !== "no-visitor-map") {
+    const act = actor;
     const at = (room: SpaceId | null, world: WorldState) =>
       room ? visitorAudience(world, room, act, act.perception?.policy) : { seen: [], heard: [] };
     const into = at(placeAfter(transition), after);
