@@ -26,9 +26,10 @@ type Pack = Awaited<ReturnType<typeof visitorPack>>;
 async function pack(kind: "ship" | "tavern") {
   const dir = await mkdtemp(resolve(tmpdir(), kind));
   onTestFinished(() => rm(dir, { recursive: true, force: true }));
-  const { manifest: bytes, resources } = await readPackDirectory(
+  const { manifest: bytes, resources: source } = await readPackDirectory(
     resolve(root, "examples/world-packs/shared-lighthouse"),
   );
+  const resources = { ...source };
   const manifest = decodeResource(bytes, "manifest.json") as Json;
   manifest.cognitiveSeeds = [];
   delete resources["cognition/memory.json"];
