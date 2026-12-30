@@ -13,7 +13,7 @@ npm install @clockgrove/client @modelcontextprotocol/client
 Save the first turn as `play.mts`. Keep each player's token private and show them only what they perceive.
 
 ```ts
-import type { LivingWorldClient } from "@clockgrove/client";
+import { runLivingTurn, type LivingAction, type LivingTurn, type LivingWorldClient } from "@clockgrove/client";
 
 export async function firstTurn(play: LivingWorldClient) {
   const start = await play.start();
@@ -24,6 +24,22 @@ export async function firstTurn(play: LivingWorldClient) {
   const turn = await play.act(token, { action: { kind: "say", text: "Hello." } });
   if (!turn.ok) throw new Error(turn.reason);
   return { place: here.value.look.place, outcome: turn.value.outcome };
+}
+
+export function storytellerTurn(
+  play: LivingWorldClient,
+  turn: Omit<LivingTurn, "decide" | "answer">,
+  requestedModel: string,
+  choose: (look: LivingTurn["look"], words: string) => Promise<{ value: LivingAction | null }>,
+  describe: (result: Parameters<LivingTurn["answer"]>[0]["result"], words: string) => Promise<{ value: string }>,
+) {
+  return runLivingTurn(play, {
+    ...turn,
+    decide: ({ look, words, call }) =>
+      call({ feature: "decide", requestedModel }, () => choose(look, words)),
+    answer: ({ result, words, call }) =>
+      call({ feature: "answer", requestedModel }, () => describe(result, words)),
+  });
 }
 ```
 
@@ -105,19 +121,10 @@ For raw `play.callTool(name, args, report, { traceparent })`, use `.withTrace()`
 
 ## Run a turn
 
-Import `runLivingTurn` from `@clockgrove/client`. Give it the player's own look
-and words. Wrap each model attempt in the supplied `call`, returning its value
-and optional provider usage. For example, with your own `choose` and `describe` functions,
-
-```ts
-const turn = await runLivingTurn(play, {
-  token, look, words, app, version, tool: "storyteller", traceparent,
-  decide: ({ look, words, call }) =>
-    call({ feature: "decide", requestedModel }, () => choose(look, words)),
-  answer: ({ result, words, call }) =>
-    call({ feature: "answer", requestedModel }, () => describe(result, words)),
-});
-```
+The optional `storytellerTurn` function in `play.mts` shows how to use
+`runLivingTurn`. Pass the player's token, look and words along with your app,
+version, tool and optional traceparent in `turn`. Supply the model name and
+your own `choose` and `describe` functions. Wrap each model attempt in `call`.
 
 A decision returns an action or null for misunderstood words. The answer returns
 text. Each provider callback returns `{ value, usage? }`. The helper measures each
