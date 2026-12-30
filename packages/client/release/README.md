@@ -13,7 +13,7 @@ npm install @clockgrove/client @modelcontextprotocol/client
 Save the first turn as `play.mts`. Keep each player's token private and show them only what they perceive.
 
 ```ts
-import { runLivingTurn, type LivingAction, type LivingTurn, type LivingWorldClient } from "@clockgrove/client";
+import type { LivingAction, LivingTurn, LivingWorldClient } from "@clockgrove/client";
 
 export async function firstTurn(play: LivingWorldClient) {
   const start = await play.start();
@@ -27,19 +27,18 @@ export async function firstTurn(play: LivingWorldClient) {
 }
 
 export function storytellerTurn(
-  play: LivingWorldClient,
   turn: Omit<LivingTurn, "decide" | "answer">,
   requestedModel: string,
   choose: (look: LivingTurn["look"], words: string) => Promise<{ value: LivingAction | null }>,
   describe: (result: Parameters<LivingTurn["answer"]>[0]["result"], words: string) => Promise<{ value: string }>,
-) {
-  return runLivingTurn(play, {
+): LivingTurn {
+  return {
     ...turn,
     decide: ({ look, words, call }) =>
       call({ feature: "decide", requestedModel }, () => choose(look, words)),
     answer: ({ result, words, call }) =>
       call({ feature: "answer", requestedModel }, () => describe(result, words)),
-  });
+  };
 }
 ```
 
@@ -121,8 +120,10 @@ For raw `play.callTool(name, args, report, { traceparent })`, use `.withTrace()`
 
 ## Run a turn
 
-The optional `storytellerTurn` function in `play.mts` shows how to use
-`runLivingTurn`. Pass the player's token, look and words along with your app,
+Import `runLivingTurn` from `@clockgrove/client` in your app. Use the
+`storytellerTurn` function from `play.mts` to prepare the turn, then call
+`await runLivingTurn(play, storytellerTurn(turn, requestedModel, choose, describe))`.
+Pass the player's token, look and words along with your app,
 version, tool and optional traceparent in `turn`. Supply the model name and
 your own `choose` and `describe` functions. Wrap each model attempt in `call`.
 
