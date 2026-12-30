@@ -30,6 +30,7 @@ export async function nightTown(
   /** Its games, whose turns are then the only news the guests agree to. */
   games?: readonly object[],
   bell = false,
+  time: "own" | "play" = "play",
 ) {
   const posts: { headers: Record<string, string>; body: string }[] = [];
   let answer: Answer = async () => new Response(null, { status: 200 });
@@ -37,7 +38,7 @@ export async function nightTown(
   const { world, call, fixture } = await start("town", true, undefined, {
     clientOrigins: [ORIGIN],
     bell,
-    ...(games && { time: "play" }),
+    ...(games && { time }),
     // The lamp in the hall lights the gallery, which is dark without it.
     policy: ({ spaces, entities }) => ({
       spaces: spaces.map((space) => ({
