@@ -138,7 +138,7 @@ export type InstalledMap = CarryingMap & {
 export interface Visitor {
   /** An independent character has no player permissions. */
   readonly resident?: boolean;
-  readonly senses?: VisitorSenses;
+  readonly senses: VisitorSenses;
   readonly spaceId: SpaceId;
   readonly personaId: WorldPersonaId;
   readonly roles: readonly string[];

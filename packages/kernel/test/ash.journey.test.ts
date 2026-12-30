@@ -168,7 +168,7 @@ it("ash has its own weight and appearance and cannot serve its former purposes",
   expect(before.elements?.things[box]?.wetness).toBe("damp");
   expect(thingMass(policy, after, box)).toBe(50);
   expect(after.elements?.things[box]).toEqual({ ash: true, heat: "charred", wetness: "dry" });
-  expect(lookAsVisitor(policy, spaceId, after)).toMatchObject({
+  expect(lookAsVisitor(policy, spaceId, after, [], "public")).toMatchObject({
     entities: expect.arrayContaining([
       expect.objectContaining({ id: box, description: "It has burned to dry ash." }),
     ]),

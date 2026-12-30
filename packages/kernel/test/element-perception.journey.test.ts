@@ -2,7 +2,7 @@
 // test-seconds: 1
 // test-claim: A world exposure sends fire and flood cues only through available senses and open exits.
 
-import { decodePerceptionRecorded, type SpaceId } from "@clockgrove/contracts";
+import { decodePerceptionRecorded, type ObjectId, type SpaceId } from "@clockgrove/contracts";
 import { createWorldState } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import {
@@ -13,6 +13,7 @@ import {
   visitorDark,
   type WorldPerceptionPolicy,
 } from "../src/index.js";
+import { sensesOf, visitorsOf } from "../src/visitor/bodies.js";
 import { runChain } from "./environment.scenario.js";
 import { mover, spatialFixture } from "./spatial.scenario.js";
 
@@ -114,13 +115,16 @@ it("resolves fire and flood by sense, range and access at the exposure revision"
       lights: id === "zone" ? ["hall"] : [],
     })),
   };
-  expect(map.spaces.map(({ id }) => visitorDark(map, id, folded.state))).toEqual([
+  const senses = sensesOf(visitorsOf(folded.state), undefined);
+  expect(map.spaces.map(({ id }) => visitorDark(map, id, folded.state, senses))).toEqual([
     false,
     false,
     true,
   ]);
   const hall = LiveWorld.from(state).place({ spaces: ["hall"], flames: true });
-  expect(visitorDark(map, "hall", hall.state)).toBe(false);
+  expect(visitorDark(map, "hall", hall.state, sensesOf(visitorsOf(hall.state), undefined))).toBe(
+    false,
+  );
   hall.release();
   const visitor = {
     observerId: "scene:guest",
@@ -146,7 +150,7 @@ it("resolves fire and flood by sense, range and access at the exposure revision"
       interval,
     )!,
   });
-  expect(visitorDark(map, "hall", wet)).toBe(true);
+  expect(visitorDark(map, "hall", wet, sensesOf(visitorsOf(wet), undefined))).toBe(true);
   const flooded = runChain(
     { template, state: wet, schedules: [] },
     "flood",
@@ -187,4 +191,29 @@ it("resolves fire and flood by sense, range and access at the exposure revision"
     ]);
   }
   timed.release();
+  const liftMap = {
+    ...map,
+    fastenings: [
+      { id: "lid", kind: "latch", on: { entityId: "box" }, withstands: 10, fastened: true },
+    ],
+  } as const;
+  const inBox = (lid: "open" | "fastened") => {
+    const spaceId = "marsh" as SpaceId;
+    const boxed = createWorldState({
+      ...wet,
+      fastenings: { latches: { lid }, braces: [] },
+      entities: [
+        ...wet.entities,
+        mover("box", [0n, 0n], { spaceId, containment: { kind: "object", capacity: 2 } }),
+        mover("lamp", [0n, 0n], {
+          spaceId,
+          burning: true,
+          containment: { kind: "object", capacity: 1, containerId: "box" as ObjectId },
+        }),
+      ],
+    });
+    return elementImpressions(boxed, { ...marsh, liftMap }, []).get("wader")?.cues;
+  };
+  expect(inBox("open")).toEqual(["floodwater", "splashing"]);
+  expect(inBox("fastened")).toEqual(["splashing"]);
 });

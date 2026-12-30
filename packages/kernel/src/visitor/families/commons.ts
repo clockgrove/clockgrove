@@ -11,6 +11,7 @@ import {
   onGameSide,
   sideHolding,
 } from "@clockgrove/domain";
+import { isSightless } from "../body-senses.js";
 import { commonsVisitorMap, currentOption, empty, ownersOf } from "../commons-map.js";
 import type { VisitorFamily } from "../family.js";
 import type { VisitorMap } from "../map.js";
@@ -110,6 +111,7 @@ function capitalized(text: string): string {
 
 /** The public name of a space: a built room's own name, else the map's name with its article. */
 function spaceName(policy: VisitorMap, commons: CommonsState, spaceId: string): string {
+  if (isSightless(policy)) return "that place";
   const room = commons.rooms.find((entry) => entry.spaceId === spaceId);
   if (room) return room.name;
   const space = policy.spaces.find((entry) => entry.id === spaceId);

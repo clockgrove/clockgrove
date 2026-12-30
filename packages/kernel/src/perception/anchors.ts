@@ -32,7 +32,11 @@ export function resolveAnchoredPerception(
   source: PerceptionSourceEvent | UseSource,
   policy: WorldPerceptionPolicy,
   anchor: PerceptionAnchor,
-  visitor?: VisitorObserver & { readonly policy: VisitorMap },
+  observer:
+    | (VisitorObserver & { readonly policy: VisitorMap })
+    | "recorded-light"
+    | "no-visitor-map"
+    | "sound-only",
 ) {
   if (anchor.ceiling === "none") return;
   const input = perceptionInputOf(state, source, policy);
@@ -49,6 +53,7 @@ export function resolveAnchoredPerception(
   const sensed = outcome.value.perceptions.find((item) => item.observerId === anchor.observerId);
   if (!sensed || reason?.outcome !== "included") return;
   const detailLevel = anchor.ceiling === "reduced" ? "reduced" : sensed.detailLevel;
+  const visitor = typeof observer === "string" ? undefined : observer;
   const dark = visitor && visitorDark(visitor.policy, anchor.spaceId, state, visitor.senses);
   if (dark && sensed.modality === "sight") return;
   function publicId(id: string | null) {

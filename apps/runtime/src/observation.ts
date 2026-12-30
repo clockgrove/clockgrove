@@ -319,7 +319,7 @@ export class PostgreSqlLivingSceneReader {
     const possessions = seen?.possessions;
     const observer = personaId && seen ? { personaId, senses: seen.senses } : undefined;
     const anchor = seen?.body?.spaceId ?? scope.spaceId;
-    const view = lookAsVisitor(policy, anchor, state, possessions, observer);
+    const view = lookAsVisitor(policy, anchor, state, possessions, observer ?? "public");
     const held = new Set(possessions?.map((item) => item.objectId));
     const visible = new Set(
       view.ok && view.spaceId === scope.spaceId ? view.entities.map((item) => item.id) : [],
