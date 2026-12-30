@@ -1,0 +1,106 @@
+// test-tier: 1
+// test-seconds: 22
+// test-claim: Living guests resume across pack versions, programs must be trusted and guest tokens stay local.
+// test-reason: Exercises MCP, real guest admission and stored worlds through local Workers.
+import { expect, it } from "vitest";
+// @ts-expect-error -- repository-local JavaScript helper has no declaration file.
+import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import type { LocalDatabaseFixture } from "../local/world.js";
+import { guestWorlds } from "./guest-shared-world.js";
+
+const policy = { livingOnly: true, privateGuests: true };
+async function program(
+  origin: string,
+  credential: string,
+  name: string,
+  args: Record<string, unknown>,
+) {
+  const response = await fetch(origin + "/mcp", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      "Clockgrove-Program": credential,
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name, arguments: args },
+    }),
+  });
+  const answer = await response.json();
+  return JSON.parse(answer.result.content[0].text);
+}
+it("claim 3 finds and reopens a player's world after a pack version change", async ({
+  onTestFinished,
+}) => {
+  const start = await guestWorlds(onTestFinished);
+  await withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
+    const launch = (packVersion: string) =>
+      start("home", true, undefined, {
+        policy,
+        packVersion,
+        database: { fixture, mode: "provision" },
+      });
+    const first = await launch("8.0.0");
+    const mine = await first.call("play_start");
+    expect(mine.error, mine.value.error).toBe(false);
+    const { token, world, worldName, personaId } = mine.value;
+    await first.close();
+    const next = await launch("9.0.0");
+    try {
+      expect(next.world.scope.tenantId).not.toBe(first.world.scope.tenantId);
+      const found = await next.call("play_worlds", { token });
+      expect(found.error, found.value.error).toBe(false);
+      expect(found.value.worlds).toContainEqual(
+        expect.objectContaining({ name: worldName, worldId: world.worldId }),
+      );
+      const back = await next.call("play_join", { token, worldName });
+      expect(back.error, back.value.error).toBe(false);
+      expect(back.value.world).toEqual(world);
+      expect(back.value.personaId).toBe(personaId);
+    } finally {
+      await next.close();
+    }
+  });
+});
+it("claim 4 refuses untrusted programs with and without a guest name", async ({
+  onTestFinished,
+}) => {
+  const start = await guestWorlds(onTestFinished);
+  const { world } = await start("program", true, undefined, { policy });
+  for (const name of ["play_join", "play_start", "play_worlds"]) {
+    for (const args of [{}, { guest: "Ada" }])
+      expect(await program(world.origin, "untrusted", name, args)).toMatchObject({
+        status: 401,
+        error: "untrusted-host",
+      });
+  }
+  const mine = await program(world.origin, world.owner.credential, "play_start", { guest: "Ada" });
+  expect(mine.worldName).toBeTruthy();
+  const back = await program(world.origin, world.owner.credential, "play_join", {
+    guest: "Ada",
+    worldName: mine.worldName,
+  });
+  expect(back.personaId).toEqual(mine.personaId);
+  const other = await program(world.origin, world.player.credential, "play_join", {
+    guest: "Ada",
+    worldName: mine.worldName,
+  });
+  expect(other.personaId).toBeUndefined();
+});
+it("claim 5 refuses a guest signed by a different installation of the same pack", async ({
+  onTestFinished,
+}) => {
+  const start = await guestWorlds(onTestFinished);
+  const first = await start("a", true, undefined, { policy });
+  const second = await start("b", true, undefined, { policy });
+  const visitor = await first.call("play_join");
+  expect(visitor.error).toBe(false);
+  const { token } = visitor.value;
+  expect((await first.call("play_look", { token })).error).toBe(false);
+  const refused = await second.call("play_join", { token });
+  expect(refused.error).toBe(true);
+  expect(refused.value.error).toBe("invalid-token");
+});

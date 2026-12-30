@@ -462,6 +462,7 @@ export async function runLocalWorld(
   let memberPlay = false;
   let privateMedia: WorldMedia | undefined;
   const settling = new Set<Promise<unknown>>();
+  let guests: ReturnType<typeof import("./living-guests.js").localGuests> | undefined;
   let games: ReturnType<typeof openPrivateGames> | undefined;
   const owner = await mkdtemp(path.join(tmpdir(), "clockgrove-world-"));
   const script =
@@ -597,7 +598,19 @@ export async function runLocalWorld(
           visitors.privateGuests ||
           visitors.games
         );
+      const { localGuests } = await import("./living-guests.js");
+      const installation = createHash("sha256")
+        .update(JSON.stringify([pack, artifact.packId, options.seed]))
+        .digest("hex");
+      guests = localGuests(path.join(root, installation), {
+        scope,
+        spaces,
+        policy: visitors,
+        issuers,
+        keys,
+      });
       games = openPrivateGames({
+        ledger: guests.ledger,
         playerStay: (guest, scope) =>
           playerStay((run) => withHyperdrivePostgreSqlClient(playerConnection, run), guest, scope),
         worldMedia: () => privateMedia,
@@ -916,6 +929,7 @@ export async function runLocalWorld(
                   },
                 }),
                 ...(spend ? { LOCAL_SPEND: spend } : {}),
+                ...(guests && { LIVING_GUESTS: guests.fetch }),
                 ...(privateGames
                   ? {
                       PRIVATE_GAMES: async (request: Request) => {
@@ -1214,6 +1228,7 @@ export async function runLocalWorld(
     );
   } finally {
     try {
+      guests?.close();
       await games?.close();
     } finally {
       await save?.close();

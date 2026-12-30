@@ -41,9 +41,9 @@ as the local store: `issuer`, `games`, `game_members`, `game_invitations`, `gues
 `game_calls`, `game_call_viewers`, `game_call_audit` and `read_audit`.
 There is one per world and published definition, named by the sha256 of the definition's
 bytes. Games persist across Worker restarts and redeploys of the same pack. An operator can
-[move them nearer the database](../../runbooks/runtime.md#where-owners-run): every game, token and
-key goes along, and requests wait meanwhile. A deploy whose
-pack changes the definition starts a fresh store, which refuses earlier guest tokens.
+[move them nearer the database](../../runbooks/runtime.md#where-owners-run): every game and its records
+go along, and requests wait meanwhile. A deploy whose
+pack changes the definition starts a fresh game store. Living guests keep their credentials.
 The local limits apply: 1,024 games, and 14 days of guest or 365 days of other inactivity.
 Each store also keeps a Durable Object alarm at its next game's expiry, or its next
 [file cleanup](media.md) if sooner, which deletes
@@ -53,10 +53,9 @@ as a superseded definition's, still retires its games so.
 A start without a credential returns a guest token as described in
 [Start and resume](start-and-resume.md). The token is HS256 with issuer
 `<RUNTIME_ORIGIN>/private-games` and audience `RUNTIME_ORIGIN`. Locally the issuer is
-`urn:clockgrove:private-games` and the audience `clockgrove-local`. Each store makes a
-random signing key and keeps it in the Durable Object's storage. A token from one deployed
+`urn:clockgrove:private-games` and the audience `clockgrove-local`. The installation keeps its random signing key and ended credentials in a separate SQLite object named `living-guests`. Locally the issuer has its own database per pack directory, pack id and seed. A token from one deployed
 world is refused by another. The runtime's own trusted issuers accept a guest token only in a
-world allowing shared or private guests, and then only as verified by the store
+world allowing shared or private guests, and then only as verified by the issuer
 that signed it ([guest play](../mcp/guest-play.md)); elsewhere they never do.
 The guest issuer's name is reserved: the environment schema refuses a trusted issuer named
 `<RUNTIME_ORIGIN>/private-games`, and the Worker trusts none of that name but its own.

@@ -228,7 +228,11 @@ export async function tokenOf(
   guest: string | undefined,
   { program }: GuestToolContext,
 ) {
-  if (guest === undefined || program === undefined) return token;
+  if (program === undefined) return token;
+  if (guest === undefined) {
+    await accepted(await program.guest());
+    return token;
+  }
   if (token !== undefined) throw refuse("Pass guest or token, not both.");
   return String((await accepted(await program.guest(guest))).token);
 }

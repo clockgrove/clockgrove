@@ -1,4 +1,4 @@
-import { TokenRefusedError, type VerifiedExternalIdentity } from "@clockgrove/application";
+import { type VerifiedExternalIdentity } from "@clockgrove/application";
 import { AnswerHistory, decodeAnswer } from "@clockgrove/client";
 import {
   CLIENT_PRESENTS,
@@ -57,6 +57,18 @@ import {
 import { observation as observed } from "./first-moves.js";
 import { guestRecap, guestWhy, previewHint, statedGoal } from "./guest-game-reads.js";
 import {
+  body,
+  fieldsOf,
+  type GuestLedger,
+  type GuestWorld,
+  guestWorld,
+  isGuestRoute,
+  MAX_BODY,
+  notShared,
+  openGuestIssuer,
+  viewerId,
+} from "./guest-shared.js";
+import {
   PERSONAL_DETAILS_HEADER,
   type PersonalDetailsPort,
   type PersonalDetailsSpace,
@@ -104,7 +116,6 @@ import {
   stringLeaves,
 } from "./sensitive-text.js";
 import {
-  composeIssuerPorts,
   type IdentityLinkResolver,
   type IssuedToken,
   type TrustedIssuerSetting,
@@ -209,30 +220,13 @@ const rules = new Map(
 );
 
 // The longest request names only two objects. Leave room for long public handles.
-const MAX_BODY = 8 * 1024;
+
 export const ACTION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const ITEM_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u;
 // Reserve room for multiple 8 KiB gateway decisions, JSON escaping and receipt metadata.
 const MAX_COMPLETION = 1024 * 1024;
 // A kept tool answer holds a whole observation (look, perceptions, speech), not one small action.
 const MAX_ANSWER = 1024 * 1024;
-async function body(request: Request, limit = MAX_BODY) {
-  const reader = request.body?.getReader();
-  if (!reader) return "";
-  const bytes = new Uint8Array(limit);
-  let length = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length));
-    if (length + value.length > limit) {
-      await reader.cancel();
-      return undefined;
-    }
-    bytes.set(value, length);
-    length += value.length;
-  }
-}
-
 const SENSES: readonly unknown[] = ["look", "touch", "smell", "listen"];
 
 type Examination = {
@@ -689,14 +683,6 @@ function withWords(
   );
 }
 
-async function viewerId({ issuer, subject }: IssuedToken) {
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(JSON.stringify({ issuer, subject })),
-  );
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
 const fingerprint = (text: string) => sha256Hex(new TextEncoder().encode(text));
 
 /** A keyed action's stored identity: a digest of its request, so no text a guest sent is kept. */
@@ -880,6 +866,7 @@ export function openPrivateGames(options: {
   worldId: string;
   telemetry: EngineEnvironment;
   store: GameStore;
+  ledger?: GuestLedger;
   /** The issuer of guest tokens, signed with the store's key. */
   guest: { issuer: string; audience: string };
   issuers: readonly TrustedIssuerSetting[];
@@ -1120,24 +1107,17 @@ export function openPrivateGames(options: {
       wakes.add(wake);
     });
   }
-  const guest = { kind: "shared-key", ...options.guest } as const;
-  // The guest issuer's name is reserved: a configured issuer of that name is not trusted here.
-  const issuers = [...options.issuers.filter(({ issuer }) => issuer !== guest.issuer), guest];
-  const keys = { ...options.keys, [guest.issuer]: store.key };
-  // A local guest can resume over a long campaign without a refresh service.
-  // `world` names the private world the token plays in; what its guest may do there is the world's
-  // own record, so the claim grants nothing.
-  const mintGuest = (subject: string = crypto.randomUUID(), world?: GuestWorld) =>
-    new SignJWT(world ? { world } : {})
-      .setProtectedHeader({ alg: "HS256" })
-      .setIssuer(guest.issuer)
-      .setAudience(guest.audience)
-      .setSubject(subject)
-      // One visitor can hold several tokens (issue 2087): each is its own, even two in one second.
-      .setJti(crypto.randomUUID())
-      .setIssuedAt()
-      .setExpirationTime("365d")
-      .sign(base64url.decode(store.key));
+  const authority = openGuestIssuer({
+    ...options,
+    policy: options.definition.policy,
+    ledger: options.ledger ?? {
+      key: store.key,
+      homes: () => [],
+      ended: async (digest) => store.digestEnded(digest),
+      end: async () => {},
+    },
+  });
+  const { guest, keys, issuers, mintGuest, guestScope, tokenScope } = authority;
   // A play's answer carries this pass, so how long its file opens is in the pass and nothing is kept.
   const PLAY_PASS = { typ: "media-play+jwt", audience: "clockgrove-media-play" } as const;
   const playPass = (gameId: string, viewer: string, thing: string) => {
@@ -1164,28 +1144,6 @@ export function openPrivateGames(options: {
       return false;
     }
   };
-  // The shared space as the runtime routes it: the world's first space, where visitors enter.
-  const guestScope = () => {
-    const { tenantId, worldId, timelineId } = options.scope;
-    return { tenantId, worldId, timelineId, spaceId: options.spaces[0] };
-  };
-
-  type GuestWorld = Record<"worldId" | "timelineId" | "spaceId", string>;
-  const guestWorld = (value: unknown): GuestWorld | undefined => {
-    if (typeof value !== "object" || value === null) return undefined;
-    const { worldId, timelineId, spaceId } = value as Record<string, unknown>;
-    const ids = [worldId, timelineId, spaceId];
-    return ids.every((id) => typeof id === "string" && id !== "" && id.length <= 256)
-      ? ({ worldId, timelineId, spaceId } as GuestWorld)
-      : undefined;
-  };
-
-  /** The world a guest's verified token plays in: the private one it names, or the town. */
-  const tokenScope = ({ claims }: Pick<IssuedToken, "claims">) => ({
-    ...guestScope(),
-    ...guestWorld(claims.world),
-  });
-
   // Same UTF-8 input as clockgrove.media_world_digest.
   const playDigest = (worldId: string) => fingerprint(guestScope().tenantId + "\0" + worldId);
 
@@ -1214,27 +1172,6 @@ export function openPrivateGames(options: {
 
   const admits = (world?: GuestWorld) =>
     world && world.worldId !== options.scope.worldId ? privateGuests : sharedGuests;
-  const notShared = () =>
-    json(
-      {
-        error: "guests-not-shared",
-        reason: "This world does not let guests join its shared space.",
-      },
-      403,
-    );
-
-  /** The request's JSON object, or its refusal. `{}` when the body is empty. */
-  async function fieldsOf(request: Request): Promise<Record<string, unknown> | Response> {
-    try {
-      const text = await body(request);
-      if (text === undefined) return json({ error: "request-too-large" }, 413);
-      const value: unknown = JSON.parse(text || "{}");
-      if (value && typeof value === "object" && !Array.isArray(value))
-        return value as Record<string, unknown>;
-    } catch {}
-    return json({ error: "invalid-body" }, 400);
-  }
-
   /**
    * `POST /v1/private-games/passes`: a few words that carry the guest who asks into another app as
    * the same visitor, in the game `gameId` names or else the shared space. Only this answer holds
@@ -1352,70 +1289,11 @@ export function openPrivateGames(options: {
       await member.record();
       answered.endAfterReceipt?.();
     }
+    if (answered.revoked)
+      await options.ledger?.end(answered.revoked.digest, answered.revoked.expires);
     return answered.response;
   }
 
-  /**
-   * `/v1/private-games/guest`: a guest identity for the world's shared space, when it lets guests in.
-   * A `POST` with a guest's own token and a private `world` answers a token of theirs for that world.
-   */
-  async function sharedGuest(request: Request, verifier: TrustedIssuers): Promise<Response> {
-    if (request.method !== "POST" && request.method !== "GET")
-      return json({ error: "method-not-allowed" }, 405);
-    if (!sharedGuests && !privateGuests) return notShared();
-    const auth = request.headers.get("authorization");
-    const minting = request.method === "POST";
-    if (minting && auth === null)
-      return json(
-        { token: await mintGuest(), scope: guestScope(), narrator: narrator ?? null },
-        201,
-      );
-    const bearer = /^Bearer (\S+)$/iu.exec(auth ?? "")?.[1];
-    const verified = bearer && (await verifier.verifyToken(bearer).catch(() => undefined));
-    if (!verified || verified.callerKind === "service" || verified.issuer !== guest.issuer)
-      return json({ error: "invalid-token" }, 401);
-    const { issuer, subject, audience, issuedAt, expiresAt } = verified;
-    if (minting) {
-      const fields = await fieldsOf(request);
-      if (fields instanceof Response) return fields;
-      const world = guestWorld(fields.world);
-      if (world === undefined) return json({ error: "invalid-body" }, 400);
-      return json({ token: await mintGuest(subject, world) }, 201);
-    }
-    return json({
-      issuer,
-      subject,
-      audience,
-      issuedAt,
-      expiresAt,
-      scope: tokenScope(verified),
-      town: guestScope(),
-      narrator: narrator ?? null,
-    });
-  }
-
-  /**
-   * `/internal/program-guests`, for the MCP adapter alone: a token of the guest a trusted program
-   * calls `name`. The guest is worked out from the program and the name, so it is the same one each
-   * time, no other program reaches it, and nothing is kept.
-   */
-  async function programGuest(request: Request, verifier: TrustedIssuers): Promise<Response> {
-    if (request.method !== "POST") return json({ error: "method-not-allowed" }, 405);
-    if (!sharedGuests && !privateGuests) return notShared();
-    const bearer = /^Bearer (\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
-    const caller = bearer && (await verifier.verifyToken(bearer).catch(() => undefined));
-    if (!caller || caller.callerKind === "service" || caller.issuer === guest.issuer)
-      return json(
-        { error: "untrusted-host", reason: "This world does not trust the caller." },
-        401,
-      );
-    const fields = await fieldsOf(request);
-    if (fields instanceof Response) return fields;
-    const { name } = fields;
-    if (typeof name !== "string" || name === "") return json({ error: "invalid-body" }, 400);
-    const subject = `program:${fingerprint(JSON.stringify([await viewerId(caller), name]))}`;
-    return json({ token: await mintGuest(subject) }, 201);
-  }
   type InspectOwner = (
     identity: VerifiedExternalIdentity,
     token: IssuedToken,
@@ -2009,12 +1887,7 @@ export function openPrivateGames(options: {
       return json({ error: "invalid-body" }, 400);
     }
     // Only the MCP adapter calls the games handler directly. The public router serves /v1/private-games.
-    if (request.method === "GET" && path === "/internal/guest-narrator")
-      return json({ narrator: narrator ?? null });
-    if (request.method === "GET" && path === "/internal/guest-scope")
-      return json({ scope: guestScope() });
-    if (path === "/v1/private-games/guest") return sharedGuest(request, verifier);
-    if (path === "/internal/program-guests") return programGuest(request, verifier);
+    if (isGuestRoute(path)) return authority.bind().fetch(request);
     if (path === "/v1/private-games/passes") return issuePass(request, verifier);
     if (path === "/v1/private-games/carry-on") return carryOn(request, verifier);
     // A feed wait's deadline is fixed once, when the request first arrives; every retry
@@ -3311,23 +3184,7 @@ export function openPrivateGames(options: {
       talk?: TalkPort,
     ) {
       // Built outside the isolate's issuer cache, which holds the runtime's own issuers.
-      const verifier = new TrustedIssuers(
-        composeIssuerPorts(JSON.stringify(issuers), JSON.stringify(keys), options.environment).map(
-          (port) =>
-            port.issuer !== guest.issuer
-              ? port
-              : {
-                  ...port,
-                  // Every check of a guest token, the runtime's own included, comes through here.
-                  async verify(token: string) {
-                    const verified = await port.verify(token);
-                    if (await store.tokenEnded(token)) throw new TokenRefusedError("token-expired");
-                    return verified;
-                  },
-                },
-        ),
-        resolveIdentity,
-      );
+      const { verifier } = authority.bind(resolveIdentity);
       return {
         fetch: (request: Request) =>
           request.method === "POST" && new URL(request.url).pathname === "/v1/runtime/runs/inspect"

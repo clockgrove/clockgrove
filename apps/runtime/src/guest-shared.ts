@@ -1,6 +1,26 @@
+import { sha256Hex } from "@clockgrove/kernel";
+import { base64url, SignJWT } from "jose";
+import { type GuestLedger, type Town, tokenDigest } from "./living-guests.js";
+
+export {
+  type GuestLedger,
+  type GuestSql,
+  guestLedger,
+  recordHome,
+  tokenDigest,
+} from "./living-guests.js";
+
+import {
+  composeIssuerPorts,
+  type IdentityLinkResolver,
+  type IssuedToken,
+  type TrustedIssuerSetting,
+  TrustedIssuers,
+} from "./trusted-issuers.js";
+
 // Guests in a world's shared space (issue 1761): a world whose pack sets `sharedGuests` lets a caller
 // with no account play beside its signed-in visitors. The guest's identity is a token of the world's
-// own private-game guest issuer, verified by the private-game store that signed it; joining admits
+// own living guest issuer; joining admits
 // that (issuer, subject) as a distinct visitor of the live timeline. The token is never logged.
 
 import {
@@ -50,7 +70,7 @@ const text = (value: unknown) => typeof value === "string" && value !== "";
 
 /**
  * The world's guest issuer as a trusted issuer: `GET /v1/private-games/guest` on the world's own
- * private games answers for a token only in a world that lets guests in.
+ * issuer answers for a token only in a world that lets guests in.
  */
 export function guestIssuerPort(
   issuer: string,
@@ -192,4 +212,222 @@ export async function guestJoin(
   }
   note.outcome = "committed";
   return answer(200, { principalId: admitted.principalId, personaId: admitted.personaId });
+}
+
+const json = (value: unknown, status = 200) =>
+  Response.json(value, { status, headers: { "cache-control": "no-store" } });
+export const MAX_BODY = 8 * 1024;
+const fingerprint = (text: string) => sha256Hex(new TextEncoder().encode(text));
+export async function body(request: Request, limit = MAX_BODY) {
+  const reader = request.body?.getReader();
+  if (!reader) return "";
+  const bytes = new Uint8Array(limit);
+  let length = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length));
+    if (length + value.length > limit) {
+      await reader.cancel();
+      return undefined;
+    }
+    bytes.set(value, length);
+    length += value.length;
+  }
+}
+
+export async function viewerId({ issuer, subject }: IssuedToken) {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(JSON.stringify({ issuer, subject })),
+  );
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** The request's JSON object, or its refusal. `{}` when the body is empty. */
+export async function fieldsOf(request: Request): Promise<Record<string, unknown> | Response> {
+  try {
+    const text = await body(request);
+    if (text === undefined) return json({ error: "request-too-large" }, 413);
+    const value: unknown = JSON.parse(text || "{}");
+    if (value && typeof value === "object" && !Array.isArray(value))
+      return value as Record<string, unknown>;
+  } catch {}
+  return json({ error: "invalid-body" }, 400);
+}
+
+export type GuestWorld = Omit<Town, "tenantId"> & { tenantId?: string };
+export const guestWorld = (value: unknown): GuestWorld | undefined => {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { tenantId, worldId, timelineId, spaceId } = value as Record<string, unknown>;
+  const ids = [worldId, timelineId, spaceId];
+  return ids.every((id) => typeof id === "string" && id !== "" && id.length <= 256)
+    ? ({
+        worldId,
+        timelineId,
+        spaceId,
+        ...(typeof tenantId === "string" && { tenantId }),
+      } as GuestWorld)
+    : undefined;
+};
+
+export const notShared = () =>
+  json(
+    {
+      error: "guests-not-shared",
+      reason: "This world does not let guests join its shared space.",
+    },
+    403,
+  );
+
+export const isGuestRoute = (path: string) =>
+  [
+    "/v1/private-games/guest",
+    "/internal/program-guests",
+    "/internal/guest-scope",
+    "/internal/guest-narrator",
+  ].includes(path);
+export function openGuestIssuer(options: {
+  guest: { issuer: string; audience: string };
+  issuers: readonly TrustedIssuerSetting[];
+  keys: Readonly<Record<string, string>>;
+  environment: string;
+  scope: Omit<Town, "spaceId">;
+  spaces: readonly string[];
+  ledger: GuestLedger;
+  policy: { narrator?: unknown; sharedGuests?: boolean; privateGuests?: boolean };
+}) {
+  const {
+    ledger,
+    policy: { narrator, sharedGuests, privateGuests = sharedGuests },
+  } = options;
+  const guestScope = () => ({
+    tenantId: options.scope.tenantId,
+    worldId: options.scope.worldId,
+    timelineId: options.scope.timelineId,
+    spaceId: options.spaces[0],
+  });
+  const tokenScope = ({ claims }: Pick<IssuedToken, "claims">) => ({
+    ...guestScope(),
+    ...guestWorld(claims.world),
+  });
+  const guest = { kind: "shared-key", ...options.guest } as const;
+  // The guest issuer's name is reserved: a configured issuer of that name is not trusted here.
+  const issuers = [...options.issuers.filter(({ issuer }) => issuer !== guest.issuer), guest];
+  const keys = { ...options.keys, [guest.issuer]: ledger.key };
+  // A local guest can resume over a long campaign without a refresh service.
+  // `world` names the private world the token plays in; what its guest may do there is the world's
+  // own record, so the claim grants nothing.
+  const mintGuest = (subject: string = crypto.randomUUID(), world?: GuestWorld) =>
+    new SignJWT(world ? { world } : {})
+      .setProtectedHeader({ alg: "HS256" })
+      .setIssuer(guest.issuer)
+      .setAudience(guest.audience)
+      .setSubject(subject)
+      // One visitor can hold several tokens (issue 2087): each is its own, even two in one second.
+      .setJti(crypto.randomUUID())
+      .setIssuedAt()
+      .setExpirationTime("365d")
+      .sign(base64url.decode(ledger.key));
+  /**
+   * `/v1/private-games/guest`: a guest identity for the world's shared space, when it lets guests in.
+   * A `POST` with a guest's own token and a private `world` answers a token of theirs for that world.
+   */
+  async function sharedGuest(request: Request, verifier: TrustedIssuers): Promise<Response> {
+    if (request.method !== "POST" && request.method !== "GET")
+      return json({ error: "method-not-allowed" }, 405);
+    if (!sharedGuests && !privateGuests) return notShared();
+    const auth = request.headers.get("authorization");
+    const minting = request.method === "POST";
+    if (minting && auth === null)
+      return json(
+        { token: await mintGuest(), scope: guestScope(), narrator: narrator ?? null },
+        201,
+      );
+    const bearer = /^Bearer (\S+)$/iu.exec(auth ?? "")?.[1];
+    const verified = bearer && (await verifier.verifyToken(bearer).catch(() => undefined));
+    if (!verified || verified.callerKind === "service" || verified.issuer !== guest.issuer)
+      return json({ error: "invalid-token" }, 401);
+    const { issuer, subject, audience, issuedAt, expiresAt } = verified;
+    if (minting) {
+      const fields = await fieldsOf(request);
+      if (fields instanceof Response) return fields;
+      const world = guestWorld(fields.world);
+      if (
+        world === undefined ||
+        (world.tenantId !== undefined &&
+          world.tenantId !== options.scope.tenantId &&
+          !ledger.homes().some((home) => home.tenantId === world.tenantId))
+      )
+        return json({ error: "invalid-body" }, 400);
+      return json({ token: await mintGuest(subject, world) }, 201);
+    }
+    return json({
+      issuer,
+      subject,
+      audience,
+      issuedAt,
+      expiresAt,
+      scope: tokenScope(verified),
+      town: guestScope(),
+      narrator: narrator ?? null,
+    });
+  }
+
+  /**
+   * `/internal/program-guests`, for the MCP adapter alone: a token of the guest a trusted program
+   * calls `name`. The guest is worked out from the program and the name, so it is the same one each
+   * time, no other program reaches it, and nothing is kept.
+   */
+  async function programGuest(request: Request, verifier: TrustedIssuers): Promise<Response> {
+    if (request.method !== "POST") return json({ error: "method-not-allowed" }, 405);
+    if (!sharedGuests && !privateGuests) return notShared();
+    const bearer = /^Bearer (\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
+    const caller = bearer && (await verifier.verifyToken(bearer).catch(() => undefined));
+    if (!caller || caller.callerKind === "service" || caller.issuer === guest.issuer)
+      return json(
+        { error: "untrusted-host", reason: "This world does not trust the caller." },
+        401,
+      );
+    const fields = await fieldsOf(request);
+    if (fields instanceof Response) return fields;
+    const { name } = fields;
+    if (name === undefined) return json({});
+    if (typeof name !== "string" || name === "") return json({ error: "invalid-body" }, 400);
+    const subject = `program:${fingerprint(JSON.stringify([await viewerId(caller), name]))}`;
+    return json({ token: await mintGuest(subject) }, 201);
+  }
+
+  function bind(resolveIdentity: IdentityLinkResolver = async () => undefined) {
+    const verifier = new TrustedIssuers(
+      composeIssuerPorts(JSON.stringify(issuers), JSON.stringify(keys), options.environment).map(
+        (port) =>
+          port.issuer !== guest.issuer
+            ? port
+            : {
+                ...port,
+                // Every check of a guest token, the runtime's own included, comes through here.
+                async verify(token: string) {
+                  const verified = await port.verify(token);
+                  if (await ledger.ended(await tokenDigest(token)))
+                    throw new TokenRefusedError("token-expired");
+                  return verified;
+                },
+              },
+      ),
+      resolveIdentity,
+    );
+
+    return {
+      verifier,
+      async fetch(request: Request) {
+        const path = new URL(request.url).pathname;
+        if (path === "/internal/guest-scope")
+          return json({ scope: guestScope(), homes: ledger.homes() });
+        if (path === "/internal/guest-narrator") return json({ narrator: narrator ?? null });
+        if (path === "/internal/program-guests") return programGuest(request, verifier);
+        return sharedGuest(request, verifier);
+      },
+    };
+  }
+  return { bind, mintGuest, keys, issuers, guest, tokenScope, guestScope };
 }

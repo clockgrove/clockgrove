@@ -34,7 +34,9 @@ export function memberPlay(
     return town;
   }
   async function bind(world: Fields) {
-    return new SignJWT({ world: sharedScope({ ...world, tenantId: (await home()).tenantId }) })
+    return new SignJWT({
+      world: sharedScope({ ...world, tenantId: world.tenantId ?? (await home()).tenantId }),
+    })
       .setProtectedHeader({ alg: "HS256", typ: type })
       .setSubject(subject)
       .sign(key);

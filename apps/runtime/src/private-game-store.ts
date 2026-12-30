@@ -3,8 +3,8 @@ import type { DeliveryDecision, RunView } from "@clockgrove/contracts";
 import type { GameAnswer, GameEvent, GameRows, GameStanding } from "@clockgrove/simulator";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
 import { base64url } from "jose";
-
 import { type CostRow, costTotals } from "./cost-totals.js";
+import { tokenDigest } from "./guest-shared.js";
 import { type callRecord, completion } from "./private-game-calls.js";
 
 import { openGameMediaStore } from "./private-game-media-store.js";
@@ -149,7 +149,6 @@ const spokenWords = (pass: string) =>
  * A token's digest without its signature: the signature covers these exact bytes, so no other
  * spelling of the same token passes for another one.
  */
-const tokenDigest = (token: string) => secretDigest(token.slice(0, token.lastIndexOf(".")));
 
 export type SqlValue = string | number | null;
 
@@ -1105,7 +1104,14 @@ export function openGameStore(db: GameSql, now: () => number) {
       pass: string,
       endOld: boolean,
       run: (saved?: RecordState) => { response: Response; call: Call },
-    ): Promise<{ response: Response; endAfterReceipt?: () => void } | undefined> {
+    ): Promise<
+      | {
+          response: Response;
+          revoked?: { digest: string; expires: number };
+          endAfterReceipt?: () => void;
+        }
+      | undefined
+    > {
       const digest = await secretDigest(spokenWords(pass));
       return passAccess((time) => {
         const row = passOf(digest);
@@ -1116,15 +1122,25 @@ export function openGameStore(db: GameSql, now: () => number) {
         if (id !== undefined && typeof player?.state !== "string") return undefined;
         const { response, call } = run(player && visitorView(parsed(String(player.state)), viewer));
         forgetPass(digest);
+        const revoked = endOld
+          ? { revoked: { digest: String(row.token), expires: Number(row.token_expires_at) } }
+          : {};
         const end = () => endToken(row.token!, row.token_expires_at!);
         if (id === undefined || !player) {
-          return { response, ...(endOld && { endAfterReceipt: () => passAccess(end) }) };
+          return {
+            response,
+            ...revoked,
+            ...(endOld && { endAfterReceipt: () => passAccess(end) }),
+          };
         }
         if (endOld) end();
-        return { response: log(id, viewer, call, response) };
+        return { ...revoked, response: log(id, viewer, call, response) };
       });
     },
     /** Whether its visitor ended this guest token as they carried on in another app. */
+    digestEnded(digest: string) {
+      return !!ended(digest);
+    },
     async tokenEnded(credential: string): Promise<boolean> {
       return !!ended(await tokenDigest(credential));
     },

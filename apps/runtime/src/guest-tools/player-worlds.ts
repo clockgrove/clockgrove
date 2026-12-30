@@ -11,8 +11,8 @@ export async function inWorld(
   token: string,
   answer: Fields,
 ) {
-  const { worldId, timelineId, spaceId } = message(answer.world) ?? {};
-  const world = { worldId, timelineId, spaceId };
+  const { tenantId, worldId, timelineId, spaceId } = message(answer.world) ?? {};
+  const world = { tenantId, worldId, timelineId, spaceId };
   if (member) return member.bind(world);
   return String((await required("games", GUEST_PATH, token, { world })).token);
 }
@@ -28,11 +28,32 @@ export async function playerWorlds(context: Player, token: string, home?: Fields
   const town = home ?? (await playerHome(context));
   const { shared } = context;
   await shared.charge(token);
-  const answer = await shared.required("runtime", "/v1/runtime/private-worlds/list", token, {
-    version: 1,
-    ...town,
-  });
-  return list(answer.worlds);
+  const { homes } = await shared.required("games", "/internal/guest-scope");
+  const towns = [
+    town,
+    ...list(homes)
+      .filter((home) => home.worldId !== town.worldId)
+      .map((home) => sharedScope(home)),
+  ];
+  const groups = await Promise.all(
+    towns.map(async (home) => {
+      try {
+        const answer = await shared.required("runtime", "/v1/runtime/private-worlds/list", token, {
+          version: 1,
+          ...home,
+        });
+        return list(answer.worlds).map(
+          (world): Fields => ({ ...world, tenantId: home.tenantId, home }),
+        );
+      } catch (error) {
+        // An installation may have towns this player never joined.
+        if (towns.length > 1 && error instanceof SharedRefusal && error.body.status === 403)
+          return [];
+        throw error;
+      }
+    }),
+  );
+  return groups.flat().sort((a, b) => String(b.lastVisit).localeCompare(String(a.lastVisit)));
 }
 
 /** Use the ordinary look so that cover, light and the player's senses still apply. */

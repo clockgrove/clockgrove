@@ -9,7 +9,7 @@ import {
 } from "./play.js";
 import { inWorld, playerHome, playerWorlds } from "./player-worlds.js";
 import { enterWorld } from "./private-world.js";
-import { FILE_WORDS, type Fields, text, ticket } from "./schema.js";
+import { FILE_WORDS, type Fields, message, text, ticket } from "./schema.js";
 import { join } from "./shared-join.js";
 import { sharedScope } from "./shared-play.js";
 
@@ -44,20 +44,20 @@ definePlayTool({
       const town = await playerHome(context);
       // An unlisted private ID may still admit a new player. Only names and the
       // town ID require a listing before admission.
-      if (worldName !== undefined || way.worldId === town.worldId) {
+      {
         const choices = (await playerWorlds(context, resumed, town)).filter((world) =>
           worldName === undefined
             ? world.worldId === way.worldId
             : world.name === worldName.trim().toLowerCase(),
         );
-        if (choices.length !== 1)
+        if (choices.length !== 1 && (worldName !== undefined || way.worldId === town.worldId))
           throw refuse(
             "Choose one world from play_worlds. For duplicate names use the listed worldId.",
           );
-        selected = choices[0]!;
-        way.worldId = String(selected.worldId);
-        if (way.worldId === town.worldId) {
-          const world = sharedScope({ ...selected, tenantId: town.tenantId });
+        selected = choices[0];
+        if (selected) way.worldId = String(selected.worldId);
+        if (selected && way.worldId === message(selected.home)?.worldId) {
+          const world = sharedScope(selected);
           const bound = await inWorld(context, resumed, { world });
           return {
             world,

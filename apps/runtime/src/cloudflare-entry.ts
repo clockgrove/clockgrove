@@ -203,11 +203,13 @@ import {
 import { PostgreSqlGraphInspector } from "./graph-inspector.js";
 import { handleGuestMcpRequest } from "./guest-mcp.js";
 import { readGuestPerceptions, readVisitorPage } from "./guest-perceptions.js";
-import { guestIssuerPort } from "./guest-shared.js";
+import { guestIssuerPort, isGuestRoute } from "./guest-shared.js";
 import { readPlainLine } from "./guest-talk.js";
 import { heldWordsId } from "./held-words.js";
 import { createHostedMcpNetwork, isHostedMcpNetwork } from "./hosted-mcp.js";
 import {
+  GUEST_OWNER,
+  hostedGuests,
   isPrivateGamesRoute,
   type PrivateGameBucket,
   type PrivateGameEnvironment,
@@ -853,8 +855,11 @@ function internalGames(env: RuntimeEnvironment, member = false, definition?: str
   const games = env.PRIVATE_GAME_DO;
   const local = (env as { PRIVATE_GAMES?: { fetch(request: Request): Promise<Response> } })
     .PRIVATE_GAMES;
-  return local && (!member || hasMemberPlay(env))
-    ? (inner: Request) => local.fetch(inner)
+  const living = (env as { LIVING_GUESTS?: typeof local }).LIVING_GUESTS;
+  return (local || living) && (!member || hasMemberPlay(env))
+    ? (inner: Request) =>
+        (isGuestRoute(new URL(inner.url).pathname) ? living : local)?.fetch(inner) ??
+        Promise.resolve(new Response(null, { status: 404 }))
     : games && (definition || (env as PrivateGameEnvironment).PRIVATE_GAME_DEFINITION)
       ? (inner: Request) => {
           const headers = new Headers(inner.headers);
@@ -2744,6 +2749,7 @@ export interface RuntimeEnvironment {
   /** The published private game's guest play (`hosted-private-games.ts`); unbound, none is served. */
   readonly PRIVATE_GAME_DO?: DurableObjectNamespace<
     Pick<PrivateGameDO, "fetch"> &
+      Partial<Pick<PrivateGameDO, "issuerKey" | "endGuest" | "guestEnded">> &
       Partial<Pick<PrivateGameDO, "takeGames" | "takeOver" | "gamesSeat">> &
       Partial<ReplaceableOwner>
   >;
@@ -2934,14 +2940,11 @@ export function runtimeLogger(env: RuntimeEnvironment): RuntimeLogger {
 }
 
 /**
- * The world's own private-game guest issuer, whose tokens its private games verify; they answer only
- * in a world that lets guests into its shared space. Hosted, the definition's Durable Object (already
- * admitted for the request); local, the local world's private games.
+ * The installation's guest issuer handles verification independently of game definitions.
  */
 function guestIssuer(env: RuntimeEnvironment): TrustedIssuerPort | undefined {
-  const local = (env as { PRIVATE_GAMES?: { fetch(request: Request): Promise<Response> } })
-    .PRIVATE_GAMES;
-  // The local private games' guest issuer (local/private-games.ts).
+  const local = (env as { LIVING_GUESTS?: { fetch(request: Request): Promise<Response> } })
+    .LIVING_GUESTS;
   if (local)
     return guestIssuerPort("urn:clockgrove:private-games", (r) => local.fetch(r), "https://local");
   const games = env.PRIVATE_GAME_DO;
@@ -3361,7 +3364,8 @@ const GAME_HAND_OVER_RETRY_MS = 5_000;
  * (`storage-copy.ts`); `owner_placements` decides who the owner is, as for the world's others.
  */
 class PrivateGameDO extends DurableObject<RuntimeEnvironment> implements ReplaceableOwner {
-  private readonly host: PrivateGameHost;
+  private openedHost?: PrivateGameHost;
+  private readonly guests?: ReturnType<typeof hostedGuests>;
   private readonly seat: OwnerSeat;
 
   constructor(
@@ -3385,7 +3389,27 @@ class PrivateGameDO extends DurableObject<RuntimeEnvironment> implements Replace
       roundTrip: () => runtimeConnection(environment)((client) => databaseRoundTrip(client)),
       passOn: (_scope, seat) => this.passOn(seat),
     });
-    this.host = new PrivateGameHost(
+    if (state.id.name === GUEST_OWNER)
+      this.guests = hostedGuests(
+        (sql, ...args) => state.storage.sql.exec(sql, ...args).toArray(),
+        environment,
+      );
+  }
+
+  // Only the internal namespace can call these methods. Game consumers share the
+  // issuer, while credential traffic never opens a game's database.
+  issuerKey() {
+    return this.guests!.ledger.key;
+  }
+  endGuest(digest: string, expires: number) {
+    return this.guests!.ledger.end(digest, expires);
+  }
+  guestEnded(digest: string) {
+    return this.guests!.ledger.ended(digest);
+  }
+  private get host() {
+    const { state, environment } = this;
+    return (this.openedHost ??= new PrivateGameHost(
       state,
       environment,
       privateGamePersonalDetailsPort(environment),
@@ -3400,10 +3424,20 @@ class PrivateGameDO extends DurableObject<RuntimeEnvironment> implements Replace
           guest,
           scope,
         ),
-    );
+      async () => {
+        const owner = () => durableObject(environment, environment.PRIVATE_GAME_DO!, GUEST_OWNER);
+        return {
+          key: await owner().issuerKey!(),
+          homes: () => [],
+          ended: (digest) => owner().guestEnded!(digest),
+          end: (digest, expires) => owner().endGuest!(digest, expires),
+        };
+      },
+    ));
   }
 
   async fetch(request: Request): Promise<Response> {
+    if (this.guests) return this.guests.fetch(request);
     let leave: () => void;
     try {
       leave = await this.seat.enter();
