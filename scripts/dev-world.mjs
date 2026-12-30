@@ -293,6 +293,7 @@ async function child(options) {
     await runLocalWorld(
       {
         ...options,
+        onRuntimeLog: (line) => process.stderr.write(`${line}\n`),
         refereeScript: startup.refereeScript,
         mediaFactory: startup.mediaFactory,
         paintings: startup.paintings,

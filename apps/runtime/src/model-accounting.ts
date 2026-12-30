@@ -12,6 +12,22 @@ import {
   withClientTransaction,
 } from "@clockgrove/persistence";
 
+import { logModelCall } from "./local-model-log.js";
+
+/** Retry only the idempotent database operation. A lost acknowledgement must never repeat a call. */
+export async function recordModelCost(
+  feature: string,
+  callId: string,
+  kind: "accounting" | "settlement",
+  write: () => Promise<unknown>,
+) {
+  try {
+    await write().catch(write);
+  } catch {
+    console.error(JSON.stringify({ event: `${feature}-${kind}-failed`, callId }));
+  }
+}
+
 export type FeatureConnection = (
   operation: (client: PostgreSqlClient) => Promise<void>,
 ) => Promise<void>;
@@ -62,6 +78,7 @@ export function featureAccounting(
   connect: FeatureConnection,
   scope: FeatureScope,
   feature: string,
+  defer?: (write: () => Promise<void>) => void,
 ): ModelAccountingSink {
   async function record(
     call: ModelCallRecord | DecisionCallRecord,
@@ -70,6 +87,8 @@ export function featureAccounting(
     const { attribution } = call;
     if (attribution.tenantId !== scope.tenantId || attribution.worldId !== scope.worldId)
       throw new Error("model accounting scope mismatch");
+    if ((feature === "utility" || feature === "personal-details") && "outcome" in call)
+      logModelCall(feature, call.callId, call.outcome, call.costMicrousd);
     const evidence = {
       feature,
       alias: call.alias,
@@ -98,8 +117,13 @@ export function featureAccounting(
       commandId: diagnostics?.commandId ?? null,
       evidence: JSON.stringify(evidence),
     };
+    const append = () => appendFeatureCall(connect, scope, entry, attribution);
+    if (feature === "personal-details" || feature === "utility") {
+      const write = () => recordModelCost(feature, call.callId, "accounting", append);
+      return defer ? defer(write) : write();
+    }
     try {
-      await appendFeatureCall(connect, scope, entry, attribution);
+      await append();
     } catch (error) {
       if (
         feature === "graph-extraction" &&

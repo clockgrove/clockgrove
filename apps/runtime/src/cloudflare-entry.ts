@@ -238,7 +238,11 @@ import { finishDue, type MediaGonePorts, resumeWithdrawals } from "./media-gone.
 import { mediaSearchIndex } from "./media-search-index.js";
 import { hasMemberPlay } from "./member-play-bindings.js";
 import { type MemorySelectionAdmission, memorySelector } from "./memory-selection.js";
-import { featureAccounting, shadowAccountingConnection } from "./model-accounting.js";
+import {
+  featureAccounting,
+  recordModelCost,
+  shadowAccountingConnection,
+} from "./model-accounting.js";
 import { worldModelGateway } from "./model-gateway-choice.js";
 import { modelPlayers, privateDecision } from "./model-players.js";
 import { principalSafetyIdentifier, principalTranscription } from "./model-safety-identifier.js";
@@ -498,16 +502,6 @@ function personalDetailsPort<
   // Either write waits while an act is on its way to its place (`defer`).
   let beside = Promise.resolve();
   const account = runtimeConnection(env);
-  const connect = shadowAccountingConnection(
-    (operation) => beside.then(() => account(operation)),
-    (write) => {
-      waitUntil(
-        write.catch(() => {
-          console.error(JSON.stringify({ event: "personal-details-accounting-failed" }));
-        }),
-      );
-    },
-  );
   const settle = (
     asker: RuntimeAuthorizationContext,
     scope: RuntimeScope,
@@ -515,13 +509,13 @@ function personalDetailsPort<
     usage: Parameters<PostgreSqlCommandOwner["settlePersonalDetailsUsage"]>[3],
   ) =>
     waitUntil(
-      beside
-        .then(() =>
+      beside.then(() =>
+        recordModelCost("personal-details", call, "settlement", () =>
           withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
             owner.settlePersonalDetailsUsage(asker, scope, call, usage),
           ),
-        )
-        .catch(() => undefined),
+        ),
+      ),
     );
   return {
     policy,
@@ -539,7 +533,9 @@ function personalDetailsPort<
         policy,
         scope,
         { principalId, ...(personaId && { personaId }) },
-        connect,
+        account,
+        undefined,
+        (write) => waitUntil(beside.then(write)),
       );
       return personaId
         ? privateDecision(decider, account, scope, { principalId, personaId }, players)

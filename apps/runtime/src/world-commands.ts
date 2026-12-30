@@ -212,7 +212,7 @@ import {
   RuntimeRouteNotFoundError,
   type RuntimeScope,
 } from "./types.js";
-import type { SpaceAdmissionGrant } from "./usage-admission.js";
+import { type SpaceAdmissionGrant, spaceAdmission } from "./usage-admission.js";
 import { choices } from "./visitor-looks/choices.js";
 import type { ActsRead, SightedRead, Standing, VisitorLook } from "./visitor-looks/family.js";
 import {
@@ -573,43 +573,6 @@ function judgedSpace(
     places: policy?.spaces.map((space) => space.name) ?? [],
     open: invitedPlayers !== true,
     branch: kind === "branch",
-  };
-}
-
-/** `admit_space_usage`'s row as the grant its caller goes on with. */
-function spaceAdmission(
-  scope: RuntimeScope,
-  source: SpaceUsageAdmissionSource,
-  answered: Readonly<Record<string, unknown>>,
-): SpaceAdmissionGrant {
-  const row = answered as {
-    readonly decision: "admitted" | "refused";
-    readonly cause: string | null;
-    readonly hook_id: string | null;
-    readonly hook_url: string | null;
-    readonly principal_id: string;
-    readonly persona_id: string | null;
-  };
-  return {
-    decision: row.decision,
-    cause: row.cause,
-    hook:
-      row.hook_id === null || row.hook_url === null
-        ? null
-        : { hookId: row.hook_id, url: row.hook_url },
-    admission: {
-      category: "model_call",
-      source,
-      resource: null,
-      worldId: scope.worldId,
-      timelineId: scope.timelineId,
-      spaceId: scope.spaceId,
-      principalId: row.principal_id,
-      personaId: row.persona_id,
-      actorId: null,
-      sessionId: null,
-      runId: null,
-    },
   };
 }
 

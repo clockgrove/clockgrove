@@ -129,6 +129,7 @@ export async function startWorld(
     soundOnly?: true;
     /** What those things can be made into. */
     recipes?: readonly object[];
+    onRuntimeLog?: LocalWorldOptions["onRuntimeLog"];
     onGuestAction?: LocalWorldOptions["onGuestAction"];
     privateGameNow?: () => number;
     modelsOff?: true;
@@ -242,6 +243,7 @@ export async function startWorld(
         },
       }),
       workerScript,
+      onRuntimeLog: extra.onRuntimeLog,
       playerMedia: extra.playerMedia,
       ...(extra.mediaFactory && {
         mediaFactory: extra.mediaFactory,

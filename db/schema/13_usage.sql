@@ -920,6 +920,7 @@ CREATE TABLE clockgrove.usage_reservations (
     principal_id text NOT NULL,
     expires_at timestamp with time zone NOT NULL,
     calls integer DEFAULT 1 NOT NULL,
+    referee_ceiling_microusd bigint,
     CONSTRAINT usage_reservations_category_check CHECK ((category = ANY (ARRAY['model_call'::text, 'tool_call'::text]))),
     CONSTRAINT usage_reservations_source_check CHECK ((source = ANY (ARRAY['run_step'::text, 'run_fallback'::text, 'wake_triage'::text, 'moderation_shadow'::text, 'scene_reference'::text, 'reply_judge'::text, 'personal_details'::text, 'private_character'::text, 'private_referee'::text])))
 );
