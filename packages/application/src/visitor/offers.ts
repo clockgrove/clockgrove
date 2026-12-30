@@ -4,9 +4,9 @@ import {
   ASH_DESCRIPTION,
   canOfferMatter,
   ceilingOf,
-  commonsVisitorMap,
   hidesVisitorItems,
   identifiableItem,
+  isAsh,
   lookAsVisitor,
   UNSEEN,
   type VisitorMap,
@@ -149,7 +149,7 @@ export function namedApart(
   entity?: SceneThing["entity"],
 ): Pick<SceneThing, "id" | "name" | "description" | "item"> | undefined {
   const found = identifiableItem(policy, visitor, objectId, lit, held, entity);
-  if (!found || !visitor.state.elements?.things[objectId]?.ash) return found;
+  if (!found || !isAsh(visitor.state, objectId)) return found;
   const { id, name } = found.item;
   return {
     ...found,
@@ -199,14 +199,7 @@ export function visitorScene(
   surroundings: VisitorSurroundings,
 ): VisitorScene | undefined {
   const { state, current, spaceId, personaId } = act;
-  // The rooms visitors build, and the town's hours, are part of where one can go.
-  const policy = commonsVisitorMap(
-    act.policy,
-    state.commons,
-    personaId,
-    state.simulationTime,
-    spaceId,
-  );
+  const { policy } = act;
   const look = lookAsVisitor(policy, spaceId, state, current.possessions, act);
   if (!look.ok) return undefined;
   const { lit, describe } = visitorSight(policy, state, act);

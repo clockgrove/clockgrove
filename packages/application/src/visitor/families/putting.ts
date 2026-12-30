@@ -1,5 +1,5 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import { actingHolder, type MobilityAction, recordDiscovery } from "@clockgrove/kernel";
+import { actingHolder, isAsh, type MobilityAction, recordDiscovery } from "@clockgrove/kernel";
 import { heldBy, refused } from "../act.js";
 import { holderFacts } from "../bodies.js";
 import { withoutConfirmation } from "../confirming.js";
@@ -63,7 +63,7 @@ export const puttingFamily: VisitorFamily<"putting"> = {
         { action: { kind, objectId: thing.id, containerId: container.id } },
       );
     return things.flatMap((container) =>
-      !act.state.elements?.things[container.objectId]?.ash &&
+      !isAsh(act.state, container.objectId) &&
       mobility.archetypes.some(
         (kind) => kind.container && kind.id === container.entity.archetypeId.split("@")[0],
       )

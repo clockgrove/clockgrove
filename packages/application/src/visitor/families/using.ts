@@ -7,6 +7,7 @@ import {
   type RecordedUse,
   replayVisitorUse,
   tearThing,
+  usableProperty,
   validSpeechText,
 } from "@clockgrove/kernel";
 import { PartitionStateIntegrityError } from "../../partition-state.js";
@@ -174,9 +175,9 @@ export const usingFamily: VisitorFamily<"using"> = {
       return [offer({ kind: "shove", ...target }, `shove ${name}`, VISITOR_SHOVE, target)];
     }),
     ...things.flatMap((tool) =>
-      (tool.item.toolUses ?? []).flatMap((use) =>
+      (usableProperty(act.state, tool.item, "toolUses") ?? []).flatMap((use) =>
         things.flatMap((target) =>
-          target === tool || !target.item.targetUses?.includes(use)
+          target === tool || !usableProperty(act.state, target.item, "targetUses")?.includes(use)
             ? []
             : [
                 offer(

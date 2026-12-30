@@ -12,6 +12,7 @@ import {
 } from "@clockgrove/domain";
 import { canonicalBytes } from "../canonical.js";
 import { screenedByCover } from "../world/pursuit.js";
+import { isAsh } from "./ash.js";
 import { heldAtBody, sensesOf, visitorsOf, withBody } from "./bodies.js";
 import { visitorBodySenses } from "./body-senses.js";
 import { actingHolder } from "./game-turns.js";
@@ -156,7 +157,7 @@ export function observePlayer(
   const informed =
     diagnosis && knownTo(map, state, actingHolder(observer)).some((k) => k.id === diagnosis);
   return {
-    worn: needs.worn.filter((id) => heldAtBody(state, body, id)),
+    worn: needs.worn.filter((id) => !isAsh(state, id) && heldAtBody(state, body, id)),
     injured: !!needs.injury,
     ill: !!needs.illness,
     treated: !!needs.treatedBy,

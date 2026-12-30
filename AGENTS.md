@@ -76,7 +76,7 @@ Start from the Documentation map and read only the contract for the package or s
 - **Every operation needs a reason to exist now.** A slow test, check or job must protect a current claim; see "A slow test must earn its time" in the testing runbook. Delete one-time work (a spike, a comparison) in the pull request that records its result.
 - A new test declares its tier, seconds and claim in `// test-` header lines (testing runbook). Run touched tests and package checks only. Leave `pnpm check`, `verify:docs` and `test:runtime` to Pendulum and CI. PRs and merge groups run tier 0 and edited tier 1 files by name. Qualification runs all tiers nightly. Tier 1 failures get a P0 without holding merges. Cave deploys require green manual tier 1 on the pinned commit.
 - When player or resident behaviour changes, search tier 1 claims (`test-claim` and `test-tiers.json`) and update journeys asserting the old behaviour so the PR runs them.
-- Run `pnpm format` before finishing. It applies Biome's formatting and safe fixes; `pnpm check` only verifies.
+- Run `pnpm format` for Biome’s safe fixes, then `pnpm check:repo` before each commit.
 - Build only the current wave's scope. Never implement later-wave behavior to make earlier waves look complete.
 - Waves, checkpoints and qualification follow the [incremental-delivery ADR](docs/adr/clockgrove-adr-incremental-wave-delivery-and-evidence.md). Closed child issues are not Objective evidence: verify the capability against the wave contracts.
 - Compare immutable artifacts, deterministic replay and literal citations exactly. Compare other outcomes through declared semantic invariants; timestamps and host paths are not correctness requirements.

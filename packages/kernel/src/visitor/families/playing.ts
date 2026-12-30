@@ -1,4 +1,5 @@
 import type { ObjectId } from "@clockgrove/contracts";
+import { burnedReason, isAsh, usableCondition, usableProperty } from "../ash.js";
 import type { VisitorFamily } from "../family.js";
 import { visitorDark } from "../light.js";
 import type { VisitorMap } from "../map.js";
@@ -53,7 +54,9 @@ export function decideVisitorMedia(
   const resolved = resolveVisitorTarget(policy, current, visitor, target);
   if (!resolved.ok) return resolved;
   const { objectId } = resolved;
-  const media = visitorItemById(policy, objectId)?.media;
+  if (isAsh(current.state, objectId))
+    return { ok: false, code: "not-media", reason: burnedReason } as const;
+  const media = usableProperty(current.state, visitorItemById(policy, objectId), "media");
   if (!media)
     return {
       ok: false,
@@ -61,8 +64,11 @@ export function decideVisitorMedia(
       reason: "There is nothing to play, view or watch there.",
     } as const;
   const works = (id: string) => {
-    const condition = current.state.entities.find((entity) => entity.objectId === id)?.useCondition;
-    return !current.state.elements?.things[id]?.ash && !condition?.broken && !condition?.consumed;
+    const condition = usableCondition(
+      current.state,
+      current.state.entities.find((entity) => entity.objectId === id),
+    );
+    return !isAsh(current.state, id) && !condition?.broken && !condition?.consumed;
   };
   if (!works(objectId))
     return { ok: false, code: "unplayable", reason: "It no longer works." } as const;

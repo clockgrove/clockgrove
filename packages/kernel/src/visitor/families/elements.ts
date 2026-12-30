@@ -12,6 +12,7 @@ import {
   materialScene,
   worldElementRules,
 } from "../../world/elements.js";
+import { burnedReason, isAsh } from "../ash.js";
 import type { DamageChange } from "../damage.js";
 import type { VisitorFamily } from "../family.js";
 import { visitorDark } from "../light.js";
@@ -62,6 +63,8 @@ export function decideVisitorElement(
     !visitorItemById(policy, target.objectId)?.discoverBy
   )
     return unknown;
+  if (isAsh(state, objectId) || (action.kind === "hold" && target && isAsh(state, target.objectId)))
+    return { ok: false, code: "no-effect", reason: burnedReason } as const;
   const denial = consentDenial(policy, state, visitor, [objectId], undefined, "damage");
   if (denial) return denial;
   let protectedLoad:

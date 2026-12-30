@@ -5,6 +5,7 @@ import {
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
+import { isAsh } from "../visitor/ash.js";
 
 /**
  * The needs actors that are still alive. Without lifecycle state nothing ever dies, so every needs
@@ -174,7 +175,11 @@ export function carriedHolder(
   };
   return state.entities
     .filter(
-      (entry) => entry.resource?.kind === kind && !plants.has(entry.objectId) && carried(entry),
+      (entry) =>
+        !isAsh(state, entry.objectId) &&
+        entry.resource?.kind === kind &&
+        !plants.has(entry.objectId) &&
+        carried(entry),
     )
     .map((entry) => entry.objectId as string)
     .sort()[0];

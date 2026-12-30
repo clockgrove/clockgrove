@@ -24,6 +24,7 @@ import {
   replayVisitorRefereeStrike,
   requestSuccessorIntent,
   resolveVisitorTarget,
+  usableProperty,
   type VisitorMap,
   type VisitorObserver,
   validSpeechText,
@@ -137,11 +138,13 @@ function selectionMenu(context: Context, hints: Hints) {
   const items = candidates(context);
   const tools = items.filter(
     ({ item, objectId }) =>
-      item.toolUses?.includes("strike") && (!hints.toolId || hints.toolId === objectId),
+      usableProperty(current.state, item, "toolUses")?.includes("strike") &&
+      (!hints.toolId || hints.toolId === objectId),
   );
   const targets = items.filter(
     ({ item, objectId }) =>
-      item.targetUses?.includes("strike") && (!hints.targetId || hints.targetId === objectId),
+      usableProperty(current.state, item, "targetUses")?.includes("strike") &&
+      (!hints.targetId || hints.targetId === objectId),
   );
   const objects = new Map<ObjectId, string>();
   for (const target of targets) {

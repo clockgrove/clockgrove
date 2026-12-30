@@ -5,9 +5,11 @@ import {
   countedAmounts,
   countedHandle,
   decideVisitorAmount,
+  divisibleAmount,
   heldAmounts,
   mostVisitorAmount,
   prepareClash,
+  usableResource,
   type VisitorAmountAction,
   type VisitorAmountAsk,
   visitorDark,
@@ -126,7 +128,7 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
     const alike = new Map<string, number>();
     const amounts = things.filter((thing) => {
       const { held, loose, description, entity } = thing;
-      if (!amountKind(behavior, entity.resource?.kind)) return false;
+      if (!amountKind(behavior, divisibleAmount(entity)?.kind)) return false;
       const { archetypeId } = entity;
       const key = JSON.stringify([held, loose, archetypeId, told(thing), description]);
       const before = alike.get(key) ?? 0;
@@ -143,7 +145,7 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
       }),
       ...amounts.flatMap((thing) => {
         const { id, held, entity } = thing;
-        const { kind, quantity: count } = entity.resource!;
+        const { kind, quantity: count } = divisibleAmount(entity)!;
         const some = (
           action: Exclude<VisitorAmountAsk, { kind: "amount-make" }>,
           says: string,
@@ -179,11 +181,11 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
             `single one out from ${told(thing)}, to stand apart as an individual`,
           ),
           ...amounts
-            .filter((other) => other !== thing && other.entity.resource!.kind === kind)
+            .filter((other) => other !== thing && divisibleAmount(other.entity)!.kind === kind)
             .flatMap((other) =>
               open(
                 { kind: "amount-join", objectId: id, withObjectId: other.id },
-                other.entity.resource?.capacity === undefined
+                divisibleAmount(other.entity)?.capacity === undefined
                   ? `put all of ${told(thing)} in with ${told(other)}`
                   : `put as much of ${told(thing)} as fits in with ${told(other)}`,
               ),
@@ -204,7 +206,7 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
         if (most === 0) return [];
         // A batch limit can count both ingredients and the space left in a receiving vessel.
         const known = heldAmounts(act.current, act.personaId).every((thing) => {
-          const kind = thing.resource!.kind;
+          const kind = usableResource(act.state, thing)!.kind;
           return (
             (!uses.some((need) => need.kind === kind) && kind !== makes.kind) ||
             countedHandle(judged[1], act.state, act, thing) !== undefined
@@ -283,12 +285,15 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
       const possessions = [...holdings.possessions, own];
       const giver = { ...held, holdings: { ...holdings, possessions } };
       // The part given is a thing of its own only now, so it is named now.
-      const named = withAmounts(
-        policy,
-        behavior.policy.amounts,
-        state,
-        !visitorDark(policy, act.spaceId, act.state, act.senses),
-      );
+      const named = {
+        ...withAmounts(
+          policy,
+          behavior.policy.amounts,
+          state,
+          !visitorDark(policy, act.spaceId, act.state, act.senses),
+        ),
+        spaces: policy.spaces,
+      };
       const giving = { ...act, state, policy: named, installed: { ...installed, policy: named } };
       if (given.recipient.kind === "persona") {
         const offered = propose(giving, giver, given);

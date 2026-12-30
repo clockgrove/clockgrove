@@ -10,7 +10,6 @@ import {
 import {
   type AskedAct,
   bodyKind,
-  commonsVisitorMap,
   DEFAULT_RELATIONSHIP_POLICY,
   decideAskedAct,
   decideVisitorAction,
@@ -18,6 +17,7 @@ import {
   heldByCharacter,
   knownTo,
   resolveVisitorTarget,
+  usableProperty,
   usesVisitorHandles,
   visitorDark,
   visitorItem,
@@ -154,16 +154,13 @@ function findNamed(act: VisitorAct, character: ObjectId, asked: AskedAct) {
   return missing ?? ({ ok: true, asked: named } as const);
 }
 
-const builtMap = ({ policy, state, personaId, spaceId }: VisitorAct) =>
-  commonsVisitorMap(policy, state.commons, personaId, state.simulationTime, spaceId);
-
 /** The act as the world's rules and the character decide it, all it names found. */
 function judge(
   act: VisitorAct,
   presentPersonas: readonly WorldPersonaId[],
   characterId: ObjectId,
   asked: AskedAct,
-  map = { ...installedMap(act.installed), spaces: builtMap(act).spaces },
+  map = installedMap(act.installed),
 ) {
   const { installed, current, personaId, spaceId, senses, eventId } = act;
   // The way must be one the asker could take: dark, closed and missing ones are refused as to them.
@@ -214,7 +211,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
     const gifted = policy.mobility?.acceptsGifts ?? [];
     const { personaId, spaceId, current } = act;
     const lit = !visitorDark(policy, spaceId, current.state, act.senses);
-    const map = { ...installedMap(act.installed), spaces: policy.spaces };
+    const map = installedMap(act.installed);
     const present = people.map(({ id }) => decodeOpaqueId(id, "WorldPersonaId"));
     const loose = things.filter((thing) => thing.loose && !thing.held);
     const lying = loose.filter(({ entity }) => movable(policy, entity) && !isCharacter(entity));
@@ -261,7 +258,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
       ];
       return [
         ...loose.flatMap(({ id, objectId, item, name }) => {
-          if (!item.light) return [];
+          if (!usableProperty(act.state, item, "light")) return [];
           const kind = act.senses.burning.includes(objectId) ? "extinguish" : "light";
           return ask({ kind, objectId }, { thingId: id }, { objectId: id }, `${kind} ${name}`);
         }),
@@ -276,9 +273,10 @@ export const askingFamily: VisitorFamily<"asking"> = {
           ask({ kind: "take", objectId }, { thingId: id }, { objectId: id }, `take ${name}`),
         ),
         ...[...hands, ...loose].flatMap((tool, at) =>
-          (tool.item.toolUses ?? []).flatMap((use) =>
+          (usableProperty(act.state, tool.item, "toolUses") ?? []).flatMap((use) =>
             loose.flatMap((target) => {
-              const { targetUses, visitorUses } = target.item;
+              const targetUses = usableProperty(act.state, target.item, "targetUses");
+              const visitorUses = usableProperty(act.state, target.item, "visitorUses");
               if (target.objectId === tool.objectId) return [];
               if (!targetUses?.includes(use) || !visitorUses?.includes(use)) return [];
               const operands = { toolId: tool.id, targetId: target.id, use };

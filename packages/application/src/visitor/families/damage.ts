@@ -4,6 +4,7 @@ import {
   actingHolder,
   type DamageAct,
   decideDamage,
+  isAsh,
   mendingMaterials,
   perceiveDamage,
   recordDiscovery,
@@ -100,8 +101,7 @@ export const damageFamily: VisitorFamily<"damage"> = {
   offers: offersFrom(({ things, act, people }) => {
     const map = handsMap(act.installed);
     const solid = things.filter(
-      ({ objectId, entity }) =>
-        !act.state.elements?.things[objectId]?.ash && substance(map, entity),
+      ({ objectId, entity }) => !isAsh(act.state, objectId) && substance(map, entity),
     );
     const visitor = damageVisitor(act);
     const tired = tooTired(act, actingHolder(act));

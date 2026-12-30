@@ -9,6 +9,7 @@ import {
 import {
   actingHolder,
   type BodyAction,
+  burnedReason,
   canDressPlayer,
   canonicalBytes,
   chooseHarm,
@@ -17,6 +18,7 @@ import {
   fallPossessions,
   type HarmChoice,
   identifiableItem,
+  isAsh,
   localPlayer,
   mealRelief,
   observedMove,
@@ -28,6 +30,8 @@ import {
   replayHarmChoice,
   type Serving,
   sha256Hex,
+  usableCondition,
+  usableResource,
   type VisitorMap,
   visitorAudience,
   visitorDark,
@@ -218,23 +222,24 @@ export function careOffers({
   if (!resident && (!needs || needs.diedBy || !body.spaceId || body.steppedOut)) return [];
   const offers: VisitorOffer[] = [];
   for (const { id, objectId, name, held, entity } of things) {
-    if (!held) continue;
-    if (needs && policy.playerNeeds.clothing?.includes(objectId)) {
+    if (!held || isAsh(state, objectId)) continue;
+    if (needs) {
       const kind = needs.worn.includes(objectId) ? "remove" : "wear";
       const action = { kind, objectId } as const;
       if (canDressPlayer(state, policy, act, objectId, kind === "wear"))
         offers.push(offer({ kind, objectId: id }, kind + " " + name, CARE, { action }));
     }
+    const supply = usableResource(state, entity);
     if (
       heldForSomeone(state, objectId) ||
-      !entity.resource?.quantity ||
-      entity.useCondition?.consumed
+      !supply?.quantity ||
+      usableCondition(state, entity)?.consumed
     )
       continue;
     const kind =
-      entity.resource.kind === "food" && (resident || needs?.hunger)
+      supply.kind === "food" && (resident || needs?.hunger)
         ? "eat"
-        : entity.resource.kind === "water" && (resident || needs?.thirst)
+        : supply.kind === "water" && (resident || needs?.thirst)
           ? "drink"
           : undefined;
     if (kind && !consentDenial(policy, state, { ...act, resident }, [objectId]))
@@ -334,11 +339,19 @@ export const careFamily: VisitorFamily<"care"> = {
       if ((care.kind !== "eat" && care.kind !== "drink") || !serving)
         return unavailable("unreachable");
       const food = findEntity(state.entities, care.objectId);
+      if (
+        food?.heldBy?.kind === "character" &&
+        food.heldBy.objectId === person.objectId &&
+        isAsh(state, food.objectId)
+      )
+        return refused({ code: "unusable", reason: burnedReason });
+      const supply = usableResource(state, food);
       const eating = care.kind === "eat";
       if (
-        !food?.resource?.quantity ||
-        food.resource.kind !== (eating ? "food" : "water") ||
-        food.useCondition?.consumed ||
+        !food ||
+        !supply?.quantity ||
+        supply.kind !== (eating ? "food" : "water") ||
+        usableCondition(state, food)?.consumed ||
         food.heldBy?.kind !== "character" ||
         food.heldBy.objectId !== person.objectId ||
         consentDenial(policy, state, { ...act, resident: true }, [care.objectId])
@@ -358,7 +371,7 @@ export const careFamily: VisitorFamily<"care"> = {
           type: "resource.consumed",
           payload: {
             objectId: care.objectId,
-            kind: food.resource.kind,
+            kind: supply.kind,
             quantity: 1,
             consumerId: person.objectId,
           },
@@ -437,7 +450,7 @@ export const careFamily: VisitorFamily<"care"> = {
       );
     let warning: string | undefined;
     if (!result.ok) {
-      if (result.code === "not-yours") return refused(result);
+      if (result.code === "not-yours" || result.code === "unusable") return refused(result);
       if (result.code !== "confirm-fatal") return unavailable(result.code);
       const confirm = confirming(
         act,
