@@ -207,6 +207,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'media_uploads', 'insert_delete'),
   ('clockgrove', 'partition_schedules', 'insert_update'),
   ('clockgrove', 'world_memberships', 'none'),
+  ('clockgrove', 'inspection_outcomes', 'none'),
   ('clockgrove', 'inspector_accesses', 'none'),
   ('clockgrove', 'runtime_operator_actions', 'none'),
   ('clockgrove', 'preview_activity_receipts', 'none'),

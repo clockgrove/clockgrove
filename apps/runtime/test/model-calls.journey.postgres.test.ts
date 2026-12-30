@@ -68,7 +68,10 @@ it.skipIf(!isNativeWorldOwnerChild())(
       const search = async (filters: object) => {
         const result = await post(filters);
         expect(result.status).toBe(200);
-        return result.body as { calls: { recordedAtMs: number }[]; nextCursor: unknown };
+        return result.body as {
+          calls: { callId: string; recordedAtMs: number }[];
+          nextCursor: unknown;
+        };
       };
       const first = await search({ traceId });
       expect(first.calls).toHaveLength(1);
@@ -183,8 +186,29 @@ it.skipIf(!isNativeWorldOwnerChild())(
         (SELECT * FROM clockgrove.inspector_accesses ORDER BY access_id DESC LIMIT 3) recent`),
       ).toBe("deny,allow,allow");
 
+      const walk = async (shown: boolean) => {
+        const { body, status } = await owner.request("/v1/runtime/runs/inspect", {
+          ...scope,
+          runId,
+        });
+        expect(status).toBe(200);
+        if (!shown) {
+          expect(body).toMatchObject({ runs: [{ promptWithheldReason: "conversation_required" }] });
+          expect(JSON.stringify(body)).not.toContain("fixture:breaker");
+        } else expect(JSON.stringify(body)).toContain("fixture:breaker");
+        expect(
+          JSON.parse(
+            await owner.sql(`SELECT calls FROM clockgrove.inspection_outcomes
+          WHERE operation='runs/inspect' ORDER BY outcome_id DESC LIMIT 1`),
+          ),
+        ).toEqual([
+          { callId: call.callId, shown, ...(!shown && { reason: "conversation_required" }) },
+        ]);
+      };
+      await walk(false);
       await owner.sql(`UPDATE clockgrove.world_memberships SET privacy_ceiling =
         '{"version":1,"allowedCategories":["public_scene","conversation","operator_evidence"]}'`);
+      await walk(true);
       await owner.sql(`CREATE FUNCTION clockgrove.reject_settlement() RETURNS trigger
         LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'interrupted settlement'; END $$;
         CREATE TRIGGER reject_settlement BEFORE UPDATE OF evidence ON clockgrove.model_calls

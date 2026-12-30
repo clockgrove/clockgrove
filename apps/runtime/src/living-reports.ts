@@ -175,14 +175,18 @@ export async function reportedPage(
 ) {
   const roles = context.roles.map(String);
   const allowed = context.privacyCeiling.allowedCategories;
-  const canRead =
-    roles.includes("owner") && !roles.includes("actor") && allowed.includes("conversation");
+  const restriction =
+    !roles.includes("owner") || roles.includes("actor")
+      ? "owner_required"
+      : !allowed.includes("conversation")
+        ? "conversation_required"
+        : undefined;
   const { scope, limit, clientReports, fromMs, toMs } = input;
   const result = await client.query(
     `
  SELECT r.position::text AS position, r.report_id AS "reportId", r.persona_id AS "personaId",
         r.operation,r.receipt, floor(extract(epoch FROM r.recorded_at)*1000)::bigint::text AS stamp,
-        CASE WHEN r.has_words THEN coalesce(w.words,'redacted') END AS words, w.inputs,
+        r.has_words AS "hasWords", w.words, w.inputs,
         c.status AS "commandStatus", c.command_id AS "linkedId", c.result#>>'{projectionDelta,refusal,rule}' AS rule,
         c.result#>>'{projectionDelta,refusal,code}' AS refusal,
         c.result#>'{value,endings}' @> '[{"result":"win"}]'::jsonb AS won,
@@ -219,7 +223,7 @@ export async function reportedPage(
       fromMs ?? null,
       toMs ?? null,
       limit + 1,
-      canRead,
+      restriction === undefined,
     ],
   );
   const rows = result.rows as {
@@ -229,6 +233,7 @@ export async function reportedPage(
     operation: string;
     stamp: string;
     receipt: unknown;
+    hasWords: boolean;
     words: string | null;
     inputs: Record<number, string> | null;
     commandStatus: string | null;
@@ -248,6 +253,8 @@ export async function reportedPage(
           stamp,
           position,
           inputs,
+          hasWords,
+          words,
           linkedId,
           commandStatus,
           rule,
@@ -257,7 +264,12 @@ export async function reportedPage(
           journalPosition,
           ...entry
         }) => {
-          const base = { ...entry, recordedAtMs: Number(stamp) };
+          const base = {
+            ...entry,
+            recordedAtMs: Number(stamp),
+            words: hasWords ? (words ?? "redacted") : null,
+            ...(hasWords && words === null && { wordsWithheldReason: restriction ?? "erased" }),
+          };
           if (entry.operation === "carried-on") return { ...base, reportedBy: "runtime" };
           const {
             commandId: _id,
@@ -283,9 +295,17 @@ export async function reportedPage(
               if (!call.input) return call;
               const visible =
                 call.input.privacyClass === "conversation" || allowed.includes("private_cognition");
+              const text = visible ? inputs?.[index] : undefined;
               return {
                 ...call,
-                input: { ...call.input, text: (visible && inputs?.[index]) || "redacted" },
+                input: {
+                  ...call.input,
+                  text: text ?? "redacted",
+                  ...(text === undefined && {
+                    withheldReason:
+                      restriction ?? (visible ? "erased" : "private_cognition_required"),
+                  }),
+                },
               };
             }),
           };

@@ -882,7 +882,14 @@ export class PostgreSqlRunReader {
         );
         const runRows = found.rows as Row[];
         const stepRows = await this.client.query(
-          `SELECT ${STEP_COLUMNS} FROM clockgrove.run_steps
+          `SELECT ${STEP_COLUMNS},
+            CASE WHEN kind='model_attempt' THEN ARRAY(
+              SELECT c.call_id FROM clockgrove.model_calls c
+               WHERE c.tenant_id=run_steps.tenant_id AND c.run_id=run_steps.run_id
+                 AND c.session_id=run_steps.session_id AND c.evidence->>'modelStep'=run_steps.step::text
+               ORDER BY c.recorded_at,c.call_id
+            ) END AS call_ids
+            FROM clockgrove.run_steps
             WHERE tenant_id = $1 AND run_id = ANY($2::text[]) ORDER BY run_id, step`,
           [scope.tenantId, runRows.map((row) => row.run_id)],
         );
@@ -906,15 +913,27 @@ export class PostgreSqlRunReader {
     for (const row of runs) {
       // Every payload draws on the session's conversation; a private prompt adds the actor's
       // documents, so its text needs both classes (issue 17, owner's answer 1).
+      const restriction = (privacyClass: ProtectedPayload["privacyClass"]) =>
+        row.participant !== true
+          ? ("participant_required" as const)
+          : !allowed.includes("conversation")
+            ? ("conversation_required" as const)
+            : !allowed.includes(privacyClass)
+              ? ("private_cognition_required" as const)
+              : undefined;
       const readable = (privacyClass: ProtectedPayload["privacyClass"]) =>
-        row.participant === true &&
-        allowed.includes("conversation") &&
-        allowed.includes(privacyClass);
+        !restriction(privacyClass);
+      const reason = (item: ProtectedPayload) =>
+        restriction(item.privacyClass) ?? ("erased" as const);
       const payload = (id: unknown, privacyClass: unknown = "conversation") =>
         this.payload(authorization, scope, row, id, privacyClassOf(privacyClass), readable);
       const runSteps: RunStepView[] = [];
-      for (const step of steps.filter((s) => s.run_id === row.run_id))
+      for (const step of steps.filter((s) => s.run_id === row.run_id)) {
+        const input = await payload(step.input_artifact_id, step.input_privacy_class);
+        const output = await payload(step.output_artifact_id, step.privacy_class);
         runSteps.push({
+          ...(Array.isArray(step.call_ids) &&
+            step.call_ids.length && { modelCallIds: step.call_ids.map(String) }),
           step: Number(step.step),
           kind: step.kind as RunStepView["kind"],
           status: step.status as RunStepView["status"],
@@ -940,9 +959,12 @@ export class PostgreSqlRunReader {
           summary: String(step.summary),
           startedAt: String(step.started_at),
           endedAt: nullable(step.ended_at),
-          input: await payload(step.input_artifact_id, step.input_privacy_class),
-          output: await payload(step.output_artifact_id, step.privacy_class),
+          input,
+          output,
+          ...(input?.text === null && { inputWithheldReason: reason(input) }),
+          ...(output?.text === null && { outputWithheldReason: reason(output) }),
         });
+      }
       const breakerTransitions: RunBreakerTransition[] = breakers
         .filter((move) => move.run_id === row.run_id)
         .map((move) => ({
@@ -953,9 +975,11 @@ export class PostgreSqlRunReader {
           consecutiveFailures: Number(move.consecutive_failures),
           recordedAt: String(move.recorded_at),
         }));
+      const prompt = await payload(row.prompt_artifact_id, row.prompt_privacy_class);
       views.push({
         ...summaryOf(row),
-        prompt: await payload(row.prompt_artifact_id, row.prompt_privacy_class),
+        prompt,
+        ...(prompt?.text === null && { promptWithheldReason: reason(prompt) }),
         steps: runSteps,
         ...(breakerTransitions.length === 0 ? {} : { breakerTransitions }),
       });
@@ -1055,7 +1079,8 @@ export class PostgreSqlRunReader {
       })
       .catch((error: unknown) => {
         // A prompt that quoted a deleted photo's or recording's words was erased with them.
-        if (error instanceof ArtifactTombstonedError) return { bytes: undefined };
+        if (error instanceof ArtifactTombstonedError || error instanceof ArtifactNotFoundError)
+          return { bytes: undefined };
         throw error;
       });
     if (bytes === undefined) return { artifactId, privacyClass, text: null };

@@ -143,6 +143,16 @@ it("separates storyteller receipts and protects misunderstood words", async ({
   ]);
   expect(latest.clientReports.nextBefore).toEqual(expect.any(String));
   const older = await page({ before: latest.clientReports.nextBefore });
+  const lastRead = async () =>
+    JSON.parse(
+      await sql(`SELECT row_to_json(o) FROM clockgrove.inspection_outcomes o
+    WHERE operation='model-calls/search' AND principal_id='${world.owner.principalId}' ORDER BY outcome_id DESC LIMIT 1`),
+    );
+  expect(await lastRead()).toMatchObject({
+    page: { reports: { before: latest.clientReports.nextBefore }, limit: 1 },
+    conversation_shown: true,
+    calls: expect.arrayContaining([{ callId: report.reportId + ":0", shown: true }]),
+  });
   expect(older.clientReports).toMatchObject({
     reports: [{ ...report, personaId, operation: "play_act", reportedBy: "client" }],
     nextBefore: null,
@@ -250,6 +260,21 @@ it("separates storyteller receipts and protects misunderstood words", async ({
     `UPDATE clockgrove.world_memberships SET privacy_ceiling='{"version":1,"allowedCategories":["public_scene","operator_evidence"]}' WHERE principal_id='${world.owner.principalId}'`,
   );
   const hidden = await page({});
+  expect(await lastRead()).toMatchObject({
+    page: { reports: { before: null } },
+    conversation_shown: false,
+    calls: [{ callId: missed.reportId + ":0", shown: false, reason: "conversation_required" }],
+  });
+  expect(hidden.clientReports.reports).toMatchObject([
+    {
+      wordsWithheldReason: "conversation_required",
+      modelCalls: [{ input: { withheldReason: "conversation_required" } }],
+    },
+  ]);
+  for (const secret of [call.input.text, report.words, missed.words])
+    expect(
+      await sql("SELECT json_agg(o)::text FROM clockgrove.inspection_outcomes o"),
+    ).not.toContain(secret);
   expect(hidden.clientReports.reports).toMatchObject([
     {
       words: "redacted",

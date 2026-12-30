@@ -154,10 +154,19 @@ it("audits and retires encrypted wake and moderation calls at all three inspecti
           .fill("allow:served")
           .join(","),
       );
+      const disclosures = JSON.parse(
+        await owner.sql(`SELECT calls FROM clockgrove.inspection_outcomes
+          WHERE operation='model-calls/search' AND principal_id='principal-runtime'
+            AND world_id='${owner.scope.worldId}' ORDER BY outcome_id DESC LIMIT 1`),
+      );
+      expect(disclosures).toHaveLength(2);
       for (const [input, alias, privacyClass, answer, named, promptVersion] of calls) {
         const row = rows.find((r) => r.callId === input.callId)!;
         expect(row.privacyClass).toBe(privacyClass);
         if (!categories.includes(privacyClass)) {
+          const reason = level === 0 ? "conversation_required" : "private_cognition_required";
+          expect(row).toHaveProperty("withheldReason", reason);
+          expect(disclosures).toContainEqual({ callId: input.callId, shown: false, reason });
           expect(row.text).toBe("redacted");
           expect(JSON.stringify(row)).not.toContain(text);
           expect(JSON.stringify(row)).not.toContain(documentText);
@@ -165,6 +174,8 @@ it("audits and retires encrypted wake and moderation calls at all three inspecti
           expect(row).not.toHaveProperty("confidence");
           continue;
         }
+        expect(row).not.toHaveProperty("withheldReason");
+        expect(disclosures).toContainEqual({ callId: input.callId, shown: true });
         const payload = row.text as { request: string };
         const questions = Object.entries(input.questions ?? {}).map(([key, instructions]) => [
           key,
@@ -192,6 +203,8 @@ it("audits and retires encrypted wake and moderation calls at all three inspecti
         FROM clockgrove.world_memberships WHERE principal_id = 'principal-runtime'`);
     const outsider = await search("outsider-session-token");
     expect(outsider.map((row) => row.text)).toEqual(["redacted", "redacted"]);
+    for (const row of outsider)
+      expect(row).toHaveProperty("withheldReason", "participant_required");
     expect(await audits()).toBe(Array(4).fill("allow:served").join(","));
     expect((await post("conversations/delete", { sessionId })).status).toBe(200);
     expect(await search()).toEqual([]);

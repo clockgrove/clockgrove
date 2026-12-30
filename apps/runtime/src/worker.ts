@@ -292,6 +292,7 @@ export interface RuntimeRequestAuthenticator {
 }
 
 export interface RuntimeOwnerBindings extends RouteBindings {
+  recordInspection?(inspection: InspectionOutcome, status: number): Promise<void>;
   readonly startAuthoringWorkflow?: (
     request: StartAuthoringWorkflowRequest,
     context: TrustedContext,
@@ -714,6 +715,8 @@ const CODE_OUTCOMES: Readonly<Record<RuntimeResponseCode, RuntimeLogOutcome>> = 
   ingestion_request_not_deletable: "conflict",
 };
 
+import { InspectionOutcome } from "./inspection-outcomes.js";
+
 export class RuntimeWorker {
   constructor(
     readonly authenticator: TrustedRuntimeRequestAuthenticator,
@@ -730,12 +733,23 @@ export class RuntimeWorker {
     if (route === undefined) return jsonResponse({ error: "not_found" }, 404);
     if (route.logs === null)
       return route.answer(this, request, { ids: {}, authorization: "not_evaluated" });
-    return this.answer(route.logs, (note) => route.answer(this, request, note));
+    return this.answer(route.logs, async (note) => {
+      const write = this.bindings.recordInspection;
+      const inspection = write && InspectionOutcome.forRoute(route.path);
+      if (!inspection || !write) return route.answer(this, request, note);
+      note.inspection = inspection;
+      const response = await route.answer(this, request, note);
+      try {
+        await inspection.finish(request, response.status, write);
+        return response;
+      } catch (error) {
+        return failure(note, error, "inspector_unavailable", 503);
+      }
+    });
   }
 
   /**
-   * Answers one request and writes its one record, whatever the outcome: on the success path that
-   * is the request's only record and its only cost, one `console` call with no other I/O.
+   * One operational log per response, separate from durable inspection evidence.
    */
   private async answer(
     event: RuntimeLogEvent,
@@ -2133,24 +2147,25 @@ export class RuntimeWorker {
     // A bounded body is read and parsed once, after the session is verified and before any copy:
     // its scope is taken from the parsed body, so the request is never cloned.
     const maxBodyBytes = route.maxBodyBytes;
-    let bounded: Promise<unknown> | undefined;
-    const readBounded = (max: number) => {
-      bounded ??= readBoundedText(request, max).then((text) => {
-        if (text === undefined) throw new BodyTooLargeError();
-        return JSON.parse(text) as unknown;
-      });
-      return bounded;
-    };
     try {
-      const identified =
-        maxBodyBytes === undefined
-          ? await this.authenticator.identify(request.clone())
-          : await this.authenticator.identifyWith(request, () => readBounded(maxBodyBytes));
+      let body: unknown;
+      const identified = await this.authenticator.identifyWith(
+        request,
+        async () => {
+          if (maxBodyBytes === undefined) body = await request.json();
+          else {
+            const text = await readBoundedText(request, maxBodyBytes);
+            if (text === undefined) throw new BodyTooLargeError();
+            body = JSON.parse(text);
+          }
+          return body;
+        },
+        note.inspection,
+      );
       let input: I;
       try {
-        input = route.decode(
-          maxBodyBytes === undefined ? await request.json() : await readBounded(maxBodyBytes),
-        );
+        input = route.decode(body);
+        note.inspection?.select(input);
       } catch (error) {
         // A well-formed request over a bound has its own typed refusal; any other is invalid.
         return (
@@ -2181,7 +2196,9 @@ export class RuntimeWorker {
         correlationId: context.correlationId,
         requestId: context.requestId,
       };
-      return route.answer(await port.inspect(input, context), input);
+      const output = await port.inspect(input, context);
+      note.inspection?.served(output);
+      return route.answer(output, input);
     } catch (error) {
       if (route.right.access === "read" && error instanceof BranchRefusedError)
         return refusal(note, error.code, 409);
