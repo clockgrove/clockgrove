@@ -66,6 +66,7 @@ async function pack(kind: "ship" | "tavern") {
       };
       if (kind === "ship") {
         data.policy.environment.wetThreshold = 4200;
+        data.policy.dryingPerInterval = 100;
         data.policy.ecology = {
           schemaVersion: 1,
           perishables: [],
