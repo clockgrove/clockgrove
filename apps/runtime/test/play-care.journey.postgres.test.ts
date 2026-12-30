@@ -49,7 +49,7 @@ it("cares for two players without models", async ({ onTestFinished }) => {
           readIn: ["beacon.desk"],
         },
       ],
-      game: { harm: true },
+      harm: true,
       // Isolate the relief and treatment from the next interval of exposure.
       actLengths: { care: 0 },
       carrying: true,

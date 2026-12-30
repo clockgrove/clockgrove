@@ -32,7 +32,7 @@ it.for(["local", "crossing"])(
         policy: () => ({
           actLengths: { care: 1 },
           carrying: true,
-          game: { harm: true },
+          harm: true,
           playerNeeds: {
             finalDeath: true,
             dangers: [

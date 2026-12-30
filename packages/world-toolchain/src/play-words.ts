@@ -52,6 +52,7 @@ export function hear(
   policy: WorldPerceptionPolicy | undefined,
   commandId: CommandId,
   event: JournalEventDraft,
+  heard?: (player: number, text: string) => void,
 ) {
   if (event.type !== VISITOR_SPEECH && event.type !== "character.called") return;
   const speech = event.type === VISITOR_SPEECH ? decodeVisitorSpeech(event) : undefined;
@@ -89,6 +90,7 @@ export function hear(
         )
           continue;
       }
+      heard?.(player, speech.text);
       remember(position, player, words, [speech.text]);
     } else if (policy && call?.type === "character.called") {
       const sensed = resolveAnchoredPerception(
@@ -98,8 +100,10 @@ export function hear(
         anchor,
         "sound-only",
       );
-      if (sensed?.detailLevel === "full" && sensed.modality === "sound")
+      if (sensed?.detailLevel === "full" && sensed.modality === "sound") {
+        heard?.(player, call.payload.text);
         remember(position, player, words, [call.payload.text]);
+      }
     }
   }
 }

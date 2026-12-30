@@ -108,7 +108,7 @@ async function burn() {
   const elements = initialWorldElements(
     {
       entities: policy.entities,
-      game: { fire: true },
+      fire: true,
       facts,
       elementClasses: [{ material: "wood", class: "tinder" }],
     },

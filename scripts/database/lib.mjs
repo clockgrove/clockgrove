@@ -1,6 +1,16 @@
 import { createHash, createHmac, pbkdf2Sync, randomBytes, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { access, mkdtemp, open, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import {
+  access,
+  mkdtemp,
+  open,
+  readdir,
+  readFile,
+  readlink,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -227,11 +237,71 @@ async function stopPostmaster(pgCtl, dataDirectory, saved) {
   );
 }
 
+// pg_ctl status only tests PID liveness. Check the live server independently of
+// the stale file, including which cluster it serves and whether it is the parent.
+async function isSavedPostmaster(pid, dataDirectory) {
+  if (process.platform === "linux") {
+    const proc = `/proc/${pid}`;
+    try {
+      const executable = await readlink(`${proc}/exe`);
+      if (
+        path.basename(executable) !== "postgres" &&
+        path.basename(executable) !== "postgres (deleted)"
+      )
+        return false;
+      const [cwd, data, command] = await Promise.all([
+        stat(`${proc}/cwd`),
+        stat(dataDirectory),
+        readFile(`${proc}/cmdline`, "utf8"),
+      ]);
+      return cwd.dev === data.dev && cwd.ino === data.ino && command.split("\0")[1] === "-D";
+    } catch (error) {
+      // Another user's process can reuse the PID and deny procfs inspection.
+      if (["EACCES", "EPERM"].includes(error.code) && error.path?.startsWith(`${proc}/`))
+        return false;
+      if (error.code === "ESRCH") return false;
+      if (error.code === "ENOENT") {
+        // A missing procfs gives no evidence that the server has exited.
+        await access("/proc/self/exe");
+        return false;
+      }
+      throw error;
+    }
+  }
+
+  // BSD ps reports the executable and pg_ctl's full launch arguments, including
+  // paths with spaces. Match the next option too so a directory prefix cannot win.
+  const inspect = async (field) => {
+    const result = await ownedSubprocess("ps", ["-ww", "-p", pid, "-o", field]);
+    if (result.status === 1 && !result.stderr.trim()) return "";
+    assertCommandResult("ps", result);
+    return result.stdout.trim();
+  };
+  const executable = await inspect("comm=");
+  if (path.basename(executable) !== "postgres") return false;
+  const command = await inspect("command=");
+  const launch = command.indexOf(" -D ");
+  return (
+    launch > 0 &&
+    path.basename(command.slice(0, launch)) === "postgres" &&
+    command.startsWith(` -D ${dataDirectory} -c `, launch)
+  );
+}
+
 // Only the save lock holder may stop a previous launcher's detached server.
+// PostgreSQL itself refuses to start while a stale PID names a live process.
 async function stopOrphan(dataDirectory, pgCtl) {
-  const status = await ownedSubprocess(pgCtl, ["--pgdata", dataDirectory, "status"]);
-  if (status.status === 0) await stopPostmaster(pgCtl, dataDirectory, true);
-  else if (status.status !== 3) assertCommandResult(pgCtl, status);
+  const file = path.join(dataDirectory, "postmaster.pid");
+  const pid = await readFile(file, "utf8").then(
+    (contents) => contents.split("\n")[0],
+    (error) => {
+      if (error.code !== "ENOENT") throw error;
+    },
+  );
+  if (pid === undefined) return;
+  if (/^[1-9]\d*$/u.test(pid) && (await isSavedPostmaster(pid, dataDirectory)))
+    await stopPostmaster(pgCtl, dataDirectory, true);
+  else await rm(file, { force: true });
 }
 
 /** @param {string} root Unpublished world directory, under the launcher's exclusive lock. */
@@ -274,8 +344,11 @@ export async function startPostgresCluster({
   const stop = async () => {
     active = false;
     // A timed-out pg_ctl may have started a live server.
-    if (startAttempted && (await hasPostmasterPid(dataDirectory)))
-      await stopPostmaster(tools.pg_ctl, dataDirectory, !!save);
+    if (startAttempted) {
+      if (save) await withoutSubprocessCancellation(() => stopOrphan(dataDirectory, tools.pg_ctl));
+      else if (await hasPostmasterPid(dataDirectory))
+        await stopPostmaster(tools.pg_ctl, dataDirectory, false);
+    }
     // A failed stop preserves the directory and its ownership evidence for diagnosis.
     if (!save) await rm(temporaryRoot, { recursive: true, force: true });
   };

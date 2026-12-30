@@ -112,6 +112,7 @@ export async function startWorld(
   plain?: string,
   extra: {
     policy?: Record<string, unknown> | ((policy: VisitorPolicy) => Record<string, unknown>);
+    packVersion?: string;
     dayLengthMs?: bigint;
     decisionAndTideIntervalMs?: bigint;
     /** Drops the pack's rules, all of which change the rain. */
@@ -163,6 +164,7 @@ export async function startWorld(
       source.resources[path] = senses.resources[path]!;
     }
     const { manifest, resources } = source;
+    if (extra.packVersion) manifest.version = extra.packVersion;
     const { dayLengthMs, facts, stacks, recipes } = extra;
     const decisionIntervalMs = extra.decisionAndTideIntervalMs;
     if (extra.elementClasses) manifest.elementClasses = extra.elementClasses;

@@ -54,7 +54,12 @@ export function principalRows(
   const privacy = JSON.stringify({ version: 1, allowedCategories: ceiling });
   return [
     `INSERT INTO clockgrove_management.principals VALUES (${literal(principalId)}, NULL) ON CONFLICT DO NOTHING;`,
-    `INSERT INTO clockgrove_management.identity_links VALUES (${literal(issuer)}, ${literal(subject)}, ${literal(`identity-${name}`)}, ${literal(principalId)}, NULL);`,
+    // A new pack version has another tenant, but the same installation identities.
+    `INSERT INTO clockgrove_management.identity_links
+      SELECT ${literal(issuer)}, ${literal(subject)}, ${literal(`identity-${name}`)}, ${literal(principalId)}, NULL
+      WHERE NOT EXISTS (SELECT FROM clockgrove_management.identity_links
+        WHERE issuer=${literal(issuer)} AND subject=${literal(subject)}
+          AND external_identity_id=${literal(`identity-${name}`)} AND principal_id=${literal(principalId)} AND revoked_at IS NULL);`,
     `INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id) VALUES (${literal(scope.tenantId)}, ${literal(principalId)}) ON CONFLICT DO NOTHING;`,
     ...spaces.map(
       (spaceId, index) =>

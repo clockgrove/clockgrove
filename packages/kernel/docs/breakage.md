@@ -61,7 +61,7 @@ mending, `materialId`. A visible collapse can require confirmation of the same c
 initiating event carries the changes. Each break and fall also gets
 its own observation event with the originating cause and light in both rooms. Replay applies
 the recorded changes without consulting today's pack. Genesis reads the pack's
-`game.structure` into the world. Ordinary pickup, drop and container moves settle it.
+`structure` into the world. Ordinary pickup, drop and container moves settle it.
 
 ## Placing parts
 

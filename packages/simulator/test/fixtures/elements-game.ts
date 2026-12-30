@@ -65,15 +65,10 @@ const CLASSES = {
   tin: "hard",
 };
 
-/** The lighthouse with these plain facts, `game` rules and names, its hammer a lantern. */
+/** The lighthouse with these plain facts, rules and names, its hammer a lantern. */
 export async function elementSource(
   facts: readonly Fact[],
-  game: {
-    fire?: unknown;
-    visitors?: { maximum: number };
-    structure?: unknown;
-    skillTests?: unknown;
-  } = {},
+  rules: Record<string, unknown> = {},
   names: Record<string, string> = {},
 ) {
   const source = await lighthouseSource((policy) => ({
@@ -93,7 +88,7 @@ export async function elementSource(
         })),
       ],
     },
-    game,
+    ...rules,
   }));
   source.manifest.facts = facts
     .map(([subject, fact, value, status]) => ({
@@ -129,7 +124,7 @@ interface Played {
 
 /** A game of `elementSource`, started. */
 export async function play(...told: Parameters<typeof elementSource>): Promise<Played> {
-  const source = await elementSource(...told);
+  const source = await elementSource(told[0], {game: told[1] ?? {}}, told[2]);
   const built = await buildWorldPack(source, packPorts);
   if (!built.ok) throw new Error(JSON.stringify(built.error));
   const seeded = await seedGenesis({ artifact: built.value.artifact, source }, ports);

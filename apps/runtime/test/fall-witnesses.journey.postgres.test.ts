@@ -37,7 +37,8 @@ it.for(["visible", "covered", "remote visible", "remote covered"])(
           livingOnly: true,
           entities: entities.map((e) => (e.id === desk ? { ...e, cover: "behind" } : e)),
           carrying: true,
-          game: { harm: true, visitors: { maximum: 4 } },
+          harm: true,
+          maximumPlayers: 4,
           actLengths: { care: 0, hide: 0, use: 0, pickup: 0 },
           playerNeeds: {
             harmSteps: { blow: 10000 },

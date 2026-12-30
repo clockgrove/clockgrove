@@ -183,7 +183,14 @@ const tasks = {
     ],
     [base],
   ],
-  retention: [[schema, "db/retention.json", "apps/runtime/src/private-game-store.ts"]],
+  retention: [
+    [
+      schema,
+      "db/retention.json",
+      "apps/runtime/src/private-game-store.ts",
+      "apps/runtime/src/guest-actions.ts",
+    ],
+  ],
   scene: [
     [
       "packages/contracts/schema/**/*.mjs",

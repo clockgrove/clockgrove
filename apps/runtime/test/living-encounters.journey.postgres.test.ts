@@ -123,7 +123,8 @@ it("requires both players to agree before a blow lands", async (ctx) => {
       livingOnly: true,
       carrying: true,
       actLengths: { use: 0, pickup: 0 },
-      game: { harm: true, visitors: { maximum: 2 } },
+      harm: true,
+      maximumPlayers: 2,
       playerNeeds: { harmSteps: { blow: 1500 } },
     },
   });

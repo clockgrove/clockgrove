@@ -11,7 +11,6 @@ const policy = {
   spaces: [{ id: "gate", name: "Gate", description: "The last wall.", exits: [] }],
   entities: [{ id: "lamp", name: "Lamp", description: "A signal lamp." }],
   livingOnly: true,
-  game: { harm: true },
 };
 const siege = {
   id: "siege",
@@ -38,18 +37,23 @@ it("keeps only the declared causes, costs and resident choice", () => {
     { battles: [battle] },
     { blow: 500, fall: 1000, collapse: 10000, deepWater: 2000, battles: [battle], residents: true },
   ]) {
-    const parsed = parseVisitorPolicy({ ...policy, games: [siege], playerNeeds: { harmSteps } });
+    const parsed = parseVisitorPolicy({
+      ...policy,
+      harm: true,
+      games: [siege],
+      playerNeeds: { harmSteps },
+    });
     expect(parsed.playerNeeds).toStrictEqual({ harmSteps });
   }
 });
 
 it("rejects unsafe steps, unknown battles and pack-supplied agreement at their fields", () => {
-  const rejects = (harmSteps: unknown, suffix: string, overrides: object = {}) =>
+  const rejects = (harmSteps: unknown, suffix: string, permissions: object = { harm: true }) =>
     expect(() =>
-      parseVisitorPolicy({ ...policy, games: [siege], ...overrides, playerNeeds: { harmSteps } }),
+      parseVisitorPolicy({ ...policy, games: [siege], ...permissions, playerNeeds: { harmSteps } }),
     ).toThrow(expect.objectContaining({ path: "visitorPolicy.playerNeeds.harmSteps" + suffix }));
-  rejects({ blow: 1 }, "", { livingOnly: false });
-  rejects({ blow: 1 }, "", { game: {} });
+  rejects({ blow: 1 }, "", { livingOnly: false, harm: true });
+  rejects({ blow: 1 }, "", {});
   rejects({ residents: true }, "");
   rejects({ blow: 0 }, ".blow");
   rejects({ fall: -1 }, ".fall");

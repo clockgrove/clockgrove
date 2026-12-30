@@ -1,6 +1,7 @@
 import { AuthenticationRefusedError, IDENTITY_LINK_GRANT } from "@clockgrove/application";
 import { IDENTITY_LINK_ROUTE } from "@clockgrove/contracts";
-import { GUEST_JOIN_ROUTE, guestJoin } from "../../guest-shared.js";
+import { guestJoin } from "../../guest-admission.js";
+import { GUEST_JOIN_ROUTE } from "../../guest-shared.js";
 import { identityLink } from "../../identity-links.js";
 import { authenticationRefusalBody } from "../../trusted-composition.js";
 import { type RouteGroup, type RouteServer, route } from "../group.js";

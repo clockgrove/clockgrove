@@ -49,7 +49,8 @@ function ordinaryMap(policy: VisitorPolicy, behavior: WorldBehaviorPolicy, initi
       "maximumPlayers",
       "actLengths",
       "stateConditions",
-      "game",
+      "fire",
+      "harm",
       "mobility",
       "games",
       "playerNeeds",
@@ -74,19 +75,24 @@ function ordinaryMap(policy: VisitorPolicy, behavior: WorldBehaviorPolicy, initi
     !behavior.processes?.some((p) => p.command.type !== "amount.settle") &&
     !policy.playerNeeds?.setback &&
     !policy.mobility?.archetypes.some((a) => a.container && a.mobility !== "anchored") &&
-    policy.entities.every((e) =>
-      only(e, [
-        "id",
-        "name",
-        "description",
-        "light",
-        "protected",
-        "discoverBy",
-        "toolUses",
-        "targetUses",
-        "visitorUses",
-        "unavailable",
-      ]),
+    policy.entities.every(
+      (e) =>
+        (!e.manner || only(e.manner, ["knew"])) &&
+        only(e, [
+          "id",
+          "article",
+          "proper",
+          "manner",
+          "name",
+          "description",
+          "light",
+          "protected",
+          "discoverBy",
+          "toolUses",
+          "targetUses",
+          "visitorUses",
+          "unavailable",
+        ]),
     ) &&
     policy.spaces.every((s) => !s.lights?.length) &&
     state.entities.every(

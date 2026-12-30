@@ -23,7 +23,7 @@ it("wakes across places with retained belongings", async ({ onTestFinished }) =>
     policy: {
       actLengths: { care: 1 },
       carrying: true,
-      game: { harm: true },
+      harm: true,
       playerNeeds: {
         dangers: [
           {

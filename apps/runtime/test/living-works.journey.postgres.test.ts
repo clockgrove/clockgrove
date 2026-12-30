@@ -58,13 +58,11 @@ it("fits a post and panel before entering", async (ctx) => {
     policy: {
       livingOnly: true,
       carrying: true,
-      game: {
-        structure: [
-          { id: desk, part: "floor", bears: 20000 },
-          { id: hammer, part: "post", restsOn: [desk], bears: 10000, build },
-          { id: board, part: "panel", restsOn: [hammer], bears: 0, build },
-        ],
-      },
+      structure: [
+        { id: desk, part: "floor", bears: 20000 },
+        { id: hammer, part: "post", restsOn: [desk], bears: 10000, build },
+        { id: board, part: "panel", restsOn: [hammer], bears: 0, build },
+      ],
     },
   });
   for (const part of [hammer, board]) {

@@ -22,12 +22,10 @@ it("Names a held exit in exactly the refused walk’s words", async ({ onTestFin
       livingOnly: true,
       carrying: true,
       actLengths: { pickup: 0, drop: 0, move: 0, use: 0 },
-      game: {
-        structure: [
-          { id: desk, part: "post", bears: 20000 },
-          { id: board, part: "panel", restsOn: [desk], bears: 0, build },
-        ],
-      },
+      structure: [
+        { id: desk, part: "post", bears: 20000 },
+        { id: board, part: "panel", restsOn: [desk], bears: 0, build },
+      ],
       fastenings: [
         {
           id: "door",

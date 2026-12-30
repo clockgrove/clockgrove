@@ -18,6 +18,9 @@ it("takes the weight and breaking point from the installed pack at a world deadl
       ["glass", "material", "clay"],
     ],
     {
+      livingOnly: true,
+      harm: true,
+      playerNeeds: { harmSteps: { collapse: 1000 } },
       fire: true,
       structure: [
         { id: "beacon.glass", part: "post", bears: 100000 },
@@ -27,6 +30,8 @@ it("takes the weight and breaking point from the installed pack at a world deadl
     },
   );
   const world = await living(source);
+  expect(world.policy).not.toHaveProperty("game");
+  expect(world.policy.playerNeeds?.harmSteps?.collapse).toBe(1000);
   const interval = world.state().elements!.intervalMs;
   const result = await world.act("ada", "world.advance", {
     targetTime: world.now() + interval,

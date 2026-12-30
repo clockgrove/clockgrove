@@ -10,6 +10,7 @@ import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/serve
 import { EventsError } from "@modelcontextprotocol/server/ext/events";
 import { SignJWT } from "jose";
 import { nowDate } from "../clock.js";
+import { GUEST_RETRY_MS } from "../guest-actions.js";
 import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
 import { REPORT_ROUTE } from "../living-reports.js";
 import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
@@ -19,7 +20,6 @@ import {
   type HistoryRequest,
   historyRequests,
 } from "../player-history.js";
-import { GUEST_RETRY_MS } from "../private-game-store.js";
 import { findSensitiveText, stringLeaves } from "../sensitive-text.js";
 import { type GuestTurn, guestTurns } from "../turn-radio.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../world-mcp-reads.js";
@@ -1179,6 +1179,10 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               throw new SharedRefusal({ ok: false, status: 400, error: "invalid_tool_input" });
             // What the app shows decides no action, so a repeat may say it differently.
             const { presents, turnMedia, ...given } = args as Record<string, unknown>;
+            // A supplied program must authenticate even when the caller keeps a token
+            // or asks to play anonymously. Named guests are verified at issuance.
+            if (context.program && given.guest === undefined)
+              await accepted(await context.program.guest());
             if (context.member && given.token === undefined) given.token = "town";
             // A fresh invitation can restore membership. Other tools can answer
             // locally or replay a saved answer without otherwise checking it.

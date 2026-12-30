@@ -235,7 +235,7 @@ it.each([
     const elements = initialWorldElements(
       {
         entities: [{ id: "jug" }],
-        game: { fire: true },
+        fire: true,
         elementClasses: [{ material: "linen", class: "cloth" }],
         facts: Object.entries({
           material: "linen",

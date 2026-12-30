@@ -64,7 +64,7 @@ async function yard(mode: "fire" | "water" | "storm" | "hold") {
   const elements = initialWorldElements(
     {
       entities: map.entities,
-      game: { fire: true },
+      fire: true,
       elementClasses: [{ material: "cloth", class: "cloth" }],
       facts: [
         ...facts,
@@ -472,7 +472,7 @@ it("quenches and wets another player's burning post but refuses an ordinary pour
   const water = initialWorldElements(
     {
       entities: map.entities,
-      game: { fire: true },
+      fire: true,
       elementClasses: [{ material: "cloth", class: "cloth" }],
       facts: [
         ...facts,

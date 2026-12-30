@@ -80,7 +80,7 @@ const FACTS: PlainFactRecord[] = [
   { subject: "beacon.hammer", fact: "material", status: "confirmed", value: "ash and iron" },
 ];
 
-export async function buildingSource() {
+export async function buildingSource(mode: "living" | "turn" = "living") {
   const source = await buildVisitorWorldSource();
   const { manifest, resources } = source;
   const write = async (path: string, value: unknown) => {
@@ -118,16 +118,16 @@ export async function buildingSource() {
         description: `An oak ${kind}.`,
       })),
     ],
-    game: {
-      visitors: { maximum: 2 },
-      structure: ROWS.map(([id, part, , , bears, restsOn, joinedTo]) => ({
+    ...supports(
+      mode,
+      ROWS.map(([id, part, , , bears, restsOn, joinedTo]) => ({
         id: full(id),
         part,
         bears: bears * 1000,
         ...(restsOn.length && { restsOn: restsOn.map(full) }),
         ...(joinedTo.length && { joinedTo: joinedTo.map(full) }),
       })),
-    },
+    ),
   }));
   manifest.facts = FACTS.sort((x, y) =>
     `${x.subject} ${x.fact}` < `${y.subject} ${y.fact}` ? -1 : 1,
@@ -135,9 +135,15 @@ export async function buildingSource() {
   return source;
 }
 
+function supports(mode: "living" | "turn", structure: unknown) {
+  return mode === "living"
+    ? { structure, maximumPlayers: 2 }
+    : { game: { structure, visitors: { maximum: 2 } } };
+}
+
 type Entity = Parameters<Parameters<typeof lighthouseSource>[0]>[0]["entities"][number];
 export async function chairSource(
-  game: Record<string, unknown>,
+  rules: Record<string, unknown>,
   facts: readonly PlainFactRecord[] = [],
   edit: (entity: Entity) => Entity = (entity) => entity,
   carrying = false,
@@ -147,7 +153,7 @@ export async function chairSource(
     ...policy,
     ...(carrying && { carrying: true as const }),
     entities: policy.entities.map(edit),
-    game,
+    ...rules,
     mobility: {
       ...policy.mobility!,
       archetypes: [

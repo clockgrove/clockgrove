@@ -180,10 +180,7 @@ export async function runWorldCommand(
       pursuers ||
       placementPolicy.residentRounds?.length ||
       (placementPolicy.carrying && behavior?.policy?.trading && behavior.policy.utility?.work) ||
-      ("game" in placementPolicy &&
-        placementPolicy.game &&
-        typeof placementPolicy.game === "object" &&
-        "structure" in placementPolicy.game));
+      placementPolicy.structure);
   // The world's own command settles a sealed round, whose orders are its players' acts.
   const sealed = installed?.games?.some((game) =>
     game.turns?.phases.some(({ rule }) => rule === "sealed"),

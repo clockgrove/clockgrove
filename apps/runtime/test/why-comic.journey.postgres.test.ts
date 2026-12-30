@@ -88,14 +88,12 @@ it("paints only the visitor's witnessed causes and reuses the paid strip", async
       livingOnly: true,
       allowedMedia: ["picture", "comic_strip"],
       guestMedia: ["picture", "comic_strip"],
-      game: {
-        visitors: { maximum: 4 },
-        structure: [
-          { id: chair, part: "post", bears: 30000 },
-          { id: desk, part: "panel", restsOn: [chair], bears: 20000 },
-          { id: chest, part: "panel", restsOn: [desk], bears: 0 },
-        ],
-      },
+      maximumPlayers: 4,
+      structure: [
+        { id: chair, part: "post", bears: 30000 },
+        { id: desk, part: "panel", restsOn: [chair], bears: 20000 },
+        { id: chest, part: "panel", restsOn: [desk], bears: 0 },
+      ],
     },
   });
   const join = async (name: string) => (await call("play_join", { name })).value.token;

@@ -95,7 +95,7 @@ it("pours and holds over /mcp as over HTTP, and the client reads what the fire d
       ["axe-01", "material", "straw"],
       ["hammer", "material", "brass"],
     ],
-    { fire: true },
+    { game: { fire: true } },
   );
   const { client, act, gameId, token } = await serve(source, onTestFinished);
   const [jug, bucket, lantern, rag] = ["glass", "cistern", "hammer", "axe-01"].map(
