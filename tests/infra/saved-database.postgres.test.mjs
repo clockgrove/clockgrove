@@ -80,3 +80,34 @@ it("stops a surviving server only for its own world before resume", async ({ onT
     await cluster.stop();
   }
 });
+
+it.runIf(process.platform === "linux")(
+  "discards a world when a harmless process denies inspection",
+  async ({ onTestFinished }) => {
+    const root = await mkdtemp(join(tmpdir(), "unpublished-"));
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    await mkdir(join(root, "data"));
+    // PR_SET_DUMPABLE = 4. Deny procfs inspection without needing a second user.
+    const child = spawn("python3", [
+      "-c",
+      `
+import ctypes, sys
+if ctypes.CDLL(None).prctl(4, 0, 0, 0, 0) != 0:
+    sys.exit(1)
+print("ready", flush=True)
+sys.stdin.read()
+`,
+    ]);
+    const exited = once(child, "exit");
+    try {
+      await once(child.stdout, "readable");
+      expect(child.stdout.read()?.toString()).toBe("ready\n");
+      await writeFile(join(root, "data", "postmaster.pid"), `${child.pid}\n`);
+      await discardUnpublishedWorld(root);
+      await expect(stat(root)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      child.stdin.end();
+      expect(await exited).toEqual([0, null]);
+    }
+  },
+);

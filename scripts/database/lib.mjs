@@ -256,6 +256,9 @@ async function isSavedPostmaster(pid, dataDirectory) {
       ]);
       return cwd.dev === data.dev && cwd.ino === data.ino && command.split("\0")[1] === "-D";
     } catch (error) {
+      // Another user's process can reuse the PID and deny procfs inspection.
+      if (["EACCES", "EPERM"].includes(error.code) && error.path?.startsWith(`${proc}/`))
+        return false;
       if (error.code === "ESRCH") return false;
       if (error.code === "ENOENT") {
         // A missing procfs gives no evidence that the server has exited.
