@@ -8,7 +8,7 @@ import { findEntity } from "./entity-list.js";
 import { relocated, withContents } from "./relocation.js";
 import type { WorldEntity, WorldState } from "./world.js";
 
-/** At most this many orders in a world. Decision: as many as its open trades (`MAX_OPEN_TRADES`). */
+/** At most this many orders in a world. Decision: keep the order scan bounded to 64 entries. */
 export const MAX_ORDERS = 64;
 /** At most this many of them are one player's. Decision: as many as a visitor's open offers. */
 export const MAX_PLAYER_ORDERS = 8;

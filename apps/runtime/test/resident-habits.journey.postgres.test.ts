@@ -82,6 +82,7 @@ it("learns from repeated drops and shows the reasons for a round only to witness
   await play(rest);
   expect(await steps()).toBe("0");
   await leave();
+  expect(await sql("SELECT next_process_due_at FROM clockgrove.partition_states")).toBe("170000");
   const seen = await play(rest);
   const { state } = decodeStored(
     JSON.parse(await sql(`SELECT ${storedState()} FROM clockgrove.partition_states`)),

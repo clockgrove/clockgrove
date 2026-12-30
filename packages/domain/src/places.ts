@@ -276,7 +276,7 @@ export function splitIntoPlaces(
     placeNamedBy(`policy.shops.playerOffers[${index}]`, [
       offer.actorId,
       offer.tillId,
-      "service" in offer ? offer.targetId : "receiveId" in offer ? offer.receiveId : undefined,
+      "receiveId" in offer ? offer.receiveId : undefined,
     ]);
   for (const { id, objectId, to, fastened } of state.elements?.ties ?? [])
     if (fastened) placeNamedBy(`state.elements.ties[${id}]`, [objectId, to]);
@@ -292,7 +292,7 @@ export function splitIntoPlaces(
     state.privateHoldings ||
     state.fastenings ||
     state.pursuits ||
-    state.residentRounds
+    state.residentRounds?.some((row) => row.index !== 0 || row.completedLap || row.nextAt === null)
   )
     fail("state", "a world is divided before anyone has played in it");
 
@@ -323,6 +323,7 @@ export function splitIntoPlaces(
       ...held("spatialRegions", ({ frameId }: { frameId: string }) => frame(frameId)),
       ...held("anchorGraphs", ({ frameId }: { frameId: string }) => frame(frameId)),
       entities: here(state.entities, byThing),
+      ...held("residentRounds", ({ actorId }: { actorId: string }) => thing(actorId)),
       ...held("processes", ({ processId }: { processId: string }) => processes.get(processId)),
       ...held("boundaryExchanges", ({ boundaryId }: { boundaryId: string }) =>
         exchanges.get(boundaryId),

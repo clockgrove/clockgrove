@@ -459,6 +459,84 @@ function earlyThirst(meter: ResidentNeed) {
   return meter.name === "thirst" ? { ...meter, urgent: 100, harm: 100 } : meter;
 }
 
+function localGift(kind: "water" | "ore"): PackVariant {
+  const holder = (value: unknown) => {
+    const actor = value as { components: { "clockgrove.resource": { state: object } } };
+    const resource = actor.components["clockgrove.resource"];
+    return {
+      ...actor,
+      components: {
+        ...actor.components,
+        "clockgrove.resource": { ...resource, state: { ...resource.state, kind } },
+      },
+    };
+  };
+  return {
+    expectedSeedProjectionHash:
+      kind === "ore"
+        ? "c192d696d375d0bb353e721f76c32bf7c302a77e2e8ffdb2e826777021a2c146"
+        : "321feff6d39fd5a824344131cb8b1d9c64d8718f3f7921083820c635d787784f",
+    base: "fixture/reference",
+    rewrites: {
+      "archetypes/household-water.json": holder,
+      "archetypes/water-source.json": holder,
+      "actors/household-water.json": (resource) => {
+        const actor = resource as { placement: object };
+        return {
+          ...actor,
+          placement: { ...actor.placement, space: { id: "fixture.neighborhood", version: 1 } },
+        };
+      },
+      "policies/behavior.json": (resource) => {
+        const behavior = resource as {
+          policy: { ecology: object; processes: { id: string; command: { payload: object } }[] };
+        };
+        const processes = behavior.policy.processes.map((process) =>
+          process.id === "household-water-bowl"
+            ? {
+                ...process,
+                principalId: "principal-caretaker",
+                command: { ...process.command, payload: { ...process.command.payload, kind } },
+              }
+            : process,
+        );
+        const amounts = {
+          schemaVersion: 1,
+          kinds: [
+            {
+              kind: "ore",
+              one: "nugget",
+              many: "nuggets",
+              mass: 20,
+              splits: true,
+              archetypeId: "fixture.water-source-kind@1",
+            },
+            {
+              kind: "coin",
+              one: "crown",
+              many: "crowns",
+              mass: 1,
+              splits: true,
+              archetypeId: "fixture.household-water-kind@1",
+            },
+          ],
+        };
+        return {
+          ...behavior,
+          policy: {
+            ...behavior.policy,
+            processes,
+            ...(kind === "ore" && {
+              amounts,
+              ecology: { ...behavior.policy.ecology, waterHolders: [] },
+            }),
+          },
+        };
+      },
+    },
+  };
+}
+
 const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
   // Its memories are named like minted IDs, one like the genesis command's own.
   "mirror-room+lookalikes": {
@@ -554,28 +632,8 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
       }),
     },
   },
-  "fixture/reference+local-gift": {
-    expectedSeedProjectionHash: "321feff6d39fd5a824344131cb8b1d9c64d8718f3f7921083820c635d787784f",
-    base: "fixture/reference",
-    rewrites: {
-      "actors/household-water.json": (resource) => {
-        const actor = resource as { placement: object };
-        return {
-          ...actor,
-          placement: { ...actor.placement, space: { id: "fixture.neighborhood", version: 1 } },
-        };
-      },
-      "policies/behavior.json": (resource) => {
-        const behavior = resource as { policy: { processes: { id: string }[] } };
-        const processes = behavior.policy.processes.map((process) =>
-          process.id === "household-water-bowl"
-            ? { ...process, principalId: "principal-caretaker" }
-            : process,
-        );
-        return { ...behavior, policy: { ...behavior.policy, processes } };
-      },
-    },
-  },
+  "fixture/reference+local-gift": localGift("water"),
+  "fixture/reference+ore-gift": localGift("ore"),
   "fixture/reference+north-star-learning": { ...showcaseVariant, northStarStormRules: true },
   "fixture/reference+personality": {
     base: "fixture/reference",

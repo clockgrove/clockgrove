@@ -30,8 +30,6 @@ import {
   termed,
 } from "../reading.js";
 
-import { completedService, replayWage } from "../service.js";
-
 declare module "../family.js" {
   interface VisitorFamilies {
     plots: { readonly commons: VisitorPlotAction };
@@ -319,10 +317,7 @@ export const plotsFamily: VisitorFamily<"plots"> = {
     });
   }),
   reads: ({ payload }, { behavior, world, personaId }) =>
-    (payload.action as VisitorPlotAction).kind === "plot-water" &&
-    behavior.shops?.playerOffers?.some((row) => "service" in row && row.service === "plot-water")
-      ? undefined
-      : visitorGoods(behavior, world, personaId, payload.action as VisitorPlotAction),
+    visitorGoods(behavior, world, personaId, payload.action as VisitorPlotAction),
   // Plot actions need no commons policy or role: any joined visitor may farm an open plot.
   run(act, { commons }) {
     const decision = decideVisitorPlot(
@@ -332,12 +327,7 @@ export const plotsFamily: VisitorFamily<"plots"> = {
       commons,
     );
     if (!decision.ok) return recordFact(act, decision);
-    const { fact, state } = decision;
-    const paid =
-      fact.action === "plot-water"
-        ? completedService(act, state, "plot-water", fact.plantId)
-        : decision;
-    return recordFact(act, paid.ok ? { ...paid, fact: recordedVisitorFact(fact) } : paid);
+    return recordFact(act, { ...decision, fact: recordedVisitorFact(decision.fact) });
   },
   replay: {
     [VISITOR_COMMONS]: (state, payload) =>
@@ -345,12 +335,7 @@ export const plotsFamily: VisitorFamily<"plots"> = {
         state,
         payload,
         (record) => plotFact(record) ?? helperFact(record),
-        (at, fact) =>
-          replayWage(
-            applyVisitorPlotFact(at, fact),
-            payload,
-            fact.action === "plot-water" ? fact.personaId : undefined,
-          ),
+        applyVisitorPlotFact,
       ),
   },
 };

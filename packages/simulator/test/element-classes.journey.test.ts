@@ -4,11 +4,17 @@
 //   proposal it never touches again, matches no words, and names the materials no class sorts
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { lintWorldPack, validateWorldPack } from "@clockgrove/world-pack-sdk";
+import {
+  decodeResource,
+  encodeResource,
+  lintWorldPack,
+  validateWorldPack,
+} from "@clockgrove/world-pack-sdk";
 import { expect, it, vi } from "vitest";
 import { PACK_COMMANDS } from "../cli/commands/pack.js";
 import { packPorts } from "../cli/ports.js";
 import { temporaryDirectory } from "./cli/helpers.js";
+import { type Json, sha256Hex } from "./fixtures/lamp-hall.js";
 import { lighthouseSource, writePack } from "./fixtures/winnability.js";
 
 const fact = (subject: string, value: string) => ({
@@ -20,6 +26,17 @@ const fact = (subject: string, value: string) => ({
 
 it("sorts each material once with the author's model and leaves the rest alone, saying so", async () => {
   const { manifest, resources, ...rest } = await lighthouseSource((policy) => policy);
+  const path = "policies/behavior.json";
+  const behavior = decodeResource(resources[path]!, path) as Json;
+  behavior.policy.amounts = {
+    schemaVersion: 1,
+    kinds: [],
+    materials: ["woodland moss", "ironwood", "spun starlight"].map((id) => ({ id })),
+  };
+  resources[path] = encodeResource(behavior);
+  manifest.policies.find((p: Json) => p.path === path).sha256 = await sha256Hex(resources[path]);
+  manifest.expectedSeedProjectionHash =
+    "5c59bf2bb952ae2b486141894318575d5f67541c710f80e6519485408d06c481";
   const scratch = await temporaryDirectory();
   const pack = join(scratch.path, "pack");
   await writePack(pack, { ...rest, manifest, resources });
@@ -63,13 +80,8 @@ it("sorts each material once with the author's model and leaves the rest alone, 
     vi.stubEnv("MATERIAL_SORT_URL", "https://model.example/sort");
     // The author sealed one already: the build asks about the other two, once each.
     const moss = { material: "woodland moss", status: "sealed", class: "tinder" };
-    // Sealed tinder and the model's wood proposal change the lighthouse seed projection.
-    await write({
-      facts,
-      elementClasses: [moss],
-      expectedSeedProjectionHash:
-        "b04551ac84a83da0d9b4a8f8d1b2f1b58a70c3cc1aef7d176997ab48b9e55f7f",
-    });
+    // The authored rows already decide the living projection.
+    await write({ facts, elementClasses: [moss] });
     const sorted = await build();
     expect(asked.map(({ material }) => material)).toEqual(["ironwood", "spun starlight"]);
     expect(asked[0]!.classes.map(({ name }) => name)).toEqual([

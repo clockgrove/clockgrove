@@ -781,7 +781,7 @@ function summaryOf(input: {
   for (const cause of causes)
     lines.push({
       kind: "cause",
-      text: `${cause.quantity} ${cause.kind} at ${nameOf(cause.objectId)} came from ${words(cause.cause)}${
+      text: `${cause.quantity} ${cause.unit ?? cause.kind} at ${nameOf(cause.objectId)} came from ${words(cause.cause)}${
         cause.fromObjectId === undefined ? "" : ` from ${nameOf(cause.fromObjectId)}`
       }.`,
       cites: [`event:${cause.eventId}`],

@@ -339,9 +339,11 @@ it("checks unused needs after proposed physical facts are available", async () =
   const source = await editVisitorPolicy(await chairSource({}), (policy) =>
     declare(policy, false, [need({ kind: "use", use: "hit", targetId }, "Bring the key.")]),
   );
-  source.manifest.facts = source.manifest.facts.filter(
-    (row: PlainFactRecord) =>
-      row.subject !== targetId || (row.fact !== "mass" && row.fact !== "material"),
+  const authored = source.manifest.facts.filter(
+    (row: PlainFactRecord) => row.subject !== targetId || row.fact !== "mass",
+  );
+  source.manifest.facts = authored.filter(
+    (row: PlainFactRecord) => row.subject !== targetId || row.fact !== "material",
   );
   const build = (values: Record<string, string | number>) =>
     buildWorldPack(source, {
@@ -354,18 +356,21 @@ it("checks unused needs after proposed physical facts are available", async () =
             : { kind: "failed", code: "no-answer" },
       },
     });
-  expect(await build({ mass: 6000 })).toMatchObject({
-    ok: false,
-    error: { code: "INVALID_POLICY", path: expect.stringContaining("needs[0].when.use") },
-  });
-  const built = await build({ mass: 6000, material: "oak" });
+  for (const values of [{ mass: 6000 }, { mass: 6000, material: "oak" }] as const) {
+    expect(await build(values)).toMatchObject({
+      ok: false,
+      error: { code: "INVALID_POLICY", path: expect.stringContaining("needs[0].when.use") },
+    });
+  }
+  source.manifest.facts = authored;
+  const built = await build({ mass: 6000 });
   expect(built.ok).toBe(true);
   if (built.ok)
     expect(built.value.facts).toContainEqual({
       subject: targetId,
-      fact: "material",
+      fact: "mass",
       status: "proposed",
-      value: "oak",
+      value: 6000,
     });
 });
 

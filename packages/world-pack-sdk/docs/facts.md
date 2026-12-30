@@ -7,7 +7,8 @@ Things, [bodies](../../../docs/world-and-play.md#player) and places carry plain 
 | Thing: a visitor-policy `entities[].id` | `mass` | positive integer grams |
 | | `size` | `palm`, `hand`, `armful`, `two-person`, `fixed` |
 | | `people` | integer 1 to 16: how many people it takes to [lift](../../domain/docs/people.md#lifts) |
-| | `material`, `condition`, `heldBy`, `restsOn` | a phrase |
+| | `material` | exact material id |
+| | `condition`, `heldBy`, `restsOn` | a phrase |
 | | `bears` | positive integer grams a container holds |
 | | `moves` | `carried`, `rolled` (pushed on wheels, like a cart) |
 | | `food` | a phrase: the kind of food it is |
@@ -22,9 +23,9 @@ Things, [bodies](../../../docs/world-and-play.md#player) and places carry plain 
 | | `wetness` | `dry`, `damp`, `soaked` |
 | | `heat` | `frozen`, `cold`, `warm`, `hot`, `burning`, `charred` |
 | | `capacity` | positive integer measures |
-| | `holds` | `water`, `oil`, `grain`; needs `capacity` |
+| | `holds` | a declared pour id, including `water`, `oil`, `grain` by default. Needs `capacity` |
 | | `amount` | integer measures, 0 to `capacity`; needs `holds` |
-| | `mends` | unique material kinds the body knows how to mend, kept in `MATERIAL_KINDS` order; may be empty |
+| | `mends` | unique material ids the body knows how to mend, sorted by id. May be empty |
 | | `eats` | unique `food` phrases, sorted; may be empty |
 | | `reads` | unique `script` phrases the body knows how to read, sorted; may be empty |
 | | `led` | `comes`, `balks`: how the body takes to a lead |
@@ -39,10 +40,9 @@ Things, [bodies](../../../docs/world-and-play.md#player) and places carry plain 
 In every living world [looking closely](../../kernel/docs/examining.md) tells what the observer senses of a thing, the current place or another player.
 A world with `carrying` weighs loads with these facts ([carrying](../../kernel/docs/carrying.md)).
 
-`MATERIAL_KINDS` are `loose`, `cloth`, `wood`, `bone`, `clay`, `glass`, `stone` and `metal`, softest
-first. `materialKind(phrase)` gives the hardest kind the `material` phrase names by a word ("ash and
-iron" is `metal`), or `other`. Damage, pieces and mending follow the kind
-([breakage](../../simulator/docs/breakage.md)).
+Declare [materials and pours](../../domain/docs/amounts.md) by id. Validation names each
+thing whose material is absent and each holder with an undeclared good.
+Damage, pieces and mending use the same table as surfaces, fire and water.
 
 A phrase is trimmed, nonempty, at most 120 characters and on one line. `factValue` checks a value
 and `factKind` names a fact's subject kind; the lists are exported as `THING_FACTS`, `BODY_FACTS`,
@@ -66,13 +66,12 @@ closed list a material is sorted into:
 | `hard` | sheds it | only warms |
 
 `manifest.elementClasses` is optional: entries `{ material, status, class? }`, sorted by material, one per
-`material` phrase. After the facts, `buildWorldPack` asks `ports.materialSort.sort`
+`material` id. After the facts, `buildWorldPack` asks `ports.materialSort.sort`
 (`MaterialSortPort`) once per distinct material the record lacks, within its `budget`, and records the
 answer `proposed`. An answer that is no class, or a failed call, is recorded without `class` and never
 asked again. The author confirms, changes or seals an entry as with a fact; a build never touches one.
 Without a port nothing is recorded: `WorldPackBuild.unsortedMaterials`, `pack build`'s result and the
-lint finding `MATERIAL_UNSORTED` name every material no class sorts, and the element rules leave those
-things alone. The record is hashed into the content when nonempty, carried in `WorldPackBuild.source`
+lint finding `MATERIAL_UNSORTED` name ids without a recorded class. Living play reads common and pack rows from the material table independently of this authoring record. The record is hashed into the content when nonempty, carried in `WorldPackBuild.source`
 and exposed by validation as `elementClasses`.
 
 ## The record
@@ -91,7 +90,7 @@ unknown subject at `.subject`). Validation exposes the record as `facts` when no
 ## Proposals
 
 `buildWorldPack` asks `ports.factProposal.propose` (`FactProposalPort`) once per visitor-policy
-entity then space lacking facts of its kind, with its name, description and the missing fact names,
+entity then space lacking facts of its kind, with its name, description and the missing fact names (excluding the authored `material` id),
 within the port's call `budget`. Each missing fact is recorded `proposed`, with the answer's value
 when `factValue` accepts it. A failed call records them without values; no port, or no budget left,
 records nothing. A port asks about each subject once.

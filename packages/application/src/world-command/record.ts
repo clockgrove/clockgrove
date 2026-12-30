@@ -14,7 +14,7 @@ import type {
   WorldEntity,
   WorldState,
 } from "@clockgrove/domain";
-import { personOf } from "@clockgrove/domain";
+import { createWorldState, personOf } from "@clockgrove/domain";
 import {
   type SoundHearing,
   type ThingLookup,
@@ -41,6 +41,7 @@ import { refused } from "../visitor/act.js";
 import { followed } from "../visitor/causing.js";
 import type { DamageNotice } from "../visitor/damage.js";
 import {
+  VISITOR_COMMONS,
   VISITOR_HOLDING,
   VISITOR_MOBILITY,
   VISITOR_SPEECH,
@@ -79,6 +80,10 @@ export type Settlement = Parameters<typeof settleVisitorSenses>[0];
 export interface ControlRecord {
   /** Confirmed care already applied to the state used to construct the departure cargo. */
   readonly beforeDeparture?: object;
+  readonly wages?: (
+    state: WorldState,
+    events: readonly JournalEventDraft[],
+  ) => ReturnType<typeof import("@clockgrove/kernel").payForService>;
   readonly pursuit?: PursuitAct;
   readonly clockPolicy?: TimelineClockPolicy;
   /** Where the visitor stands after the act; nowhere once they left the world. */
@@ -262,11 +267,14 @@ export function appendControl(
       )
       .reduce(recordVisitorFacts, state);
   };
-  let made = changed ?? movement?.next;
-  const following = made ? (record.following?.(recorded(made)) ?? []) : [];
-  for (const event of following)
-    events.push(draftOf(request, event.attribution, event, offset + events.length, following));
-  if (made && following.length > 0) made = followed(made, following);
+  const reconcile = (state: WorldState, after = state) => {
+    const following = record.following?.(after) ?? [];
+    for (const event of following)
+      events.push(draftOf(request, event.attribution, event, offset + events.length, following));
+    return following.length ? followed(state, following) : state;
+  };
+  const changedState = changed ?? movement?.next;
+  const made = changedState && reconcile(changedState, recorded(changedState));
   // The public receipt must not reveal who went after the visitor, or how many others heard the act.
   const eventCount = events.length;
   const hunt = record.pursuit;
@@ -303,6 +311,28 @@ export function appendControl(
       }
       lifecycle = [...lifecycle, ...lessons];
       next = followed(state, lessons);
+    }
+  }
+  if (record.wages && events.length) {
+    const paid = record.wages(next ?? recorded(locked.document.state), events);
+    if (!paid.ok) return { ...refused(paid), visitorDenial: "policy-denied" };
+    if ("wage" in paid) {
+      next = createWorldState({ ...paid.state, revision: paid.state.revision + 1n });
+      events.push(
+        followingEvent(
+          request,
+          events,
+          VISITOR_COMMONS,
+          {
+            fact: paid.wage,
+            revision: String(next.revision),
+            simulationTime: String(next.simulationTime),
+          },
+          { simulationTime: next.simulationTime, offset },
+        ),
+      );
+      // The wage can spend goods the payer still has on offer.
+      next = reconcile(next);
     }
   }
   // What the world does of itself after an act is close the life of whoever died by it, and only
