@@ -9,8 +9,11 @@ import {
 } from "./adapter.js";
 import {
   ACTOR_MAX_OUTPUT_TOKENS,
+  cacheWritePremium,
+  generationCost,
   type ModelAliasDefinition,
   type ModelRoute,
+  OPUS_5_5_PRICE,
   requestCostCeilingMicrousd,
   routeCostCeilingMicrousd,
 } from "./aliases.js";
@@ -484,9 +487,10 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
       };
     }
     const scope = `${request.attribution.tenantId}/${request.attribution.worldId}`;
+    const writeBound = cacheWriteBound(request, jsonSchema);
     const reservation = options.budget.reserve(
       scope,
-      requestCostCeilingMicrousd(alias, inputTokens),
+      requestCostCeilingMicrousd(alias, inputTokens, writeBound),
     );
     const refused = async (code: ModelFailureCode): Promise<ModelOutcome<T>> => {
       const record: ModelCallRecord = {
@@ -516,7 +520,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
     let admissionFailed: { readonly error: unknown } | undefined;
     for (const route of alias.routes) {
       if (results.length > 0 && request.admitFallback !== undefined) {
-        const reserveMicrousd = routeCostCeilingMicrousd(alias, route, inputTokens);
+        const reserveMicrousd = routeCostCeilingMicrousd(alias, route, inputTokens, writeBound);
         let admitted: boolean;
         try {
           admitted = await request.admitFallback({ routeId: route.id, reserveMicrousd });
@@ -538,6 +542,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
         jsonSchema,
         safetyIdentifier,
         inputTokens,
+        writeBound,
       );
       if (typeof result === "string") {
         fallbackRefused = result;
@@ -619,6 +624,7 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
     jsonSchema: Readonly<Record<string, unknown>> | undefined,
     safetyIdentifier: string | undefined,
     inputBound: number,
+    writeBound: number,
   ): Promise<RouteResult | "spend-cap-reached" | "unavailable"> {
     const started = now();
     const routeBreaker = breaker(route);
@@ -662,7 +668,12 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
       (options.decisionSpend || hasLocalSpend()) && route.provider === "vercel-ai-gateway"
         ? await reserveLocal(
             route.model,
-            inputBound,
+            // The local host reserves in ordinary input units at the pinned tariff.
+            inputBound +
+              Math.ceil(
+                (writeBound * cacheWritePremium(route.model, OPUS_5_5_PRICE.input)) /
+                  OPUS_5_5_PRICE.input,
+              ),
             alias.maxOutputTokens,
             options.decisionSpend,
             request.spendFor,
@@ -676,7 +687,9 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
     const controller = new AbortController();
     const abortFromOuter = () => controller.abort(outer?.reason);
     outer?.addEventListener("abort", abortFromOuter, { once: true });
+    const cache = cacheParts(request);
     const routeCall: RouteCall & LocalDispatch = {
+      ...(cache && { cache }),
       ...(local ? { [dispatch]: local[dispatch] } : {}),
       route,
       system: withPersonalDetailsRule(request.system),
@@ -782,8 +795,14 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
             inputTokens === null || outputTokens === null
               ? null
               : Math.round(
-                  inputTokens * route.priceUsdPerMTok.input +
-                    outputTokens * route.priceUsdPerMTok.output,
+                  generationCost(
+                    route.model,
+                    route.priceUsdPerMTok,
+                    inputTokens,
+                    outputTokens,
+                    finish?.cachedInputTokens ?? 0,
+                    finish?.cacheWriteInputTokens ?? 0,
+                  ),
                 ),
           reportedCostUsd: finish?.reportedCostUsd ?? null,
           responseModel: finish?.responseModel ?? null,
@@ -878,6 +897,43 @@ export function inputTokenBound(
     request.messages.reduce((sum, message) => sum + bytes(message.text) + 8, 0) +
     (jsonSchema === undefined ? 0 : bytes(JSON.stringify(jsonSchema))) +
     16
+  );
+}
+
+// Keep replay's system and governed prompt intact. Only the provider sees the reordered blocks.
+function cacheParts(request: Pick<ModelRequest, "system" | "messages">) {
+  const first = request.messages[0];
+  const mark = first?.cachePrefix;
+  if (
+    first?.role !== "user" ||
+    !mark ||
+    mark.text <= 0 ||
+    mark.text >= first.text.length ||
+    mark.system <= 0 ||
+    mark.system > request.system.length
+  )
+    return undefined;
+  return {
+    instructions: withPersonalDetailsRule(request.system.slice(0, mark.system)),
+    suffix: request.system.slice(mark.system),
+    end: mark.text,
+  };
+}
+
+/** Cold writes can include the structured output schema and system text before the mark. */
+export function cacheWriteBound(
+  request: Pick<ModelRequest, "system" | "messages">,
+  jsonSchema?: Readonly<Record<string, unknown>>,
+) {
+  const first = request.messages[0];
+  const cache = cacheParts(request);
+  if (!cache || !first) return 0;
+  return inputTokenBound(
+    {
+      system: cache.instructions,
+      messages: [{ role: "user", text: first.text.slice(0, cache.end) }],
+    },
+    jsonSchema,
   );
 }
 

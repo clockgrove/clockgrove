@@ -29,7 +29,7 @@ export interface ModelAliasDefinition {
 
 /** The most the alias's bounds allow any route to cost: the worst case at the input limit. */
 export function costCeilingMicrousd(alias: ModelAliasDefinition): number {
-  return requestCostCeilingMicrousd(alias, alias.maxInputTokens);
+  return requestCostCeilingMicrousd(alias, alias.maxInputTokens, alias.maxInputTokens);
 }
 
 /**
@@ -39,9 +39,12 @@ export function costCeilingMicrousd(alias: ModelAliasDefinition): number {
 export function requestCostCeilingMicrousd(
   alias: ModelAliasDefinition,
   inputTokens: number,
+  cacheWrites = 0,
 ): number {
   return Math.max(
-    ...alias.routes.map((route) => routeCostCeilingMicrousd(alias, route, inputTokens)),
+    ...alias.routes.map((route) =>
+      routeCostCeilingMicrousd(alias, route, inputTokens, cacheWrites),
+    ),
   );
 }
 
@@ -50,9 +53,12 @@ export function routeCostCeilingMicrousd(
   alias: ModelAliasDefinition,
   route: ModelRoute,
   inputTokens: number,
+  cacheWrites = 0,
 ): number {
   return (
-    inputTokens * route.priceUsdPerMTok.input + alias.maxOutputTokens * route.priceUsdPerMTok.output
+    inputTokens * route.priceUsdPerMTok.input +
+    cacheWrites * cacheWritePremium(route.model, route.priceUsdPerMTok.input) +
+    alias.maxOutputTokens * route.priceUsdPerMTok.output
   );
 }
 
@@ -148,3 +154,26 @@ export function productionAliases(
 }
 
 export const PRODUCTION_ALIASES = productionAliases("actor.conversation", "actor.pilot");
+
+// Standard five-minute writes and reads, USD per million tokens.
+// https://platform.claude.com/docs/en/models/opus-5-5/overview
+function opus55(model: string) {
+  return model === "anthropic/claude-opus-5.5" || model === "claude-opus-5-5";
+}
+
+export function cacheWritePremium(model: string, input: number) {
+  return opus55(model) ? Math.max(0, 5 - input) : 0;
+}
+
+export function generationCost(
+  model: string,
+  price: ModelRoute["priceUsdPerMTok"],
+  input: number,
+  output: number,
+  reads = 0,
+  writes = 0,
+) {
+  const regular = input * price.input + output * price.output;
+  if (!opus55(model) || reads + writes > input) return regular;
+  return (input - reads - writes) * price.input + reads * 0.2 + writes * 5 + output * price.output;
+}
