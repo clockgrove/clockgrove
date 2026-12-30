@@ -3,11 +3,18 @@ import {
   decodeCanonicalNode,
   decodeStateRows,
   type EncodedPartitionState,
+  encodePartitionRows,
   encodePartitionState,
+  encodeStateDocument,
   plainValue,
 } from "@clockgrove/application";
 import type { WorldEntity, WorldState } from "@clockgrove/domain";
-import { WORLD_HEADER_KEY, WORLD_HEADER_TABLE, worldValueFromRows } from "@clockgrove/kernel";
+import {
+  recordedFingerprints,
+  WORLD_HEADER_KEY,
+  WORLD_HEADER_TABLE,
+  worldValueFromRows,
+} from "@clockgrove/kernel";
 import { advanceCommand, kernelModel, type TestWorld } from "./world-fixture.js";
 
 /**
@@ -97,6 +104,46 @@ export function grownWorld(
     entities: arrange([...born.entities.map((e) => (e.objectId === LAMP ? lamp : e)), ...far]),
   };
   return { state, stored: encodePartitionState({ state, schedules, randomState: random }) };
+}
+
+/** A world whose movable things are all materials, stored as before materials had rows of their own. */
+export function withMaterials(world: TestWorld, grown: WorldState) {
+  const { schedules, random: randomState } = kernelModel(world);
+  const ids = grown.entities.flatMap((e) => (e.physics?.movable ? [e.objectId] : [])).sort();
+  const elements: NonNullable<WorldState["elements"]> = {
+    ...{ integratedAt: grown.simulationTime, intervalMs: 600_000n, fire: true },
+    ...{ covered: [], water: [], spilled: [] },
+    fuels: ids.map((id) => ({
+      id,
+      material: "wood",
+      sealed: [],
+      declared: true,
+      unburnable: false,
+    })),
+    things: Object.fromEntries(ids.map((id) => [id, { wetness: "dry", heat: "cold" }])),
+    masses: ids.map((id) => [id, 5]),
+  };
+  const state: WorldState = { ...grown, elements };
+  const { header, rows } = encodePartitionRows(state);
+  const {
+    state: rest,
+    rowed,
+    ordered,
+  } = header as Record<"rowed" | "ordered", string[]> & {
+    state: object;
+  };
+  const kept = (table: string) => !["fuel", "reading", "mass"].includes(table);
+  const older = { state: { ...rest, elements }, rowed: rowed.filter(kept), ordered };
+  const stored: EncodedPartitionState = Object.assign(
+    encodeStateDocument(older, { schedules, randomState }),
+    {
+      revision: state.revision,
+      simulationTime: state.simulationTime,
+      stateHash: recordedFingerprints(state)[1]!,
+      rows: rows.filter(({ table }) => kept(table)),
+    },
+  );
+  return { state, stored, materials: ids.length };
 }
 
 /** `principal` settling the lamp at `x`, against the partition at `revision`. */

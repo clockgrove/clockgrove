@@ -6,7 +6,8 @@ import {
   canonicalDocument,
   createScheduleQueue,
   RowStoreError,
-  recordedHouseholdFingerprint,
+  recordedFingerprints,
+  rowedTables,
   sha256Hex,
   WORLD_HEADER_KEY,
   WORLD_HEADER_TABLE,
@@ -35,6 +36,8 @@ export interface PartitionStateDocument {
   readonly state: WorldState;
   readonly schedules: ScheduleQueue<WorldScheduledPayload>;
   readonly randomState: string;
+  /** The tables this state's rows go to that its stored form keeps in the header: an older layout. */
+  readonly unstored?: readonly string[];
 }
 
 /** One scheduled occurrence as stored: its indexed fields and the typed canonical node of the item. */
@@ -130,7 +133,8 @@ export function legacyWorldStateHash(state: WorldState): string {
 export function worldStateHashMatches(state: WorldState, recorded: string): boolean {
   return (
     worldStateHash(state) === recorded ||
-    (state.lifecycle !== undefined && recordedHouseholdFingerprint(state) === recorded) ||
+    ((state.lifecycle ?? state.elements) !== undefined &&
+      recordedFingerprints(state).includes(recorded)) ||
     previousWorldStateHash(state) === recorded ||
     (state.scriptedCognition !== undefined && legacyWorldStateHash(state) === recorded)
   );
@@ -443,7 +447,9 @@ export function decodeStoredPartitionDocument(stored: Omit<EncodedPartitionState
     throw error;
   }
   verifyDecodedState(state, stored);
-  return { state, randomState, schedulesHash };
+  const rowed = body.rowed as readonly string[];
+  const unstored = rowedTables(state).filter((table) => !rowed.includes(table));
+  return { state, randomState, schedulesHash, ...(unstored.length && { unstored }) };
 }
 
 /**
@@ -466,7 +472,7 @@ export function resumePartitionState(
   rows: readonly EncodedScheduleItem[],
   cognition?: EncodedPartitionCognition,
 ): PartitionStateDocument {
-  const { state, randomState, schedulesHash } = decoded;
+  const { state, randomState, schedulesHash, unstored } = decoded;
   const legacy = state.scriptedCognition !== undefined;
   let schedules: ScheduleQueue<WorldScheduledPayload>;
   try {
@@ -482,6 +488,7 @@ export function resumePartitionState(
     state: legacy ? state : joinPartitionCognition(state, cognition),
     schedules: plainValue(schedules) as ScheduleQueue<WorldScheduledPayload>,
     randomState,
+    ...(unstored && { unstored }),
   };
 }
 
