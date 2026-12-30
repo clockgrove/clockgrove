@@ -21,7 +21,9 @@ import {
   type VisitorOffer,
   visitorsOf,
 } from "../../application/src/index.js";
+import { stanceLines, stancesOnMessage } from "../../application/src/stances.js";
 import type { VisitorWordsMenu } from "../../application/src/visitor/families/attempting.js";
+import { executeStanceAnswer } from "../../application/src/world-command/stance-answer.js";
 import {
   constructActorAddress,
   decodeActorTargetBinding,
@@ -32,10 +34,12 @@ import {
 import {
   GUEST_PLAYER_ROLES,
   gameFactOf,
+  isCharacter,
   personaHolder,
   visitorKey,
+  type WorldBehaviorPack,
 } from "../../domain/src/index.js";
-import { knownTo, perceptionPolicyOf } from "../../kernel/src/index.js";
+import { knownTo, perceptionPolicyOf, visitorDark } from "../../kernel/src/index.js";
 import {
   readableSdkSource,
   readPackDirectory,
@@ -73,6 +77,11 @@ export interface Position {
   /** Awards in this command and its due work. Ended games retain only totals. */
   awards: readonly { gameId: string; points: string }[];
 }
+
+const economies = new WeakMap<object, WorldBehaviorPack["policy"]>();
+
+/** The behavior installed beside a played visitor policy: its shops and trading. */
+export const economyOf = (policy: object) => economies.get(policy);
 
 export function person(player: number, position: Position) {
   return {
@@ -147,6 +156,7 @@ export function seededPlayWorld(
     liftSeals && parsed.fastenings
       ? { ...parsed, fastenings: parsed.fastenings.map(({ sealed, ...item }) => item) }
       : parsed;
+  economies.set(policy, behavior.policy);
   const { state, randomState, schedules } = script?.arrival?.document ?? bundle;
   const own = !pack.clockPolicy.time || pack.clockPolicy.time === "own";
   const initialClock = createTimelineClockPolicy(
@@ -202,6 +212,13 @@ export function seededPlayWorld(
     inspect?: (offers: readonly VisitorOffer[]) => void,
     feedback?: Feedback,
   ) {
+    // A walk can only say a password its player has learned.
+    if (!feedback && words.size && "text" in payload) {
+      const known = remember({ ...before }, player, words, []);
+      const unlearned = new Set([...words].filter((word) => !known.has(word)));
+      if (remember({}, player, unlearned, [String(payload.text)]).size)
+        return { refusal: "unlearned-word" } as const;
+    }
     const identity = person(player, before);
     const memberships = new Map(before.seating.map((s) => [s.persona, s.roles]));
     const knowledge: Pick<Position, "words" | "accounts"> = {
@@ -263,6 +280,9 @@ export function seededPlayWorld(
       },
     });
     let deedHappened = true;
+    const listener = type === "visitor.say" && "actorId" in payload && String(payload.actorId);
+    let addressed = false;
+    let stanceWords: string | undefined;
     let defaultedGame: string | undefined;
     const awards: { gameId: string; points: string }[] = [];
     const rules = pack.rules.length
@@ -282,7 +302,11 @@ export function seededPlayWorld(
         )
       : undefined;
     // Rule transitions, resident trials and script undo need immutable positions.
-    const snapshot = !!script || !!rules || policy.games?.some((game) => game.turns?.characters);
+    const snapshot =
+      !!script ||
+      !!rules ||
+      !!policy.residentDecisions?.length ||
+      policy.games?.some((game) => game.turns?.characters);
     let live = new LivePartition(before.document);
     let clock = before.clock;
     let continuation: LockedPartitionState["continuation"];
@@ -301,7 +325,16 @@ export function seededPlayWorld(
                 .filter(isPlaced)
                 .filter((body) => body.spaceId === here && body.personaId !== identity.personaId)
                 .map(({ personaId: id }) => ({ id, name: id })),
-              residents: [],
+              residents:
+                here &&
+                !visitorDark(policy, here, before.document.state, sensesOf(visitors, identity))
+                  ? before.document.state.entities
+                      .filter((e) => isCharacter(e) && e.spaceId === here)
+                      .flatMap((e) => {
+                        const item = policy.entities.find((one) => one.id === e.objectId);
+                        return item && !item.discoverBy ? [{ id: item.id, name: item.name }] : [];
+                      })
+                  : [],
               passed: [],
             },
           },
@@ -421,6 +454,10 @@ export function seededPlayWorld(
                     : undefined,
                 );
               const { type, payload } = event;
+              if (type === "social.answered")
+                stanceWords = stanceLines({ events: [event] } as never);
+              if (payload && typeof payload === "object" && "witnesses" in payload)
+                addressed ||= (payload.witnesses as unknown[]).includes(listener);
               if (
                 type !== VISITOR_COMMONS ||
                 !payload ||
@@ -434,7 +471,8 @@ export function seededPlayWorld(
                 deedHappened = fact.happens;
                 if (fact.source === "fair-default") defaultedGame = fact.gameId;
               }
-              if (fact?.action === "game-points")
+              // A resident's points are no evidence that a player can earn them.
+              if (fact?.action === "game-points" && fact.principalId !== "game-character")
                 awards.push({ gameId: fact.gameId, points: fact.points });
             }
           }
@@ -505,6 +543,40 @@ export function seededPlayWorld(
         ...(result.value.sounds ?? []),
         ...(result.value.elementOutcomes ?? []),
       );
+    // An addressed resident answers by the pack's stances. No model is ever asked.
+    if (addressed && listener && "text" in payload) {
+      const actorId = listener;
+      const { heard } = stancesOnMessage(
+        behavior!.policy.stances,
+        [],
+        actorId,
+        String(payload.text),
+      );
+      if (heard) {
+        await executeStanceAnswer(
+          {
+            authorization: {
+              tenantId,
+              privacyCeiling,
+              principalId: decodeOpaqueId(`system:world:${worldId}`, "PrincipalId"),
+            },
+            target,
+            route,
+          },
+          {
+            actorId,
+            speaker: { principalId: identity.principalId, personaId: identity.personaId },
+            heard,
+            sessionId: "play",
+            messageId: id,
+            silent: false,
+          },
+          true,
+          runtime,
+        );
+        if (stanceWords) feedback?.messages.push(stanceWords);
+      }
+    }
     const through =
       own && result.value.nextFreeAt ? BigInt(result.value.nextFreeAt) : clock.simulationAnchor;
     const due = await advanceDueWork(
@@ -576,6 +648,7 @@ export function seededPlayWorld(
   // Save the visible choice across routes, but submit the current menu's exact payload.
   function routeOffer(offer: VisitorOffer): VisitorOffer {
     const { kind, help, objectId } = offer.act;
+    if (kind === "talk") return { ...offer, payload: { ...offer.payload, actorId: offer.act.to } };
     // The route matches the same visible terms in a fresh world. Only the
     // current menu's command payload carries that world's stock tag.
     if (kind === "shop-buy") {
@@ -659,6 +732,8 @@ export function seededPlayWorld(
             ...offers,
             ...offers.flatMap((offer) => {
               if (offer.whole !== "text" || !["say", "whisper"].includes(offer.act.kind)) return [];
+              const { recipient } = offer.payload;
+              if (recipient && (recipient as { kind: string }).kind !== "persona") return [];
               const { whole, ...spoken } = offer;
               return [...known].map((text) => ({
                 ...spoken,

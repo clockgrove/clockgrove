@@ -1303,7 +1303,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
         // Visitors' acts and clock changes are journaled too, though no rule can await them.
         if (
           start.on === "event" &&
-          !/^(visitor\..+|ClockPolicyChanged)$/u.test(start.type) &&
+          !/^(visitor\..+|Visitor.+|ClockPolicyChanged)$/u.test(start.type) &&
           ports.eventCatalog?.includes(start.type) === false
         )
           conflicts.report(

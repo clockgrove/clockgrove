@@ -1,8 +1,17 @@
+/** A number, the player's own words, or one or more of the listed values. */
+export type Asked = "amount" | "words" | readonly string[];
 export interface Act {
   readonly kind: string;
   readonly says: string;
   readonly terms: Readonly<Record<string, string | number>>;
+  /** What to add to `terms` before the act can be made. */
+  readonly asks?: Readonly<Record<string, Asked>>;
 }
+/** An act by value: its terms beside its kind, or an offered act with its terms filled in. */
+export type ActInput =
+  | string
+  | Act
+  | { readonly kind: string; readonly terms?: object; readonly [term: string]: unknown };
 export interface Step {
   readonly time: bigint;
   readonly place?: { readonly name: string; readonly description: string };
@@ -26,7 +35,9 @@ export interface Options {
 }
 export interface Game {
   readonly current: Step;
-  act(input: Act | string, choices?: Options["choices"]): Promise<Step>;
+  /** The walk to `current`, as `clockgrove pack walkthrough --steps` takes it. */
+  readonly steps: readonly object[];
+  act(input: ActInput, choices?: Options["choices"]): Promise<Step>;
   undo(): Promise<Step>;
   startOver(): Step;
 }

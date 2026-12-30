@@ -425,11 +425,11 @@ async function check(
     }
   }
   let attempts = 0;
-  /** Oldest first, except that a search for one win goes on from the most points earned. */
+  /** Oldest first. Half-way to its limit, a search for one win turns to the most points earned. */
   function* unexplored() {
     while (pending.size) {
       let [next] = pending.keys();
-      if (witness)
+      if (witness && visits.length >= limit / 2)
         for (const index of pending.keys())
           if (visits[index]!.awarded.length > visits[next!]!.awarded.length) next = index;
       yield [next!, pending.get(next!)!] as const;

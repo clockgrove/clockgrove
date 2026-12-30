@@ -1,9 +1,9 @@
 // test-tier: 1 (30s)
 // test-reason: Installs the standalone toolchain and starts living games
 // test-seconds: 23
-// test-claim: An installed typed script plays the guide, sees refusals, scores and witnessed choices, rewinds and plays opening, own-time and passive packs.
+// test-claim: An installed typed script plays the guide, sees refusals, scores and witnessed choices, speaks to residents, waits, rewinds, plays opening, own-time and passive packs, and replays its steps.
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { it, onTestFinished } from "vitest";
@@ -57,7 +57,60 @@ it("plays the guide and living variants from the installed module", async () => 
     const path = "policies/visitors.json";
     return (decodeResource(tower.resources[path]!, path) as Json).games;
   }
+  const behavior = "policies/behavior.json";
+  const mind = decodeResource(hall.resources[behavior]!, behavior) as Json;
+  const says = (line: string, ...claims: string[]) => ({ says: line, claims });
+  mind.policy.stances = {
+    schemaVersion: 1,
+    subjects: [
+      {
+        id: "song",
+        asked: ["the song"],
+        facts: [
+          {
+            id: "song",
+            claims: [
+              { id: "old", says: "It is old.", heard: ["old"], true: true },
+              { id: "new", says: "It is new.", heard: ["new"] },
+            ],
+          },
+        ],
+      },
+    ],
+    characters: [
+      {
+        actorId: "beacon.master",
+        believes: ["old"],
+        subjects: [
+          {
+            subject: "song",
+            stance: "tell",
+            tell: says("It is an old one.", "old"),
+            closed: says("Not now."),
+          },
+        ],
+      },
+    ],
+  };
+  hall.resources[behavior] = encodeResource(mind);
+  hall.manifest.policies.find((p: Json) => p.path === behavior).sha256 = await sha256Hex(
+    hall.resources[behavior],
+  );
   await writePack(join(cwd, "hall"), hall);
+  const worlds = join(import.meta.dirname, "../../../examples/world-packs");
+  await cp(join(worlds, "bellwater"), join(cwd, "bellwater"), { recursive: true });
+  await writePack(
+    join(cwd, "shared"),
+    await editVisitorPolicy(await lighthouseGameSource("tower"), (p) => ({
+      ...p,
+      maximumPlayers: 2,
+      games: p.games?.map((game) => ({
+        ...game,
+        players: { ...game.players, min: 2, max: 2 },
+        start: { on: "players" as const },
+      })),
+    })),
+  );
   for (const mode of ["opening", "own", "passive"]) {
     const source = await lighthouseGameSource("tower");
     const { manifest, resources } = source;
@@ -107,6 +160,7 @@ it("plays the guide and living variants from the installed module", async () => 
     join(cwd, "variants.mjs"),
     `
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { play } from "clockgrove/play";
 const game = await play("./hall");
 const first = game.current;
@@ -143,6 +197,37 @@ const struck = await game.act(strike);
 assert.equal(struck.refusal, undefined);
 assert.ok(struck.time > holding.time);
 assert.equal(await game.undo(), holding);
+await assert.rejects(play("./shared"), /needs 2 players/);
+const cave = await play("./bellwater");
+await cave.act({ kind: "move", exit: "mouth" });
+const mouth = cave.current;
+const wait = mouth.acts.find(a => a.kind === "wait" && a.asks);
+assert.deepEqual(wait.asks, { minutes: "amount" });
+assert.equal((await cave.act(wait)).refusal.code, "needs-terms");
+for (const input of ["wait 5 minutes", "wait 5", { ...wait, terms: { ...wait.terms, minutes: 5 } }, { kind: "wait", minutes: 5 }]) {
+  assert.equal((await cave.act(input)).time, mouth.time + 300000n);
+  assert.deepEqual(cave.steps.at(-1), { player: 1, kind: "offer", act: { kind: "wait", minutes: 5 } });
+  await cave.undo();
+}
+const absent = { code: "unavailable", reason: "That object is unavailable here." };
+for (const input of ["take lantern", "pick up the lantern", { kind: "pickup", objectId: "bellwater.lantern" }])
+  assert.deepEqual((await cave.act(input)).refusal, absent);
+assert.equal((await cave.act("whisper hermit hello")).refusal.code, "absent");
+assert.equal((await cave.act({ kind: "nonsense" })).refusal.code, "not-understood");
+assert.equal(cave.steps.length, 1);
+game.startOver();
+const copied = JSON.parse(JSON.stringify(first.acts.find(a => a.terms.objectId === "beacon.hammer" && a.kind === "pickup")));
+const name = copied.says.replace("pick up ", "");
+for (const input of [copied, "take the " + name, "pick up " + name, { kind: "pickup", objectId: "beacon.hammer" }]) {
+  assert.equal((await game.act(input)).refusal, undefined);
+  assert.deepEqual(game.steps, [{ player: 1, kind: "pickup", objectId: "beacon.hammer" }]);
+  assert.equal((await game.act("examine the " + name)).refusal, undefined);
+  game.startOver();
+  assert.deepEqual(game.steps, []);
+}
+assert.ok((await game.act("ask the keeper What is the song?")).messages.includes("It is an old one."));
+assert.equal((await game.act("whisper keeper Hello")).refusal, undefined);
+game.startOver();
 for (const mode of ["opening", "own", "passive"]) {
   const climb = await play("./" + mode);
   assert.equal(climb.current.time, mode === "opening" ? 106000n : 100000n);
@@ -154,7 +239,14 @@ for (const mode of ["opening", "own", "passive"]) {
   assert.equal(win.score, 2);
   assert.equal(win.ending.id, "tower");
   assert.equal(win.ending.how, "Visit the gallery and lantern room.");
+  assert.deepEqual(climb.steps, [{ player: 1, kind: "move", exit: "north" }, { player: 1, kind: "move", exit: "up" }]);
+  if (mode === "passive") {
+    const args = ["pack", "walkthrough", "--pack", "./lighthouse", "--game", "climb", "--steps", JSON.stringify(climb.steps)];
+    const replay = JSON.parse(execFileSync("node_modules/.bin/clockgrove", args, { encoding: "utf8" }));
+    assert.equal(replay.result.ending, "tower");
+  }
   assert.equal((await climb.undo()).score, 1);
+  assert.equal(climb.steps.length, 1);
   const back = await climb.undo();
   assert.equal(back.score, 1);
   assert.deepEqual(back.points, gallery.points);
