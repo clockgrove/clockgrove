@@ -15,12 +15,12 @@ it("answers every act in order and stops at the first refusal", async ({ onTestF
   await call("shared_say", { token: other.token, text: "Safe travels." });
   const there = await sequence(go("north"), go("up"));
   expect(there.value).toEqual(there.structured);
-  const words = there.value.results[0].items.find((item: { text: string }) =>
-    item.text.includes("Safe travels."),
+  const words = there.value.results[0].items.find(
+    (item: { category: string }) => item.category === "say",
   );
   expect(words.eventIds).toEqual([expect.stringMatching(/^perceived:[a-f0-9]{64}$/u)]);
   const opened = await call("shared_open", { token, eventIds: words.eventIds });
-  expect(opened.value.events).toMatchObject([{ eventId: words.eventIds[0], text: words.text }]);
+  expect(opened.value.events).toMatchObject([{ eventId: words.eventIds[0], speech: words.speech }]);
   expect(there.structured).toMatchObject({
     results: [
       {

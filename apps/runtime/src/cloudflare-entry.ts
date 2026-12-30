@@ -5312,104 +5312,98 @@ const verifyTicketCaller =
     connectionTicketCaller(env.RUNTIME_SIGNING_SECRET ?? "", ticket);
 
 export default {
-  fetch: withGuestCitations(
-    async (request: Request, env: RuntimeEnvironment): Promise<Response> => {
-      runsBesideDatabase();
-      const url = new URL(request.url);
-      const games = env.PRIVATE_GAME_DO;
-      // A caller with no credential plays as a guest; a preflight is answered by CORS below.
-      const guestMcp =
-        url.pathname === "/mcp" &&
-        request.method !== "OPTIONS" &&
-        !request.headers.has("authorization");
-      // A world with no private games (no visitor policy) still refuses guest shared play plainly.
-      const guestGames =
-        games !== undefined && Boolean((env as GuestEnvironment).PRIVATE_GAME_DEFINITION);
-      // Defer the guest budget to the object that verifies the credential.
-      if (isVisitorRoute(url.pathname)) {
-        return (async () => {
-          const refused = refusePlainHttp(request, env);
-          if (refused !== undefined) return refused;
-          const admitted = await admitPrivateGameRequest(request, env, verifyCaller(env));
-          if (admitted instanceof Response) return admitted;
-          return serveVisitors(
-            admitted,
-            env,
-            games && ((digest) => ownerObject(env, games, digest)),
-          );
-        })();
-      }
-      return withRequestTrace(
-        request,
-        async () =>
-          refusePlainHttp(request, env) ??
-          withCors(request, clientOrigins(env.CLIENT_ORIGINS), async () => {
-            const today = async (inner: Request) =>
-              (await admitRequest(
-                inner,
-                env,
-                verifyCaller(env, guestIssuer(env)),
-                verifyTicketCaller(env),
-              )) ?? runtimeFetch(inner, env);
-            if (request.method === "POST" && url.pathname === MEDIA_OWNER_ROUTE) {
-              const refused = await admitRequest(request, env);
-              if (refused) return refused;
-              const ports = mediaGonePorts(env);
-              if (!ports) return Response.json({ error: "unavailable" }, { status: 503 });
-              return answerMediaOwner(request, env.PLAYER_MEDIA_OWNER, ports.sql, (item) =>
-                finishDue(ports, item),
-              );
-            }
-            if (!guestMcp) return today(request);
-            if (!guestGames || games === undefined) {
-              // Admitted first, as every request is, and charged once: only a shared_* call is
-              // answered here, with the world's refusal; anything else is handed back unchanged to
-              // today's path and its challenge.
-              const refused = await admitRequest(
-                request,
-                env,
-                verifyCaller(env),
-                verifyTicketCaller(env),
-              );
-              if (refused !== undefined) return refused;
-              const guest = await handleGuestMcpRequest(request, {
-                ownOrigin: env.RUNTIME_ORIGIN ?? url.origin,
-                clientOrigins: clientOrigins(env.CLIENT_ORIGINS),
-              });
-              return guest instanceof Response ? guest : runtimeFetch(guest, env);
-            }
-            // Charged here once for the whole exchange, an owner tool's fallback included.
-            const admitted = await admitPrivateGameRequest(request, env, verifyCaller(env));
-            if (admitted instanceof Response) return admitted;
-            const guest = await handleGuestMcpRequest(admitted, {
-              games: (inner) => {
-                const headers = new Headers(inner.headers);
-                headers.set(ADMITTED_HEADER, "1");
-                return serveVisitors(new Request(inner, { headers }), env, (digest) =>
-                  ownerObject(env, games, digest),
-                );
-              },
-              // Shared play's runtime calls, admitted above with the rest of the exchange; each
-              // shared call is charged to the guest's own MCP budgets too.
-              runtime: (inner) => runtimeFetch(inner, env),
-              retrySecret: env.RUNTIME_SIGNING_SECRET,
-              newsKeys: newsKeys(env),
-              charge: guestMcpCharge(env),
-              gazette: guestGazette(env),
-              citations: guestCitations(env),
-              apps: mcpApps(env.MCP_APPS, env.ASSETS_BUCKET),
+  fetch: withGuestCitations(async (request: Request, env: RuntimeEnvironment) => {
+    runsBesideDatabase();
+    const url = new URL(request.url);
+    const games = env.PRIVATE_GAME_DO;
+    // A caller with no credential plays as a guest; a preflight is answered by CORS below.
+    const guestMcp =
+      url.pathname === "/mcp" &&
+      request.method !== "OPTIONS" &&
+      !request.headers.has("authorization");
+    // A world with no private games (no visitor policy) still refuses guest shared play plainly.
+    const guestGames =
+      games !== undefined && Boolean((env as GuestEnvironment).PRIVATE_GAME_DEFINITION);
+    // Defer the guest budget to the object that verifies the credential.
+    if (isVisitorRoute(url.pathname)) {
+      return (async () => {
+        const refused = refusePlainHttp(request, env);
+        if (refused !== undefined) return refused;
+        const admitted = await admitPrivateGameRequest(request, env, verifyCaller(env));
+        if (admitted instanceof Response) return admitted;
+        return serveVisitors(admitted, env, games && ((digest) => ownerObject(env, games, digest)));
+      })();
+    }
+    return withRequestTrace(
+      request,
+      async () =>
+        refusePlainHttp(request, env) ??
+        withCors(request, clientOrigins(env.CLIENT_ORIGINS), async () => {
+          const today = async (inner: Request) =>
+            (await admitRequest(
+              inner,
+              env,
+              verifyCaller(env, guestIssuer(env)),
+              verifyTicketCaller(env),
+            )) ?? runtimeFetch(inner, env);
+          if (request.method === "POST" && url.pathname === MEDIA_OWNER_ROUTE) {
+            const refused = await admitRequest(request, env);
+            if (refused) return refused;
+            const ports = mediaGonePorts(env);
+            if (!ports) return Response.json({ error: "unavailable" }, { status: 503 });
+            return answerMediaOwner(request, env.PLAYER_MEDIA_OWNER, ports.sql, (item) =>
+              finishDue(ports, item),
+            );
+          }
+          if (!guestMcp) return today(request);
+          if (!guestGames || games === undefined) {
+            // Admitted first, as every request is, and charged once: only a shared_* call is
+            // answered here, with the world's refusal; anything else is handed back unchanged to
+            // today's path and its challenge.
+            const refused = await admitRequest(
+              request,
+              env,
+              verifyCaller(env),
+              verifyTicketCaller(env),
+            );
+            if (refused !== undefined) return refused;
+            const guest = await handleGuestMcpRequest(request, {
               ownOrigin: env.RUNTIME_ORIGIN ?? url.origin,
               clientOrigins: clientOrigins(env.CLIENT_ORIGINS),
             });
-            if (guest instanceof Response) return guest;
-            // Not a guest call: today's path answers it (its challenge), already admitted above.
-            const headers = new Headers(guest.headers);
-            headers.delete(ADMITTED_HEADER);
-            return runtimeFetch(new Request(guest, { headers }), env);
-          }),
-      );
-    },
-  ),
+            return guest instanceof Response ? guest : runtimeFetch(guest, env);
+          }
+          // Charged here once for the whole exchange, an owner tool's fallback included.
+          const admitted = await admitPrivateGameRequest(request, env, verifyCaller(env));
+          if (admitted instanceof Response) return admitted;
+          const guest = await handleGuestMcpRequest(admitted, {
+            games: (inner) => {
+              const headers = new Headers(inner.headers);
+              headers.set(ADMITTED_HEADER, "1");
+              return serveVisitors(new Request(inner, { headers }), env, (digest) =>
+                ownerObject(env, games, digest),
+              );
+            },
+            // Shared play's runtime calls, admitted above with the rest of the exchange; each
+            // shared call is charged to the guest's own MCP budgets too.
+            runtime: (inner) => runtimeFetch(inner, env),
+            retrySecret: env.RUNTIME_SIGNING_SECRET,
+            newsKeys: newsKeys(env),
+            charge: guestMcpCharge(env),
+            gazette: guestGazette(env),
+            citations: guestCitations(env),
+            apps: mcpApps(env.MCP_APPS, env.ASSETS_BUCKET),
+            ownOrigin: env.RUNTIME_ORIGIN ?? url.origin,
+            clientOrigins: clientOrigins(env.CLIENT_ORIGINS),
+          });
+          if (guest instanceof Response) return guest;
+          // Not a guest call: today's path answers it (its challenge), already admitted above.
+          const headers = new Headers(guest.headers);
+          headers.delete(ADMITTED_HEADER);
+          return runtimeFetch(new Request(guest, { headers }), env);
+        }),
+    );
+  }),
   async queue(batch: MessageBatch, env: RuntimeEnvironment): Promise<void> {
     const names = [
       env.WORLD_REACTIONS_QUEUE_NAME,
