@@ -11,6 +11,8 @@ A **scene** projects one timeline’s space via snapshot and ordered patches. On
 
 To view a [historical fork](timelines.md#opening-an-earlier-point), pass the scope
 returned by `WorldClient.forkAt` to a new connection. The live socket keeps its original scope.
+Use the live scope and the returned `timelineId` as `branchTimelineId` in
+`WorldClient.closeCopy` to archive the copy and release its slot.
 
 ## Value conventions
 

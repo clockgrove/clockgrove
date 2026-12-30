@@ -356,6 +356,7 @@ function settlementResult(
 }
 
 type ObservationEndpoint =
+  | "/v1/runtime/previews/close"
   | "/v1/runtime/previews/fork"
   | "/v1/runtime/residents/beliefs"
   | "/v1/runtime/residents/history"
@@ -955,6 +956,33 @@ export class WorldClient {
       )
         throw new ApiRefusal(403, undefined, trace.traceId);
       return branch;
+    });
+  }
+
+  /** Archive a copy using the current owner's live scope. */
+  closeCopy(
+    credential: CredentialProvider,
+    request: BrowserScope & { readonly branchTimelineId: BrowserScope["timelineId"] },
+    signal: AbortSignal,
+    options?: TraceOptions,
+  ): Traced<BrowserScope> {
+    return traceCall<BrowserScope>(options, async (trace) => {
+      const closed = await this.read(
+        "/v1/runtime/previews/close",
+        credential,
+        { ...request, version: 1 },
+        signal,
+        decodeBrowserScope,
+        trace,
+      );
+      if (
+        closed.tenantId !== request.tenantId ||
+        closed.worldId !== request.worldId ||
+        closed.spaceId !== request.spaceId ||
+        closed.timelineId !== request.branchTimelineId
+      )
+        throw new ApiRefusal(403, undefined, trace.traceId);
+      return closed;
     });
   }
 

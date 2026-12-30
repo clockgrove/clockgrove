@@ -1,5 +1,6 @@
 import { decodeRuntimeActionInput, decodeRuntimeStateInput } from "./inspector.js";
 import { decodePrivateWorldBody } from "./private-worlds.js";
+import { closeCopyInput, historicalFork } from "./world-copy.js";
 import {
   WORLD_MCP_READ_MAX_ARGUMENT_BYTES,
   type WorldMcpReadApplication,
@@ -10,6 +11,8 @@ export const WORLD_MCP_OPERATION_TOOLS = [
   "runtime_action",
   "changeset_prepare",
   "changeset_apply",
+  "world_fork",
+  "world_close_copy",
   "world_start",
   "world_enter",
   "world_invite",
@@ -64,11 +67,15 @@ export async function operateWorldMcpTool(
     name = input.name as WorldMcpOperationTool;
     const action = privateWorldTool(name);
     const decode = (value: unknown): unknown =>
-      action
-        ? decodePrivateWorldBody(action, value)
-        : name === "runtime_action"
-          ? decodeRuntimeActionInput(value)
-          : decodeRuntimeStateInput(value);
+      name === "world_fork"
+        ? historicalFork(value)
+        : name === "world_close_copy"
+          ? closeCopyInput(value)
+          : action
+            ? decodePrivateWorldBody(action, value)
+            : name === "runtime_action"
+              ? decodeRuntimeActionInput(value)
+              : decodeRuntimeStateInput(value);
     decode(input.arguments);
     body = JSON.stringify(input.arguments);
     if (
@@ -86,11 +93,16 @@ export async function operateWorldMcpTool(
     return { ok: false, status: 409, code: "changesets_unavailable_until_wave_7" };
   try {
     const action = privateWorldTool(name);
-    const path = action
-      ? `/v1/runtime/private-worlds/${action}`
-      : name === "runtime_state"
-        ? "/v1/runtime/runtime-state"
-        : "/v1/runtime/actions";
+    const path =
+      name === "world_fork"
+        ? "/v1/runtime/previews/fork"
+        : name === "world_close_copy"
+          ? "/v1/runtime/previews/close"
+          : action
+            ? `/v1/runtime/private-worlds/${action}`
+            : name === "runtime_state"
+              ? "/v1/runtime/runtime-state"
+              : "/v1/runtime/actions";
     const response = await application.fetch(
       new Request(`https://world-mcp.internal${path}`, {
         method: "POST",

@@ -56,6 +56,8 @@ fixtureIt(
           ["runtime_action", false],
           ["changeset_prepare", true],
           ["changeset_apply", true],
+          ["world_fork", false],
+          ["world_close_copy", false],
           ["world_start", false],
           ["world_enter", false],
           ["world_invite", false],

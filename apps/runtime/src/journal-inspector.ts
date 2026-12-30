@@ -69,6 +69,7 @@ export interface JournalEventRow {
   readonly eventId: string;
   readonly type: string;
   readonly partitionSequence: string;
+  readonly journalPosition: string;
   readonly simulationTime: string;
   readonly recordedAt: string;
   readonly privacyClass: string;
@@ -214,9 +215,8 @@ export class PostgreSqlJournalInspector {
             partitionId: cut.partitionId,
           })
         : (await this.state.read(authorization, input.scope)).placement;
-      const places = cut ? undefined : await journalPlaces(this.client, authorization, input.scope);
+      const places = await journalPlaces(this.client, authorization, input.scope, cut);
       if (input.merged) {
-        if (cut) throw new ContractDecodeError("request.allPlaces", "live journal required");
         const page = await mergedPage(
           this.memberships,
           history,
@@ -260,7 +260,13 @@ export class PostgreSqlJournalInspector {
         journalHead: head.toString(),
         ...(birth && { opening: birth.opening }),
         events: window.events.map((event) =>
-          journalRow(event, input.scope.spaceId, places, window.takenBack.has(event)),
+          journalRow(
+            event,
+            input.scope.spaceId,
+            places,
+            window.takenBack.has(event),
+            window.positions.get(event)!,
+          ),
         ),
         beforeSequence: window.beforeSequence?.toString() ?? null,
         ...(replay === undefined ? {} : { replay }),

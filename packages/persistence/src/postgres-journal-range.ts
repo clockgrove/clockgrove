@@ -67,9 +67,9 @@ export class PostgreSqlJournalRangeSource implements JournalRangeSource {
       { authorization: this.authorization },
       () =>
         this.client.query(
-          `SELECT 0::bigint AS place, (${headSql}) AS head, ${stretchesJson(stretchesSql)} AS gone, NULL::bytea AS event_bytes
+          `SELECT 0::bigint AS place, (${headSql}) AS head, ${stretchesJson(stretchesSql)} AS gone, NULL::bytea AS event_bytes, NULL::text AS journal_position
            UNION ALL
-           SELECT ${column}_sequence, NULL, NULL, event_bytes
+           SELECT ${column}_sequence, NULL, NULL, event_bytes, ${this.extent === "whole" ? "journal_position::text" : "NULL"}
              FROM clockgrove.${this.extent === "whole" ? "journal_events" : "events"}
             WHERE tenant_id = $1 AND timeline_id = $2 AND ${column}_id = $3
               AND ${column}_sequence >= $4::bigint
@@ -78,18 +78,25 @@ export class PostgreSqlJournalRangeSource implements JournalRangeSource {
           [...scope, String(range.from ?? 1n), range.to === undefined ? null : String(range.to)],
         ),
     );
-    const [first, ...events] = rows as { readonly head: unknown; readonly gone: unknown }[];
+    const [first, ...events] = rows as {
+      readonly head: unknown;
+      readonly gone: unknown;
+      readonly journal_position: string;
+    }[];
     const stretches = decodeStretches(first?.gone);
     return {
       head: decodeHead(first),
       eventBytes: events.map(decodeEventBytes),
-      ...(this.extent === "whole" ? { outOfPlay: stretches } : { takenBack: stretches }),
+      ...(this.extent === "whole"
+        ? { outOfPlay: stretches, positions: events.map((row) => row.journal_position) }
+        : { takenBack: stretches }),
     };
   }
 }
 
 /** With the whole record, the stretches of it that are out of play: their events are in the rows. */
 interface ReadRows extends JournalRangeRows {
+  readonly positions?: readonly string[];
   readonly outOfPlay?: readonly TakenBackStretch[];
 }
 

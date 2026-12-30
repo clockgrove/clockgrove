@@ -4707,12 +4707,16 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         withHyperdrivePostgreSqlClient(connection, (client) =>
           preparePreviewExperiment(client, composeArtifactStore(env, client), input, parent),
         ),
+      closeCopy: (child, parent) =>
+        withHyperdrivePostgreSqlClient(connection, (client) =>
+          composeBranchTimelines(env, client).closeCopy(parent, child),
+        ),
       forkAt: (input, parent) =>
         withHyperdrivePostgreSqlClient(connection, async (client) => {
           const forks = new PostgreSqlTimelineForks(client, {
             artifacts: composeArtifactStore(env, client),
           });
-          return (await forks.fork(parent, input)).branchTimelineId;
+          return forks.openCopy(parent, input);
         }),
       forkPreviewPair: (input, parent) =>
         withHyperdrivePostgreSqlClient(connection, (client) =>
@@ -5794,6 +5798,7 @@ export async function sweepPartitionSnapshots(
     }
     // Preserve the live snapshot pass even when an expired branch cannot yet drain.
     await client.query("SELECT clockgrove.expire_preview_installation_denials()");
+    await client.query("SELECT clockgrove.close_idle_copies(NULL,NULL)");
     await composeBranchTimelines(env, client).retireNextArchived();
     return counts;
   });
