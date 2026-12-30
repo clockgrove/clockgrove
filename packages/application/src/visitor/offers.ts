@@ -2,6 +2,7 @@ import type { ObjectId, SpaceId } from "@clockgrove/contracts";
 import type { WorldBehaviorPack, WorldState } from "@clockgrove/domain";
 import {
   ASH_DESCRIPTION,
+  canOfferMatter,
   ceilingOf,
   hidesVisitorItems,
   identifiableItem,
@@ -99,6 +100,32 @@ export interface VisitorScene extends VisitorSurroundings {
   readonly exits: readonly { readonly name: string; readonly description: string }[];
   /** Each thing this visitor perceives here or carries, by the handle they name it by. */
   readonly things: readonly SceneThing[];
+}
+
+type OfferScene = VisitorScene & {
+  /** A name alone suffices to examine, pick up or show something, even with hidden matter. */
+  readonly perceived: readonly SceneThing[];
+};
+
+const offerScenes = new WeakMap<VisitorScene, OfferScene>();
+
+/** All families share the same view, after any caller-specific narrowing of the scene. */
+export function offersFrom(build: (scene: OfferScene) => readonly VisitorOffer[]) {
+  return (scene: VisitorScene) => {
+    let view = offerScenes.get(scene);
+    if (!view) {
+      const { things: perceived = [], act } = scene;
+      let things = perceived;
+      if (perceived.length) {
+        const { policy, facts } = act.installed;
+        const map = { ...policy, ...(facts && { facts }) };
+        things = perceived.filter(({ entity }) => canOfferMatter(map, entity));
+      }
+      view = { ...scene, perceived, things };
+      offerScenes.set(scene, view);
+    }
+    return build(view);
+  };
 }
 
 /** One offer: `payload` is the command's own fields. */

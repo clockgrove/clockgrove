@@ -22,7 +22,7 @@ import { VISITOR_SPEECH } from "../events.js";
 import { keepExchanges } from "../exchanges.js";
 import type { VisitorFamily } from "../family.js";
 import { dialogue } from "../handling.js";
-import { type Named, offer, type VisitorOffer } from "../offers.js";
+import { type Named, offer, offersFrom, type VisitorOffer } from "../offers.js";
 import { isRecord, isStringArray, joined } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
 import { perceivedSpeech, visitorSpeechSource } from "../speaking.js";
@@ -208,7 +208,7 @@ export const speechFamily: VisitorFamily<"speech"> = {
     });
   },
   // The player's sentence is said whole: which part of it they would speak is not for code to find.
-  offers({ people, residents }) {
+  offers: offersFrom(({ people, residents }) => {
     const whisper = ({ id, name }: Named, recipient: object) =>
       offer(
         { kind: "whisper", to: id },
@@ -239,7 +239,7 @@ export const speechFamily: VisitorFamily<"speech"> = {
       ]),
     ];
     return offers.map((listed) => ({ ...listed, whole: "text" }));
-  },
+  }),
   // Whoever the words are said to stops where they stand.
   reads: ({ type, payload }) => ({
     stops: type === VISITOR_ANSWER || (type === "visitor.say" && "actorId" in payload),

@@ -25,6 +25,7 @@ import { refused, type VisitorAct } from "../act.js";
 import { VISITOR_COMMONS } from "../events.js";
 import { replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
+import { offersFrom } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, joined } from "../reading.js";
 
 /** A player's word on taking back: their own last act, or another's question about theirs. */
@@ -114,7 +115,7 @@ export const undoingFamily: VisitorFamily<"undoing"> = {
     return undo && joined({ undo });
   },
   // A player's free words never take an act back: undo is asked for by name.
-  offers: () => [],
+  offers: offersFrom(() => []),
   reads: () => undefined,
   run(act): WorldCommandAppend {
     const { state, locked } = act;
