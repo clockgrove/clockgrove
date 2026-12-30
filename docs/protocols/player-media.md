@@ -139,10 +139,17 @@ supplies `lit` or `unlit` if there is no caption for that fact. Plain maps witho
 a look use all visible readings. Darkness reveals no visual readings. Carried
 things appear separately in the inventory band.
 
-In `pieces`, try each scope in order. At each scope try `@fact=value` suffixes
-in lexical order (encode each part with `encodeURIComponent`), then the bare
-key. Letter all readings by subject, including simultaneous conditions and
-states with no matching art.
+In `pieces`, append one `@fact=value` per distinct fact, in any order.
+Encode each name and value with `encodeURIComponent`. For example,
+`place:hill@light=dim@sky=rain` needs both conditions. For drawing and
+painting choose the piece matching the most facts, breaking ties by scope
+(below), then lexical order of the complete key. Every suffix must match.
+In looks without any combined pieces, try scopes first, choosing the first
+lexical match before a bare key within each scope.
+
+Letter only facts left out of the drawn pieces, including facts for tokens
+that did not fit. Keep every selected reading in the description and in the
+painting request and reader check.
 
 - For a thing use `thing:<id>`, then `family:<name>`, then `thing`. For example,
   `"families": {"box": "chests"}` allows `family:chests@lid=open`.
@@ -157,7 +164,12 @@ states with no matching art.
 Backdrops may use 8 MiB each. Other pieces have a 256 KiB limit.
 `"spots": {"box": [40, -20]}` fixes a room token 40 pixels right and 20 up
 from the place centre. Check all pack values with
-`clockgrove pack visible --pack pack --look picture/look.json`.
+`clockgrove pack visible --pack pack --look picture/look.json`. Its `coverage` includes
+single values and combinations of distinct selected facts per subject.
+For combinations, `readings` lists the values tried together, `piece` names
+the choice and `lettered` lists the remainder (empty for an exact match).
+This checks vocabulary combinations, including subsets, without simulating
+which game histories reach them.
 
 For scenes without states or conditions, the painting key and request retain
 the original game lighting and reference labels. Look files and reader forms

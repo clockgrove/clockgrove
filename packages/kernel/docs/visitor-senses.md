@@ -161,3 +161,14 @@ A previously carried hidden thing lying loose is public by sight. The same goes 
 In darkness an ungrouped light inside an open container can be named without seeing its parent.
 The living look keeps inventory handles and lists each possession in `carried`, with wear and
 light as perceived. Carrying worlds give the actual mass borne in `loadGrams`.
+
+## Plants and stores in sight
+
+A revealed plant shows `soil` as dry or wet at the environment's growth threshold, with wetness integrated to the time of the look.
+After its first yield, an empty plant also shows `harvest=bare` until it holds food again.
+Both are public signs, separate from `growth`.
+
+A resource shows `store` as empty, partly full or full against the smallest declared
+resource, rain collector or watering vessel limit. Without a limit it shows empty or
+not empty. Measured lamps already show this as `fuel`. Closed lids and another's
+supplies keep the level private. Secret readings and their source facts stay hidden.

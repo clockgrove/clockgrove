@@ -1,5 +1,5 @@
 import { buildView, decodeAnswer, decodeSeen, describeBand } from "@clockgrove/client";
-import { picturePiece, pictureStates } from "@clockgrove/contracts";
+import { pictureSelector, pictureStates } from "@clockgrove/contracts";
 import { base64, label, svg, wrap } from "./draw.js";
 import type { Look } from "./look.js";
 
@@ -24,15 +24,14 @@ export function drawBand(answer: unknown, before: unknown, seen: unknown, look?:
   const x = look ? 60 : 16;
   const body: string[] = [];
   let top = 8;
-  const keys = new Set(look?.pieces.keys());
+  const select = pictureSelector(new Set(look?.pieces.keys()));
   for (const { words, key } of band.rows) {
     const id = key.slice("thing:".length);
     const item =
       key.startsWith("thing:") && [...view.carried, ...view.things].find((e) => e.id === id);
     const piece = look?.pieces.get(
       item
-        ? picturePiece(
-            keys,
+        ? select(
             "thing",
             id,
             pictureStates(view.visibleFacts?.filter((s) => s.subject === id) ?? [], item.lit),
