@@ -93,7 +93,7 @@ function choicesFor(
   open: OpenGame,
   seat: Seat,
   communicated: boolean,
-  used: ReadonlySet<string> | undefined,
+  history: Map<string, Set<string>> | undefined,
 ) {
   const after = step.after!;
   const { state } = after;
@@ -326,6 +326,13 @@ function choicesFor(
   // Keep descriptions, never a world's worth of changed state per option.
   const legal = new Map<string, { move: Move; kind: string; says: string }>();
 
+  // A draw has the same label even when the resident now holds a different hand.
+  let used: Set<string> | undefined;
+  if (history) {
+    const view = sha256Hex(canonicalBytes({ hand, seen }));
+    used = history.get(view) ?? new Set<string>();
+    history.set(view, used);
+  }
   const checked = new Set<string>();
   for (const { move, kind, says } of candidates) {
     if (communicated && communication.has(move.type)) continue;
@@ -379,6 +386,7 @@ function choicesFor(
     (recalled ??= residentMemory(acting, step, seat.actorId, stored));
   return {
     options,
+    used,
     context,
     memory,
     legal,
@@ -454,12 +462,15 @@ function* residentTurns(
         remaining.delete(seat);
         let communicated = false;
         // Repeating a move advances a count, but can cycle forever before a named end.
-        const used = phase.rule === "ordered" && "act" in phase.end ? new Set<string>() : undefined;
+        const history =
+          phase.rule === "ordered" && "act" in phase.end
+            ? new Map<string, Set<string>>()
+            : undefined;
         // Bound chains even for free phases whose acts can create new operands.
         for (let n = 0; n < MAX_GAME_CONDITIONS; n++) {
           const now = current.after?.state.games?.open.find((g) => g.gameId === start.gameId);
           if (!now || gamePhase(game, now) !== phase) break;
-          const menu = choicesFor(acting, current, game, now, seat, communicated, used);
+          const menu = choicesFor(acting, current, game, now, seat, communicated, history);
           if (!menu?.fallback) break;
           const explore = acting.locked.exploreOutcome;
           const replies = Object.keys(menu.options).filter((key) => key !== menu.fallback);
@@ -479,7 +490,7 @@ function* residentTurns(
                 : undefined;
           const label = picked && Object.hasOwn(menu.options, picked) ? picked : menu.fallback;
           const { move, kind } = menu.legal.get(label)!;
-          used?.add(label);
+          menu.used?.add(label);
           let done = menu.attempt(move);
           const order = move.payload.action;
           const inner =
