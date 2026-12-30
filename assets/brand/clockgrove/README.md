@@ -4,8 +4,6 @@ Mark: **The Living Rings**. A slice of tree with a friendly face is the clock: i
 
 The Clockgrove name and this logo are the project's trademarks and are not covered by the repository's MIT license. Use them to refer to Clockgrove, not to brand a fork or derivative.
 
-[word-budget]: # (61)
-
 ## Files
 
 | File | Use |
@@ -35,13 +33,9 @@ Every file except the first mark is an ordinary Git blob.
 }
 ```
 
-[word-budget]: # (137)
-
 ## Usage notes
 
 - Use the transparent mark on light and dark backgrounds alike; use the pale green square where a platform wants a full square.
 - Do not add clock numerals, robot or AI motifs, or gloss.
 - Keep the woodblock look, the dark green outline, the irregular bark, the bare minute twig, the leafy hour branch and the face.
 - Set the hands at two o'clock. Both raised, they read as angry eyebrows at small sizes.
-
-[word-budget]: # (112)

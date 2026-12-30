@@ -31,5 +31,3 @@ pack and seed to resume. The shared world's temporary database is independent.
 Keep the world's private `games.sqlite` directory secure. It contains the guest signing key
 and private conversation records alongside the journals used to resume play after the server stops. To retire all games and their
 credentials together, stop the server and remove that world's private directory.
-
-[word-budget]: # (337)

@@ -18,8 +18,6 @@ Optional `policy.utility` requires `wellbeing` ([domain contract](../../domain/d
 | `work` | optional; see [Work](#work) |
 | `decisionPoints` | optional live-selection scope and trigger ([domain contract](../../domain/docs/utility.md#decision-points)) |
 
-[word-budget]: # (110)
-
 ## Cognition inputs
 
 **Scripted.** Optional `state.scriptedCognition` requires `utility`: `{schemaVersion: 1,
@@ -40,8 +38,6 @@ settled before calling. Neither state nor hashed, its entries use scripted field
 **Attribution.** Only scripted beliefs may name another needs actor as `attributedTo`;
 self-attribution/non-ids refuse. Evidence counts unless that actor died before `effectiveAt`
 (equality counts); without lifecycle nobody dies.
-
-[word-budget]: # (138)
 
 ## Candidates, features and score
 
@@ -119,8 +115,6 @@ shelters when wetness is at least `environment.shelterReflexThreshold` (9000 whe
 rule-based chooser uses the same threshold. Ties use `actionKey`. `seek-water` requires a target;
 `seek-food` may carry one.
 
-[word-budget]: # (559)
-
 ### Unseen food
 
 Judgement requires `learnedCognition.assumedFreshness` and `contradicted` (the world's belief policy
@@ -142,8 +136,6 @@ learns). `unseenFoodJudgement` admits only unperceived `seek-food` targets shari
 - `randomDraws` contains repertoire choice and timing draws or stays empty
 - `outcomeLinks` contains `plan:<objectId>@<time>` plus movement ID on start, replan or immediate completion
 
-[word-budget]: # (134)
-
 ## Work
 
 `workOptions` lists what a declared resident ([domain contract](../../domain/docs/work.md)) could do
@@ -160,8 +152,6 @@ threshold, and then only targets it perceives or has evidence of.
   `immediateCauseId` the `world.decision` command. The trace links `work:<command type>:<command id>`.
 - `resource.event-authority` admits those events only after that selection in the same decision.
 - Work makes no planning request. A decision group may also hold up to `MAX_WORK_EVENTS`.
-
-[word-budget]: # (187)
 
 ## Planning requests
 
@@ -191,8 +181,6 @@ limits (budget) use the fallback. Replay verifies menu and resolution.
 Trial and execution share one captured answer, retaining original jitter.
 `WorldKernelResult.utilityDecisions` includes unchanged routines and, for replay,
 the final event-limited trial marked `deferred` (no dispatch). No kernel model calls.
-
-[word-budget]: # (190)
 
 ## Plans and arrival
 
@@ -234,8 +222,6 @@ relieved needs re-arm threshold crossings.
 `resource.event-authority.<world command>@1` allows the movement events, `resource.consumed` and
 both events above.
 
-[word-budget]: # (292)
-
 ## Material decisions
 
 Score, trace and reschedule every decision. Splitting preserves material events and final state
@@ -248,8 +234,6 @@ except `revision`, incidental integrations and trace `inputRevision`.
   [horizon](../../../docs/world-and-play.md#time) except during moves. Otherwise `simulationTime` holds and projections integrate
   from `integratedAt`.
 
-[word-budget]: # (77)
-
 ## Same-time order
 
 Health crossings, then routine region crossings, then arrivals in object-id order
@@ -261,8 +245,6 @@ Health crossings, then routine region crossings, then arrivals in object-id orde
 - a walk stopped at its new target: `movement.interrupted`, then the arrival.
 
 Arrivals never advance their actor's decision.
-
-[word-budget]: # (66)
 
 ## Re-deciding when a selection becomes impossible
 
@@ -278,8 +260,6 @@ scorer's target test: retired target, changed resource kind, or empty holder.
 - `portal.close` needs no hook: it is refused while a movement must still cross the portal.
 - The decision that just ran is never brought back to its own instant.
 - `chooseRoutine` (no `utility`) offers only active shelters, as the scorer does.
-
-[word-budget]: # (153)
 
 ## `maxEvents`
 
@@ -306,8 +286,6 @@ wellbeing). Smaller budgets refuse `invalid-input` at `payload.maxEvents`. Indiv
 If an empty command cannot fit a group, refuse `invalid-input` at `payload.maxEvents`;
 otherwise stop before it with a continuation.
 
-[word-budget]: # (203)
-
 ## Refusals
 
 Frozen, returned, never thrown.
@@ -328,8 +306,6 @@ Frozen, returned, never thrown.
 [Evidence reports](evidence.md#evidence-report-files) check exclusions against facts and relief
 arithmetic; [lifecycle](lifecycle.md) covers health death.
 
-[word-budget]: # (280)
-
 ## Counterfactual scoring
 
 `replayUtilityCounterfactual` verifies captured scoring and any `utilityAnswer` against the
@@ -340,8 +316,6 @@ Live commands atomically retain scoring state, manifest, named substream and lea
 draft in `decision_utility_inputs`, each as its difference from the capture before it, starting whole
 again after 256 or once the differences outweigh the whole one. Reads rebuild it and check its hash.
 Preview reads verify original receipt trace and fork cut; speculative projections retain no inputs.
-
-[word-budget]: # (101)
 
 ## Sharing and competition at a holder
 
@@ -356,5 +330,3 @@ Lone/stationary/stopped-walk arrivals retain ordinary consumption.
 Spoilage, yield and water integration precede allocation. One frozen allocation serves event-budget
 planning and emission. Existing attributed `resource.consumed`/`needs.relieved` events conserve and
 replay stock; no persistent reservations or retries.
-
-[word-budget]: # (92)

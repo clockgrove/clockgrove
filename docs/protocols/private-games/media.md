@@ -4,8 +4,6 @@
 `POST /v1/private-games/{gameId}/media/settings` with `version: 1` and those optional
 [settings](../settings.md). Current players get `media` and any `forms`. Guests use `guestMedia` regardless of `sharedGuests`. The world checks game membership and media grants again before delivery.
 
-[word-budget]: # (58)
-
 ## Turn pictures and sound in MCP
 
 The [world’s media settings](../settings.md#turn-media) apply. Call `turn_media` with `gameId`, `token` and either or both booleans `pictures` and `sound`. Both default off per player and persist until departure or game expiry.
@@ -15,8 +13,6 @@ Pass `presents` on `look` and `act` (default text). Override once with `turnMedi
 POST the same choices to `/v1/private-games/{gameId}/media/turn` with the player's bearer token for the current look, inline files or missing media notices.
 
 A checked painting follows its description starting `Made by AI.` Then come words and a PNG showing inventory, remaining light and known changes. The words survive a failed draw.
-
-[word-budget]: # (125)
 
 ## Bring a photo or recording
 

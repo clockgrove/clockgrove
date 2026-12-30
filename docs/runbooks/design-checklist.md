@@ -2,14 +2,10 @@
 
 Every change answers six questions, whoever writes it.
 
-[word-budget]: # (11)
-
 ## When to use it
 
 - Before writing code, answer all six in a short design note (the Work Item, PR description or plan). A question that does not apply gets "n/a" and why.
 - At handoff, answer them again with `file:line` evidence. The reviewer checks each answer against the code, not against the note.
-
-[word-budget]: # (55)
 
 ## The questions
 
@@ -31,5 +27,3 @@ Every change answers six questions, whoever writes it.
 6. **Sourced numbers.** Does every limit, budget, retry count or timeout cite its source, or state an explicit decision with its reason?
    - Reason: invented numbers look authoritative and get copied as requirements.
    - Good: "30 s, from the Cloudflare request limit (link)" or "decision: 3 retries, because the lease expires after 4."
-
-[word-budget]: # (364)

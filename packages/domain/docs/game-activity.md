@@ -7,5 +7,3 @@ An open ordered turn or sealed round suspends inactivity checks while the game w
 Without this setting only giving up abandons a seat.
 
 The player field `activeAt` records simulation time. Replay applies `game-active` to renew it and `game-inactive` to give up the seat.
-
-[word-budget]: # (76)

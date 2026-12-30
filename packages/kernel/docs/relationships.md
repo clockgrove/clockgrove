@@ -3,8 +3,6 @@
 `packages/kernel/src/cognition/relationships.ts` purely revises directed relationships from
 perception. Every revision records `modelVersion` `none`.
 
-[word-budget]: # (16)
-
 ## What a relationship is
 
 - One actor's subjective feeling toward another, of one closed type: `trust`, `affection`,
@@ -17,8 +15,6 @@ perception. Every revision records `modelVersion` `none`.
   ([cognitive events](../../../docs/protocols/cognitive-events.md#relationshiprevised-body-version-1)).
 - Relationships never grant authorization. Directed trust weights testimony beliefs. Repertoire destinations use belief confidence after Personality rank; traces and replay retain those beliefs.
 
-[word-budget]: # (103)
-
 ## IDs and scope
 
 - Edge id: `relationship:` plus the SHA-256 of the canonical `[worldId, fromActorId, toActorId,
@@ -28,8 +24,6 @@ perception. Every revision records `modelVersion` `none`.
 - `previousRevisionId` is the previous revision's event id on the timeline it was written on, or
   `null` at revision 1.
 - A fold runs in one `RelationshipScope`, `{worldId, timelineId}`.
-
-[word-budget]: # (66)
 
 ## The policy resource
 
@@ -68,8 +62,6 @@ Default values:
 | `cap` | 10000 for every type | |
 | `affection` evidence | 0 | it never forms |
 
-[word-budget]: # (314)
-
 ## Evidence
 
 `relationshipEvidence(perception, seekingFood)` requires a `full` perception of another actor:
@@ -87,8 +79,6 @@ the source revision, and takes the perceived time.
 
 `SALIENCE_POLICY` forms no episode for witnessed movement (weight 0) or another's meal
 (weight 3, below threshold 4). Raising these weights changes routine decisions through memory.
-
-[word-budget]: # (126)
 
 ## Revisions
 
@@ -111,8 +101,6 @@ An evidence revision has cause `evidence`, cites `{kind, perceptionId, sourceEve
 `reinforcedAt` and `simulationTime` are the perceived time. Provenance is the owner's, with the
 evidence's sources, `acquisition` `direct-perception`, `epistemic` `direct` and the policy version.
 
-[word-budget]: # (206)
-
 ## Decay
 
 `decayRelationship(history, until, policy, scope)` uses [simulation time](../../../docs/world-and-play.md#time) only. From the latest
@@ -126,8 +114,6 @@ it makes a `decay` revision at that time:
 
 It does nothing for an empty history, relationships off for the owner, or a type whose `decay` is
 0.
-
-[word-budget]: # (85)
 
 ## The fold
 
@@ -149,8 +135,6 @@ observer's post-event `seek-food` target or null. `foldWorldCognition(stateBefor
 perception, beliefs, relationships?)` returns equivalent `relationships` pairs, empty without the
 argument.
 
-[word-budget]: # (139)
-
 ## Storage
 
 The world's perception pass records each revision once, as `system:world:<world>`, with its
@@ -170,8 +154,6 @@ when a later birth in the same batch evicts the actor's lineage entry. Once reco
 and decay stop at that terminal revision even after the physical lineage is evicted. This adds at
 most one revision per existing outgoing edge, retained with its existing private history, and no
 new tombstone collection. A death with no outgoing edge creates none.
-
-[word-budget]: # (185)
 
 ## Prior trust
 

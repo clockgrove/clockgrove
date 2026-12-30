@@ -38,5 +38,3 @@ run search and receipts (including model calls and stored prompts), context, dec
 cognition and usage costs. Private game reads and refused player ledger reads leave a
 `read_audit` record in the world's private SQLite database with the viewer digest,
 game ID when applicable, operation and decision.
-
-[word-budget]: # (649)

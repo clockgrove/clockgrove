@@ -8,8 +8,6 @@ consent installed. The entire cascade needs permission, including each counted t
 material spent and the part a fall strikes. Bodies are protected unless the pack declares harm steps.
 Count extra falls from burning supports before they burn through.
 
-[word-budget]: # (103)
-
 ## Contact with bodies
 
 With [harm steps](player-needs.md), send a `visitor.use` action of kind `strike` with a
@@ -18,8 +16,6 @@ for a resident. A physical drop lands once even when intact. Each collapsing par
 lands in its destination room. Check the whole partition before committing any
 wear, movement or injury. Keep injuries private in the initiating damage record,
 including the critical line for replay. Only personal fatal care can confirm death.
-
-[word-budget]: # (86)
 
 ## Groups and stores
 
@@ -36,15 +32,11 @@ units without pack facts. A divided part inherits unit wear but no tool use coun
   none is missing they are that thing again, at its weight. A lone piece that weighs all of it is mended
   with itself. What is `anchored` comes together only on the ground.
 
-[word-budget]: # (177)
-
 ## Who chose it
 
 `withoutThing` clears each choice of the thing, each stay in it and each scripted belief about it, and
 stops a walk to it. The character chooses at its next decision. A visitor act, or what falls because of
 it, first settles the needs of whoever it uncovered.
-
-[word-budget]: # (60)
 
 ## State and causes
 
@@ -56,15 +48,11 @@ the owner's rights and claim deadline. A piece has ordinary object containment
 with the minimum positive capacity, like a made amount. No container opens on its archetype.
 Reserve room for births. Refuse removal of ecology holders and plants.
 
-[word-budget]: # (106)
-
 ## Reading the result
 
 `withAmounts` applies `withDamage` after naming amounts to expose live facts and pieces.
 For each recorded break or collapse, `perceiveDamage` takes the record's own identity and the states
 before and after the event. Check both rooms. Keep each witness’s clearest sight or sound once.
-
-[word-budget]: # (53)
 
 ## Living commands
 
@@ -74,8 +62,6 @@ initiating event carries the changes. Each break and fall also gets
 its own observation event with the originating cause and light in both rooms. Replay applies
 the recorded changes without consulting today's pack. Genesis reads the pack's
 `game.structure` into the world. Ordinary pickup, drop and container moves settle it.
-
-[word-budget]: # (82)
 
 ## Placing parts
 
@@ -89,8 +75,6 @@ if whole. Picking up a fitted part removes its support.
 
 All planned parts for an interior must stand before anyone can enter by a
 passage. Losing a part closes entry again. People inside can still leave.
-
-[word-budget]: # (121)
 
 ## Returning one loss
 
@@ -109,8 +93,6 @@ claim. A fallen part returns to its standing site only
 if the resulting structure settles without a fall. Journal the accepted effect and apply
 `replayRestore` without another decision. No clock or exposure step runs during replay.
 
-[word-budget]: # (196)
-
 ## Restoration in play
 
 In a living world the starter, or the owner in a town, can use
@@ -124,8 +106,6 @@ A changed scene needs a new preview. Witnesses can read the return with
 The visitor policy can set `allowRestore: false`. A game in `games` can set
 `restoreCountsAsHelp: true` to mark the restoring player's seat `assisted`
 in their own game record, without changing the score.
-
-[word-budget]: # (134)
 
 ## Authored harm
 

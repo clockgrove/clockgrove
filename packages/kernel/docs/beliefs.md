@@ -3,8 +3,6 @@
 The kernel folds firsthand episodes and testimony into beliefs for routine decisions.
 Revisions record `modelVersion: none`.
 
-[word-budget]: # (20)
-
 ## The policy resource
 
 The [world-pack SDK](../../world-pack-sdk/docs/source-and-compatibility.md) validates the optional,
@@ -54,8 +52,6 @@ learning off); the scenario runner takes it as `ports.recordedBeliefPolicy`. Any
 version must name the world's policy, else `BeliefPolicyError` at `recordedVersion`. A live run
 passes nothing.
 
-[word-budget]: # (399)
-
 ## Evidence
 
 `episodeEvidence(episode, ownerActorId, holder, observedShelter)` uses the post-event holder and shelter.
@@ -76,8 +72,6 @@ actor's own command name only itself.
 
 [Tell](tell.md) forms hearsay beliefs weighted by directed trust. Beliefs about what someone did follow
 [their own rules](deeds.md).
-
-[word-budget]: # (154)
 
 ## Revisions
 
@@ -102,8 +96,6 @@ canonical bytes) or nothing.
 
 Only a [guess](guesses.md) that lost its grounds becomes `superseded`. Each immutable revision cites its episode, time, sources and `policyVersion`. Firsthand evidence
 uses `direct-perception` and `direct`. Tell uses `testimony` and `hearsay`.
-
-[word-budget]: # (213)
 
 ## IDs and decision entries
 
@@ -133,8 +125,6 @@ uses `direct-perception` and `direct`. Tell uses `testimony` and `hearsay`.
   never in `entries` ([utility decisions](utility-decisions.md)), and so is a thing believed
   [taken or broken](deeds.md#answers-and-choices). With learning off, neither.
 
-[word-budget]: # (271)
-
 ## The fold
 
 `packages/kernel/src/cognition/fold.ts` composes the pure steps over committed events.
@@ -154,5 +144,3 @@ uses `direct-perception` and `direct`. Tell uses `testimony` and `hearsay`.
   ([scenarios](../../simulator/docs/scenarios.md#cognition)). The native owner runs them in its
   post-commit perception pass
   ([cognitive events](../../../docs/protocols/cognitive-events.md#recording-revisions)).
-
-[word-budget]: # (193)

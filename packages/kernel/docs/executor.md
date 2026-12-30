@@ -4,8 +4,6 @@
 preconditions and invariants. `executeWorldKernel` is the production kernel built from them.
 Every outcome is `{ ok: true, result }` or `{ ok: false, error }`.
 
-[word-budget]: # (41)
-
 ## Registering
 
 | Part | Call | Notes |
@@ -18,8 +16,6 @@ Every outcome is `{ ok: true, result }` or `{ ok: false, error }`.
 
 Preconditions and invariants run in canonical `name@version` UTF-16 order. The first failure is
 returned, and its `check` field names it.
-
-[word-budget]: # (181)
 
 ## World events
 
@@ -35,8 +31,6 @@ returned, and its `check` field names it.
   holder `objectId` is the target. The kernel sets it when an actor eats on arriving at food; a
   `resource.consume` command sets it when it names one. The reducer requires it to name an object.
 
-[word-budget]: # (141)
-
 ## Expected-revision policy kinds
 
 | Kind | Rule |
@@ -48,8 +42,6 @@ returned, and its `check` field names it.
 
 The policy is checked before any handler code runs. A mismatch is `revision-conflict`.
 
-[word-budget]: # (77)
-
 ## Idempotent no-op rule
 
 A result with zero events is refused with `empty-result` unless the registration declares
@@ -57,16 +49,12 @@ A result with zero events is refused with `empty-result` unless the registration
 declare it. A no-op emits no event, so it does not [advance](../../../docs/world-and-play.md#time) `simulationTime`; projections integrate
 forward from `integratedAt` (see [utility decisions](utility-decisions.md)).
 
-[word-budget]: # (49)
-
 ## Provisional event identity
 
 For the event emitted at partition revision `r`, `eventIndex` is `r` and
 `eventId = createDeterministicIdSource({ ...ids.seed, eventIndex: r }).next("EventId")`.
 `commandId` is the originating command's id. The same input gives the same identities. The commit
 owner assigns the persisted identity later.
-
-[word-budget]: # (44)
 
 ## Purity and delta verification
 
@@ -79,8 +67,6 @@ owner assigns the persisted identity later.
 
 The kernel performs no persistence.
 
-[word-budget]: # (71)
-
 ## Acts on a live state
 
 `{ mode, live }` runs an act on a state its owner keeps live: the partition is not decoded,
@@ -91,8 +77,6 @@ its changed rows are written in one transaction, rolled back on a refusal, and t
 An act runs on the place its `scope` names, or the definition's wider: `decodeInput` gets
 `{ holds, state, place }`. `holds(partition.state)` says whether the input names the live state;
 `place` says which `state` is. See [acts on a place](live-world.md#acts-on-a-place).
-
-[word-budget]: # (102)
 
 ## Refusal codes
 
@@ -124,5 +108,3 @@ never thrown, including from `register` and `createKernel`.
 Rules only evaluate into command intents here; see [rule evaluation](rules.md). The `executor`
 section of the [evidence reports](evidence.md#evidence-report-files) holds golden and seeded fuzz
 identities drawn from named random streams.
-
-[word-budget]: # (284)

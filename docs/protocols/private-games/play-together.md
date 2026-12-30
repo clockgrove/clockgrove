@@ -52,8 +52,6 @@ the other can pick it up. The perceptions feed also holds `arrived`, `left`, `ac
 `speech` and `light` entries for what the visitor could see or hear in their place. Acts
 appear only when the place is lit.
 
-[word-budget]: # (643)
-
 ## Leaving and removal
 
 The visitor who leads the game is its earliest present member: the starter, and once the
@@ -73,8 +71,6 @@ or was removed is no longer a member: their token reaches the game as a stranger
 `unknown-game` for play, 403 for reads), and their guest id never joins it again. Undo and start
 over stay refused after others leave.
 
-[word-budget]: # (190)
-
 ## Calling things back
 
 At the world's entry place, `act` with `{"kind": "recall", "objectId"}` calls back a thing
@@ -85,5 +81,3 @@ the thing to where the game first had it, with whatever it holds. The holder's f
 visitor holds is `not-held`, and one that cannot go back now `unavailable`, as is one borne
 together or held for another ([together](together.md)). A game nobody joined
 refuses recall `policy-denied`.
-
-[word-budget]: # (110)

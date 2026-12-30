@@ -23,5 +23,3 @@ with that category as the reason if missing. Other callers receive 403
 `authorization_refused`. Missing or expired requests return 404 `run_not_found`.
 Each lookup records the viewer digest, game ID, `prompt:<callId>` and decision
 (`allow`, `withheld` or `deny`) in `read_audit`. Inputs expire with the game.
-
-[word-budget]: # (169)

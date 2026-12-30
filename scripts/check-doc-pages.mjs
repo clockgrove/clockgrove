@@ -1,8 +1,7 @@
 // A document split into pages, `docs/x.md` with pages `docs/x/*.md`, ends with a `## Pages` section
 // that lists them: one line per page, `- [the page's title](x/page.md)`, sorted by file name, and
-// nothing else but a leftover `[word-budget]` line. A new subject is a new page and its line, so unrelated changes
-// meet in neither. Any `x.md` beside a directory `x` that holds Markdown files
-// is such a document.
+// nothing else. A new subject is a new page and its line, so unrelated changes meet in neither.
+// Any `x.md` beside a directory `x` that holds Markdown files is such a document.
 // A package's docs are found by their folder: AGENTS.md links no file in a package's docs/, and a
 // package's README none in its own, since every new document would edit such a list.
 import assert from "node:assert/strict";
@@ -38,7 +37,7 @@ export function documentationPageProblems(files, read) {
     const heading = lines.indexOf("## Pages");
     const listed = lines
       .slice(heading === -1 ? lines.length : heading + 1)
-      .filter((line) => line.trim() !== "" && !line.startsWith("[word-budget]:"));
+      .filter((line) => line.trim() !== "");
     if (listed.join("\n") === expected.join("\n")) return [];
     return [`${document}: its last section, ## Pages, must be exactly\n${expected.join("\n")}`];
   });
