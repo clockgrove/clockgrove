@@ -46,8 +46,8 @@ export type ModelAttribution = {
 );
 
 export interface ModelMessage {
-  /** End of the reusable prefix in the first user text, as a string slice offset. */
-  readonly cachePrefixLength?: number;
+  /** Reusable system and first user text prefixes, as string slice offsets. */
+  readonly cachePrefix?: { readonly system: number; readonly text: number };
   readonly role: "user" | "assistant";
   readonly text: string;
 }

@@ -141,8 +141,10 @@ it.each(["vercel", "openrouter"] as const)(
       );
       expect(current.text).toContain(`question-${index === 2 ? 2 : 1}`);
       expect(estimateTokens(instructions + catalog.text)).toBe(1748);
-      expect(new TextEncoder().encode(instructions + catalog.text).length).toBe(6992);
-      return body.slice(0, body.indexOf(JSON.stringify(current)));
+      expect(new TextEncoder().encode(instructions + catalog.text).length).toBe(6990);
+      const end = body.indexOf(JSON.stringify(current));
+      expect(end).toBeGreaterThan(0);
+      return body.slice(0, end);
     });
     expect(prefixes).toEqual([prefixes[0], prefixes[0], prefixes[0]]);
     // 100 ordinary × 4 + 800 reads × 0.20 + 300 writes × 5 + 10 output × 20.

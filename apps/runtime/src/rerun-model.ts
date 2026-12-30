@@ -8,6 +8,7 @@ import {
   AiSdkDecisionAdapter,
   AiSdkRouteAdapter,
   aliasesThroughGateway,
+  cacheWriteBound,
   type DecisionAdapter,
   decisionAlias,
   decisionAliasThroughGateway,
@@ -200,20 +201,28 @@ export async function sampleReruns(
       : undefined;
   const request =
     source.feature === "talk"
-      ? { ...source.request, alias, system: input.system ?? source.request.system }
+      ? {
+          ...source.request,
+          alias,
+          system: input.system ?? source.request.system,
+          // A replacement system has no recorded scene boundary.
+          messages:
+            input.system === undefined
+              ? source.request.messages
+              : source.request.messages.map(({ role, text }) => ({ role, text })),
+        }
       : undefined;
   let ceiling: number;
   if (talk && request) {
-    const measured = inputTokenBound(
-      request,
-      z.toJSONSchema(OUTPUT) as Readonly<Record<string, unknown>>,
-    );
+    const schema = z.toJSONSchema(OUTPUT) as Readonly<Record<string, unknown>>;
+    const measured = inputTokenBound(request, schema);
+    const writes = cacheWriteBound(request, schema);
     // Reserve all configured routes, including any fallback after a billed attempt.
     ceiling = Math.max(
       1,
       Math.ceil(
         talk.routes.reduce(
-          (sum, route) => sum + routeCostCeilingMicrousd(talk, route, measured),
+          (sum, route) => sum + routeCostCeilingMicrousd(talk, route, measured, writes),
           0,
         ),
       ),

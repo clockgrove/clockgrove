@@ -950,11 +950,11 @@ export function actorPreparedResponder(deps: ActorModelDeps): PreparedResponder 
     const disclosure = promptDisclosure(prompt);
     const withheld = disclosure?.withheld ?? 0;
     const aloud = spokenSession(session) || isGuestPrincipal(participant.principalId);
-    const system = `${standingInstructions(grants, configuration, aloud)}\n\n${SOURCE_INSTRUCTIONS}`;
-    const current =
+    const fixed = `${standingInstructions(grants, configuration, aloud)}\n\n${SOURCE_INSTRUCTIONS}`;
+    const system =
+      fixed +
       sceneInstructions(scene && { ...scene, digest: mask(scene.digest) }, configuration) +
-      mask(talkPolicyInstructions(disclosure, steering, participant.personaId)) +
-      "\n\n";
+      mask(talkPolicyInstructions(disclosure, steering, participant.personaId));
     const { memories, ownAnswerKeys } = promptReplyMemories(prompt);
     const sourced: ReplyContext = {
       ownAnswerKeys,
@@ -989,7 +989,7 @@ export function actorPreparedResponder(deps: ActorModelDeps): PreparedResponder 
     // Everything but the assembled prompt and the catalog, in the gateway's measure; the catalog
     // gets what is left of the allowance.
     const rest = inputTokenBound(
-      { system, messages: [{ role: "user", text: withCatalog("[]") + current + tail }] },
+      { system, messages: [{ role: "user", text: withCatalog("[]") + "\n\n" + tail }] },
       jsonSchema,
     );
     const previewCapturedReads =
@@ -1027,8 +1027,8 @@ export function actorPreparedResponder(deps: ActorModelDeps): PreparedResponder 
         messages: [
           {
             role: "user",
-            text: prefix + current + players.framed(prompt) + tail,
-            cachePrefixLength: prefix.length,
+            text: prefix + "\n\n" + players.framed(prompt) + tail,
+            cachePrefix: { system: fixed.length, text: prefix.length },
           },
         ],
       };

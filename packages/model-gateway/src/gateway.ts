@@ -13,6 +13,7 @@ import {
   generationCost,
   type ModelAliasDefinition,
   type ModelRoute,
+  OPUS_5_5_PRICE,
   requestCostCeilingMicrousd,
   routeCostCeilingMicrousd,
 } from "./aliases.js";
@@ -671,7 +672,9 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
             route.model,
             inputBound +
               Math.ceil(
-                (cacheWriteBound(request, jsonSchema) * cacheWritePremium(route.model, 4)) / 4,
+                (cacheWriteBound(request, jsonSchema) *
+                  cacheWritePremium(route.model, OPUS_5_5_PRICE.input)) /
+                  OPUS_5_5_PRICE.input,
               ),
             alias.maxOutputTokens,
             options.decisionSpend,
@@ -686,7 +689,9 @@ export function createModelGateway(options: ModelGatewayOptions): ModelGateway {
     const controller = new AbortController();
     const abortFromOuter = () => controller.abort(outer?.reason);
     outer?.addEventListener("abort", abortFromOuter, { once: true });
+    const cache = cacheParts(request);
     const routeCall: RouteCall & LocalDispatch = {
+      ...(cache && { cache }),
       ...(local ? { [dispatch]: local[dispatch] } : {}),
       route,
       system: withPersonalDetailsRule(request.system),
@@ -897,16 +902,39 @@ export function inputTokenBound(
   );
 }
 
+// Keep replay's system and governed prompt intact. Only the provider sees the reordered blocks.
+function cacheParts(request: Pick<ModelRequest, "system" | "messages">) {
+  const first = request.messages[0];
+  const mark = first?.cachePrefix;
+  if (
+    first?.role !== "user" ||
+    !mark ||
+    mark.text <= 0 ||
+    mark.text >= first.text.length ||
+    mark.system <= 0 ||
+    mark.system > request.system.length
+  )
+    return undefined;
+  return {
+    instructions: withPersonalDetailsRule(request.system.slice(0, mark.system)),
+    suffix: request.system.slice(mark.system),
+    end: mark.text,
+  };
+}
+
 /** Cold writes can include the structured output schema and system text before the mark. */
 export function cacheWriteBound(
   request: Pick<ModelRequest, "system" | "messages">,
   jsonSchema?: Readonly<Record<string, unknown>>,
 ) {
   const first = request.messages[0];
-  const end = first?.cachePrefixLength;
-  if (first?.role !== "user" || !end || end <= 0 || end >= first.text.length) return 0;
+  const cache = cacheParts(request);
+  if (!cache || !first) return 0;
   return inputTokenBound(
-    { system: request.system, messages: [{ role: "user", text: first.text.slice(0, end) }] },
+    {
+      system: cache.instructions,
+      messages: [{ role: "user", text: first.text.slice(0, cache.end) }],
+    },
     jsonSchema,
   );
 }

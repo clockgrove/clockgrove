@@ -181,7 +181,8 @@ Every call writes one `ModelCallRecord` to the `ModelAccountingSink`:
 
 `null` means unknown, not zero. Charge output and ordinary input at pinned prices. For [Opus 5.5](https://platform.claude.com/docs/en/models/opus-5-5/overview),
 subtract reported cache reads and writes from total input and charge them at $0.20 and $5 per million respectively.
-Talk marks the first user message at `cachePrefixLength` (string slice offset after the untrusted tool catalog).
+Talk records `cachePrefix` slice offsets before the scene in system text and after the untrusted catalog in user text.
+The provider receives standing instructions including the personal details rule, then the catalog.
 The SDK requests five-minute ephemeral caching through that block on both gateways. Scene, memory policy,
 assembled context and current speech follow. Every step still generates a fresh answer.
 
