@@ -80,6 +80,7 @@ const tie = { kind: "fasten", target: "post" } as const;
 
 it("holds the bell and its chest when tied from either end", async () => {
   const current = await room();
+  expect(decideVisitorMobility(policy, current, visitor, withdraw).ok).toBe(true);
   const carried = decideVisitorMobility(policy, current, visitor, lift);
   if (!carried.ok) throw Error(carried.reason);
   for (const map of [policy, reverse]) {
