@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { dropClockgroveSchemas } from "../database/lib.mjs";
 import { root } from "./evidence.mjs";
 
@@ -46,12 +47,47 @@ export async function prepareDatabase({ source, destination, change, phase, work
   }
 }
 
-export async function withReleaseLock(connectionString, operation) {
+// Give a transient disconnect two more connections. Keep exclusive lock queues
+// short for readers and let PostgreSQL cancel before the client gives up.
+async function removeFence(connectionString, source, report) {
+  const attempts = 3;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const recovery = new Client({
+      connectionString,
+      connectionTimeoutMillis: 5000,
+      query_timeout: 5000,
+      statement_timeout: 4000,
+      lock_timeout: 500,
+    });
+    recovery.on("error", () => {});
+    try {
+      await recovery.connect();
+      // Serialize with an in-flight COMMIT before looking up its function.
+      await recovery.query(`BEGIN;
+        SELECT pg_advisory_xact_lock(hashtext('clockgrove.retire'));
+        DROP FUNCTION IF EXISTS clockgrove.reject_retired_write() CASCADE;
+        COMMIT`);
+      return;
+    } catch {
+      if (attempt === attempts)
+        assert.fail(
+          `write fence may remain on database ${source} after ${attempts} attempts; rerun deployment to resume writes`,
+        );
+    } finally {
+      await recovery.end().catch(() => {});
+    }
+    await report(`retrying write fence removal on database ${source} after attempt ${attempt}`);
+    // Space reconnects by one more lock wait each time.
+    await delay(500 * attempt);
+  }
+}
+
+export async function withReleaseLock(connectionString, operation, report = console.error) {
   // The cross-deploy lock always lives in the primary database. The table
   // locks must follow the live binding, which can point to either database.
   const client = new Client({ connectionString });
   let writer;
-  let sourceConnection;
+  let frozenSource;
   let lost = false;
   client.on("error", () => {
     lost = true;
@@ -65,13 +101,15 @@ export async function withReleaseLock(connectionString, operation) {
     assert(result.rows[0].acquired, "another release holds the database");
     return await operation({
       async freeze(source) {
-        sourceConnection = databaseConnections({ owner: connectionString }, source).owner;
+        frozenSource = source;
+        const sourceConnection = databaseConnections({ owner: connectionString }, source).owner;
         writer = new Client({ connectionString: sourceConnection });
         writer.on("error", () => {
           lost = true;
         });
         await writer.connect();
         await writer.query("BEGIN");
+        await writer.query("SELECT pg_advisory_xact_lock(hashtext('clockgrove.retire'))");
         // Stage the fence before anyone queues behind our locks. pg_dump sees
         // only committed objects, so the candidate never inherits the triggers.
         await writer.query(`CREATE FUNCTION clockgrove.reject_retired_write() RETURNS trigger
@@ -97,19 +135,13 @@ export async function withReleaseLock(connectionString, operation) {
       async retireSource() {
         if (writer) assert.equal((await writer.query("COMMIT")).command, "COMMIT");
       },
-      async resumeSource() {
-        if (!writer) return;
+      async resumeSource(source = frozenSource) {
+        if (!source) return;
         // COMMIT may have succeeded even if its connection died before acknowledgement.
-        await writer.end().catch(() => {});
+        await writer?.end().catch(() => {});
         writer = undefined;
-        const recovery = new Client({ connectionString: sourceConnection });
-        recovery.on("error", () => {});
-        try {
-          await recovery.connect();
-          await recovery.query("DROP FUNCTION IF EXISTS clockgrove.reject_retired_write() CASCADE");
-        } finally {
-          await recovery.end().catch(() => {});
-        }
+        const owner = databaseConnections({ owner: connectionString }, source).owner;
+        await removeFence(owner, source, report);
       },
       async verify() {
         assert(!lost, "database release lock lost");

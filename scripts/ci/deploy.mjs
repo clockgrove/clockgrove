@@ -1022,11 +1022,20 @@ export async function deployDatabase({
 // Wrangler may have switched traffic even when its process exits unsuccessfully.
 // Recovery has its own bounded call, including when the forward budget expired.
 export async function activateRelease(previous, publish, restore, lock) {
+  const resume = async () => {
+    try {
+      await lock?.resumeSource();
+    } catch (error) {
+      // Keep the original deployment failure and report recovery separately.
+      if (error instanceof assert.AssertionError) output.error(error.message);
+      else output.error("write fence recovery failed; verify serving database");
+    }
+  };
   try {
     await lock?.retireSource();
   } catch (error) {
     // No traffic has moved. Even an unacknowledged commit needs undoing.
-    await lock.resumeSource();
+    await resume();
     throw error;
   }
   try {
@@ -1034,7 +1043,7 @@ export async function activateRelease(previous, publish, restore, lock) {
   } catch (error) {
     if (previous) {
       await restore(previous.version);
-      await lock?.resumeSource();
+      await resume();
     }
     throw error;
   }
@@ -1201,6 +1210,9 @@ export async function runDeployment() {
           : undefined;
         const live = previous?.slot ?? "world";
         const source = slotConfig(config, scope, live).resources.database.database;
+        // An interrupted publisher can leave the serving slot fenced. Repair
+        // only the binding confirmed under the lock, even for a no-op release.
+        if (previous) await lock.resumeSource(source);
         const change =
           baseOwner &&
           (await checkProvisioningCase({
@@ -1436,14 +1448,18 @@ export async function runDeployment() {
         result.status = "passed";
       };
       if (!baseOwner) return release();
-      await withReleaseLock(baseOwner, async (lock) => {
-        try {
-          await release(lock);
-        } catch (error) {
-          await undoRotation?.();
-          throw error;
-        }
-      });
+      await withReleaseLock(
+        baseOwner,
+        async (lock) => {
+          try {
+            await release(lock);
+          } catch (error) {
+            await undoRotation?.();
+            throw error;
+          }
+        },
+        output.error,
+      );
     });
   } catch (error) {
     // A lock still held after a failed OpenTofu phase, or one stopped at its time limit, is named,

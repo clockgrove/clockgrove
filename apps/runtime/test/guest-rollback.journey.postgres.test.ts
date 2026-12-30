@@ -180,7 +180,7 @@ it.each(["rollback", "failed disposable deploy"])(
                   freeze(name: string): Promise<void>;
                   verify(): Promise<void>;
                   retireSource(): Promise<void>;
-                  resumeSource(): Promise<void>;
+                  resumeSource(source?: string): Promise<void>;
                 };
                 await withReleaseLock(primary.toString(), async (lock: ReleaseLock) => {
                   await lock.freeze(source);
@@ -211,7 +211,34 @@ it.each(["rollback", "failed disposable deploy"])(
                 });
                 await expect(stale.query(write)).rejects.toMatchObject({ code: "25006" });
                 await psql(tools, migrationEnv, write);
-                await sql("DROP FUNCTION clockgrove.reject_retired_write() CASCADE");
+                // The runner stopped after COMMIT, with the earlier binding still live.
+                // A reader can block DROP even though the upgrade allowed reads.
+                await stale.query("BEGIN; SELECT * FROM clockgrove_birth.world_start_rules");
+                const retries: string[] = [];
+                const recover = (report: (message: string) => Promise<void>) =>
+                  withReleaseLock(
+                    primary.toString(),
+                    (lock: ReleaseLock) => lock.resumeSource(source),
+                    report,
+                  );
+                await expect(
+                  recover(async (message) => {
+                    retries.push(message);
+                  }),
+                ).rejects.toThrow(`write fence may remain on database ${source} after 3 attempts`);
+                expect(retries).toEqual([
+                  `retrying write fence removal on database ${source} after attempt 1`,
+                  `retrying write fence removal on database ${source} after attempt 2`,
+                ]);
+                await recover(async (message) => {
+                  expect(message).toBe(retries[0]);
+                  await stale.query("ROLLBACK");
+                });
+                expect((await stale.query(write)).rowCount).toBe(1);
+                // A repeat with no schema change or fence is harmless.
+                await withReleaseLock(primary.toString(), (lock: ReleaseLock) =>
+                  lock.resumeSource(source),
+                );
                 await withReleaseLock(
                   primary.toString(),
                   async (lock: { freeze(name: string): Promise<void> }) => {
