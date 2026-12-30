@@ -307,7 +307,7 @@ it("leaves unclassified materials unchanged through cold rain, sun and fire", as
       elementClasses: [{ material: "pine", class: "wood" }],
       facts: [
         ...["cup", "pot"].flatMap((subject) => [
-          { subject, fact: "material", value: "clay", status: "confirmed" },
+          { subject, fact: "material", value: "unknown", status: "confirmed" },
           { subject, fact: "wetness", value: "damp", status: "confirmed" },
           { subject, fact: "heat", value: subject === "cup" ? "hot" : "cold", status: "confirmed" },
         ]),

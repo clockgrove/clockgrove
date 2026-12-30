@@ -11,11 +11,12 @@ import {
   resourceKindSchema,
 } from "./components/catalog/index.js";
 import { settleArrivals } from "./ecology/ecology.js";
-import { spillContents, withoutMaterials } from "./elements.js";
+import { ELEMENT_CLASSES, spillContents, withoutMaterials } from "./elements.js";
 import { findEntity, withEntities } from "./entity-list.js";
 import { EnvironmentValidationError } from "./environment/environment.js";
 import type { ContainmentEventData } from "./events/containment-events.js";
 import { note, refusedBy, together } from "./faults.js";
+import { hasMaterial, materialId, materialSurface, poursSchema } from "./matter.js";
 import { isOwnershipPass, type OwnershipPass } from "./ownership.js";
 import { sha256Hex } from "./sha256.js";
 import { withoutThing } from "./without-thing.js";
@@ -115,12 +116,40 @@ const clash = z
   .refine(({ left, right }) => left.objectId !== right.objectId, "two different groups required")
   .readonly();
 export type Clash = z.infer<typeof clash>;
+const materialsSchema = z
+  .array(
+    z
+      .strictObject({
+        id: materialId,
+        hardness: z.int().nonnegative().optional(),
+        brittle: z.int().nonnegative().optional(),
+        bears: materialQuantitySchema.optional(),
+        wear: positive.optional(),
+        rigid: z.boolean().optional(),
+        frictionMilli: z.int().min(0).max(2000).optional(),
+        restitutionMilli: z.int().min(0).max(1000).optional(),
+        element: z.enum(ELEMENT_CLASSES.map((row) => row.name)).optional(),
+        mendedBy: z
+          .array(materialId)
+          .min(1)
+          .max(64)
+          .refine((ids) => new Set(ids).size === ids.length)
+          .readonly()
+          .optional(),
+      })
+      .readonly(),
+  )
+  .max(64)
+  .refine((rows) => new Set(rows.map((row) => row.id)).size === rows.length)
+  .readonly();
+
 const amountsSchema = z
   .strictObject({
     schemaVersion: z.literal(1),
+    materials: materialsSchema.optional(),
+    pours: poursSchema.optional(),
     kinds: z
       .array(kindSchema)
-      .min(1)
       .max(64)
       .refine(distinct<{ kind: string }>(({ kind }) => kind).check),
     clashes: z
@@ -347,9 +376,27 @@ export function validateAmounts(
     for (const { path, message } of issues)
       refuse(["policy.amounts", ...path.map(String)].join("."), message);
     const refused = refusedBy(issues);
+    if (!refused("materials") && Array.isArray(policy.amounts?.materials)) {
+      policy.amounts.materials.forEach((row, i) =>
+        row.mendedBy?.forEach((id: string, j: number) => {
+          if (!hasMaterial(id, policy.amounts))
+            refuse(`policy.amounts.materials.${i}.mendedBy.${j}`, `unknown material ${id}`);
+        }),
+      );
+    }
     const kindsRead = !refused("kinds") && Array.isArray(policy.amounts?.kinds ?? []);
     if (Array.isArray(policy.amounts?.kinds))
       policy.amounts.kinds.forEach((kind, index) => {
+        if (
+          !refused("kinds", index) &&
+          !refused("materials") &&
+          kind.physics &&
+          !hasMaterial(kind.physics.material, policy.amounts)
+        )
+          refuse(
+            `policy.amounts.kinds.${index}.physics.material`,
+            `${kind.kind} names unknown material ${kind.physics.material}`,
+          );
         if (!refused("kinds", index) && !archetypes.includes(kind.archetypeId))
           refuse(`policy.amounts.kinds.${index}.archetypeId`, "must name a pinned archetype");
       });
@@ -405,8 +452,13 @@ export function amountsDisagreement(
 }
 
 /** The physics of what an act makes of `kind`, when its kind declares a substance. */
-export function substanceOf({ mass, physics }: AmountKind): PhysicsState | undefined {
-  return physics && { ...physics, mass, movable: true };
+export function substanceOf(
+  { mass, physics }: AmountKind,
+  amounts?: AmountsPolicy,
+): PhysicsState | undefined {
+  if (!physics) return;
+  const surface = materialSurface(physics.material, amounts);
+  return { ...physics, mass, movable: true, ...(surface && { surface }) };
 }
 
 /** The units of a declared kind that die with `entity`, a group that acts; nobody's food or water. */
