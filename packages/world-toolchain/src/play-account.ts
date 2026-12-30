@@ -158,7 +158,12 @@ export function accountEvidence(
   };
 }
 
-export function* accountActions(position: Position, player: number, game: GameDeclaration) {
+export function accountAction(
+  position: Position,
+  player: number,
+  game: GameDeclaration,
+  incomplete?: (reason: string) => void,
+) {
   const persona = position.seating[player - 1]?.persona;
   const open = position.document.state.games?.open.find((g) => g.game === game.id);
   if (
@@ -170,8 +175,16 @@ export function* accountActions(position: Position, player: number, game: GameDe
     return;
   const answers = [];
   for (const e of position.accounts?.[game.id] ?? []) {
-    if (!e?.answer || !e.witnesses.includes(persona)) return;
+    if (!e) return;
+    // Players confirm the same list. Only accountEvidence supplies each one's learned citations.
+    if (
+      !e.answer ||
+      !open.players.some((p) => p.status === "playing" && e.witnesses.includes(p.personaId))
+    ) {
+      incomplete?.("unavailable evidence: game-account");
+      return;
+    }
     answers.push({ answer: e.answer, citation: e.citation });
   }
-  if (answers.length === game.question.length) yield { kind: "game-account" as const, answers };
+  if (answers.length === game.question.length) return { kind: "game-account" as const, answers };
 }

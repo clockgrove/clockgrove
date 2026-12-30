@@ -13,7 +13,7 @@ import {
 } from "../../domain/src/index.js";
 import { visitorDark, visitorHandle, visitorInView, visitorItem } from "../../kernel/src/index.js";
 import type { VisitorPolicy } from "../../world-pack-sdk/src/index.js";
-import { accountActions } from "./play-account.js";
+import { accountAction } from "./play-account.js";
 import { type PieceAction, pieces } from "./play-pieces.js";
 import { type Position, person } from "./play-world.js";
 
@@ -179,11 +179,16 @@ function tradeTerms(offer: VisitorOffer, act: VisitorOffer["act"]) {
   return isDeepStrictEqual(base, offer.act) ? amounts : undefined;
 }
 
+// The asking family resolves identifiable possessions even when a look won't suggest them.
+function unresolved(offer: VisitorOffer) {
+  return offer.whole || offer.resident || (offer.unseen && offer.type !== "visitor.ask");
+}
+
 function ordinary(action: Ordinary, offers: readonly VisitorOffer[]) {
   switch (action.kind) {
     case "offer": {
       for (const offer of offers) {
-        if (offer.unseen || offer.whole || offer.resident) continue;
+        if (unresolved(offer)) continue;
         const { schemaVersion: _, ...payload } = offer.payload;
         if (offer.act.kind === "trade-offer") {
           const terms = tradeTerms(offer, action.act);
@@ -437,8 +442,7 @@ export function actionScope(
     conditions.has("amount") ||
     policy.carrying;
   const words = policy.fastenings?.some((f) => f.word);
-  function relevant({ act: { kind, help }, type, unseen, whole, resident, asks }: VisitorOffer) {
-    if (unseen || whole || resident) return false;
+  function relevant({ act: { kind, help }, type, asks }: VisitorOffer) {
     if (
       [
         "move",
@@ -562,10 +566,9 @@ export async function* choices(
       ))
         yield [{ player, ...action }];
     if (game.question && open && !open.accountHeld) {
-      for (const action of accountActions(position, player, game)) yield [{ player, ...action }];
-      const entries = position.accounts?.[game.id];
-      if (!policy.notebook || entries?.some((e) => e && !e.witnesses.includes(personaId)))
-        incomplete("unavailable evidence: game-account");
+      if (!policy.notebook) incomplete("unavailable evidence: game-account");
+      const action = accountAction(position, player, game, incomplete);
+      if (action) yield [{ player, ...action }];
     }
     const offers = scope.needed ? await menu(player) : [];
     if (!offers) {
@@ -579,8 +582,11 @@ export async function* choices(
           transfers
         )
           continue;
-        if ((offer.whole || offer.resident || offer.unseen) && scope.observes(offer.act.kind))
-          incomplete("unresolved operands: " + offer.act.kind);
+        if (unresolved(offer)) {
+          if (offer.unseen || scope.observes(offer.act.kind))
+            incomplete("unresolved operands: " + offer.act.kind);
+          continue;
+        }
         if (!scope.relevant(offer)) continue;
         if (offer.act.kind.startsWith("game-") && offer.act.gameId !== open?.gameId) continue;
         if (offer.act.kind === "trade-offer") {

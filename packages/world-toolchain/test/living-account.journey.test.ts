@@ -1,7 +1,7 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a living world
 // test-seconds: 2
-// test-claim: A living search answers a game's question using the player's own recorded arrival and walk.
+// test-claim: A living search answers a game's question using individual and shared notebook evidence.
 import { expect, it } from "vitest";
 import { packPorts, ports } from "../../simulator/cli/ports.js";
 import { seedGenesis } from "../../simulator/src/index.js";
@@ -10,16 +10,16 @@ import { editVisitorPolicy } from "../../simulator/test/fixtures/winnability.js"
 import { buildWorldPack } from "../../world-pack-sdk/src/index.js";
 import { checkMadeGame } from "../src/living-checks.js";
 
-it("cites the player's arrival and first walk to win by account", async () => {
+async function search(players: number) {
   const source = await editVisitorPolicy(await privateLighthouseSource(), (policy) => ({
     ...policy,
     livingOnly: true,
-    maximumPlayers: 1,
+    maximumPlayers: players,
     sharedGuests: true,
     notebook: true,
     spaces: policy.spaces.map((space) => ({
       ...space,
-      exits: space.exits.filter((e) => e.name === "north"),
+      exits: space.exits.filter((e) => players === 1 && e.name === "north"),
     })),
     mobility: {
       ...policy.mobility,
@@ -30,11 +30,13 @@ it("cites the player's arrival and first walk to win by account", async () => {
         id: "journey",
         name: "Walk",
         about: "Record the walk.",
-        players: { min: 1, max: 1 },
+        players: { min: players, max: players },
         start: { on: "players" },
         question: [
           { ask: "Who came first?", event: "joined", answer: "person" },
-          { ask: "Where did they go?", event: "moved", answer: "place" },
+          ...(players === 1
+            ? [{ ask: "Where did they go?", event: "moved", answer: "place" }]
+            : []),
         ],
         endings: [
           {
@@ -53,7 +55,11 @@ it("cites the player's arrival and first walk to win by account", async () => {
   if (!built.ok) throw new Error(built.error.message);
   const seeded = await seedGenesis({ artifact: built.value.artifact, source }, ports);
   if (!seeded.ok) throw new Error(seeded.error.message);
-  expect(await checkMadeGame(source, seeded.value)).toMatchObject({
+  return checkMadeGame(source, seeded.value);
+}
+
+it("cites the player's arrival and first walk to win by account", async () => {
+  expect(await search(1)).toMatchObject({
     status: "ok",
     result: {
       complete: true,
@@ -68,6 +74,21 @@ it("cites the player's arrival and first walk to win by account", async () => {
             { answer: "beacon.gallery", citation: "play-3:event:0" },
           ],
         },
+      ],
+    },
+  });
+});
+
+it("confirms a shared account when only the first guest witnessed arrival", async () => {
+  const answers = [{ answer: "guest-1", citation: "play-1:event:0" }];
+  expect(await search(2)).toMatchObject({
+    status: "ok",
+    result: {
+      complete: true,
+      reached: ["told"],
+      walkthrough: [
+        { kind: "game-account", player: 1, answers },
+        { kind: "game-account", player: 2, answers },
       ],
     },
   });

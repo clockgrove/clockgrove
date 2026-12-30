@@ -22,7 +22,17 @@ const goal = {
   when: { is: "player-in", space: gallery },
 };
 async function search(
-  mode: "rope" | "cards" | "ask" | "wait" | "sound" | "shove" | "quit" | "agree" | "missing",
+  mode:
+    | "rope"
+    | "cards"
+    | "ask"
+    | "return"
+    | "wait"
+    | "sound"
+    | "shove"
+    | "quit"
+    | "agree"
+    | "missing",
 ) {
   const cwd = await mkdtemp(join(tmpdir(), "living-actions-"));
   onTestFinished(() => rm(cwd, { recursive: true, force: true }));
@@ -31,6 +41,7 @@ async function search(
   const when = {
     rope: goal.when,
     cards: { is: "player-laid", piece: "red", pile: "top" },
+    return: { is: "player-holds", thing: "beacon.hammer" },
     ask: { is: "acted", act: "ask" },
     wait: { is: "elapsed", ms: 60000 },
     sound: { is: "sensed", sound: "hum" },
@@ -59,11 +70,18 @@ async function search(
               : [],
       })),
       entities: p.entities.map((e) =>
-        mode === "ask" && e.id === "beacon.master" ? { ...e, manner: { heeds: ["go"] } } : e,
+        mode === "return" && e.id === "beacon.master"
+          ? { ...e, manner: { heeds: ["take", "give", "drop"] } }
+          : mode === "ask" && e.id === "beacon.master"
+            ? { ...e, manner: { heeds: ["go"] } }
+            : e,
       ),
       mobility: {
         ...p.mobility,
-        archetypes: p.mobility!.archetypes.map((a) => ({ ...a, mobility: "anchored" })),
+        archetypes: p.mobility!.archetypes.map((a) => ({
+          ...a,
+          mobility: mode === "return" && a.id === "beacon.hammer-kind" ? "world" : "anchored",
+        })),
       },
       ...(mode === "sound" && {
         standingSounds: [
@@ -191,4 +209,27 @@ it("names an unbounded utterance and withholds negative claims", async () => {
     routes: { complete: false, goals: [{ attainable: null }] },
   });
   expect(result).not.toHaveProperty("unreachable");
+});
+
+it("asks for the hammer back even without an acted condition", async () => {
+  const { routes } = await search("return");
+  const ask = (act: string) =>
+    expect.objectContaining({
+      kind: "ask",
+      characterId: "beacon.master",
+      act,
+      thingId: "beacon.hammer",
+    });
+  const take = routes.edges.find(
+    (e: { step: { act?: { act?: string } } }) => e.step.act?.act === "take",
+  );
+  expect(take.step.act).toEqual(ask("take"));
+  for (const act of ["give", "drop"]) {
+    expect(routes.edges).toContainEqual(
+      expect.objectContaining({
+        from: take.to,
+        step: expect.objectContaining({ player: 1, act: ask(act) }),
+      }),
+    );
+  }
 });

@@ -7,7 +7,7 @@ import { failed, type Outcome, succeed, usage } from "../../simulator/cli/envelo
 import { fromText } from "../../simulator/cli/from-text.js";
 import type { CheckMadeGame } from "../../simulator/cli/make-world.js";
 import { readingOption } from "../../simulator/cli/reading.js";
-import { accountActions } from "./play-account.js";
+import { accountAction } from "./play-account.js";
 import { actionScope, choices, command, type Step, steps, type ToolStep } from "./play-actions.js";
 import { PlayBranches } from "./play-branches.js";
 import { playClocks } from "./play-clocks.js";
@@ -224,11 +224,9 @@ async function check(
     const gameId = position.document.state.games?.open.find((g) => g.game === game.id)?.gameId;
     if (
       step.kind === "game-account" &&
-      ![...accountActions(position, step.player, game)].some((a) =>
-        isDeepStrictEqual(a.answers, step.answers),
-      )
+      !isDeepStrictEqual(accountAction(position, step.player, game)?.answers, step.answers)
     )
-      return { refusal: "Account not in this player's notebook." } as const;
+      return { refusal: "Account unsupported by the playing members’ notebooks." } as const;
     const cmd = command(
       position,
       step,

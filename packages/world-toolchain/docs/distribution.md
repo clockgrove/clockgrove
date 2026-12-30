@@ -83,9 +83,9 @@ The breadth-first search tries moves and handling. It follows ending, point, act
 conditions to select visitor offers, including tools, containers, light, discovery, giving,
 joint lifts, help at ways and fastenings. It tries authored wins and losses for
 giving up or agreeing to stop, including games whose only win is one of those outcomes.
-Players may ask a resident, shove, listen for standing sounds, pass pieces from their own
-hand, lay them in order or draw from a nonempty pile. A game account cites first events
-in that player's own notebook. Explicit roles are tried independently at every seat.
+Players may ask a resident to handle identifiable possessions, shove, listen for standing sounds, pass pieces from their own
+hand, lay them in order or draw from a nonempty pile. For a shared account, playing members confirm the same list of first events.
+Each citation needs a witness among them. Each contributes only their own notebook entries. Explicit roles are tried independently at every seat.
 Shared checks explore departures while another player remains, and rejoining.
 Each mobility-bound persona and one representative of interchangeable guests can
 start. The check also tries signed-in players with eligible combinations of
