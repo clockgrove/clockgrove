@@ -493,7 +493,14 @@ it("refuses a declined meal and a stale bandage offer when tried", async () => {
     "The dog does not eat bread.",
   ]);
   const bandage = offers.find(({ says }) => says === "bind the wound of dog with rag")!;
-  const healed = with_("dog", { useCondition: {} });
+  const healed = createWorldState({
+    ...world,
+    entities: world.entities.map((entity) => {
+      if (entity.objectId !== "dog") return entity;
+      const { useCondition: _wound, ...dog } = entity;
+      return dog;
+    }),
+  });
   expect((await live(bandage.type, bandage.payload, healed)).refusal).toEqual([
     "no-wound",
     "The dog has no wound to bind.",
