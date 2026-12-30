@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import "./feature-lists.mjs";
 import { baseCommit } from "./check-test-budget.mjs";
+import { compilerKey } from "./rule-proofs.mjs";
 import { writeSourceLists } from "./source-lists.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -67,6 +68,8 @@ const pass = [
   "pnpm_config_offline",
   "TMPDIR",
   "GITHUB_ACTIONS",
+  "GITHUB_EVENT_NAME",
+  "TURBO_CACHE",
   "GITHUB_STEP_SUMMARY",
 ];
 const tasks = {
@@ -107,7 +110,10 @@ const tasks = {
     [base],
   ],
   dependencies: [graph],
-  determinism: [[...pure, "packages/kernel/test/negative-boundaries/*.txt"]],
+  determinism: [
+    [...pure, "scripts/rule-proofs.mjs", "packages/kernel/test/negative-boundaries/*.txt"],
+    [compiler],
+  ],
   environment: [
     [
       ...infra,
@@ -130,8 +136,15 @@ const tasks = {
   infrastructure: [[...infra, "worlds/fixture/**/*.json", "infra/**/*.json"]],
   inpage: [graph],
   inputs: [
-    [code, "**/*.{json,jsonc}", "pnpm-workspace.yaml", "docs/protocols/realtime-projection.md"],
-    [names],
+    [
+      code,
+      "**/*.{json,jsonc}",
+      "pnpm-workspace.yaml",
+      "docs/protocols/realtime-projection.md",
+      ".github/workflows/cave-playtest.yml",
+      "docs/runbooks/testing.md",
+    ],
+    [names, compiler],
   ],
   kinds: [["{apps,packages}/*/src/**/*.ts", "scripts/world-kinds/**", browser, schema]],
   links: [["$TURBO_DEFAULT$"], [names]],
@@ -182,7 +195,10 @@ const tasks = {
   ],
   scripts: [["pnpm-workspace.yaml", "**/package.json", "**/*.mjs", "**/*.test.*"]],
   secrets: [["$TURBO_DEFAULT$"], ["CHECK_TREE", "CHECK_INDEX", names]],
-  syntax: [[code, "**/*.{json,css,txt}", schema], [base]],
+  syntax: [
+    [code, "**/*.{json,css,txt}", schema, "scripts/fixtures/capability-boundaries/**"],
+    [base, compiler],
+  ],
   terms: [["**/*.md"]],
   trusted: [[...graph, "docs/protocols/shared-contracts.md"]],
 };
@@ -196,13 +212,6 @@ function environment() {
     .toString()
     .split("\0")
     .filter((file) => file && existsSync(file));
-  const native = new URL(import.meta.resolve("@typescript/native/package.json"));
-  const toolFiles = [
-    "node_modules/.bin/tsc",
-    native,
-    new URL(JSON.parse(readFileSync(native)).bin.tsc, native),
-    new URL(import.meta.resolve("typescript/package.json")),
-  ];
   return {
     ...process.env,
     // The outer pnpm command owns installation. Concurrent task runners must never reinstall.
@@ -232,7 +241,7 @@ function environment() {
     CHECK_TREE: git("rev-parse", "HEAD^{tree}").toString().trim(),
     CHECK_INDEX: digest(git("ls-files", "--stage", "-z")),
     CHECK_LICENSE: digest(readFileSync("node_modules/ajv/LICENSE")),
-    [compiler]: digest(Buffer.concat(toolFiles.map((file) => readFileSync(file)))),
+    [compiler]: compilerKey(),
   };
 }
 

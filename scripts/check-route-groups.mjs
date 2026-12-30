@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+
 // Each group of the server's routes has a file of its own, so two features that each add one merge
 // side by side (apps/runtime/docs/routes.md). This holds the layout: the list equals its directory,
 // each file declares its own id, no group reads another, and what only one group uses stays out of
@@ -10,6 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { parseSource } from "./boundary-run.mjs";
+import { prove } from "./rule-proofs.mjs";
 
 const source = "apps/runtime/src";
 const root = `${source}/routes`;
@@ -306,7 +308,7 @@ export async function checkRouteGroups(repository) {
   files.set(worker, await readFile(path.join(repository, worker), "utf8"));
   const problems = routeGroupProblems(files);
   assert.deepEqual(problems, [], problems.join("\n"));
-  assertFixturesAreRejected(files);
+  await prove(import.meta.url, "controls", [...files], () => assertFixturesAreRejected(files));
   const count = [...files.keys()].filter((file) => file.startsWith(directory)).length;
   console.log(`route groups: ${count}, each listed once, none reads another`);
 }

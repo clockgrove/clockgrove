@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+
 // Each family of visitor act has a file in the kernel and one in the application, so two features
 // that each add one merge side by side (packages/kernel/docs/visitor-families.md). This holds the
 // layout: a family is a file, listed by scripts/source-lists.mjs, each file declares its own id, no
@@ -12,6 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { parseSource } from "./boundary-run.mjs";
+import { contents, prove } from "./rule-proofs.mjs";
 import { familyList } from "./source-lists.mjs";
 
 const kernel = "packages/kernel/src";
@@ -969,10 +971,29 @@ export async function checkVisitorFamilies(root) {
   try {
     const problems = visitorFamilyProblems(files);
     assert.deepEqual(problems, [], problems.join("\n"));
-    const { assertOfferGuard } = await import("./visitor-offer-fixture.mjs");
-    assertOfferGuard(files, visitorFamilyProblems);
-    assertFixturesAreRejected(files);
-    assertSharedPlayFixturesAreRejected(files);
+    // Plant defects in the visitor modules and their public entry points.
+    // The live pass above still checks every source for forbidden imports.
+    const fixtures = new Map(
+      [...files].filter(
+        ([file]) =>
+          file === owner ||
+          Object.hasOwn(entryPoints, file) ||
+          Object.values(packages).includes(file) ||
+          places.some(({ root }) => file.startsWith(root + "/")),
+      ),
+    );
+    await prove(
+      import.meta.url,
+      "families",
+      [contents(["scripts/visitor-offer-fixture.mjs", "scripts/source-lists.mjs"]), [...fixtures]],
+      async () => {
+        assert.deepEqual(visitorFamilyProblems(fixtures), []);
+        const { assertOfferGuard } = await import("./visitor-offer-fixture.mjs");
+        assertOfferGuard(fixtures, visitorFamilyProblems);
+        assertFixturesAreRejected(fixtures);
+        assertSharedPlayFixturesAreRejected(fixtures);
+      },
+    );
   } finally {
     kept.clear();
   }

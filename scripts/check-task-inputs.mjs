@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { parseSource } from "./boundary-run.mjs";
 import { compilerSurvey } from "./check-reads.mjs";
+import { contents, prove } from "./rule-proofs.mjs";
 
 const posix = path.posix;
 const PACKAGE_TREE = /^(packages|apps)\/[^/]+/u;
@@ -569,13 +570,56 @@ export async function checkTaskInputs(root) {
     `Turbo task inputs (docs/runbooks/testing.md):\n${problems.join("\n")}`,
   );
   const config = JSON.parse(await readFile(path.join(root, "turbo.json"), "utf8"));
-  await assertReadsAreFollowed(root, config, surveyed);
-  // A document and a workflow no task reads: changing either must change no task's hash.
-  const unread = unhashed(root, config);
-  await assertTaskHashesFollowInputs(root, [
-    unread.find(isDocumentation),
-    unread.find((file) => file.startsWith(".github/workflows/")),
+  const tools = contents([
+    "scripts/check-reads.mjs",
+    "scripts/feature-lists.mjs",
+    "scripts/check-package.mjs",
+    "pnpm-workspace.yaml",
+    "turbo.json",
   ]);
+  const manifests = contents(
+    [...surveyed.packages.keys()].map((directory) => directory + "/package.json"),
+  );
+  // The controls depend on these read chains and the declaration graph.
+  // Keep the actual survey above unconditional, even on a proof hit.
+  const reader = "packages/simulator/test/decision-shadow.journey.test.ts";
+  const testkit = surveyed.loaded
+    .get("packages/testkit")
+    .filter((file) => file.startsWith("packages/testkit/src/"));
+  await prove(
+    import.meta.url,
+    "reads",
+    [
+      tools,
+      manifests,
+      contents([
+        "packages/kernel/test/weather-needs.scenario.ts",
+        "examples/world-packs/garden-rain-shelter.json",
+        reader,
+        "scripts/decision-shadow-runner.mjs",
+        ...testkit,
+      ]),
+      [...surveyed.checks.get("packages/kernel")].filter((file) => !file.startsWith("packages/")),
+      surveyed.owners.get(reader),
+      [...surveyed.readsOf(reader)],
+      testkit.map((file) => [...surveyed.readsOf(file)]),
+    ],
+    () => assertReadsAreFollowed(root, config, surveyed),
+  );
+  const unread = unhashed(root, config);
+  const controls = ["docs/runbooks/testing.md", ".github/workflows/cave-playtest.yml"];
+  for (const file of controls)
+    assert(unread.includes(file), file + " must be outside the task inputs");
+  await prove(
+    import.meta.url,
+    "hashes",
+    [
+      tools,
+      manifests,
+      contents([CONTROL.reader, CONTROL.read, CONTROL.dependency, CONTROL.unrelated, ...controls]),
+    ],
+    () => assertTaskHashesFollowInputs(root, controls),
+  );
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

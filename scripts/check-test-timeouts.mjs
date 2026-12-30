@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import ts from "typescript";
 import { parseSource } from "./boundary-run.mjs";
 import { sourceFiles } from "./check-browser-tests.mjs";
+import { contents, prove } from "./rule-proofs.mjs";
 
 const FLOOR = 30_000;
 const RULE = `Vitest timeouts are at least ${FLOOR} ms`;
@@ -160,60 +161,67 @@ export function testTimeoutProblems(files) {
 }
 
 export async function checkTestTimeouts(root) {
-  // Negative control: a short and a missing config timeout or expect.poll timeout, an inline
-  // project's, a config with no test options, a missing root config, and a short test, suite,
-  // hook, `each`, aliased, onTestFinished, setConfig and expect.poll timeout (aliased expect
-  // included), as a literal, arithmetic, a constant or a shorthand constant, are refused; a longer
-  // one, a regular expression's `test` and a node:test grader's are not.
-  const workspace = [
-    "export default defineConfig({",
-    "  test: {",
-    "    testTimeout: 30_000,",
-    "    hookTimeout: 240000,",
-    '    projects: [{ test: { name: "infra", testTimeout: 5000, expect: { poll: { timeout: 1000 } } } }],',
-    "  },",
-    "});",
-  ].join("\n");
-  const suite = [
-    'import { it as vitestIt, onTestFinished, expect as check } from "vitest";',
-    "const SECOND = 1000;",
-    'it("a", async () => {}, 5000);',
-    'it.skipIf(slow)("b", () => {}, 60_000);',
-    'describe("c", { timeout: 10_000 }, () => {',
-    "  beforeAll(() => {}, 1_000);",
-    '  test.each([1, 2])("d", () => {}, { timeout: 29_999 });',
-    "  it(\"e\", () => expect.poll(probe, { timeout: SECOND }).toBe(/x/.test('x', 5)));",
-    '  vitestIt("f", () => onTestFinished(() => {}, 5 * SECOND), SECOND);',
-    "  vi.setConfig({ testTimeout: 2 * SECOND, hookTimeout: (SECOND + 1) * 30, expect: { poll: { timeout: 500 } } });",
-    "  expect.poll(probe, { interval: 5, timeout: 30 * SECOND }).toBe(1);",
-    "  const timeout = SECOND; check.poll(probe, { timeout }).toBe(1);",
-    "});",
-  ].join("\n");
-  assert.deepEqual(
-    testTimeoutProblems([
-      ["vitest.workspace.ts", workspace],
-      ["packages/kernel/vitest.long-run.config.ts", "export default defineConfig({});"],
-      ["apps/runtime/test/owner.postgres.test.ts", suite],
-    ]),
-    [
-      "vitest.workspace.ts:2: test omits expect.poll.timeout",
-      "vitest.workspace.ts:5: testTimeout 5000",
-      "vitest.workspace.ts:5: test omits hookTimeout",
-      "vitest.workspace.ts:5: expect.poll.timeout 1000",
-      "packages/kernel/vitest.long-run.config.ts:1: sets no test options",
-      "apps/runtime/test/owner.postgres.test.ts:3: it timeout 5000",
-      "apps/runtime/test/owner.postgres.test.ts:5: describe timeout 10_000",
-      "apps/runtime/test/owner.postgres.test.ts:6: beforeAll timeout 1_000",
-      "apps/runtime/test/owner.postgres.test.ts:7: test timeout 29_999",
-      "apps/runtime/test/owner.postgres.test.ts:8: expect.poll timeout SECOND",
-      "apps/runtime/test/owner.postgres.test.ts:9: vitestIt timeout SECOND",
-      "apps/runtime/test/owner.postgres.test.ts:9: onTestFinished timeout 5 * SECOND",
-      "apps/runtime/test/owner.postgres.test.ts:10: setConfig testTimeout 2 * SECOND",
-      "apps/runtime/test/owner.postgres.test.ts:10: setConfig expect.poll.timeout 500",
-      "apps/runtime/test/owner.postgres.test.ts:12: expect.poll timeout timeout",
-      `${ROOT_CONFIG}: missing, so a bare \`vitest run\` takes the 5 s default`,
-    ].map((problem) => `${problem}; ${RULE}`),
-    "test timeout floor negative control",
+  await prove(
+    import.meta.url,
+    "controls",
+    contents(["scripts/check-browser-tests.mjs"]),
+    async () => {
+      // Negative control: a short and a missing config timeout or expect.poll timeout, an inline
+      // project's, a config with no test options, a missing root config, and a short test, suite,
+      // hook, `each`, aliased, onTestFinished, setConfig and expect.poll timeout (aliased expect
+      // included), as a literal, arithmetic, a constant or a shorthand constant, are refused; a longer
+      // one, a regular expression's `test` and a node:test grader's are not.
+      const workspace = [
+        "export default defineConfig({",
+        "  test: {",
+        "    testTimeout: 30_000,",
+        "    hookTimeout: 240000,",
+        '    projects: [{ test: { name: "infra", testTimeout: 5000, expect: { poll: { timeout: 1000 } } } }],',
+        "  },",
+        "});",
+      ].join("\n");
+      const suite = [
+        'import { it as vitestIt, onTestFinished, expect as check } from "vitest";',
+        "const SECOND = 1000;",
+        'it("a", async () => {}, 5000);',
+        'it.skipIf(slow)("b", () => {}, 60_000);',
+        'describe("c", { timeout: 10_000 }, () => {',
+        "  beforeAll(() => {}, 1_000);",
+        '  test.each([1, 2])("d", () => {}, { timeout: 29_999 });',
+        "  it(\"e\", () => expect.poll(probe, { timeout: SECOND }).toBe(/x/.test('x', 5)));",
+        '  vitestIt("f", () => onTestFinished(() => {}, 5 * SECOND), SECOND);',
+        "  vi.setConfig({ testTimeout: 2 * SECOND, hookTimeout: (SECOND + 1) * 30, expect: { poll: { timeout: 500 } } });",
+        "  expect.poll(probe, { interval: 5, timeout: 30 * SECOND }).toBe(1);",
+        "  const timeout = SECOND; check.poll(probe, { timeout }).toBe(1);",
+        "});",
+      ].join("\n");
+      assert.deepEqual(
+        testTimeoutProblems([
+          ["vitest.workspace.ts", workspace],
+          ["packages/kernel/vitest.long-run.config.ts", "export default defineConfig({});"],
+          ["apps/runtime/test/owner.postgres.test.ts", suite],
+        ]),
+        [
+          "vitest.workspace.ts:2: test omits expect.poll.timeout",
+          "vitest.workspace.ts:5: testTimeout 5000",
+          "vitest.workspace.ts:5: test omits hookTimeout",
+          "vitest.workspace.ts:5: expect.poll.timeout 1000",
+          "packages/kernel/vitest.long-run.config.ts:1: sets no test options",
+          "apps/runtime/test/owner.postgres.test.ts:3: it timeout 5000",
+          "apps/runtime/test/owner.postgres.test.ts:5: describe timeout 10_000",
+          "apps/runtime/test/owner.postgres.test.ts:6: beforeAll timeout 1_000",
+          "apps/runtime/test/owner.postgres.test.ts:7: test timeout 29_999",
+          "apps/runtime/test/owner.postgres.test.ts:8: expect.poll timeout SECOND",
+          "apps/runtime/test/owner.postgres.test.ts:9: vitestIt timeout SECOND",
+          "apps/runtime/test/owner.postgres.test.ts:9: onTestFinished timeout 5 * SECOND",
+          "apps/runtime/test/owner.postgres.test.ts:10: setConfig testTimeout 2 * SECOND",
+          "apps/runtime/test/owner.postgres.test.ts:10: setConfig expect.poll.timeout 500",
+          "apps/runtime/test/owner.postgres.test.ts:12: expect.poll timeout timeout",
+          `${ROOT_CONFIG}: missing, so a bare \`vitest run\` takes the 5 s default`,
+        ].map((problem) => `${problem}; ${RULE}`),
+        "test timeout floor negative control",
+      );
+    },
   );
   const files = await sourceFiles(root, (file) => CONFIG.test(file) || TEST_CODE.test(file));
   const problems = testTimeoutProblems(files);
