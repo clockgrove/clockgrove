@@ -194,7 +194,7 @@ it("remembers the last audible bearing and hears fire change the hall", async ({
       await act("drop", "visitor.mobility", { action: { kind: "drop", objectId: jug } });
       await confirm("break", "visitor.use", { toolId: lantern, targetId: jug, use: "strike" });
       const blow = { action: { kind: "hit", toolId: lantern, targetId: desk } };
-      for (const key of ["mark", "crack"]) await act(key, "visitor.use", blow);
+      for (const key of ["mark", "crack"]) await confirm(key, "visitor.use", blow);
       await confirm("shatter", "visitor.use", blow);
       const death = await submit(advanceCommand(world, "death", 120000n, await revision()));
       expect(death.status, JSON.stringify(death.body)).toBe(200);

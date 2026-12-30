@@ -554,6 +554,7 @@ const GLASS = {
   workedOutBy: { kind: "use", use: "strike", targetId: "beacon.desk" },
 };
 const USES: Record<string, object> = {
+  "beacon.pilot": { name: "pilot", article: "the" },
   "beacon.hammer": { toolUses: ["strike", "open"] },
   "beacon.desk": { targetUses: ["strike", "open"], visitorUses: ["strike", "open"] },
 };
