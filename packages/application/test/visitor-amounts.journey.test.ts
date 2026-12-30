@@ -369,7 +369,13 @@ function theYard({
     makes: (personaId: "ada" | "bob") =>
       makeableFrom({ amounts }, { state, possessions: possessions() }, personaId as WorldPersonaId),
     look() {
-      const look = lookAsVisitor(withAmounts(policy, comes, state), yard, state, possessions());
+      const look = lookAsVisitor(
+        withAmounts(policy, comes, state),
+        yard,
+        state,
+        possessions(),
+        "public",
+      );
       if (!look.ok) throw new Error("no look");
       return Object.fromEntries(
         look.entities.map(({ id, name, description }) => [id, [name, description]]),

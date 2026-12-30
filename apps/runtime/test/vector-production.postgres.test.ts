@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 3
 // test-claim: Cognitive indexing queue projects canonical items once and turns record authorized
 //   semantic rank or lexical vector_unavailable fallback
-
 import { createHash } from "node:crypto";
 import {
   assembleContext,

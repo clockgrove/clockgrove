@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 2
 // test-claim: A request or shared load cannot lend another walker the leader's help or item.
 import { decodeOpaqueId } from "@clockgrove/contracts";

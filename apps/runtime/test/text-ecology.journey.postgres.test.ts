@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 7.05
 // test-claim: Ecology exposes scoped public weather, resources, vegetation and envelope
 //   availability through real dev:world PostgreSQL, HTTP and text, refusing foreign scopes.
-
 import { createHash } from "node:crypto";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";

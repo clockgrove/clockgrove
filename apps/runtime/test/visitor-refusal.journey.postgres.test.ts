@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 20
 // test-claim: A refusal and a preview explain the perceived change that blocked the visitor, even after another look.
 import { join } from "node:path";

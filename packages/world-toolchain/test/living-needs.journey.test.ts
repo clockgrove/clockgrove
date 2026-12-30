@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts an installed package
 // test-seconds: 3
 // test-claim: The living win search respects a hidden hand and explores mixed skill outcomes.
 import { expect, it } from "vitest";

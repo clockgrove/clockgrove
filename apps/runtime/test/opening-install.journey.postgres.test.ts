@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 4
 // test-claim: A town retains the exact private opening for kept births, refusing missing or corrupt history.
-
 import { cp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { provisionWorld, storedPackBirth } from "@clockgrove/application";

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 8
 // test-claim: MCP and HTTP page a live world's visible records in engine order under each place's inspection authority.
 import { mkdtemp, rm } from "node:fs/promises";

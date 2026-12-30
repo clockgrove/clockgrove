@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 15
 // test-claim: with no model, Wickerfold's growers water, draw, harvest, clear, plant, store and answer
 //  offers of their own accord, each act caused by its decision, and a day by hours equals it in one go

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 17
 // test-claim: In a town and in a private world alike, a player gives a character a thing it wants, feeds a dog and leads it through a door but not up a ladder, and asks a character to go, which it does at once or later as the world's clock runs; no model is called, and replaying the journal gives the same world.
 import { decodeCanonicalNode } from "@clockgrove/contracts";

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 10
 // test-claim: Only the named player can use an offline helper’s lift agreement, once and under current roles.
 //   Recovery of the missed lifts respects the keeper’s installed senses.

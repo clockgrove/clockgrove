@@ -287,7 +287,7 @@ function* handling(
       heldBy ? [{ objectId, holder: heldBy }] : [],
     ),
   };
-  const view = visitorInView(policy, current, identity, space);
+  const view = visitorInView(policy, current, { ...identity, senses }, space);
   const things = policy.entities.flatMap((item) => {
     const local = view?.get(item.id);
     if (!local) return [];

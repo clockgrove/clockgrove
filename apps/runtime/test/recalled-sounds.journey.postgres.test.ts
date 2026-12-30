@@ -1,9 +1,9 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 10
 // test-claim: Characters perceive and remember a visitor's sound alike live and when the journal is
 //   read again after cognition failed, and one who only heard it is never told whose it was,
 //   and says so when asked how it knows, without playback when models are off
-
 import type { TalkReceipt } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { advanceCommand } from "./world-fixture.js";

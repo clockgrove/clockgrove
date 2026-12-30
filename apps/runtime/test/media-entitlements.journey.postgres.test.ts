@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 8
 // test-claim: Through dev:world, the Settings read allows a media kind only when the installed pack
 //   allows it and the game's token grants it, the same on replay, and a malformed or wider grant

@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 25
 // test-claim: Both guest transports list and perform living player acts as data without a model.
-
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
 import { guestWorlds } from "./guest-shared-world.js";

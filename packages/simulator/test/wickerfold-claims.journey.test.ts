@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 12
 // test-claim: Wickerfold's growers lose an untended plot at its deadline, crop restarted and cause
 //  recorded, keep a tended one, and give up and claim plots by command; a visitor's ends the same way

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts an installed package
 // test-seconds: 16
 // test-claim: The installed recorder keeps a high score and both refusals, but a new game cancels the win.
 import { execFile, execFileSync } from "node:child_process";

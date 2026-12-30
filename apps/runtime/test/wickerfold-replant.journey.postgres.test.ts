@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 20
 // test-claim: Over /mcp a Wickerfold guest and the helper they allow clear, replant from seed and refill
 //  an open plot's can, and the holder reads who did it, the same after a restart

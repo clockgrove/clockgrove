@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 12
 // test-claim: A visitor must refresh a quote after a change and reversal in price or stock.
 import { mkdtemp, rm } from "node:fs/promises";

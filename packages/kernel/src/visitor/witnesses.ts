@@ -32,7 +32,7 @@ import {
   visitorSight,
 } from "../perception/resolver.js";
 import { screenedByCover } from "../world/pursuit.js";
-import { sensesOf, visitorsOf } from "./bodies.js";
+import { visitorsOf } from "./bodies.js";
 import type { VisitorSenses } from "./knowledge.js";
 import { visitorDark } from "./light.js";
 import { bodyKind, type CarryingMap, visitorFact } from "./loads.js";
@@ -110,7 +110,7 @@ export function bodyLimits(map: CarryingMap, state: WorldState): BodyLimits {
   };
 }
 
-type ActingVisitor = VisitorIdentity & { policy: CarryingMap; senses?: VisitorSenses };
+type ActingVisitor = VisitorIdentity & { policy: CarryingMap; senses: VisitorSenses };
 
 /** Resolve who recognises the visitor at the room origin, and who hears a local sound. */
 export function visitorAudience(
@@ -124,7 +124,7 @@ export function visitorAudience(
     state,
     spaceId,
     visitor.policy,
-    visitor.senses ?? sensesOf(visitorsOf(state), visitor),
+    visitor.senses,
     perception,
     targetId,
     visitor,

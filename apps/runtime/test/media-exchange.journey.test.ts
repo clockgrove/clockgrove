@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a server
 // test-seconds: 2
 // test-claim: What a server answered before it closed on a file still being sent is what the sender
 //   reports, and a server that closes without an answer is reported as that.

@@ -1,10 +1,10 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a server
 // test-seconds: 8
 // test-claim: A world whose settings name an MCP App package lists, serves and links the app on its
 //   guest /mcp with only the access its owner allows; the app plays as the player and no more; a
 //   world that names none answers as before; and an app the world cannot serve, or one that would
 //   publish a credential or an address that opens something, is refused by name
-
 import { execFileSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";

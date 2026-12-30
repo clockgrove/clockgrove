@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 10
 // test-claim: A lift goes up only while the roles of whoever still stands for each who agreed allow it;
 //   whoever bears a thing with others goes through a way only as their own membership's roles

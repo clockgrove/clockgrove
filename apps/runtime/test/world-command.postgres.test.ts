@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 5.6
 // test-claim: World commands through the kernel inside the canonical journal transaction
-
 import type { WorldCommandRequest, WorldKernel } from "@clockgrove/application";
 import {
   decodeCanonicalNode,

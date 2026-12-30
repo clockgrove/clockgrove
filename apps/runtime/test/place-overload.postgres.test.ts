@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 12
 // test-claim: An owner with more due work than it can run slows its place's time by itself, does or refuses each act with a time to retry, drops none, and shows its owner how often and how long
 import { decodeCanonicalNode } from "@clockgrove/application";

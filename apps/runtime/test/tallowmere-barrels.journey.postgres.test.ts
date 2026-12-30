@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 12
 // test-claim: A guest sets oak aside in Tallowmere and hears why barrels cost more, earns wages, sells, pays rent and buys at a fresh quote.
 import { createHash } from "node:crypto";

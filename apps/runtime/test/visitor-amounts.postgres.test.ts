@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 10
 // test-claim: Two visitors divide, give, trade and join what comes in amounts, and what each then
 //   holds, whose it is, and every event of it, is alike on today's journal and on a place's memory

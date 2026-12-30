@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 14
 // test-claim: Only the author can recap the words and interpretation of rulings and named acts.
 import { expect, it } from "vitest";

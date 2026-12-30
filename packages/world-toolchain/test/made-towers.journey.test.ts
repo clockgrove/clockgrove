@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts an installed package
 // test-seconds: 9
 // test-claim: All 100 seeded tower requests retain their winning inputs and play through living commands with authored checks and deterministic replay.
 import { join } from "node:path";

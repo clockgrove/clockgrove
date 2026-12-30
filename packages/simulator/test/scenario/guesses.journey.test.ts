@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 3
 // test-claim: By a rule its pack gives it, a character guesses wrongly from what it truly saw, acts
 //   and answers on the guess, and gives it up at sight; no model is called and it replays exactly
-
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { buildWorldPack } from "@clockgrove/world-pack-sdk";

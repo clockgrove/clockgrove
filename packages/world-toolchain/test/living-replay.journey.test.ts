@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts an installed package
 // test-seconds: 16
 // test-claim: Living replay checks a no-change ruling and reports the step and both sides of drift.
 import { execFile, execFileSync, spawn } from "node:child_process";

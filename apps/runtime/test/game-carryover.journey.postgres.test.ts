@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 15
 // test-claim: A consenting player's moderated writing reaches only later births and stays fixed on replay.
 import { mkdtemp, rm } from "node:fs/promises";
