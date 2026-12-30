@@ -1807,6 +1807,7 @@ async function readCharacterMemory(
 ) {
   // Keep the extracted ids on the outside of each lateral lookup. Under RLS,
   // a JSON expression in the join condition can turn an id probe into an actor scan.
+  // Give the planner the actual actor count instead of the recordset default of 100.
   const result = await client.query(
     `SELECT actor."actorId" AS actor_id, recent.priority, p.payload,
             CASE WHEN e.event_type='visitor.commons' AND e.payload#>>'{fact,action}' IN ('play','game-ended')
@@ -1817,7 +1818,10 @@ async function readCharacterMemory(
               OR e.payload->>'kind' = 'whisper' AND e.payload->>'recipientActorId' = actor."actorId"
                  AND NOT e.payload ? 'recipientUnheard')
               THEN e.payload->>'text' END AS words
-       FROM jsonb_to_recordset($4::jsonb) actor("actorId" text, people text[], subjects text[])
+       FROM (
+         SELECT * FROM jsonb_to_recordset($4::jsonb) a("actorId" text, people text[], subjects text[])
+         LIMIT jsonb_array_length($4::jsonb)
+       ) actor
        CROSS JOIN LATERAL (
          SELECT candidate.event_id, candidate.actor_sequence, min(focus.priority) AS priority
          FROM (

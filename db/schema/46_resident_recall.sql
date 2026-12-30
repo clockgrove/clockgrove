@@ -21,12 +21,12 @@ GRANT SELECT ON clockgrove.resident_recall TO clockgrove_runtime;
 -- join directly to the postings can bitmap-scan and sort the whole 'recent' key.
 CREATE FUNCTION clockgrove.resident_page(t text,w text,tl text,who text,topic text,through bigint,n integer)
 RETURNS TABLE(event_id text,actor_sequence bigint)
-LANGUAGE sql STABLE STRICT
+LANGUAGE sql STABLE STRICT ROWS 64
 SET search_path TO pg_catalog,clockgrove AS $$
     SELECT r.event_id,r.actor_sequence FROM clockgrove.resident_recall r
-    WHERE r.tenant_id=t AND r.world_id=w AND r.timeline_id=tl AND r.actor_id=who
-      AND r.subject=topic AND r.actor_sequence<=through
-    ORDER BY r.actor_sequence DESC LIMIT n
+    WHERE r.tenant_id=$1 AND r.world_id=$2 AND r.timeline_id=$3 AND r.actor_id=$4
+      AND r.subject=$5 AND r.actor_sequence<=$6
+    ORDER BY r.actor_sequence DESC LIMIT $7
 $$;
 REVOKE ALL ON FUNCTION clockgrove.resident_page(text,text,text,text,text,bigint,integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.resident_page(text,text,text,text,text,bigint,integer) TO clockgrove_runtime;
@@ -68,6 +68,7 @@ SET search_path TO pg_catalog, clockgrove AS $$
   WHERE p.tenant_id=c.tenant_id AND p.world_id=c.world_id AND p.timeline_id=c.timeline_id
     AND p.actor_id=c.actor_id AND p.event_type='PerceptionRecorded' AND p.schema_version=2
     AND p.event_id=c.payload#>>'{perceptionIds,0}' AND p.payload->>'sourceEventId'=c.payload->>'sourceEventId'
+    AND p.payload->>'sourceEventType'=c.payload->>'sourceEventType'
     AND p.payload#>>'{provenance,ownerActorId}'=c.actor_id AND seen IS NOT NULL
     AND c.payload#>>'{provenance,ownerActorId}'=c.actor_id
 $$;

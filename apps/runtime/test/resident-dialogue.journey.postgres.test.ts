@@ -226,9 +226,13 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
       ).toBe("640");
       await act("return", "visitor.join", { name: "Ada" });
       await scene();
-      const askAgain = () => recall(pilot, "Did I mention the moonstone?");
+      const askAgain = () => recall(pilot, "What did I ask about the moonstone?");
       const remembered = await askAgain();
       expect(remembered).toContain(question);
+      expect(remembered).toContain("ask Keeper to keep quiet");
+      expect(remembered.indexOf("ask Keeper to keep quiet")).toBeLessThan(
+        remembered.indexOf(question),
+      );
       expect(remembered).not.toContain("saffron");
       // The lamp heard the same question without recognizing Ada.
       expect(
@@ -236,18 +240,24 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
         WHERE actor_id='beacon.lamp' AND subject IN ('id:persona-runtime','name:Ada')`),
       ).toBe("0");
       const { tenantId, worldId, timelineId } = scope;
+      // Explain the SQL function's parameterized statement, including the
+      // common recent key where a bitmap scan would visit the whole history.
+      const page = await sql(`SELECT prosrc FROM pg_proc WHERE oid=
+        'clockgrove.resident_page(text,text,text,text,text,bigint,integer)'::regprocedure`);
       const plan = await sql(`ANALYZE clockgrove.resident_recall; BEGIN;
         SET LOCAL ROLE clockgrove_runtime;
         SET LOCAL app.tenant_id='${tenantId}';
         SET LOCAL app.principal_id='system:world:${worldId}';
         SET LOCAL app.privacy_ceiling='{"version":1,"allowedCategories":["private_cognition"]}';
-        EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF)
-        SELECT event_id FROM clockgrove.resident_recall
-        WHERE tenant_id='${tenantId}' AND world_id='${worldId}' AND timeline_id='${timelineId}'
-          AND actor_id='beacon.pilot' AND subject='id:persona-runtime'
-        ORDER BY actor_sequence DESC LIMIT 512; ROLLBACK`);
-      expect(plan).toContain("Index Only Scan Backward using resident_recall_pkey");
-      expect(plan).toMatch(/Index Cond: .*actor_id.*subject.*persona-runtime/u);
+        SET LOCAL plan_cache_mode=force_generic_plan;
+        PREPARE probe(text,text,text,text,text,bigint,integer) AS ${page};
+        EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF) EXECUTE probe(
+          '${tenantId}','${worldId}','${timelineId}','beacon.pilot','id:persona-runtime',9223372036854775807,512);
+        EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF) EXECUTE probe(
+          '${tenantId}','${worldId}','${timelineId}','beacon.pilot','recent',9223372036854775807,64);
+        DEALLOCATE probe; ROLLBACK`);
+      expect(plan.match(/Index Only Scan Backward using resident_recall_pkey/gu)).toHaveLength(2);
+      expect(plan.match(/Index Cond: .*actor_id.*subject.*actor_sequence/gu)).toHaveLength(2);
       console.log(plan);
       const snapshot = () =>
         sql(
