@@ -1,11 +1,11 @@
 import { publicVisitorInventory } from "@clockgrove/application";
-import { borneBy, personaHolder, visitorKey } from "@clockgrove/domain";
+import { handsOnWays, personaHolder, visitorKey } from "@clockgrove/domain";
 import {
-  bodyOf,
-  carriedLoad,
+  carryingFor,
   LOAD_WORDS,
+  type Load,
   type LoadBand,
-  VISITOR_BODY_KIND,
+  UNITS_PER_HAND,
   visitorDark,
   visitorInventory,
   visitorItem,
@@ -33,6 +33,20 @@ declare module "../family.js" {
   }
 }
 
+function loadWords(load: Load, reserved: number) {
+  if (!reserved) return LOAD_WORDS[load.band];
+  const support =
+    reserved === 1 ? "You have one hand on a way." : `You have ${reserved} hands on ways.`;
+  const full = load.units >= load.body.hands * UNITS_PER_HAND;
+  return [
+    load.units || load.felt ? LOAD_WORDS[load.band] : "",
+    support,
+    full ? "You have no hands free." : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 export const carryingLookFamily: LookFamily<"carrying"> = {
   id: "carrying",
   // Whom to ask, and to do what, is told by the same rules as doing it oneself.
@@ -58,16 +72,12 @@ export const carryingLookFamily: LookFamily<"carrying"> = {
           sight: { policy, possessions, observer },
         } = read;
         const held = visitorInventory(possessions, observer.personaId);
-        const shared = policy.carrying && borneBy(state, personaHolder(observer.personaId));
+        const holder = personaHolder(observer.personaId);
+        const reserved = handsOnWays(state, holder);
+        const capacity = carryingFor(policy, state, holder, undefined, reserved);
         const load =
-          policy.carrying && (held.length || shared)
-            ? carriedLoad(
-                policy,
-                state,
-                bodyOf(policy, VISITOR_BODY_KIND),
-                held,
-                shared ? [shared.objectId] : [],
-              )
+          capacity.checked && (reserved || held.length || capacity.shared.length)
+            ? capacity.load(held)
             : undefined;
         const key = visitorKey({ ...visitor, principalId: authorization.principalId });
         const gifts = (state.gifts ?? []).flatMap((g) => {
@@ -98,8 +108,8 @@ export const carryingLookFamily: LookFamily<"carrying"> = {
           ...(policy.carrying && { loadGrams: load?.mass ?? 0 }),
           ...(held.length && { carried: livingLook(read).carried }),
           ...(load &&
-            (load.units || load.felt) && {
-              load: { band: load.band, words: LOAD_WORDS[load.band] },
+            (reserved || load.units || load.felt) && {
+              load: { band: load.band, words: loadWords(load, reserved) },
             }),
           ...((policy.mobility || policy.games?.some((game) => game.starts)) && {
             inventory: publicVisitorInventory(

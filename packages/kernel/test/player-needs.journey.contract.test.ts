@@ -107,13 +107,46 @@ it("uses resident time and retains fractional needs across replay and weather", 
   expect(facts(rainy)).toEqual(facts(advance(end, 12000n)));
   expect(facts(rainy).wetness).toBe(6000);
   expect(playerCondition(rainy, policy, player)?.cold).toBe(true);
+  expect(playerCondition(rainy, policy, player)?.thresholds).toContainEqual({
+    need: "cold",
+    entered: true,
+    at: "12000",
+  });
+  const held = recordHolder(rainy, coat, { kind: "persona", personaId: player.personaId });
+  const warm = success(dressPlayer(held, map, player, coat, true));
+  expect(playerCondition(warm, policy, player)?.thresholds).toContainEqual({
+    need: "cold",
+    entered: false,
+    at: "12000",
+  });
+  const later = advance(held, 13000n);
+  expect(facts(later).thresholds?.cold).toEqual({ entered: true, at: 12000n });
+  const dressed = success(dressPlayer(later, map, player, coat, true));
+  expect(facts(dressed).thresholds?.cold).toEqual({ entered: false, at: 13000n });
+  const removed = success(dressPlayer(dressed, map, player, coat, false));
+  expect(playerCondition(removed, policy, player)?.thresholds).toContainEqual({
+    need: "cold",
+    entered: true,
+    at: "13000",
+  });
+  const settled = advance(removed, 14000n);
+  expect(facts(settled).thresholds?.cold).toEqual({ entered: true, at: 13000n });
+  const lit = recordFlame(settled, coat, true);
+  expect(facts(lit).thresholds?.cold).toEqual({ entered: false, at: 14000n });
+  expect(facts(recordFlame(lit, coat, false)).thresholds?.cold).toEqual({
+    entered: true,
+    at: 14000n,
+  });
   const dry = await setup(125);
   const recovered = facts(dry.advance(dry.state, 24000n));
   expect(recovered.health).toBeGreaterThan(5000);
   expect(recovered.illness).toBe("clock");
+  expect(recovered.illnessSigns).toEqual(["wet"]);
   expect(recovered.thresholds).toMatchObject({
     wet: { entered: false },
     uncomfortable: { entered: false },
+    cold: { entered: false, at: 17001n },
+    ill: { entered: true, at: 15334n },
     critical: { entered: false },
   });
 });

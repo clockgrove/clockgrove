@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 45
-// test-claim: A grant-checked turn serves the selected author image including a personal find, with no media writes.
+// test-claim: A grant-checked turn serves the selected author image including a personal find, without a charge, and paints a missing image.
 // test-reason: Run local and deployed manifest selections in workerd with PostgreSQL and replay the pack golden.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -15,7 +15,7 @@ import * as files from "../../../packages/world-toolchain/src/shipped-scenes.mjs
 // @ts-expect-error -- deploy runs directly in Node.
 import * as deploy from "../../../scripts/ci/media-factory-deploy.mjs";
 import { type Body, lighthouseWorld } from "./lighthouse-world.js";
-import { recordedFactory } from "./recorded-factory.js";
+import { art, recordedFactory } from "./recorded-factory.js";
 
 const root = resolve(import.meta.dirname, "../../..");
 const painter = "openai/gpt-image-2.6-sunburst";
@@ -105,6 +105,10 @@ it("checks local pairs and serves only matching scenes from the selected release
         expect(first.content).toContainEqual(image(version === "new" ? replacement : original));
         expect((await ask("pictures")).content).toEqual(first.content);
         expect(await counts()).toBe(before);
+        expect(
+          await sql("SELECT microusd FROM clockgrove.media_counters WHERE outcome='shipped'"),
+        ).toBe("6000");
+        expect(JSON.stringify(first)).not.toMatch(/spentMicrousd|savedMicrousd|make_reason/);
         const touched = await tool("play_act", { token, action: { kind: "touch" } });
         expect(touched.look.things.map((thing: Body) => thing.name)).toContain("Cistern");
         const prior = await counts();
@@ -246,4 +250,54 @@ it("checks local pairs and serves only matching scenes from the selected release
       },
     );
   }
+});
+
+it("paints a manifest match missing from storage and counts the miss", async () => {
+  const { factory } = recordedFactory({
+    readings: [
+      art.readings.board,
+      JSON.stringify({
+        light: "daylight",
+        pieces: [
+          { kind: "place", words: "Lighthouse hall" },
+          { kind: "way", words: "north" },
+          { kind: "way", words: "east" },
+          { kind: "person", words: "Keeper" },
+          { kind: "person", words: "Pilot" },
+          { kind: "thing", words: "Lamp" },
+          { kind: "thing", words: "Larder" },
+        ],
+      }),
+    ],
+  });
+  await lighthouseWorld(
+    "",
+    async ({ tool, post, live, sql }) => {
+      const { token } = await tool("play_join", {});
+      const response = await post(
+        "/v1/runtime/visitors/turn",
+        { scope: { version: 1, ...live.scope }, turnMedia: "painting", presents: "pictures" },
+        token,
+      );
+      expect(response.status).toBe(200);
+      expect(await sql("SELECT total FROM clockgrove.media_counters WHERE outcome='missing'")).toBe(
+        "1",
+      );
+      await expect
+        .poll(() => sql("SELECT count(*) FROM clockgrove.media_shelf WHERE state='kept'"))
+        .toBe("1");
+    },
+    {
+      uploads: false,
+      factory: { ...factory, mediaFactory: { paid: factory.mediaFactory.paid } },
+      paintings: async (pack) => {
+        await save(pack, hall);
+        const local = await files.sceneAssets(await files.sceneInputs(pack));
+        return {
+          ...local,
+          objects: local.objects.filter(({ key }: { key: string }) => key.endsWith(".json")),
+        };
+      },
+    },
+  );
 });

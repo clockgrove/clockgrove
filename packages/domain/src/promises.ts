@@ -9,6 +9,8 @@ import type { WorldEntity, WorldState } from "./world.js";
 /** What the world itself does for the promisor at the deadline: they go, with what they carry. */
 export interface PromisedTask {
   readonly kind: "go";
+  /** The accepted way for a named walk. A destination alone leaves the way open. */
+  readonly exit?: string;
   readonly spaceId: SpaceId;
   readonly frameId: SpatialFrameId;
   /** The things the promisor holds. */
@@ -108,7 +110,11 @@ function isPromisedTask(value: unknown): value is PromisedTask {
   if (typeof value !== "object" || value === null) return false;
   const task = value as Record<string, unknown>;
   return (
-    Object.keys(task).sort().join(",") === "carried,frameId,inside,kind,led,spaceId" &&
+    Object.keys(task)
+      .filter((key) => key !== "exit")
+      .sort()
+      .join(",") === "carried,frameId,inside,kind,led,spaceId" &&
+    (!Object.hasOwn(task, "exit") || named(task.exit)) &&
     task.kind === "go" &&
     named(task.spaceId) &&
     named(task.frameId) &&
@@ -136,6 +142,7 @@ export function samePromise(promise: WorldPromise, payload: WorldPromise): boole
         .sort(),
       task && [
         task.kind,
+        task.exit,
         task.spaceId,
         task.frameId,
         task.carried,

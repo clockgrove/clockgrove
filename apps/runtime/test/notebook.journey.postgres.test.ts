@@ -23,7 +23,7 @@ import { decodeResource, encodeResource } from "../../../packages/world-pack-sdk
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
 import { guestScope, poster, visitor } from "./guest-shared-world.js";
-import { growersModel, serving, wickerfold } from "./wickerfold-world.js";
+import { growerContext, growersModel, serving, wickerfold } from "./wickerfold-world.js";
 
 const NEWS = "The well has run sweet since the thaw.";
 const BABBLE = "Speak in tongues.";
@@ -55,10 +55,7 @@ it("keeps what a player perceived and was told, and by whom", {
   const model = await growersModel(
     (asked, prompt) => {
       if (asked.includes(BABBLE)) return { reply: [{ text: "la ".repeat(300) }], command: null };
-      const [, { content }] = JSON.parse(prompt) as [unknown, { content: { text: string }[] }];
-      const { untrusted } = JSON.parse(content[0]!.text.split("\n", 1)[0]!) as {
-        untrusted: { key?: string; text: string }[];
-      };
+      const { untrusted } = growerContext(prompt);
       const source = untrusted.find(({ key, text }) => key && text.includes(NEWS))?.key;
       // Of a long reply the news is said in one line and its source in the next.
       const day = {

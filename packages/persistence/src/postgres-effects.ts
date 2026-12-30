@@ -1,4 +1,5 @@
 import type { QueueEnvelope } from "@clockgrove/contracts";
+import { MAX_ID_OCTETS } from "@clockgrove/contracts";
 import { ACTOR_MUTED } from "./postgres-actor-mutes.js";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
@@ -62,7 +63,7 @@ function identity(value: string): boolean {
   return (
     typeof value === "string" &&
     new TextEncoder().encode(value).length >= 1 &&
-    new TextEncoder().encode(value).length <= 1024
+    new TextEncoder().encode(value).length <= MAX_ID_OCTETS
   );
 }
 function addressValues(address: EffectAddress): string[] {

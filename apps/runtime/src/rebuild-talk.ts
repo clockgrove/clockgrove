@@ -70,9 +70,10 @@ export async function rebuildTalk(
     { style: actor.personality?.communicationStyle, disclosure },
   );
   if (!replay?.rebuilt) return null;
-  // The first JSON line is the governed prompt. Tool evidence, catalog and scene-dependent
+  // The first JSON line after the catalog is the governed prompt. Evidence and scene-dependent
   // framing stay frozen at the model step, even across later turns and journal writes.
-  const [line] = message.text.split("\n", 1);
+  const start = message.cachePrefix ? message.cachePrefix.text + 2 : 0;
+  const [line] = message.text.slice(start).split("\n", 1);
   if (!line?.startsWith("{")) return null;
   const { model, sessionId, caretakerMessages, withheld } = JSON.parse(line) as {
     model: string;
@@ -99,6 +100,11 @@ export async function rebuildTalk(
     system:
       system.slice(0, system.length - instructions.length) +
       talkPolicyInstructions(promptDisclosure(rebuilt), steering, personaId),
-    messages: [{ ...message, text: rebuilt + message.text.slice(line.length) }],
+    messages: [
+      {
+        ...message,
+        text: message.text.slice(0, start) + rebuilt + message.text.slice(start + line.length),
+      },
+    ],
   };
 }

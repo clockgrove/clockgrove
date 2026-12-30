@@ -2,6 +2,12 @@
 
 # clockgrove
 
+[![npm](https://img.shields.io/npm/v/clockgrove)](https://www.npmjs.com/package/clockgrove)
+[![Downloads](https://img.shields.io/npm/dm/clockgrove)](https://www.npmjs.com/package/clockgrove)
+[![Quality](https://github.com/clockgrove/clockgrove/actions/workflows/quality.yml/badge.svg)](https://github.com/clockgrove/clockgrove/actions/workflows/quality.yml)
+[![Node](https://img.shields.io/node/v/clockgrove)](https://www.npmjs.com/package/clockgrove)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/clockgrove/clockgrove/blob/main/LICENSE)
+
 Use the Clockgrove command-line tool to make, test and run worlds locally.
 
 ## Quick start

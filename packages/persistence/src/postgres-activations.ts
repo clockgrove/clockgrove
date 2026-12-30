@@ -17,6 +17,7 @@ import {
   MAX_ACTOR_ACTIVATIONS,
   MAX_REVOKED_CAPABILITIES,
 } from "@clockgrove/application";
+import { MAX_ID_OCTETS } from "@clockgrove/contracts";
 import {
   CONVERSATION_MESSAGE_LIMIT,
   fenceSessionLife,
@@ -358,7 +359,7 @@ export class PostgreSqlActivations {
     return this.transaction(a, async () => {
       if (
         !wake.causalRoot ||
-        new TextEncoder().encode(wake.causalRoot).length > 1024 ||
+        new TextEncoder().encode(wake.causalRoot).length > MAX_ID_OCTETS ||
         typeof wake.evidence !== "string" ||
         new TextEncoder().encode(wake.evidence).length > 8192
       )
@@ -406,7 +407,7 @@ export class PostgreSqlActivations {
           eventId.trim() !== eventId ||
           eventId.length === 0 ||
           eventId.includes("\0") ||
-          new TextEncoder().encode(eventId).length > 1024
+          new TextEncoder().encode(eventId).length > MAX_ID_OCTETS
         )
           throw new Error("activation reason mismatch");
         const event = await this.client.query(
@@ -1014,7 +1015,7 @@ function validateConfiguration(c: ActivationConfiguration): void {
         c.delivery === undefined ||
         typeof c.promiseId !== "string" ||
         c.promiseId.length === 0 ||
-        new TextEncoder().encode(c.promiseId).length > 1024)) ||
+        new TextEncoder().encode(c.promiseId).length > MAX_ID_OCTETS)) ||
     (c.need !== undefined &&
       (c.kind !== "threshold" || (c.need !== "hunger" && c.need !== "thirst"))) ||
     (c.condition !== undefined &&

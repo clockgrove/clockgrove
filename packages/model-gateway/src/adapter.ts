@@ -5,6 +5,8 @@ import type { ModelMessage } from "./port.js";
 export interface RouteCall {
   readonly route: ModelRoute;
   readonly system: string;
+  /** The provider places the changing system suffix after the marked user block. */
+  readonly cache?: { readonly instructions: string; readonly suffix: string; readonly end: number };
   readonly messages: readonly ModelMessage[];
   readonly maxOutputTokens: number;
   /** JSON Schema of a structured answer; absent for free text. */

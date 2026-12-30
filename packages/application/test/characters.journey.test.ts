@@ -4,6 +4,7 @@
 //   their own manner: a gift is kept or declined, a dog is fed, led and bandaged but climbs no
 //   ladder, and an act asked for is done, declined or promised for later; whoever crosses takes
 //   only what may cross, is settled under the shelter they leave, and replays to the same place;
+//   tracks point toward the promised exit when two ways lead to one room;
 //   brought photos and broken pieces follow pack limits on travel and pickup offers;
 //   a talk is finished before a character goes, or broken off and its player told why; and each act
 //   and the world's clock give the same on a live world, putting no whole state together
@@ -672,6 +673,37 @@ const kept = async (state: WorldState, map: object = policy, holds = {}) => {
   const told = types.find((type) => type.startsWith("social."));
   return [told, ...["keeper", "rope", "dog", "stone"].map((id) => of(id)?.spaceId)];
 };
+
+it("tracks the promised exit when two ways lead to the yard", async () => {
+  const map = {
+    ...policy,
+    spaces: policy.spaces.map((room) =>
+      room.id === hall ? { ...room, exits: [...room.exits, { name: "east", to: "yard" }] } : room,
+    ),
+  };
+  const rules = { map, says: [...facts, { subject: hall, fact: "footing", value: "soft" }] };
+  const promised = await live(
+    "visitor.ask",
+    { characterId: "keeper", action: { kind: "go", exit: "east" } },
+    with_("keeper", { needs, selectedAction: { kind: "rest" } }),
+    [],
+    rules,
+  );
+  expect(promised.answer?.outcome).toBe("later");
+  expect(promised.of("keeper")?.spaceId).toBe(hall);
+  const walked = await live(
+    "world.advance",
+    { targetTime: 320_000n, maxInputs: 64, maxEvents: 256 },
+    promised.state,
+    [],
+    rules,
+  );
+  expect(walked.types).toContain("social.promise-kept");
+  expect(walked.of("keeper")?.spaceId).toBe("yard");
+  expect(walked.state.footprints).toMatchObject([
+    { spaceId: hall, direction: "toward", exit: "east" },
+  ]);
+});
 
 it("takes what is inside a character along, now or later, and a dog only while it is led", async () => {
   const inside = with_("stone", {

@@ -18,7 +18,7 @@ import type {
   DeliveryResult,
   PreviewInboxPage,
 } from "@clockgrove/contracts";
-import { MAX_CHANNEL_OCTETS, REPLY_MESSAGE_ID_SUFFIX } from "@clockgrove/contracts";
+import { MAX_CHANNEL_OCTETS, MAX_ID_OCTETS, replyMessageId } from "@clockgrove/contracts";
 import { ACTOR_MUTED, actorMuted } from "./postgres-actor-mutes.js";
 import { sessionActorDead } from "./postgres-conversations.js";
 import { admitPreviewActivity } from "./postgres-preview-activity.js";
@@ -48,7 +48,7 @@ const id = (value: unknown) =>
   typeof value === "string" &&
   value.trim() === value &&
   new TextEncoder().encode(value).length > 0 &&
-  new TextEncoder().encode(value).length <= 1024;
+  new TextEncoder().encode(value).length <= MAX_ID_OCTETS;
 const channel = (value: unknown) =>
   id(value) && new TextEncoder().encode(value as string).length <= MAX_CHANNEL_OCTETS;
 const exact = (value: object, names: readonly string[]) =>
@@ -510,7 +510,7 @@ export class PostgreSqlGovernedDelivery implements GovernedDeliveryPort {
         [
           a.scope.tenantId,
           target.sessionId,
-          `${row.message_id}${REPLY_MESSAGE_ID_SUFFIX}`,
+          replyMessageId(String(row.message_id)),
           a.actorId,
           a.participant.principalId,
         ],

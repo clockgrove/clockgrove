@@ -3,6 +3,7 @@ export * from "./answer-grounding.js";
 export * from "./authoring-commands.js";
 export * from "./authoring-workflow.js";
 export * from "./away-summary.js";
+export { MAX_ID_OCTETS } from "./bounded-id.js";
 export * from "./bringing.js";
 export * from "./browser-protocol.js";
 export * from "./caller.js";

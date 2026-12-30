@@ -9,6 +9,7 @@ import {
   type Holder,
   holderKey,
   placedMaterials,
+  recordColdCrossings,
   rememberedPlaces,
   sha256Hex,
   type VisitorBody,
@@ -164,7 +165,7 @@ export function withBody(state: WorldState, body: VisitorBody): WorldState {
     ...(state.visitors ?? []).filter((other) => visitorKey(other) !== key),
     body,
   ].sort((left, right) => (visitorKey(left) < visitorKey(right) ? -1 : 1));
-  return createWorldState({ ...state, visitors });
+  return createWorldState(recordColdCrossings({ ...state, visitors }));
 }
 
 export { heldAtBody } from "@clockgrove/domain";
@@ -437,7 +438,7 @@ function withThing(
   if (index < 0) throw new DomainValidationError("state.entities", "no such thing");
   const entities = [...state.entities];
   entities[index] = change(entities[index]!);
-  return createWorldState({ ...state, entities });
+  return createWorldState(recordColdCrossings({ ...state, entities }));
 }
 
 /** The state once a thing was lit or put out. */

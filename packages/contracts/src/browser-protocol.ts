@@ -1,4 +1,5 @@
 import { type AnswerGrounding, decodeAnswerGrounding } from "./answer-grounding.js";
+import { MAX_ID_OCTETS } from "./bounded-id.js";
 import type { VoiceMode } from "./conversations.js";
 import type {
   ActionId,
@@ -1893,7 +1894,7 @@ export function decodeRecordedWhyRequest(value: unknown): RecordedWhyRequest {
     ...("scheduleId" in entry ? [entry.scheduleId, entry.idempotencyKey] : []),
     ...(preview === undefined ? [] : [preview]),
   ])
-    if (id === "" || new TextEncoder().encode(id).length > 1024)
+    if (id === "" || new TextEncoder().encode(id).length > MAX_ID_OCTETS)
       throw new ContractDecodeError("why", "inspector ID length out of range");
   return {
     ...scope,
