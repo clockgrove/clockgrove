@@ -84,7 +84,15 @@ import {
   type TraceOptions,
   traceCall,
 } from "./trace.js";
-import { turnDecoder, turnRequest, type VisitorMediaRequest } from "./turn-media.js";
+import {
+  decodeMediaSearch,
+  decodeTurnMediaChoices,
+  type MediaSearchResult,
+  type TurnMediaChoices,
+  turnDecoder,
+  turnRequest,
+  type VisitorMediaRequest,
+} from "./turn-media.js";
 import {
   decodeVisitorCommandResult,
   decodeVisitorPreview,
@@ -364,6 +372,7 @@ type ObservationEndpoint =
   | "/v1/runtime/visitors/look"
   | "/v1/runtime/visitors/turn"
   | "/v1/runtime/visitors/map"
+  | "/v1/runtime/visitors/media-search"
   | "/v1/runtime/visitors/notebook"
   | "/v1/runtime/view-trace"
   | "/v1/runtime/why"
@@ -675,6 +684,49 @@ export class WorldClient {
         { scope: { version: 1, ...scope }, ...turnRequest(request) },
         signal,
         turnDecoder(request, decodePrivateGameAnswer),
+        trace,
+      ),
+    );
+  }
+
+  /**
+   * Keeps the visitor's choice of pictures and sound in this world, and answers both. A switch left
+   * out is unchanged. Read a turn by them with `{ turnMedia: "preferred" }`.
+   */
+  keepTurnMedia(
+    credential: CredentialProvider,
+    scope: BrowserScope,
+    { pictures, sound }: Partial<TurnMediaChoices>,
+    signal: AbortSignal,
+    options?: TraceOptions,
+  ): Traced<TurnMediaChoices> {
+    return traceCall(options, (trace) =>
+      this.read(
+        "/v1/runtime/visitors/turn",
+        credential,
+        { scope: { version: 1, ...scope }, turnMedia: "choices", pictures, sound },
+        signal,
+        decodeTurnMediaChoices,
+        trace,
+      ),
+    );
+  }
+
+  /** Finds brought photographs and recordings the visitor can see, by words about them. */
+  searchMedia(
+    credential: CredentialProvider,
+    scope: BrowserScope,
+    words: string,
+    signal: AbortSignal,
+    options?: TraceOptions,
+  ): Traced<MediaSearchResult> {
+    return traceCall(options, (trace) =>
+      this.read(
+        "/v1/runtime/visitors/media-search",
+        credential,
+        { version: 1, ...scope, words },
+        signal,
+        decodeMediaSearch,
         trace,
       ),
     );

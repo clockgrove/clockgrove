@@ -2,6 +2,7 @@
 // them: their look after the turn, and what they perceived since the one before.
 import {
   ContractDecodeError,
+  decodeNarrator,
   heardDoor,
   integer,
   record,
@@ -95,6 +96,7 @@ const look = lenient(
   {
     ...reading,
     opening: string,
+    narrator: decodeNarrator,
     moves: integer,
     made: list(lenient({ id: string, name: string, description: string })),
     light: decodePrivateGameLight,

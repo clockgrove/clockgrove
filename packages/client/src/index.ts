@@ -46,6 +46,8 @@ export type { ClientTelemetry, ClientTelemetryCategories } from "./telemetry.js"
 export type { Traced, TraceOptions } from "./trace.js";
 export { type SceneSocketFactory, sceneSocket, webSocketTransport } from "./transport.js";
 export type {
+  MediaSearchResult,
+  TurnMediaChoices,
   TurnMediaForm,
   TurnMediaRequest,
   TurnMediaResult,

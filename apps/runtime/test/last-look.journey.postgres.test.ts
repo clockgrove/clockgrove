@@ -4,7 +4,7 @@
 // test-reason: Exercises MCP player identity, real journal replay and revocation on served PostgreSQL worlds.
 import { expect, it } from "vitest";
 import { LivingWorldClient } from "../../../packages/client/src/index.js";
-import { guestWorlds, scratch } from "./guest-shared-world.js";
+import { guestWorlds, narrator, scratch } from "./guest-shared-world.js";
 
 it("remembers the room before leaving and the names known at a recap event", async ({
   onTestFinished,
@@ -60,6 +60,7 @@ it("remembers the room before leaving and the names known at a recap event", asy
   expect(Object.keys(past).sort()).toEqual(["games", "historical", "latest", "look"]);
   expect(past.look.things).toMatchObject(live.things);
   expect(past.look).toMatchObject({
+    narrator,
     place: { id: "beacon.hall" },
     people: [{ id: host.personaId, name: "Ada" }],
     things: expect.arrayContaining([

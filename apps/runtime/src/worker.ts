@@ -1651,8 +1651,13 @@ export class RuntimeWorker {
       const known = words.length
         ? (act?.status !== "declined" && receipt?.reply.grounding?.sources) || []
         : authoredSources(lines.join(" "), actorId);
-      const sources = known.map(({ claim, words, how, parts, memory }) => ({
-        ...(memory && { memory }),
+      const sources = known.map(({ claim, words, how, parts, memory }, source) => ({
+        ...(memory && {
+          memory,
+          ...(receipt && {
+            hear: { sessionId: receipt.reply.sessionId, sequence: receipt.reply.sequence, source },
+          }),
+        }),
         claim,
         words,
         how,

@@ -228,6 +228,7 @@ import { refusalHistory } from "./visitor-refusal.js";
 import {
   installedSpaces,
   installedVisitors,
+  narratorOf,
   VISITOR_DENIED,
   visitorPlaces,
   visitorPolicyOf,
@@ -1494,6 +1495,7 @@ export class PostgreSqlCommandOwner {
     return {
       ...view,
       moves: sight.moves,
+      ...narratorOf(sight.policy),
       ...fields,
       ...(!watching &&
         "opening" in sight.policy &&

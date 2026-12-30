@@ -1,5 +1,5 @@
 import type { InstalledVisitorPolicy, RuntimeAuthorizationContext } from "@clockgrove/application";
-import type { SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import type { Narrator, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import type { VisitorIdentity, WorldState } from "@clockgrove/domain";
 import type { lookAsVisitor, VisitorMap, VisitorObserver } from "@clockgrove/kernel";
@@ -37,6 +37,7 @@ export type VisitorLook = View & {
   readonly premise?: string;
   readonly introductions?: readonly string[];
   readonly moves?: number;
+  readonly narrator?: Narrator;
 } & {
   readonly [Field in keyof LookFields]?: LookFields[Field];
 };

@@ -1,3 +1,4 @@
+import { decodeNarrator } from "./narrator.js";
 import { decodeNotebookChange, decodeNotebookPage } from "./notebook.js";
 import { array, ContractDecodeError, integer, literal, record, string } from "./validation.js";
 
@@ -83,6 +84,7 @@ export interface LivingInputs {
     thing?: string;
     damage?: boolean;
     before?: string;
+    strip?: boolean | string;
   };
   play_hint: Player & {
     assists?: boolean;
@@ -101,7 +103,7 @@ export interface LivingInputs {
     key?: string;
   };
   play_recap: Player & { beforeAct?: string; before?: string; at?: string };
-  play_notebook: Player & { about?: string; before?: string };
+  play_notebook: Player & { about?: string; before?: string; board?: boolean; gameId?: string };
   make_pass: Player;
   use_pass: { pass: string; endOld?: boolean };
 }
@@ -169,6 +171,7 @@ const look = fields({
   people: list(named),
   exits: list(named),
   inventory: maybe(list(string)),
+  narrator: maybe(decodeNarrator),
 });
 const item = fields({
   eventIds: maybe(list(string)),
@@ -224,6 +227,7 @@ const joined = {
   token: string,
   personaId: maybe(string),
   howTo: maybe(string),
+  narrator: maybe(nullable(decodeNarrator)),
   look,
 };
 const world = fields({ worldId: string, timelineId: string, spaceId: string });
@@ -417,6 +421,10 @@ export const livingAnswers = {
     entries: maybe(list(record)),
     changes: maybe(list(decodeNotebookChange)),
     shows: maybe(string),
+    captions: maybe(list(string)),
+    key: maybe(string),
+    alt: maybe(string),
+    reason: maybe(string),
     score: maybe(nullable(score)),
   }),
   play_hint(value: unknown, path: string) {

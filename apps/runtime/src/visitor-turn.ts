@@ -17,6 +17,7 @@ import { radioRecord } from "./turn-radio.js";
 import { type LivingScene, livingLook } from "./visitor-look.js";
 import type { SightedRead } from "./visitor-looks/family.js";
 import { peopleHere } from "./visitor-looks/people.js";
+import { narratorOf } from "./visitors.js";
 
 // Use the kernel's original ids, before public handles or grouped placements obscure them.
 function shelfPrivacy(
@@ -117,12 +118,9 @@ export async function readVisitorTurn(read: SightedRead): Promise<
     doorSequence,
     hearing,
     radio,
-    answer: livingTurnAnswer(
-      scene,
-      visitor.worldId,
-      sight.observer.personaId,
-      sight.moves,
-      visitors,
-    ),
+    answer: {
+      ...livingTurnAnswer(scene, visitor.worldId, sight.observer.personaId, sight.moves, visitors),
+      ...narratorOf(policy),
+    },
   };
 }

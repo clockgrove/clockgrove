@@ -147,7 +147,15 @@ export async function enterWorld(
       };
     const scope = await shared.authorizedScope(bound);
     const look = await shared.lookAt(bound, scope);
-    return { world, as, entry, token: bound, look, ...(await shared.perceptions(bound, scope)) };
+    return {
+      world,
+      as,
+      entry,
+      token: bound,
+      narrator: look.narrator ?? null,
+      look,
+      ...(await shared.perceptions(bound, scope)),
+    };
   });
 }
 
