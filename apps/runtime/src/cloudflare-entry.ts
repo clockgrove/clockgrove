@@ -903,9 +903,19 @@ async function drainExpiredOwners(env: RuntimeEnvironment, client: PostgreSqlCli
     );
     for (const [index, result] of results.entries()) {
       if (result.status === "rejected") {
-        throw new Error("Failed to clear expired " + destinations[index]!.kind, {
-          cause: result.reason,
-        });
+        // Agent.destroy() and the other owners abort their isolate only after deleting
+        // storage. That reset can reach the caller before the successful RPC reply.
+        const reason: unknown = result.reason;
+        const completed =
+          destinations[index]!.kind === "actor-agent" ? "destroyed" : "World expired";
+        if (
+          reason instanceof Error &&
+          "durableObjectReset" in reason &&
+          reason.durableObjectReset === true &&
+          reason.message === completed
+        )
+          continue;
+        throw reason;
       }
     }
   });
