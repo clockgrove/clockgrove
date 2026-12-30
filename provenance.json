@@ -96,6 +96,18 @@
       "reason": "The bundled @audio/resample-polyphase@1.1.1 npm tarball omits a standalone license file; retain authentic upstream licensing and attribution for redistribution."
     },
     {
+      "path": "packages/create-clockgrove/release/notices/MPL-2.0.LICENSE",
+      "source": "https://registry.npmjs.org/lightningcss/-/lightningcss-1.33.0.tgz#package/LICENSE",
+      "license": "MPL-2.0",
+      "reason": "Include the full Mozilla Public License in the bundled Assetgrove notices because SoundTouchJS core and its Lanczos dependency ship only short notices."
+    },
+    {
+      "path": "LICENSES/MPL-2.0.txt",
+      "source": "https://registry.npmjs.org/lightningcss/-/lightningcss-1.33.0.tgz#package/LICENSE",
+      "license": "MPL-2.0",
+      "reason": "Provide the complete license text for the MPL-2.0 REUSE annotation on the SoundTouchJS release notice."
+    },
+    {
       "path": "LICENSES/Apache-2.0.txt",
       "source": "https://raw.githubusercontent.com/spdx/license-list-data/cc4fe1ac462bd3ad3c81a07234baf7d9541ee871/text/Apache-2.0.txt",
       "license": "Apache-2.0",
