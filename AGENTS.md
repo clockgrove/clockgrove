@@ -67,21 +67,21 @@ Start from the Documentation map and read only the contract for the package or s
 
 ## Validation and completion
 
-- Commands, tools, workspace rules and runtime composition: [`docs/runbooks/development.md`](docs/runbooks/development.md). Read it before adding a package, check or dependency.
-- Tests follow [`docs/runbooks/testing.md`](docs/runbooks/testing.md). Unit tests are scaffolding, deleted before handoff, except in the `unitTestAreas` directories of `scripts/test-budget.json`. Keep one integration test per claim, the goldens and the database attack suite. `pnpm check` enforces the test budget.
+- Read the [development runbook](docs/runbooks/development.md) before adding a package, check or dependency.
+- Follow the [testing runbook](docs/runbooks/testing.md). Before handoff delete unit tests outside `scripts/test-budget.json`’s `unitTestAreas`. Keep one integration test per claim, the goldens and the database attack suite. `pnpm check` enforces the test budget.
 - Browser qualification is confined to `scripts/browser-host/` and `tests/browser-host/` for the in-page host (#1013), nightly on main. The game-target replay exception remains (`templates/game-target/`, #1015, decision comment:7668848177). Elsewhere, `pnpm check` refuses Playwright, `@vitest/browser` and browser launches.
-- Answer the six questions of [`docs/runbooks/design-checklist.md`](docs/runbooks/design-checklist.md) in a design note before writing code. Answer them again at handoff with `file:line` evidence.
+- Answer all six [design questions](docs/runbooks/design-checklist.md) before coding (design note) and at handoff (`file:line` evidence).
 - **Pre-release means no backward compatibility** (owner decision, 2026-12-01). Schemas, contracts and file formats change in place, and the same change updates every caller. Add no migration history, upcasters, backfills, version shims, deprecation paths or tests that old data still loads. Exceptions include world-pack migrations for pack authors and [database upgrades](docs/runbooks/database.md#schema-upgrades) (2026-12-20). Pair baseline changes with data-preserving forward SQL. Only `staging` and disposable environments may recreate databases.
 - **Clockgrove is a library, not an app.** It proves itself through its contracts, its SDK, the plain-text client (`pnpm text-client`) and the protocol conformance suite (`packages/client/conformance`). Clients with a user interface live downstream; nothing here depends on, names or links to them.
-- **Every operation needs a reason to exist now.** A slow test, check or job must protect a current claim; see "A slow test must earn its time" in the testing runbook. Delete one-time work (a spike, a comparison) in the pull request that records its result.
-- A new test declares its tier, seconds and claim in `// test-` header lines (testing runbook). Run touched tests and package checks only. Leave `pnpm check`, `verify:docs` and `test:runtime` to Pendulum and CI. Tier 0 is unit work. Starting a world, server, browser, database or installed package, including in setup, requires tier 1 or higher. Merges run affected units, edited tier 1 files and database upgrade verification. Qualification runs all tiers nightly. Tier 1 failures get a P0 without holding merges. Cave deploys require green manual tier 1 on the pinned commit.
+- Justify every operation with a current claim (testing runbook, "A slow test must earn its time"). Delete one-time work in its results PR.
+- Declare tier, seconds and claim in new tests’ `// test-` headers. Run only touched tests and checks, e.g. `pnpm exec turbo run test --filter=@clockgrove/domain` for tests or `pnpm --filter @clockgrove/domain check` for checks. Leave `pnpm check`, `verify:docs` and `test:runtime` to Pendulum and CI. Tier 0 is unit work. World, server, browser, database or installed package launches (including setup) require tier 1+. Merges run affected units, edited tier 1 files and database upgrade verification. Qualification runs all tiers nightly. Tier 1 failures get a P0 without holding merges. Cave deploys require green manual tier 1 on the pinned commit.
 - When player or resident behaviour changes, search tier 1 claims (`test-claim` and `test-tiers.json`) and update journeys asserting the old behaviour so the PR runs them.
 - Run `pnpm format` for Biome’s safe fixes, then `pnpm check:repo` before each commit.
-- Build only the current wave's scope. Never implement later-wave behavior to make earlier waves look complete.
+- Build only the current wave’s scope.
 - Waves, checkpoints and qualification follow the [incremental-delivery ADR](docs/adr/clockgrove-adr-incremental-wave-delivery-and-evidence.md). Closed child issues are not Objective evidence: verify the capability against the wave contracts.
 - Compare immutable artifacts, deterministic replay and literal citations exactly. Compare other outcomes through declared semantic invariants; timestamps and host paths are not correctness requirements.
 - Keep implemented, integrated, locally accepted and fully qualified evidence distinct in GitHub. A checkpoint is not a release.
-- A change adds no entry to a file that unrelated changes also add to when the item can carry it itself. A list that must exist is sorted and checked against what it lists.
+- Keep entries with their items whenever possible to avoid shared edits. Sort required shared lists and verify them against the items they list.
 
 [word-budget]: # (472)
 

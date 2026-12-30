@@ -147,7 +147,15 @@ export const inventoryCommand = (output) => [
   "--staticParse=false",
   `--json=${path.join(output, "registrations.json")}`,
 ];
-export const graphCommand = ["pnpm", "exec", "turbo", "run", "test:long-run", "--dry=json"];
+export const graphCommand = [
+  "pnpm",
+  "exec",
+  "turbo",
+  "run",
+  "check",
+  "test:long-run",
+  "--dry=json",
+];
 const modes = [
   "headless",
   "frequent-alarms",
