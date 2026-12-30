@@ -224,7 +224,7 @@ it("pays the visitor who brings the keeper out, once on reaching safety", async 
     ["shop.till", "beacon.larder"].map((id) => world.thing(id)?.resource?.quantity);
   expect(
     (
-      await world.act("ada", "visitor.commons", {
+      await world.act("ada", "visitor.mobility", {
         action: { kind: "pickup", objectId: "beacon.larder" },
       })
     ).refusal,
