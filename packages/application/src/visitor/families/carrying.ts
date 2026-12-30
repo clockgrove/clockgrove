@@ -1,6 +1,18 @@
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
-import { findEntity, giftFact, heldForSomeone } from "@clockgrove/domain";
-import { actingHolder, afterBar, type MobilityAction, recordDiscovery } from "@clockgrove/kernel";
+import {
+  compareUtf16,
+  findEntity,
+  giftFact,
+  heldForSomeone,
+  SPATIAL_MAX_TIME,
+} from "@clockgrove/domain";
+import {
+  actingHolder,
+  afterBar,
+  type MobilityAction,
+  recordDiscovery,
+  simulationTimeMs,
+} from "@clockgrove/kernel";
 import { heldBy, refused } from "../act.js";
 import { holderFacts, passingFacts } from "../bodies.js";
 import { withoutConfirmation } from "../confirming.js";
@@ -168,13 +180,28 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
       } = payload as MobilityPayload;
       const { dropWatchers, spaceId, simulationTime } = payload as MobilityPayload;
       if (action.kind === "drop" && dropWatchers?.length) {
+        const watchers = new Map(
+          dropWatchers.map(({ actorId, intervalMs }) => [actorId, intervalMs]),
+        );
+        const rounds = [...(state.residentRounds ?? [])];
+        const entities = state.entities.map((actor) => {
+          const interval = watchers.get(actor.objectId);
+          if (interval === undefined) return actor;
+          const again = actor.dropSite?.spaceId === spaceId;
+          if (again && actor.dropSite?.learnedAt !== undefined) return actor;
+          // A newly learned inspection can be the only work due while the place sleeps.
+          if (again && !rounds.some((row) => row.actorId === actor.objectId)) {
+            const first = BigInt(simulationTime) + BigInt(interval);
+            if (first <= SPATIAL_MAX_TIME)
+              rounds.push({ actorId: actor.objectId, index: 0, nextAt: simulationTimeMs(first) });
+          }
+          return { ...actor, dropSite: { spaceId, ...(again && { learnedAt: simulationTime }) } };
+        });
         state = {
           ...state,
-          entities: state.entities.map((actor) => {
-            if (!dropWatchers.includes(actor.objectId)) return actor;
-            const again = actor.dropSite?.spaceId === spaceId;
-            if (again && actor.dropSite?.learnedAt !== undefined) return actor;
-            return { ...actor, dropSite: { spaceId, ...(again && { learnedAt: simulationTime }) } };
+          entities,
+          ...(rounds.length !== (state.residentRounds?.length ?? 0) && {
+            residentRounds: rounds.sort((a, b) => compareUtf16(a.actorId, b.actorId)),
           }),
         };
       }
