@@ -7,8 +7,9 @@ sidecar to the caller's output directory, then removes staging. The packed manif
 exact source Git revision as `clockgroveRevision`. It declares scene protocol 1
 in `clockgroveProtocolVersion`. The scene projection has a separate version.
 
-The CLI pins `@clockgrove/media-factory` in `clockgroveMediaVersion`. With `WORLD_MEDIA`
-or `--media-file` enabled, world dev checks the project installation first. Otherwise npm installs it
+The CLI pins `@clockgrove/media-factory` in `clockgroveMediaVersion`. With `PLAYER_MEDIA`,
+`WORLD_MEDIA` or `--media-file` enabled, world dev checks the project installation first.
+Player file checks and picture and sound jobs use the same command. If absent, npm installs it
 under `$XDG_CACHE_HOME/clockgrove/media/<revision>/<version>` (default cache `~/.cache`).
 It must match both version and revision. Clear the cache by deleting that directory.
 

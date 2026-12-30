@@ -20,14 +20,20 @@ export async function resolveMediaFactory(toolchain) {
   async function checked(directory) {
     const folder = join(directory, "node_modules", name);
     const command = join(folder, "clockgrove-media.mjs");
-    const manifest = JSON.parse(await readFile(join(folder, "package.json"), "utf8"));
+    const message = `Expected ${spec} from engine ${revision}. Run: ${repair}`;
+    let manifest;
+    try {
+      manifest = JSON.parse(await readFile(join(folder, "package.json"), "utf8"));
+    } catch {
+      throw new Error(message);
+    }
     if (
-      manifest.name !== name ||
+      manifest?.name !== name ||
       manifest.version !== version ||
       manifest.clockgroveRevision !== revision ||
       !existsSync(command)
     )
-      throw new Error(`Expected ${spec} from engine ${revision}. Run: ${repair}`);
+      throw new Error(message);
     return command;
   }
   const project = process.cwd();
