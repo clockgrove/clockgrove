@@ -440,6 +440,7 @@ function checkThingReads(file, ast, problems) {
     "targetUses",
     "visitorUses",
     "clothing",
+    "requires",
   ]);
   if (file.startsWith(kernel)) raw.add("media");
   walk(ast, (node) => {
@@ -705,6 +706,7 @@ function assertFixturesAreRejected(files) {
     const speech = `${source}/visitor/families/speech.ts`;
     for (const code of [
       "thing.resource?.quantity",
+      "inventory.includes(exit.requires.entityId)",
       "visitorItemById(policy,id)?.toolUses",
       "thing['useCondition']",
       "const { resource: food } = thing",

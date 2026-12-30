@@ -100,10 +100,11 @@ export function barRoles(
   held: boolean,
 ) {
   const id = thing.objectId;
+  const condition = usableCondition(state, thing);
   if (
     isAsh(state, id) ||
-    usableCondition(state, thing)?.broken ||
-    usableCondition(state, thing)?.consumed ||
+    condition?.broken ||
+    condition?.consumed ||
     state.fastenings?.braces.some((b) => b.objectId === id) ||
     state.fastenings?.bars?.some((b) => b.objectId === id || b.targetId === id) ||
     (!held && !canBraceAt(state, id, thing.spaceId))
@@ -115,7 +116,7 @@ export function barRoles(
     target:
       !held &&
       (!!policy.mobility?.archetypes.find((a) => a.id === archetype(thing))?.container ||
-        (!usableCondition(state, thing)?.opened &&
+        (!condition?.opened &&
           usableProperty(state, visitorItemById(policy, id), "targetUses")?.includes("open"))),
   };
 }
@@ -185,6 +186,7 @@ export function decideFastening(
     if (!source.loose) return no("unavailable", "That is inside something. Take it out first.");
     if (!dest.loose) return no("unavailable", "The target is inside something. Take it out first.");
     if (objectId === targetId) return no("unavailable", "You cannot bar a thing with itself.");
+    if (isAsh(state, objectId) || isAsh(state, targetId)) return no("unavailable", ashReason);
     const roles = barRoles(policy, state, source.entity, source.held);
     if (!roles?.board) {
       const matter = substance(policy, source.entity);

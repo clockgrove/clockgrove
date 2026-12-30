@@ -102,17 +102,12 @@ function afterTransfer(
         : 0;
   return {
     ...state,
-    entities: state.entities.map((entity) =>
-      delta(entity.objectId) === 0
-        ? entity
-        : {
-            ...entity,
-            resource: {
-              ...usableResource(state, entity)!,
-              quantity: usableResource(state, entity)!.quantity + delta(entity.objectId),
-            },
-          },
-    ),
+    entities: state.entities.map((entity) => {
+      const change = delta(entity.objectId);
+      if (!change) return entity;
+      const supply = usableResource(state, entity)!;
+      return { ...entity, resource: { ...supply, quantity: supply.quantity + change } };
+    }),
   };
 }
 /**

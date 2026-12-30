@@ -96,18 +96,19 @@ export const playingFamily: VisitorFamily<"playing"> = {
       : undefined;
   },
   offers: ({ things, state }) =>
-    things.flatMap(({ id, name, item, entity }) =>
-      usableProperty(state, item, "media") && !usableCondition(state, entity)?.broken
+    things.flatMap(({ id, name, item, entity }) => {
+      const media = usableProperty(state, item, "media");
+      return media && !usableCondition(state, entity)?.broken
         ? [
             offer(
               { kind: "play", target: id },
-              `${usableProperty(state, item, "media")?.kind === "photograph" ? "look closely at" : "play"} ${name}`,
+              `${media.kind === "photograph" ? "look closely at" : "play"} ${name}`,
               VISITOR_PLAY,
               { target: id },
             ),
           ]
-        : [],
-    ),
+        : [];
+    }),
   reads: ({ payload }) => ({ named: textsIn(payload) }),
   run(act, { play }) {
     const { state, spaceId, commandId } = act;

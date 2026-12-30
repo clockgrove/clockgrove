@@ -91,6 +91,21 @@ export function heldWords(
     : words;
 }
 
+/** A known exit stays visible. Only suppress an offer for a loss the walker can perceive. */
+export function burnedExitRequirements(
+  state: WorldState,
+  ways: CarryingMap["spaces"][number]["exits"],
+  perceived: readonly { readonly objectId: string }[],
+) {
+  const blocked = new Set<string>();
+  if (!state.elements || !ways.some((way) => way.requires)) return blocked;
+  const known = new Set(perceived.map((thing) => thing.objectId));
+  for (const { name, requires } of ways)
+    if (requires && known.has(requires.entityId) && isAsh(state, requires.entityId))
+      blocked.add(name);
+  return blocked;
+}
+
 /** A way may need a door opened or a particular thing in the walker's own hands. */
 export function meetsExitRequirement(
   state: WorldState,

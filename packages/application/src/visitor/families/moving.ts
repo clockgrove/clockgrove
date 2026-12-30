@@ -9,10 +9,10 @@ import {
 } from "@clockgrove/domain";
 import {
   actingHolder,
+  burnedExitRequirements,
   commonsVisitorMap,
   decideVisitorAction,
   forbiddenHolds,
-  isAsh,
   lookAsVisitor,
   moveDenial,
   perceiveVisitorSpeech,
@@ -263,13 +263,10 @@ export const movingFamily: VisitorFamily<"moving"> = {
   },
   offers: ({ exits, policy, state, things, spaceId }) => {
     const ways = policy.spaces.find((room) => room.id === spaceId)?.exits;
-    const known = new Set(things.map((thing) => thing.objectId as string));
+    const blocked = burnedExitRequirements(state, ways ?? [], things);
     return [
       ...exits
-        .filter(({ name }) => {
-          const required = ways?.find((way) => way.name === name)?.requires;
-          return !required || !known.has(required.entityId) || !isAsh(state, required.entityId);
-        })
+        .filter(({ name }) => !blocked.has(name))
         .map(({ name, description }) =>
           offer(
             { kind: "move", exit: name },

@@ -86,17 +86,18 @@ export function decideVisitorTending(
   const ash = ashUseDenial(state, toolId);
   if (ash) return ash;
   if (use === "show") return settled(was);
-  if (usableCondition(state, tool)?.broken || usableCondition(state, tool)?.consumed)
+  const condition = usableCondition(state, tool);
+  if (condition?.broken || condition?.consumed)
     return refuse("unusable", "Broken or consumed objects cannot be used.");
   const kind = bodyKind(target);
   // A part an act made of an amount has no facts of its own, only what its kind declares.
-  const amount = amountKind(policy, usableResource(state, tool)?.kind);
+  const supply = usableResource(state, tool);
+  const amount = amountKind(policy, supply?.kind);
   const says = (fact: "food" | "feeds" | "serves") =>
     usableFact(state, policy, toolId, fact) ?? amount?.[fact];
-  if (amount && usableResource(state, tool)!.quantity === 0)
-    return refuse("unusable", "There is none left.");
+  if (amount && supply?.quantity === 0) return refuse("unusable", "There is none left.");
   const toolLost = useTakes(policy, "consume", tool);
-  const consumed = { ...usableCondition(state, tool), consumed: true as const };
+  const consumed = { ...condition, consumed: true as const };
   const usedUp = {
     ...(toolLost && { toolLost }),
     ...((!toolLost || takesLast(tool, toolLost)) && { toolCondition: consumed }),

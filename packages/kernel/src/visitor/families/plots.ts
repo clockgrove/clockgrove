@@ -263,6 +263,9 @@ function plotRefusal(
     holder !== undefined && "personaId" in holder
       ? openHolder(state, plot, use === "water" ? "waterObjectId" : "foodObjectId", p[key])
       : heldBy(state, p[key], actor.objectId);
+  // A burned can in place still answers the quantity check, with no water.
+  if (type === "plot.water" && store && isAsh(state, store.objectId))
+    return { path: "payload.quantity", check: "plot.quantity@1" };
   if (!store || usableResource(state, store)?.kind !== (use === "water" ? "water" : "food"))
     return { path: `payload.${key}`, check: "plot.holder@1" };
   if (type === "plot.water")
