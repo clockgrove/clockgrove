@@ -18,6 +18,7 @@ async function check(
   mode:
     | "role"
     | "signed"
+    | "listed"
     | "hidden"
     | "bound"
     | "gift"
@@ -45,7 +46,7 @@ async function check(
     source.resources[path],
   );
   const lift = mode === "lift" || mode === "hidden";
-  const role = mode === "role" || mode === "signed";
+  const role = mode === "role" || mode === "signed" || mode === "listed";
   if (lift)
     source.manifest.facts = [{ subject: hammer, fact: "people", status: "confirmed", value: 2 }];
   const resident = mode === "resident" || mode === "safe" || mode === "detour";
@@ -99,6 +100,7 @@ async function check(
           players: {
             min: 2,
             max: 2,
+            ...(mode === "listed" && { roles: ["world-member", "keeper"] }),
             ...(mode === "signed" && { guests: false, roles: ["warden"] }),
           },
           ...(resident && {
@@ -228,6 +230,40 @@ it("seats a mobility role with and without a separate admission role", async () 
       await replay([openings[2].step, { kind: "pickup", player: 1, objectId: hammer }]),
     ).toMatchObject({ refusal: { code: "STEP_FAILED" }, result: { index: 1 } });
   }
+});
+
+it("tries each listed role at both seats and plays the mixed opening", async () => {
+  const { result, replay } = await check("listed");
+  const openings = result.routes.edges.filter((e: { from: number }) => e.from === 0);
+  const guest = ["world-member", "world-guest"];
+  const member = ["world-member"];
+  const keeper = ["world-member", "keeper"];
+  expect(
+    openings.map((e: { seating: { roles: string[] }[] }) => e.seating.map((s) => s.roles)),
+  ).toEqual([
+    [guest, guest],
+    [guest, member],
+    [guest, keeper],
+    [member, guest],
+    [member, member],
+    [member, keeper],
+    [keeper, guest],
+    [keeper, member],
+    [keeper, keeper],
+  ]);
+  const mixed = openings[7];
+  const take = { kind: "pickup", player: 2, objectId: hammer };
+  expect(result.routes.edges).toContainEqual(
+    expect.objectContaining({ from: mixed.to, step: take }),
+  );
+  expect(await replay([mixed.step, take])).toMatchObject({
+    status: "ok",
+    result: { ending: "home" },
+  });
+  expect(await replay([mixed.step, { ...take, player: 1 }])).toMatchObject({
+    refusal: { code: "STEP_FAILED" },
+    result: { index: 1 },
+  });
 });
 
 it("replays a repeated anonymous lift invitation through the current menu", async () => {

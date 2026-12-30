@@ -12,11 +12,11 @@ function membershipChoices(policy: VisitorPolicy, { guests, roles }: GameDeclara
   const extra = [...bound].filter((role) => !GUEST_PLAYER_ROLES.includes(role));
   const choices = new Set<string>();
   if (guests !== false) choices.add("world-guest");
-  for (const role of roles ?? ["world-member"]) {
-    // Without a guest-specific rule, the guest already represents a plain member.
-    if (role === "world-member" && guests !== false && !bound.has("world-guest")) continue;
-    choices.add(role);
-  }
+  // An implicit member is equivalent to a guest unless mobility distinguishes them.
+  // Keep explicitly declared members visible in the opening witnesses.
+  if (roles) {
+    for (const role of roles) choices.add(role);
+  } else if (guests === false || bound.has("world-guest")) choices.add("world-member");
   if (!roles || roles.includes("world-member")) {
     for (const role of extra) choices.add(role);
   }

@@ -10,6 +10,12 @@ import { decodeVisitorPlaces } from "./visitor-map.js";
 
 /** App evidence is never a world action or an engine charge. */
 export const LIVING_REPORT_META = "clockgrove.dev/client-report";
+export const LIVING_APPEND_META = "clockgrove.dev/append-model-calls";
+export interface LivingCallBatch {
+  reportId: string;
+  batchId: string;
+  modelCalls: LivingReport["modelCalls"];
+}
 export interface LivingReport {
   reportId: string;
   tool: string;

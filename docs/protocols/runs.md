@@ -200,7 +200,10 @@ Policy comparisons at `POST /v1/runtime/why/counterfactual` require inspection, 
 
 ## Living client reports
 
-With `LivingWorldClient` from `@clockgrove/client`, pass `report` alongside a look or act.
+With `LivingWorldClient` from `@clockgrove/client`, pass `report` in the options of any play method.
+For any `play_*` or `shared_*` tool, including app-only tools, use
+`play.callTool(name, args, report)` for the raw MCP answer. Optional report
+failures leave the tool's result alone. Entry tools report in the world entered.
 Use a new UUID per request and reuse it on retries. The first receipt wins for that
 player in that space, even if the act later fails. For example:
 
@@ -216,9 +219,30 @@ const report = {
 await play.act(token, { action: {kind: "go", exit: "north"}, report });
 ```
 
+To include calls made after receiving the answer, start with an empty
+`modelCalls` if necessary. Use the token for that world and the same report ID.
+Use a fresh report ID for each request across all spaces in the timeline.
+After passage you can use the returned token while you still have command
+access in the departure space. Calls stay with the original receipt there.
+An ambiguous report ID is refused.
+A report accepts up to three additional batches. Give each a fresh UUID.
+Retries with an accepted UUID still succeed at the limit and count only once.
+A fourth distinct batch is refused in full.
+
+```ts
+await play.appendCalls(token, {
+  reportId: report.reportId, batchId: crypto.randomUUID(), modelCalls: laterCalls
+});
+```
+
+This sends only the token to `play_act` and the batch in
+`_meta["clockgrove.dev/append-model-calls"]`. The calls count in the original
+request's time window. Watchers can submit and extend their own reports.
+Report-only requests return a refusal if the report cannot be accepted.
+
 When interpretation fails, use `await play.notUnderstood(token, report)` instead.
 This sends only the token to `play_act`, with the report in MCP request
-`_meta["clockgrove.dev/client-report"]` as on ordinary acts and looks.
+`_meta["clockgrove.dev/client-report"]` as on all play tools.
 It submits no act and reads no perceptions. Words are optional on ordinary reports.
 The runtime checks reported words under the world’s [personal-details policy](personal-details.md) before storing the report, even when no act follows.
 Send only provider-reported USD or null. Never estimate costs. Use null for

@@ -28,14 +28,32 @@ const receipt = z.strictObject({
     }),
   ),
 });
-const request = z.strictObject({
-  scope: z.unknown(),
-  operation: z.enum(["play_act", "play_look", "not-understood"]),
-  report: receipt.extend({ reportId: z.uuid(), words: text.optional() }),
-});
+const request = z.union([
+  z.strictObject({
+    scope: z.unknown(),
+    operation: z.union([
+      z.literal("not-understood"),
+      z.string().regex(/^(play|shared)_[a-z0-9_]+$/u),
+    ]),
+    report: receipt.extend({ reportId: z.uuid(), words: text.optional() }),
+  }),
+  z.strictObject({
+    scope: z.unknown(),
+    operation: z.literal("append"),
+    report: z.strictObject({
+      reportId: z.uuid(),
+      batchId: z.uuid(),
+      modelCalls: receipt.shape.modelCalls.min(1),
+    }),
+  }),
+]);
 export function decodeLivingReport(body: unknown) {
   const result = request.safeParse(body);
-  if (!result.success || (result.data.operation === "not-understood" && !result.data.report.words))
+  if (
+    !result.success ||
+    (result.data.operation === "not-understood" &&
+      !("words" in result.data.report && result.data.report.words))
+  )
     throw new ContractDecodeError("report", "invalid client report");
   return { ...result.data, scope: decodeBrowserScope(result.data.scope) };
 }
@@ -48,9 +66,27 @@ export async function storeLivingReport(
   if (context.callerKind !== "person" || !context.personaId || !context.worldMembershipId)
     throw new AuthorizationRefusedError("visitor required");
   const { tenantId, worldId, timelineId, spaceId } = input.scope;
-  const { reportId, words, ...data } = input.report;
+  const { reportId } = input.report;
   const key = [tenantId, worldId, timelineId, spaceId, context.principalId, reportId];
   await withClientTransaction(client, { authorization: worldAuthorization(context) }, async () => {
+    if ("batchId" in input.report) {
+      const { batchId, modelCalls } = input.report;
+      const result = await client.query(
+        "SELECT 1 WHERE clockgrove.append_living_calls($1,$2,$3,$4,$5,$6,$7)",
+        [
+          worldId,
+          timelineId,
+          spaceId,
+          context.personaId,
+          reportId,
+          batchId,
+          JSON.stringify(modelCalls),
+        ],
+      );
+      if (result.rows.length === 0) throw new AuthorizationRefusedError("client report required");
+      return;
+    }
+    const { reportId: _id, words, ...data } = input.report;
     await client.query(
       `INSERT INTO clockgrove.living_reports
     (tenant_id,world_id,timeline_id,space_id,principal_id,report_id,persona_id,operation,receipt,has_words)

@@ -1,4 +1,5 @@
-import { GUEST_PLAYER_ROLES } from "../../domain/src/index.js";
+import { isDeepStrictEqual } from "node:util";
+import { AGREED, GAVE_UP, GUEST_PLAYER_ROLES } from "../../domain/src/index.js";
 import { ceilingOf } from "../../kernel/src/index.js";
 import { type CommandSpec, type Options, optionValue } from "../../simulator/cli/args.js";
 import { make } from "../../simulator/cli/commands/make.js";
@@ -6,6 +7,7 @@ import { failed, type Outcome, succeed, usage } from "../../simulator/cli/envelo
 import { fromText } from "../../simulator/cli/from-text.js";
 import type { CheckMadeGame } from "../../simulator/cli/make-world.js";
 import { readingOption } from "../../simulator/cli/reading.js";
+import { accountAction } from "./play-account.js";
 import { actionScope, choices, command, type Step, steps, type ToolStep } from "./play-actions.js";
 import { PlayBranches } from "./play-branches.js";
 import { playClocks } from "./play-clocks.js";
@@ -90,6 +92,8 @@ async function check(
   const goals = game.endings
     .filter((e) => e.result === "win" || e.others === "win")
     .map((e) => e.id);
+  if (game.givingUp.result === "win" || game.givingUp.others === "win") goals.push(GAVE_UP);
+  if (game.agreeing.result === "win" || game.agreeing.others === "win") goals.push(AGREED);
   if (!goals.length) return failure("NO_GOAL", "The game declares no winning ending.");
   if (replay && !Array.isArray(replay)) {
     if (!guests)
@@ -218,11 +222,18 @@ async function check(
   }
   const play = async (position: Position, step: Step, branches: PlayBranches) => {
     const gameId = position.document.state.games?.open.find((g) => g.game === game.id)?.gameId;
+    if (
+      step.kind === "game-account" &&
+      !isDeepStrictEqual(accountAction(position, step.player, game)?.answers, step.answers)
+    )
+      return { refusal: "Account unsupported by the playing members’ notebooks." } as const;
     const cmd = command(
       position,
       step,
       gameId,
-      step.kind === "offer" ? ((await world.menu(position, step.player, roles)) ?? []) : [],
+      step.kind === "offer"
+        ? ((await world.menu(position, step.player, roles, step.act.kind === "shove")) ?? [])
+        : [],
     );
     if (!cmd) return { refusal: "Act not offered here." } as const;
     const { type, payload } = cmd;
@@ -278,9 +289,25 @@ async function check(
       .map((e) => String(e.objectId)),
   );
   const objects = policy.entities.filter((item) => movable.has(item.id)).map((item) => item.id);
-  const scope = actionScope(policy, game, players, objects, world.rules);
+  // The parser supplies an implicit loss even in packs with no surrender rule.
+  // Only a pack-authored outcome is a search target or trap.
+  const raw = world.rawPolicy;
+  const authored =
+    "games" in raw && Array.isArray(raw.games) && raw.games.find((g) => g.id === game.id);
+  const givingUp =
+    !!authored?.givingUp &&
+    (game.givingUp.result !== "neither" || game.givingUp.others !== "neither");
+  const scope = actionScope(
+    policy,
+    game,
+    players,
+    objects,
+    world.rules,
+    givingUp,
+    world.behavior.processes?.map((p) => p.firstAtMs) ?? [],
+  );
   const outcomes = playOutcomes();
-  const acts = new Set(["move", "pickup", "drop"]);
+  const acts = new Set<string>();
   const positions = playPositions(clocks, policy);
   const uncertain = opening.answers.length > 0;
   const plan =
@@ -318,7 +345,7 @@ async function check(
     return index;
   }
   let stopped: string | undefined;
-  let partial: string | undefined;
+  const omitted = new Set<string>();
   if (!uncertain) await admit(initial);
   else {
     // One involuntary choice before the first act. All openings are at the
@@ -377,10 +404,10 @@ async function check(
       objects,
       scope,
       limit,
-      (player) => world.menu(position, player, roles),
+      (player) => world.menu(position, player, roles, scope.shove),
       (reason) => {
         // Keep exploring bounded choices so a second seat can accept the offer.
-        partial ??= reason;
+        omitted.add(reason);
       },
     )) {
       if (typeof group === "string") {
@@ -402,7 +429,16 @@ async function check(
             stopped = "act outcomes";
             break search;
           }
-          acts.add("result" in step ? "try" : step.kind === "offer" ? step.act.kind : step.kind);
+          acts.add(
+            "result" in step
+              ? "try"
+              : step.kind === "offer"
+                ? step.act.kind
+                : step.kind === "play"
+                  ? "play-piece"
+                  : step.kind,
+          );
+          if (step.kind === "offer" && typeof step.act.use === "string") acts.add(step.act.use);
           attempts++;
           const next = await play(position, step, branches);
           if (plan && branches.answers.length) {
@@ -410,6 +446,11 @@ async function check(
             break search;
           }
           if (next.stopped !== undefined) {
+            if (!plan && step.kind === "offer") {
+              omitted.add(next.stopped + ": " + step.act.kind);
+              refused = true;
+              continue;
+            }
             stopped = next.stopped;
             break search;
           }
@@ -515,7 +556,8 @@ async function check(
     stopped = `event not observed: ${game.start.type}`;
   if (plan && !stopped && (visits.length !== plan.minimum + 1 || !visits.at(-1)?.won))
     stopped = "retrieval bound not attained";
-  stopped ??= partial;
+  if (!plan) for (const act of scope.acts) if (!acts.has(act)) omitted.add("untried act: " + act);
+  if (!plan) stopped ??= omitted.values().next().value;
   const exhaustive = !plan && !stopped;
   const forced = outcomes.forced(visits, exhaustive);
   const summary = report.finish(exhaustive, forced);
@@ -565,6 +607,7 @@ async function check(
     attempts,
     complete: !stopped,
     stopped: stopped ?? null,
+    ...(!plan && omitted.size && { omitted: [...omitted] }),
     ...(plan && {
       search: "shortest",
       lowerBound: plan.bound,
