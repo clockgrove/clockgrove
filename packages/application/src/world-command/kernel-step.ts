@@ -812,7 +812,10 @@ export function runKernel(
 
   const fuel =
     placementPolicy && perception?.policy.actors.length
-      ? fuelChanges(recorded, thingsOf(basis), () => result.place ?? basis.state())
+      ? // The kernel's place can omit bodies whose elapsed vitals are in the recorded events.
+        fuelChanges(recorded, thingsOf(basis), () =>
+          elapsed ? basis.state() : (result.place ?? basis.state()),
+        )
       : [];
   const sensory =
     placementPolicy &&

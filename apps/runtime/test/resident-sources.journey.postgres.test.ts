@@ -98,6 +98,9 @@ async function soundingWorld() {
       archetypes: [...policy.mobility!.archetypes, { id: "beacon.glass-kind", mobility: "world" }],
     },
     entities: policy.entities.map((e) => (e.id === lantern ? { ...e, light: true } : e)),
+    fastenings: [
+      { id: "lid", kind: "latch", on: { entityId: crate }, withstands: 1, fastened: false },
+    ],
     standingSounds: [
       { ...sound("hum"), spaceId: "beacon.hall", silentWhenBurningIn: ["beacon.hall"] },
       { ...sound("rattle"), entityId: desk },
@@ -190,6 +193,7 @@ it("remembers the last audible bearing and hears fire change the hall", async ({
       });
       await lamp("relight", "light");
       await heat(stool);
+      await act("close", "visitor.fasten", { target: crate });
       await lamp("out", "extinguish");
       await act("drop", "visitor.mobility", { action: { kind: "drop", objectId: jug } });
       await confirm("break", "visitor.use", { toolId: lantern, targetId: jug, use: "strike" });
