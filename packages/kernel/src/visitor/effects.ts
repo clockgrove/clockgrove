@@ -3,9 +3,11 @@
 import type { EventId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   type AmountLoss,
+  amountKind,
   type Holder,
   isBorne,
   materialRules,
+  type NamedUse,
   type PhysicsState,
   personaHolder,
   spillContents,
@@ -20,6 +22,7 @@ import { ashUseDenial } from "./ash.js";
 import { sealed } from "./damage-matter.js";
 import { knowHowDenial } from "./know-how.js";
 import type { VisitorSenses } from "./knowledge.js";
+import { visitorRoomSight } from "./light.js";
 import { type CarryingMap, visitorFact } from "./loads.js";
 import type { ObjectUse, VisitorMap } from "./map.js";
 import { consentDenial } from "./owning.js";
@@ -47,7 +50,9 @@ export type TendingUse = (typeof TENDING_USES)[number];
 export interface RecordedUse {
   readonly spaceId: SpaceId;
   /** `tear` and `shove` are done with the visitor's own hands, so they name no `toolId`. */
-  readonly use?: ObjectUse | TendingUse | "tear" | "shove";
+  readonly use?: string;
+  readonly after?: string;
+  readonly place?: true;
   readonly toolId?: ObjectId;
   readonly targetId: ObjectId;
   /** The target's condition after it; absent when nothing marks it any more. */
@@ -120,6 +125,7 @@ export function describeUseCondition(condition?: UseCondition): string {
 
 /** Replay the recorded condition without consulting current policy or recomputing force. */
 export function replayVisitorUse(state: WorldState, transition: RecordedUse): WorldState {
+  if (transition.place) return state;
   const index = state.entities.findIndex(({ objectId }) => objectId === transition.targetId);
   const target = state.entities[index];
   if (!target || target.spaceId !== transition.spaceId)
@@ -157,6 +163,56 @@ export function replayVisitorUse(state: WorldState, transition: RecordedUse): Wo
   return next;
 }
 
+const refuse = <C extends string>(code: C, reason: string) =>
+  ({ ok: false, code, reason }) as const;
+
+function useOperands(
+  policy: VisitorMap,
+  current: MobilityState,
+  here: { personaId: WorldPersonaId; spaceId: SpaceId; senses: VisitorSenses },
+  actor: WorldPersonaId,
+  toolId?: ObjectId,
+  targetId?: ObjectId,
+) {
+  const { state, possessions } = current;
+  const { spaceId } = here;
+  const local = (entity: WorldEntity) =>
+    entity.spaceId === spaceId &&
+    !entity.containment?.containerId &&
+    (!entity.lifecycle || entity.lifecycle.status === "active");
+  const tool = toolId && state.entities.find(({ objectId }) => objectId === toolId);
+  const held = possessions.find(({ objectId }) => objectId === toolId)?.holder;
+  const toolPolicy = toolId && visitorItemById(policy, toolId);
+  if (
+    toolId &&
+    (!tool ||
+      !toolPolicy ||
+      !local(tool) ||
+      isBorne(state, toolId) ||
+      (held && (held.kind !== "persona" || held.personaId !== actor)))
+  )
+    return refuse(
+      "tool-unreachable",
+      closedAround(policy, current, here, toolId) ??
+        "You need to carry the tool or have it within reach.",
+    );
+  const target = targetId && state.entities.find(({ objectId }) => objectId === targetId);
+  const targetPolicy = targetId && visitorItemById(policy, targetId);
+  if (
+    targetId &&
+    (!target ||
+      !targetPolicy ||
+      !local(target) ||
+      isBorne(state, targetId) ||
+      possessions.some(({ objectId }) => objectId === targetId))
+  )
+    return refuse(
+      "target-unreachable",
+      closedAround(policy, current, here, targetId) ?? "Choose a loose target in this space.",
+    );
+  return { ok: true, tool, toolPolicy, held, target, targetPolicy } as const;
+}
+
 export function visitorUseLimit(
   policy: CarryingMap,
   current: MobilityState,
@@ -172,11 +228,9 @@ export function visitorUseLimit(
   action: { readonly toolId: ObjectId; readonly targetId: ObjectId; readonly use: string },
   eventId?: EventId,
 ) {
-  const { state, possessions } = current;
+  const { state } = current;
   const { personaId, spaceId, senses } = visitor;
   const { toolId, targetId, use } = action;
-  const refuse = <C extends string>(code: C, reason: string) =>
-    ({ ok: false, code, reason }) as const;
   if (!spaceId) return refuse("not-joined", "Join as a visitor first.");
   const space = policy.spaces.find(({ id }) => id === spaceId);
   if (!space || space.denyEntry !== undefined)
@@ -189,38 +243,11 @@ export function visitorUseLimit(
     return refuse("unknown-use", "That use is not supported.");
   if (toolId === targetId) return refuse("same-object", "Choose a different target.");
   const here = { personaId: visitor.asked?.by ?? personaId, spaceId, senses };
-  const local = (entity: WorldEntity) =>
-    entity.spaceId === spaceId &&
-    !entity.containment?.containerId &&
-    (!entity.lifecycle || entity.lifecycle.status === "active");
-  const tool = state.entities.find(({ objectId }) => objectId === toolId);
-  const held = possessions.find(({ objectId }) => objectId === toolId)?.holder;
-  const toolPolicy = visitorItemById(policy, toolId);
-  if (
-    !tool ||
-    !toolPolicy ||
-    !local(tool) ||
-    isBorne(state, toolId) ||
-    (held && (held.kind !== "persona" || held.personaId !== personaId))
-  )
-    return refuse(
-      "tool-unreachable",
-      closedAround(policy, current, here, toolId) ??
-        "You need to carry the tool or have it within reach.",
-    );
-  const target = state.entities.find(({ objectId }) => objectId === targetId);
-  const targetPolicy = visitorItemById(policy, targetId);
-  if (
-    !target ||
-    !targetPolicy ||
-    !local(target) ||
-    isBorne(state, targetId) ||
-    possessions.some(({ objectId }) => objectId === targetId)
-  )
-    return refuse(
-      "target-unreachable",
-      closedAround(policy, current, here, targetId) ?? "Choose a loose target in this space.",
-    );
+  const operands = useOperands(policy, current, here, personaId, toolId, targetId);
+  if (!operands.ok) return operands;
+  const { tool, toolPolicy, held, target, targetPolicy } = operands;
+  if (!tool || !toolPolicy || !target || !targetPolicy)
+    return refuse("unknown-target", "Choose a tool and target.");
   const ash = ashUseDenial(state, toolId, targetId);
   if (ash) return ash;
   if (!toolPolicy.toolUses?.includes(use))
@@ -291,12 +318,13 @@ export function visitorUseDenial(
   senses: VisitorSenses,
   previous: UseCondition | undefined,
   transition: Pick<VisitorUseTransition, "targetId" | "spaceId" | "condition" | "lost"> & {
-    readonly use: ObjectUse | "tear";
+    readonly use: string;
   },
 ) {
   const { targetId, spaceId, use, lost } = transition;
   // What is eaten of a group is consumed, under the pack's rules for it; a blow leaves no mark on it.
-  const consumed = lost && use === "consume" ? ({ consumed: true } as const) : undefined;
+  const consumed =
+    lost && use !== "strike" && use !== "pry" ? ({ consumed: true } as const) : undefined;
   const condition: UseCondition | undefined = lost
     ? { ...previous, ...consumed }
     : transition.condition;
@@ -313,4 +341,102 @@ export function visitorUseDenial(
     if (denial) return denial;
   }
   return undefined;
+}
+
+/** A pack grants a named use only on this target and with these tools. Its
+ * journal fact is sufficient for games even when no physical change is asked for. */
+export function decideNamedUse(
+  policy: VisitorMap,
+  current: MobilityState,
+  visitor: Parameters<typeof visitorUseLimit>[2] & { spaceId: SpaceId },
+  rule: NamedUse,
+  targetId: ObjectId,
+  toolId?: ObjectId,
+):
+  | { readonly ok: false; readonly code: string; readonly reason: string }
+  | {
+      readonly ok: true;
+      readonly transition: RecordedUse & { use: string };
+      readonly state: WorldState;
+    } {
+  const { state } = current;
+  const { spaceId, personaId, senses } = visitor;
+  const place = rule.spaceId !== undefined;
+  const room = policy.spaces.find((space) => space.id === spaceId);
+  if (!room || room.denyEntry !== undefined)
+    return refuse("entry-denied", room?.denyEntry ?? "This space is unavailable to visitors.");
+  if (
+    (place
+      ? rule.spaceId !== spaceId || String(targetId) !== spaceId
+      : rule.targetId !== targetId) ||
+    !visitorRoomSight(policy, spaceId, state, senses).visible
+  )
+    return refuse("unknown-target", "Choose a visible target here.");
+  if (rule.tools ? !toolId || !rule.tools.includes(toolId) : toolId !== undefined)
+    return refuse("tool-unsupported", "That use needs a different choice of tool.");
+  for (const id of [toolId, place ? undefined : targetId]) {
+    if (!id) continue;
+    const denial =
+      visitorTargetDenial(policy, state, spaceId, id, visitor) ?? ashUseDenial(state, id);
+    if (denial) return denial;
+  }
+  const operands = useOperands(
+    policy,
+    current,
+    visitor,
+    personaId,
+    toolId,
+    place ? undefined : targetId,
+  );
+  if (!operands.ok) return operands;
+  const { tool, target, held } = operands;
+  if (rule.held && !held) return refuse("tool-unreachable", "You need to hold the tool first.");
+  if ([tool, target].some((item) => item?.useCondition?.broken || item?.useCondition?.consumed))
+    return refuse("unusable", "Broken or consumed objects cannot be used.");
+  const use = rule.name;
+  const lacking = knowHowDenial(
+    policy,
+    state,
+    visitor.person ?? personaHolder(personaId),
+    use,
+    targetId,
+  );
+  if (lacking) return lacking;
+  const facts = { use, after: rule.after, spaceId, targetId, ...(toolId && { toolId }) };
+  if (place) return { ok: true, transition: { ...facts, place: true }, state } as const;
+  if (!target) return refuse("target-unreachable", "Choose a loose target in this space.");
+  const theirs = consentDenial(policy, state, visitor, [targetId], undefined, "damage");
+  if (theirs) return theirs;
+  const previous = target.useCondition;
+  if (
+    (rule.requires === "opened" && !previous?.opened) ||
+    (rule.requires === "closed" && previous?.opened) ||
+    (rule.requires === "marked" && !previous?.mark)
+  )
+    return refuse("state-condition", "The target must be " + rule.requires + " first.");
+  let condition = previous;
+  let lost: AmountLoss | undefined;
+  if (rule.opens) {
+    if (previous?.opened) return refuse("already-opened", "The target has already been opened.");
+    const reason = holdView(policy, current, visitor).shut(targetId);
+    if (reason) return refuse("inaccessible", reason);
+    condition = { ...previous, opened: true };
+  }
+  if (rule.takes) {
+    const { resource } = target;
+    if (
+      !resource ||
+      !amountKind(policy, resource.kind) ||
+      resource.quantity < rule.takes ||
+      target.individual !== undefined ||
+      target.actor
+    )
+      return refuse("state-condition", "There is not enough of that amount here.");
+    lost = { kind: resource.kind, quantity: rule.takes };
+    condition = takesLast(target, lost) ? { ...previous, consumed: true } : undefined;
+  }
+  const transition = { ...facts, ...(lost && { lost }), ...(condition && { condition }) };
+  const denial = visitorUseDenial(policy, state, senses, previous, transition);
+  if (denial) return denial;
+  return { ok: true, transition, state: replayVisitorUse(state, transition) } as const;
 }

@@ -1,10 +1,10 @@
 import type { JsonSchemaType } from "@modelcontextprotocol/server";
-import { definePlayTool, holdWords, inPlay, refuse } from "./play.js";
+import { definePlayTool, inPlay, offeredAct, refuse } from "./play.js";
 import { careWords, defineCare, unavailableCare } from "./play-care.js";
 import { definePlayedAct, playedActs } from "./played-acts.js";
 import { registerPlayerActs } from "./player-acts.js";
 import { kind, OPENS, object, text, ticket } from "./schema.js";
-import { COMMONS } from "./shared-commons.js";
+import { COMMONS, listedHelp, listedPlay } from "./shared-commons.js";
 import { sharedRetry } from "./shared-retry.js";
 
 for (const kind of ["light", "extinguish"])
@@ -111,7 +111,7 @@ for (const name of ["hit", "mend"]) {
 
 definePlayedAct("restore", {
   description:
-    "Starter or town owner only. Preview returning a broken, burned or fallen thing by targetId. Only after agreement repeat with confirm.",
+    "Starter or world owner only. Preview returning a broken, burned or fallen thing by targetId. Only after agreement repeat with confirm.",
   properties: { targetId: text, confirm: text },
   optional: ["confirm"],
   run: (shared, { token, targetId, confirm }) =>
@@ -123,18 +123,41 @@ definePlayedAct("restore", {
 defineCare();
 registerPlayerActs();
 
-export const actSchemas = [...playedActs].map(([name, { description, properties, optional }]) => {
+const actNames = [...playedActs.keys(), "shove"];
+function actSchema(name: string, features?: ReadonlySet<string>) {
+  const { description, properties, optional } = playedActs.get(name)!;
   const { token: _token, ...fields } = properties;
+  if (features && fields.help) fields.help = listedHelp(features);
   return {
     ...(object({ kind: kind(name), ...fields }, optional) as object),
     ...(description !== undefined && { description: inPlay(description) }),
   } as JsonSchemaType;
-});
+}
+export const actSchemas = [...playedActs.keys()].map((name) => actSchema(name));
 
 // The two shove targets are mutually exclusive, with one dispatch by kind.
 actSchemas.push(object({ kind: kind("shove"), objectId: text }));
 definePlayTool({
   name: "play_act",
+  discover(features, description, properties) {
+    const { allows, description: shared } = listedPlay(features);
+    return {
+      description: description.replace(inPlay(COMMONS) + " ", () =>
+        shared ? inPlay(shared) + " " : "",
+      ),
+      properties: {
+        ...properties,
+        action: {
+          oneOf: actSchemas.flatMap((schema, i) => {
+            const name = actNames[i]!;
+            if (!allows(name)) return [];
+            if (name !== "accept" && name !== "decline") return [schema];
+            return [actSchema(name, features)];
+          }),
+        },
+      },
+    };
+  },
   destructive: true,
   commands: [
     "visitor.care",
@@ -151,7 +174,7 @@ definePlayTool({
   keyed: true,
   opens: true,
   turns: true,
-  description: `Do one thing, in words or as data. words: what the player says they do, in their exact words; a unique phrase from look.care or look.holdChoices runs directly, otherwise an AI picks the one act this world allows that fits, or none does and nothing happens. With words, toolId or targetId from a look limits the choice to strikes using that tool or on that target. Pass both to fix the pair. action: send a complete choice from \`may.act\` unchanged, or fill a form from optional \`may.inputs\` with the player's choices. Optional \`may.refused\` lists senses to try for an authored refusal. Pass either words or action. Use the list to choose and check an act. As a storyteller, do not read out a use the player hasn't thought of unless they ask for help. For confirmation-required, tell the player the reason and only on their yes repeat the action with its confirm, or the same words with confirm beside them. ${inPlay(COMMONS)} Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, and what the player perceived since your last call. A \`waiting\` outcome is for an act that starts once an earlier one ends: it is done then, once, so never send it again; \`look.acts\` says how its \`id\` turned out. A \`pending\` outcome was not answered: pass its retry alone to ask again, or a talk's words again with its talkId; the world acts at most once. After a personal-details refusal, tell the player what it says and send nothing more, unless they choose to share the detail or say the refusal was wrong: then send the same again with its confirmation or correction as ticket.${OPENS}`,
+  description: `Do one thing, in words or as data. words: what the player says they do, in their exact words; a unique phrase from look.care, look.useChoices or look.holdChoices runs directly, otherwise an AI picks the one act this world allows that fits, or none does and nothing happens. With words, toolId or targetId from a look limits the choice to strikes using that tool or on that target. Pass both to fix the pair. action: send a complete choice from \`may.act\` unchanged, or fill a form from optional \`may.inputs\` with the player's choices. Optional \`may.refused\` lists senses to try for an authored refusal. Pass either words or action. Use the list to choose and check an act. As a storyteller, do not read out a use the player hasn't thought of unless they ask for help. For confirmation-required, tell the player the reason and only on their yes repeat the action with its confirm, or the same words with confirm beside them. ${inPlay(COMMONS)} Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, and what the player perceived since your last call. A \`waiting\` outcome is for an act that starts once an earlier one ends: it is done then, once, so never send it again; \`look.acts\` says how its \`id\` turned out. A \`pending\` outcome was not answered: pass its retry alone to ask again, or a talk's words again with its talkId; the world acts at most once. After a personal-details refusal, tell the player what it says and send nothing more, unless they choose to share the detail or say the refusal was wrong: then send the same again with its confirmation or correction as ticket.${OPENS}`,
   properties: {
     token: text,
     words: text,
@@ -182,8 +205,9 @@ definePlayTool({
     const unavailable = action && (await unavailableCare(shared, token, action));
     if (unavailable) return unavailable;
     const choice = action ??
-      (words && confirm === undefined
-        ? ((await holdWords(shared, token, words)) ?? (await careWords(shared, token, words)))
+      (words
+        ? ((await offeredAct(shared, token, words, confirm)) ??
+          (confirm === undefined ? await careWords(shared, token, words) : undefined))
         : undefined) ?? {
         kind: "attempt",
         text: words,

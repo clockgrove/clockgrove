@@ -27,6 +27,11 @@ export function goneTo(entity: WorldEntity, spaceId: SpaceId, pose: SemanticPose
     answeredCall: _call,
     ...body
   } = entity;
+  // A group leaving the ground it held loses its position and breaks off its flight.
+  if (entity.spaceId !== spaceId && body.resource?.battle) {
+    const { position: _position, fledFrom: _fled, ...battle } = body.resource.battle;
+    body.resource = { ...body.resource, battle };
+  }
   if (!body.actor && !body.conversationMode) return { ...body, spaceId, pose };
   const { selectedAction: _choice, settledDwells: _dwells, ...actor } = body;
   return { ...actor, spaceId, pose };

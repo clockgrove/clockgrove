@@ -4,6 +4,7 @@ import type { ObjectId } from "@clockgrove/contracts";
 import { z } from "zod";
 import { dividedClaims, withClaims } from "./claims.js";
 import {
+  battleConditionSchema,
   materialQuantitySchema,
   type PhysicsState,
   physicsSchema,
@@ -93,27 +94,65 @@ const recipeSchema = z
     makes: z.strictObject({ kind: resourceKindSchema, quantity: positive }).readonly(),
   })
   .readonly();
-// A rating is worth up to ten fighters. Numbers come from the live amount.
+// Orders can change any rating by at most its full range in one encounter.
 const rating = z.int().min(0).max(10);
+const shift = z.int().min(-10).max(10);
+const order = z
+  .strictObject({
+    id: words(64),
+    force: shift,
+    protection: rating,
+    tiredness: shift,
+    supplies: shift,
+    ground: shift,
+    cover: shift,
+  })
+  .readonly();
+const consequence = z
+  .strictObject({
+    opponentSupplies: shift,
+  })
+  .readonly();
 const side = z
   .strictObject({
-    objectId: words(512),
-    ground: rating,
-    cover: rating,
-    tiredness: rating,
-    supplies: rating,
-    orders: z.enum(["charge", "hold"]),
+    objectId: words(512).optional(),
+    kind: resourceKindSchema.optional(),
+    orders: z
+      .array(order)
+      .min(1)
+      .max(64)
+      .refine(distinct<{ id: string }>(({ id }) => id).check)
+      .readonly(),
+    wipeout: consequence.optional(),
+    retreat: z
+      .strictObject({
+        atMost: positive,
+        outcome: z.enum(["flee", "surrender"]),
+        opponentSupplies: shift,
+      })
+      .readonly()
+      .optional(),
   })
+  .refine((s) => !!s.objectId !== !!s.kind, "choose an object or a kind")
   .readonly();
 const clash = z
   .strictObject({
-    id: words(512),
-    spaceId: words(512),
+    id: words(512).refine((id) => !id.startsWith("[")),
+    spaceId: words(512).optional(),
+    terrain: z
+      .array(z.strictObject({ spaceId: words(512), ground: rating, cover: rating }).readonly())
+      .max(64)
+      .refine(distinct<{ spaceId: string }>(({ spaceId }) => spaceId).check)
+      .readonly()
+      .optional(),
     left: side,
     right: side,
     chance: z.literal("even").optional(),
   })
-  .refine(({ left, right }) => left.objectId !== right.objectId, "two different groups required")
+  .refine(
+    ({ left, right }) => !left.objectId || left.objectId !== right.objectId,
+    "two different groups required",
+  )
   .readonly();
 export type Clash = z.infer<typeof clash>;
 const materialsSchema = z
@@ -285,6 +324,9 @@ export const amountChangeSchema = z.discriminatedUnion("type", [
 const loss = z
   .strictObject({
     ...units,
+    order: words(64),
+    outcome: z.enum(["stand", "wipeout", "flee", "surrender"]),
+    after: battleConditionSchema,
     pressure: positive,
     protection: materialQuantitySchema,
     extra: z.boolean(),
@@ -407,6 +449,14 @@ export function validateAmounts(
     /** The entries of a section's list that were read, each on its own. */
     const eachOf = <T>(list: readonly T[] | undefined, check: (entry: T, index: number) => void) =>
       list?.forEach((entry, index) => attempt(() => check(entry, index)));
+    eachOf(policy.amounts?.clashes, (fight, index) => {
+      if (refused("clashes", index)) return;
+      for (const key of ["left", "right"] as const) {
+        const kind = fight[key].kind;
+        if (kind && kindsRead && !amountKind(policy, kind))
+          refuse(`policy.amounts.clashes.${index}.${key}.kind`, "expected a declared group kind");
+      }
+    });
     eachOf(policy.amounts?.recipes, ({ uses, makes }, index) => {
       if (refused("recipes", index)) return;
       for (const { kind } of [...uses, makes]) known(kind, `policy.amounts.recipes.${index}`);
@@ -591,7 +641,11 @@ function placed(
     archetypeId,
     pose: beside.pose,
     containment: { kind: "object", capacity: 1, ...(containerId !== undefined && { containerId }) },
-    resource: { kind, quantity },
+    resource: {
+      kind,
+      quantity,
+      ...(partOf && beside.resource?.battle && { battle: beside.resource.battle }),
+    },
     made: true,
     ...(partOf !== undefined && { partOf }),
     ...(name !== undefined && { individual: { name } }),

@@ -506,9 +506,9 @@ type OrdinaryAct =
     }
   | {
       kind: "use";
-      toolId: string;
+      toolId?: string;
       targetId: string;
-      use: ObjectUse | "show" | "feed" | "lead" | "unlead" | "bind";
+      use: string;
       confirmCommandId?: string;
     }
   /** Brings a checked upload into the visitor's hands, by its media item id. */

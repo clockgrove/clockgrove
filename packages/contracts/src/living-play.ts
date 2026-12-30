@@ -302,6 +302,7 @@ const committedFields = {
   elementOutcomes: maybe(list(string)),
   fastening: maybe(string),
   lost: maybe(loss),
+  after: maybe(string),
   crossing: maybe(fields({ spaceId: string })),
   skill: maybe(fields({ ...skillResult, happens: flag, words: string, source: maybe(string) })),
   answer: maybe(
@@ -458,6 +459,9 @@ const look = fields({
       }),
     ),
   ),
+  settings: maybe(
+    list(fields({ settingId: string, name: string, optionId: string, label: string })),
+  ),
   proposals: maybe(
     list(fields({ id: string, settingId: string, optionId: string, yes: integer, no: integer })),
   ),
@@ -506,6 +510,7 @@ const look = fields({
     }),
   ),
   holdChoices: maybe(list(offered)),
+  useChoices: maybe(list(offered)),
   holdsFor: maybe(
     list(
       fields({

@@ -4,6 +4,7 @@ import type { EventId, ObjectId, SimTimeMs, SpaceId, SpatialFrameId } from "@clo
 import { DomainValidationError } from "./actor-process.js";
 import type { AuthoredAssetBinding } from "./changesets/entity.js";
 import { isCharacterText, withoutExchangesOf } from "./characters.js";
+import { isInitialCommons } from "./commons.js";
 import type {
   EcologyPerishableState,
   EcologyPlantState,
@@ -281,7 +282,7 @@ export function splitIntoPlaces(
   for (const { id, objectId, to, fastened } of state.elements?.ties ?? [])
     if (fastened) placeNamedBy(`state.elements.ties[${id}]`, [objectId, to]);
   if (
-    state.commons ||
+    (state.commons && !isInitialCommons(state.commons)) ||
     state.games ||
     state.exchanges ||
     state.orders ||

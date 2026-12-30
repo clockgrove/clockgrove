@@ -192,6 +192,7 @@ export async function lighthouseWorld(
     games: tables,
     places,
     testOwner,
+    onGuestFixture,
     factory,
     paintings,
     uploads = !factory,
@@ -212,6 +213,7 @@ export async function lighthouseWorld(
       import("../local/world.js").LocalWorldOptions,
       "mediaFactory" | "mediaCommand" | "spendCapMicrousd"
     >;
+    onGuestFixture?: import("../local/world.js").LocalWorldOptions["onGuestFixture"];
     testOwner?: import("../local/world.js").LocalWorldOptions["testOwner"];
   } = {},
 ) {
@@ -234,6 +236,7 @@ export async function lighthouseWorld(
         seed: effects ? "portable-lamp" : undefined,
         sessionMs: 5 * 60_000,
         privateGameDirectory: games,
+        ...(onGuestFixture && { onGuestFixture }),
         ...(testOwner && { testOwner }),
         onRuntimeLog: (line) => logged.push(line),
         ...(effects && {

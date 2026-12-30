@@ -41,7 +41,7 @@ import { visitorTargetDenial } from "../reach.js";
 import { visitorItemById } from "../things.js";
 
 /** What a visitor asks of an amount ([amounts](../../../../domain/docs/amounts.md)). */
-export { prepareClash } from "../clash.js";
+export { clashChoices, prepareClash } from "../clash.js";
 export type ClashAction = {
   readonly kind: "amount-clash";
   readonly id: string;

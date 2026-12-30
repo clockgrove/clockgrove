@@ -10,7 +10,7 @@ import { after, defineSharedTool } from "./shared-play.js";
 
 const families = inOrder(
   guestFamilies.flatMap(({ id, commons }) => (commons ? [[id, commons] as const] : [])),
-).map(([, commons]) => commons);
+).map(([id, commons]) => ({ id, ...commons }));
 const actions = new Map<
   string,
   GuestCommonsAction & { properties: Record<string, JsonSchemaType> }
@@ -38,10 +38,52 @@ type Args = Record<string, unknown> & { token?: string; kind?: string };
 
 /** What the acts of these families are for, as one sentence. */
 const toldOf = (told: typeof families) =>
-  `Change the town's commons:${told.map(({ description }) => description).join("")}.`;
+  `Change the world's commons:${told.map(({ description }) => description).join("")}.`;
 /** The families whose acts `play_act` takes. */
 const played = families.filter(({ playTool }) => playTool === undefined);
 export const COMMONS = toldOf(played);
+
+export function listedHelp(features: ReadonlySet<string>) {
+  return kind(...["lift", "leg-up", "steady", "hold-open"].filter((name) => features.has(name)));
+}
+
+function listed(features: ReadonlySet<string>, source: typeof families) {
+  const names = new Set<string>();
+  const parts = [];
+  for (const family of source) {
+    const all = Object.keys(family.actions);
+    const supported =
+      family.id === "commons" || family.id === "lifting"
+        ? all.filter((name) => features.has(name))
+        : features.has(family.id)
+          ? all
+          : [];
+    if (!supported.length) continue;
+    for (const name of supported) names.add(name);
+    parts.push(supported.length === all.length ? family.description : " " + supported.join(", "));
+  }
+  const words = parts.join("").replace(/^[,;] (?:or )?/u, " ");
+  return { names, description: words ? `Change the world's commons:${words}.` : "" };
+}
+
+const playedKinds = new Map(
+  played.flatMap(({ actions }) =>
+    Object.entries(actions).map(([name, { played }]) => [played?.kind ?? name, name] as const),
+  ),
+);
+export function listedPlay(features: ReadonlySet<string>) {
+  const { names, description } = listed(features, played);
+  return {
+    description,
+    allows(name: string) {
+      // These shared actions register directly in player-acts.
+      if (name === "game-account" || name === "game-writing" || name === "amount-clash")
+        return features.has(name);
+      const shared = playedKinds.get(name);
+      return shared === undefined || names.has(shared);
+    },
+  };
+}
 
 defineSharedTool<Args>({
   name: "shared_commons",
@@ -55,6 +97,24 @@ defineSharedTool<Args>({
     ticket,
   },
   optional: [...fields, "ticket"],
+  discover(features, description, properties) {
+    const scoped = listed(features, families);
+    if (!scoped.names.size) return;
+    const used = new Set(
+      [...scoped.names].flatMap((name) => Object.keys(actions.get(name)!.properties)),
+    );
+    return {
+      description: description.replace(toldOf(families), () => scoped.description),
+      properties: Object.fromEntries(
+        Object.entries(properties)
+          .filter(([field]) => !schemas.has(field) || used.has(field))
+          .map(([field, schema]) => {
+            if (field === "help") return [field, listedHelp(features)];
+            return [field, field === "kind" ? kind(...scoped.names) : schema];
+          }),
+      ),
+    };
+  },
   run: async ({ scopeOf, perform, lookAt, observe }, args) => {
     const { token: player, kind, ...given } = args;
     const taken = actions.get(kind!);

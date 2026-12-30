@@ -26,6 +26,7 @@ function checkCondition(condition: GameCondition, where: string, reasons: Set<st
           "player-in",
           "player-holds",
           "score",
+          "setting",
           "tried",
         ].includes(condition.is)
       )
@@ -68,7 +69,8 @@ export function playClocks(policy: VisitorPolicy, behavior: WorldBehaviorPolicy)
     "gazette",
     "games",
   ]);
-  for (const setting of policy.commons?.settings ?? []) reasons.add(`opening hours ${setting.id}`);
+  for (const setting of policy.commons?.settings ?? [])
+    if (setting.kind === "hours") reasons.add(`opening hours ${setting.id}`);
   for (const game of policy.games ?? []) {
     unknownParts(reasons, game, [
       "id",

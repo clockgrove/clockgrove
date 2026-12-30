@@ -112,11 +112,9 @@ it("refuses either ash side of a clash in the words of a strike", async () => {
   const { partition, pack } = await spatialFixture([group("red"), group("blue"), thing("key")]);
   const side = (objectId: string) => ({
     objectId,
-    ground: 0,
-    cover: 0,
-    supplies: 0,
-    tiredness: 0,
-    orders: "hold" as const,
+    orders: [
+      { id: "hold", force: 0, protection: 1, ground: 0, cover: 0, tiredness: 0, supplies: 0 },
+    ],
   });
   const world: WorldBehaviorPolicy = {
     ...pack.pack.policy,

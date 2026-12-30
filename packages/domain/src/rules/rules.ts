@@ -37,6 +37,7 @@ export type RuleExpression =
   | Readonly<{ op: "literal"; type: "string"; value: string }>
   | Readonly<{ op: "literal"; type: "boolean"; value: boolean }>
   | Readonly<{ op: "variable"; name: string }>
+  | Readonly<{ op: "setting"; settingId: string }>
   | Readonly<{ op: "field"; name: string; type: RuleType }>
   | Readonly<{
       op: "add" | "sub" | "min" | "max" | "eq" | "ne" | "lt" | "le" | "gt" | "ge" | "and" | "or";
@@ -297,6 +298,7 @@ function triggerVariables(trigger: RuleTrigger | undefined): Scope {
 }
 
 interface ExprContext {
+  readonly settings: ReadonlySet<string> | undefined;
   readonly scope: Scope;
   /** Absent when it could not be read: no field is then blamed for it. */
   readonly trigger: RuleTrigger | undefined;
@@ -380,6 +382,14 @@ function parseExpression(
         );
       return { node: { op, name }, type: ctx.scope.get(name) };
     }
+    if (op === "setting") {
+      const settingId = fields("settingId")["settingId"];
+      if (typeof settingId !== "string" || !settingId.trim())
+        return fail(`${path}.settingId`, "expected a setting id", "rule.type");
+      if (ctx.settings && !ctx.settings.has(settingId))
+        return fail(`${path}.settingId`, "expected a declared commons setting", "rule.reference");
+      return { node: { op, settingId }, type: "string" };
+    }
     if (op === "field") {
       const r = fields("name", "type");
       if (ctx.trigger !== undefined && ctx.trigger.kind !== "event")
@@ -427,6 +437,7 @@ export function validateRuleDefinition(
   value: unknown,
   catalog: readonly RuleCommandCatalogEntry[],
   path = "rule",
+  settings?: ReadonlySet<string>,
 ): RuleDefinition {
   return deepFreeze(
     together<RuleDefinition>((attempt) => {
@@ -465,6 +476,7 @@ export function validateRuleDefinition(
         }),
       );
       const ctx: ExprContext = {
+        settings,
         scope: triggerVariables(trigger),
         trigger,
         open: trigger === undefined,

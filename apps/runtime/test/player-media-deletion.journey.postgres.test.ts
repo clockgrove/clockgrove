@@ -1,7 +1,7 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
 // test-seconds: 12
-// test-claim: Only the sender learns the deletion reason and the distant holder learns the loss, also when erased from another place.
+// test-claim: Only the sender learns the reason for deletion or file loss and the distant holder learns the loss, also when erased from another place.
 import { expect, it } from "vitest";
 import { type Body, type LighthouseWorld, lighthouseWorld } from "./lighthouse-world.js";
 
@@ -67,6 +67,44 @@ it("delivers the reason and the loss privately across rooms", async () => {
       await tool("shared_go", { token: holder, exit: "south" });
     }
   });
+});
+
+it("reports a lost file privately without blaming the owner", async () => {
+  let sweep: () => Promise<void>;
+  await lighthouseWorld(
+    "A boat.",
+    async ({ tool, uploads, sql }) => {
+      const { token } = await tool("play_join", {});
+      const agree = (await tool("play_media", { token })).notice.version;
+      const { upload } = await tool("play_media_send", {
+        token,
+        agree,
+        kind: "photo",
+        upload: btoa("boat"),
+      });
+      const { thingId } = (await tool("shared_bring", { token, item: upload.item })).outcome;
+      expect(uploads.files.delete(upload.item)).toBe(true);
+      await sql(`INSERT INTO clockgrove.media_gone (tenant_id, world_id, item_id, principal_id)
+        SELECT tenant_id, world_id, item_id, principal_id FROM clockgrove.media_items
+        WHERE item_id='${upload.item}'`);
+      await sweep();
+      expect(
+        await sql(`SELECT payload->>'by' FROM clockgrove.events
+        WHERE event_type='visitor.withdrawn' AND payload->>'objectId'='${thingId}'`),
+      ).toBe("world");
+      const { items, perceived } = await tool("play_look", { token });
+      const text = "The file of something you brought was deleted. It is gone.";
+      expect(items.filter((item: Body) => item.category === "withdrawal")).toEqual([
+        expect.objectContaining({ private: true, text }),
+      ]);
+      expect(perceived).not.toContain(text);
+    },
+    {
+      onGuestFixture: ({ scheduled }) => {
+        sweep = scheduled;
+      },
+    },
+  );
 });
 
 it("takes a thing out of its own place when it is erased from another", async () => {

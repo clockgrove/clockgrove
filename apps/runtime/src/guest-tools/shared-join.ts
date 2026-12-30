@@ -19,8 +19,8 @@ export async function join(
   const existing = typeof resume === "object" ? resume.passToken : resume;
   const identity = member
     ? {
-        scope: await shared.authorizedScope(existing ?? "town"),
-        token: "town",
+        scope: await shared.authorizedScope(existing ?? "world"),
+        token: "world",
         town: await member.home(),
       }
     : existing === undefined

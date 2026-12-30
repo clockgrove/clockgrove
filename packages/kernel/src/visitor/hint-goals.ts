@@ -72,13 +72,20 @@ export function perceivedGoal(
       case "amount":
       case "player-holds":
         return known.has(c.thing);
-      case "acted":
+      case "acted": {
+        const rule = policy.uses?.find((rule) => rule.name === c.act);
+        if (rule)
+          return (
+            (rule.spaceId ? places.has(rule.spaceId) : known.has(rule.targetId!)) &&
+            (!rule.tools || rule.tools.some((tool) => known.has(tool)))
+          );
         if (!c.thing) return (c.act !== "light" && c.act !== "extinguish") || knowsSense(c.act);
         return (
           known.has(c.thing) &&
           (!visitorItemById(policy, c.thing)?.visitorUses?.some((use) => use === c.act) ||
             hasTool(c.thing, c.act))
         );
+      }
       case "sensed":
       case "sound-stopped":
       case "sound-returned": {
@@ -109,6 +116,7 @@ export function perceivedGoal(
       }
       case "earned":
         return player.awarded.includes(c.point);
+      case "setting":
       case "elapsed":
       case "score":
         return true;

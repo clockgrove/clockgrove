@@ -100,11 +100,9 @@ const VISITS = {
 const PIECES = ["moth", "lamp", "tide", "gull"].map((id) => ({ id, name: `The ${id}` }));
 const group = (objectId: string) => ({
   objectId,
-  ground: 0,
-  cover: 0,
-  tiredness: 1,
-  supplies: 2,
-  orders: "charge",
+  orders: [
+    { id: "charge", force: 6, protection: 0, ground: 0, cover: 0, tiredness: 0, supplies: 0 },
+  ],
 });
 
 /** Wickerfold with a subject Bettany lies about, hidden pieces, a question, a clash and a watchful Bettany. */

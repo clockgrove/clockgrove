@@ -25,6 +25,7 @@ export type GameResult = "win" | "loss" | "neither";
 // package-export
 export type GameCondition =
   /** The players' shared account answered the game's `question` as the record does. */
+  | { readonly is: "setting"; readonly settingId: string; readonly optionId: string }
   | { readonly is: "account-held" }
   | { readonly is: "thing-in"; readonly thing: string; readonly space: string }
   | { readonly is: "thing-inside"; readonly thing: string; readonly container: string }
@@ -344,6 +345,7 @@ export const option: GameOption = {
               policy.ways?.has(subject)
             )
               return { is, act, thing: subject };
+            if (policy.uses?.get(act)?.spaceId === subject) return { is, act, thing: subject };
             if (act === "examine" && policy.spaces.has(subject)) return { is, act, thing: subject };
             if (
               ["write", "play", "examine", "tear"].includes(act) &&
@@ -451,6 +453,16 @@ export const option: GameOption = {
             if (!counted.tests?.has(named))
               report(CODE, `${at}.test`, "expected a point on a test of skill of this game");
             return { is, test: named, result: oneOf(raw.result, `${at}.result`, TRY_RESULTS) };
+          }
+          case "setting": {
+            const raw = fields(["settingId", "optionId"]);
+            const settingId = text(raw.settingId, `${at}.settingId`, CODE);
+            const optionId = text(raw.optionId, `${at}.optionId`, CODE);
+            const options = policy.settings?.get(settingId);
+            if (!options) report(CODE, `${at}.settingId`, "expected a declared commons setting");
+            else if (!options.has(optionId))
+              report(CODE, `${at}.optionId`, "expected an option of this setting");
+            return { is, settingId, optionId };
           }
           case "chosen": {
             const raw = fields(["phase"], ["option", "who"]);

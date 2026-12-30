@@ -11,6 +11,7 @@ import {
   compareUtf16,
   confrontationDisagreement,
   createDefinitionRegistry,
+  createEmptyCommons,
   createInitialComponentRegistry,
   createWorldState,
   DomainValidationError,
@@ -337,6 +338,7 @@ interface ScriptedSeeds {
 
 /** Facts read from the manifest and resources that the validated pack does not keep in order. */
 interface SourceFacts {
+  readonly commons?: NonNullable<WorldState["commons"]>;
   readonly fire: boolean;
   readonly firstRounds: ReadonlyMap<string, number>;
   readonly protectedThings: ReadonlySet<string>;
@@ -358,6 +360,7 @@ function readVisitorFacts(
   resources: Record<string, Uint8Array>,
 ): Pick<
   SourceFacts,
+  | "commons"
   | "firstRounds"
   | "protectedThings"
   | "known"
@@ -368,6 +371,7 @@ function readVisitorFacts(
   | "ties"
   | "covers"
 > {
+  let commons: WorldState["commons"];
   let structure: WorldState["structure"];
   const firstRounds = new Map<string, number>();
   const protectedThings = new Set<string>();
@@ -382,6 +386,13 @@ function readVisitorFacts(
     if (!isRecord(policy) || policy.type !== VISITOR_POLICY_TYPE) return;
     const at = `manifest.policies[${index}]`;
     const visitor = parseVisitorPolicy(policy, at);
+    if (visitor.commons?.settings.length)
+      commons = {
+        ...createEmptyCommons(),
+        settings: visitor.commons.settings
+          .map(({ id, initial }) => ({ settingId: id, optionId: initial }))
+          .sort((a, b) => compareUtf16(a.settingId, b.settingId)),
+      };
     for (const round of visitor.residentRounds ?? [])
       if (!round.learnFromDrops) firstRounds.set(round.actorId, round.intervalMs);
     structure = visitor.structure ?? structure;
@@ -442,6 +453,7 @@ function readVisitorFacts(
     latches,
     ties,
     covers,
+    ...(commons && { commons }),
     ...(structure && { structure }),
   };
 }
@@ -778,6 +790,7 @@ function initialState(pack: ValidatedWorldPack, ids: WorldIds, facts: SourceFact
     locateSupports(state, {
       ...state,
       entities,
+      ...(facts.commons && { commons: facts.commons }),
       ...(residentRounds && { residentRounds }),
       ...(facts.structure && { structure: facts.structure }),
     }),

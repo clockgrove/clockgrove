@@ -9,6 +9,7 @@ import type {
   GameStart,
   GamesState,
   KeptOfEnded,
+  NamedUse,
   OpenGame,
 } from "./games.js";
 
@@ -117,7 +118,9 @@ export interface GameReader {
   readonly space: (value: unknown, path: string) => string;
   readonly thing: (value: unknown, path: string) => string;
   readonly spaces: ReadonlySet<string>;
+  readonly uses?: ReadonlyMap<string, NamedUse>;
   readonly ways?: ReadonlySet<string>;
+  readonly settings?: ReadonlyMap<string, ReadonlySet<string>>;
   readonly sounds?: Pick<ReadonlySet<string>, "has">;
   readonly things: ReadonlySet<string>;
   /** The private pieces dealt to the players of a game, by the game's id. */

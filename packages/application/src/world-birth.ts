@@ -1,5 +1,5 @@
 import type { WorldState } from "@clockgrove/domain";
-import { compareUtf16, SCRIPTED_COGNITION_VERSION } from "@clockgrove/domain";
+import { compareUtf16, isInitialCommons, SCRIPTED_COGNITION_VERSION } from "@clockgrove/domain";
 import {
   canonicalBytes,
   canonicalSerialize,
@@ -138,6 +138,7 @@ const STATE_KEYS: ReadonlySet<string> = new Set([
   "simulationTime",
   "weather",
   "fastenings",
+  "commons",
   "residentRounds",
   "environment",
   "ecology",
@@ -189,6 +190,8 @@ function refuse(code: string, path: string, message: string): never {
  */
 export function splitBirthState(input: SplitBirthStateInput): BirthState {
   const { state, partitions } = input;
+  if (!input.opening && state.commons && !isInitialCommons(state.commons))
+    refuse("UNSUPPORTED_STATE_SECTION", "state.commons", "only initial settings may precede play");
   const liveSections: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(state)) {
     if (STATE_KEYS.has(key)) continue;
@@ -317,6 +320,7 @@ export function splitBirthState(input: SplitBirthStateInput): BirthState {
       simulationTime: state.simulationTime,
       weather: state.weather,
       ...(state.fastenings && { fastenings: state.fastenings }),
+      ...(state.commons && { commons: state.commons }),
       ...(state.residentRounds && { residentRounds: state.residentRounds }),
     }),
     clockPolicy: encodeCanonicalNode(input.clock),

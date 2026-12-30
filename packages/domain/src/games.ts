@@ -34,6 +34,21 @@ import { sha256Hex } from "./sha256.js";
 import { type StancesState, stanceClosures } from "./stances.js";
 import type { WorldState } from "./world.js";
 
+/** An authored visitor.use. Its name identifies the act in game rules and the journal. */
+export interface NamedUse {
+  readonly name: string;
+  readonly before: string;
+  readonly after: string;
+  readonly targetId?: string;
+  readonly spaceId?: string;
+  readonly tools?: readonly string[];
+  readonly held?: boolean;
+  readonly irreversible?: boolean;
+  readonly requires?: "opened" | "marked" | "closed";
+  readonly opens?: boolean;
+  readonly takes?: number;
+}
+
 export type { GamePerson } from "./game-option.js";
 export { currentHint } from "./game-options/hints.js";
 export { onGameSide, sideHolding } from "./game-options/sides.js";
@@ -278,6 +293,7 @@ export type GameFact =
 const awardCondition: z.ZodType = z.lazy(() =>
   z.union([
     z.strictObject({ is: z.literal("account-held") }),
+    z.strictObject({ is: z.literal("setting"), settingId: id, optionId: id }),
     z.strictObject({ is: z.literal("thing-in"), thing: id, space: id }),
     z.strictObject({ is: z.literal("thing-inside"), thing: id, container: id }),
     z.strictObject({

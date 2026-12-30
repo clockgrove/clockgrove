@@ -26,6 +26,7 @@ import {
   personOf,
   roundClosed,
   samePerson,
+  type WorldState,
 } from "@clockgrove/domain";
 import { type ConditionWorld, inside, matchingActs, physicalCondition } from "../conditions.js";
 import {
@@ -82,6 +83,7 @@ const isOptionAction = (action: GameAction): action is GameOptionAction =>
 
 /** The world as a game's conditions read it. */
 export interface GameWorld extends ConditionWorld {
+  readonly commons?: WorldState["commons"];
   /** Physical causes only. A scheduled act does not count as a player move. */
   readonly residentActs?: GameWorld["evidence"];
   readonly agreement?: EndedGame["source"];
@@ -179,6 +181,13 @@ export function gameActRefusal(
 function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing): boolean {
   const { player, game, pieces } = playing;
   switch (condition.is) {
+    case "setting":
+      return (
+        world.commons?.settings.some(
+          ({ settingId, optionId }) =>
+            settingId === condition.settingId && optionId === condition.optionId,
+        ) === true
+      );
     case "account-held":
       return game.accountHeld === true;
     case "move-is":
@@ -446,6 +455,7 @@ function contributionSource(
           );
         case "player-in":
           return fact.act === "move";
+        case "setting":
         case "chosen":
         case "elapsed":
           return false;

@@ -20,14 +20,31 @@ type PlayedPart = { order: number; description: string; acts: Fields[] };
 
 /** What `tool` says, with what each family says of its acts after the colon. */
 const described = (tool: any, parts: readonly { description: string }[]): string =>
-  tool.description.replace(":.", () => `:${parts.map(({ description }) => description).join("")}.`);
+  parts.length
+    ? tool.description.replace(
+        ":.",
+        () =>
+          `:${parts
+            .map(({ description }) => description)
+            .join("")
+            .replace(/^[,;] (?:or )?/u, " ")}.`,
+      )
+    : tool.description.replace("Change the world's commons:. ", "");
 
 /** `play_act` with its families' acts, in place of the word `families` among its own. */
-function withActs(tool: any, parts: readonly PlayedPart[]) {
+function withActs(tool: any, parts: readonly PlayedPart[], only?: readonly string[]) {
   const { action, ...properties } = tool.inputSchema.properties;
-  const oneOf = action.oneOf.flatMap((act: unknown) =>
-    act === "families" ? parts.flatMap(({ acts }) => acts) : [act],
-  );
+  const oneOf = action.oneOf.flatMap((act: any) => {
+    if (act === "families") return parts.flatMap(({ acts }) => acts);
+    const kind = act.properties.kind.const;
+    if (
+      only &&
+      ["game-account", "game-writing", "amount-clash"].includes(kind) &&
+      !only.includes(kind)
+    )
+      return [];
+    return [act];
+  });
   const { token, words, ...rest } = properties;
   return {
     ...tool,
@@ -59,7 +76,7 @@ function withParts(tool: any, parts: readonly Part[]) {
  * `tools/<name>/<family>.json`, for two changes to one tool. A recorded tool that no version lists
  * is refused.
  */
-export async function guestSurfaceGolden(): Promise<Surface> {
+export async function guestSurfaceGolden(only?: readonly string[]): Promise<Surface> {
   const read = async (name: string) => JSON.parse(await readFile(new URL(name, GOLDEN), "utf8"));
   const surface = (await read("surface.json")) as Surface;
   const held = await readdir(new URL("tools/", GOLDEN));
@@ -67,9 +84,13 @@ export async function guestSurfaceGolden(): Promise<Surface> {
     const tool = await read(`tools/${name}.json`);
     if (!held.includes(name)) return tool;
     const families = (await readdir(new URL(`tools/${name}/`, GOLDEN))).sort();
-    const parts = await Promise.all(families.map((family) => read(`tools/${name}/${family}`)));
+    const parts = await Promise.all(
+      families
+        .filter((file) => !only || only.includes(file.replace(".json", "")))
+        .map((family) => read(`tools/${name}/${family}`)),
+    );
     parts.sort((a, b) => a.order - b.order);
-    return name === "play_act" ? withActs(tool, parts) : withParts(tool, parts);
+    return name === "play_act" ? withActs(tool, parts, only) : withParts(tool, parts);
   };
   const listed = new Set<string>();
   for (const version of [surface.current, surface.legacy]) {

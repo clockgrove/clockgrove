@@ -339,6 +339,20 @@ export const containmentSchema = dataSchema(
 );
 // package-export
 export type ContainmentState = z.infer<typeof containmentSchema>;
+const rating = z.int().min(0).max(10);
+export const battleConditionSchema = z
+  .strictObject({
+    tiredness: rating,
+    supplies: rating,
+    position: z
+      .strictObject({ spaceId: name, ground: rating, cover: rating })
+      .readonly()
+      .optional(),
+    fledFrom: name.optional(),
+    surrendered: z.literal(true).optional(),
+  })
+  .readonly();
+
 // package-export
 export const resourceSchema = dataSchema(
   z
@@ -346,6 +360,7 @@ export const resourceSchema = dataSchema(
       kind: resourceKindSchema,
       quantity: materialQuantitySchema,
       capacity: materialQuantitySchema.refine((n) => n > 0).optional(),
+      battle: battleConditionSchema.optional(),
       lowReported: z.literal(true).optional(),
       lightNotices: z
         .strictObject({ lowAt: materialQuantitySchema.refine((n) => n > 0), low: name, out: name })

@@ -9,7 +9,7 @@ import {
   writtenIds,
 } from "./errors.js";
 import { deepFreeze } from "./validation/collections.js";
-import { exact, nonNegativeInteger, text } from "./validation/shape.js";
+import { exact, isRecord, nonNegativeInteger, text } from "./validation/shape.js";
 
 export type { CommonsPolicy } from "@clockgrove/domain";
 
@@ -47,10 +47,9 @@ function spaceList(
   value: unknown,
   path: string,
   spaces: ReadonlyMap<string, CommonsSpace>,
-  nonempty: boolean,
 ): string[] {
   const seen = new Set<string>();
-  return readEach(list(value, path, nonempty), (item, i) => {
+  return readEach(list(value, path), (item, i) => {
     const id = unique(item, `${path}[${i}]`, seen);
     if (!spaces.has(id)) fail("INVALID_POLICY", `${path}[${i}]`, "expected a listed visitor space");
     return id;
@@ -68,7 +67,9 @@ export function parseCommonsPolicy(
     readTogether<CommonsPolicy>((attempt, report) => {
       const record = exact(
         value,
+        [],
         [
+          "claims",
           "builderRoles",
           "residentRoles",
           "claimable",
@@ -78,21 +79,26 @@ export function parseCommonsPolicy(
           "settings",
           "quorum",
         ],
-        ["claims"],
         path,
         "INVALID_POLICY",
         report,
       );
       const field = <T>(key: string, read: (value: unknown, at: string) => T) =>
         attempt(() => read(record[key], `${path}.${key}`));
+      const collection = <T>(key: string, read: (value: unknown, at: string) => T[]) =>
+        record[key] === undefined ? [] : field(key, read);
       const each = <T>(key: string, read: (item: unknown, at: string) => T) =>
-        field(key, (value, from) =>
+        collection(key, (value, from) =>
           readEach(list(value, from), (item, i) => read(item, `${from}[${i}]`)),
         );
       const byId = new Map(spaces.map((space) => [space.id, space]));
-      const builderRoles = field("builderRoles", (value, at) => names(value, at, true));
-      const residentRoles = field("residentRoles", (value, at) => names(value, at, true));
-      const lots = field("lots", (value, at) => spaceList(value, at, byId, true));
+      const roles = (key: string) =>
+        record[key] === undefined
+          ? ["world-member"]
+          : field(key, (value, at) => names(value, at, true));
+      const builderRoles = roles("builderRoles");
+      const residentRoles = roles("residentRoles");
+      const lots = collection("lots", (value, at) => spaceList(value, at, byId));
       const lotSet = new Set(lots);
       lots?.forEach((id, i) => {
         const at = `${path}.lots[${i}]`;
@@ -103,11 +109,17 @@ export function parseCommonsPolicy(
         if (spaces.some((space) => space.exits.some((exit) => exit.to === id)))
           report("INVALID_POLICY", at, "no listed space may have an exit to a lot");
       });
-      const claimable = field("claimable", (value, at) => spaceList(value, at, byId, false));
+      const claimable = collection("claimable", (value, at) => spaceList(value, at, byId));
       claimable?.forEach((id, i) => {
         if (lotSet.has(id))
           report("INVALID_POLICY", `${path}.claimable[${i}]`, "a claimable space cannot be a lot");
       });
+      if (claimable?.length === 0 && (lots?.length || record.claims !== undefined))
+        report(
+          "INVALID_POLICY",
+          `${path}.claimable`,
+          "lots and claim rules need a claimable space",
+        );
       const materialIds = new Set<string>();
       const materials = each("materials", (raw, at) => readMaterial(raw, at, materialIds));
       const recipeIds = new Set<string>();
@@ -123,7 +135,9 @@ export function parseCommonsPolicy(
             tell("INVALID_POLICY", where, "a setting cannot be the entry space");
         }),
       );
-      const quorum = field("quorum", positive);
+      if (settings?.length && record.quorum === undefined)
+        report("MISSING_FIELD", `${path}.quorum`, "settings need a voting quorum");
+      const quorum = record.quorum === undefined ? 2 : field("quorum", positive);
       if (quorum !== undefined && quorum < 2)
         report("INVALID_POLICY", `${path}.quorum`, "expected a quorum of at least 2");
       const claims = record.claims === undefined ? undefined : field("claims", parseClaims);
@@ -167,7 +181,11 @@ function readRecipe(raw: unknown, at: string, ids: Set<string>, materials: Known
         const input = exact(item, ["material", "quantity"], [], loc, "INVALID_POLICY", report);
         const material = attempt(() => unique(input.material, `${loc}.material`, used));
         if (material !== undefined && !materials.has(material))
-          report("INVALID_POLICY", `${loc}.material`, "expected a declared material");
+          report(
+            "INVALID_POLICY",
+            `${loc}.material`,
+            `declare ${material} in commons.materials before using it in a recipe`,
+          );
         return { material, quantity: attempt(() => positive(input.quantity, `${loc}.quantity`)) };
       });
     return {
@@ -187,17 +205,42 @@ function readSetting(
 ) {
   type Setting = CommonsPolicy["settings"][number];
   return readTogether<Setting>((attempt, report) => {
-    const needed = ["id", "name", "spaceId", "dayLengthMs", "options", "initial", "closedReason"];
+    const hours = isRecord(raw) && raw.kind === "hours";
+    const needed = ["kind", "id", "name", "options", "initial"];
+    if (hours) needed.push("spaceId", "dayLengthMs", "closedReason");
     const setting = exact(raw, needed, [], at, "INVALID_POLICY", report);
     const line = (key: string) => attempt(() => words(setting[key], `${at}.${key}`));
     const id = attempt(() => unique(setting.id, `${at}.id`, ids));
     const name = line("name");
+    const initial = line("initial");
+    const optionIds = new Set<string>();
+    const optionsOf = <T>(read: (item: unknown, j: number) => T) => {
+      const options = attempt(() => readEach(list(setting.options, `${at}.options`, true), read));
+      const known = options ? optionIds : writtenIds(setting.options);
+      if (initial !== undefined && !known.has(initial))
+        report("INVALID_POLICY", `${at}.initial`, "expected a listed option id");
+      return options;
+    };
+    if (!hours) {
+      if (setting.kind !== "choice")
+        report("INVALID_POLICY", `${at}.kind`, "expected choice or hours");
+      const options = optionsOf((item, j) =>
+        readTogether<{ id: string; label: string }>((attempt, report) => {
+          const loc = `${at}.options[${j}]`;
+          const option = exact(item, ["id", "label"], [], loc, "INVALID_POLICY", report);
+          return {
+            id: attempt(() => unique(option.id, `${loc}.id`, optionIds)),
+            label: attempt(() => words(option.label, `${loc}.label`)),
+          };
+        }),
+      );
+      return { kind: "choice", id, name, initial, options };
+    }
     const spaceId = line("spaceId");
     if (spaceId !== undefined) checkSpace(spaceId, `${at}.spaceId`, report);
     const dayLengthMs = attempt(() => positive(setting.dayLengthMs, `${at}.dayLengthMs`));
-    const optionIds = new Set<string>();
     const readOption = (item: unknown, j: number) =>
-      readTogether<Setting["options"][number]>((attempt, report) => {
+      readTogether<Extract<Setting, { kind: "hours" }>["options"][number]>((attempt, report) => {
         const loc = `${at}.options[${j}]`;
         const needed = ["id", "label", "opensAtMs", "closesAtMs"];
         const option = exact(item, needed, [], loc, "INVALID_POLICY", report);
@@ -213,15 +256,9 @@ function readSetting(
           report("INVALID_POLICY", `${loc}.closesAtMs`, "expected closing within the day");
         return { id, label, opensAtMs, closesAtMs };
       });
-    const options = attempt(() =>
-      readEach(list(setting.options, `${at}.options`, true), readOption),
-    );
-    const initial = line("initial");
-    const known = options ? optionIds : writtenIds(setting.options);
-    if (initial !== undefined && !known.has(initial))
-      report("INVALID_POLICY", `${at}.initial`, "expected a listed option id");
+    const options = optionsOf(readOption);
     const closedReason = line("closedReason");
-    return { id, name, spaceId, dayLengthMs, options, initial, closedReason };
+    return { kind: "hours", id, name, spaceId, dayLengthMs, options, initial, closedReason };
   });
 }
 
