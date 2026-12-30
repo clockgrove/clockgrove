@@ -611,7 +611,7 @@ it("locks the world before anything of it, for an undo as for what it waits for"
       );
       await acted[0];
     }
-    // As many as before worlds had places: a world of one asks after no other.
-    expect(query).toHaveBeenCalledTimes(20);
+    // As many as before worlds had places, and one for who left for good: a world of one asks after no other.
+    expect(query).toHaveBeenCalledTimes(21);
   });
 }, 60_000);
