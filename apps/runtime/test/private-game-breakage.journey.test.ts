@@ -5,7 +5,7 @@
 //   only players who agree, over /mcp too; a claimed thing is hit only after its claimer's yes,
 //   breaks into pieces, mends another thing and is restored by the starter; and the history read
 //   tells each visitor only what they may know.
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -75,10 +75,14 @@ it("plays damage over HTTP: agreed harm, claims, mending, the history each visit
 }) => {
   const directory = await mkdtemp(join(tmpdir(), "private-game-breakage-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
-  await writeLighthouseGame(directory, { visitors: { maximum: 3 }, harm: true }, "cyclic");
-  const manifest = JSON.parse(await readFile(join(directory, "manifest.json"), "utf8"));
-  manifest.facts = FACTS;
-  await writeFile(join(directory, "manifest.json"), JSON.stringify(manifest));
+  await writeLighthouseGame(
+    directory,
+    { visitors: { maximum: 3 }, harm: true },
+    "cyclic",
+    undefined,
+    undefined,
+    FACTS,
+  );
   const { definition } = (await privateGameDefinition(await localWorldSource(directory)))!;
   const { tenantId, worldId, timelineId } = definition.state;
   const issuer = await createTestIssuer();

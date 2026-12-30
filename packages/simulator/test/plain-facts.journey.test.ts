@@ -21,7 +21,7 @@ import {
 } from "../src/index.js";
 import { temporaryDirectory } from "./cli/helpers.js";
 import { sha256Hex } from "./fixtures/lamp-hall.js";
-import { lighthouseSource } from "./fixtures/winnability.js";
+import { lighthouseSource, pinVisitorSeed } from "./fixtures/winnability.js";
 
 const ports = { sha256: sha256Hex };
 const packPorts = createSimulatorPackPorts(ports);
@@ -67,6 +67,7 @@ async function play(
   source: Awaited<ReturnType<typeof lighthouseSource>>,
   edit: (state: Seeded["bundle"]["state"]) => Seeded["bundle"]["state"] = (state) => state,
 ) {
+  await pinVisitorSeed(source);
   const { artifact } = await build(source);
   const seeded = await seedGenesis({ artifact, source }, ports);
   if (!seeded.ok) throw new Error(JSON.stringify(seeded.error));

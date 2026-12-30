@@ -14,7 +14,7 @@ import {
   visitorsOf,
 } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
-import { lighthouseSource } from "../../simulator/test/fixtures/winnability.js";
+import { lighthouseSource, pinVisitorSeed } from "../../simulator/test/fixtures/winnability.js";
 import { living } from "./living-lighthouse.js";
 
 const first = "beacon.axe-01",
@@ -97,6 +97,7 @@ async function crossing(gapMm: number) {
     ["beacon.keeper-kind", "hands", 0],
     ["beacon.keeper-kind", "led", "comes"],
   ].map(([subject, fact, value]) => ({ subject, fact, value, status: "confirmed" }));
+  await pinVisitorSeed(source);
   const world = await living(source);
   const act = (type: string, payload: object) => world.act("ada", "visitor." + type, payload);
   const hand = (kind: string, objectId: string) => act("mobility", { action: { kind, objectId } });
