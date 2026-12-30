@@ -1,8 +1,10 @@
 // test-tier: 1
 // test-seconds: 15
-// test-claim: Living apps and watchers report play and append calls once without changing play, engine costs or conversation access.
+// test-claim: Living reports trace acts, protect and erase prompts, count app costs and export text-free metrics once.
 // test-reason: Requires guest MCP, Worker authorization and the real PostgreSQL inspector and cost queries.
-import { expect, it } from "vitest";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { expect, it, vi } from "vitest";
 import { LivingWorldClient } from "../../../packages/client/src/index.js";
 import { guestScope, guestWorlds, poster } from "./guest-shared-world.js";
 import { truthOf } from "./world-fixture.js";
@@ -10,7 +12,56 @@ import { truthOf } from "./world-fixture.js";
 it("separates storyteller receipts and protects misunderstood words", async ({
   onTestFinished,
 }) => {
-  const { client, fixture, world } = await (await guestWorlds(onTestFinished))("receipts", true);
+  const bodies: string[] = [];
+  const receiver = createServer(async (request, response) => {
+    let body = "";
+    for await (const chunk of request.setEncoding("utf8")) body += chunk;
+    bodies.push(body);
+    response.end("{}");
+  });
+  await new Promise<void>((done) => receiver.listen(0, "127.0.0.1", done));
+  onTestFinished(async () => {
+    vi.unstubAllEnvs();
+    await receiver[Symbol.asyncDispose]();
+  });
+  vi.stubEnv(
+    "TELEMETRY_OTLP_ENDPOINT",
+    `http://127.0.0.1:${(receiver.address() as AddressInfo).port}`,
+  );
+  const { client, fixture, world } = await (await guestWorlds(onTestFinished))(
+    "receipts",
+    true,
+    undefined,
+    {
+      policy: {
+        games: [
+          {
+            id: "race",
+            name: "Race",
+            about: "Find the gallery.",
+            players: { min: 1, max: 1 },
+            start: { on: "world" },
+            score: {
+              name: "Steps",
+              points: [
+                { id: "first", worth: 3, when: { is: "player-in", space: "beacon.gallery" } },
+              ],
+            },
+            endings: [
+              {
+                id: "home",
+                name: "Home",
+                how: "Reach the gallery.",
+                says: "Home again.",
+                when: { is: "player-in", space: "beacon.gallery" },
+                result: "win",
+              },
+            ],
+          },
+        ],
+      },
+    },
+  );
   const sql = truthOf(fixture as never);
   const play = new LivingWorldClient(client);
   const joined = await play.join({ allowSkip: true });
@@ -33,6 +84,7 @@ it("separates storyteller receipts and protects misunderstood words", async ({
     costUsd: 0.00000039,
     latencyMs: 55,
     firstTextMs: 31,
+    input: { privacyClass: "conversation" as const, text: "Choose a direction from these exits." },
   };
   const report = {
     reportId: crypto.randomUUID(),
@@ -40,6 +92,8 @@ it("separates storyteller receipts and protects misunderstood words", async ({
     version: "1.2",
     tool: "walk",
     words: "Go north",
+    elapsedMs: 129,
+    answerBytes: 321,
     modelCalls: [call, { ...call, feature: "describe", costUsd: 0.0000095 }],
   };
   expect(await play.act(token, { action: { kind: "go", exit: "north" }, report })).toMatchObject({
@@ -93,6 +147,26 @@ it("separates storyteller receipts and protects misunderstood words", async ({
     reports: [{ ...report, personaId, operation: "play_act", reportedBy: "client" }],
     nextBefore: null,
   });
+  const [command, position] = (
+    await sql(
+      "SELECT command_id,min(journal_position) FROM clockgrove.journal_events WHERE payload#>>'{fact,points}'='first' GROUP BY command_id",
+    )
+  )
+    .trim()
+    .split("|");
+  expect(older.clientReports.reports).toMatchObject([
+    {
+      act: "go",
+      commandId: command,
+      journalPosition: await sql(
+        `SELECT min(journal_position) FROM clockgrove.journal_events WHERE command_id='${command}'`,
+      ).then((v) => v.trim()),
+      outcome: "won",
+      rule: "win",
+      points: [{ id: "first", worth: 3 }],
+    },
+  ]);
+  expect(position).toBeDefined();
   const costs = async (groupBy: string) =>
     (
       await post(
@@ -116,13 +190,19 @@ it("separates storyteller receipts and protects misunderstood words", async ({
     ],
   };
   expect(await costs("world")).toMatchObject({
-    total: { calls: 1, knownCostMicrousd: 17, unknownCalls: 0 },
+    total: { calls: 4, knownCostMicrousd: 27, unknownCalls: 1, lowerBound: true },
+    byFeature: [{ feature: "consolidation", knownCostMicrousd: 17 }, ...reported.byFeature],
     clientReports: reported,
   });
   await sql(
     "UPDATE clockgrove.living_reports SET recorded_at=CASE WHEN operation='play_act' THEN timestamptz '2020-01-01 23:59:59+00' ELSE timestamptz '2020-01-02 00:00:00+00' END",
   );
   expect(await costs("day")).toMatchObject({
+    days: [
+      { day: "2020-01-01", total: { calls: 2, knownCostMicrousd: 10 } },
+      { day: "2020-01-02", total: { calls: 1, unknownCalls: 1 } },
+      { total: { calls: 1, knownCostMicrousd: 17 } },
+    ],
     clientReports: {
       days: [
         {
@@ -138,13 +218,51 @@ it("separates storyteller receipts and protects misunderstood words", async ({
       ],
     },
   });
+  const points = (name: string) =>
+    bodies
+      .flatMap((body) => JSON.parse(body).resourceMetrics?.[0].scopeMetrics[0].metrics ?? [])
+      .filter((metric) => metric.name === name)
+      .flatMap((metric) => metric.sum.dataPoints);
+  const label = { key: "clockgrove.world.id", value: { stringValue: scope.worldId } };
+  await expect.poll(() => points("clockgrove.model.calls")).toHaveLength(2);
+  expect(points("clockgrove.model.cost_microusd")).toMatchObject([
+    { asInt: "10", attributes: [label] },
+  ]);
+  expect(points("clockgrove.model.calls")).toEqual(
+    expect.arrayContaining(
+      ["2", "1"].map((asInt) =>
+        expect.objectContaining({
+          asInt,
+          attributes: [
+            label,
+            { key: "clockgrove.cost.unknown", value: { stringValue: String(asInt === "1") } },
+          ],
+        }),
+      ),
+    ),
+  );
+  for (const secret of [call.input.text, report.words, missed.words, call.servedModel])
+    expect(bodies.join("")).not.toContain(secret);
+  expect(
+    await sql(
+      "SELECT count(*) FROM clockgrove.living_reports WHERE receipt::text LIKE '%Choose a direction%'",
+    ).then((v) => v.trim()),
+  ).toBe("0");
   await sql(
     `UPDATE clockgrove.world_memberships SET privacy_ceiling='{"version":1,"allowedCategories":["public_scene","operator_evidence"]}' WHERE principal_id='${world.owner.principalId}'`,
   );
   const hidden = await page({});
   expect(hidden.clientReports.reports).toMatchObject([
-    { words: "redacted", reportedBy: "client", modelCalls: missed.modelCalls },
+    {
+      words: "redacted",
+      wordLength: 17,
+      reportedBy: "client",
+      modelCalls: [
+        { ...missed.modelCalls[0], input: { privacyClass: "conversation", text: "redacted" } },
+      ],
+    },
   ]);
+  expect(JSON.stringify(hidden)).not.toContain(call.input.text);
   expect(JSON.stringify(hidden)).not.toContain("sideways");
 });
 
@@ -186,6 +304,7 @@ it("reports entry, play and shared tools, appends once, and isolates watcher and
     costUsd: 0.000012,
     latencyMs: 50,
     firstTextMs: null,
+    input: { privacyClass: "conversation" as const, text: "Describe the visible room." },
   };
   const initial = { ...call, feature: "parse" };
   const games = { ...report(), modelCalls: [initial] };
@@ -237,6 +356,29 @@ it("reports entry, play and shared tools, appends once, and isolates watcher and
       total: { calls: 3, knownCostMicrousd: 36, inputTokens: 39, outputTokens: 21 },
     },
   });
+  const denial = { ...report(), modelCalls: [call] };
+  expect(
+    await play.act(token, { action: { kind: "go", exit: "missing" }, report: denial }),
+  ).toMatchObject({ value: { outcome: { status: "refused", code: "no-exit" } } });
+  const denied = await post(
+    "/v1/runtime/model-calls/search",
+    { ...scope, clientReports: {}, limit: 1 },
+    world.owner.credential,
+  );
+  expect(await denied.json()).toMatchObject({
+    clientReports: {
+      reports: [
+        {
+          ...denial,
+          act: "go",
+          commandId: expect.any(String),
+          outcome: "refused",
+          code: "no-exit",
+          rule: "Exit from the current room",
+        },
+      ],
+    },
+  });
   const refused = { ...report(), modelCalls: [{ ...call, costUsd: -1 }] };
   expect(
     await play.act(token, { action: { kind: "go", exit: "north" }, report: refused }),
@@ -256,7 +398,17 @@ it("reports entry, play and shared tools, appends once, and isolates watcher and
     world.owner.credential,
   );
   expect(await departure.json()).toMatchObject({
-    clientReports: { reports: [{ ...passage, operation: "play_act", modelCalls: [call] }] },
+    clientReports: {
+      reports: [
+        {
+          ...passage,
+          operation: "play_act",
+          outcome: "done",
+          commandId: expect.any(String),
+          modelCalls: [call],
+        },
+      ],
+    },
   });
   const start = report();
   const home = await play.start({ token, report: start });
@@ -266,7 +418,7 @@ it("reports entry, play and shared tools, appends once, and isolates watcher and
   const watcher = await play.join({ invitation: invite.value.invitation });
   if (!watcher.ok) throw new Error(watcher.reason);
   expect(watcher.value.as).toBe("watch");
-  const seen = report();
+  const seen = { ...report(), words: "Watch here." };
   expect(await play.look(watcher.value.token, { report: seen })).toMatchObject({ ok: true });
   const late = { ...batch, reportId: seen.reportId };
   for (const batchId of [late.batchId, crypto.randomUUID(), crypto.randomUUID(), late.batchId])
@@ -298,4 +450,27 @@ it("reports entry, play and shared tools, appends once, and isolates watcher and
       )
     ).trim(),
   ).toBe("0");
+
+  const privateId = home.value.world.worldId;
+  const worlds = await post("/v1/runtime/private-worlds/inspect", scope, world.owner.credential);
+  expect(await worlds.json()).toMatchObject({
+    worlds: [
+      { cost: { knownCostMicrousd: 36, clientReports: { calls: 3, knownCostMicrousd: 36 } } },
+    ],
+  });
+  const textRows = async () =>
+    (
+      await sql(
+        `SELECT count(*) FROM clockgrove.living_report_words WHERE world_id='${privateId}' AND words='Watch here.' AND inputs->>'2'='Describe the visible room.'`,
+      )
+    ).trim();
+  expect(await textRows()).toBe("1");
+  const confirm = await play.giveUp(home.value.token, privateId);
+  if (!confirm.ok || !("confirmation" in confirm.value)) throw new Error("confirmation expected");
+  expect(await play.giveUp(home.value.token, privateId, confirm.value.confirmation)).toMatchObject({
+    ok: true,
+    value: { status: "given-up" },
+  });
+  expect((await sql("SELECT clockgrove.expire_idle_worlds(20)")).trim()).toBe("1");
+  expect(await textRows()).toBe("0");
 });

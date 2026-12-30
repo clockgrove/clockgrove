@@ -54,6 +54,9 @@ interface Row {
   games: unknown[];
   known: string;
   unknown_calls: string;
+  reported: string;
+  reported_unknown: string;
+  reported_calls: string;
 }
 
 function status(states: unknown[]) {
@@ -123,8 +126,18 @@ export async function queryOwnerWorlds(
      ) AS games
      FROM page child CROSS JOIN LATERAL (
        ${modelCallsSql("page")}
+       , combined AS (
+         SELECT cost, false AS app FROM calls
+         UNION ALL
+         SELECT round((item->>'costUsd')::numeric * 1000000), true
+         FROM clockgrove.living_reports r CROSS JOIN LATERAL jsonb_array_elements(r.receipt->'modelCalls') item
+         WHERE r.tenant_id=$1 AND r.world_id=child.world_id AND r.timeline_id=child.timeline_id
+       )
        SELECT coalesce(sum(cost),0)::text AS known,
-         count(*) FILTER (WHERE cost IS NULL)::text AS unknown_calls FROM calls
+         count(*) FILTER (WHERE cost IS NULL)::text AS unknown_calls,
+         coalesce(sum(cost) FILTER (WHERE app),0)::text AS reported,
+         count(*) FILTER (WHERE app AND cost IS NULL)::text AS reported_unknown,
+         count(*) FILTER (WHERE app)::text AS reported_calls FROM combined
      ) totals
      ORDER BY played_ms DESC, world_id COLLATE "C" DESC`,
       [
@@ -149,7 +162,17 @@ export async function queryOwnerWorlds(
           wordlist[Number.parseInt(row.alias.slice(offset, offset + 4), 16) % wordlist.length],
       )
       .join(" "),
-    cost: { knownCostMicrousd: quantity(row.known), unknownCalls: quantity(row.unknown_calls) },
+    cost: {
+      knownCostMicrousd: quantity(row.known),
+      unknownCalls: quantity(row.unknown_calls),
+      ...(row.reported_calls !== "0" && {
+        clientReports: {
+          calls: quantity(row.reported_calls),
+          knownCostMicrousd: quantity(row.reported),
+          unknownCalls: quantity(row.reported_unknown),
+        },
+      }),
+    },
   }));
   const last = worlds.at(-1);
   return {

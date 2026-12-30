@@ -52,7 +52,7 @@ import {
   type EngineEnvironment,
   type EngineHost,
   engineSpan,
-  observePrivateCalls,
+  observeReportedCalls,
 } from "./engine-telemetry.js";
 import { observation as observed } from "./first-moves.js";
 import { guestRecap, guestWhy, previewHint, statedGoal } from "./guest-game-reads.js";
@@ -91,7 +91,7 @@ import {
   type PrivateGameMedia,
 } from "./private-game-media.js";
 import { NEWS_KINDS, offeredNews, parseNewsChange } from "./private-game-news.js";
-import { changedAnswer, type GameStore, jsonAnswer, microdollars } from "./private-game-store.js";
+import { changedAnswer, type GameStore, jsonAnswer } from "./private-game-store.js";
 import {
   gameJournal,
   playerAnswer,
@@ -2165,7 +2165,7 @@ export function openPrivateGames(options: {
       const result = store.complete(id, owner, target, value);
       if (typeof result === "number") {
         if (value?.modelCalls.length) {
-          observePrivateCalls(options.worldId, value.modelCalls, microdollars, host);
+          observeReportedCalls(options.worldId, value.modelCalls, host);
         }
         return json({ sequence: result });
       }

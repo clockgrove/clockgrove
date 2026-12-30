@@ -13,10 +13,12 @@ ascending order with `day` as YYYY-MM-DD. The source time is the call's recordin
 time or the [private client call](private-games/client-calls.md) completion time.
 
 When the window contains [living app receipts](runs.md#living-client-reports),
-`clientReports` contains a separate breakdown with the same grouping. Each reported
+`clientReports` contains the app subset of the totals with the same grouping. Each reported
 call counts once under its feature at receipt time, with no actor. Round each known
-USD price to the nearest microdollar, rounding ties up. App receipts never affect
-the engine totals or admission.
+USD price to the nearest microdollar, rounding ties up. App receipts count in owner totals and leave engine admission unchanged.
+The owner world list includes the same subset under `cost.clientReports`.
+After commit, OTLP exports per-world model cost and call counts split by known
+or unknown cost, without report text or model names.
 
 Each total includes `calls`, `knownCostMicrousd`, `unknownCalls`, `lowerBound`,
 `inputTokens`, `cachedInputTokens`, `cacheWriteInputTokens`, `outputTokens` and

@@ -246,14 +246,21 @@ This sends only the token to `play_act`, with the report in MCP request
 It submits no act and reads no perceptions. Words are optional on ordinary reports.
 The runtime checks reported words under the world’s [personal-details policy](personal-details.md) before storing the report, even when no act follows.
 Send only provider-reported USD or null. Never estimate costs. Use null for
-unknown served model or first text time. Omit credentials, prompts and replies.
+unknown served model or first text time. Omit credentials and replies.
+Optional `elapsedMs` and `answerBytes` measure the whole answer from request to
+completion and its UTF-8 size. A call may include `input: {privacyClass, text}`
+with the exact prompt. Use `conversation` or, for private actor material,
+`private_cognition`. The same safety checks apply to appended inputs.
 
 Add `clientReports: {}` to model call search with optional time bounds and limit.
 Alongside engine calls, `clientReports.reports` lists the space's reports newest first,
 with operation, persona and recording time. App reports say `reportedBy: "client"`.
 Successful [pass transfers](private-games/carry-on.md) say `reportedBy: "runtime"` and
 `operation: "carried-on"`. For older reports
-pass non-null `nextBefore` as `clientReports.before`. Words require conversation access
-or appear as `redacted`. These reports expire with the timeline and never
+pass non-null `nextBefore` as `clientReports.before`. Only an owner with conversation access can read words and inputs.
+Private cognition also requires that category. Withheld text reads `redacted`
+and `wordLength` counts UTF-16 code units. An act report names the `act`,
+`commandId`, `outcome` (including `done`, `refused` or `won`), `code`, `rule`,
+`points` and first `journalPosition` when available. These reports expire with the timeline and never
 enter engine costs, reservations or usage. The [cost query](model-costs.md)
-totals their calls separately under `clientReports`.
+includes their calls and breaks them out under `clientReports`.

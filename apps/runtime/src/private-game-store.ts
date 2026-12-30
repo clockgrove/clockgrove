@@ -3,7 +3,7 @@ import type { DeliveryDecision, RunView } from "@clockgrove/contracts";
 import type { GameAnswer, GameEvent, GameRows, GameStanding } from "@clockgrove/simulator";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
 import { base64url } from "jose";
-import { type CostRow, costTotals } from "./cost-totals.js";
+import { type CostRow, costTotals, microdollars } from "./cost-totals.js";
 import { openGuestActions, tokenDigest } from "./guest-shared.js";
 import { type callRecord, completion } from "./private-game-calls.js";
 
@@ -18,18 +18,6 @@ import {
 } from "./private-game-news.js";
 
 type Call = ReturnType<typeof callRecord>;
-
-// Client USD can exceed the safe integer range after scaling. Round the submitted
-// decimal once per call, even when its JSON representation uses an exponent.
-export function microdollars(usd: number) {
-  const [amount, exponent] = String(usd).split("e");
-  const [whole, fraction = ""] = amount!.split(".");
-  const places = Number(exponent ?? 0) + 6 - fraction.length;
-  const digits = BigInt(whole + fraction);
-  const unit = 10n ** BigInt(Math.abs(places));
-  const rounded = places >= 0 ? digits * unit : (digits + unit / 2n) / unit;
-  return rounded <= Number.MAX_SAFE_INTEGER ? Number(rounded) : rounded.toString();
-}
 
 // Local policy limits abandoned games because guests can start them without an account.
 const MAX_GAMES = 1024;

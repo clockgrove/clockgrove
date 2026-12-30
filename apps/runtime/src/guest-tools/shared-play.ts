@@ -1233,7 +1233,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               };
             }
 
-            const attach = async (token: unknown) => {
+            const attach = async (token: unknown, answer?: Fields) => {
               if (
                 report === undefined ||
                 typeof token !== "string" ||
@@ -1242,9 +1242,20 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
                 return;
               try {
                 const scope = await context.shared.authorizedScope(token);
+                const outcome = message(answer?.outcome);
+                const commandId =
+                  outcome && (receiptId(outcome) ?? answer?.refusalId ?? outcome.id);
                 await context.shared.required("runtime", REPORT_ROUTE, token, {
                   scope,
                   operation: name,
+                  ...(outcome && {
+                    act:
+                      message(given.action)?.kind ??
+                      (name === "play_act" ? (given.retry ? "retry" : "attempt") : name.slice(7)),
+                    commandId,
+                    status: outcome.status,
+                    code: outcome.code,
+                  }),
                   report,
                 });
               } catch {
@@ -1258,7 +1269,6 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               !entering &&
               given.token === undefined &&
               typeof given.guest === "string";
-            if (!entering && report !== undefined) await attach(given.token);
             const clip =
               name === "play_look" && typeof given.clip === "string" ? given.clip : undefined;
             const { answered, fresh } = await invoke(
@@ -1269,11 +1279,19 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
                   : context,
               given,
             ).catch(async (error: unknown) => {
-              if (entering && error instanceof SharedRefusal)
-                await attach(error.body.token ?? given.token);
+              if (!namedGuest && report !== undefined)
+                await attach(
+                  entering && error instanceof SharedRefusal
+                    ? (error.body.token ?? given.token)
+                    : given.token,
+                  error instanceof SharedRefusal
+                    ? { outcome: { status: "refused", code: error.body.error } }
+                    : undefined,
+                );
               throw error;
             });
-            if (entering && report !== undefined) await attach(answered.token ?? given.token);
+            if (!namedGuest && report !== undefined)
+              await attach(entering ? (answered.token ?? given.token) : given.token, answered);
             const passed = await withPassage(context, String(given.token), answered);
             // Whoever goes to another place played nothing.
             const { result: opened, shown } =

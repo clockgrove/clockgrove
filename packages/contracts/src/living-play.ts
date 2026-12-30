@@ -22,6 +22,8 @@ export interface LivingReport {
   app: string;
   version: string;
   words?: string;
+  elapsedMs?: number;
+  answerBytes?: number;
   modelCalls: readonly {
     feature: string;
     requestedModel: string;
@@ -32,6 +34,7 @@ export interface LivingReport {
     costUsd: number | null;
     latencyMs: number;
     firstTextMs: number | null;
+    input?: { privacyClass: "conversation" | "private_cognition"; text: string };
   }[];
 }
 

@@ -106,7 +106,7 @@ export async function queryModelCosts(
   const reports: CostRow[] = [];
   for (const row of rows as (CostRow & { reported: boolean })[])
     (row.reported ? reports : engine).push(row);
-  const totals = costTotals(engine, groupBy);
+  const totals = costTotals([...engine, ...reports], groupBy);
   return reports.length ? { ...totals, clientReports: costTotals(reports, groupBy) } : totals;
 }
 
