@@ -186,5 +186,6 @@ export function accountAction(
     }
     answers.push({ answer: e.answer, citation: e.citation });
   }
-  if (answers.length === game.question.length) return { kind: "game-account" as const, answers };
+  if (answers.length !== game.question.length) return;
+  return { kind: "game-account" as const, answers };
 }
