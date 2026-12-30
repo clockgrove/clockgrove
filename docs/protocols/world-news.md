@@ -85,8 +85,8 @@ addresses in it:
   separately, so withdrawing one leaves the others. A paused clock keeps a turn past its deadline
   while the player can still move. For other news the latest of each kind is kept.
 - Each distinct wait can trigger a signal. For other news, once told of a kind, they hear no more of
-  it until they act or the news is stale. What comes meanwhile waits and goes then if still fresh. A claim tended or lapsed holds back no other:
-  the next to come due makes a signal of its own.
+  it until they act or the news is stale. What comes meanwhile waits and goes then if still fresh.
+  A claim tended or lapsed holds back no other. The next to come due makes a signal of its own.
 - Turning news off, or ending the last registration in a place, lets go of a signal that waits, which
   then uses up nothing.
 - A refused signal is forgotten after 72 hours, when any news is stale.

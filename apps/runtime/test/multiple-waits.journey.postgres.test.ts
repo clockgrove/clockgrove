@@ -21,15 +21,17 @@ it("keeps each game and each outstanding voter through quiet hours", async ({ on
   };
   await ask(bo.token);
   await ask(third.token);
+  // Read the identities from the events, independently of how the sweep groups them.
   const waits = () =>
-    sql(`SELECT string_agg(item->>'kind', ',' ORDER BY item->>'kind')
+    sql(`SELECT string_agg(coalesce(e.payload#>>'{fact,gameId}', e.attribution->>'personaId'),
+      ',' ORDER BY e.partition_sequence)
     FROM clockgrove.member_news_signals, jsonb_each(told) AS fact(k, item)
-    WHERE item ? 'wait'`);
+    JOIN clockgrove.events e ON e.event_id = item->>'eventId'`);
   expect(await sweep(15 * MINUTE)).toEqual([]);
-  expect(await waits()).toBe("skip,skip,turn,turn");
+  expect(await waits()).toBe(`game-1,game-2,${bo.personaId},${third.personaId}`);
   await say(third.token, "Never mind.");
   expect(await sweep(3 * HOUR)).toHaveLength(1);
-  expect(await waits()).toBe("skip,turn,turn");
+  expect(await waits()).toBe(`game-1,game-2,${bo.personaId}`);
   expect(await sweep(4 * HOUR)).toEqual([]);
   // A different voter need not wait for the previous request's cooldown.
   await ask(third.token);
