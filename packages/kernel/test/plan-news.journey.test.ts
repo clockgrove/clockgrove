@@ -10,6 +10,7 @@ import { expect, it } from "vitest";
 import {
   type BeliefHistoryRevision,
   DEFAULT_BELIEF_POLICY,
+  DEFAULT_RELATIONSHIP_POLICY,
   executeWorldKernel,
   LiveWorld,
   perceiveVisitorSpeech,
@@ -56,6 +57,7 @@ it("passes the report only from a witness, then resumes the interrupted round", 
     observerId: string,
     status: PlanClaim["status"],
     modality: "sound" | "sight" = "sound",
+    strangerTrust = 5000,
   ) => {
     const id = "visitor-" + status;
     const heard = perceiveVisitorSpeech(
@@ -69,7 +71,10 @@ it("passes the report only from a witness, then resumes the interrupted round", 
       },
       senses,
     );
-    return reviseWorldBeliefs(heard, fold).revisions;
+    return reviseWorldBeliefs(heard, fold, {
+      policy: { ...DEFAULT_RELATIONSHIP_POLICY, strangerTrust },
+      history: [],
+    }).revisions;
   };
   const tell = (base: WorldKernelInput, effectiveActorId: string, recipientId: string) => {
     if (base.input.kind !== "command") throw new Error("expected command");
@@ -103,6 +108,7 @@ it("passes the report only from a witness, then resumes the interrupted round", 
     history.push(...reviseWorldBeliefs(perceptions, fold).revisions);
     return events.map((e) => e.kernelEvent.type);
   };
+  expect(say("drover", "planned", "sound", 0)).toEqual([]);
   expect(say("drover", "planned", "sight")).toEqual([]);
   expect(tell(first, "drover", "tinker")).toBe("precondition-failed");
   history.push(...say("drover", "planned"));

@@ -36,6 +36,7 @@ import {
   holdsPlan,
   learnedCognition,
   learningOn,
+  learnPlan,
   planIdOf,
   planReportTimely,
   propositionOf,
@@ -674,25 +675,19 @@ export function reviseWorldBeliefs(
           !holdsPlan(speakerBelief, speakerId, plan, BigInt(episode.simulationTime)))
       )
         continue;
-      const base = Math.min(
-        beliefs.policy.testimonyConfidence,
-        relay && speakerBelief ? speakerBelief.confidence : 10000,
-      );
-      const confidence = Math.floor(
-        (base * speakerTrust(testimony, episode, owner, beliefs.scope, trust)) / 10000,
-      );
-      if (!confidence || !learningOn(beliefs.policy, owner)) continue;
+      if (!learningOn(beliefs.policy, owner)) continue;
       checkBeliefHistory(history, id);
       if (history.some(({ payload }) => payload.episodeId === episode.episodeId)) continue;
       const last = history.at(-1);
-      // An outcome closes the appointment even if a stronger invitation comes round again.
-      if (
-        last &&
-        (last.payload.plan?.status === plan.status
-          ? last.payload.confidence >= confidence
-          : last.payload.plan?.status !== "planned")
-      )
-        continue;
+      const prior = last?.payload;
+      const learned = learnPlan(
+        prior?.plan && { status: prior.plan.status, confidence: prior.confidence },
+        plan.status,
+        beliefs.policy.testimonyConfidence,
+        speakerTrust(testimony, episode, owner, beliefs.scope, trust),
+        relay ? speakerBelief?.confidence : undefined,
+      );
+      if (!learned) continue;
       commit(
         id,
         beliefRevisionDraft(
@@ -703,7 +698,7 @@ export function reviseWorldBeliefs(
             proposition,
             plan: { ...plan, tellerId: speakerId },
             testimony: true,
-            confidence,
+            confidence: learned.confidence,
             status: "active",
             evidence: "supports",
           },

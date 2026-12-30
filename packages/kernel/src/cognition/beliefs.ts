@@ -394,6 +394,25 @@ export function planReportTimely(plan: PlanClaim, now: bigint): boolean {
     : plan.status === "cancelled" || BigInt(plan.at) <= now;
 }
 
+/** Encounter previews and the belief fold must agree about which reports add evidence. */
+export function learnPlan(
+  previous: { status: PlanClaim["status"]; confidence: number } | undefined,
+  status: PlanClaim["status"],
+  testimony: number,
+  trust: number,
+  speakerConfidence?: number,
+) {
+  const confidence = Math.floor(
+    (Math.min(testimony, speakerConfidence ?? testimony) * trust) / 10000,
+  );
+  if (!confidence) return;
+  if (!previous) return { status, confidence };
+  // A later invitation cannot reopen a closed appointment.
+  if (previous.status === status ? previous.confidence < confidence : previous.status === "planned")
+    return { status, confidence };
+  return undefined;
+}
+
 /** Whether the speaker still holds this report and can pass it on now. */
 export function holdsPlan(
   belief: BeliefRevisedPayload,

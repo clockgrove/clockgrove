@@ -114,6 +114,7 @@ type Effect = Pick<
   "type" | "payload"
 >;
 function meetingPlace(
+  map: InstalledMap,
   beliefs: WorldKernelInput["planBeliefs"],
   round: ResidentRound,
   at: SimTimeMs,
@@ -126,6 +127,7 @@ function meetingPlace(
       belief.provenance.ownerActorId !== round.actorId ||
       plan?.status !== "planned" ||
       plan.at < at ||
+      !map.spaces.some((room) => room.id === plan.placeId) ||
       belief.simulationTime > at ||
       belief.confidence < round.attendAtConfidence ||
       belief.status === "superseded" ||
@@ -205,7 +207,7 @@ function attempt(
     room = to;
   }
   // Neither a detour nor the walk back consumes the pending step.
-  const meeting = meetingPlace(context.input.planBeliefs, round, state.simulationTime);
+  const meeting = meetingPlace(map, context.input.planBeliefs, round, state.simulationTime);
   const wait = meeting === undefined ? undefined : { moves: [], actions: [], keepStep: true };
   if (meeting !== undefined && meeting === spaceId) return wait;
   const keepStep = meeting !== undefined || spaceId !== expected;

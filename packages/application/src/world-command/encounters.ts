@@ -23,6 +23,7 @@ import {
   holdsPlan,
   knownVisitorItem,
   learnDeed,
+  learnPlan,
   relationshipMagnitude,
   sensesOf,
   startingTrust,
@@ -257,16 +258,14 @@ export function meetResidents(
           const { tellerId, ...plan } = belief.plan!;
           if (resident(holder)?.quietFor?.some((id) => id === tellerId)) continue;
           const subjectId = belief.proposition.subject;
-          const previous = heard.get(subjectId);
-          const confidence = Math.floor((Math.min(testimony, belief.confidence) * trust) / 10000);
-          if (
-            !confidence ||
-            (previous &&
-              (previous.status === plan.status
-                ? previous.confidence >= confidence
-                : previous.status !== "planned"))
-          )
-            continue;
+          const learned = learnPlan(
+            heard.get(subjectId),
+            plan.status,
+            testimony,
+            trust,
+            belief.confidence,
+          );
+          if (!learned) continue;
           if (
             respond(holder, "social.tell", {
               schemaVersion: 1,
@@ -276,7 +275,7 @@ export function meetResidents(
               plan,
             })
           )
-            heard.set(subjectId, { status: plan.status, confidence });
+            heard.set(subjectId, learned);
         }
       }
       for (const { payload } of words) {
