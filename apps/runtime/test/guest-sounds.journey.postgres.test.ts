@@ -1,9 +1,9 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 45
 // test-claim: With the model stubbed to pick each, a guest's own words become one sound: heard in
 //   the rooms its loudness reaches and no further, its maker told only to who sees them, doing nothing
 //   else, recorded with its length and replayed with no model; a resident it is made at answers.
-
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";

@@ -8,6 +8,7 @@ import {
   waitingToReturn,
   withContents,
 } from "@clockgrove/domain";
+import { isAsh } from "./ash.js";
 import { passageHeld } from "./fastenings.js";
 import type { VisitorSenses } from "./knowledge.js";
 import { bodyKind, bodyOf, type CarryingMap, capital, thingName, wayDenial } from "./loads.js";
@@ -131,6 +132,7 @@ export function onLead(state: WorldState, spaceId: string, held: readonly string
   return state.entities.filter(
     (entity) =>
       entity.useCondition?.lead !== undefined &&
+      !isAsh(state, entity.useCondition.lead) &&
       held.includes(entity.useCondition.lead) &&
       entity.spaceId === spaceId &&
       isCharacter(entity),
@@ -283,10 +285,13 @@ export function residentWay(
   },
 ) {
   const from = character.spaceId;
+  const leader = walkers[0];
+  if (!leader) return undefined;
+  // The lead holder supplies the required item. Empty hands count everything crossing.
   const takes = (exit: Exit) =>
-    walkers.every(({ body, cargo, own }) => {
+    !exitDenial(state, from, exit, exit.way?.emptyHanded ? (all ?? leader.cargo) : leader.own) &&
+    walkers.every(({ body, cargo }) => {
       if (climbDenial(policy, body, exit)) return false;
-      if (exitDenial(state, from, exit, exit.way?.emptyHanded ? cargo : own)) return false;
       if (!policy.carrying) return true;
       // They bear it already, so only the way is judged, with all that crosses it at once.
       const bearer = { ...bodyOf(policy, bodyKind(body)), hands: Number.POSITIVE_INFINITY };

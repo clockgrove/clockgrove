@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 2.8
 // test-claim: Reads original routine receipts through the audited inspector and never mutates
 //   canonical state
-
 import {
   AuthorizationRefusedError,
   type CausalCommandView,

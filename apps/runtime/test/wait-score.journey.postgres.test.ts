@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 19
 // test-claim: A wait reports authored gains and losses only through its own clock advance.
 import { expect, it } from "vitest";

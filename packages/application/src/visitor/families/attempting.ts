@@ -24,6 +24,7 @@ import {
   replayVisitorRefereeStrike,
   requestSuccessorIntent,
   resolveVisitorTarget,
+  usableProperty,
   type VisitorMap,
   type VisitorObserver,
   validSpeechText,
@@ -45,7 +46,7 @@ import { deedOfUse, perceiveUse, type RecordedDeed } from "../deeds.js";
 import type { PerceiveRecorded, RecordedVisitorEvent, VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
 import { afterSupportChange, settlingGone } from "../mobility.js";
-import { missingPiece } from "../needs.js";
+import { missingRequirement } from "../needs.js";
 import {
   type Named,
   type VisitorOffer,
@@ -54,7 +55,7 @@ import {
   visitorSight,
 } from "../offers.js";
 import { takesApart, type VisitorOperands, withOperands } from "../operands.js";
-import { HELD_WORDS_ID, holdsOnly, joined } from "../reading.js";
+import { HELD_WORDS_ID, joined } from "../reading.js";
 import { tooTired, worked } from "../working.js";
 
 export const VISITOR_REFEREE = "visitor.referee";
@@ -136,11 +137,13 @@ function selectionMenu(context: Context, hints: Hints) {
   const items = candidates(context);
   const tools = items.filter(
     ({ item, objectId }) =>
-      item.toolUses?.includes("strike") && (!hints.toolId || hints.toolId === objectId),
+      usableProperty(current.state, item, "toolUses")?.includes("strike") &&
+      (!hints.toolId || hints.toolId === objectId),
   );
   const targets = items.filter(
     ({ item, objectId }) =>
-      item.targetUses?.includes("strike") && (!hints.targetId || hints.targetId === objectId),
+      usableProperty(current.state, item, "targetUses")?.includes("strike") &&
+      (!hints.targetId || hints.targetId === objectId),
   );
   const objects = new Map<ObjectId, string>();
   for (const target of targets) {
@@ -821,12 +824,17 @@ function prepare(
       }),
       visitorDenial: "policy-denied",
     };
-  throw new RefereePrepared(prepared, act.spaceId, alone && words?.held !== undefined);
+  throw new RefereePrepared(
+    prepared,
+    act.spaceId,
+    act.referee.held !== undefined || words?.held !== undefined,
+  );
 }
 
 const REFEREE_FIELDS = [
   "schemaVersion",
   "action",
+  "held",
   "toolId",
   "targetId",
   "onlyNamed",
@@ -858,18 +866,18 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
   perceived: true,
   decode({ payload }) {
     const { action, held } = payload;
-    if (typeof held === "string" && HELD_WORDS_ID.test(held) && holdsOnly(payload, "held"))
-      return joined({ referee: {} });
     const confirmation = confirmationOf(payload);
     if (
       !Object.keys(payload).every((key) => REFEREE_FIELDS.includes(key)) ||
       ("onlyNamed" in payload &&
         (payload.onlyNamed !== true || !("toolId" in payload || "targetId" in payload))) ||
-      !validSpeechText(action)
+      (held === undefined
+        ? !validSpeechText(action)
+        : typeof held !== "string" || !HELD_WORDS_ID.test(held) || "action" in payload)
     )
       return undefined;
     const referee = {
-      action,
+      ...(typeof action === "string" && { action }),
       ...(payload.onlyNamed === true && { onlyNamed: true as const }),
       ...("toolId" in payload && { toolId: decodeOpaqueId(payload.toolId, "ObjectId") }),
       ...("targetId" in payload && { targetId: decodeOpaqueId(payload.targetId, "ObjectId") }),
@@ -880,7 +888,7 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
   offers: () => [],
   run(act, { referee: named, confirmCommandId }) {
     const { spaceId, commandId } = act;
-    const action = named.action ?? act.referee?.words?.held;
+    const action = named.action ?? act.referee?.held ?? act.referee?.words?.held;
     if (action === undefined) return refused(act.referee?.words ? unavailable : off);
     const decision = act.locked.refereeDecision;
     // A refusal before the first choice cannot rule out writing. Prefer the original
@@ -972,7 +980,7 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
     const settled = settleVisitorReferee(context, prepared, answer.reply, act.eventId);
     const { transition } = settled.effect;
     const discovery = "discovery" in settled ? settled.discovery : undefined;
-    const denial = missingPiece(
+    const denial = missingRequirement(
       act,
       transition
         ? { kind: "use", use: "strike", targetId: transition.targetId }

@@ -2,7 +2,7 @@
 // test-seconds: 8
 // test-claim: A player's notebook has what their own acts told them in and out of the dark: what they heard
 //  by listening, found by touch and brought about, and a sound that stopped; it calls a dark place only
-//  Darkness and has nothing said in a room they had left; a body that only hears is not told what a place looks like.
+//  Darkness and has nothing said in a room they had left; a body that only hears is not told its place’s name or appearance.
 // test-reason: What an act told its player is in its receipt and in private evidence, which only a served
 //  world on its own database writes and lets the player's own reads reach.
 import { expect, it } from "vitest";
@@ -70,6 +70,36 @@ it("keeps what a player finds, hears and brings about, and nothing from another 
   // The arrival alone identifies neither a room nor its silent inhabitants.
   const hears = await unsighted;
   const { token: listener } = (await hears.call("shared_join")).value;
-  const [came] = (await hears.call("shared_notebook", { token: listener })).value.entries;
+  const { token: speaker } = (await hears.call("shared_join")).value;
+  await hears.call("shared_say", { token: speaker, text: "Still here." });
+  const [came, told] = (await hears.call("shared_notebook", { token: listener })).value.entries;
   expect(came.text).toBe("You come into Somewhere. You cannot see.");
+  const place = { kind: "place", id: "beacon.hall", name: "Somewhere" };
+  expect(came.about).toEqual([place]);
+  expect(told).toMatchObject({ said: "Still here.", about: [{ kind: "person" }, place] });
+});
+
+it("lets a watcher see an emote by a player's held lamp", async ({ onTestFinished }) => {
+  const start = await guestWorlds(onTestFinished);
+  const { call } = await start("watched", true, undefined, {
+    policy: ({ spaces, entities }) => ({
+      spaces: spaces.map((room) => (room.id === "beacon.hall" ? { ...room, dark: true } : room)),
+      entities: entities.map((item) =>
+        item.id === "beacon.hammer" ? { ...item, light: true } : item,
+      ),
+    }),
+    refereeScript: {
+      Kindle: { kind: "act", act: { kind: "light", target: "beacon.hammer" } },
+    } as never,
+  });
+  const guest = (await call("start_world", { key: "lamp" })).value.token;
+  const { token } = (await call("start_world", { token: guest, key: "lamp" })).value;
+  const { invitation } = (await call("invite_to_world", { token, kind: "watch" })).value;
+  const watcher = (await call("enter_world", { invitation })).value;
+  expect(watcher.as).toBe("watch");
+  await call("shared_carry", { token, act: "pickup", thingId: "beacon.hammer" });
+  await call("shared_attempt", { token, text: "Kindle" });
+  await call("shared_emote", { token, text: "waves" });
+  const seen = (await call("shared_look", { token: watcher.token })).value;
+  expect(seen.speech).toContainEqual(expect.objectContaining({ text: "waves" }));
 });

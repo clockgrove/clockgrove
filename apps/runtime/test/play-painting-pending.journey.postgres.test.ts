@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 29
 // test-claim: A painting collected after its first look names the act it was asked for, only first sightings are new, and a short feed draws its strip from the notebook.
 

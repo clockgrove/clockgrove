@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 3
 // test-claim: Equal-state authored personality choices persist and match the scenario golden
 //   through the native owner
-
 import { describe, expect, it } from "vitest";
 import {
   isNativeWorldOwnerChild,

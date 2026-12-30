@@ -1,98 +1,136 @@
 {
   "test/bellwater.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 2,
-    "claim": "Bellwater plays and replays without models and every reachable position has a winning continuation"
+    "claim": "Bellwater plays and replays without models and every reachable position has a winning continuation",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/word.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 2,
-    "claim": "Word of a visitor's deeds travels only as characters perceive, meet and tell it; they act on what they believe, read traces, and their fear and distrust ease"
+    "claim": "Word of a visitor's deeds travels only as characters perceive, meet and tell it; they act on what they believe, read traces, and their fear and distrust ease",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/carrying.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 2,
-    "claim": "A body carries what its hands and strength allow: three load bands, laden effects on ways and noise, containers and carts that hold what fits, and refusals that say why and what would work"
+    "claim": "A body carries what its hands and strength allow: three load bands, laden effects on ways and noise, containers and carts that hold what fits, and refusals that say why and what would work",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/breakage.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 2,
-    "claim": "Things crack, break into pieces that add up to them, are mended and put back, and every change cites its act"
+    "claim": "Things crack, break into pieces that add up to them, are mended and put back, and every change cites its act",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/cave-play.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 1,
-    "claim": "Private cave games isolate guests, explain their characters' choices and replay them"
+    "claim": "Private cave games isolate guests, explain their characters' choices and replay them",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/cave-together.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 1,
-    "claim": "A cave's character chooses by the acting visitor's name and only what it perceived, every visitor in its place hears it, and what a leaver held can be called back and is never traded away"
+    "claim": "A cave's character chooses by the acting visitor's name and only what it perceived, every visitor in its place hears it, and what a leaver held can be called back and is never traded away",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/cave-rules.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 1,
-    "claim": "Seeded cave turns enforce guards, exchange loose valuables and recover the fork and treasure"
+    "claim": "Seeded cave turns enforce guards, exchange loose valuables and recover the fork and treasure",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/cave-session.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 1,
-    "claim": "A cave visitor confirms irreversible choices, restores undo history and replays across death"
+    "claim": "A cave visitor confirms irreversible choices, restores undo history and replays across death",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/cave.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 1,
-    "claim": "A cave visitor refills an empty lantern, escapes bad air and recovers the stone after death"
+    "claim": "A cave visitor refills an empty lantern, escapes bad air and recovers the stone after death",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/cli/humming-cave.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 6,
-    "claim": "Pack winnability proves a humming cave winnable for two visitors, whoever leaves with the lantern or the stone"
+    "claim": "Pack winnability proves a humming cave winnable for two visitors, whoever leaves with the lantern or the stone",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/cli/shared-winnability.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 11,
-    "claim": "Pack winnability proves a two-visitor cave stays winnable whoever acts, joins or leaves, and names the position and route where a departing visitor traps the other"
+    "claim": "Pack winnability proves a two-visitor cave stays winnable whoever acts, joins or leaves, and names the position and route where a departing visitor traps the other",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/cli/winnability-scale.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 4,
-    "claim": "Pack winnability finishes a nine-room looping world, merges positions that differ only in passages walked back or the order lights were lit, finds a one-way trap with its route and refuses a world, Bellwater played together included, past its position limit"
+    "claim": "Pack winnability finishes a nine-room looping world, merges positions that differ only in passages walked back or the order lights were lit, finds a one-way trap with its route and refuses a world, Bellwater played together included, past its position limit",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/cli/winnability-routes.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 1,
-    "claim": "Pack winnability lists each goal's routes and marks forced ones unwritten, names each act that traps the player and how, shows the routes a seal closes and says when its route search stopped early"
+    "claim": "Pack winnability lists each goal's routes and marks forced ones unwritten, names each act that traps the player and how, shows the routes a seal closes and says when its route search stopped early",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/cli/winnability.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 5.2,
-    "claim": "Pack winnability finds a shortest reproducible solution, an unreachable point and a one-way trap"
+    "claim": "Pack winnability finds a shortest reproducible solution, an unreachable point and a one-way trap",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/hint-exits.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 1,
-    "claim": "Private hints and their journal entries disclose only observed exit names"
+    "claim": "Private hints and their journal entries disclose only observed exit names",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/private-game-characters.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 1,
-    "claim": "A private game's character, in an ordinary game or a cave, stands in its place and answers talk only from what it perceived, changing nothing and replaying without a model"
+    "claim": "A private game's character, in an ordinary game or a cave, stands in its place and answers talk only from what it perceived, changing nothing and replaying without a model",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/elements.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 3,
-    "claim": "Rain, wading, pouring, sun and fire move what things are made of; fire is the author's switch, spreads, burns to ash and goes out in water; pours conserve every measure; a lit lantern softens wax; a burning place reaches those who could perceive it"
+    "claim": "Rain, wading, pouring, sun and fire move what things are made of; fire is the author's switch, spreads, burns to ash and goes out in water; pours conserve every measure; a lit lantern softens wax; a burning place reaches those who could perceive it",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/plain-facts.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 1,
-    "claim": "A build proposes a lighthouse hammer's plain facts once, the author confirms, changes, seals and hides them, and a visitor senses only what they could reach, the secret only by trying, and replays the same state"
+    "claim": "A build proposes a lighthouse hammer's plain facts once, the author confirms, changes, seals and hides them, and a visitor senses only what they could reach, the secret only by trying, and replays the same state",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/private-game.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 1,
-    "claim": "Private lighthouse guests play, earn points, win, undo, start over and replay the entire journal"
+    "claim": "Private lighthouse guests play, earn points, win, undo, start over and replay the entire journal",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/visitors.journey.test.ts": {
     "tier": 0,
@@ -100,14 +138,18 @@
     "claim": "A visitor follows the seeded lighthouse route, sees local occupants, respects entry restrictions and resumes from replay"
   },
   "test/cli/brief.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 1,
-    "claim": "The real brief CLI checks schema, defaults, IDs, target compatibility, the committed fixture and exact view/confrontation capabilities"
+    "claim": "The real brief CLI checks schema, defaults, IDs, target compatibility, the committed fixture and exact view/confrontation capabilities",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/boundary-exchange.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 0.7,
-    "claim": "Builds an explicit finite boundary in the committed fixture world and imports through the keeper's ordinary command"
+    "claim": "Builds an explicit finite boundary in the committed fixture world and imports through the keeper's ordinary command",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/cli/defect.test.ts": {
     "tier": 0,
@@ -115,14 +157,18 @@
     "claim": "An internal defect exits 70 with a stderr diagnostic and no stdout result document"
   },
   "test/cli/diff.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 2.2,
-    "claim": "Simulate diff: records the parity hashes a pure run's kernel outcomes give"
+    "claim": "Simulate diff: records the parity hashes a pure run's kernel outcomes give",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/cli/end-to-end.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 1.8,
-    "claim": "The installed executable exits with the same codes and result documents as the in-process command table"
+    "claim": "The installed executable exits with the same codes and result documents as the in-process command table",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/cli/pack.long-run.test.ts": {
     "tier": 2,
@@ -131,9 +177,11 @@
     "reason": "A long-horizon run (30 days or more): nightly, bounded by its own budget."
   },
   "test/cli/pack.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 2.3,
-    "claim": "Pack validate and build write one reproducible artifact, never overwrite one, and exit with the right codes"
+    "claim": "Pack validate and build write one reproducible artifact, never overwrite one, and exit with the right codes",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/cli/scenario.long-run.test.ts": {
     "tier": 2,
@@ -148,19 +196,25 @@
     "reason": "Measured 7.8 s locally and 20 s on a CI runner, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
   "test/cli/simulate.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 4.5,
-    "claim": "Seed, command and advance run a world from an artifact or directory and refuse bad projections and commands"
+    "claim": "Seed, command and advance run a world from an artifact or directory and refuse bad projections and commands",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/cli/usage.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 0,
-    "claim": "Bad arguments exit 2 with status usage, a stable code and no file written"
+    "claim": "Bad arguments exit 2 with status usage, a stable code and no file written",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/closed-world.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 0.3,
-    "claim": "Checks every scenario driver transition for unjournaled per-holder resource creation"
+    "claim": "Checks every scenario driver transition for unjournaled per-holder resource creation",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/conformance/conformance.long-run.test.ts": {
     "tier": 2,
@@ -169,29 +223,39 @@
     "reason": "A long-horizon run (30 days or more): nightly, bounded by its own budget."
   },
   "test/conformance/conformance.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 7.9,
-    "claim": "Every committed pack validates, builds reproducibly, seeds genesis and keeps engine sources free of pack names"
+    "claim": "Every committed pack validates, builds reproducibly, seeds genesis and keeps engine sources free of pack names",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/conformance/decision-points.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 2.5,
-    "claim": "Pack check records a reached declared-ambiguity decision point on an exact tie with no-model and the fallback, in Node and workerd, matching its golden"
+    "claim": "Pack check records a reached declared-ambiguity decision point on an exact tie with no-model and the fallback, in Node and workerd, matching its golden",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/conformance/external.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 7.2,
-    "claim": "Checks an external pack from its repository and rejects a changed golden"
+    "claim": "Checks an external pack from its repository and rejects a changed golden",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/conformance/merge.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 3.5,
-    "claim": "Merges branches that change different scenarios and conflicts on the same one"
+    "claim": "Merges branches that change different scenarios and conflicts on the same one",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/conformance/negative-controls.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 4.2,
-    "claim": "A mismatched or missing conformance reference fails and names the first differing event; a world pack without engine contract coverage passes pack check"
+    "claim": "A mismatched or missing conformance reference fails and names the first differing event; a world pack without engine contract coverage passes pack check",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/conformance/regenerate.journey.test.ts": {
     "tier": 2,
@@ -212,14 +276,18 @@
     "reason": "Nightly (question 2): it proves the goldens:regenerate developer command, our own tooling, through seven full command runs; the goldens themselves are checked in tier 0 by conformance.test.ts."
   },
   "test/decision-shadow.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 5,
-    "claim": "Runs the supported CLI on a selected external pack with models off over the shortest span"
+    "claim": "Runs the supported CLI on a selected external pack with models off over the shortest span",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/fastenings.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 2,
-    "claim": "Fastenings hold exits and things until the right key or word opens them or force breaks them loudly, braces hold by mass and grip, and refusals say why"
+    "claim": "Fastenings hold exits and things until the right key or word opens them or force breaks them loudly, braces hold by mass and grip, and refusals say why",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/genesis.test.ts": {
     "tier": 0,
@@ -232,9 +300,11 @@
     "claim": "Pack validation pins opted-in resource senses and rejects duplicate modalities"
   },
   "test/scenario/beliefs.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 6,
-    "claim": "Experience forms a revisable belief that changes a later choice"
+    "claim": "Experience forms a revisable belief that changes a later choice",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/scenario/forgetting.journey.test.ts": {
     "tier": 2,
@@ -243,9 +313,11 @@
     "reason": "Nightly qualification runs the four Cedar schedules through the first free choice. The post-merge familiar-neighbour journey checks a weakened belief and its receipt on the same simulation it uses for relationship decay."
   },
   "test/scenario/learned-choice.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 4.7,
-    "claim": "Turning learning on or off in a scenario changes the hungry actor's choice as recorded"
+    "claim": "Turning learning on or off in a scenario changes the hungry actor's choice as recorded",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/scenario/relationships.journey.test.ts": {
     "tier": 1,
@@ -254,14 +326,18 @@
     "reason": "Measured 9.1 s locally, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
   "test/scenario/rule-firing.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 2.4,
-    "claim": "A fired rule runs its intent as a command carrying a firing ID that re-runs reproduce"
+    "claim": "A fired rule runs its intent as a command carrying a firing ID that re-runs reproduce",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/scenario/scenario.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 0.4,
-    "claim": "A scenario with a bad document, edited pack or corrupt artifact is refused with a stable code and path"
+    "claim": "A scenario with a bad document, edited pack or corrupt artifact is refused with a stable code and path",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/scenario/summarised.test.ts": {
     "tier": 1,
@@ -270,14 +346,18 @@
     "reason": "Measured 13.4 s locally and 22 s on a CI runner, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
   "test/visitor-leave.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 1,
-    "claim": "A visitor of a shared private game can leave, leaving what they held where they stood; the leading visitor can remove another; a thing another visitor holds can be called back at the entry; and the game replays exactly"
+    "claim": "A visitor of a shared private game can leave, leaving what they held where they stood; the leading visitor can remove another; a thing another visitor holds can be called back at the entry; and the game replays exactly",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/shared-private-game.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 1,
-    "claim": "Two named visitors share one private game with their own places, things, finds, turns, journal and feed, hear each other's sounds, learn why a raced action failed, share one score and win, and replay exactly; visitors in one place see each other's acts in the light, hear speech, whisper, give and share a carried light, and a character's feed is derived the same way"
+    "claim": "Two named visitors share one private game with their own places, things, finds, turns, journal and feed, hear each other's sounds, learn why a raced action failed, share one score and win, and replay exactly; visitors in one place see each other's acts in the light, hear speech, whisper, give and share a carried light, and a character's feed is derived the same way",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/verify.test.ts": {
     "tier": 0,
@@ -290,49 +370,67 @@
     "claim": "Seeds an SDK-built weather collector with its initial inventory and epoch"
   },
   "test/scenario/testimony.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 2.2,
-    "claim": "A valid Tell about the porch gives the witness the same directed trust-weighted belief on replay"
+    "claim": "A valid Tell about the porch gives the witness the same directed trust-weighted belief on replay",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/world-process-genesis.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 0.4,
-    "claim": "Seeds declared process cursors on the authored cadence at a nonzero world epoch"
+    "claim": "Seeds declared process cursors on the authored cadence at a nonzero world epoch",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/scenario/incremental.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 1,
-    "claim": "Incremental execution retains rules, retry and restart state and matches a pre-extraction canonical run"
+    "claim": "Incremental execution retains rules, retry and restart state and matches a pre-extraction canonical run",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/host.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 2,
-    "claim": "The public in-memory host validates genesis, preserves one-command simulator events, hash and cognition, and isolates sequential snapshots"
+    "claim": "The public in-memory host validates genesis, preserves one-command simulator events, hash and cognition, and isolates sequential snapshots",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/left-behind.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 1,
-    "claim": "In a shared game a thing a departed visitor carried last, in a container too, is called back at the entry, a found thing carried out of its hiding room is seen in the light by everyone by name, grouped or not, and hidden again at home or in the dark, a recall tells nothing of an unfound thing, the search never mistakes a leaver for a visitor, and resume and replay agree, old recalls included"
+    "claim": "In a shared game a thing a departed visitor carried last, in a container too, is called back at the entry, a found thing carried out of its hiding room is seen in the light by everyone by name, grouped or not, and hidden again at home or in the dark, a recall tells nothing of an unfound thing, the search never mistakes a leaver for a visitor, and resume and replay agree, old recalls included",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/loopback.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 0.2,
-    "claim": "Real host commands and clock advances reach the unchanged client through loopback"
+    "claim": "Real host commands and clock advances reach the unchanged client through loopback",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/scenario/authoring.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 0.4,
-    "claim": "Trusted scenario authoring gives only direct commands and their retries author identity and branch authorization; actor capability submissions and retries retain actor identity and refuse"
+    "claim": "Trusted scenario authoring gives only direct commands and their retries author identity and branch authorization; actor capability submissions and retries retain actor identity and refuse",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/cli/from-brief.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 8,
-    "claim": "A world brief generates deterministic graybox source, builds and completes its scripted quest in Node and workerd conformance"
+    "claim": "A world brief generates deterministic graybox source, builds and completes its scripted quest in Node and workerd conformance",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/cli/brief-quest.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 2,
-    "claim": "Generated chapters activate named actors without cues and batch shared travel within scenario bounds"
+    "claim": "Generated chapters activate named actors without cues and batch shared travel within scenario bounds",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/host-parity.long-run.test.ts": {
     "tier": 2,
@@ -341,58 +439,80 @@
     "reason": "Acceptance 3 of issue 1012 requires the frozen long-horizon scenarios, including months-fast-forward; measured full-file duration is 194.36 s, rounded up, separate from the existing conformance per-scenario deadline."
   },
   "test/scenario/memory-ranking.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 1,
-    "claim": "Scripted Talk preserves English inflection and runtime term-frequency ranking over admitted memories"
+    "claim": "Scripted Talk preserves English inflection and runtime term-frequency ranking over admitted memories",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/cli/confrontation-brief.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 2,
-    "claim": "The real brief CLI validates confrontation identities, triggers and outcome destinations, and pack generation preserves the exact declaration"
+    "claim": "The real brief CLI validates confrontation identities, triggers and outcome destinations, and pack generation preserves the exact declaration",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/confrontation.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 1,
-    "claim": "Native brief encounter consequences replay and become resident memory cited by later decisions"
+    "claim": "Native brief encounter consequences replay and become resident memory cited by later decisions",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/routines.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 0,
-    "claim": "A real household day reports deterministic diversity and a model-free week passes long-run invariants"
+    "claim": "A real household day reports deterministic diversity and a model-free week passes long-run invariants",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/wickerfold.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 10,
-    "claim": "Wickerfold crops grow and spoil in a closed world, plots gate neighbours, trades and paid sales settle, and an away report narrates the day"
+    "claim": "Wickerfold crops grow and spoil in a closed world, plots gate neighbours, trades and paid sales settle, and an away report narrates the day",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/wickerfold-open-plots.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 7,
-    "claim": "A Wickerfold visitor plants a spent open plot again, and each plot's can and basket stay its own and in place"
+    "claim": "A Wickerfold visitor plants a spent open plot again, and each plot's can and basket stay its own and in place",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/rounds.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 1,
-    "claim": "A pack declares rounds; visitors' orders stay secret until the round settles, change or withdraw until everyone commits or time is up, settle together by the pack's sequence and clash rule whatever their arrival order, explain themselves to each visitor, and survive a restart while days pass at no cost"
+    "claim": "A pack declares rounds; visitors' orders stay secret until the round settles, change or withdraw until everyone commits or time is up, settle together by the pack's sequence and clash rule whatever their arrival order, explain themselves to each visitor, and survive a restart while days pass at no cost",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/know-how.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 3,
-    "claim": "People grow only by know-how with a cause, taught, read or worked out, and a pack's tiredness stops work but never walking, talking or looking, for visitors and characters alike"
+    "claim": "People grow only by know-how with a cause, taught, read or worked out, and a pack's tiredness stops work but never walking, talking or looking, for visitors and characters alike",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/together.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 4,
-    "claim": "Two people lift a thing too heavy for one and carry it as one until either lets go, give a leg up, hold and steady, only on the other's yes to that very ask; a character helps by the same rules or refuses in its own words; a friend leaving sets the thing down; what two carry cannot be called back, a way bears all of it, and the win search takes help"
+    "claim": "Two people lift a thing too heavy for one and carry it as one until either lets go, give a leg up, hold and steady, only on the other's yes to that very ask; a character helps by the same rules or refuses in its own words; a friend leaving sets the thing down; what two carry cannot be called back, a way bears all of it, and the win search takes help",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/whole-state-checks.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 1,
-    "claim": "Every check that reads a world's state runs over the whole of it when a pack's seed world is built, which a world's birth runs too, and when a live world is opened on a restart, which refuses a world one check refuses"
+    "claim": "Every check that reads a world's state runs over the whole of it when a pack's seed world is built, which a world's birth runs too, and when a live world is opened on a restart, which refuses a world one check refuses",
+    "limit": 30,
+    "reason": "Starts a world"
   },
   "test/skill-test.journey.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 3,
-    "claim": "A test of skill lets the player's app pick only among the results the rules worked out first, records its claim, gives the fair result without an app, refuses ranked games and taking from another visitor, and winnability counts the good result while requiring a fair-only win"
+    "claim": "A test of skill lets the player's app pick only among the results the rules worked out first, records its claim, gives the fair result without an app, refuses ranked games and taking from another visitor, and winnability counts the good result while requiring a fair-only win",
+    "limit": 30,
+    "reason": "Starts a world"
   }
 }

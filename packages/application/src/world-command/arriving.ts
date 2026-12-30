@@ -22,7 +22,7 @@ import {
 } from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
 import { computePayloadHash } from "../journal-verification.js";
-import type { ActPerception } from "../visitor/act.js";
+import { type ActPerception, actMap } from "../visitor/act.js";
 import { VISITOR_TRANSITION } from "../visitor/events.js";
 import type { InstalledVisitorPolicy } from "../visitor/family.js";
 import { thingFields } from "../visitor/names.js";
@@ -88,7 +88,12 @@ export function withPlayer(
     const after = current.after!;
     const state = after.state;
     const from = body.spaceId!;
-    const policy = { ...installed.policy, ...(installed.facts && { facts: installed.facts }) };
+    const policy = actMap(
+      { ...installed.policy, ...(installed.facts && { facts: installed.facts }) },
+      state,
+      visitor.personaId,
+      back || departed ? from : to,
+    );
     const laden =
       !departed &&
       policy.carrying &&
@@ -123,6 +128,7 @@ export function withPlayer(
         VISITOR_TRANSITION,
         witnessedVisit(transition, state, {
           ...visitor,
+          senses: sensesOf(visitorsOf(state), visitor),
           crossingInventory,
           sharedPassenger: !!lift && visitorKey(body) !== visitorKey(departure.cargo.visitor),
           policy,
@@ -132,7 +138,7 @@ export function withPlayer(
           causationId: decodeOpaqueId(source.eventId, "CausationId"),
           ...(!departed &&
             pursuedBy(installed.facts, {
-              policy: installed.policy,
+              policy,
               state,
               behavior,
               perception,

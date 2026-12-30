@@ -15,7 +15,7 @@
 - **The database attack suite** (`tests/database/`) proves authorization and isolation.
 - Reuse existing fixtures and harnesses. Build no new helper frameworks.
 
-Integration test files carry their kind in the name: `*.postgres.test.ts`, `*.long-run.test.ts` or `*.journey.*.test.ts`. Other `*.test.ts` or `*.test.mjs` files are unit tests.
+Classify by what starts, including helpers and suite setup. A world, server, browser, database or installed package makes the file integration (tier 1). Keep dedicated long runs in tier 2. Pure state transitions are unit work (tier 0).
 
 Browser qualification: `scripts/browser-host/` and `tests/browser-host/` (#1013), nightly Qualification on main, never pull requests. `templates/game-target/` Chromium replay (#1015, `comment:7668848177`): `pnpm --filter @clockgrove/game-target replay:quest` screenshots quest. `pnpm check`/`scripts/check-browser-tests.mjs` refuses browser imports/launches/connections elsewhere. UI journeys downstream; protocol/application engine proofs.
 
@@ -37,15 +37,15 @@ Vitest timeouts are at least 30 s: its 5 s test and 1 s `expect.poll` defaults t
 
 ## Test tiers
 
-PRs and merge groups run affected tier 0 suites (30 s/file) and edited tier 1 journeys by name (60 s/file). Nightly Qualification runs all tiers on main, including five parallel 10-minute tier 1 shares and tier 2 long runs, load curves and advisories (60 min). Keep allowances in `scripts/test-file-limit.json`. Cut slow tests separately without splitting or extending deadlines. Put new behaviour in separate files.
+PRs and merge groups run affected units, edited tier 1 files by name and database upgrade verification. Nightly Qualification runs every tier. Keep the 30 s unit and 60 s integration budgets. A moved file retains 30 s with `// test-tier: 1 (30s)` or `"limit": 30`. Named allowances still apply.
 
 - A new test opens with `// test-tier: 0`, `// test-seconds: 1.2`, `// test-claim: …` and, above tier 0, `// test-reason: …`; `//` plus two spaces continues a line. Some packages' older files stay in `test-tiers.json`.
 - Every config loads `scripts/test-file-limit.mjs`, which fails an undescribed file and reports one over its tier's budget (`scripts/test-file-limit.json`) in the log and GitHub's step summary. Config timeouts run 4× as hang guards, polls 2×; a test's own stays exact. Long runs are exempt. `pnpm test` runs one package per 4 CPUs.
 - `pnpm check` refuses undescribed, twice-described or missing files and absent claims or reasons; it reports recorded seconds over budget.
 - `CLOCKGROVE_TEST_TIER` selects a tier; unset, or naming files, runs all. `scripts/ci/change-checks.mjs` runs tier 0; `scripts/ci/affected.mjs` gates uncached suites: workflow, skill and docs changes run none.
-- Quality names only edited runtime database tests (`change-checks.mjs runtime-files <base>`). Keep database attack checks. `runtime.yml` covers tier 0 runtime after merge.
+- `pnpm check` rejects tier 0 launches. Set `test-tier: 1` and explain the startup in `test-reason`. The database attacks run nightly and on pinned qualification.
 - Red runs open P0 issues ([evidence](red-tier-evidence.md)). Pendulum repairs one `tier1-red` alert. Qualification verifies the merge, closing on green or reopening with remaining failures.
-- Before cave deployment run `gh workflow run qualification.yml --ref main -f only=tier1 -f commit=<full-sha>`. Admission requires five passing shares on that main commit.
+- Before cave deployment run `gh workflow run qualification.yml --ref main -f only=tier1 -f commit=<full-sha>`. Admission requires every passing share on that main commit.
 
 [word-budget]: # (280)
 
@@ -71,7 +71,7 @@ Output ranks per-file increases and lists changed toolchain versions. Partial ru
 
 ### Tier 1's time
 
-`scripts/ci/tier1-evidence.mjs` runs package tests alongside two runtime lanes on CI. Share 1 starts with the package total. Deal runtime files longest first by `test-seconds` to the lightest share. Missing or zero times count as the median positive runtime estimate. Timing artifact assembly warns when a file takes twice or half its estimate and differs by at least five seconds. Replay one complete run with `node scripts/ci/tier1-balance.mjs share-{1,2,3,4,5}/timings.json` or pass a single unsharded artifact from the same test inventory.
+Quality deals affected packages by measured wall time, falling back to file estimates for unmeasured packages. The 26 ten-minute shares take all tier 1 files longest first, assigning each to the lightest share. Zero estimates get the median positive time. Review drift in timing artifacts and replay a complete run with `node scripts/ci/tier1-balance.mjs share-*/timings.json` or one unsharded artifact.
 
 [word-budget]: # (81)
 
@@ -107,20 +107,20 @@ The harness drives Miniflare from Node, not Cloudflare's Vitest integration (`@c
 
 ## Reused results
 
-`pnpm check` runs package checks and then Turbo root tasks in `scripts/repository-checks.mjs`. Their separate configuration keeps package globals out of repository hashes. Push and merge-group CI force these tasks. When adding a rule, declare its inputs and plant a violation in `node scripts/test-repository-checks.mjs`.
+Run `pnpm check:repo` before each commit. `pnpm check` runs these rules before package checks. Separate Turbo configuration excludes package globals from rule hashes. Push and merge-group CI force all rules. Declare inputs in `scripts/repository-checks.mjs` and plant violations in `scripts/test-repository-checks.mjs`.
 
-Package tasks in `turbo.json` follow these rules.
+Run `pnpm run check:affected` locally. It compares the working tree (including untracked files) with the merge base of `origin/main` (fallback `main`), follows Turbo dependencies, includes shared-file readers and runs repository checks. Without a base it runs everything. CI keeps `pnpm check`. Compare both with `node scripts/test-check-affected.mjs`.
 
-- A package's `check` and `test` hash its own files and, through the `transit` task, those of every workspace package it depends on. `test` depends on `check`.
-- Extra package reads, including through root scripts and dependencies’ production code, add the other package’s `transit` to `check.dependsOn`.
-- The edge goes on the reader's `check`, not its `transit`, to avoid cycles. For example `domain`, `kernel` and `world-pack-sdk` declare `application` on their `check`.
-- `globalDependencies` holds only inputs of every result. Root directories package code reads are `check` and `test` inputs; paths no task reads (workflows, skills, wave plans) are unhashed.
+Package tasks in `turbo.json`:
+
+- Keep default inputs and `transit` for workspace dependencies. Add other packages’ transit edges to the reading task. Tests inherit checks.
+- Reserve globals for common inputs. List exact shared paths for compilation and check scripts. Keep runtime fixtures on test tasks.
 - Never cached: `@clockgrove/testkit#test` (its secret scan reads the whole checkout), `test:db`, `test:runtime`, `test:long-run`, `test:replay`, and any failed task.
 - In CI, a pull request's `checks` share only reads the cache main's last push saved (`TURBO_CACHE=local:r`). Test shares use none: `affectedTests` (`scripts/ci/affected.mjs`) picks their packages.
 
 `scripts/check-task-inputs.mjs`, run by `pnpm check`, holds the rule. It refuses:
 
-- a root path a task's files name, directly or through root scripts, outside its inputs and the global ones;
+- missing or unused shared check inputs and uncovered test reads, including through scripts;
 - a package read outside a task's dependencies and inputs, including reads through a root script or a dependency's code.
 
 `node scripts/check-task-inputs.mjs --list` prints the problems alone.

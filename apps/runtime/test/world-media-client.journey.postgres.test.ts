@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 30
 // test-claim: The shared SDK discovers media and receives captions and files from the player's world alone,
 //   and keeps the player's choice of pictures and sound.

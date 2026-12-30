@@ -6,6 +6,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import { resolveElementAudience } from "../perception/resolver.js";
+import { sensesOf, visitorsOf } from "../visitor/bodies.js";
 import { heldByCharacter } from "../visitor/characters.js";
 import { livingDoor } from "../visitor/fastenings.js";
 import { visitorDark } from "../visitor/light.js";
@@ -36,9 +37,13 @@ export function arrivalEvidence(
     { exit },
   );
   const events = state.fastenings?.forceEvents;
-  if (!events || !residentUses(policy, actor, "sight") || visitorDark(policy, spaceId, state))
+  if (
+    !events ||
+    !residentUses(policy, actor, "sight") ||
+    visitorDark(policy, spaceId, state, sensesOf(visitorsOf(state), undefined))
+  )
     return tracks;
-  const local = visitorInView(policy, { state, possessions }, undefined, spaceId);
+  const local = visitorInView(policy, { state, possessions }, "public", spaceId);
   const room = policy.spaces.find((one) => one.id === spaceId);
   const marks: { eventId: string; thingId?: string }[] = [];
   for (const { id, on } of policy.fastenings ?? []) {

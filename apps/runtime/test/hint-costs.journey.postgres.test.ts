@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 19
 // test-claim: Guest hint purchases recheck the price, respect the score floor and survive undo.
 import { expect, it } from "vitest";

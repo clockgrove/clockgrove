@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 10
 // test-claim: Installed facts and a joined body govern what a sightless visitor feels after pickup.
 import { mkdtemp, rm } from "node:fs/promises";

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 20
 // test-claim: A guest who views or plays a thing whose author gave its file gets all its words and the picture or sound
 //  itself over /mcp, in the shared space and a private world; nobody gets the file or a sign of it before, or without
@@ -8,7 +9,6 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import * as database from "../../../scripts/database/lib.mjs";
-
 import { type LocalDatabaseFixture, type LocalWorldReady, runLocalWorld } from "../local/world.js";
 import {
   authoredLighthouse,

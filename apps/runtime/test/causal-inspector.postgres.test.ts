@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 2.1
 // test-claim: A command's causal chain is walked, verified by replay, and hidden by tenant and
 //   privacy ceiling
-
 import {
   advanceDueWork,
   createPartitionSnapshot,

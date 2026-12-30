@@ -32,6 +32,7 @@ import {
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
 import { isGuestPrincipal } from "./guest-shared.js";
+import { deletionReceipt } from "./player-history.js";
 import type { RuntimeScope } from "./types.js";
 import { visitorPolicyOf } from "./visitors.js";
 import { PostgreSqlCommandOwner, worldAuthorization } from "./world-commands.js";
@@ -120,6 +121,7 @@ export interface PrivateWorldsPort {
    * too much of it is left, `WorldCatchingUpError`.
    */
   arrive(scope: RuntimeScope, context: TrustedExecutionContext): Promise<void>;
+  read?(context: TrustedExecutionContext): Promise<void>;
   invite(
     context: TrustedExecutionContext,
     worldId: string,
@@ -328,10 +330,17 @@ export function privateWorldsPort(
       // An owner's views of a world are no place in it: they come in as anyone does.
       return attended(context.tenantId, entered?.as === "oversee" ? undefined : entered);
     },
+    read: async (context) => {
+      const { worldId, timelineId } = context;
+      if (worldId && timelineId && !timelineId.startsWith("branch:"))
+        await store((kept) => kept.markPlayed(worldAuthorization(context), worldId, null));
+    },
     arrive: async (scope, context) => {
       const { worldId, timelineId } = scope;
       if (timelineId.startsWith("branch:")) return;
-      if (await letIn(context, { worldId })) await liveThrough(scope, context);
+      // An authorized read for a deletion may need to catch up, but it isn't a return to play.
+      if (deletionReceipt in context || (await letIn(context, { worldId })))
+        await liveThrough(scope, context);
     },
     invite: (context, worldId, kind, invitation, scope, options) =>
       withClient(async (client) => {

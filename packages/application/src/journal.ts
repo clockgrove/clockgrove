@@ -90,8 +90,8 @@ export interface JournalExecuteRequest<
   readonly recallElsewhere?: true;
   /** The owner is submitting an act from its queue. The journal must still find it waiting. */
   readonly waitingTurn?: true;
-  /** A rollback-only visitor snapshot also judges the replies open to this player. */
-  readonly previewReplies?: true;
+  /** A rollback-only visitor snapshot also judges the replies open to this player, or to everyone here. */
+  readonly previewReplies?: "own" | "everyone";
   /** The undo line the world must still be on: what it answers was read there. */
   readonly undoLine?: bigint;
   /** As `WorldCommandRequest.byActor`. */

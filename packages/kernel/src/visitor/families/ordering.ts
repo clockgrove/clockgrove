@@ -27,6 +27,8 @@ import {
   type WorldState,
   withContents,
 } from "@clockgrove/domain";
+import { usableCondition } from "../ash.js";
+import { isSightless } from "../body-senses.js";
 import {
   busyWith,
   characterHere,
@@ -40,10 +42,12 @@ import {
   promisedDenial,
   staysInRoom,
 } from "../characters.js";
+import { ownersOf } from "../commons-map.js";
 import type { VisitorFamily } from "../family.js";
 import { passageHeld } from "../fastenings.js";
 import { seenHidden } from "../knowledge.js";
 import { bearingDenial } from "../lifts.js";
+import { visitorRoomSight } from "../light.js";
 import { bodyKind, bodyOf, thingName, wayDenial } from "../loads.js";
 import type { VisitorMap } from "../map.js";
 import { decideVisitorMobility } from "../mobility.js";
@@ -301,19 +305,39 @@ export function decideOrder(
   if (promised) return declined(promised);
   const bearing = bearingDenial(policy, state, characterId);
   if (bearing) return declined(bearing);
-  if (character.useCondition?.lead) return declined(`${who} is on a lead.`);
+  if (usableCondition(state, character)?.lead) return declined(`${who} is on a lead.`);
   if (staysInRoom(policy, character)) return declined(`${who} never leaves this room.`);
   const carried = heldByCharacter(possessions, characterId);
   if (onLead(state, spaceId, carried).length)
     return declined(`${who} is leading someone, and will not leave them.`);
-  // A place nobody can get to is no more known than one there is not.
-  const places = visitorMatches(policy.spaces, asked.place).filter(
+  // Guests can name a built room they saw, even after a rename. Match
+  // remembered names but check both legs against current entry rules.
+  const commons = state.commons;
+  const known = commons?.rooms.length
+    ? policy.spaces.flatMap((room) => {
+        if (
+          !commons.rooms.some(({ spaceId }) => spaceId === room.id) ||
+          ownersOf(commons, room.id).includes(personaId) ||
+          (room.id === spaceId && visitorRoomSight(policy, spaceId, state, visitor.senses).visible)
+        )
+          return [room];
+        const memory = visitor.senses?.places?.find(({ spaceId }) => spaceId === room.id);
+        return memory ? [{ ...room, name: memory.name }] : [];
+      })
+    : policy.spaces;
+  const places = visitorMatches(known, asked.place).filter(
     (place) =>
       place.id === spaceId ||
       (wayBetween(policy, state, character, carried, spaceId, place.id) &&
         wayBetween(policy, state, character, carried, place.id, spaceId)),
   );
-  if (places.length > 1) return { ok: false as const, ...visitorQuestion(places) };
+  if (places.length > 1)
+    return {
+      ok: false as const,
+      ...visitorQuestion(
+        isSightless(policy) ? places.map(({ id }) => ({ id, name: "Somewhere" })) : places,
+      ),
+    };
   const [place] = places;
   if (place?.id === spaceId) return refuse("same-space", "That is here.");
   const out = place && wayBetween(policy, state, character, carried, spaceId, place.id);
@@ -418,12 +442,13 @@ export function decideOrder(
   return {
     ok: true,
     order,
-    says: `${who} ${when} for ${placeName(policy, placeId)}${purpose}.`,
+    says: `${who} ${when} for ${placeName({ ...policy, spaces: known }, placeId)}${purpose}.`,
   } as const;
 }
 
-const placeName = ({ spaces }: VisitorMap, id: string) => {
-  const place = spaces.find((space) => space.id === id);
+const placeName = (policy: VisitorMap, id: string) => {
+  if (isSightless(policy)) return "another place";
+  const place = policy.spaces.find((space) => space.id === id);
   if (!place) return "a place that is gone";
   return place.proper ? place.name : `${place.article ?? "the"} ${place.name.toLowerCase()}`;
 };

@@ -1,4 +1,5 @@
 import type { ContainmentPayload, WorldState } from "@clockgrove/domain";
+import { isAsh } from "../visitor/ash.js";
 import { active } from "./things.js";
 
 export function transferReferencePath(
@@ -7,7 +8,7 @@ export function transferReferencePath(
 ): string | undefined {
   for (const key of ["fromObjectId", "toObjectId"] as const) {
     const entity = state.entities.find((entry) => entry.objectId === payload[key]);
-    if (entity === undefined || state.elements?.things[entity.objectId]?.ash || !active(entity))
+    if (entity === undefined || isAsh(state, entity.objectId) || !active(entity))
       return `payload.${key}`;
   }
   return undefined;

@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 5
 // test-claim: Installed materiality policy ranks and groups authorized PostgreSQL HTTP feed events
 //   with exact citations and stable bytes.
-
 import { createHash } from "node:crypto";
 import { executeWorldCommand } from "@clockgrove/application";
 import { decodeWorldStatus } from "@clockgrove/contracts";

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 4
 // test-claim: A resident chooses a legal card from its own view and gives sealed orders, replaying both.
 import { expect, it } from "vitest";

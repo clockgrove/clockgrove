@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 12
 // test-claim: A player's app is told the narrator's voices in every look, played or watched, in the
 //   town and in a private world, and a missing or unknown choice gets the usual one

@@ -1,5 +1,5 @@
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
-import { findEntity, type WorldEntity, type WorldState } from "@clockgrove/domain";
+import { findEntity, isBorne, type WorldEntity, type WorldState } from "@clockgrove/domain";
 import { standingSoundActive } from "../standing-sounds.js";
 import { screenedByCover } from "../world/pursuit.js";
 import { visitorBodySenses } from "./body-senses.js";
@@ -8,7 +8,6 @@ import {
   type Discovery,
   discovered,
   discoveries,
-  emptyVisitorSenses,
   seenHidden,
   shownLit,
   type VisitorObserver,
@@ -16,7 +15,7 @@ import {
 } from "./knowledge.js";
 import { lighting, visitorDark, visitorRoomSight } from "./light.js";
 import type { VisitorMap } from "./map.js";
-import { containerOpen, type MobilityState } from "./possessions.js";
+import { containerOpen, inventoryRoot, type MobilityState } from "./possessions.js";
 import { enterable } from "./rooms.js";
 import { op, visit } from "./steps.js";
 import {
@@ -105,12 +104,13 @@ export interface InView {
 function inView(
   policy: VisitorMap,
   current: MobilityState,
-  personaId: WorldPersonaId | undefined,
+  viewer: VisitorObserver | "public",
   rooms: ReadonlySet<string>,
   lookup?: HolderLookup,
-  observer?: VisitorObserver,
   showCarried = false,
 ) {
+  const observer = viewer === "public" ? undefined : viewer;
+  const personaId = observer?.personaId;
   policy = withFastenings(policy, current.state);
   const holders = lookup ?? holdersOf(current.possessions);
   const view = new Map<string, InView>();
@@ -233,7 +233,7 @@ function inView(
 export function visitorInView(
   policy: VisitorMap,
   current: MobilityState,
-  visitor: { readonly personaId: WorldPersonaId; readonly senses?: VisitorSenses } | undefined,
+  visitor: VisitorObserver | "public",
   spaceId: string,
   /** Who holds what, kept by the possessions' owner; without it, indexed from `possessions`. */
   holders?: HolderLookup,
@@ -242,25 +242,17 @@ export function visitorInView(
   if (!enterable(policy, spaceId)) return;
   const rooms = new Set<string>();
   op(rooms.add(spaceId));
-  return inView(
-    policy,
-    current,
-    visitor?.personaId,
-    rooms,
-    holders,
-    visitor?.senses && { personaId: visitor.personaId, senses: visitor.senses },
-    showCarried,
-  );
+  return inView(policy, current, visitor, rooms, holders, showCarried);
 }
 
 /** A hold may be felt even when its other end cannot be identified. */
 export function holdView(
   policy: VisitorMap,
   current: MobilityState,
-  here: { spaceId: SpaceId; personaId: WorldPersonaId; senses?: VisitorSenses | undefined },
+  here: { spaceId: SpaceId; personaId: WorldPersonaId; senses: VisitorSenses },
 ) {
   const { state } = current;
-  const observer = { personaId: here.personaId, senses: here.senses ?? emptyVisitorSenses };
+  const observer = { personaId: here.personaId, senses: here.senses };
   const senses = visitorBodySenses(policy);
   const sight = visitorRoomSight(policy, here.spaceId, state, here.senses).visible;
   let view: ReturnType<typeof visitorInView>;
@@ -301,11 +293,28 @@ export function holdView(
   return { name, shut, openFirst, tie, barWords };
 }
 
+/** A tie can reach into a container only while the whole load rests in the room. */
+export function restsInRoom(
+  state: WorldState,
+  entities: ReadonlyMap<string, WorldEntity>,
+  held: HolderLookup,
+  id: string,
+) {
+  const root = entities.get(inventoryRoot(id, (at) => entities.get(at)?.containment?.containerId));
+  return (
+    !!root &&
+    !held.has(root.objectId) &&
+    !root.heldBy &&
+    root.movement?.status !== "active" &&
+    !isBorne(state, root.objectId)
+  );
+}
+
 /** Start at the outermost container so an inner one cannot give away its name. */
 export function closedAround(
   policy: VisitorMap,
   current: MobilityState,
-  here: { spaceId: SpaceId; personaId: WorldPersonaId; senses?: VisitorSenses | undefined },
+  here: { spaceId: SpaceId; personaId: WorldPersonaId; senses: VisitorSenses },
   id: string,
 ) {
   const { state } = current;
@@ -359,7 +368,7 @@ export function visibleVisitorMedia(
       visit();
       if (space.denyEntry === undefined) op(rooms.add(space.id));
     }
-  const view = inView(policy, current, visitor.personaId, rooms, undefined, visitor);
+  const view = inView(policy, current, visitor, rooms);
   const light = lighting(policy, current.state, visitor.senses);
   const known = discoveries(visitor);
   const listed: { objectId: ObjectId; spaceId: SpaceId; kind: Media["kind"]; noticed: boolean }[] =
@@ -394,6 +403,15 @@ function reachable(
   const local = new Map<string, WorldEntity>();
   for (const [id, { entity, loose }] of view) if (includeContents || loose) local.set(id, entity);
   return local;
+}
+
+/** Both ends must be reachable through open lids and out of anyone's hands. */
+export function tieReach(policy: VisitorMap, current: MobilityState, visitor: Here) {
+  let local: ReturnType<typeof reachable>;
+  return (id: string) => {
+    local ??= reachable(policy, current, visitor, true);
+    return !!local && restsInRoom(current.state, local, holdersOf(current.possessions), id);
+  };
 }
 
 export const unknown = {
@@ -437,11 +455,11 @@ export function visitorTargetDenial(
   state: WorldState,
   spaceId: SpaceId,
   objectId: ObjectId,
-  visitor?: VisitorObserver,
+  visitor: VisitorObserver,
 ) {
   const item = visitorItemById(policy, objectId);
   if (!item) return;
-  const lit = !visitorDark(policy, spaceId, state, visitor?.senses);
+  const lit = !visitorDark(policy, spaceId, state, visitor.senses);
   if (hiddenWithin(policy, state, objectId, visitor, lit)) return unknown;
   if (item.discoverBy && exposedFind(policy, item, findEntity(state.entities, objectId), lit))
     return;
@@ -566,7 +584,7 @@ export function visitorConditionDenial(
   policy: VisitorMap,
   state: WorldState,
   spaceId: SpaceId,
-  senses: VisitorSenses = emptyVisitorSenses,
+  senses: VisitorSenses,
   rule: Condition,
   action: ConditionedAct,
 ) {

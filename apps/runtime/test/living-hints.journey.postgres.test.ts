@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 7
 // test-claim: Recaps describe goals without targets and guest hints release only cleared hints and refusals.
 import { expect, it } from "vitest";

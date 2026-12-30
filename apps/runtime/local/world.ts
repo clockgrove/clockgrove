@@ -141,6 +141,7 @@ export interface LocalWorldOptions {
   readonly workerScript?: string | Promise<string>;
   /** In-process fixture for sequential guest traffic in a paused local world. */
   readonly onGuestFixture?: (fixture: {
+    scheduled(): Promise<void>;
     environment: LocalDatabaseFixture["environment"];
     runtime: HyperdrivePostgreSqlClient;
     management: PostgreSqlManagementReaders;
@@ -201,6 +202,14 @@ export interface LocalWorldOptions {
   readonly qualificationTenants?: readonly string[];
   /** Receives each line the Worker logs, instead of the console. */
   readonly onRuntimeLog?: ((message: string) => void) | undefined;
+  /** Verified folder snapshot for the local Worker’s assets binding. */
+  readonly paintings?: {
+    settings: Pick<
+      import("../src/world-media.js").WorldMediaSettings,
+      "shipped" | "pictureLookDigest" | "thingIds"
+    >;
+    objects: readonly { key: string; bytes: Uint8Array }[];
+  };
   /** Enable the private factory binding. Paid commands also require capped gateway access. */
   readonly mediaFactory?: true | import("../src/world-media.js").WorldMediaSettings;
   readonly mediaCommand?: Parameters<typeof localMedia>[1];
@@ -735,10 +744,16 @@ export async function runLocalWorld(
             )
           : undefined;
         const rawMedia = options.mediaFactory === true ? {} : options.mediaFactory;
-        const mediaSettings = rawMedia && {
-          ...rawMedia,
-          ...pictureSettings(rawMedia.look as Record<string, unknown> | undefined, rawMedia.files),
-        };
+        const mediaSettings: WorldMedia["settings"] | undefined = rawMedia
+          ? {
+              ...rawMedia,
+              ...pictureSettings(
+                rawMedia.look as Record<string, unknown> | undefined,
+                rawMedia.files,
+              ),
+              ...options.paintings?.settings,
+            }
+          : options.paintings && { ...options.paintings.settings, shippedOnly: true };
         const serve = async (port: number) => {
           if (media && options.mediaFactory) {
             const settings = mediaSettings!;
@@ -963,7 +978,10 @@ export async function runLocalWorld(
               hyperdrives: {
                 HYPERDRIVE: connection(fixture.environment, port, "clockgrove_runtime"),
               },
-              r2Buckets: { ARTIFACTS_BUCKET: "local-artifacts" },
+              r2Buckets: {
+                ARTIFACTS_BUCKET: "local-artifacts",
+                ...(options.paintings && { ASSETS_BUCKET: "local-scenes" }),
+              },
               // Governed research publishes each tool call here (./world-entry.ts). The world
               // consumes it unless its scenario holds external effects, so a call stays queued.
               queueProducers: {
@@ -1017,7 +1035,7 @@ export async function runLocalWorld(
                   : {}),
                 CLIENT_ORIGINS: JSON.stringify(options.clientOrigins ?? []),
                 SAFETY_RULES: JSON.stringify(options.safetyRules ?? []),
-                ...(media && {
+                ...(mediaSettings && {
                   WORLD_MEDIA: JSON.stringify(mediaSettings),
                 }),
                 ...(options.mediaSearch && {
@@ -1047,11 +1065,18 @@ export async function runLocalWorld(
           );
           const clients: HyperdrivePostgreSqlClient[] = [];
           try {
+            if (options.paintings) {
+              const assets = await runtime.getR2Bucket("ASSETS_BUCKET");
+              for (const { key, bytes } of options.paintings.objects) await assets.put(key, bytes);
+            }
             let bucket: (R2BucketLike & R2ObjectEraser) | undefined;
             openPlayerBucket = async () =>
               (bucket ??= await runtime.getR2Bucket("ARTIFACTS_BUCKET"));
             playerConnection = adminConnection(fixture.environment);
             provided?.onArtifactBucket?.(await runtime.getR2Bucket("ARTIFACTS_BUCKET"));
+            const recover = async () => {
+              await (await runtime.getWorker()).scheduled({ cron: "* * * * *" });
+            };
             if (options.onGuestFixture) {
               const open = (url: string) => {
                 const client = new HyperdrivePostgreSqlClient(url);
@@ -1059,6 +1084,7 @@ export async function runLocalWorld(
                 return client;
               };
               options.onGuestFixture({
+                scheduled: recover,
                 environment: fixture.environment,
                 runtime: open(adminConnection(fixture.environment)),
                 management: new PostgreSqlManagementReaders(open(managementUrl)),
@@ -1142,9 +1168,6 @@ export async function runLocalWorld(
             // Keep draining earlier uploads even when this session takes no files.
             // Skip a tick if the previous pass is still using the Worker.
             let syncing: Promise<void> | undefined;
-            const recover = async () => {
-              await (await runtime.getWorker()).scheduled({ cron: "* * * * *" });
-            };
             const tick = () => {
               syncing ??= recover()
                 .catch(() => undefined)

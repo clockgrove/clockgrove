@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 0.9
 // test-claim: Isolates encrypted MCP credentials and preserves revocation across provider loss and
 //   takeover
-
 import {
   McpCredentialError,
   type McpCredentialScope,

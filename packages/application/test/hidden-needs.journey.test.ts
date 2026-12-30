@@ -1,6 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 3
-// test-claim: Living games gate resolved acts and claims on the player's current private hand without observable effects.
+// test-claim: Living games gate resolved acts and claims on the player's private pieces, tools, skills, free hands and agreed help without observable effects.
+import type { PrincipalId, WorldMembershipId } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { createSimulatorPackPorts } from "../../simulator/src/index.js";
 import { chairSource } from "../../simulator/test/damage-inputs.js";
@@ -510,4 +512,104 @@ it("checks additional uses on an amount with only unit mass", async () => {
   await blocked(world, "Bring the key.", "visitor.use", {
     action: { kind: "hit", toolId: objectId, targetId },
   });
+});
+
+it("requires living tools, lessons, empty hands and accepted help on resolved acts", async () => {
+  const pickup = { kind: "pickup", objectId: "beacon.axe-01" };
+  const world = await living(
+    (policy) => ({
+      ...declare(policy, false, [
+        { when: swingTest.act, tool: objectId, refusal: "Hold the hammer." },
+        { when: pickup, skill: "balance", refusal: "Learn balance." },
+        { when: pickup, friend: true, refusal: "Ask for help." },
+        { when: pickup, emptyHanded: true, refusal: "Free your hands." },
+        { when: acts[4], emptyHanded: true, refusal: "Travel light." },
+      ]),
+      carrying: true,
+      knowHow: [
+        {
+          id: "balance",
+          name: "Balance",
+          opens: [{ use: "strike", targetId: "beacon.glass" }],
+          workedOutBy: { kind: "act", act: "pickup" },
+        },
+      ],
+    }),
+    [],
+    {},
+    undefined,
+    undefined,
+    true,
+  );
+  await start(world);
+  const commons = (who: "ada" | "bo", action: object) =>
+    world.act(who, "visitor.commons", { action: { gameId: "game-1", ...action } });
+  expect(
+    (await commons("ada", { kind: "game-invite", personaId: PLAYERS.bo })).refusal,
+  ).toBeUndefined();
+  expect((await commons("bo", { kind: "game-join" })).refusal).toBeUndefined();
+  await blocked(world, "Hold the hammer.", "visitor.use", {
+    use: "strike",
+    toolId: objectId,
+    targetId,
+  });
+  await blocked(
+    world,
+    "Hold the hammer.",
+    "visitor.referee",
+    { action: "Scratch the desk with the hammer." },
+    (request) =>
+      request.offers?.find(
+        (offer) =>
+          offer.kind === "mark" &&
+          offer.grade === 1 &&
+          "targetId" in offer &&
+          offer.targetId === targetId,
+      ),
+  );
+  await blocked(world, "Learn balance.", "visitor.mobility", { action: pickup });
+  expect(
+    (await world.act("ada", "visitor.mobility", { action: { kind: "pickup", objectId } })).refusal,
+  ).toBeUndefined();
+  expect(world.body("ada")?.knowHow).toEqual(["balance"]);
+  await blocked(world, "Travel light.", "visitor.move", { exit: "north" });
+  expect(
+    (await world.act("ada", "visitor.use", { use: "strike", toolId: objectId, targetId })).refusal,
+  ).toBeUndefined();
+  const ask = await world.act("ada", "visitor.commons", {
+    action: { kind: "ask-hold", objectId, personId: PLAYERS.bo },
+  });
+  expect(ask.refusal).toBeUndefined();
+  await blocked(world, "Ask for help.", "visitor.mobility", { action: pickup });
+  const holdId = world.state().holdsFor![0]!.id;
+  expect(
+    (await world.act("bo", "visitor.commons", { action: { kind: "accept-hold", holdId } })).refusal,
+  ).toBeUndefined();
+  // A nonplayer sharing Bo's persona appears before the visitor who accepted.
+  const other = {
+    ...world.body("bo")!,
+    principalId: "other-player" as PrincipalId,
+    worldMembershipId: "other-member" as WorldMembershipId,
+  };
+  world.set((state) => ({ ...state, visitors: [other, ...state.visitors!] }));
+  expect((await world.act("ada", "visitor.mobility", { action: pickup })).refusal).toBeUndefined();
+  expect(world.thing(pickup.objectId)?.heldBy).toEqual({ kind: "persona", personaId: PLAYERS.ada });
+});
+
+it("rejects living needs at the exact field", async () => {
+  for (const [field, requirement] of [
+    ["tool", { tool: "missing" }],
+    ["tool", { tool: targetId }],
+    ["skill", { skill: "missing" }],
+    ["friend", { friend: true }],
+    ["when.kind", { emptyHanded: true, when: { kind: "invented" } }],
+  ] as const) {
+    await expect(
+      living((policy) => {
+        const map = declare(policy, false, [{ when: acts[4], refusal: "Stop.", ...requirement }]);
+        map.games[0]!.players.max = 1;
+        return map;
+      }),
+    ).rejects.toThrow(`needs[0].${field}`);
+  }
 });

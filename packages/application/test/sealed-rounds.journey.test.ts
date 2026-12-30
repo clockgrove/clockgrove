@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 12
 // test-claim: Orders given in secret stay secret, can be changed until their round closes, and settle together by declared rules whoever sent first; votes, bids and picks settle the same way.
-
 import { withoutSealed } from "@clockgrove/domain";
 import { gamesView } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
@@ -1076,4 +1076,70 @@ it("reports participation to players who pass, miss the deadline or have no seat
       participation: "unasked",
       outcomes: [{ says: "You were not asked to order." }],
     });
+});
+
+it("checks living requirements for each sealed order, follower and standing task", async () => {
+  const climb = { kind: "moved", spaceId: "beacon.gallery" };
+  const ear = { kind: "sensed", sense: "listen" };
+  for (const sealed of [true, false]) {
+    const { world, clock, give, view } = await table(
+      sealed ? night : undefined,
+      never,
+      ["ada", "bo", "cal"],
+      {
+        policy: {
+          standingSounds: [
+            {
+              id: "hum",
+              spaceId: "beacon.hall",
+              radius: 0,
+              silentWhenBurningIn: ["beacon.gallery"],
+              description: "A hum.",
+              stopped: "Stops.",
+              returned: "Returns.",
+            },
+          ],
+        },
+        game: {
+          needs: [climb, ear].map((when) => ({ when, tool: HAMMER, refusal: "Bring the hammer." })),
+        },
+      },
+    );
+    if (sealed) {
+      for (const [who, orders] of [
+        ["ada", [take(HAMMER), north]],
+        ["bo", [north]],
+        ["cal", []],
+      ] as const)
+        expect((await give(who, [...orders])).refusal).toBeUndefined();
+      await world.alarm(clock, NOW);
+      expect(view("bo").lastRound?.outcomes).toMatchObject([{ result: "refused" }]);
+    } else {
+      expect(
+        (await world.act("ada", "visitor.mobility", take(HAMMER).payload)).refusal,
+      ).toBeUndefined();
+      expect(
+        (
+          await world.act("bo", "visitor.stand", {
+            instruction: { kind: "follow", personaId: PLAYERS.ada },
+          })
+        ).refusal,
+      ).toBeUndefined();
+      expect(
+        (await world.act("cal", "visitor.stand", { instruction: { kind: "task", task: "listen" } }))
+          .refusal,
+      ).toBeUndefined();
+      expect((await world.act("ada", north.type, north.payload)).refusal).toBeUndefined();
+      const later = await world.act("ada", "world.advance", {
+        targetTime: world.now() + 1n,
+        maxInputs: 64,
+        maxEvents: 1024,
+      });
+      expect(
+        later.events.filter((e) => e.attribution.personaId === PLAYERS.cal).map((e) => e.type),
+      ).toEqual(["visitor.standing"]);
+    }
+    expect(world.body("ada")?.spaceId).toBe("beacon.gallery");
+    expect(world.body("bo")?.spaceId).toBe("beacon.hall");
+  }
 });

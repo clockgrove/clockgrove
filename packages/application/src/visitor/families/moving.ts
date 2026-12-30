@@ -9,6 +9,7 @@ import {
 } from "@clockgrove/domain";
 import {
   actingHolder,
+  burnedExitRequirements,
   commonsVisitorMap,
   decideVisitorAction,
   forbiddenHolds,
@@ -224,6 +225,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
           mapFor(installed, personaId, anchor, context),
           anchor,
           { kind: "join" },
+          "map-only",
         );
         return decision.ok && parsed.data !== undefined
           ? { ...decision, playerName: parsed.data }
@@ -234,7 +236,8 @@ export const movingFamily: VisitorFamily<"moving"> = {
       type === VISITOR_LEAVE &&
       (holdsOnly(payload) || (holdsOnly(payload, "permanent") && payload.permanent === true))
     )
-      return (anchor) => decideVisitorAction(installed.policy, anchor, { kind: "leave" });
+      return (anchor) =>
+        decideVisitorAction(installed.policy, anchor, { kind: "leave" }, "map-only");
     const { exit } = payload;
     if (type !== VISITOR_MOVE || !holdsOnly(payload, "exit") || typeof exit !== "string")
       return undefined;
@@ -256,28 +259,34 @@ export const movingFamily: VisitorFamily<"moving"> = {
         },
         anchor,
         { kind: "move", exit: matches[0]?.id ?? exit },
-        context && { ...context, personaId },
+        context ? { ...context, personaId } : "map-only",
       );
     };
   },
-  offers: ({ exits }) => [
-    ...exits.map(({ name, description }) =>
+  offers: ({ exits, policy, state, things, spaceId }) => {
+    const ways = policy.spaces.find((room) => room.id === spaceId)?.exits;
+    const blocked = burnedExitRequirements(state, ways ?? [], things);
+    return [
+      ...exits
+        .filter(({ name }) => !blocked.has(name))
+        .map(({ name, description }) =>
+          offer(
+            { kind: "move", exit: name },
+            `take the way called ${name}, ${description}`,
+            VISITOR_MOVE,
+            {
+              exit: name,
+            },
+          ),
+        ),
       offer(
-        { kind: "move", exit: name },
-        `take the way called ${name}, ${description}`,
-        VISITOR_MOVE,
-        {
-          exit: name,
-        },
+        { kind: "leave" },
+        "leave this whole world and stop playing in it, which is never just going out of this room",
+        VISITOR_LEAVE,
+        {},
       ),
-    ),
-    offer(
-      { kind: "leave" },
-      "leave this whole world and stop playing in it, which is never just going out of this room",
-      VISITOR_LEAVE,
-      {},
-    ),
-  ],
+    ];
+  },
   reads({ type, payload }, place) {
     const { anchor, world, behavior } = place;
     if (type !== VISITOR_MOVE || anchor === undefined) return {};

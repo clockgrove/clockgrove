@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 3.1
 // test-claim: Shadow decision picks are journaled without changing the world and replay identically
 //   with models off
-
 import {
   decisionShadowReport,
   decodeCanonicalNode,

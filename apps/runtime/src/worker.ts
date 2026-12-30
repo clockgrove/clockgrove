@@ -842,8 +842,7 @@ export class RuntimeWorker {
             if (metadata.length > 0) heard = metadata;
           } else heard = [...leaves, ...metadata];
           if (texts.some((text) => findSensitiveText(text).length > 0)) sensitive = texts;
-          // The words can be erased, so from here on the command carries only their id. An attempt in
-          // words alone may become a writing, so it holds its own the same way.
+          // Erasable writings and attempts travel in the command by id alone.
           let payload: object | undefined;
           const { commandId } = input.command;
           if (input.command.type === VISITOR_WRITE) {
@@ -853,7 +852,10 @@ export class RuntimeWorker {
           } else if (input.command.type === VISITOR_REFEREE && this.bindings.writings) {
             const words = attemptOf(input.command);
             if (words !== undefined) attempt = await this.holdWords("attempt", commandId, words);
-            if (attempt) payload = { schemaVersion: 1, held: attempt.id };
+            if (attempt) {
+              const { action: _words, ...hints } = input.command.payload as Record<string, unknown>;
+              payload = { ...hints, held: attempt.id };
+            }
           }
           if (payload) {
             input = {
@@ -2139,13 +2141,13 @@ function writingOf({ payload }: WorldCommandInput["command"]): string {
   return text;
 }
 
-/** The words of an attempt that is nothing else; one that names a thing or confirms is a strike. */
+/** The words stay private even when a strike names its tool or target. */
 function attemptOf({ payload }: WorldCommandInput["command"]): string | undefined {
   if (typeof payload !== "object" || payload === null) return undefined;
   const { action, held } = payload as { action?: unknown; held?: unknown };
   // Only this worker names held words.
   if (held !== undefined) throw new ContractDecodeError("payload", "expected an action");
-  return validSpeechText(action) && Object.keys(payload).length === 2 ? action : undefined;
+  return validSpeechText(action) ? action : undefined;
 }
 
 function soundTo({ action }: VisitorOffer["payload"]): SoundTo {

@@ -37,7 +37,13 @@ const id = (value: string) => value as ObjectId;
 const personaId = "ann" as WorldPersonaId;
 const holder = { kind: "persona", personaId } as const;
 const hammer = id("hammer");
-const visitor = { personaId, spaceId: "zone" as SpaceId, roles: [], presentPersonas: [personaId] };
+const visitor = {
+  personaId,
+  spaceId: "zone" as SpaceId,
+  roles: [],
+  senses: emptyVisitorSenses,
+  presentPersonas: [personaId],
+};
 const kind = (one: string, mass: number, material: string) => ({
   kind: one,
   one,
@@ -344,6 +350,40 @@ it("breaks one cup of ten at a blow and cracks one at a lighter one", async () =
   dropped.act({ kind: "pickup", objectId: id("cups") });
   const [fell] = dropped.act({ kind: "drop", objectId: id("cups") });
   expect(sum(fell!.pieces!.map(dropped.weight))).toBe(5000);
+});
+
+it("keeps each part of a burned pile ash when divided and used for a recipe", async () => {
+  const ash = { wetness: "dry", heat: "charred", ash: true } as const;
+  const world = await yard(
+    [
+      thing("cups", 500, "wood", { resource: { kind: "cup", quantity: 2 } }),
+      made("whole", "cup", 1),
+    ],
+    {
+      elements: {
+        fire: true,
+        intervalMs: 1000n,
+        integratedAt: 0n,
+        covered: [],
+        water: [],
+        spilled: [],
+        fuels: [{ id: "cups", material: "wood", sealed: [], declared: true, unburnable: false }],
+        things: { cups: ash },
+      },
+    },
+  );
+  const split = world.divide("cups");
+  if (!split.ok) throw new Error(split.reason);
+  const part = split.state.entities.find((t) => t.partOf === "cups")!;
+  expect(part.resource?.quantity).toBe(1);
+  expect(split.state.elements?.things).toEqual({ cups: ash, [part.objectId]: ash });
+  const after = playing({ state: split.state, possessions: [] });
+  after.hold(part.objectId);
+  expect(after.make()).toMatchObject({ ok: false });
+  expect(after.join(part.objectId, "whole")).toMatchObject({
+    ok: false,
+    reason: "It has burned to ash.",
+  });
 });
 
 it("divides a cracked pack pile into cracked units after a fall", async () => {

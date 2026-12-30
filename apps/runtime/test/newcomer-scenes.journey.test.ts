@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 1
 // test-claim: A genesis tour preserves darkness and entry refusals and matches a joined visitor's first painting.
 import "../src/world-commands.js";

@@ -40,7 +40,14 @@ export const gamesDeclaration: VisitorDeclaration<"games"> = {
     order: 166,
     check({ path, policy, report }) {
       forEachEntry(policy.games, ({ needs }, i) => {
-        needs?.forEach(({ when }, j) => {
+        needs?.forEach((need, j) => {
+          const { when } = need;
+          if ("skill" in need && !policy.knowHow?.some((one) => one.id === need.skill))
+            report(
+              "INVALID_POLICY",
+              `${path}.games[${i}].needs[${j}].skill`,
+              "expected declared know-how",
+            );
           const at = `${path}.games[${i}].needs[${j}].when`;
           if (when.kind === "sensed") {
             const { sense } = when;

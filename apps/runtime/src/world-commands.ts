@@ -1218,6 +1218,7 @@ export class PostgreSqlCommandOwner {
       ...(!watching && { gameScore: currentGameScore(installed.policy.games, stored.games, self) }),
       ...(!assists && { assists }),
       ready: judged?.ready ?? [],
+      ...(judged?.needs.length && { needs: judged.needs }),
       ...(judged && { refused: judged.refused, withheld: judged.withheld }),
       ...(judged?.refusedSenses.length && { refusedSenses: judged.refusedSenses }),
       ...(judged?.holdChoices.length && { holdChoices: judged.holdChoices }),
@@ -2670,6 +2671,7 @@ export class PostgreSqlCommandOwner {
               referee: {
                 alias: this.model.alias.alias,
                 ...(words && { words }),
+                ...(input.held && !words && { held: input.held.words }),
                 dispatch: (prepared, anchor) =>
                   dispatchVisitorReferee(
                     this.client,

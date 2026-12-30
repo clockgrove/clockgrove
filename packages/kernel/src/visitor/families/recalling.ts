@@ -18,7 +18,7 @@ import {
   withContents,
 } from "@clockgrove/domain";
 import { bankPlacement } from "../banking.js";
-import { recordHolder } from "../bodies.js";
+import { recordHolder, visitorsOf } from "../bodies.js";
 import type { VisitorFamily } from "../family.js";
 import { tiedToAnother } from "../fastenings.js";
 import { discovered, type VisitorObserver } from "../knowledge.js";
@@ -157,7 +157,7 @@ export function answerRecall(
     return;
   if (shared && !thing.carriage.witnesses?.includes(visitorKey(request))) return;
   const senses = {
-    burning: [],
+    burning: visitorsOf(state).burning(),
     crossings: [],
     discoveries: known.map((objectId) => ({ kind: "discovered" as const, personaId, objectId })),
   };

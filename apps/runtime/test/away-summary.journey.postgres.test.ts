@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 8
 // test-claim: Authorized deterministic world-wide away summaries cite real Why and flashback
 //   sources and advance only the caller cursor.
-
 import {
   decodeCanonicalNode,
   encodeCanonicalNode,

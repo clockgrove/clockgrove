@@ -11,6 +11,7 @@ import {
 } from "@clockgrove/domain";
 import { goesBack } from "../returns.js";
 import { screenedByCover } from "../world/pursuit.js";
+import { isAsh } from "./ash.js";
 import type { VisitorSenses } from "./knowledge.js";
 import { visitorRoomSight } from "./light.js";
 import { capital, thingName } from "./loads.js";
@@ -23,7 +24,7 @@ import { visitorItemById } from "./things.js";
 export interface Taker {
   readonly personaId: WorldPersonaId;
   readonly spaceId: SpaceId;
-  readonly senses?: VisitorSenses;
+  readonly senses: VisitorSenses;
   readonly asked?: { readonly by: WorldPersonaId };
   readonly resident?: boolean;
   /** All who do it together, when it is one act of several. */
@@ -66,7 +67,7 @@ function hidden(
   id: string,
 ): boolean {
   const personaId = asked?.by ?? self;
-  const seen = senses && { personaId, senses };
+  const seen = { personaId, senses };
   if (visitorTargetDenial(policy, state, spaceId, id as ObjectId, seen)) return true;
   const holderOf = (thingId: string) => {
     const at = state.entities.find(({ objectId }) => objectId === thingId)?.containment
@@ -160,7 +161,7 @@ export function burningSupports(state: WorldState) {
       ({ id, sealed, unburnable }) =>
         parts.has(id) &&
         things[id]?.heat === "burning" &&
-        !things[id]?.ash &&
+        !isAsh(state, id) &&
         !unburnable &&
         !sealed.includes("heat"),
     )

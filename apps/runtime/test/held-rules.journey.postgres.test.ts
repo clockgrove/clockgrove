@@ -1,9 +1,9 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 10
 // test-claim: In a world where no rule waits on a perception, the live rule pass fires a rule on who
 //   holds a thing each time a visitor takes it up or puts it down, also at one world time and when
 //   leaving ends a talk in the same act; and the history replays exactly
-
 import { decodeCanonicalNode } from "@clockgrove/application";
 import { expect, it } from "vitest";
 import { advanceCommand } from "./world-fixture.js";

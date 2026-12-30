@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 1
 // test-claim: Forced fastenings and anonymous tracks survive replay, visible locally until weather or time erases tracks.
 import type { SpaceId } from "@clockgrove/contracts";
@@ -33,7 +34,7 @@ it("shows a second visitor the force marks on the lid and both faces of the door
     examined: { text: expect.stringContaining("There is a way north.") },
   });
   for (const room of [hall, gallery])
-    expect(lookAsVisitor(world.policy, room, world.state())).toMatchObject({
+    expect(lookAsVisitor(world.policy, room, world.state(), [], "public")).toMatchObject({
       description: expect.stringContaining(marks),
     });
 });
@@ -58,7 +59,7 @@ it("replays tracks at both ends, washes exposed ground and ages covered ground",
     });
     return (result.append.stableResult as { examined: { text: string } }).examined.text;
   };
-  const look = (room: SpaceId) => lookAsVisitor(world.policy, room, world.state());
+  const look = (room: SpaceId) => lookAsVisitor(world.policy, room, world.state(), [], "public");
   expect(world.state().footprints).toBeUndefined();
   const at = world.now();
   expect((await world.act("ada", "visitor.move", { exit: "north" })).refusal).toBeUndefined();
@@ -73,7 +74,7 @@ it("replays tracks at both ends, washes exposed ground and ages covered ground",
     description: expect.stringContaining("large footprints leads from south."),
   });
   expect(
-    lookAsVisitor({ ...world.policy, bodySenses: ["touch"] }, hall, world.state()),
+    lookAsVisitor({ ...world.policy, bodySenses: ["touch"] }, hall, world.state(), [], "public"),
   ).toMatchObject({ description: "You cannot see." });
   const rain = async (rainIntensity: number) => {
     const changed = await world.act("ada", "world.weather.set", {
@@ -114,4 +115,37 @@ it("replays tracks at both ends, washes exposed ground and ages covered ground",
   expect(look(gallery)).toMatchObject({ description: expect.stringContaining("footprints") });
   world.later(1n);
   expect(look(gallery)).toMatchObject({ description: expect.not.stringContaining("footprints") });
+});
+
+it("keeps sheltered marks through rain and leaves none under permanent rain", async () => {
+  const world = await living(
+    (policy) => policy,
+    [
+      { subject: hall, fact: "footing", value: "soft" },
+      { subject: gallery, fact: "footing", value: "soft" },
+      { subject: hall, fact: "sky", value: "rain" },
+      { subject: gallery, fact: "sky", value: "covered" },
+    ],
+  );
+  await world.join("ada");
+  const weather = async (rainIntensity: number) => {
+    expect(
+      (await world.act("ada", "world.weather.set", { schemaVersion: 2, rainIntensity })).refusal,
+    ).toBeUndefined();
+  };
+  await weather(0);
+  const move = async (exit: string) => {
+    expect((await world.act("ada", "visitor.move", { exit })).refusal).toBeUndefined();
+    expect(world.state().footprints?.map((print) => print.spaceId)).toEqual([gallery]);
+  };
+  await move("north");
+  await weather(5000);
+  expect(lookAsVisitor(world.policy, gallery, world.state(), [], "public")).toMatchObject({
+    description: expect.stringContaining("footprints leads from south."),
+  });
+  await weather(0);
+  await move("south");
+  expect(lookAsVisitor(world.policy, hall, world.state(), [], "public")).toMatchObject({
+    description: expect.not.stringContaining("footprints"),
+  });
 });

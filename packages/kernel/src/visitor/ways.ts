@@ -3,6 +3,7 @@
 import { decodeOpaqueId, type SpaceId } from "@clockgrove/contracts";
 import { borneBy, type Holder, personaHolder, type WorldState } from "@clockgrove/domain";
 import { crossingHelpDenial, wayHelpDenial } from "../together.js";
+import { burnedReason, isAsh } from "./ash.js";
 import { visitorsOf } from "./bodies.js";
 import { sightInLight, visitorBodySenses } from "./body-senses.js";
 import { withDamage } from "./damage-matter.js";
@@ -16,7 +17,7 @@ import {
   push,
   refusalWords,
 } from "./fastenings.js";
-import { type VisitorObserver, type VisitorSenses, type VisitorTransition } from "./knowledge.js";
+import { emptyVisitorSenses, type VisitorObserver, type VisitorTransition } from "./knowledge.js";
 import { visitorDark } from "./light.js";
 import type { CarryingMap } from "./loads.js";
 import { carriesUsable, type Possession } from "./possessions.js";
@@ -61,7 +62,7 @@ export function heldWords(
   policy: CarryingMap,
   anchor: SpaceId,
   exit: string,
-  visitor: Omit<Walker, "senses"> & { senses?: VisitorSenses | undefined },
+  visitor: Walker,
   lit = !visitorDark(policy, anchor, visitor.state, visitor.senses),
 ) {
   const sensing = fasteningSense(policy, lit);
@@ -90,6 +91,21 @@ export function heldWords(
     : words;
 }
 
+/** A known exit stays visible. Only suppress an offer for a loss the walker can perceive. */
+export function burnedExitRequirements(
+  state: WorldState,
+  ways: CarryingMap["spaces"][number]["exits"],
+  perceived: readonly { readonly objectId: string }[],
+) {
+  const blocked = new Set<string>();
+  if (!state.elements || !ways.some((way) => way.requires)) return blocked;
+  const known = new Set(perceived.map((thing) => thing.objectId));
+  for (const { name, requires } of ways)
+    if (requires && known.has(requires.entityId) && isAsh(state, requires.entityId))
+      blocked.add(name);
+  return blocked;
+}
+
 /** A way may need a door opened or a particular thing in the walker's own hands. */
 export function meetsExitRequirement(
   state: WorldState,
@@ -98,6 +114,7 @@ export function meetsExitRequirement(
   requirement: NonNullable<CarryingMap["spaces"][number]["exits"][number]["requires"]>,
 ) {
   const { entityId, state: needed } = requirement;
+  if (isAsh(state, entityId)) return false;
   return needed === "opened"
     ? !!state.entities.find(({ objectId }) => objectId === entityId)?.useCondition?.opened
     : inventory.includes(entityId) && (needed === "held" || burning.includes(entityId));
@@ -111,7 +128,7 @@ export function decideVisitorAction(
     | { readonly kind: "join" }
     | { readonly kind: "leave" }
     | { readonly kind: "move"; readonly exit: string },
-  visitor?: Walker,
+  walker: Walker | "map-only",
   /** Only a matching invitation can guide its helper to an unseen way. */
   reply?: string,
 ):
@@ -135,7 +152,8 @@ export function decideVisitorAction(
     return { ok: true, spaceId: anchor, transition: null };
   }
   const exit = current.exits.find(({ name }) => name === action.exit);
-  const dark = visitorDark(policy, anchor, visitor?.state, visitor?.senses);
+  const visitor = walker === "map-only" ? undefined : walker;
+  const dark = visitorDark(policy, anchor, visitor?.state, visitor?.senses ?? emptyVisitorSenses);
   if (
     dark &&
     !(
@@ -230,9 +248,12 @@ export function exitDenial(
   )
     return {
       code: "state-condition",
-      reason: who
-        ? `${who} cannot take ${exit.name}. ${exit.requires.reason}`
-        : exit.requires.reason,
+      reason:
+        inventory.includes(exit.requires.entityId) && isAsh(state, exit.requires.entityId)
+          ? burnedReason
+          : who
+            ? `${who} cannot take ${exit.name}. ${exit.requires.reason}`
+            : exit.requires.reason,
     };
   return undefined;
 }

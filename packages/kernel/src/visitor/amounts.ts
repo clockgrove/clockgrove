@@ -20,6 +20,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import { divideAmount } from "../world/amount-rules.js";
+import { isAsh } from "./ash.js";
 import { canCount } from "./body-senses.js";
 import { withDamage } from "./damage-matter.js";
 import { visitorDark } from "./light.js";
@@ -156,6 +157,7 @@ export function heldAmounts(
     .filter(
       ({ objectId, resource, individual, useCondition }) =>
         held.has(objectId) &&
+        !isAsh(state, objectId) &&
         resource !== undefined &&
         !useCondition?.consumed &&
         individual === undefined &&
@@ -219,6 +221,11 @@ export function makeableFrom(
   return recipes
     .filter(({ uses }) => uses.every(({ kind, quantity }) => (held.get(kind) ?? 0) >= quantity))
     .map(({ id, name }) => ({ id, name }));
+}
+
+/** Splitting or passing a physical part preserves even a burned pile's count. */
+export function divisibleAmount(thing: WorldEntity) {
+  return thing.resource;
 }
 
 /** What moved in or out of a visitor's hands beside a change of amounts. */

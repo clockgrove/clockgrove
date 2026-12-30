@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 8
 // test-claim: Town players answer help from looks, see local exchanges and causes, and hear when commitments end.
 import { expect, it } from "vitest";

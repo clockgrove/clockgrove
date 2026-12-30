@@ -107,7 +107,8 @@ export function serving(
         refereeScript,
         reuseSessions: true,
         port: 0,
-        sessionMs: 5 * 60_000,
+        // The longest journey allows itself 15 minutes; the world stops when its session ends.
+        sessionMs: 15 * 60_000,
         ...media,
         ...(gatewayOrigin !== undefined && { gatewayOrigin, spendCapMicrousd: 100_000_000 }),
       },

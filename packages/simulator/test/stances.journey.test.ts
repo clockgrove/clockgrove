@@ -1,10 +1,10 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 4
 // test-claim: By the stances its pack declares and no model, a character tells, keeps, dodges or tells
 //  its one lie, stops at something true for that subject alone, and closes a subject to whoever tells
 //  it something it knows is false; the record holds what it said beside what it believed, and why;
 //  all a message says counts, and no closed subject opens until the truth is brought
-
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { withholdingRule, withStances } from "@clockgrove/contracts";

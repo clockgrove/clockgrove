@@ -7,6 +7,7 @@ import {
   relocated,
   withContents,
 } from "@clockgrove/domain";
+import { burnedReason, isAsh, usableCondition, usableProperty } from "../ash.js";
 import {
   actingAs,
   busyWith,
@@ -147,13 +148,10 @@ export function decideAskedAct(
 
   if (asked.kind === "light" || asked.kind === "extinguish") {
     const lamp = state.entities.find((thing) => thing.objectId === asked.objectId);
-    if (
-      !lamp ||
-      lamp.spaceId !== spaceId ||
-      lamp.heldBy ||
-      lamp.containment?.containerId ||
-      !visitorItemById(policy, asked.objectId)?.light
-    )
+    if (!lamp || lamp.spaceId !== spaceId || lamp.heldBy || lamp.containment?.containerId)
+      return unable(`${who} cannot reach that light.`);
+    if (isAsh(state, asked.objectId)) return unable(burnedReason);
+    if (!usableProperty(state, visitorItemById(policy, asked.objectId), "light"))
       return unable(`${who} cannot reach that light.`);
     return {
       ok: true,
@@ -167,7 +165,7 @@ export function decideAskedAct(
     if (!exit || !crossing) return refuse("no-exit", "There is no such exit here.");
     if (passageHeld(policy, state, spaceId, exit.name))
       return unable(heldWords(policy, spaceId, exit.name, { ...visitor, state, possessions }));
-    if (character.useCondition?.lead) return declined(`${who} is on a lead.`);
+    if (usableCondition(state, character)?.lead) return declined(`${who} is on a lead.`);
     if (staysInRoom(policy, character)) return declined(`${who} never leaves this room.`);
     const climb = climbDenial(policy, character, exit);
     if (climb) return unable(climb);

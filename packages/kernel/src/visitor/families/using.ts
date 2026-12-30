@@ -1,5 +1,6 @@
 import type { EventId } from "@clockgrove/contracts";
 import { isCharacter } from "@clockgrove/domain";
+import { usableCondition } from "../ash.js";
 import { mediaInHand } from "../brought-held.js";
 import { replayVisitorUse, visitorUseDenial, visitorUseLimit } from "../effects.js";
 import type { VisitorFamily } from "../family.js";
@@ -58,7 +59,9 @@ export function tearThing(eventId: EventId, ...place: Parameters<typeof mediaInH
   const [policy, { state }, visitor] = place;
   const theirs = consentDenial(policy, state, visitor, [targetId]);
   if (theirs) return theirs;
-  const { useCondition, spaceId } = state.entities.find(({ objectId }) => objectId === targetId)!;
+  const entity = state.entities.find(({ objectId }) => objectId === targetId)!;
+  const { spaceId } = entity;
+  const useCondition = usableCondition(state, entity);
   const transition = {
     targetId,
     spaceId,

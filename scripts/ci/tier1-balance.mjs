@@ -1,14 +1,20 @@
-// Replay one complete main run (local or five CI shares) on the matching test inventory.
+// Replay one complete main run (local or all CI shares) on the matching test inventory.
 // Measurements score the deal. Only declarations may influence it.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import path from "node:path";
-import { allTierEntries, root, shareOfFiles, tierListDirectories } from "../test-tiers.mjs";
+import { allTierEntries, tier1Share, tierListDirectories } from "../test-tiers.mjs";
+
+/** The shares as the workflow's matrix lists them. */
+const tier1Shares = JSON.parse(
+  /^ {2}tier1:\n(?: .*\n)*? +share: (\[\d.*\])$/mu.exec(
+    readFileSync(new URL("../../.github/workflows/qualification.yml", import.meta.url), "utf8"),
+  )[1],
+);
 
 const paths = process.argv.slice(2);
 assert(
-  paths.length === 1 || paths.length === 5,
-  "pass one full or five sharded tier 1 timings.json paths",
+  paths.length === 1 || paths.length === tier1Shares.length,
+  "pass one full or all sharded tier 1 timings.json paths",
 );
 const timings = paths.map((file) => JSON.parse(readFileSync(file, "utf8")));
 const { runId, runAttempt, commit } = timings[0].identity;
@@ -29,21 +35,16 @@ for (const { identity, complete, files } of timings) {
   }
 }
 if (paths.length === 1) assert.deepEqual(lanes, new Set([null]));
-else assert.deepEqual(lanes, new Set(["share-1", "share-2", "share-3", "share-4", "share-5"]));
+else assert.deepEqual(lanes, new Set(tier1Shares.map((i) => "share-" + i)));
 
 const entries = allTierEntries(tierListDirectories()).filter(([, entry]) => entry.tier === 1);
 assert.deepEqual([...measured.keys()].sort(), entries.map(([file]) => file).sort());
-const runtimeDirectory = "apps/runtime";
-const runtime = [];
-let packages = 0;
-for (const [name, entry] of entries) {
-  if (name.startsWith(`${runtimeDirectory}/`)) runtime.push({ name, seconds: entry.seconds });
-  else packages += measured.get(name);
-}
-const totals = [1, 2, 3, 4, 5].map((index) => {
-  const files = shareOfFiles(runtime, { index, count: 5 }, path.join(root, runtimeDirectory));
-  return files.reduce((sum, file) => sum + measured.get(file.name), index === 1 ? packages : 0);
-});
+const totals = tier1Shares.map((index) =>
+  tier1Share({ index, count: tier1Shares.length }).reduce(
+    (sum, file) => sum + measured.get(file.name),
+    0,
+  ),
+);
 const average = [...measured.values()].reduce((sum, seconds) => sum + seconds, 0) / totals.length;
 const peak = Math.max(...totals);
 console.log(

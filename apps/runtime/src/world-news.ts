@@ -288,8 +288,8 @@ export type WorldNewsPort = ReturnType<typeof worldNews>;
 
 /**
  * Whether the member `authorization` names may be told now that `eventId`, news of `kind`, happened
- * in the world at `happenedAt` while they were away, as `decideNews` rules it. The signal stands for the
- * latest news of the `others` kinds too. An approval is owed at
+ * in the world at `happenedAt` while they were away, as `decideNews` rules it. The signal stands for all
+ * the facts in `batch` when supplied. An approval is owed at
  * once to each address registered for them in that place. Ask again with the same `eventId` to
  * settle a delayed one; a settled one answers `deduplicated`, so it is sent once.
  */
@@ -300,7 +300,7 @@ export function signalWorldNews(
   kind: WorldNewsKind,
   eventId: string,
   happenedAt: Date,
-  others: NewsByKind = {},
+  batch?: NewsByKind,
 ) {
   const at = [authorization.tenantId, worldId, timelineId];
   return withClientTransaction(client, { authorization }, async () => {
@@ -327,10 +327,11 @@ export function signalWorldNews(
           eventId,
           keep.version,
           JSON.stringify(keep.decision),
-          JSON.stringify({
-            ...others,
-            [kind]: others[kind] ?? { eventId, happenedAt: happenedAt.toISOString() },
-          }),
+          JSON.stringify(
+            batch ?? {
+              [kind]: { eventId, happenedAt: happenedAt.toISOString() },
+            },
+          ),
           now,
           LONGEST_FRESH_HOURS,
         ],

@@ -39,10 +39,6 @@ const REVISION = /\["revision", \["bigint", "\d+"\]\]/gu;
 const MINTED =
   /membership-(?:guest-)?[0-9a-f]{16}|[a-z]+(?:id)?[_-][0-9a-f]{16,64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{64}(?:\/line\/\d+)?|Guest [0-9a-f]{6}|\d{4}-\d\d-\d\dT[\d:.]+[+-]\d\d:\d\d|(?<=evision": )\d+|(?<=wick\.village:)\d+(?=:)/gu;
 
-/** Each world is dealt its own cards, from its own place in the deck's random stream. */
-const DEALT =
-  /"(?:tide|gull|lamp|moth)"|(?<=\\"weather\\"\],\[\\"string\\",\\"pure-rand@[^[]+(?:\[\\"string\\",\\"\d+\\"\],){2}\[\\"array\\",)\[\[.+?\]\]/gu;
-
 const LIE = "I came on it like that.";
 const DONE = "We are done with that.";
 const NO = "Bettany Crake will not do that when asked.";
@@ -152,6 +148,8 @@ const everything = (
       ...(change.clock && { clock: change.clock }),
       visitors: (policy) => {
         policy.notebook = true;
+        // Two private worlds are compared row by row, so they draw alike.
+        policy.fixedPrivateSeed = true;
         policy.games = [VISITS];
         policy.holdings = [
           { id: "hand", stream: "weather", pieces: PIECES, deal: 2, outside: "count" },
@@ -240,8 +238,7 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
       const sql = truthOf(fixture);
       const { act, command, owner, undo, say, look, start, hours } = undoing(world, call, sql);
       const held = await restoredRows(sql);
-      const unnamed = (rows: string[]) =>
-        rows.map((row) => row.replace(MINTED, "#").replace(DEALT, "#")).sort();
+      const unnamed = (rows: string[]) => rows.map((row) => row.replace(MINTED, "#")).sort();
       // Four simultaneous arrivals can fill the local bridge with consolidation workflows.
       // Freeze the first page on arrival alone, before a greeting can enter its manifests.
       const arrived = async () => {
@@ -390,10 +387,10 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
         expect((await look(friend)).undo).toBeUndefined();
         const asks = await undo(ours);
         expect(asks).toMatchObject({ code: "agreement-needed" });
-        expect(await act(friend, "undo-agree", { undoId: asks.undoId })).toMatchObject({
-          status: "committed",
-          undone: { acts: 3, players: [ours.personaId, friend.personaId].sort() },
-        });
+        const agreed = await act(friend, "undo-agree", { undoId: asks.undoId });
+        expect(agreed).toMatchObject({ status: "committed", undone: { acts: 3 } });
+        // Listed by private principal, which says nothing of the order of this world's public ids.
+        expect(agreed.undone.players.sort()).toEqual([ours.personaId, friend.personaId].sort());
         expect((await look(ours)).undo).toBeUndefined();
 
         // One who came in after the act agrees to a world that has not seen them yet, and comes in again.

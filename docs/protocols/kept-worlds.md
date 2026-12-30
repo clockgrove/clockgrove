@@ -62,7 +62,8 @@ sanction holds still apply.
 ## Expiry
 
 The Worker's five-minute cron calls `clockgrove.expire_idle_worlds`, 20 worlds a pass. A world is idle
-since its last `markPlayed` or the last allowed act by anyone but the world itself. These stay:
+since its last player read, invitation, pass, entry, `markPlayed` or allowed act by anyone but the world
+itself. An owner's oversight and withdrawing a deleted photo or recording do not count. These stay:
 
 - a world with an ordered turn or a [sealed round](../../packages/domain/docs/sealed-rounds.md) open on a
   live timeline (the sweep renews its idle interval), or a world marked as waiting on a player, however old;
@@ -79,5 +80,11 @@ with `tenant_id` and `world_id` or `timeline_id`, or with a required foreign key
 needs a line there; `pnpm run db:verify` names a missing one. The guards on append-only tables let only that deletion by
 (`clockgrove.expiring_worlds`). The pack's shared rows stay. PostgreSQL reuses the freed space; the
 files shrink when it is vacuumed.
+
+Each hosted games store registers its definition digest against the kept world's digest in
+`clockgrove_birth.expired_play` when issuing a pass or claiming a key. Deletion queues those
+destinations, including superseded definitions. Local play uses one store. After bucket cleanup,
+the Worker removes keyed answers and unused passes in batches of 20 destinations. A failed
+call rolls back the dequeue so the next sweep can repeat it.
 
 Expiry and surrender queue the world's player files for [deletion](player-media.md#deleting-it). The world retries even after the world record is gone.

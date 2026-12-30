@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 1
 // test-claim: Only owners configure world referee limits and concurrent visitors cannot overspend.
-
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   createModelGateway,

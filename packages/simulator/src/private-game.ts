@@ -2080,7 +2080,7 @@ export function createPrivateGameWorld(
   const maximum = policy.game?.visitors?.maximum ?? 1;
   if (maximum > PRIVATE_GAME_VISITORS_CEILING)
     throw new Error(`A private game holds at most ${PRIVATE_GAME_VISITORS_CEILING} visitors`);
-  const entrance = decideVisitorAction(policy, null, { kind: "join" });
+  const entrance = decideVisitorAction(policy, null, { kind: "join" }, "map-only");
   if (!entrance.ok) throw new Error(entrance.reason);
   const firstPlace = entrance.spaceId;
   const elementsOf =
@@ -3709,7 +3709,7 @@ export function createPrivateGameWorld(
       const placed = (id: string, holderId?: string) => JSON.stringify([id, holderId]);
       const shown = new Set<string>(look.entities.map(({ id }) => placed(id)));
       const contained: Entry[] = [];
-      const inView = visitorInView(policy, { state, possessions }, { personaId }, spaceId);
+      const inView = visitorInView(policy, { state, possessions }, { personaId, senses }, spaceId);
       // How this answer names a thing in view. The dark leaves only what the visitor carries and
       // an ungrouped light in an open container.
       const nameOf = (item: (typeof policy.entities)[number]) => {
@@ -4668,7 +4668,12 @@ export function createPrivateGameWorld(
       const thing = resolverOf(before)(target as ObjectId);
       if (!thing.ok) return way === "dark" ? tooDark : thing;
       // A pack without discovery passes raw ids: only a thing in view here, or carried, is reached.
-      const here = visitorInView(seenPolicy(before), before, { personaId }, before.spaceId);
+      const here = visitorInView(
+        seenPolicy(before),
+        before,
+        { personaId, senses: before.senses },
+        before.spaceId,
+      );
       if (!here?.has(thing.objectId))
         return way === "dark"
           ? tooDark
@@ -5385,7 +5390,8 @@ export function createPrivateGameWorld(
         book = { ...book, live: withEntry(book.live, id, { ...live, uses: live.uses + 1 }) };
         strained(id, wearSteps(matter, live.uses + 1), "wear");
       };
-      const inView = () => visitorInView(policy, { state, possessions }, { personaId }, spaceId);
+      const inView = () =>
+        visitorInView(policy, { state, possessions }, { personaId, senses }, spaceId);
       /** The bar on anything enclosing `id`, at any depth: a barred chest keeps what it holds. */
       const enclosedBar = (id: string) => {
         const holderOf = (at: string) =>
@@ -7315,7 +7321,9 @@ export function createPrivateGameWorld(
         changed.push(...down.struck);
       }
       // They could tell what their act brings down if they can see the part it takes away.
-      const seen = removed && visitorInView(policy, before, { personaId }, before.spaceId);
+      const seen =
+        removed &&
+        visitorInView(policy, before, { personaId, senses: before.senses }, before.spaceId);
       // In a shared game, bringing down or striking a part another visitor claimed needs their
       // yes, as damaging it does. Without it the act is refused: in plain words if the visitor
       // could tell and can see that part, else only that it cannot be done.
@@ -7394,7 +7402,12 @@ export function createPrivateGameWorld(
           const { things } = elements;
           const alight = Object.keys(things).filter((id) => things[id]!.heat === "burning");
           const down = downWithout({ book, state, possessions }, [...alight, targetId]);
-          const view = visitorInView(policy, before, { personaId }, before.spaceId);
+          const view = visitorInView(
+            policy,
+            before,
+            { personaId, senses: before.senses },
+            before.spaceId,
+          );
           return unasked(down, targetId, view) || elementRefusal("no-effect", element!);
         }
         ({ elements, changes: matter } = step);
@@ -8011,7 +8024,9 @@ export function createPrivateGameWorld(
       // they saw the thing before it burned away and after.
       if (change.how === "fire") {
         const inSight = (at: Turn) =>
-          visitorInView(policy, at, { personaId }, at.places.get(guestId)!)?.has(change.thing);
+          visitorInView(policy, at, { personaId, senses: at.senses }, at.places.get(guestId)!)?.has(
+            change.thing,
+          );
         if (!inSight(before) || !turn.places.has(guestId) || !inSight(turn)) return missed;
       } else if (byFire(current().book.changes, change)) return missed;
       const { witnessed } = turn;

@@ -58,6 +58,7 @@ async function worldNews(
     const kept = await port.agree(scope, context, change);
     if (kept === undefined) throw new AuthorizationRefusedError(VISITOR_DENIED);
     const refused = typeof kept === "string";
+    if (!refused && !change) await server.bindings.privateWorlds?.read?.(context);
     note.outcome = refused ? "refused" : change ? "committed" : "read";
     return jsonResponse(
       refused ? { error: "news-refused", reason: kept } : kept,
@@ -95,6 +96,7 @@ async function newsAddress(
     if (port === undefined) throw new WorldOwnerUnavailableError();
     const status = await port.address(scope, context, change);
     if (status === "refused") throw new AuthorizationRefusedError(VISITOR_DENIED);
+    if (status === "may") await server.bindings.privateWorlds?.read?.(context);
     note.outcome = status === "full" ? "refused" : status === "may" ? "read" : "committed";
     return jsonResponse({ status }, status === "full" ? 409 : 200, { "cache-control": "no-store" });
   } catch (error) {
