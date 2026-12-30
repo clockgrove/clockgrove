@@ -57,6 +57,7 @@ const shared = {
       "../../tests/ci/testkit-runtime.test.mjs",
       "../../tests/ci/test-tiers.test.mjs",
       "../../tests/ci/tier-headers.test.mjs",
+      "../../tests/ci/test-one.journey.test.mjs",
       "../../tests/ci/private-game-engine.journey.test.mjs",
       "../../tests/ci/affected.test.mjs",
       "../../tests/ci/golden-inputs.test.mjs",

@@ -47,6 +47,7 @@
     "db:migrate": "node scripts/database/migrate.mjs",
     "db:verify": "node scripts/database/verify.mjs",
     "test": "turbo run test --cache-dir=.turbo/cache --concurrency=25%",
+    "test:one": "node scripts/test-one.mjs",
     "test:soak": "node packages/testkit/src/soak/suite.mjs",
     "test:timings": "node scripts/test-timings.mjs",
     "test:long-run": "turbo run test:long-run --cache-dir=.turbo/cache --log-order=stream",
