@@ -1,6 +1,11 @@
 // package-export: *
 import { sentenceName } from "@clockgrove/contracts";
-import { FACT_SIZES, type MaterialKind, materialKind } from "@clockgrove/domain";
+import {
+  type AmountsPolicy,
+  FACT_SIZES,
+  type MaterialRules,
+  materialRules,
+} from "@clockgrove/domain";
 
 export const PIECE_ARCHETYPE = "clockgrove.piece@1";
 
@@ -8,7 +13,7 @@ export const PIECE_ARCHETYPE = "clockgrove.piece@1";
 export const CONDITION_STEPS = ["whole", "marked", "cracked", "broken"] as const;
 export type ConditionStep = (typeof CONDITION_STEPS)[number];
 
-/** A thing's matter: its mass in grams and its `material` phrase. */
+/** A thing's matter: its mass in grams and its `material` id. */
 export interface Matter {
   readonly mass: number;
   readonly material: string;
@@ -21,108 +26,6 @@ interface NamedMatter extends Matter {
 
 type Size = (typeof FACT_SIZES)[number];
 
-interface KindRules {
-  /** Rank by hardness: a harder tool marks a softer thing more. */
-  readonly hardness: number;
-  /** Steps a fall adds, and a blow adds on top of its force. */
-  readonly brittle: number;
-  /** Multiples of its own mass a container bears before a load strains it. */
-  readonly bears: number;
-  /** Uses as a tool that wear it one step. */
-  readonly wear: number;
-  readonly piece?: string;
-  readonly pieces: number;
-  readonly heap: string;
-  /** Per mille of the mass that goes to the heap when it breaks into pieces. */
-  readonly heapShare: number;
-}
-
-// Decisions (#1956): chosen so a 3 kg iron hammer cracks a wooden door in one blow and breaks it
-// in two, a dropped glass breaks, a dropped clay cup cracks, and wood and metal survive a fall.
-const KINDS: Readonly<Record<MaterialKind, KindRules>> = {
-  loose: { hardness: 0, brittle: 3, bears: 1, wear: 1, pieces: 0, heap: "heap", heapShare: 1000 },
-  cloth: {
-    hardness: 0,
-    brittle: 0,
-    bears: 4,
-    wear: 3,
-    piece: "scrap",
-    pieces: 2,
-    heap: "threads",
-    heapShare: 0,
-  },
-  wood: {
-    hardness: 1,
-    brittle: 0,
-    bears: 10,
-    wear: 8,
-    piece: "board",
-    pieces: 2,
-    heap: "splinters",
-    heapShare: 200,
-  },
-  bone: {
-    hardness: 2,
-    brittle: 1,
-    bears: 6,
-    wear: 6,
-    piece: "piece",
-    pieces: 2,
-    heap: "splinters",
-    heapShare: 100,
-  },
-  clay: {
-    hardness: 2,
-    brittle: 2,
-    bears: 4,
-    wear: 4,
-    piece: "sherd",
-    pieces: 3,
-    heap: "grit",
-    heapShare: 100,
-  },
-  glass: {
-    hardness: 3,
-    brittle: 3,
-    bears: 2,
-    wear: 4,
-    piece: "shard",
-    pieces: 2,
-    heap: "grit",
-    heapShare: 200,
-  },
-  stone: {
-    hardness: 4,
-    brittle: 0,
-    bears: 20,
-    wear: 20,
-    piece: "chunk",
-    pieces: 2,
-    heap: "rubble",
-    heapShare: 200,
-  },
-  metal: {
-    hardness: 4,
-    brittle: 0,
-    bears: 20,
-    wear: 20,
-    piece: "piece",
-    pieces: 2,
-    heap: "filings",
-    heapShare: 0,
-  },
-  other: {
-    hardness: 1,
-    brittle: 0,
-    bears: 8,
-    wear: 10,
-    piece: "piece",
-    pieces: 2,
-    heap: "crumbs",
-    heapShare: 0,
-  },
-};
-
 /** The felt mass bands of plain facts: under 1 kg, 5 kg, 25 kg, and above. */
 function band(mass: number) {
   return mass < 1000 ? 0 : mass < 5000 ? 1 : mass < 25000 ? 2 : 3;
@@ -131,26 +34,26 @@ function band(mass: number) {
 const clamp = (steps: number) => Math.max(0, Math.min(3, steps));
 
 /** Steps a blow with `tool` moves `target`: the tool's mass and hardness against its material. */
-export function blowSteps(tool: Matter, target: Matter): number {
-  const by = KINDS[materialKind(tool.material)];
-  const on = KINDS[materialKind(target.material)];
+export function blowSteps(tool: Matter, target: Matter, amounts?: AmountsPolicy): number {
+  const by = materialRules(tool.material, amounts);
+  const on = materialRules(target.material, amounts);
   return clamp(band(tool.mass) + Math.sign(by.hardness - on.hardness) + on.brittle);
 }
 
 /** Steps a fall from the hand moves a thing: its brittleness, one more at 25 kg or above. */
-export function fallSteps(thing: Matter): number {
-  return clamp(KINDS[materialKind(thing.material)].brittle + (thing.mass >= 25000 ? 1 : 0));
+export function fallSteps(thing: Matter, amounts?: AmountsPolicy): number {
+  return clamp(materialRules(thing.material, amounts).brittle + (thing.mass >= 25000 ? 1 : 0));
 }
 
 /** Steps a load of `load` grams moves a container: one at its bearing, two at twice, three at four times. */
-export function loadSteps(container: Matter, load: number): number {
-  const bears = container.mass * KINDS[materialKind(container.material)].bears;
+export function loadSteps(container: Matter, load: number, amounts?: AmountsPolicy): number {
+  const bears = container.mass * materialRules(container.material, amounts).bears;
   return load > 4 * bears ? 3 : load > 2 * bears ? 2 : load > bears ? 1 : 0;
 }
 
 /** Steps a tool wears after its `uses`th use: one every so many uses, by its material. */
-export function wearSteps(tool: Matter, uses: number): number {
-  return uses % KINDS[materialKind(tool.material)].wear === 0 ? 1 : 0;
+export function wearSteps(tool: Matter, uses: number, amounts?: AmountsPolicy): number {
+  return uses % materialRules(tool.material, amounts).wear === 0 ? 1 : 0;
 }
 
 /** The step `steps` past `step`, stopping at broken. */
@@ -203,10 +106,12 @@ export function piecesOf(
   thing: NamedMatter & { readonly id: string; readonly size?: Size },
   depth: number,
   taken: ReadonlySet<string> = new Set(),
+  amounts?: AmountsPolicy,
 ): PieceSpec[] {
+  const rules = materialRules(thing.material, amounts);
   for (let k = 1; ; k += 1) {
     const stem = k === 1 ? thing.id : `${thing.id}.broken-${k}`;
-    const pieces = piecesAt(thing, depth, stem);
+    const pieces = piecesAt(thing, depth, stem, rules);
     if (!pieces.some(({ id }) => taken.has(id))) return pieces;
   }
 }
@@ -215,14 +120,10 @@ function piecesAt(
   thing: NamedMatter & { readonly id: string; readonly size?: Size },
   depth: number,
   stem: string,
+  rules: MaterialRules,
 ): PieceSpec[] {
-  const kind = materialKind(thing.material);
-  const rules = KINDS[kind];
   const size = thing.size && SMALLER[thing.size];
-  const heapOnly =
-    kind === "loose" ||
-    !rules.piece ||
-    (depth > 0 && (thing.mass < PIECE_MASS || depth >= PIECE_DEPTH));
+  const heapOnly = !rules.piece || (depth > 0 && (thing.mass < PIECE_MASS || depth >= PIECE_DEPTH));
   const from = `from ${sentenceName(thing)}`;
   const heap = (mass: number): PieceSpec => ({
     id: `${stem}.heap`,
@@ -272,26 +173,30 @@ export function mendRefusal(
   material: NamedMatter,
   tool: NamedMatter,
   knows: readonly string[],
+  amounts?: AmountsPolicy,
 ): { readonly code: string; readonly reason: string } | undefined {
-  const kind = materialKind(target.material);
+  const { mendedBy, skill } = materialRules(target.material, amounts);
   if (target.step === "whole")
     return { code: "not-damaged", reason: `${sentenceName(target, true)} needs no mending.` };
-  if (materialKind(material.material) !== kind || kind === "loose")
+  if (!mendedBy.includes(material.material))
     return {
       code: "wrong-material",
       reason: `${sentenceName(material, true)} is not the right material to mend ${sentenceName(target)}.`,
     };
-  if (KINDS[materialKind(tool.material)].hardness === 0)
+  if (materialRules(tool.material, amounts).hardness === 0)
     return { code: "no-tool", reason: `${sentenceName(tool, true)} is no tool for mending.` };
-  if (!knows.includes(kind))
-    return { code: "no-know-how", reason: `You do not know how to mend ${kind}.` };
+  if (!knows.includes(skill) && !knows.includes(target.material))
+    return { code: "no-know-how", reason: `You do not know how to mend ${skill}.` };
   return undefined;
 }
 
 /** A thing made only of rigid matter, at least an armful, can bar something shut. */
-export function canBar(thing: Matter & { readonly size?: string }): boolean {
-  const kind = materialKind(thing.material);
+export function canBar(
+  thing: Matter & { readonly size?: string },
+  amounts?: AmountsPolicy,
+): boolean {
   return (
-    kind !== "loose" && kind !== "cloth" && (thing.size === "armful" || thing.size === "two-person")
+    materialRules(thing.material, amounts).rigid &&
+    (thing.size === "armful" || thing.size === "two-person")
   );
 }

@@ -18,6 +18,7 @@ import {
 import {
   type ArchetypeDefinition,
   amountKind,
+  amountsRead,
   CompositionError,
   createDefinitionRegistry,
   createInitialComponentRegistry,
@@ -26,9 +27,11 @@ import {
   decodeSuccessorPolicy,
   FIXED_ACT_LENGTHS,
   GAME_ACT_ALIASES,
+  hasMaterial,
   isBuiltInKind,
   ordinaryWorkKind,
   ownershipDisagreement,
+  pourRules,
   regionContains,
   resolveEffectiveObject,
   resourceSchema,
@@ -2529,6 +2532,17 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
     if (inputs.has(item.located.entry.id) && !pile)
       conflicts.report("INVALID_POLICY", item.located.loc, "pricing input must be a resource");
     const physics = components["clockgrove.physics"]?.state;
+    if (
+      !character &&
+      isRecord(physics) &&
+      typeof physics.material === "string" &&
+      !hasMaterial(physics.material, behaviorPolicy?.amounts)
+    )
+      conflicts.report(
+        "UNKNOWN_MATERIAL",
+        item.located.loc,
+        `${actorId} names unknown material ${physics.material}`,
+      );
     if (visitorPolicy)
       roleActors.set(actorId, {
         kind: item.archetypeRef.id,
@@ -2594,6 +2608,26 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       );
   }
 
+  const checkMaterials = (record: readonly PlainFactRecord[]) => {
+    if (behaviorPolicy && !amountsRead(behaviorPolicy)) return;
+    const amounts = behaviorPolicy?.amounts;
+    const pours = pourRules(amounts);
+    record.forEach(({ subject, fact, value }, i) => {
+      const loc = `manifest.facts[${i}].value`;
+      if (fact === "holds" && typeof value === "string" && !Object.hasOwn(pours, value))
+        conflicts.report("UNKNOWN_POURABLE", loc, `${subject} holds undeclared good ${value}`);
+      const ids =
+        fact === "mends" && Array.isArray(value)
+          ? value
+          : fact === "material" && typeof value === "string"
+            ? [value]
+            : [];
+      for (const id of ids)
+        if (!hasMaterial(id, amounts))
+          conflicts.report("UNKNOWN_MATERIAL", loc, `${subject} names unknown material ${id}`);
+    });
+  };
+  checkMaterials(facts);
   const castPolicy = visitorPolicy;
   castPolicy?.entities.filter(({ id }) => unsure.has(id)).forEach(markFaulty);
   const checkNeeds = (record: readonly PlainFactRecord[], pending = false) => {
@@ -2734,8 +2768,12 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       : {}),
     ...(mediaFiles.length ? { mediaFiles: deepFreeze(mediaFiles) } : {}),
     definitions: deepFreeze({
-      traits: applyMaterialClasses(traitDocuments, materialClasses),
-      archetypes: applyMaterialClasses(archetypeDocuments, materialClasses),
+      traits: applyMaterialClasses(traitDocuments, materialClasses, behaviorPolicy?.amounts),
+      archetypes: applyMaterialClasses(
+        archetypeDocuments,
+        materialClasses,
+        behaviorPolicy?.amounts,
+      ),
       actors: actorDefinitions
         .map(
           (item): ActorDefinitionDocument => ({
@@ -2743,7 +2781,11 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
             version: item.located.entry.version,
             archetype: item.archetypeRef,
             traits: item.traitRefs,
-            overrides: applyMaterialOverrides(item.overrides, materialClasses),
+            overrides: applyMaterialOverrides(
+              item.overrides,
+              materialClasses,
+              behaviorPolicy?.amounts,
+            ),
             capabilities: item.bound,
             placement: item.placement,
             lifecycle: item.lifecycle,

@@ -67,8 +67,7 @@ restitutionMilli}` in integer thousandths (0–2000 and 0–1000). Anything else
 | `soil` | 0.8 | 0.05 |
 | `plastic` | 0.4 | 0.4 |
 
-`physicsSurface(state)` takes declared numbers, then a declared class, then a `material` equal to a
-class name, then `generic`. The pack build classifies other materials
+`physicsSurface(state)` takes declared numbers, then a declared class, then the [material table](amounts.md). The pack resolves custom surfaces on definitions and overrides. It can also classify other materials
 ([world-pack SDK](../../world-pack-sdk/docs/source-and-compatibility.md#physics-materials)).
 `livingPhysics(state)` gives the scene's `friction` and `restitution` as decimals.
 

@@ -1,4 +1,4 @@
-import { amountKind, materialKind, type WorldBehaviorPolicy } from "@clockgrove/domain";
+import { amountKind, materialRules, type WorldBehaviorPolicy } from "@clockgrove/domain";
 import { forEachEntry, type PolicyConflicts, unreadIn } from "../errors.js";
 import { type PlainFactRecord, VISITOR_BODY } from "../facts.js";
 import type { VisitorPolicy } from "../visitor-policy.js";
@@ -28,9 +28,8 @@ export function checkGameNeeds(
     if (!actor?.material && !fact(id, "mass") && !pending("mass")) {
       if (!behavior || !amountKind(behavior, actor?.resourceKind)?.mass) return;
     }
-    if (typeof value === "string") return materialKind(value);
-    if (pending("material")) return "pending";
-    return actor?.material ? materialKind(actor.material) : undefined;
+    if (typeof value === "string") return value;
+    return actor?.material;
   };
   const tools = policy.entities.filter(({ id }) => {
     const actor = actors.get(id);
@@ -68,9 +67,8 @@ export function checkGameNeeds(
         const knows = fact(VISITOR_BODY, "mends");
         return (
           values.get(`${target}\nmass`)?.status !== "sealed" &&
-          kind !== "loose" &&
           Array.isArray(knows) &&
-          (kind === "pending" ? knows.some((value) => value !== "loose") : knows.includes(kind))
+          (knows.includes(kind) || knows.includes(materialRules(kind, behavior?.amounts).skill))
         );
       }
       case "lead":

@@ -1,12 +1,6 @@
-import {
-  FACT_HEATS,
-  FACT_POURABLES,
-  FACT_SIZES,
-  FACT_WETNESS,
-  MATERIAL_KINDS,
-} from "@clockgrove/domain";
+import { FACT_HEATS, FACT_SIZES, FACT_WETNESS } from "@clockgrove/domain";
 
-export { FACT_SIZES, MATERIAL_KINDS, type MaterialKind, materialKind } from "@clockgrove/domain";
+export { FACT_SIZES, MATERIAL_KINDS, type MaterialKind, materialRules } from "@clockgrove/domain";
 
 import { fail, type PolicyConflicts, type Report, readAll, readTogether } from "./errors.js";
 import { array, compareText, exact, isRecord, text } from "./validation/shape.js";
@@ -70,7 +64,7 @@ export const FACT_STRENGTHS = ["weak", "ordinary", "strong"] as const;
 export const FACT_HEIGHTS = ["short", "ordinary", "tall"] as const;
 export const FACT_SENSES = ["sight", "touch", "smell", "hearing", "taste"] as const;
 export const FACT_LIGHTS = ["dark", "dim", "bright"] as const;
-export { FACT_HEATS, FACT_POURABLES, FACT_WETNESS };
+export { FACT_HEATS, FACT_WETNESS };
 export const FACT_SKIES = ["covered", "clear", "sun", "rain"] as const;
 export const FACT_WATERS = ["none", "shallow", "deep"] as const;
 /** How well the ground holds a thing set on it against a push. */
@@ -177,7 +171,7 @@ export function factValue(fact: PlainFactName, value: unknown): PlainFactValue |
     case "heat":
       return has(FACT_HEATS, value) ? value : undefined;
     case "holds":
-      return has(FACT_POURABLES, value) ? value : undefined;
+      return phrase(value);
     case "sky":
       return has(FACT_SKIES, value) ? value : undefined;
     case "water":
@@ -219,10 +213,13 @@ export function factValue(fact: PlainFactName, value: unknown): PlainFactValue |
       return FACT_SENSES.filter((sense) => value.includes(sense));
     }
     case "mends": {
-      if (!Array.isArray(value) || !value.every((kind) => has(MATERIAL_KINDS, kind)))
+      if (
+        !Array.isArray(value) ||
+        !value.every((kind) => typeof kind === "string" && phrase(kind) === kind)
+      )
         return undefined;
       if (new Set(value).size !== value.length) return undefined;
-      return MATERIAL_KINDS.filter((kind) => value.includes(kind));
+      return [...value].sort(compareText);
     }
     default:
       return phrase(value);
@@ -377,7 +374,12 @@ export function collectFactSubjects(
       facts: vocabulary.filter((fact) => !recorded.has(`${item.id}\n${fact}`)),
     }));
   return [
-    ...subjects(policy.entities, "thing", THING_FACTS),
+    // Material is an authored id. A proposal receives the description, never the material decision.
+    ...subjects(
+      policy.entities,
+      "thing",
+      THING_FACTS.filter((fact) => fact !== "material"),
+    ),
     ...subjects(policy.spaces, "place", PLACE_FACTS),
   ].filter((subject) => subject.facts.length > 0);
 }

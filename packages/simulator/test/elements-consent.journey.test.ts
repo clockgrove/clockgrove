@@ -90,14 +90,14 @@ it("a thing burned to ash is on its record, and the starter puts it back as it w
     [
       ["chest", "material", "straw"],
       ["chest", "mass", 5000],
-      ["axe-01", "material", "moss"],
+      ["axe-01", "material", "stone"],
       ["desk", "material", "oak"],
       ["desk", "condition", "whole", "sealed"],
       ...HAMMER,
     ],
     { fire: true },
   );
-  // No class sorts moss: a flame changes nothing. A sealed desk grows hot and never catches.
+  // No explicit class sorts stone: a flame changes nothing. A sealed desk grows hot and never catches.
   lit(act);
   expect(session.act({ kind: "hold", objectId: lantern, targetId: rag }).refusal?.code).toBe(
     "no-effect",

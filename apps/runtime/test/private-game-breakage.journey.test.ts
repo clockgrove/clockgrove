@@ -35,7 +35,7 @@ const FACTS = [
   fact("beacon.desk", "mass", 30000),
   fact("beacon.desk", "material", "pine"),
   fact("beacon.hammer", "mass", 3000),
-  fact("beacon.hammer", "material", "ash and iron"),
+  fact("beacon.hammer", "material", "iron"),
   fact("visitor", "mends", ["wood"]),
 ];
 

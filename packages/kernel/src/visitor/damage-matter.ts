@@ -2,6 +2,7 @@ import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import {
   amountKind,
   FACT_SIZES,
+  materialSurface,
   ownerOf,
   type WorldEntity,
   type WorldState,
@@ -196,14 +197,22 @@ export function fragments(
       thing.damage?.piece?.secret.includes(f) ||
       visitorFactRecord(policy, holder.objectId, f)?.secret,
   );
-  return piecesOf(matter, depth, taken).map(
+  const surface = materialSurface(matter.material, policy.amounts);
+  return piecesOf(matter, depth, taken, policy.amounts).map(
     ({ id, mass, material, ...piece }, index): WorldEntity => ({
       objectId: decodeOpaqueId(id, "ObjectId"),
       archetypeId: PIECE_ARCHETYPE,
       spaceId: thing.spaceId,
       pose: thing.pose,
       containment: { kind: "object", capacity: 1 },
-      physics: { mass, material, shape: "box", movable: true, breakable: !piece.heap },
+      physics: {
+        mass,
+        material,
+        shape: "box",
+        movable: true,
+        breakable: !piece.heap,
+        ...(surface && { surface }),
+      },
       damage: {
         cause,
         piece: {

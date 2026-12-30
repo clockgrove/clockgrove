@@ -6,6 +6,7 @@ import {
   type Holder,
   hasCharacter,
   holderKey,
+  pourRules,
   type WorldBehaviorPolicy,
   type WorldElements,
   type WorldState,
@@ -58,8 +59,12 @@ export function advanceElements(
   });
 }
 
-type WorldElementSource = Omit<Parameters<typeof elementRules>[0], "entities"> & {
-  readonly entities: readonly { readonly id: string; readonly protected?: boolean }[];
+type WorldElementSource = Omit<Parameters<typeof elementRules>[0], "entities" | "useDefaults"> & {
+  readonly entities: readonly {
+    readonly id: string;
+    readonly material?: string;
+    readonly protected?: boolean;
+  }[];
 };
 
 /** Compile pack data once, retaining local skies across exposure intervals. */
@@ -99,8 +104,24 @@ function compileElements(
     if (value === "covered") covered.push(subject);
     if (value === "rain" || value === "sun") fixedSkies.push([subject, value]);
   }
-  const skies = { covered, ...(fixedSkies.length && { fixedSkies }) };
-  const rules = elementRules(source, undefined, protectedThings);
+  const local = {
+    ...(source.amounts?.pours && { pours: source.amounts.pours }),
+    covered,
+    ...(fixedSkies.length && { fixedSkies }),
+  };
+  // An explicit list selects the facts exposed to weather. Otherwise use the
+  // common table when the world declares contact, fire or weather.
+  const useDefaults =
+    !!source.amounts?.materials?.length ||
+    (!source.elementClasses?.length &&
+      !!(
+        dynamic ||
+        source.fire ||
+        source.facts?.some(({ fact }) =>
+          ["sky", "water", "wetness", "heat", "capacity"].includes(fact),
+        )
+      ));
+  const rules = elementRules({ ...source, useDefaults }, undefined, protectedThings);
   if (!rules) {
     // A flooded room can be heard even when the pack tracks no individual things.
     const water = new Map(
@@ -116,7 +137,7 @@ function compileElements(
       intervalMs,
       fire: source.fire === true,
       water: [...water],
-      ...skies,
+      ...local,
       fuels: [],
       things: {},
       spilled: [],
@@ -127,7 +148,7 @@ function compileElements(
     integratedAt,
     intervalMs,
     fire: rules.fire,
-    ...skies,
+    ...local,
     water: [...rules.water],
     fuels: rules.tracked.map((id) => ({
       id,
@@ -148,6 +169,7 @@ export function worldElementRules(value: WorldElements): ElementRules {
     new Set(fuels.filter((f) => f.sealed.includes(key)).map((f) => f.id));
   return {
     fire: value.fire,
+    pours: pourRules(value),
     tracked: fuels.map((f) => f.id),
     materials: new Map(fuels.flatMap((f) => (f.material ? [[f.id, f.material] as const] : []))),
     capacity: new Map(fuels.flatMap((f) => (f.capacity ? [[f.id, f.capacity] as const] : []))),

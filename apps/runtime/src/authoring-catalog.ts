@@ -1,6 +1,7 @@
 import { type BranchChangesetCatalog, canonicalBytes } from "@clockgrove/application";
 import { isAuthoringCommandType } from "@clockgrove/contracts";
 import {
+  type AmountsPolicy,
   type ArchetypeDefinition,
   type AuthoringDefinitions,
   decodeStructuralRelationshipCatalog,
@@ -54,6 +55,7 @@ export function installedChangesetCatalog(
   const componentTypes = new Set((retained?.components ?? []).map((c) => `${c.type}@${c.version}`));
   let relationshipKinds: readonly string[] = [];
   let relationships: readonly string[] = [];
+  let amounts: AmountsPolicy | undefined;
   const policySlots = new Set<string>();
   const policyRefs: string[] = [];
   for (const resource of installed.resources) {
@@ -61,9 +63,13 @@ export function installedChangesetCatalog(
       type?: string;
       types?: Record<string, unknown>;
       components?: Record<string, { type: string; version: number }>;
-      policy?: { lifecycle?: { kinds?: readonly { successorRule: string | null }[] } };
+      policy?: {
+        amounts?: AmountsPolicy;
+        lifecycle?: { kinds?: readonly { successorRule: string | null }[] };
+      };
     };
     if (resource.kind === "policies") {
+      if (document.type === "clockgrove.world-behavior-policy") amounts = document.policy?.amounts;
       if (document.type === SUCCESSOR_POLICY_TYPE)
         policyRefs.push(`${resource.id}@${resource.version}`);
       if (document.type === STRUCTURAL_RELATIONSHIPS_TYPE) {
@@ -124,8 +130,13 @@ export function installedAuthoringDefinitions(
   const archetypes = applyMaterialClasses(
     definitions("archetypes") as ArchetypeDefinition[],
     materialClasses,
+    amounts,
   );
-  const traits = applyMaterialClasses(definitions("traits") as TraitDefinition[], materialClasses);
+  const traits = applyMaterialClasses(
+    definitions("traits") as TraitDefinition[],
+    materialClasses,
+    amounts,
+  );
   const traitByPin = new Map(traits.map((t) => [`${t.id}@${t.version}`, t]));
   const traitPortal = new Map<string, boolean>();
   const declaresPortal = (def: Pick<ArchetypeDefinition, "traits" | "components">): boolean =>

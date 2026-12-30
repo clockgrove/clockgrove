@@ -23,18 +23,18 @@ A thing's condition moves in named steps: `whole`, `marked`, `cracked`, `broken`
 tell the live condition and mass: "It is cracked." A mended thing shows it was mended: "It is
 mended.", or "It is marked, once mended." after later damage.
 
-The material's kind (`materialKind`: `loose`, `cloth`, `wood`, `bone`, `clay`, `glass`, `stone`,
-`metal`, else `other`) sets how much each cause moves it:
+The material id selects its rules by exact match in the pack or the built-in table.
+The following examples use the default values.
 
 | Cause | Act | Steps |
 | --- | --- | --- |
-| Blow | `hit` with a carried tool | the tool's mass band (under 1 kg 0, under 5 kg 1, under 25 kg 2, else 3), plus 1 if its kind is harder than the target's and minus 1 if softer, plus the target's brittleness |
+| Blow | `hit` with a carried tool | the tool's mass band (under 1 kg 0, under 5 kg 1, under 25 kg 2, else 3), plus 1 if its material is harder than the target's and minus 1 if softer, plus the target's brittleness |
 | Fall | `drop` | the brittleness, plus 1 at 25 kg or more |
-| Load | `put` into a container | contents (each its mass, whether or not it can break) over its bearing (its own mass times 1 for loose, 2 for glass, 4 for clay and cloth, 6 for bone, 8 for other, 10 for wood, 20 for stone and metal) move it 1, 2 or 3 steps at over 1, 2 and 4 times the bearing |
-| Wear | each `hit` or `mend` with a tool | 1 step every 1 (loose), 3 (cloth), 4 (glass, clay), 6 (bone), 8 (wood), 10 (other) or 20 (stone, metal) uses |
+| Load | `put` into a container | contents (each its mass, whether or not it can break) over its bearing (its own mass times 1 for loose, 2 for glass, 4 for clay and cloth, 6 for bone, 8 for generic, 10 for wood, 20 for stone and metal) move it 1, 2 or 3 steps at over 1, 2 and 4 times the bearing |
+| Wear | each `hit` or `mend` with a tool | 1 step every 1 (loose), 3 (cloth), 4 (glass, clay), 6 (bone), 8 (wood), 10 (generic) or 20 (stone, metal) uses |
 
 Brittleness is 3 for glass and loose matter, 2 for clay, 1 for bone, else 0. Hardness ranks
-loose and cloth 0, wood and other 1, bone and clay 2, glass 3, stone and metal 4. These numbers
+loose and cloth 0, wood and generic 1, bone and clay 2, glass 3, stone and metal 4. These numbers
 are decisions (#1956): a 3 kg iron hammer cracks a wooden door in one blow and breaks it in two.
 A dropped glass breaks, a dropped clay cup cracks, and wood and metal survive a fall.
 `blowSteps`, `fallSteps` and `loadSteps` are exported.
@@ -43,7 +43,7 @@ A dropped glass breaks, a dropped clay cup cracks, and wood and metal survive a 
 
 A broken thing leaves the world. Its pieces lie where it was, and what it held spills loose
 there. Its bars go, any chain, nail or lock tying it to another thing is broken, so the other
-thing is free, and its claim passes to the pieces. By kind:
+thing is free, and its claim passes to the pieces. The defaults give these pieces.
 
 | Kind | Pieces | Heap |
 | --- | --- | --- |
@@ -52,7 +52,7 @@ thing is free, and its claim passes to the pieces. By kind:
 | clay | 3 sherds | grit, 10% |
 | stone | 2 chunks | rubble, 20% |
 | bone | 2 pieces | splinters, 10% |
-| metal, cloth, other | 2 pieces (scraps for cloth) | none |
+| metal, cloth, generic | 2 pieces (scraps for cloth) | none |
 | loose | none | all of it, in one heap |
 
 Masses are whole grams, and the remainder goes to the first piece, so the pieces' masses add up
@@ -79,15 +79,15 @@ other, under the archetype `clockgrove.piece`, which goes anywhere.
 | --- | --- | --- |
 | `hit` | `toolId`, `targetId` | a blow on a thing in reach with a carried tool; on a visitor only where harm is allowed |
 | `mend` | `targetId`, `materialId`, `toolId` | mends a marked or cracked thing to `whole`, with a mended mark |
-| `bar` | `objectId`, `targetId` | lays a rigid thing (not loose or cloth, at least `armful`) across a container or a thing that opens |
+| `bar` | `objectId`, `targetId` | lays a rigid thing (at least `armful`) across a container or a thing that opens |
 | `claim` | `objectId` | claims an unclaimed thing in reach |
 | `allow` | `objectId`, `personId` | the claimer lets that visitor damage it |
 | `restore` | `objectId` (pack id or name) | the starter puts a broken thing, or a fallen [part](structures.md), back |
 
 Mending takes three things:
-- **Material:** a thing of the same kind in reach, not loose matter, holding nothing (else `not-empty`) and tied to nothing (else `fastened`). It is used up, and its mass joins the mended thing.
-- **Tool:** a carried tool that is not loose or cloth.
-- **Know-how:** the body fact `mends` must list the kind.
+- **Material:** a thing in reach whose material the target's `mendedBy` permits, holding nothing (else `not-empty`) and tied to nothing (else `fastened`). It is used up, and its mass joins the mended thing.
+- **Tool:** a carried tool with positive hardness.
+- **Know-how:** the body fact `mends` must list the target material's repair skill.
 
 A mend also repairs a pack's own mark and its cause: the thing no longer bears it, and the next
 strike marks it again. Whether it was opened or used up stays.

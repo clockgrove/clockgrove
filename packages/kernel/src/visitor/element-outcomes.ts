@@ -2,9 +2,11 @@ import {
   type ElementChange,
   findEntity,
   type MaterialExposure,
+  pourRules,
   type VisitorElementFact,
   type WorldState,
 } from "@clockgrove/domain";
+import { soaksIn } from "../elements.js";
 
 /** The subject as a sentence names it: `initial` where the sentence begins with it. */
 type Named = (initial?: boolean) => string;
@@ -33,10 +35,11 @@ export function elementOutcomes(
   const results: Result[] = [];
   const measures = (amount: number, substance: string) =>
     `${amount} ${amount === 1 ? "measure" : "measures"} of ${substance}`;
+  const pours = pourRules(now);
   const spill = (subject: string, amount: number, substance: string, ground: boolean) => {
     results.push({
       subject,
-      splash: substance !== "grain",
+      splash: soaksIn(pours[substance]!),
       words: (name) =>
         ground
           ? `${measures(amount, substance)} spilled from ${name()} onto the ground.`

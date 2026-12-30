@@ -139,16 +139,14 @@ export function decideVisitorElement(
           },
   };
   const step = actOnElements(worldElementRules(elements), elements, scene, fact.act);
-  // Check the actual effect: filling a vessel, spilling another liquid or
-  // pouring on a sealed fire is not an extinguishing act.
+  // The consent exception applies only when the pour actually puts out the fire.
   if (
     target &&
     !(
       action.kind === "pour" &&
       step.ok &&
       step.changes.some(
-        (change) =>
-          change.kind === "put-out" && change.objectId === target.objectId && change.by === "water",
+        (change) => change.kind === "put-out" && change.objectId === target.objectId,
       )
     )
   ) {

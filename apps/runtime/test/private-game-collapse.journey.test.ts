@@ -34,7 +34,7 @@ const FACTS = [
   fact("beacon.glass", "mass", 200),
   fact("beacon.glass", "material", "glass"),
   fact("beacon.hammer", "mass", 3000),
-  fact("beacon.hammer", "material", "ash and iron"),
+  fact("beacon.hammer", "material", "iron"),
 ];
 const structure = [
   { id: "beacon.desk", part: "post", bears: 50000 },

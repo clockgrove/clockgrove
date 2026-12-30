@@ -40,7 +40,9 @@ it, first settles the needs of whoever it uncovered.
 
 ## State and causes
 
-Pack facts and the physics of things made in play supply mass and material. The rules for
+Pack facts and the physics of things made in play supply mass and material id.
+The same material table governs damage, rigidity, repair and the pieces a break leaves.
+Each piece retains that id and its pack surface. The rules for
 [wear and pieces](../../simulator/docs/breakage.md) and [settling](../../simulator/docs/structures.md)
 are shared with the private engine. A living thing records its latest cause on the entity. Each
 change cites the visitor event and persona. Only a break allocates pieces, at the live mass, with

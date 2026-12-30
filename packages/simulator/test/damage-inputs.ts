@@ -35,7 +35,7 @@ const CHAIR_FACTS: PlainFactRecord[] = [
   fact("beacon.glass", "mass", 200),
   fact("beacon.glass", "material", "glass"),
   fact("beacon.hammer", "mass", 3000),
-  fact("beacon.hammer", "material", "ash and iron"),
+  fact("beacon.hammer", "material", "iron"),
   fact("visitor", "mends", ["wood"]),
 ];
 
@@ -77,7 +77,7 @@ const FACTS: PlainFactRecord[] = [
     { subject: full(id), fact: "material", status: "confirmed", value: "oak" } as const,
   ]),
   { subject: "beacon.hammer", fact: "mass", status: "confirmed", value: 3000 },
-  { subject: "beacon.hammer", fact: "material", status: "confirmed", value: "ash and iron" },
+  { subject: "beacon.hammer", fact: "material", status: "confirmed", value: "iron" },
 ];
 
 export async function buildingSource(mode: "living" | "turn" = "living") {

@@ -92,7 +92,7 @@ async function crossing(gapMm: number) {
     ["beacon.glass", "mass", 1],
     [hall, "ground", "road"],
     [hammer, "mass", 3000],
-    [hammer, "material", "ash and iron"],
+    [hammer, "material", "iron"],
     [hammer, "serves", "lead"],
     ["beacon.keeper-kind", "hands", 0],
     ["beacon.keeper-kind", "led", "comes"],

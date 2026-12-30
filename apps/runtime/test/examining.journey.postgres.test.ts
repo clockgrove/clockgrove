@@ -19,7 +19,7 @@ const fact = (subject: string, name: string, value: unknown, secret?: true) => (
 const FACTS = [
   fact("beacon.axe-01", "condition", "newly ground"),
   fact("beacon.axe-01", "mass", 1800),
-  fact("beacon.axe-01", "material", "ash and iron"),
+  fact("beacon.axe-01", "material", "iron"),
   fact("beacon.axe-01", "script", "harbour hand"),
   fact("beacon.axe-01", "writing", "Property of the light"),
   fact("beacon.chair", "condition", "hollow", true),
@@ -125,10 +125,10 @@ it.concurrent("tells the same plain facts in a town and in a private world of it
   const axe = {
     targetId: "beacon.axe-01",
     name: "Axe",
-    text: "A sharp axe with a red head. It has some weight to it. It is made of ash and iron. It is newly ground. It reads: “Property of the light”",
+    text: "A sharp axe with a red head. It has some weight to it. It is made of iron. It is newly ground. It reads: “Property of the light”",
     facts: [
       HEFT,
-      learned("material", "It is made of ash and iron."),
+      learned("material", "It is made of iron."),
       learned("condition", "It is newly ground."),
       learned("writing", "It reads: “Property of the light”", ["sight"]),
     ],
@@ -174,10 +174,10 @@ it.concurrent("tells the same plain facts in a town and in a private world of it
     inHand: {
       targetId: "beacon.axe-01",
       name: "Axe",
-      text: "It has some weight to it. It is made of ash and iron. It is newly ground.",
+      text: "It has some weight to it. It is made of iron. It is newly ground.",
       facts: [
         HEFT,
-        learned("material", "It is made of ash and iron.", ["touch"]),
+        learned("material", "It is made of iron.", ["touch"]),
         learned("condition", "It is newly ground.", ["touch"]),
       ],
     },

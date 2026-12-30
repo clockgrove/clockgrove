@@ -5,6 +5,7 @@ import {
   type AmountLoss,
   type Holder,
   isBorne,
+  materialRules,
   type PhysicsState,
   personaHolder,
   spillContents,
@@ -19,6 +20,7 @@ import { ashUseDenial } from "./ash.js";
 import { sealed } from "./damage-matter.js";
 import { knowHowDenial } from "./know-how.js";
 import type { VisitorSenses } from "./knowledge.js";
+import { type CarryingMap, visitorFact } from "./loads.js";
 import type { ObjectUse, VisitorMap } from "./map.js";
 import { consentDenial } from "./owning.js";
 import type { MobilityState } from "./possessions.js";
@@ -57,11 +59,13 @@ export interface RecordedUse {
   readonly toolLost?: AmountLoss;
 }
 
-function hardness(material: string) {
-  return material === "steel" ? 2 : material === "glass" ? 0 : 1;
+function hardness(material: string, amounts: VisitorMap["amounts"]) {
+  const rules = materialRules(material, amounts);
+  return rules.strikeHardness ?? rules.hardness;
 }
 
 function settle(
+  amounts: VisitorMap["amounts"],
   use: ObjectUse,
   tool: PhysicsState,
   target: PhysicsState,
@@ -73,7 +77,10 @@ function settle(
   // Gameplay bands and force grades are defined in docs/protocols/visitor-anchors.md.
   const weight = tool.mass < 250 ? 1 : tool.mass < 750 ? 2 : 3;
   const force =
-    weight + hardness(tool.material) - hardness(target.material) - (use === "pry" ? 1 : 0);
+    weight +
+    hardness(tool.material, amounts) -
+    hardness(target.material, amounts) -
+    (use === "pry" ? 1 : 0);
   const mark = force >= 3 ? 3 : force >= 2 ? 2 : 1;
   const broken = target.breakable && force >= 3;
   if (previous?.mark && previous.mark >= mark && !broken)
@@ -151,7 +158,7 @@ export function replayVisitorUse(state: WorldState, transition: RecordedUse): Wo
 }
 
 export function visitorUseLimit(
-  policy: VisitorMap,
+  policy: CarryingMap,
   current: MobilityState,
   visitor: {
     readonly personaId: WorldPersonaId;
@@ -253,7 +260,18 @@ export function visitorUseLimit(
   if (lacking) return lacking;
   if ((use === "strike" || use === "pry") && targetPolicy.protected)
     return refuse("state-condition", "That condition is final.");
-  const settled = settle(use, tool.physics, target.physics, target.useCondition, eventId);
+  const contact = (id: ObjectId, physics: PhysicsState) => {
+    const material = visitorFact(policy, id, "material");
+    return typeof material === "string" ? { ...physics, material } : physics;
+  };
+  const settled = settle(
+    policy.amounts,
+    use,
+    contact(toolId, tool.physics),
+    contact(targetId, target.physics),
+    target.useCondition,
+    eventId,
+  );
   const lost = useTakes(policy, use, target);
   const { condition, grade } = settled;
   const transition: VisitorUseTransition = {

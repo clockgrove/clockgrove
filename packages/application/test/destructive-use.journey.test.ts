@@ -44,7 +44,7 @@ it("asks before a flame sets unmarked wood alight", async () => {
   const source = await chairSource({ fire: true }, [
     { subject: objectId, fact: "heat", status: "confirmed", value: "burning" },
   ]);
-  source.manifest.elementClasses = ["ash and iron", "pine"].map((material) => ({
+  source.manifest.elementClasses = ["iron", "pine"].map((material) => ({
     material,
     class: "wood",
     status: "confirmed",

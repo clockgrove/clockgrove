@@ -1,12 +1,17 @@
 // package-export: *
 
 import {
+  type AmountsPolicy,
   type ElementChange,
   type ElementClass,
   type Elements,
   type Heat,
+  hasMaterial,
   type MaterialExposure,
+  materialRules,
   type Pourable,
+  type PourRules,
+  pourRules,
   spill,
   type ThingElements,
   FACT_WETNESS as WET,
@@ -37,11 +42,14 @@ export function ashMass(grams: number) {
   return Math.max(1, Math.floor(grams / ASH_PARTS));
 }
 
-const LIQUIDS: readonly Pourable[] = ["water", "oil"];
+export function soaksIn(pour: PourRules) {
+  return pour.wets || pour.burns;
+}
 
 /** What the pack says of its things and places, fixed for the game. */
 export interface ElementRules {
   readonly fire: boolean;
+  readonly pours: Readonly<Record<string, PourRules>>;
   /** Tracked things in policy order. */
   readonly tracked: readonly string[];
   readonly materials: ReadonlyMap<string, ElementClass>;
@@ -84,7 +92,9 @@ function value(facts: readonly ElementFact[], subject: string, fact: string) {
  */
 export function elementRules(
   policy: {
-    readonly entities: readonly { readonly id: string }[];
+    readonly entities: readonly { readonly id: string; readonly material?: string }[];
+    readonly useDefaults?: boolean;
+    readonly amounts?: AmountsPolicy;
     readonly facts?: readonly ElementFact[];
     readonly elementClasses?: readonly {
       readonly material: string;
@@ -96,11 +106,13 @@ export function elementRules(
   fireproof: Iterable<string> = [],
 ): ElementRules | undefined {
   const facts = policy.facts ?? [];
-  if (!facts.length) return;
+  if (!facts.length && !policy.useDefaults && !policy.amounts?.materials?.length) return;
   const fire = policy.fire === true;
   const classes = new Map(
     (policy.elementClasses ?? []).map((entry) => [entry.material, entry.class] as const),
   );
+  for (const { id } of policy.amounts?.materials ?? [])
+    classes.set(id, materialRules(id, policy.amounts).element);
   const sealing = (...names: string[]) =>
     new Set(
       facts.flatMap(({ subject, fact, status }) =>
@@ -122,10 +134,18 @@ export function elementRules(
   const declared = new Set<string>();
   const things: Record<string, ThingElements> = {};
   const tracked: string[] = [];
-  for (const { id } of policy.entities) {
+  for (const { id, material: physical } of policy.entities) {
     if (bodies.has(id)) continue;
-    const material = value(facts, id, "material");
-    const kind = typeof material === "string" ? classes.get(material) : undefined;
+    const material =
+      value(facts, id, "material") ??
+      (policy.useDefaults || policy.amounts?.materials?.length ? physical : undefined);
+    const kind =
+      typeof material === "string"
+        ? (classes.get(material) ??
+          (policy.useDefaults && hasMaterial(material)
+            ? materialRules(material).element
+            : undefined))
+        : undefined;
     const holds = value(facts, id, "capacity");
     const wetness = value(facts, id, "wetness") as Wetness | undefined;
     let heat = value(facts, id, "heat") as Heat | undefined;
@@ -155,6 +175,7 @@ export function elementRules(
     );
   return {
     fire,
+    pours: pourRules(policy.amounts),
     tracked,
     materials,
     capacity,
@@ -313,7 +334,7 @@ function putOut(
   rules: ElementRules,
   draft: Draft,
   id: string,
-  by: "water" | "rain",
+  by: string,
   changes: ElementChange[],
 ) {
   // A fire the author sealed never goes out.
@@ -345,6 +366,7 @@ function scorch(
 
 /** Empty a holder onto the ground at `spaceId`, on record. */
 function empty(
+  rules: ElementRules,
   draft: Draft,
   spilled: Elements["spilled"][number][],
   changes: ElementChange[],
@@ -354,7 +376,7 @@ function empty(
   const { holds, amount, ...rest } = draft[id]!;
   draft[id] = rest;
   if (!holds || !amount) return;
-  const soaked = LIQUIDS.includes(holds);
+  const soaked = soaksIn(rules.pours[holds]!);
   changes.push({
     kind: "spilled",
     from: id,
@@ -380,7 +402,7 @@ function breakApart(
     const at = where.get(id);
     const place = at ?? was.get(id);
     if (draft[id]!.holds && place && (!at || broken.has(id)))
-      empty(draft, spilled, changes, id, place.spaceId);
+      empty(rules, draft, spilled, changes, id, place.spaceId);
   }
   // Pieces start as wet, as hot and as far burned as the thing was.
   for (const [piece, whole] of pieces) {
@@ -503,7 +525,8 @@ export function stepElements(
     }
     if (left > 0) {
       const onto = act.into !== undefined && room === undefined ? act.into : "ground";
-      const soaked = LIQUIDS.includes(substance);
+      const pour = rules.pours[substance]!;
+      const soaked = soaksIn(pour);
       // Where the thing was when poured on: a character may carry it off in the same turn.
       const spaceId = world.was.get(onto)?.spaceId ?? act.spaceId;
       changes.push({
@@ -516,9 +539,16 @@ export function stepElements(
         soaked,
       });
       spill(spilled, spaceId, substance, left);
-      if (onto !== "ground" && substance === "water") {
-        const was = burning(draft[onto]);
-        if (wetter(rules, draft, onto, "soak") && was) putOut(rules, draft, onto, "water", changes);
+      if (onto !== "ground") {
+        if (pour.wets) wetter(rules, draft, onto, "soak");
+        if (burning(draft[onto])) {
+          if (pour.extinguishes) putOut(rules, draft, onto, substance, changes);
+          else if (pour.burns && !rules.sealed.heat.has(onto)) {
+            if (world.fireWithheld?.(onto, world.actor) || upheld(onto, world.actor))
+              return { ok: false, code: "upholds" };
+            draft[onto] = { ...draft[onto]!, burnt: 0 };
+          }
+        }
       }
     }
   }
@@ -666,7 +696,7 @@ export function stepElements(
       objectId: id,
       ...(grams !== undefined && { ashGrams: ash!, goneGrams: grams - ash! }),
     });
-    empty(draft, spilled, changes, id, where.get(id)!.spaceId);
+    empty(rules, draft, spilled, changes, id, where.get(id)!.spaceId);
   }
   return {
     ok: true,
