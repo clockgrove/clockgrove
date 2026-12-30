@@ -14,6 +14,7 @@ import { PostgreSqlArtifactStore, PostgreSqlBranchTimelines } from "@clockgrove/
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it } from "vitest";
 import { decodeBrowserScope, WorldClient } from "../../../packages/client/src/index.js";
+import { runtimeBindingManifest } from "../src/cloudflare-entry.js";
 import { handleWorldMcpRequest } from "../src/world-mcp-server.js";
 import { advanceCommand, withClient } from "./world-fixture.js";
 import { fixtureArchiveAgeSql } from "./world-owner/archive-age.js";
@@ -249,12 +250,13 @@ it("reopens a recorded choice without changing or notifying live play", async ()
           await owner.sql(
             `UPDATE clockgrove.timelines SET copy_active_at=now()-interval '8 days' WHERE timeline_id='${idle.timelineId}'`,
           );
-          await fork("after-idle");
+          await owner.reconcileDispatches(runtimeBindingManifest.crons.snapshots);
           expect(
             await owner.sql(
               `SELECT state FROM clockgrove.timelines WHERE timeline_id='${idle.timelineId}'`,
             ),
           ).toBe("archived");
+          await fork("after-idle");
         } finally {
           await mcp.client.close();
         }

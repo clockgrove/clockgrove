@@ -5,6 +5,7 @@
 - `command_receipt` requires `runtime:world-inspect` and causal inspector privacy.
 - `model_call_search` audits [Talk/background searches](../runs.md#inspector-api).
 - `run_receipt`, `run_search` provide audited, rate-limited [run inspection](../runs.md#inspector-api) with participant-only payloads.
+- `world_copy_point` takes the live scope, `version: 1` and your own `commandId` to locate a public act without inspector access.
 - `world_fork` opens a [copy](../timelines.md#opening-an-earlier-point) with the live scope, `version: 1`, `forkRequestId` and `journalPosition` from `world_journal`. Use the returned scope to play. `world_close_copy` takes the live scope, `version: 1` and `branchTimelineId`.
 - `world_journal` (audited, rate-limited), `runtime_state` (redacted, RLS) require `runtime:world-inspect` and `operator_evidence`.
 - `event_why` explains events/commands/schedules via public decision evidence.

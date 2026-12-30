@@ -211,6 +211,7 @@ const operationSchemas: Record<WorldMcpOperationTool, JsonSchemaType> = {
   }),
   changeset_prepare: envelope(operationScope),
   changeset_apply: envelope(operationScope),
+  world_copy_point: envelope({ ...scoped, commandId: id }),
   world_fork: envelope({
     ...scoped,
     forkRequestId: id,
@@ -245,6 +246,8 @@ const operationSchemas: Record<WorldMcpOperationTool, JsonSchemaType> = {
 const operationDescriptions: Partial<Record<WorldMcpOperationTool, string>> = {
   changeset_prepare: "Placeholder: unavailable until Wave 7; always refuses without mutation.",
   changeset_apply: "Placeholder: unavailable until Wave 7; always refuses without mutation.",
+  world_copy_point:
+    "Find the journalPosition of your own public command in the live place by commandId.",
   world_fork:
     "Open a playable copy from the live scope and a world_journal entry's journalPosition. Retry with the same forkRequestId. Returns the copy scope.",
   world_close_copy:
@@ -368,7 +371,9 @@ export async function handleWorldMcpRequest(
             ),
             annotations: {
               readOnlyHint:
-                name !== "runtime_action" && name !== "play_remove" && !name.startsWith("world_"),
+                name !== "runtime_action" &&
+                name !== "play_remove" &&
+                (!name.startsWith("world_") || name === "world_copy_point"),
             },
             ...(operationDescriptions[name] && { description: operationDescriptions[name] }),
           },

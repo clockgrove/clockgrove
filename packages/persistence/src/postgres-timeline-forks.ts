@@ -165,6 +165,29 @@ export class PostgreSqlTimelineForks {
     return this.create(authorize(context, decodeForkRequest(request)), options);
   }
 
+  /** An owner without inspector access can locate their own act by its command receipt. */
+  async copyPoint(context: TrustedExecutionContext, commandId: string): Promise<string> {
+    return withClientTransaction(this.client, { authorization: context }, async () => {
+      const { rows } = await this.client.query(
+        `SELECT journal_position::text AS position FROM clockgrove.events
+         WHERE (tenant_id,world_id,timeline_id,space_id,command_id,principal_id)=($1,$2,$3,$4,$6,$7)
+           AND privacy_class='public_scene' AND clockgrove.fork_point_owner($1,$2,$3,$4,$5)
+         ORDER BY journal_position LIMIT 1`,
+        [
+          context.tenantId,
+          context.worldId,
+          context.timelineId,
+          context.spaceId,
+          context.worldMembershipId,
+          commandId,
+          context.principalId,
+        ],
+      );
+      if (!rows.length) throw new AuthorizationRefusedError("owner command unavailable");
+      return (rows[0] as { position: string }).position;
+    });
+  }
+
   /** The owner gets an address only. The cut and its private evidence stay inside storage. */
   async openCopy(context: TrustedExecutionContext, request: ForkRequest) {
     const fork = authorize(context, decodeForkRequest(request), true);

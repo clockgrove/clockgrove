@@ -356,6 +356,7 @@ function settlementResult(
 }
 
 type ObservationEndpoint =
+  | "/v1/runtime/previews/point"
   | "/v1/runtime/previews/close"
   | "/v1/runtime/previews/fork"
   | "/v1/runtime/residents/beliefs"
@@ -930,6 +931,30 @@ export class WorldClient {
         throw new ApiRefusal(503, undefined, trace.traceId);
       }
     });
+  }
+
+  /** Find your own public act without inspector access. */
+  copyPoint(
+    credential: CredentialProvider,
+    request: BrowserScope & { readonly commandId: string },
+    signal: AbortSignal,
+    options?: TraceOptions,
+  ): Traced<string> {
+    return traceCall<string>(options, (trace) =>
+      this.read(
+        "/v1/runtime/previews/point",
+        credential,
+        { ...request, version: 1 },
+        signal,
+        (body) => {
+          const { journalPosition } = decodeRecord(body, "copy point");
+          if (typeof journalPosition !== "string" || !/^[1-9][0-9]{0,18}$/u.test(journalPosition))
+            throw new Error("invalid position");
+          return journalPosition;
+        },
+        trace,
+      ),
+    );
   }
 
   /** Open a playable branch at a visible live journal position. Retry with the same forkRequestId. */

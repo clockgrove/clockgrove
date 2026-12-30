@@ -9,6 +9,8 @@
 
 A **scene** projects one timeline’s space via snapshot and ordered patches. Only the world grants visibility. Say, Influence and viewed-space commands use HTTP. Send UTF-8 JSON text frames. Diagnostic correlation IDs reject outer whitespace.
 
+Use `WorldClient.copyPoint` with the live scope and your own `commandId` to get its
+first public journal position. This also works for private starters without inspection rights.
 To view a [historical fork](timelines.md#opening-an-earlier-point), pass the scope
 returned by `WorldClient.forkAt` to a new connection. The live socket keeps its original scope.
 Use the live scope and the returned `timelineId` as `branchTimelineId` in

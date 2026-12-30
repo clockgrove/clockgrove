@@ -1,6 +1,6 @@
 import { decodeRuntimeActionInput, decodeRuntimeStateInput } from "./inspector.js";
 import { decodePrivateWorldBody } from "./private-worlds.js";
-import { closeCopyInput, historicalFork } from "./world-copy.js";
+import { closeCopyInput, copyPointInput, historicalFork } from "./world-copy.js";
 import {
   WORLD_MCP_READ_MAX_ARGUMENT_BYTES,
   type WorldMcpReadApplication,
@@ -11,6 +11,7 @@ export const WORLD_MCP_OPERATION_TOOLS = [
   "runtime_action",
   "changeset_prepare",
   "changeset_apply",
+  "world_copy_point",
   "world_fork",
   "world_close_copy",
   "world_start",
@@ -19,6 +20,13 @@ export const WORLD_MCP_OPERATION_TOOLS = [
   "play_remove",
 ] as const;
 /** A private world's tools, each by the route that does it. */
+const COPY_TOOLS = {
+  world_copy_point: { path: "/v1/runtime/previews/point", decode: copyPointInput },
+  world_fork: { path: "/v1/runtime/previews/fork", decode: historicalFork },
+  world_close_copy: { path: "/v1/runtime/previews/close", decode: closeCopyInput },
+} as const;
+const copyTool = (name: WorldMcpOperationTool) =>
+  Object.hasOwn(COPY_TOOLS, name) ? COPY_TOOLS[name as keyof typeof COPY_TOOLS] : undefined;
 const PRIVATE_WORLD_TOOLS = {
   world_start: "start",
   world_enter: "enter",
@@ -66,16 +74,14 @@ export async function operateWorldMcpTool(
       throw new Error("unknown tool");
     name = input.name as WorldMcpOperationTool;
     const action = privateWorldTool(name);
-    const decode = (value: unknown): unknown =>
-      name === "world_fork"
-        ? historicalFork(value)
-        : name === "world_close_copy"
-          ? closeCopyInput(value)
-          : action
-            ? decodePrivateWorldBody(action, value)
-            : name === "runtime_action"
-              ? decodeRuntimeActionInput(value)
-              : decodeRuntimeStateInput(value);
+    const decode =
+      copyTool(name)?.decode ??
+      ((value: unknown): unknown =>
+        action
+          ? decodePrivateWorldBody(action, value)
+          : name === "runtime_action"
+            ? decodeRuntimeActionInput(value)
+            : decodeRuntimeStateInput(value));
     decode(input.arguments);
     body = JSON.stringify(input.arguments);
     if (
@@ -94,15 +100,12 @@ export async function operateWorldMcpTool(
   try {
     const action = privateWorldTool(name);
     const path =
-      name === "world_fork"
-        ? "/v1/runtime/previews/fork"
-        : name === "world_close_copy"
-          ? "/v1/runtime/previews/close"
-          : action
-            ? `/v1/runtime/private-worlds/${action}`
-            : name === "runtime_state"
-              ? "/v1/runtime/runtime-state"
-              : "/v1/runtime/actions";
+      copyTool(name)?.path ??
+      (action
+        ? `/v1/runtime/private-worlds/${action}`
+        : name === "runtime_state"
+          ? "/v1/runtime/runtime-state"
+          : "/v1/runtime/actions");
     const response = await application.fetch(
       new Request(`https://world-mcp.internal${path}`, {
         method: "POST",
