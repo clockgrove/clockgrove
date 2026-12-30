@@ -1,7 +1,9 @@
 # Resident rounds
 
 A living world's visitor policy can give a character a walk and things to do along the way.
-Set the clock policy's `time` to `play`. Set `livingOnly` and `carrying` to true and declare [mobility](visitor-policy/mobility.md).
+Rounds follow the world clock. With `own` they continue while players are away.
+With `play` they advance with acts. An `either` pack uses the clock chosen at the start.
+Set `livingOnly` and `carrying` to true and declare [mobility](visitor-policy/mobility.md).
 Add `residentRounds` beside `entities`. Here a courier takes a pin to the pier, leaves it
 for a loose bell and brings the bell home. The courier also tries to hand a letter to the keeper.
 
@@ -29,7 +31,7 @@ for a loose bell and brings the bell home. The courier also tries to hand a lett
 
 Declare one round per participating character, placed at `startSpaceId` with needs or
 a conversation mode. Each step is due one `intervalMs` after the previous one, starting
-one interval into play. Give a positive safe integer in world milliseconds. Name exits
+at world time `intervalMs` or immediately if the clock already reached it. Give a positive safe integer in world milliseconds. Name exits
 from the room reached so far. A walk runs once unless `repeat` is true, which requires
 a route back to the start.
 

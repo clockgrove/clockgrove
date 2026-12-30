@@ -140,7 +140,7 @@ export function publicVisitorInventory(
 
 /** A recorded change of who holds a thing, or of the space things and people are in. */
 export interface MobilityPayload extends RecordedActs {
-  readonly dropWatchers?: readonly ObjectId[];
+  readonly dropWatchers?: readonly { actorId: ObjectId; intervalMs: number }[];
   readonly keptPromise?: true;
   readonly leftOnDeparture?: true;
   readonly acceptedGiftId?: string;
@@ -625,7 +625,7 @@ export function moveThing(
               round.startSpaceId === act.spaceId &&
               payload.witnesses.includes(round.actorId as ObjectId),
           )
-          .map((round) => round.actorId as ObjectId)
+          .map(({ actorId, intervalMs }) => ({ actorId: actorId as ObjectId, intervalMs }))
       : undefined;
   const seenBy = recallWitnesses(act.policy, act.current, act, action, mayStart);
   const seenInside: [string, readonly string[]][] = [];

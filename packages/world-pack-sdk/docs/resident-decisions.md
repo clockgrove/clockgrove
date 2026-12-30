@@ -1,7 +1,7 @@
 # Resident decisions
 
-This is the pack declaration for a living resident's responses. Use a
-clock with `time` set to `play` and add this field beside
+This is the pack declaration for a living resident's responses. It works with `own`,
+`play` and `either` clocks. Elapsed time alone never triggers a response. Add this field beside
 `entities` in a visitor policy with `livingOnly` set to true.
 
 ```json

@@ -1,6 +1,6 @@
 # Resident rounds
 
-In play time, [rounds](../../world-pack-sdk/docs/resident-rounds.md) follow orders
+On either clock, [rounds](../../world-pack-sdk/docs/resident-rounds.md) follow orders
 and searches in resident id order. Locally blocked walks retry the named exit next
 interval. A refusal records when to retry, without keeping the place awake.
 Later advances check that cadence without recording repeated refusals.
