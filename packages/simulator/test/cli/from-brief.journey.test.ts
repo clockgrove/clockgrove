@@ -48,6 +48,12 @@ it("generates byte-identical fixture source and artifacts with exact ordered que
   expect(await readFile(secondArtifact)).toEqual(await readFile(firstArtifact));
   const manifest = JSON.parse(await readFile(join(first, "manifest.json"), "utf8"));
   expect(manifest.assets).toEqual([]);
+  const behavior = manifest.policies.find(({ id }: { id: string }) => id === "brief.behavior");
+  expect(
+    decodeResource(await readFile(join(first, "resources", behavior.path)), behavior.path),
+  ).toMatchObject({
+    policy: { environment: { phases: [{ drying: true, morning: true }] } },
+  });
   expect(manifest.capabilities).toEqual([
     {
       id: "brief.travel",

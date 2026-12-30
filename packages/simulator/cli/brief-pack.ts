@@ -68,7 +68,7 @@ export const briefWellbeing = {
     dayLengthMs: 86400000n,
     discomfortThreshold: 6000,
     wetThreshold: 3000,
-    phases: [{ name: "day", lightBand: "bright", startMs: 0n }],
+    phases: [{ name: "day", lightBand: "bright", startMs: 0n, drying: true, morning: true }],
     weatherSegments: [{ durationMs: 86400000n, rainIntensity: 0, temperatureBand: "mild" }],
   },
   wellbeing: {

@@ -50,7 +50,7 @@ function conditions(
       fact: "light",
       value: lightBand,
       words: words ? `You are ${words}.` : `It is ${phase}. The light is ${lightBand}.`,
-      values: [...new Set(environment?.phases.map((item) => item.lightBand) ?? [lightBand])],
+      values: [...new Set(environment?.phases?.map((item) => item.lightBand) ?? [lightBand])],
     });
   }
 
