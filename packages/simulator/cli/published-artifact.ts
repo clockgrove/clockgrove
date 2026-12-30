@@ -1,6 +1,10 @@
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { withholdMedia } from "@clockgrove/world-pack-sdk";
+import {
+  BEHAVIOR_POLICY_TYPE,
+  VISITOR_POLICY_TYPE,
+  withholdMedia,
+} from "@clockgrove/world-pack-sdk";
 import { decodeCanonicalBytes } from "../src/canonical-decode.js";
 import { encodePackArtifact, readPackArtifact } from "./artifact.js";
 
@@ -15,9 +19,61 @@ function* strings(value: unknown, at: string): Generator<[string, string]> {
 }
 
 /**
+ * What a pack's documents keep from players, by document type: a word to say, help with a game, an
+ * account's question, pieces and beliefs held in private, a thing to find, a line to earn, and the
+ * words of media with no carried file. `withholdMedia` has already left out the others.
+ */
+const HIDDEN: Readonly<Record<string, readonly RegExp[]>> = {
+  manifest: [/^facts\[\d+\]\.secret$/u],
+  [VISITOR_POLICY_TYPE]: [
+    /^(game\.)?fastenings\[\d+\]\.word$/u,
+    /^(games\[\d+\]|game)\.(hints|walkthroughHints|question)$/u,
+    /^games\[\d+\]\.starts\.(initial|late\.reserved)\[\d+\]\.(beliefs|holding)$/u,
+    /^(game\.)?holdings\[\d+\]\.pieces$/u,
+    /^entities\[\d+\]\.(discoverBy|group|manner\.knew|manner\.promise\.kept)$/u,
+    /^entities\[\d+\]\.media\.(transcript|description)$/u,
+    /^game\.characters\[\d+\]\.(persona|knew|knows)$/u,
+  ],
+  [BEHAVIOR_POLICY_TYPE]: [
+    /^policy\.stances\.characters\[\d+\]\.subjects\[\d+\]\.line$/u,
+    /^policy\.stances\.subjects\[\d+\]\.facts\[\d+\]\.claims\[\d+\]\.true$/u,
+  ],
+};
+
+/** The path of every field of `value` that `hidden` names. */
+function* hiddenFields(value: unknown, hidden: readonly RegExp[], at = ""): Generator<string> {
+  if (hidden.some((one) => one.test(at))) yield at;
+  else if (typeof value === "object" && value !== null)
+    for (const [key, item] of Object.entries(value))
+      yield* hiddenFields(
+        item,
+        hidden,
+        Array.isArray(value) ? `${at}[${key}]` : at ? `${at}.${key}` : key,
+      );
+}
+
+/** Refuses a pack with anything `HIDDEN`: everyone who opens the page could read it. */
+function refuseHidden(manifest: Uint8Array, resources: Readonly<Record<string, Uint8Array>>) {
+  const found: string[] = [];
+  for (const [name, bytes] of [
+    ["manifest.json", manifest] as const,
+    ...Object.entries(resources),
+  ]) {
+    const document = JSON.parse(new TextDecoder().decode(bytes));
+    const hidden = HIDDEN[bytes === manifest ? "manifest" : document?.type];
+    if (hidden) for (const field of hiddenFields(document, hidden)) found.push(`${name}.${field}`);
+  }
+  if (found.length)
+    throw new Error(
+      `A published copy would give away what this pack hides:\n${found.join("\n")}\nHost the world instead of publishing it.`,
+    );
+}
+
+/**
  * The artifact file a page publishes beside `sidecars`, its other pack files by name. For each
  * thing with a carried file it leaves out the file's name, its `assetId` and its words, and refuses
- * a pack that also tells one of them somewhere else, alone or inside another text. With no such thing the bytes are as they were.
+ * a pack that also tells one of them somewhere else, alone or inside another text, or that hides
+ * anything else. With no such thing the bytes are as they were.
  */
 function publishedArtifact(
   artifact: Uint8Array,
@@ -27,6 +83,7 @@ function publishedArtifact(
   if (!decoded.ok) throw new Error("Expected canonical built pack artifact bytes");
   const file = readPackArtifact(decoded.value);
   const { resources, withheld } = withholdMedia(file.resources);
+  refuseHidden(file.manifest, resources);
   if (withheld.length === 0) return artifact;
   const documents: [string, Uint8Array][] = [
     ["manifest.json", file.manifest],

@@ -1,7 +1,10 @@
 // test-tier: 1 (30s)
 // test-reason: Seeds a pack and asks a local HTTP endpoint for facts.
-// test-seconds: 3
-// test-claim: A refused build changes no files, and fact proposals resume only for skipped subjects.
+// test-seconds: 12
+// test-claim: A refused or interrupted build changes no files, and fact proposals resume only for skipped subjects.
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { watch } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
@@ -9,7 +12,7 @@ import { expect, it, onTestFinished } from "vitest";
 import { packBuildCommand } from "../../cli/commands/pack.js";
 import { buildPorts } from "../../cli/ports.js";
 import { writeAuthoredLighthouse } from "../fixtures/authored-lighthouse.js";
-import { temporaryDirectory } from "./helpers.js";
+import { REPO_ROOT, readEnvelope, spawnExecutable, temporaryDirectory } from "./helpers.js";
 
 async function lighthouse() {
   const scratch = await temporaryDirectory();
@@ -86,4 +89,44 @@ it("reports the remaining fact names and rebuilds a complete manifest without a 
   expect((await build("again")).result).toEqual(complete.result);
   expect(calls).toHaveLength(9);
   expect(await readFile(join(pack, "again"))).toEqual(await readFile(join(pack, "complete")));
+});
+
+it("leaves neither files nor directories of a text draft that fails its check or is interrupted", async () => {
+  const scratch = await temporaryDirectory();
+  onTestFinished(scratch.dispose);
+  const { calls } = JSON.parse(
+    await readFile(
+      join(REPO_ROOT, "packages/create-clockgrove/test/fixtures/text-world.json"),
+      "utf8",
+    ),
+  );
+  const [, { response: draft }, trap] = calls;
+  Object.assign(draft.policy.spaces[4], trap.response);
+  const brief = join(scratch.path, "draft.json");
+  const temporary = join(scratch.path, "tmp");
+  await writeFile(brief, JSON.stringify(draft));
+  await mkdir(temporary);
+  const args = ["pack", "from-text", "--brief", brief, "--out", join(scratch.path, "miss/x/y")];
+  const refused = await spawnExecutable(args, REPO_ROOT, { TMPDIR: temporary });
+  expect(readEnvelope(refused.stdout).refusal?.code).toBe("TRAP");
+  const left = async () => [await readdir(scratch.path), await readdir(temporary)];
+  expect(await left()).toEqual([["draft.json", "tmp"], []]);
+
+  const watcher = watch(temporary);
+  onTestFinished(() => watcher.close());
+  const staged = once(watcher, "change");
+  const child = spawn(
+    process.execPath,
+    [
+      ...["--import", join(REPO_ROOT, "packages/simulator/cli/typescript-hooks.mjs")],
+      join(REPO_ROOT, "packages/world-toolchain/src/clockgrove.mjs"),
+      ...args,
+    ],
+    { env: { ...process.env, TMPDIR: temporary }, stdio: "ignore" },
+  );
+  const exited = once(child, "exit");
+  await staged;
+  child.kill("SIGTERM");
+  expect(await exited).toEqual([143, null]);
+  expect(await left()).toEqual([["draft.json", "tmp"], []]);
 });

@@ -116,6 +116,13 @@ file's name, `assetId` and words, and the thing's `media` says `"withheld": true
 one of the three anywhere else, naming the thing and place, and an output that overlaps its source.
 Keep the full artifact private.
 
+Publishing also refuses a pack that hides anything else, since its policy is in the copy. It writes
+nothing and lists every field at once: a fastening's `word`; a game's `hints`, `walkthroughHints`,
+`question` and `starts` with `beliefs` or a `holding`; the `pieces` of `holdings`; a thing's
+`discoverBy` or `group`, its manner's `knew` or a promise's `kept` line, and the words of media
+without a carried file; a resident's stance other than `tell`, and which claims are `true`; and
+`secret` facts. Host such a world instead.
+
 ## Pack commands
 
 A pack source directory has the [pack layout](conformance.md#pack-directory-layout) and is read

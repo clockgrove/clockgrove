@@ -1,11 +1,11 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a world
 // test-seconds: 14
-// test-claim: A pack carries the file each photograph, recording or film names; a missing file or one of the wrong
+// test-claim: A published copy is refused where the pack hides anything else. A pack carries the file each photograph, recording or film names; a missing file or one of the wrong
 //  kind is refused when the pack is built, and the message names the thing and the file. The artifact, which a
 //  game's page publishes, holds nothing of a file, not even a hash, and the pack passes `pack check` and runs its scenarios.
 // Issue 2227. The CLI's own `pack build` on a copy of the shared lighthouse.
-import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { canonicalBytes } from "@clockgrove/kernel";
 import {
@@ -16,11 +16,13 @@ import {
   withholdMedia,
 } from "@clockgrove/world-pack-sdk";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { encodePackArtifact, readPackArtifact } from "../../cli/artifact.js";
 import { readPackDirectory, sdkSource } from "../../cli/pack-source.js";
 import { packPorts } from "../../cli/ports.js";
 import { publishPack } from "../../cli/published-artifact.js";
 import { referenceBytes, scenarioReference } from "../../cli/reference.js";
 import { runNamedScenario } from "../../cli/scenario.js";
+import { decodeCanonicalBytes } from "../../src/canonical-decode.js";
 import { checkExternalPack } from "../conformance/external.js";
 import { FILM, SOUND, writeAuthoredLighthouse } from "../fixtures/authored-lighthouse.js";
 import { invoke, packBuild, temporaryDirectory } from "./helpers.js";
@@ -145,6 +147,83 @@ it("refuses publication when a name or description repeats a carried file's word
       code: "ENOENT",
     });
   }
+});
+
+it("refuses to publish a pack that hides anything, naming every field at once and writing nothing", async () => {
+  const lines = { nudge: "Look up.", pointer: "Try the stairs.", answer: "Climb to the lamp." };
+  const hiding = {
+    fastenings: [
+      { id: "gate", kind: "latch", withstands: 90 },
+      { id: "hatch", kind: "latch", withstands: 90, word: "heron" },
+    ].map((one, i) => ({
+      ...one,
+      on: { spaceId: "beacon.upper", exit: ["south", "up"][i] },
+    })),
+    games: [
+      {
+        ...{ id: "climb", name: "Climb", about: "Reach the lamp.", start: { on: "world" } },
+        players: { min: 1, max: 1 },
+        endings: [
+          {
+            ...{ id: "up", name: "Up", how: "Climb.", says: "You did.", result: "win" },
+            when: { is: "player-in", space: "beacon.tower" },
+          },
+        ],
+        hints: [lines],
+      },
+    ],
+  };
+  const built = await build(
+    { "beacon.lamp": recording, "beacon.larder": { ...photograph, file: "moons.jpg" } },
+    { "moons.jpg": JPEG },
+    (policy) => {
+      const { entities } = policy as { entities: { id: string }[] };
+      Object.assign(entities[2]!, { discoverBy: "touch" });
+      Object.assign(entities[3]!, { manner: { knew: [{ question: "Why?", answer: "Oil." }] } });
+      return encodeResource({ ...(policy as object), ...hiding });
+    },
+  );
+  expect(built.envelope.refusal).toBeNull();
+  for (const sidecar of ["map.json", "presentation.json"])
+    await writeFile(join(built.pack, sidecar), "{}");
+  // The lighthouse has no residents with stances: the artifact gets them, and a secret fact, here.
+  const decoded = decodeCanonicalBytes(await readFile(built.out));
+  if (!decoded.ok) throw new Error("expected an artifact");
+  const file = readPackArtifact(decoded.value);
+  const subject = { stance: "lie", line: { says: "No oil here.", claims: [] } };
+  const claims = [{ id: "oil", says: "The oil is low.", true: true }];
+  const behavior = {
+    type: "clockgrove.world-behavior-policy",
+    policy: {
+      stances: { subjects: [{ facts: [{ claims }] }], characters: [{ subjects: [subject] }] },
+    },
+  };
+  const manifest = JSON.parse(Buffer.from(file.manifest).toString());
+  manifest.facts = [{ subject: "beacon.lamp", fact: "mass", status: "sealed", secret: true }];
+  await writeFile(
+    built.out,
+    encodePackArtifact(file.artifact, {
+      ...file,
+      manifest: encodeResource(manifest),
+      resources: { ...file.resources, "policies/z.json": encodeResource(behavior) },
+    }).bytes,
+  );
+  const page = `${built.out}.page`;
+  await expect(publishPack(page, { pack: built.pack, artifact: built.out }, [])).rejects.toThrow(
+    [
+      "A published copy would give away what this pack hides:",
+      "manifest.json.facts[0].secret",
+      "policies/visitors.json.entities[2].discoverBy",
+      "policies/visitors.json.entities[3].manner.knew",
+      "policies/visitors.json.entities[4].media.transcript",
+      "policies/visitors.json.fastenings[1].word",
+      "policies/visitors.json.games[0].hints",
+      "policies/z.json.policy.stances.characters[0].subjects[0].line",
+      "policies/z.json.policy.stances.subjects[0].facts[0].claims[0].true",
+      "Host the world instead of publishing it.",
+    ].join("\n"),
+  );
+  await expect(readdir(page)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it("refuses a file the pack doesn't carry or one of the wrong kind, naming the thing and the file", async () => {
