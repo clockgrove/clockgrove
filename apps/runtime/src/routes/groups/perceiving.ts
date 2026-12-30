@@ -1,5 +1,6 @@
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
+import { citeItems, turnReads } from "../../guest-citations.js";
 import type {
   GuestPerceptionQuery,
   readGuestPerceptions,
@@ -61,10 +62,15 @@ export const perceivingRoutes: RouteGroup<"perceiving"> = {
         visitorRead(server, request, note, right, {
           name: "guestPerceptions",
           split: splitPerceptions,
-          ask: async (read, scope, context, again) => ({
-            answer: await read(scope, context, again, historyRequests.get(request)),
-            ok: true,
-          }),
+          ask: async (read, scope, context, again) => {
+            const answer = await read(scope, context, again, historyRequests.get(request));
+            return {
+              answer: turnReads.has(request)
+                ? answer
+                : { ...answer, items: citeItems(answer.items) },
+              ok: true,
+            };
+          },
         }),
     }),
   ],

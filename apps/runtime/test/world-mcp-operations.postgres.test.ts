@@ -48,6 +48,9 @@ fixtureIt(
         await connect();
         const catalog = (await client.listTools()).tools;
         expect(
+          catalog.find((tool) => tool.name === "play_remove")?.annotations?.destructiveHint,
+        ).toBe(true);
+        expect(
           catalog
             .slice(WORLD_MCP_READ_TOOLS.length)
             .map(({ name, annotations }) => [name, annotations?.readOnlyHint]),

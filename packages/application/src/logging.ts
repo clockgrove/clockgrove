@@ -116,6 +116,7 @@ export type RuntimeResponseCode =
   | "authentication_refused"
   | "authorization_refused"
   | "invalid_noop_command"
+  | "request_too_large"
   | "invalid_world_command"
   | "invalid_inspection_request"
   | "stale_epoch"

@@ -11,6 +11,8 @@ import {
 } from "@modelcontextprotocol/server";
 import { MAX_SENT_BYTES } from "./player-media.js";
 
+export class McpBodyTooLargeError extends Error {}
+
 type Fields = Record<string, unknown>;
 
 /** A `tools/call` as far as it is known when its file begins. */
@@ -181,10 +183,7 @@ export async function readMcpExchange(
 ): Promise<McpExchange | Response> {
   const reader = request.body?.getReader();
   if (!reader) return { text: "", byteLength: 0 };
-  const tooLarge = async () => {
-    await reader.cancel().catch(() => undefined);
-    return new Error("request too large");
-  };
+  const cancel = () => reader.cancel().catch(() => undefined);
   /** Reads until the body ends (true) or passes `limit` bytes. */
   const fill = async (chunks: Uint8Array[], limit: number) => {
     let size = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
@@ -239,14 +238,17 @@ export async function readMcpExchange(
     // Not JSON, or not text, before the file.
   }
   const schema = open && schemaOf(tools, open.call);
-  if (open === undefined || schema === undefined) throw await tooLarge();
+  if (open === undefined || schema === undefined) {
+    await cancel();
+    throw new McpBodyTooLargeError("request too large");
+  }
   const { head, call, id } = open;
 
   const decoder = new Base64Text();
   let next: Uint8Array | undefined = start.subarray(open.at + 1);
   let tail: Uint8Array | undefined;
   let read = 0;
-  let invalid: "invalid_file" | "invalid_request_body" | undefined;
+  let invalid: "invalid_file" | "invalid_request_body" | "request_too_large" | undefined;
   /** The next of the file's base64, counted; `tail` is what follows its closing quote. */
   const piece = async (): Promise<Uint8Array> => {
     const first = next;
@@ -262,7 +264,8 @@ export async function readMcpExchange(
   /** The message without its file, once the file has ended and the rest is read. */
   const message = async (): Promise<string> => {
     const rest = [tail!];
-    if (!(await fill(rest, max))) throw new Error("the message goes on after its file");
+    if (!(await fill(rest, max)))
+      throw new McpBodyTooLargeError("the message goes on after its file");
     return `${head}""${text(Buffer.concat(rest))}`;
   };
   let body: string | undefined;
@@ -293,8 +296,9 @@ export async function readMcpExchange(
             if (bytes.length) return;
           }
         })();
-        reading = read.catch(() => {
-          invalid ??= "invalid_file";
+        reading = read.catch((error) => {
+          if (error instanceof McpBodyTooLargeError) invalid = "request_too_large";
+          else invalid ??= "invalid_file";
         });
         await read;
       },
@@ -308,7 +312,8 @@ export async function readMcpExchange(
   // A piece the world had asked for when it answered is let in first.
   await reading;
   if (invalid !== undefined) {
-    await tooLarge();
+    await cancel();
+    if (invalid === "request_too_large") throw new McpBodyTooLargeError(invalid);
     return refusal(id, 400, invalid);
   }
   // Refused for a reason the app can show before all of it was read: the rest is dropped, so that
@@ -318,7 +323,7 @@ export async function readMcpExchange(
   while (!ends && tail === undefined && read <= most) await piece();
   // Its end may have come in the very chunk that took it over: it is over all the same.
   if (tail === undefined || (!sent.ok && read > most)) {
-    await tooLarge();
+    await cancel();
     const refused = (await sent.json().catch(() => undefined)) as Fields | undefined;
     return refusal(
       id,
@@ -329,8 +334,9 @@ export async function readMcpExchange(
   }
   try {
     body ??= await message();
-  } catch {
-    throw await tooLarge();
+  } catch (error) {
+    await cancel();
+    throw error;
   }
   return { text: body, byteLength: max, sent };
 }

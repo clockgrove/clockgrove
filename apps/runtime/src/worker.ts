@@ -292,6 +292,7 @@ export interface RuntimeRequestAuthenticator {
 }
 
 export interface RuntimeOwnerBindings extends RouteBindings {
+  recordInspection?(inspection: InspectionOutcome, status: number): Promise<void>;
   readonly startAuthoringWorkflow?: (
     request: StartAuthoringWorkflowRequest,
     context: TrustedContext,
@@ -634,6 +635,7 @@ const CODE_OUTCOMES: Readonly<Record<RuntimeResponseCode, RuntimeLogOutcome>> = 
   authentication_refused: "refused",
   authorization_refused: "refused",
   invalid_noop_command: "refused",
+  request_too_large: "refused",
   invalid_world_command: "refused",
   invalid_inspection_request: "refused",
   world_not_ready: "refused",
@@ -714,6 +716,8 @@ const CODE_OUTCOMES: Readonly<Record<RuntimeResponseCode, RuntimeLogOutcome>> = 
   ingestion_request_not_deletable: "conflict",
 };
 
+import { InspectionOutcome } from "./inspection-outcomes.js";
+
 export class RuntimeWorker {
   constructor(
     readonly authenticator: TrustedRuntimeRequestAuthenticator,
@@ -730,12 +734,23 @@ export class RuntimeWorker {
     if (route === undefined) return jsonResponse({ error: "not_found" }, 404);
     if (route.logs === null)
       return route.answer(this, request, { ids: {}, authorization: "not_evaluated" });
-    return this.answer(route.logs, (note) => route.answer(this, request, note));
+    return this.answer(route.logs, async (note) => {
+      const write = this.bindings.recordInspection;
+      const inspection = write && InspectionOutcome.forRoute(route.path);
+      if (!inspection || !write) return route.answer(this, request, note);
+      note.inspection = inspection;
+      const response = await route.answer(this, request, note);
+      try {
+        await inspection.finish(request, response.status, write);
+        return response;
+      } catch (error) {
+        return failure(note, error, "inspector_unavailable", 503);
+      }
+    });
   }
 
   /**
-   * Answers one request and writes its one record, whatever the outcome: on the success path that
-   * is the request's only record and its only cost, one `console` call with no other I/O.
+   * One operational log per response, separate from durable inspection evidence.
    */
   private async answer(
     event: RuntimeLogEvent,
@@ -784,12 +799,13 @@ export class RuntimeWorker {
     let ruled: Ruled | undefined;
     let trusted: TrustedContext | undefined;
     let said: string | undefined;
+    let body: unknown;
+    let envelope: string | undefined;
     const answer = await this.submitWorldCommand(
       request,
       note,
       async () => {
-        // Read from a copy: an act the player's words become is asked for with the same request.
-        let input = decodeWorldCommandInput(await request.clone().json());
+        let input = decodeWorldCommandInput(body);
         if (preview) {
           if (!isVisitorCommand(input.command.type))
             throw new ContractDecodeError("command.type", "expected visitor act");
@@ -888,6 +904,13 @@ export class RuntimeWorker {
         return worldResult(note, result, replayed, visitor);
       },
       {
+        // Allow the same envelope as MCP. Keep it for an act the player's words become.
+        readBody: async () => {
+          envelope = await readBoundedText(request, 128 * 1024);
+          if (envelope === undefined) throw new BodyTooLargeError();
+          body = JSON.parse(envelope);
+          return body;
+        },
         physicalCommand: mcpClientId === undefined,
         ...(preview && { preview: true, recordDenial: false, authorizeFirst: true }),
       },
@@ -898,7 +921,13 @@ export class RuntimeWorker {
       confirmCommandId: _confirm,
       ...payload
     } = (visitor as unknown as WorldCommandInput["command"]).payload as Record<string, unknown>;
-    return this.settleAttempt(request, note, ruled, answer, {
+    const replay = new Request(request.url, {
+      method: request.method,
+      headers: request.headers,
+      signal: request.signal,
+      body: envelope!,
+    });
+    return this.settleAttempt(replay, note, ruled, answer, {
       scope,
       context: trusted,
       payload,
@@ -1148,6 +1177,7 @@ export class RuntimeWorker {
       readonly modeExempt?: true;
       /** Whether even a stored receipt is answered only to an authorized caller. */
       readonly authorizeFirst?: true;
+      readonly readBody?: () => Promise<unknown>;
       readonly physicalCommand?: boolean;
       readonly preview?: true;
     } = {},
@@ -1157,7 +1187,7 @@ export class RuntimeWorker {
     // before its place does (issue 2051).
     const afterwards: (() => void)[] = [];
     try {
-      const identified = await this.authenticator.identifyAct(request.clone());
+      const identified = await this.authenticator.identifyAct(request, options.readBody);
       const decoded = await decode(identified);
       // A reuse conflict reveals placement just as a missing route or unready partition does.
       // Exact retries still replay their stored receipt below.
@@ -1494,6 +1524,7 @@ export class RuntimeWorker {
       }
       return refusal(note, "authorization_refused", 403);
     }
+    if (error instanceof BodyTooLargeError) return refusal(note, "request_too_large", 413);
     if (
       decodingInput &&
       (error instanceof ContractDecodeError ||
@@ -1684,6 +1715,10 @@ export class RuntimeWorker {
         jsonResponse({
           version: 1,
           said: said === undefined ? null : { commandId: said.commandId },
+          ...(said?.value.status === "committed" && {
+            changeNumber: said.value.changeNumber,
+            revision: said.value.revision,
+          }),
           ...body,
         });
       if (said !== undefined) {
@@ -2133,24 +2168,25 @@ export class RuntimeWorker {
     // A bounded body is read and parsed once, after the session is verified and before any copy:
     // its scope is taken from the parsed body, so the request is never cloned.
     const maxBodyBytes = route.maxBodyBytes;
-    let bounded: Promise<unknown> | undefined;
-    const readBounded = (max: number) => {
-      bounded ??= readBoundedText(request, max).then((text) => {
-        if (text === undefined) throw new BodyTooLargeError();
-        return JSON.parse(text) as unknown;
-      });
-      return bounded;
-    };
     try {
-      const identified =
-        maxBodyBytes === undefined
-          ? await this.authenticator.identify(request.clone())
-          : await this.authenticator.identifyWith(request, () => readBounded(maxBodyBytes));
+      let body: unknown;
+      const identified = await this.authenticator.identifyWith(
+        request,
+        async () => {
+          if (maxBodyBytes === undefined) body = await request.json();
+          else {
+            const text = await readBoundedText(request, maxBodyBytes);
+            if (text === undefined) throw new BodyTooLargeError();
+            body = JSON.parse(text);
+          }
+          return body;
+        },
+        note.inspection,
+      );
       let input: I;
       try {
-        input = route.decode(
-          maxBodyBytes === undefined ? await request.json() : await readBounded(maxBodyBytes),
-        );
+        input = route.decode(body);
+        note.inspection?.select(input);
       } catch (error) {
         // A well-formed request over a bound has its own typed refusal; any other is invalid.
         return (
@@ -2181,7 +2217,9 @@ export class RuntimeWorker {
         correlationId: context.correlationId,
         requestId: context.requestId,
       };
-      return route.answer(await port.inspect(input, context), input);
+      const output = await port.inspect(input, context);
+      note.inspection?.served(output);
+      return route.answer(output, input);
     } catch (error) {
       if (route.right.access === "read" && error instanceof BranchRefusedError)
         return refusal(note, error.code, 409);

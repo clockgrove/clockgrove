@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { parseSource } from "../scripts/boundary-run.mjs";
-import { readFile } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { shownName, shownValue } from "../scripts/check-secrets.mjs";
 import {
+  parseJsonFile,
   readWorld,
   readWorldEnvironment,
   reservedEnvironments,
@@ -83,7 +84,66 @@ export function optionalDurableObjects(config, manifest) {
   );
 }
 
-export function verifyWrangler(config, manifest, surface, root, configPath) {
+// Publication installs a definition for every visitor policy. Member play and both kinds of
+// guest entry need the object that serves it. Only resources named by the manifest count.
+async function hasVisitorPolicy(directory) {
+  const root = await realpath(directory);
+  const manifest = parseJsonFile(
+    await readFile(path.join(root, "manifest.json"), "utf8"),
+    "manifest.json",
+  );
+  const resources = path.join(root, "resources");
+  for (const [index, policy] of (manifest.policies ?? []).entries()) {
+    const field = `manifest.json policies[${index}]`;
+    const file = path.resolve(resources, policy.path);
+    assert(
+      file.startsWith(resources + path.sep) &&
+        (await realpath(file).catch(() => undefined)) === file,
+      `${field} must name a file inside resources`,
+    );
+    const value = parseJsonFile(await readFile(file, "utf8"), field);
+    if (value?.type === "clockgrove.visitor-policy") return true;
+  }
+  return false;
+}
+
+class MissingBindings extends assert.AssertionError {}
+
+function requireBindings(config, runtime, objects, migrations, configPath, fixtureStaging) {
+  const missing = [];
+  for (const [items, key, bindings] of [
+    [config.durable_objects?.bindings, "name", objects],
+    [config.workflows, "binding", runtime.workflows],
+  ]) {
+    for (const [name, type] of Object.entries(bindings))
+      if (!items?.some((item) => item[key] === name && item.class_name === type))
+        missing.push(`binding ${name} (${type})`);
+  }
+  for (const [items, names] of [
+    [config.queues?.producers, [...runtime.queues, ...runtime.deadLetterQueues]],
+    [config.r2_buckets, Object.keys(runtime.r2Buckets)],
+    [config.analytics_engine_datasets, runtime.analyticsEngine],
+  ]) {
+    for (const name of names)
+      if (!items?.some((item) => item.binding === name)) missing.push(`binding ${name}`);
+  }
+  if (fixtureStaging && config.version_metadata?.binding !== "QUALIFICATION_VERSION")
+    missing.push("binding QUALIFICATION_VERSION");
+  for (const name of runtime.variables)
+    if (!Object.hasOwn(config.vars ?? {}, name)) missing.push(`variable ${name}`);
+  for (const [index, { tag, new_sqlite_classes }] of migrations.entries()) {
+    const actual = config.migrations?.[index];
+    const absent = new_sqlite_classes.filter(
+      (name) => actual?.tag !== tag || !actual.new_sqlite_classes?.includes(name),
+    );
+    if (absent.length)
+      missing.push(`Durable Object migrations ${tag} new_sqlite_classes [${absent.join(", ")}]`);
+  }
+  if (missing.length)
+    throw new MissingBindings({ message: `${configPath}: missing ${missing.join(", ")}` });
+}
+
+export function verifyWrangler(config, manifest, surface, root, configPath, visitors = false) {
   assert.equal(
     path.resolve(root, path.dirname(configPath), config.main),
     path.join(root, "apps/runtime/src/cloudflare-entry.ts"),
@@ -92,7 +152,6 @@ export function verifyWrangler(config, manifest, surface, root, configPath) {
   assert.equal(config.compatibility_date, manifest.compatibilityDate);
   const fixtureStaging =
     path.resolve(root, configPath) === path.join(root, "worlds/fixture/deploy/wrangler/staging.json");
-  if (fixtureStaging) assert.deepEqual(config.version_metadata, { binding: "QUALIFICATION_VERSION" });
   // Decision: the fixture's validation deployment replays committed scenarios inside one request
   // (Wave 8). On staging, cedar-growth used 32.5 s of CPU, past the 30 s default, and
   // months-fast-forward replays about twice as long. HTTP requests may take up to 5 minutes of CPU
@@ -116,10 +175,6 @@ export function verifyWrangler(config, manifest, surface, root, configPath) {
   assert.deepEqual(config.placement, {
     region: manifest.resources.database.region.replace("-", ":"),
   });
-  assert.equal(
-    config.vars?.DURABLE_OBJECT_LOCATION_HINT,
-    durableObjectLocationHint(manifest.resources.database.region),
-  );
   const pairs = (items, key) => {
     assert.equal(new Set(items.map((item) => item[key])).size, items.length, "duplicate binding");
     return Object.fromEntries(items.map((item) => [item[key], item.class_name]));
@@ -138,17 +193,22 @@ export function verifyWrangler(config, manifest, surface, root, configPath) {
   const ownerObjects =
     manifest.environment === "local" || stagedMcp ? surface.manifest.localDurableObjects : {};
   const optionalObjects = optionalDurableObjects(config, surface.manifest);
-  assert.deepEqual(pairs(config.durable_objects.bindings, "name"), {
-    ...surface.manifest.durableObjects,
-    ...ownerObjects,
-    ...optionalObjects,
-  });
-  assert.deepEqual(pairs(config.workflows, "binding"), surface.manifest.workflows);
+  if (visitors)
+    optionalObjects.PRIVATE_GAME_DO = surface.manifest.optionalDurableObjects.PRIVATE_GAME_DO;
+  const objects = { ...surface.manifest.durableObjects, ...ownerObjects, ...optionalObjects };
   const classes = Object.values(surface.manifest.durableObjects);
   // Each later group of classes is created by its own migration, appended after the tags before it.
   const migrations = [classes, Object.values(ownerObjects), Object.values(optionalObjects)]
     .filter((group) => group.length > 0)
     .map((group, index) => ({ tag: `v${index + 1}`, new_sqlite_classes: group }));
+  requireBindings(config, surface.manifest, objects, migrations, configPath, fixtureStaging);
+  if (fixtureStaging) assert.deepEqual(config.version_metadata, { binding: "QUALIFICATION_VERSION" });
+  assert.equal(
+    config.vars?.DURABLE_OBJECT_LOCATION_HINT,
+    durableObjectLocationHint(manifest.resources.database.region),
+  );
+  assert.deepEqual(pairs(config.durable_objects.bindings, "name"), objects);
+  assert.deepEqual(pairs(config.workflows, "binding"), surface.manifest.workflows);
   assert.deepEqual(config.migrations, migrations, `${configPath}: Durable Object migrations`);
   for (const name of [
     ...classes,
@@ -164,10 +224,10 @@ export function verifyWrangler(config, manifest, surface, root, configPath) {
     ownerCreation === undefined || ["worker", "hint"].includes(ownerCreation),
     `${configPath}: OWNER_CREATION is worker (the default) or hint, how new Durable Objects are created (docs/runbooks/runtime.md#where-owners-run)`,
   );
-  // The deploy adds the Worker's one rate-limiting binding at publication, with a namespace derived
-  // from the (world, environment) pair (requestLimitBinding, scripts/ci/deployment-authority.mjs),
+  // The deploy adds the Worker's rate-limiting bindings at publication, with namespaces derived
+  // from the (world, environment) pair (requestLimits, scripts/ci/deployment-authority.mjs),
   // as it adds Hyperdrive's id; a committed file declares none.
-  assert.deepEqual(surface.manifest.rateLimits, ["REQUEST_LIMIT"]);
+  assert.deepEqual(surface.manifest.rateLimits, ["REQUEST_LIMIT", "RELAY_REQUEST_LIMIT"]);
   assert.equal(
     config.ratelimits,
     undefined,
@@ -269,7 +329,14 @@ export async function checkWorldWrangler(world, manifest, wrangler, file, root =
     wrangler.main === undefined || outside
       ? { ...wrangler, main: path.relative(path.dirname(path.join(root, configPath)), runtimeEntry(root)) }
       : wrangler;
-  verifyWrangler(checked, manifest, surface, root, configPath);
+  verifyWrangler(
+    checked,
+    manifest,
+    surface,
+    root,
+    configPath,
+    await hasVisitorPolicy(world.directory),
+  );
   verifyWorkflowNames(wrangler, resourcePrefix(world.slug, manifest.environment), configPath);
 }
 
@@ -355,8 +422,14 @@ export async function checkInfrastructure(root, worldDirectory = path.join(root,
       },
     })),
   ];
+  const missing = [];
   for (const { environment, configPath, read } of declared) {
-    const { config: manifest, secrets: declaration, wrangler } = await read();
+    const files = await read().catch((error) => {
+      if (!(error instanceof MissingBindings)) throw error;
+      missing.push(error.message);
+    });
+    if (!files) continue;
+    const { config: manifest, secrets: declaration, wrangler } = files;
     assert.equal(manifest.environment, environment);
     assert.equal(declaration.environment, environment);
     assert.deepEqual(
@@ -376,6 +449,7 @@ export async function checkInfrastructure(root, worldDirectory = path.join(root,
       ]),
     );
   }
+  assert(!missing.length, missing.join("; "));
   assert.equal(
     new Set(allQueues).size,
     allQueues.length,

@@ -37,6 +37,7 @@ async function carrying<T>(token: string, run: () => Promise<T>): Promise<T> {
 
 defineSharedTool({
   name: "start_world",
+  destructive: true,
   commands: ["visitor.join"],
   description:
     "Start a world of your own from this world's pack and join it. It is the same kind of world, with its own people and its own story from the beginning. entry says who else may come: `invited` (the default), `anyone` who has its worldId, or `one`, you alone. time, where the world leaves it to you, says how its time runs: `own` (the default), by itself, or `play`, only as you act, waiting for you between. Returns world, the invitation to pass on (unless `one`), and what shared_join returns; its token plays in the new world with every shared_* tool. To be able to ask again safely, pass a new key of your choosing with the player's token: the same token and key answer with the same world and, while leading, a new invitation in place of the last. A key without a token starts nothing and is refused with a new token (`token-needed`): call again with that token and the same key. To restart or give up a world, send token, privateWorldId and operation (restart or give-up). Ask the player the returned question before repeating with their confirmation. Friends each do the same for restart, then the starter repeats their confirmation." +
@@ -183,6 +184,7 @@ defineSharedTool<{
   personId?: string;
 }>({
   name: "invite_to_world",
+  destructive: true,
   description:
     "Invite people to the world you lead to play (default) or watch until validUntil (UTC). Each invitation stays open independently. Set singleUse for one admission. To readmit a removed player, pass their persona id as personId for a single-use play invitation only they can use. Set withdraw to end all invitations of this kind.",
   properties: {
@@ -212,6 +214,7 @@ defineSharedTool<{
   permanent?: boolean;
 }>({
   name: "shared_leave",
+  destructive: true,
   commands: ["visitor.leave", "visitor.stand"],
   description:
     "Leave the world you are in. What you hold stays behind as the world's own rule says, and everyone near sees you go. shared_join with the same token brings you back unless you set permanent: true in a private world. Another player must remain to lead. Then only a new play invitation lets you return. In a play clock world use stepOut: true to pause your participation instead. Name a peer by persona id to step them out instead of yourself. They learn who did it on return. This never grants permission to skip. For a following body, follow names a leader by persona id.",

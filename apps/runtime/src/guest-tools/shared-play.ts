@@ -11,6 +11,7 @@ import { EventsError } from "@modelcontextprotocol/server/ext/events";
 import { SignJWT } from "jose";
 import { nowDate } from "../clock.js";
 import { GUEST_RETRY_MS } from "../guest-actions.js";
+import { citeItems, guestCitation, turnReads } from "../guest-citations.js";
 import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
 import { REPORT_ROUTE } from "../living-reports.js";
 import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
@@ -281,6 +282,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       }),
       ...(file && { duplex: "half" }),
     } as RequestInit);
+    if (path === GUEST_PERCEPTIONS_ROUTE) turnReads.add(request);
     if (history === deletionReceipt) deletionReads.add(request);
     else if (history) historyRequests.set(request, history);
     if (turn) guestTurns.set(request, turn);
@@ -769,7 +771,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       const said = new Map(list(events).map(({ eventId, text }) => [eventId, text]));
       return broughtWords(result, (item) =>
         String(
-          said.get(Array.isArray(item.eventIds) ? item.eventIds[0] : undefined) ??
+          said.get(Array.isArray(item.eventIds) ? guestCitation(item.eventIds[0]) : undefined) ??
             withheldWords(item),
         ),
       );
@@ -997,6 +999,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
   readonly run: (shared: SharedPlay, args: Args, context: GuestToolContext) => Promise<Fields>;
   readonly optional?: readonly string[];
   readonly readOnly?: boolean;
+  readonly destructive?: boolean;
   /** Plain-language supplements to the standard structured answer and JSON text. */
   readonly words?: (result: Fields) => string[];
   /** Each `visitor.*` command type the tool submits; a pending one of these `shared_retry` resends. */
@@ -1183,7 +1186,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             }) as object),
             required: Object.keys(properties).filter((key) => !optional.includes(key)),
           } as JsonSchemaType),
-          annotations: { readOnlyHint: readOnly },
+          annotations: { readOnlyHint: readOnly, destructiveHint: spec.destructive ?? false },
           ...(spec.appOnly && { _meta: appOnly }),
         },
         async (args, { mcpReq }) => {
@@ -1355,6 +1358,16 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               presents,
             });
             const { [MADE]: made, ...said } = result as Fields & { [MADE]?: ShownFile[] };
+            const citeAnswer = (fields: Fields) => {
+              for (const key of ["items", "latest"]) {
+                if (Array.isArray(fields[key])) fields[key] = citeItems(fields[key]);
+              }
+              return fields;
+            };
+            citeAnswer(said);
+            if (name === "shared_sequence" && Array.isArray(said.results)) {
+              said.results = said.results.map((step) => citeAnswer({ ...step }));
+            }
             const answer = {
               ...said,
               ...(turn.clip && { clip: turn.clip }),

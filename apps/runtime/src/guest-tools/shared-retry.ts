@@ -79,6 +79,7 @@ export async function sharedRetry(
 
 defineSharedTool({
   name: "shared_retry",
+  destructive: true,
   opens: true,
   description:
     "Ask again about an action whose outcome was pending (the world had not answered), passing the retry it returned. The world applies it at most once." +

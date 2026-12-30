@@ -207,28 +207,14 @@ CREATE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_sessi
     AS $$
   -- Search the witness's own labels before ranking. Keep them out of stored content and
   -- bound live perception reads as for heard words, independently of the speech window.
-  WITH passages AS MATERIALIZED (
-    SELECT i.event_id, i.source_id
-      FROM clockgrove.actor_memory_scope(row_tenant_id, row_session_id) scope
-      JOIN clockgrove.cognitive_search i
-        ON i.tenant_id = row_tenant_id AND i.world_id = scope.world_id
-       AND i.timeline_id = scope.timeline_id AND i.actor_id = scope.actor_id
-       AND i.actor_sequence <= scope.through_sequence
-     WHERE i.source_kind = 'episode' AND i.epistemic = 'direct'
-       AND i.search_vector @@ clockgrove.actor_memory_query('VisitorTransition')
-       AND i.content LIKE 'episode VisitorTransition %'
-     ORDER BY i.actor_sequence DESC LIMIT 512
+  WITH focused AS MATERIALIZED (
+    SELECT * FROM clockgrove.resident_window(row_tenant_id,row_session_id,row_query)
+  ), passages AS MATERIALIZED (
+    SELECT event_id,passage_id AS source_id FROM focused WHERE passage_id IS NOT NULL
+    ORDER BY priority,actor_sequence DESC,event_id LIMIT 512
   ), handled AS MATERIALIZED (
-    SELECT i.event_id, i.source_id
-      FROM clockgrove.actor_memory_scope(row_tenant_id, row_session_id) scope
-      JOIN clockgrove.cognitive_search i
-        ON i.tenant_id = row_tenant_id AND i.world_id = scope.world_id
-       AND i.timeline_id = scope.timeline_id AND i.actor_id = scope.actor_id
-       AND i.actor_sequence <= scope.through_sequence
-     WHERE i.source_kind = 'episode' AND i.epistemic = 'direct'
-       AND i.search_vector @@ clockgrove.actor_memory_query('mobility commons use fastening brought')
-       AND (i.content LIKE 'episode visitor.mobility %' OR i.content LIKE 'episode visitor.commons %' OR i.content LIKE 'episode visitor.use %' OR i.content LIKE 'episode visitor.fastening %' OR i.content LIKE 'episode visitor.brought %')
-     ORDER BY i.actor_sequence DESC LIMIT 512
+    SELECT event_id,handling_id AS source_id FROM focused WHERE handling_id IS NOT NULL
+    ORDER BY priority,actor_sequence DESC,event_id LIMIT 512
   ), handling AS MATERIALIZED (
     -- A pack prefix shared by every room is not evidence of interest in a handled
     -- item. Recalling it would make an unrelated turn subject to media withdrawal.
@@ -261,24 +247,36 @@ CREATE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_sessi
      WHERE r.source_event_type = 'VisitorTransition'
     UNION ALL
     SELECT event_id, words FROM handling
+  ), heard AS MATERIALIZED (
+    SELECT * FROM clockgrove.actor_heard_words(row_tenant_id, row_session_id, row_query)
+  ), indexed AS (
+    SELECT event_id FROM focused WHERE lexical
+    UNION ALL
+    SELECT event_id FROM heard
   ), matches AS (
-    SELECT event_id, NULL::integer AS passage_rank
-      FROM clockgrove.actor_memory_matches(row_tenant_id, row_session_id, row_query) indexed
+    SELECT event_id, NULL::integer AS passage_rank FROM indexed
      WHERE row_query IS NULL OR NOT EXISTS (SELECT 1 FROM handling h WHERE h.event_id = indexed.event_id)
     UNION ALL
     SELECT event_id, round(ts_rank(words, clockgrove.actor_memory_query(row_query)) * 1000000)::integer
       FROM witnessed WHERE words @@ clockgrove.actor_memory_query(row_query)
-  )
-  SELECT item.source_kind, item.source_id, item.revision, item.event_id, item.content,
+  ), selected AS (
+  -- Keep lexical rank for admission within each tier. Present the selected
+  -- visitor episodes newest first, independently of term frequency.
+  SELECT coalesce(focus.priority,2) AS tier,
+         CASE WHEN focus.priority IS NOT NULL THEN item.actor_sequence END AS sequence_number,
+         item.source_kind, item.source_id, item.revision, item.event_id, item.content,
          item.byte_length, item.source_hash,
          greatest(round(ts_rank(item.search_vector, clockgrove.actor_memory_query(row_query)) * 1000000)::integer,
            heard.rank, match.passage_rank) AS rank,
          coalesce(closeness.rank, 0) AS relationship
     FROM (SELECT event_id, max(passage_rank) AS passage_rank FROM matches GROUP BY event_id) AS match
-    LEFT JOIN clockgrove.actor_heard_words(row_tenant_id, row_session_id, row_query) AS heard
-      ON heard.event_id = match.event_id
-    JOIN clockgrove.cognitive_search AS item
-      ON item.tenant_id = row_tenant_id AND item.event_id = match.event_id
+    LEFT JOIN heard ON heard.event_id = match.event_id
+    CROSS JOIN LATERAL (
+      SELECT * FROM clockgrove.cognitive_search i
+       WHERE i.tenant_id = row_tenant_id AND i.event_id = match.event_id OFFSET 0
+    ) item
+    LEFT JOIN (SELECT event_id,min(priority) AS priority FROM focused GROUP BY event_id) focus
+      ON focus.event_id=item.event_id
     JOIN clockgrove.conversation_sessions AS session
       ON session.tenant_id = item.tenant_id AND session.session_id = row_session_id
     -- Match selection and memory RLS still run first. Reading the payload here requires the
@@ -305,8 +303,11 @@ CREATE FUNCTION clockgrove.actor_memory_candidates(row_tenant_id text, row_sessi
            GROUP BY edge.to_actor_id
         ) AS subject
     ) AS closeness ON event.event_id IS NOT NULL
-   ORDER BY rank DESC, relationship DESC, item.source_kind, item.source_id
+   ORDER BY tier, rank DESC, relationship DESC, item.source_kind, item.source_id
    LIMIT 20
+  )
+  SELECT source_kind,source_id,revision,event_id,content,byte_length,source_hash,rank,relationship
+  FROM selected ORDER BY tier,sequence_number DESC NULLS LAST,rank DESC,relationship DESC,source_kind,source_id
 $$;
 
 -- A conversation participant may read disclosed memory without the private-cognition ceiling.
@@ -568,14 +569,12 @@ CREATE FUNCTION clockgrove.actor_heard_words(row_tenant_id text, row_session_id 
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
   WITH scope AS MATERIALIZED (
-    SELECT * FROM clockgrove.actor_memory_scope(row_tenant_id, row_session_id)
+    SELECT * FROM clockgrove.resident_window(row_tenant_id,row_session_id,NULL)
   ), heard AS MATERIALIZED (
     SELECT item.event_id, item.source_id
       FROM scope
       JOIN clockgrove.cognitive_search AS item
-        ON item.tenant_id = row_tenant_id AND item.world_id = scope.world_id
-       AND item.timeline_id = scope.timeline_id AND item.actor_id = scope.actor_id
-       AND item.actor_sequence <= scope.through_sequence
+        ON item.tenant_id = row_tenant_id AND item.event_id = scope.event_id
      WHERE item.source_kind = 'episode' AND item.epistemic = 'direct'
        AND item.search_vector @@ 'visitorspeech | visitor & common | order & told'::tsquery
        -- Of the commons' events only an ending has words: a change of amounts is no heard line.
@@ -586,20 +585,18 @@ CREATE FUNCTION clockgrove.actor_heard_words(row_tenant_id text, row_session_id 
              ON ending.tenant_id = c.tenant_id AND ending.event_id = c.payload ->> 'sourceEventId'
             AND ending.event_type = 'visitor.commons'
           WHERE c.tenant_id = row_tenant_id AND c.event_id = item.event_id) IS NOT NULL)
-     ORDER BY item.actor_sequence DESC LIMIT 512
+     ORDER BY scope.priority,item.actor_sequence DESC,item.event_id LIMIT 512
   ), dialogue AS (
     SELECT * FROM heard
     UNION ALL
     -- Visible silence requests cannot displace any of the newest 512 heard lines.
     (SELECT item.event_id, item.source_id
        FROM scope JOIN clockgrove.cognitive_search item
-         ON item.tenant_id = row_tenant_id AND item.world_id = scope.world_id
-        AND item.timeline_id = scope.timeline_id AND item.actor_id = scope.actor_id
-        AND item.actor_sequence <= scope.through_sequence
+         ON item.tenant_id = row_tenant_id AND item.event_id = scope.event_id
       WHERE item.source_kind = 'episode' AND item.epistemic = 'direct'
         AND item.search_vector @@ 'visitor & quiet'::tsquery
         AND item.content LIKE 'episode visitor.quiet %'
-      ORDER BY item.actor_sequence DESC LIMIT 512)
+      ORDER BY scope.priority,item.actor_sequence DESC,item.event_id LIMIT 512)
   ), recalled AS (
     -- Rank the same redacted words and appearances a Talk may read. A bystander's
     -- whisper has a gesture to find, but no text to match even indirectly.

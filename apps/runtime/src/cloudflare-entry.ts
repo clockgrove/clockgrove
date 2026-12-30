@@ -202,7 +202,8 @@ import {
 } from "./graph-extraction.js";
 import { PostgreSqlGraphInspector } from "./graph-inspector.js";
 import type { GuestActions, VisitorSql } from "./guest-actions.js";
-import { handleGuestMcpRequest } from "./guest-mcp.js";
+import { withGuestCitations } from "./guest-citations.js";
+import { handleGuestMcpRequest, PROGRAM_HEADER } from "./guest-mcp.js";
 import { readGuestPerceptions, readVisitorPage } from "./guest-perceptions.js";
 import { type GuestEnvironment, guestIssuerPort, isGuestRoute } from "./guest-shared.js";
 import { readPlainLine } from "./guest-talk.js";
@@ -341,7 +342,7 @@ import {
   admitPrivateGameRequest,
   admitRequest,
   type CallerVerifier,
-  type RequestLimitBinding,
+  type RequestAdmissionEnvironment,
   refusePlainHttp,
 } from "./request-admission.js";
 import { withRequestTrace } from "./request-trace.js";
@@ -359,6 +360,7 @@ import {
   ingestionWorkflowInstanceId,
   ownerObjectName,
   runtimeRouteName,
+  stableRuntimeRouteName,
   stableWorkflowInstanceId,
 } from "./routing.js";
 import {
@@ -871,6 +873,54 @@ function internalGames(env: RuntimeEnvironment, member = false, definition?: str
       : undefined;
 }
 
+/** As for play, roll back the dequeue if a destination fails. A moved owner must
+ * be reached by its own name, without following the redirect to its successor. */
+async function drainExpiredOwners(env: RuntimeEnvironment, client: PostgreSqlClient) {
+  if (!env.WORLD_DO && !env.SPACE_DO && !env.ACTOR_AGENT_DO) return;
+  const namespaces = {
+    world: env.WORLD_DO,
+    space: env.SPACE_DO,
+    "actor-agent": env.ACTOR_AGENT_DO,
+  };
+  await withClientTransaction(client, {}, async () => {
+    const { rows } = await client.query("SELECT * FROM clockgrove.take_expired_owners(20)");
+    const destinations = rows as {
+      kind: keyof typeof namespaces;
+      ids: string[];
+      seat: string | null;
+    }[];
+    const results = await Promise.allSettled(
+      destinations.map(async ({ kind, ids, seat }) => {
+        const route = await stableRuntimeRouteName(kind, ids);
+        const owner = durableObject<{ retireExpiredWorld?(): Promise<void> }>(
+          env,
+          namespaces[kind],
+          ownerObjectName(route, seat),
+        );
+        if (!owner.retireExpiredWorld) throw new Error("World owner cleanup unavailable");
+        await owner.retireExpiredWorld();
+      }),
+    );
+    for (const [index, result] of results.entries()) {
+      if (result.status === "rejected") {
+        // Agent.destroy() and the other owners abort their isolate only after deleting
+        // storage. That reset can reach the caller before the successful RPC reply.
+        const reason: unknown = result.reason;
+        const completed =
+          destinations[index]!.kind === "actor-agent" ? "destroyed" : "World expired";
+        if (
+          reason instanceof Error &&
+          "durableObjectReset" in reason &&
+          reason.durableObjectReset === true &&
+          reason.message === completed
+        )
+          continue;
+        throw reason;
+      }
+    }
+  });
+}
+
 /** Clears the games of worlds that have expired. */
 async function drainExpiredPlay(env: RuntimeEnvironment, client: PostgreSqlClient): Promise<void> {
   if (!env.PRIVATE_GAME_DO && !internalGames(env)) return;
@@ -911,6 +961,7 @@ export async function expireKeptWorlds(env: RuntimeEnvironment) {
         reportObjectFailures("expired-world", failed),
       );
       await drainExpiredPlay(env, client);
+      await drainExpiredOwners(env, client);
       return { worlds, objects };
     },
   );
@@ -2579,7 +2630,7 @@ export async function cancelWorldProvisioning(env: RuntimeEnvironment, input: un
   });
 }
 
-export interface RuntimeEnvironment {
+export interface RuntimeEnvironment extends RequestAdmissionEnvironment {
   readonly QUALIFICATION_VERSION?: { readonly id: string };
   readonly WORLD_MODEL_CONFIG?: string;
   /** The world owner's approver of protected writes, `{"principal":…}` or `{"role":…}` (issue 359). */
@@ -2624,9 +2675,6 @@ export interface RuntimeEnvironment {
    */
   readonly GUEST_ADMISSION_DATABASE_URL?: string;
   readonly WORLD_AUTHORIZATION_DATABASE_URL?: string;
-  /** The runtime's own exact origin; the world MCP resource is `${RUNTIME_ORIGIN}/mcp`. */
-  readonly RUNTIME_ORIGIN?: string;
-  readonly PROVIDER_ENVIRONMENT?: string;
   /** The token issuers this world trusts (issue 669): a JSON list of trusted issuer settings. */
   readonly TRUSTED_ISSUERS?: string;
   /** A JSON list of the browser origins whose pages may read answers (CORS); `cors.ts`. */
@@ -2672,8 +2720,6 @@ export interface RuntimeEnvironment {
   /** Optional secret: a JSON object mapping each shared-key issuer to its base64url key. */
   readonly TRUSTED_ISSUER_KEYS?: string;
   readonly HYPERDRIVE?: HyperdriveBinding;
-  /** `budgets.requestsPerMinute` per caller (`request-admission.ts`); absent, nothing is limited. */
-  readonly REQUEST_LIMIT?: RequestLimitBinding;
   readonly METRICS?: AnalyticsEngineDataset;
   /** `resources.buckets.artifacts` of the environment; without it, spilling artifacts fail closed. */
   readonly ARTIFACTS_BUCKET?: R2BucketBinding;
@@ -2710,7 +2756,7 @@ export interface RuntimeEnvironment {
       WorldDO,
       "initialize" | "validateRequestEpochs" | "readVisitorLease" | "replaceVisitorLease"
     > &
-      Partial<Pick<WorldDO, "present">> &
+      Partial<Pick<WorldDO, "present" | "retireExpiredWorld">> &
       Partial<ReplaceableOwner>
   >;
   readonly SPACE_DO: DurableObjectNamespace<
@@ -2721,6 +2767,7 @@ export interface RuntimeEnvironment {
       Partial<
         Pick<
           SpaceDO,
+          | "retireExpiredWorld"
           | "qualificationLoad"
           | "qualificationPlacement"
           | "qualificationRoute"
@@ -2782,7 +2829,7 @@ export interface RuntimeEnvironment {
       | "moderationShadowReport"
       | "toolCompleted"
     > &
-      Partial<Pick<ActorAgentDO, "takeOver">> &
+      Partial<Pick<ActorAgentDO, "takeOver" | "retireExpiredWorld">> &
       Partial<ReplaceableOwner>
   >;
   readonly WORLD_REACTIONS_QUEUE: QueueBinding;
@@ -2829,7 +2876,7 @@ function bringingCap(setting: string | undefined): BringingCap | "invalid" | und
 export const runtimeBindingManifest = {
   hyperdrive: ["HYPERDRIVE"],
   analyticsEngine: ["METRICS"],
-  rateLimits: ["REQUEST_LIMIT"],
+  rateLimits: ["REQUEST_LIMIT", "RELAY_REQUEST_LIMIT"],
   /** Binding to its `resources.buckets` key in `infra/environments/<env>.json`. */
   r2Buckets: { ARTIFACTS_BUCKET: "artifacts", ASSETS_BUCKET: "assets" },
   secrets: [
@@ -4456,6 +4503,8 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
   const worker = new RuntimeWorker(
     new TrustedRuntimeRequestAuthenticator(dependencies.authentication),
     {
+      recordInspection: (inspection, status) =>
+        withHyperdrivePostgreSqlClient(connection, (client) => inspection.record(client, status)),
       mcp: dependencies.mcp,
       mcpStrictlyPublic,
       identityLinking: dependencies.identityLinking,
@@ -5311,7 +5360,7 @@ const verifyTicketCaller =
     connectionTicketCaller(env.RUNTIME_SIGNING_SECRET ?? "", ticket);
 
 export default {
-  async fetch(request: Request, env: RuntimeEnvironment): Promise<Response> {
+  fetch: withGuestCitations(async (request: Request, env: RuntimeEnvironment) => {
     runsBesideDatabase();
     const url = new URL(request.url);
     const games = env.PRIVATE_GAME_DO;
@@ -5355,6 +5404,7 @@ export default {
             );
           }
           if (!guestMcp) return today(request);
+          const program = request.headers.get(PROGRAM_HEADER);
           if (!guestGames || games === undefined) {
             // Admitted first, as every request is, and charged once: only a shared_* call is
             // answered here, with the world's refusal; anything else is handed back unchanged to
@@ -5364,6 +5414,7 @@ export default {
               env,
               verifyCaller(env),
               verifyTicketCaller(env),
+              program,
             );
             if (refused !== undefined) return refused;
             const guest = await handleGuestMcpRequest(request, {
@@ -5373,7 +5424,7 @@ export default {
             return guest instanceof Response ? guest : runtimeFetch(guest, env);
           }
           // Charged here once for the whole exchange, an owner tool's fallback included.
-          const admitted = await admitPrivateGameRequest(request, env, verifyCaller(env));
+          const admitted = await admitPrivateGameRequest(request, env, verifyCaller(env), program);
           if (admitted instanceof Response) return admitted;
           const guest = await handleGuestMcpRequest(admitted, {
             games: (inner) => {
@@ -5402,7 +5453,7 @@ export default {
           return runtimeFetch(new Request(guest, { headers }), env);
         }),
     );
-  },
+  }),
   async queue(batch: MessageBatch, env: RuntimeEnvironment): Promise<void> {
     const names = [
       env.WORLD_REACTIONS_QUEUE_NAME,

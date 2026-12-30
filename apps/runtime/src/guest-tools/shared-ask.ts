@@ -4,6 +4,7 @@ import { after, defineSharedTool } from "./shared-play.js";
 
 defineSharedTool({
   name: "shared_ask",
+  destructive: true,
   commands: ["visitor.ask"],
   keyed: true,
   description: `Ask a character here to do something: keep quiet about you (act quiet), go through \`exit\`, take, drop, light or extinguish \`thingId\`, give it to \`toId\` (your own personaId for yourself), use \`thingId\` on \`targetId\`, or teach you \`knowHow\`. They decide by their own rules: outcome.answer says done or later, and a refused outcome is their no, with its reason.${after}`,

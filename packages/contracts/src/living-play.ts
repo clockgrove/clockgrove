@@ -35,6 +35,7 @@ export interface LivingReport extends AnswerMeasurements {
     /** The provider's USD amount, or null when it gave none. */
     costUsd: number | null;
     latencyMs: number;
+    failed?: boolean;
     firstTextMs: number | null;
     input?: { privacyClass: "conversation" | "private_cognition"; text: string };
   }[];
@@ -258,6 +259,8 @@ function examinedValue(value: unknown, path: string) {
 
 // A settled entry in look.acts carries the same guest answer as the original call.
 const committedFields = {
+  changeNumber: maybe(string),
+  revision: maybe(string),
   placeId: maybe(string),
   nextFreeAt: maybe(string),
   endings: maybe(
@@ -849,11 +852,15 @@ const perceivedEvent = fields({
       explanation: maybe(string),
       private: maybe(flag),
       causes: list(record),
+      missed: maybe(flag),
     }),
   ),
 });
 const published = { eventId: string, category: string, text: string };
-const publishedEvent = fields({ ...published, why: fields({ causes: list(fields(published)) }) });
+const publishedEvent = fields({
+  ...published,
+  why: fields({ causes: list(fields(published)), missed: maybe(flag) }),
+});
 
 // One answer can mix personal perceptions with citations from the public gazette.
 function explainedEvent(value: unknown, path: string) {
@@ -916,6 +923,8 @@ export const livingAnswers = {
   }),
   play_act: turn,
   play_why: fields({
+    unknown: maybe(flag),
+    unknownEventIndexes: maybe(list(integer)),
     refusal: maybe(nullable(fields({ kind: string, operands: maybe(record), outcome: refused }))),
     ...state,
     events: maybe(list(explainedEvent)),

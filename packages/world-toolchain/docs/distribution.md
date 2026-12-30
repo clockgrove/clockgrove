@@ -343,6 +343,11 @@ Keep each guest's play token private and reuse it with the new origin. For signe
 use the new credentials on the ready line. Scenarios run once when the world is created.
 After an interruption PostgreSQL recovers committed acts. Check your place before acting again.
 
+To remove every private world while keeping the town, stop the server and run
+`clockgrove world clear-private --pack <directory>` with the same seed, scenario and movement
+grant. It prints the save path and world count before deleting. Private guest tokens and
+passes stop working. Guests in the shared world can keep playing with their shared tokens.
+
 The ready line's `saveDirectory` holds the database, keys and Worker storage under
 `$XDG_STATE_HOME/clockgrove/worlds` (default `~/.local/state/clockgrove/worlds`).
 The pack's real path, seed, scenario and player movement grant select a save.

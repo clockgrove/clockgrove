@@ -1,7 +1,7 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
-// test-seconds: 12
-// test-claim: Residents remember questions, answers and requests for silence after restart by their own senses.
+// test-seconds: 25
+// test-claim: Residents recall only witnessed dialogue across a busy interval, restart, replay and undo.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +11,7 @@ import { expect, it } from "vitest";
 import { type Json, sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
 import { writePack } from "../../../packages/simulator/test/fixtures/winnability.js";
+import { busyResident } from "./busy-resident.js";
 import { advanceCommand } from "./world-fixture.js";
 import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
 import {
@@ -167,6 +168,7 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
           memory(id, "gone", id === lamp ? "sound" : "sight"),
         ]),
       );
+      let turn = 0;
       const recall = async (
         actorId: string,
         text = "Who gave beacon.hammer, asked about the moonstone, answered, whispered or asked for silence?",
@@ -177,7 +179,7 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
         return (
           (await post("talk", {
             sessionId,
-            messageId: "remember",
+            messageId: "remember" + ++turn,
             text,
           })) as TalkReceipt
         ).reply.text;
@@ -215,6 +217,84 @@ it("recalls who spoke to whom, the answer and a silent request after recovery", 
       expect(heard).toContain(question);
       expect(heard).toContain(JSON.stringify(reply.text));
       expect(heard).not.toMatch(/Ada|Keeper|saffron|quiet|whisper|persona-runtime/u);
+
+      // Seed unrelated speech at the storage boundary. Each episode points
+      // to its own observation, with no recognized speaker or available words.
+      await sql(busyResident("speech"));
+      expect(
+        await sql("SELECT count(*) FROM clockgrove.cognitive_search WHERE event_id LIKE 'busy-%'"),
+      ).toBe("640");
+      await act("return", "visitor.join", { name: "Ada" });
+      await scene();
+      const askAgain = () => recall(pilot, "What did I ask about the moonstone?");
+      const remembered = await askAgain();
+      expect(remembered).toContain(question);
+      expect(remembered).toContain("ask Keeper to keep quiet");
+      expect(remembered.indexOf("ask Keeper to keep quiet")).toBeLessThan(
+        remembered.indexOf(question),
+      );
+      expect(remembered).not.toContain("saffron");
+      // The lamp heard the same question without recognizing Ada.
+      expect(
+        await sql(`SELECT count(*) FROM clockgrove.resident_recall
+        WHERE actor_id='beacon.lamp' AND subject IN ('id:persona-runtime','name:Ada')`),
+      ).toBe("0");
+      const { tenantId, worldId, timelineId } = scope;
+      // The oldest anonymous episode is outside every live window. Its
+      // stored place is still searchable while the visitor is present.
+      const { sessionId } = (await post("conversations/create", { actorId: pilot })) as {
+        sessionId: string;
+      };
+      const principal = await sql(`SELECT principal_id FROM clockgrove.conversation_participants
+        WHERE session_id='${sessionId}' AND persona_id='persona-runtime'`);
+      const matches = await sql(`BEGIN;
+        SET LOCAL ROLE clockgrove_runtime;
+        SET LOCAL app.tenant_id='${tenantId}';
+        SET LOCAL app.principal_id='${principal}';
+        SET LOCAL app.privacy_ceiling='{"version":1,"allowedCategories":["conversation","private_cognition","public_scene"]}';
+        SELECT event_id FROM clockgrove.actor_memory_candidates('${tenantId}','${sessionId}','orchard');
+        ROLLBACK`);
+      expect(
+        matches.split("\n").filter((line) => !["BEGIN", "SET", "ROLLBACK"].includes(line)),
+      ).toEqual(["busy-1"]);
+      // Explain the SQL function's parameterized statement, including the
+      // common recent key where a bitmap scan would visit the whole history.
+      const page = await sql(`SELECT prosrc FROM pg_proc WHERE oid=
+        'clockgrove.resident_page(text,text,text,text,text,bigint,integer,jsonb)'::regprocedure`);
+      const plan = await sql(`ANALYZE clockgrove.resident_recall; BEGIN;
+        SET LOCAL ROLE clockgrove_runtime;
+        SET LOCAL app.tenant_id='${tenantId}';
+        SET LOCAL app.principal_id='system:world:${worldId}';
+        SET LOCAL app.privacy_ceiling='{"version":1,"allowedCategories":["private_cognition"]}';
+        SET LOCAL plan_cache_mode=force_generic_plan;
+        PREPARE probe(text,text,text,text,text,bigint,integer,jsonb) AS ${page};
+        EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF) EXECUTE probe(
+          '${tenantId}','${worldId}','${timelineId}','beacon.pilot','id:persona-runtime',9223372036854775807,512,'[]');
+        EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF) EXECUTE probe(
+          '${tenantId}','${worldId}','${timelineId}','beacon.pilot','recent',9223372036854775807,64,'[]');
+        DEALLOCATE probe; ROLLBACK`);
+      console.log(plan);
+      expect(plan.match(/Index Only Scan Backward using resident_recall_pkey/gu)).toHaveLength(2);
+      expect(plan.match(/Index Cond: .*actor_id.*subject.*actor_sequence/gu)).toHaveLength(2);
+      expect(plan.match(/Index Cond: .*episode_id = r.episode_id/gu)).toHaveLength(2);
+      const snapshot = () =>
+        sql(
+          "SELECT md5(string_agg(payload_hash,',' ORDER BY actor_sequence)) FROM clockgrove.cognitive_events WHERE actor_id='beacon.pilot'",
+        );
+      const before = await snapshot();
+      await owner.replace(true);
+      expect(await askAgain()).toBe(remembered);
+      await expectHistoryReplayInert(owner);
+      expect(await askAgain()).toBe(remembered);
+      expect(await snapshot()).toBe(before);
+      await sql(
+        `INSERT INTO clockgrove.undo_lines (tenant_id,world_id,timeline_id) VALUES ('${tenantId}','${worldId}','${timelineId}')`,
+      );
+      await act("extra", "visitor.say", { text: "Another moonstone." });
+      await scene();
+      await act("back", "visitor.commons", { action: { kind: "undo" } });
+      expect(await snapshot()).toBe(before);
+      expect(await askAgain()).toBe(remembered);
     },
     { referenceModel: true },
   );

@@ -408,6 +408,7 @@ export interface DurableObjectState {
     getAlarm(): Promise<number | null>;
     setAlarm(scheduledTime: number): Promise<void>;
     deleteAlarm(): Promise<void>;
+    deleteAll?(): Promise<void>;
     list<T>(options: { readonly prefix: string }): Promise<Map<string, T>>;
     /** Resolves once every write so far is on disk. */
     sync(): Promise<void>;
@@ -449,6 +450,18 @@ abstract class OwnerAdapter extends DurableObject<RuntimeEnvironment> implements
       roundTrip: () => this.roundTrip(),
       passOn: (scope, seat) => this.passOn(scope, seat),
     });
+  }
+  /** Internal RPC after canonical deletion. Drop live connections and in-memory state too. */
+  async retireExpiredWorld() {
+    await this.state.blockConcurrencyWhile(async () => {
+      const { storage } = this.state;
+      if (!storage.deleteAll) throw new Error("Owner storage cannot be cleared");
+      for (const socket of this.state.getWebSockets?.() ?? []) socket.close(1001, "World expired");
+      await storage.deleteAlarm();
+      await storage.deleteAll();
+      await storage.sync();
+    });
+    setTimeout(() => this.state.abort("World expired"), 0);
   }
   protected abstract ownerKind(): "world" | "space";
   /** What this object still holds for its route goes to the route's owner in `seat`. */
@@ -3635,6 +3648,9 @@ export type ActivationArmingStep = "requested" | "started" | "settled";
  */
 export class ActorAgentDO extends Agent<RuntimeEnvironment> implements ReplaceableOwner {
   protected readonly instanceId = `cloudflare:${crypto.randomUUID()}` as RuntimeInstanceId;
+  async retireExpiredWorld() {
+    await this.destroy();
+  }
   private recovery: ActorAgentRecovery | undefined;
   private capabilityReconciliation: Promise<unknown> = Promise.resolve();
   private inbox: PerceptionInbox | undefined;

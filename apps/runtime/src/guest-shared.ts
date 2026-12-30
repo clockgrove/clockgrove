@@ -212,8 +212,13 @@ export function openGuestIssuer(options: {
   // A local guest can resume over a long campaign without a refresh service.
   // `world` names the private world the token plays in; what its guest may do there is the world's
   // own record, so the claim grants nothing.
+  const privateWorld = (world?: GuestWorld) => world && world.worldId !== options.scope.worldId;
   const mintGuest = (subject: string = crypto.randomUUID(), world?: GuestWorld) =>
-    new SignJWT(world ? { world } : {})
+    new SignJWT({
+      world,
+      ...(privateWorld(world) &&
+        ledger.privateGeneration && { privateGeneration: ledger.privateGeneration }),
+    })
       .setProtectedHeader({ alg: "HS256" })
       .setIssuer(guest.issuer)
       .setAudience(guest.audience)
@@ -233,11 +238,14 @@ export function openGuestIssuer(options: {
     if (!sharedGuests && !privateGuests) return notShared();
     const auth = request.headers.get("authorization");
     const minting = request.method === "POST";
-    if (minting && auth === null)
+    if (minting && auth === null) {
+      const fields = await fieldsOf(request);
+      if (fields instanceof Response) return fields;
       return json(
         { token: await mintGuest(), scope: guestScope(), narrator: narrator ?? null },
         201,
       );
+    }
     const bearer = /^Bearer (\S+)$/iu.exec(auth ?? "")?.[1];
     const verified = bearer && (await verifier.verifyToken(bearer).catch(() => undefined));
     if (!verified || verified.callerKind === "service" || verified.issuer !== guest.issuer)
@@ -303,6 +311,12 @@ export function openGuestIssuer(options: {
                 // Every check of a guest token, the runtime's own included, comes through here.
                 async verify(token: string) {
                   const verified = await port.verify(token);
+                  if (
+                    ledger.privateGeneration &&
+                    privateWorld(guestWorld(verified.claims.world)) &&
+                    verified.claims.privateGeneration !== ledger.privateGeneration
+                  )
+                    throw new TokenRefusedError("token-expired");
                   if (await ledger.ended(await tokenDigest(token)))
                     throw new TokenRefusedError("token-expired");
                   return verified;

@@ -91,6 +91,4 @@ restores the earlier version's game. The Worker checks the bytes against the dig
 names the Durable Object by it. [Deploy files](deploy-files.md) gives the binding, migration and deploy phases a world
 repository needs.
 
-Each world's rate limit counts requests per source IP. A program that relays many
-players from one IP, such as a storyteller's, shares one budget. Raise the world's
-`budgets.requestsPerMinute` for it.
+Give a verified program relaying many players its own higher [request budget](../../runbooks/runtime.md) with `budgets.relay`. Unauthenticated requests from one address share the usual limit.

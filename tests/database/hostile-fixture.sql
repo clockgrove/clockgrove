@@ -265,3 +265,10 @@ SELECT 'tenant-b', 'branch-promotion-fixture', t.tenant_id, r.relationship_id,
        r.revision_event_id, 4
   FROM clockgrove.tenants t CROSS JOIN clockgrove.actor_relationships r
  WHERE t.display_name='Hostile' AND r.tenant_id='tenant-b';
+
+-- Two tenants with the same recall subject. Use the seeded event keys so this
+-- policy fixture leaves the actor streams and their sequence numbers intact.
+INSERT INTO clockgrove.resident_recall
+  (tenant_id, world_id, timeline_id, actor_id, subject, actor_sequence, event_id, episode_id)
+SELECT tenant_id, world_id, timeline_id, actor_id, 'recent', actor_sequence, event_id, 'episode-' || event_id
+  FROM clockgrove.cognitive_events WHERE event_id IN ('cognitive-a-1', 'cognitive-b-1');

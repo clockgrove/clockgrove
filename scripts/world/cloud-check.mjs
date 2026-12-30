@@ -10,7 +10,7 @@ import {
   requiredSecrets,
 } from "../../infra/check-configuration.mjs";
 import { shownValue } from "../check-secrets.mjs";
-import { deployScope, requestLimitBinding } from "../ci/deployment-authority.mjs";
+import { deployScope, requestLimits } from "../ci/deployment-authority.mjs";
 import { root } from "../ci/evidence.mjs";
 import { readWorldEnvironment } from "./repository.mjs";
 
@@ -52,9 +52,10 @@ export async function worldCloudCheck(world, environment) {
     refuse("database", "DATABASE_URL", "is not declared as the Hyperdrive runtime connection");
   const { project, branch, database, roles } = resources.database;
 
-  const requestLimit = requestLimitBinding(config, deployScope(world, environment));
-  if (!(manifest.rateLimits ?? []).includes(requestLimit.name))
-    refuse("limits", requestLimit.name, "is not a rate-limiting binding of the runtime entry");
+  const { ratelimits } = requestLimits(config, deployScope(world, environment));
+  for (const { name } of ratelimits)
+    if (!(manifest.rateLimits ?? []).includes(name))
+      refuse("limits", name, "is not a rate-limiting binding of the runtime entry");
 
   return {
     world: { id: world.id, packVersion: world.packVersion },
@@ -76,7 +77,8 @@ export async function worldCloudCheck(world, environment) {
       computeUnits: { min: budgets.databaseMinCu, max: budgets.databaseMaxCu },
     },
     limits: {
-      requestLimit,
+      requestLimit: ratelimits[0],
+      ...(budgets.relay && { relayRequestLimit: ratelimits[1] }),
       requestsPerMinute: budgets.requestsPerMinute,
       modelMonthlyUsd: budgets.modelMonthlyUsd,
     },

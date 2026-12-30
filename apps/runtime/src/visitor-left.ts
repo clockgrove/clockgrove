@@ -1,4 +1,5 @@
 import { sentenceName } from "@clockgrove/contracts";
+import { guestCitation } from "./guest-citations.js";
 // Who left a photo, recording or film a visitor has in reach, and when, from the world's own
 // recorded events (issue 1931): the one that last put it down and the one that brought it in. Then who
 // wrote on it or tore it up, and what it answers or is answered by (issue 1932).
@@ -197,7 +198,7 @@ export async function readVisitorLeft(
     const at = worldTime(simulationTime, dayLength);
     const category = act === "brought" ? "brought" : "left";
     return {
-      eventId,
+      eventId: guestCitation(eventId),
       category,
       by,
       at,
@@ -210,7 +211,7 @@ export async function readVisitorLeft(
     const at = worldTime(simulationTime, dayLength);
     const linked = other === null ? undefined : visitorItemById(policy, other);
     return {
-      eventId,
+      eventId: guestCitation(eventId),
       category: act,
       by,
       at,
@@ -232,6 +233,7 @@ export async function readVisitorLeft(
     at: last?.at ?? null,
     text: last?.text ?? `You did not see who left ${thing} here.`,
     causes: [...causes, ...marked],
+    ...(!causes.length && !marked.length && { unknown: true }),
     ...(earlier !== undefined && { earlier }),
   } as const;
 }

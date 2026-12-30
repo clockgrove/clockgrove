@@ -39,7 +39,12 @@ export async function guestJoin(
   const scope = verifiedGuestScope(token);
   let body: unknown;
   try {
-    body = JSON.parse((await readBody(MAX_BODY_BYTES)) ?? "");
+    const text = await readBody(MAX_BODY_BYTES);
+    if (text === undefined) {
+      note.outcome = "refused";
+      return answer(413, { error: "request_too_large" });
+    }
+    body = JSON.parse(text);
   } catch {}
   const named = body as Record<string, unknown> | null | undefined;
   const privateEntry = named?.privateEntry === true;

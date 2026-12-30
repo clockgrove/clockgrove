@@ -8,7 +8,7 @@
 // alarm's own due work, so a client sees the scene patches. scripts/dev-world.mjs is the
 // launcher: it parses the options, prints the ready line and turns a signal into `stop`.
 
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { access, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
@@ -116,8 +116,8 @@ export interface LocalDatabaseFixture {
   ): Promise<T>;
 }
 
-// A restarted Worker must be able to read the conversation artifacts of the same test database.
-const fixtureArtifacts = new WeakMap<LocalDatabaseFixture, string>();
+// A restarted Worker must be able to read the same conversation artifacts and resolve the same guest citations.
+const fixtureKeys = new WeakMap<LocalDatabaseFixture, { artifact: string; signing: string }>();
 
 export interface LocalWorldOptions {
   /** Only the launcher selects a save. Injected test databases stay caller-owned. */
@@ -141,7 +141,9 @@ export interface LocalWorldOptions {
   readonly workerScript?: string | Promise<string>;
   /** In-process fixture for sequential guest traffic in a paused local world. */
   readonly onGuestFixture?: (fixture: {
+    expectedCitation(id: string): string;
     scheduled(): Promise<void>;
+    spaceStorage(route: string): Promise<{ keys: number; alarm: number | null }>;
     environment: LocalDatabaseFixture["environment"];
     runtime: HyperdrivePostgreSqlClient;
     management: PostgreSqlManagementReaders;
@@ -875,11 +877,12 @@ export async function runLocalWorld(
           );
           // Miniflare resolves port zero only after startup. Never trust the request Host as our origin.
           let origin: string;
+          const resumed =
+            provided?.mode === "resume" ? fixtureKeys.get(provided.fixture) : undefined;
           const artifactKey =
-            save?.artifact ??
-            ((provided?.mode === "resume" && fixtureArtifacts.get(provided.fixture)) ||
-              randomBytes(32).toString("base64url"));
-          if (provided) fixtureArtifacts.set(provided.fixture, artifactKey);
+            save?.artifact ?? resumed?.artifact ?? randomBytes(32).toString("base64url");
+          const signing = save?.signing ?? resumed?.signing ?? randomBytes(32).toString("hex");
+          if (provided) fixtureKeys.set(provided.fixture, { artifact: artifactKey, signing });
           const keyring = JSON.stringify({
             version: 1,
             current: "local-kek-1",
@@ -1096,9 +1099,9 @@ export async function runLocalWorld(
                 ...(files && { PLAYER_MEDIA: JSON.stringify(files.settings) }),
                 RESEARCH_DATABASE_URL: connection(fixture.environment, port, "clockgrove_admin"),
                 // Per-run secrets: nothing they protect outlives the run. RUNTIME_SIGNING_SECRET
-                // signs scene joins and connection tickets.
+                // signs scene joins, connection tickets and guest citations.
                 MCP_CREDENTIAL_KEY: save?.mcp ?? randomBytes(32).toString("base64url"),
-                RUNTIME_SIGNING_SECRET: save?.signing ?? randomBytes(32).toString("hex"),
+                RUNTIME_SIGNING_SECRET: signing,
                 USAGE_WEBHOOK_SECRET: save?.webhook ?? randomBytes(32).toString("hex"),
                 ARTIFACT_KEYRING: keyring,
                 PROVIDER_ENVIRONMENT: "local",
@@ -1131,7 +1134,19 @@ export async function runLocalWorld(
                 return client;
               };
               options.onGuestFixture({
+                expectedCitation: (id) =>
+                  "perceived:" +
+                  createHmac("sha256", signing)
+                    .update(`clockgrove/guest-citation/v1:${id}`)
+                    .digest("hex"),
                 scheduled: recover,
+                async spaceStorage(route) {
+                  const spaces = await runtime.getDurableObjectNamespace("SPACE_DO");
+                  const response = await spaces
+                    .get(spaces.idFromName(route))
+                    .fetch("https://space/internal/storage-counts");
+                  return response.json();
+                },
                 environment: fixture.environment,
                 runtime: open(adminConnection(fixture.environment)),
                 management: new PostgreSqlManagementReaders(open(managementUrl)),
@@ -1224,7 +1239,7 @@ export async function runLocalWorld(
             };
             // A short session may end before the first minute, including in play-only time.
             if (
-              divided &&
+              (divided || save?.resume) &&
               !provided?.manualReactions &&
               (save?.resume || provided?.mode === "resume")
             )

@@ -97,8 +97,16 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
   async identifyWith(
     request: Request,
     readBody: () => Promise<unknown>,
+    inspection?: import("./inspection-outcomes.js").InspectionOutcome,
   ): Promise<IdentifiedRuntimeRequest> {
     const identity = await this.verifiedIdentity(request);
+    if (inspection) {
+      const principal = await this.principalOf(request, identity);
+      inspection.principalId = principal.principalId;
+      const body = await readBody();
+      inspection.target(body);
+      return { ...principal, ...scopeOf(body) };
+    }
     const { scope, commandId } = scopeOf(await readBody());
     return { ...(await this.principalOf(request, identity)), scope, commandId };
   }
@@ -109,13 +117,16 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
    * same token verifies and maps nothing; a guest's is verified each time. Pass the act's
    * membership stamp to `authorize`.
    */
-  async identifyAct(request: Request): Promise<IdentifiedRuntimeRequest> {
+  async identifyAct(
+    request: Request,
+    readBody: () => Promise<unknown> = () => request.clone().json(),
+  ): Promise<IdentifiedRuntimeRequest> {
     const memory = this.dependencies.memory;
-    if (memory === undefined) return this.identify(request);
+    if (memory === undefined) return this.identifyWith(request, readBody);
     const caller = await memory.caller(bearer(request));
     const known = memory.identity(caller);
     if (known === undefined) {
-      const identified = await this.identify(request);
+      const identified = await this.identifyWith(request, readBody);
       // A guest can end a token (issue 2087), which only its issuer knows: ask it every time.
       if (!isGuestPrincipal(identified.principalId))
         memory.rememberIdentity(caller, {
@@ -124,7 +135,7 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
         });
       return { ...identified, caller };
     }
-    const { scope, commandId } = scopeOf(await request.clone().json());
+    const { scope, commandId } = scopeOf(await readBody());
     return {
       identity: known.identity,
       principalId: known.principalId,

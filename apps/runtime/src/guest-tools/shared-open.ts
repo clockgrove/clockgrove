@@ -1,5 +1,5 @@
+import { citationOf, openedEvents } from "../guest-citations.js";
 import { GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
-import { guestCitation } from "../guest-why.js";
 import { citations, paperDay, readPaper } from "./paper.js";
 import { FILE_WORDS, list, text } from "./schema.js";
 import { defineSharedTool, SharedRefusal } from "./shared-play.js";
@@ -13,11 +13,17 @@ defineSharedTool<{ token: string; eventIds: string[]; day?: number }>({
   optional: ["day"],
   run: async ({ scopeOf, observe }, { token, eventIds, day }, { cited }) => {
     const scope = await scopeOf(token);
-    const { events } = await observe(GUEST_PERCEPTIONS_ROUTE, token, scope, { eventIds });
-    if (day === undefined) return { events };
+    const { events, unknown, unknownEventIndexes } = await observe(
+      GUEST_PERCEPTIONS_ROUTE,
+      token,
+      scope,
+      { eventIds },
+    );
+    if (day === undefined)
+      return { events, ...(unknown === true && { unknown, unknownEventIndexes }) };
     // A guest that joined later perceived none of an earlier day: the paper's citations are public.
     const perceived = new Set(list(events).map(({ eventId }) => eventId));
-    const rest = eventIds.filter((id) => !perceived.has(guestCitation(id)));
+    const rest = eventIds.filter((id) => !perceived.has(citationOf(id)));
     if (!rest.length) return { events };
     const paper = await readPaper(() => cited(BigInt(day), rest));
     if ("ok" in paper) throw new SharedRefusal(paper);
@@ -26,7 +32,7 @@ defineSharedTool<{ token: string; eventIds: string[]; day?: number }>({
       ...event,
       why: { ...event.why, reasonCode: "gazette" },
     }));
-    return { events: [...list(events), ...published] };
+    return openedEvents(eventIds, [...list(events), ...published]);
   },
   readOnly: true,
 });

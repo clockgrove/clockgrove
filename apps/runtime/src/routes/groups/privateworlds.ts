@@ -8,7 +8,7 @@ import {
 } from "../../private-worlds.js";
 import { WorldOwnerUnavailableError } from "../../world-commands.js";
 import { type GrantRight, type RouteGroup, type RouteServer, route } from "../group.js";
-import { type RequestNote, readBoundedText, readMetadata } from "../requests.js";
+import { BodyTooLargeError, type RequestNote, readBoundedText, readMetadata } from "../requests.js";
 
 declare module "../group.js" {
   interface RouteGroups {
@@ -46,13 +46,18 @@ async function privateWorld(
 ): Promise<Response> {
   try {
     let body!: ReturnType<typeof decodePrivateWorldBody>;
-    const identified = await server.authenticator.identifyWith(request, async () => {
-      body = decodePrivateWorldBody(
-        action,
-        JSON.parse((await readBoundedText(request, 4096)) ?? ""),
-      );
-      return body.scope;
-    });
+    const identified = await server.authenticator.identifyWith(
+      request,
+      async () => {
+        const text = await readBoundedText(request, 4096);
+        if (text === undefined) throw new BodyTooLargeError();
+        const raw = JSON.parse(text);
+        note.inspection?.target(raw);
+        body = decodePrivateWorldBody(action, raw);
+        return body.scope;
+      },
+      note.inspection,
+    );
     const metadata = readMetadata(identified.correlationHeader);
     note.ids = { ...body.scope, ...metadata };
     const context = await server.authenticator.authorize(

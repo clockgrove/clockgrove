@@ -35,7 +35,7 @@ import {
 } from "./game-character.js";
 import type { GameResponse } from "./games.js";
 import { followingEvent } from "./record.js";
-import { type CharacterMemory, residentMemory } from "./resident-memory.js";
+import { type CharacterMemory, memoryFocus, residentMemory } from "./resident-memory.js";
 import { bound, numbers, peopleHere, selectOperands, tableOffers } from "./resident-offers.js";
 import { orderKind } from "./round-orders.js";
 import type { WorldCommandAppend } from "./types.js";
@@ -450,6 +450,7 @@ export function playResidents(
       }
       return [...actors];
     },
+    (actorId) => memoryFocus(acting, step, actorId),
   );
 }
 

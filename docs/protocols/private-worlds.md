@@ -89,6 +89,14 @@ Post the town scope and `version: 1` to `/v1/runtime/private-worlds/inspect`. Th
 owner read requires `runtime:world-inspect` and `operator_evidence` in every town space. The run inspector
 rate limit applies and the audit records `agent-runs` with entry `private-worlds`.
 
+The Worker also writes `clockgrove.inspection_outcomes` before releasing an inspection.
+This operator record covers listings, copy requests, spending, call and run reads,
+journal pages and causes, including refused requests. Player list and roster reads
+record only refusals. Unknown principals or unresolved targets are null. A listing
+names the town and returned worlds. Page bounds, cursor fingerprints, call IDs and
+disclosure decisions survive world expiry without retaining the content. Inserts
+retire outcomes older than 90 days in batches of up to 100.
+
 `worlds` lists ready private worlds still available, newest play first, then descending
 world ID. Set `limit` from 1 to 100 (default 50). Pass `nextCursor` as `cursor` until null.
 New play can move a world ahead of the cursor. Each row gives

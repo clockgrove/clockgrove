@@ -16,6 +16,7 @@ it("gives a rejoining guest every item it missed, opens only those it may see an
   const launch = await guestWorlds(onTestFinished);
   const open = await launch("open", true);
   const { call, world } = open;
+  const citation = open.fixture!.expectedCitation;
   const post = poster(world.origin);
   const a = (await call("shared_join")).value;
   const b = (await call("shared_join")).value;
@@ -151,7 +152,7 @@ it("gives a rejoining guest every item it missed, opens only those it may see an
       placeId: "beacon.hall",
     });
   expect(returned.items).toEqual(
-    expected.map((item, index) => ({ ...item, eventIds: [sources[index]!.eventId] })),
+    expected.map((item, index) => ({ ...item, eventIds: [citation(sources[index]!.eventId)] })),
   );
   // The client SDK reads them for a radio play of the turn.
   expect(decodeWorldPerceptions(returned)).toEqual(
@@ -160,7 +161,7 @@ it("gives a rejoining guest every item it missed, opens only those it may see an
     ),
   );
   const index = expected.findIndex((item) => item.category === "whisper");
-  const eventId = sources[index]!.eventId;
+  const eventId = citation(sources[index]!.eventId);
   const openItem = async (token: string) =>
     (await call("shared_open", { token, eventIds: [eventId] })).value.events;
   await say({ kind: "say", text: "Still unread" });

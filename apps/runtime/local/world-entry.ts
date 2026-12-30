@@ -1,3 +1,4 @@
+import { withGuestCitations } from "../src/guest-citations.js";
 import { isGuestRoute } from "../src/guest-shared.js";
 // The Worker entry of the local world behind `pnpm dev:world` (issue 670): the production entry with
 // the remote MCP installation operator composed, as the trusted local composition of
@@ -339,6 +340,18 @@ let offsetMs = 0;
 installRuntimeClock(offsetClock(() => offsetMs));
 
 export class SpaceDO extends ProductionSpaceDO {
+  // Only the local fixture has a direct namespace binding. No HTTP gateway route.
+  override async fetch(request: Request): Promise<Response> {
+    if (new URL(request.url).pathname === "/internal/storage-counts") {
+      const storage = this.state.storage;
+      return Response.json({
+        keys: (await storage.list({ prefix: "" })).size,
+        alarm: await storage.getAlarm(),
+      });
+    }
+    return super.fetch(request);
+  }
+
   async advanceWallClock(_spanMs: number) {
     const storage = this.state.storage;
     if ((await storage.getAlarm()) === null) return;
@@ -452,7 +465,7 @@ export default {
     ]);
     for (const result of results) if (result.status === "rejected") throw result.reason;
   },
-  async fetch(request: Request, env: LocalEnvironment): Promise<Response> {
+  fetch: withGuestCitations(async (request: Request, env: LocalEnvironment): Promise<Response> => {
     const { pathname, searchParams } = new URL(request.url);
     const spend = pathname === "/v1/runtime/spend" ? env.LOCAL_SPEND : undefined;
     const games = env.LIVING_GUESTS
@@ -588,5 +601,5 @@ export default {
     )
       await snapshotsDue(env);
     return response;
-  },
+  }),
 };

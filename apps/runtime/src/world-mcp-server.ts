@@ -18,7 +18,9 @@ import {
 } from "@modelcontextprotocol/server/ext/events";
 import { createMcpHandler } from "agents/mcp/server";
 import { createParser } from "eventsource-parser";
+import { McpBodyTooLargeError } from "./mcp-file.js";
 import { memberPlay } from "./member-play.js";
+import { withParentTrace } from "./request-trace.js";
 import { submitWorldMcpCommand, type WorldMcpApplication } from "./world-mcp-commands.js";
 import { worldMcpEvents } from "./world-mcp-events.js";
 import { registerMediaTools } from "./world-mcp-media.js";
@@ -264,6 +266,14 @@ const operationDescriptions: Partial<Record<WorldMcpOperationTool, string>> = {
 function refusal(status: number, message: string): Response {
   return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message } }, { status });
 }
+/** Size refusals have a server error code distinct from invalid JSON-RPC requests. */
+export function mcpBodyRefusal(error: unknown): Response {
+  if (!(error instanceof McpBodyTooLargeError)) return refusal(400, "invalid_request_body");
+  return Response.json(
+    { jsonrpc: "2.0", id: null, error: { code: -32013, message: "request_too_large" } },
+    { status: 413 },
+  );
+}
 export async function boundedWorldMcpBody(
   request: Pick<Request, "body">,
 ): Promise<{ readonly text: string; readonly byteLength: number }> {
@@ -277,8 +287,9 @@ export async function boundedWorldMcpBody(
       if (done) break;
       size += value.length;
       if (size > WORLD_MCP_MAX_REQUEST_BYTES) {
-        await reader.cancel();
-        throw new Error("request too large");
+        // A guest probe may be a clone whose other branch still awaits routing.
+        void reader.cancel().catch(() => undefined);
+        throw new McpBodyTooLargeError("request too large");
       }
       chunks.push(value);
     }
@@ -312,8 +323,8 @@ export async function handleWorldMcpRequest(
   let body: string;
   try {
     body = (await boundedWorldMcpBody(request)).text;
-  } catch {
-    return refusal(413, "invalid_request_body");
+  } catch (error) {
+    return mcpBodyRefusal(error);
   }
   const manage = application.manageWebhook;
   const webhook =
@@ -370,6 +381,7 @@ export async function handleWorldMcpRequest(
                 : operationSchemas[name],
             ),
             annotations: {
+              ...(name === "play_remove" && { destructiveHint: true }),
               readOnlyHint:
                 name !== "runtime_action" &&
                 name !== "play_remove" &&
@@ -564,14 +576,26 @@ export async function answerStatelessMcp(
     // The length the caller named counts a file that was taken out of the body.
     const received = new Headers(request.headers);
     received.delete("content-length");
-    const response = await handler.fetch(
-      new Request(request.url, {
-        method: "POST",
-        headers: received,
-        body,
-        signal: request.signal,
-      }),
-    );
+    const dispatch = () =>
+      handler.fetch(
+        new Request(request.url, {
+          method: "POST",
+          headers: received,
+          body,
+          signal: request.signal,
+        }),
+      );
+    // The connector owns its HTTP transport. Scope each living tool independently,
+    // including validation refusals and calls made through a member connection.
+    const living =
+      method === "tools/call" &&
+      typeof eventName === "string" &&
+      /^(?:play_|shared_|make_pass$|use_pass$)/u.test(eventName);
+    const meta = params?._meta;
+    const parent =
+      meta && typeof meta === "object" && "traceparent" in meta ? meta.traceparent : undefined;
+    const traced = living && typeof parent === "string";
+    const response = traced ? await withParentTrace(parent, dispatch) : await dispatch();
     if (!response.body || stream) return response;
     const headers = new Headers(response.headers);
     let result: Record<string, unknown>;
@@ -615,6 +639,10 @@ export async function answerStatelessMcp(
           },
         ],
       };
+    }
+    if (traced && result.result && typeof result.result === "object") {
+      const answer = result.result as { _meta?: Record<string, unknown> };
+      answer._meta = { ...answer._meta, traceresponse: headers.get("traceresponse") };
     }
     return Response.json(result, { status: response.status, headers });
   } catch {

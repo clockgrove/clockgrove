@@ -22,7 +22,7 @@
 
 OpenTofu (`infra/opentofu/main.tf`) owns the queues and dead-letter queues, R2 buckets (artifacts, assets, backups; new ones made beside the database, existing ones never moved; expiry under `ephemeral/`), Hyperdrive, AI Gateway, Turnstile, an Access service token, the runtime hostname's DNS record and Worker route (no zone setting or ruleset), the Neon project, branch, database and migration role, and other roles' generated passwords.
 
-A hosted Worker refuses plain HTTP (403 `https_required`); its `REQUEST_LIMIT` Rate Limiting binding allows `budgets.requestsPerMinute` per 60 s per verified token subject, else client IP, per Cloudflare location.
+A hosted Worker refuses plain HTTP (403 `https_required`); its `REQUEST_LIMIT` Rate Limiting binding allows `budgets.requestsPerMinute` per 60 s per verified token subject, else client IP, per Cloudflare location. Optional [`budgets.relay`](runtime.md) raises the limit for one verified issuer and subject pair.
 
 The deploy adds the `HYPERDRIVE` binding at publication; the backups bucket stays unbound. Keep queue names, DLQ targets and `_QUEUE_NAME` values identical. Grants, pgvector and schema belong to the [database runbook](database.md#schema-ownership-and-roles).
 
@@ -62,11 +62,19 @@ To serve [private games](../protocols/private-games/deploy-files.md), a [world](
 
 After grants, `clockgrove_migrator` installs missing schemas, skips matches or atomically applies upgrades the database lacks, recording them in `clockgrove_release` and updating stamps. Unknown, missing or newer stamps block isolation checks, provisioning and publication.
 
+For a routed town the deploy reads the current Worker version and its Hyperdrive id. A pending migration uses the inactive database of a pair in the same Neon project. OpenTofu creates the second database and Hyperdrive (suffix `swap`) on demand. A persistent upgrade locks the live tables against writes, copies their schemas and data with pg_dump and psql, then migrates the copy. Writes wait until the migrator commits rejection triggers on the source just before Worker publication. While the migrator holds its session advisory lock, queued and late writes fail with SQLSTATE `25006`. Directly after publication succeeds the migrator commits a permanent rejection function on the retired database. Late writes then fail even after disconnect. If the runner dies between the traffic switch and that commit, a request still running on the old version can write to the retired database. If commit acknowledgement fails or the prior Worker is restored, the migrator removes the triggers through a new connection.
+
+Before publishing either a persistent upgrade or a disposable replacement, the migrator holds a separate session advisory lock on the candidate. The new Worker can receive traffic through the existing route. Its writes fail with `25006` until routing and source retirement finish, so a successful restore discards no acknowledged candidate writes. After a confirmed restore the candidate is permanently fenced. If the runner dies or Worker restore fails, the candidate accepts writes as soon as its migrator session ends. On uncertain restore, verify the serving binding before further changes. After successful activation the migrator ends the candidate session and removes its temporary triggers. Failed cleanup leaves writes enabled and the next deploy retries cleanup.
+
+An unchanged release reuses the serving database. The Worker version carries the matching reader connections and Hyperdrive binding. On publication or routing failure the deploy restores the captured version with Wrangler. A manual rollback to that version selects its database as well.
+
+If deployment stops before traffic moves, the serving database accepts writes as soon as the migrator session ends, even if all cleanup attempts fail. No intervention is required. After a manual rollback to a permanently retired database, rerun deployment with the intended version to restore writes. Under the release lock, even a deploy without schema changes removes any fence on the current Worker’s database before checking migrations. Recovery makes up to three fresh connections, each with a five-second connection and query timeout and a half-second lock timeout. If it reports a remaining fence, resolve connectivity or blocking transactions and rerun. Verify the serving binding before intervening manually. Never remove a fence on a retired slot. The next schema change reuses the inactive database.
+
 ### Disposable data
 
-Hosted pre-apply checks compare provisioning-case pack id, version and hash. Content changes require version bumps or disposable recreation. Offline `--plan` skips checks.
+Hosted pre-apply checks compare provisioning-case pack id, version and hash. Content changes require version bumps or disposable recreation. Offline `--plan` checks pack bindings and migrations but skips database queries.
 
-Only `staging` or `"disposableData": true` in `deploy/environments/<name>.json` recreates mismatches, including known releases. Matching schemas retain cases and run data-only upgrades. Recreation drops all `clockgrove` and `clockgrove_…` schemas (worlds, games, accounts, journals), preserves roles, `vector` and database, applies `db/schema`, reprovisions and logs `<environment> database recreated: … (the <environment> environment's data is disposable)`. Never enable for persistent player data.
+Only `staging` or `"disposableData": true` in `deploy/environments/<name>.json` recreates mismatches, including known releases. Matching schemas retain cases and run data-only upgrades. For an already served town recreation starts empty in the inactive database. On first installation recreation drops all `clockgrove` and `clockgrove_…` schemas (worlds, games, accounts, journals), preserves roles, `vector` and database, applies `db/schema`, reprovisions and logs `<environment> database recreated: … (the <environment> environment's data is disposable)`. Never enable for persistent player data.
 
 ## Secrets
 
@@ -284,7 +292,7 @@ After `stopped: no result within <n> s` at an OpenTofu call:
 Verify remote completion before redispatch.
 
 - **`reviewed database-role grants`** Verify session exit (`pg_stat_activity`, `pg_locks`) and roles against `deployment-grants.sql`.
-- **`database migrations`** After session exit, compare `SELECT obj_description(to_regnamespace('clockgrove'), 'pg_namespace');` with `clockgrove_release.named_upgrades`' latest [stamp](database.md#schema-upgrades). Commits survive publication failure. After correction, retry that candidate only at previous/target stamp.
+- **`database migrations`** After session exit, compare `SELECT obj_description(to_regnamespace('clockgrove'), 'pg_namespace');` with `clockgrove_release.named_upgrades`' latest [stamp](database.md#schema-upgrades). Check the candidate database separately from the serving version’s binding. After correction, retry that candidate only at previous/target stamp.
 - **`Wrangler Worker publication`** Check whether Wrangler uploaded or activated the version with release secret bindings. Routing remains pending.
 
 Migration/apply/publication failures, including timeouts, yield `unknown`. Failed migrations preserve schemas. Read the first error.
@@ -304,7 +312,7 @@ Passwords reach `psql` only on standard input ([`deployment-roles.mjs`](../../sc
 
 After fixture staging migration, the migrator applies [research grants](../../scripts/database/research-grants.sql) atomically. Deployment verifies effective privileges, forced RLS and migrator ownership before publication. Every world Worker receives a verified direct `GUEST_ADMISSION_DATABASE_URL`; only fixture staging’s also receives `MCP_SECRETS_DATABASE_URL` and `RESEARCH_EXECUTOR_DATABASE_URL`. Retirement destroys both passwords and their Neon project.
 
-**Rotating a generated password.** With the lock held and a backup taken, run `tofu state rm 'random_password.database["<key>"]'`, then deploy. Reader connections fail until secret publication. The runtime key cannot rotate this way, because Hyperdrive carries its password.
+**Rotating a generated password.** With the lock held and a backup taken, run `tofu state rm 'random_password.database["<key>"]'`, then deploy. Reader connections fail until secret publication. The runtime key cannot rotate this way, because Hyperdrive carries its password. A failed release restores the prior reader passwords. Restore the pre-rotation state backup before attempting a new rotation.
 
 **Restricted roles** have no `neon_role`. Deployment rejects state containing one. `pnpm infra:state restore` rejects such backups when a corresponding generated password exists elsewhere.
 

@@ -22,18 +22,25 @@ export const scopeVars = (scope) => [
   `-var=world=${scope.world}`,
 ];
 
-// The Worker's Workers Rate Limiting binding (Wrangler's `ratelimits` entry), which holds
-// `budgets.requestsPerMinute` per caller over Cloudflare's 60-second period. Counters are shared by
-// every Worker in an account that names the same namespace, so the namespace is derived from the
-// (world, environment) prefix: a positive 31-bit integer from its SHA-256, distinct per pair.
-export function requestLimitBinding(config, scope) {
-  const digest = createHash("sha256")
-    .update(resourcePrefix(scope.world, scope.environment))
-    .digest();
+// Each budget has its own namespace for this (world, environment). Cloudflare shares counters
+// between Workers in the same account and limits namespace ids to positive 31-bit integers.
+export function requestLimits({ budgets }, scope) {
+  const prefix = resourcePrefix(scope.world, scope.environment);
+  const binding = (name, namespace, limit) => {
+    const digest = createHash("sha256").update(namespace).digest();
+    return {
+      name,
+      namespace_id: String((digest.readUInt32BE(0) % 0x7fffffff) + 1),
+      simple: { limit, period: 60 },
+    };
+  };
+  const ratelimits = [binding("REQUEST_LIMIT", prefix, budgets.requestsPerMinute)];
+  const { relay } = budgets;
+  if (relay)
+    ratelimits.push(binding("RELAY_REQUEST_LIMIT", `${prefix}:relay`, relay.requestsPerMinute));
   return {
-    name: "REQUEST_LIMIT",
-    namespace_id: String((digest.readUInt32BE(0) % 0x7fffffff) + 1),
-    simple: { limit: config.budgets.requestsPerMinute, period: 60 },
+    ratelimits,
+    vars: { RELAY_ISSUER: relay?.issuer ?? "", RELAY_SUBJECT: relay?.subject ?? "" },
   };
 }
 
@@ -162,6 +169,8 @@ export function resourceAddresses(config) {
     ...deploymentRoleKeys(config).map((key) => `random_password.database["${key}"]`),
     "neon_project.world[0]",
     "neon_database.world[0]",
+    "neon_database.alternate[0]",
+    "cloudflare_hyperdrive_config.alternate[0]",
     "cloudflare_hyperdrive_config.world[0]",
     "cloudflare_ai_gateway.models[0]",
     "cloudflare_turnstile_widget.public[0]",
@@ -283,7 +292,21 @@ export function verifyPlan(plan, config, stage, preservePublic) {
         "zone ruleset creation or change refused",
       );
     }
-    if (stage === "provision" && change.address === "cloudflare_hyperdrive_config.world[0]") {
+    if (
+      preservePublic &&
+      (change.address === 'random_password.database["runtime"]' ||
+        change.address.startsWith("neon_role.database[") ||
+        change.address.startsWith("neon_database.") ||
+        change.address.startsWith("cloudflare_hyperdrive_config."))
+    ) {
+      const creation =
+        change.address.endsWith(".alternate[0]") && change.change.actions.join() === "create";
+      assert(
+        creation || change.change.actions.join() === "no-op",
+        "live database binding or credential mutation refused",
+      );
+    }
+    if (stage === "provision" && change.address.startsWith("cloudflare_hyperdrive_config.")) {
       assert(
         change.change.actions.every((action) => action === "no-op"),
         "binding mutation before current database isolation checks refused",
@@ -495,6 +518,53 @@ export async function verifyPriorActivation(config, token, inventory) {
   );
   return true;
 }
+
+// State owns both databases, but only the deployed version says which one is serving.
+// Read the actual binding again on every deploy, including after a manual rollback.
+export async function servingWorker(config, token, inventory) {
+  const script = `accounts/${config.safeIds.cloudflareAccountId}/workers/scripts/${config.resources.worker}`;
+  const { deployments } = await cloudflareFact(token, `${script}/deployments`);
+  const versions = deployments[0]?.versions;
+  assert(
+    versions?.length === 1 && versions[0].percentage === 100,
+    "expected one serving Worker version",
+  );
+  const version = versions[0].version_id;
+  assert(/^[a-f0-9-]{36}$/iu.test(version), "invalid Worker version");
+  const { resources } = await cloudflareFact(token, `${script}/versions/${version}`);
+  const binding = resources.bindings.find(({ name }) => name === "HYPERDRIVE");
+  assert(binding?.type === "hyperdrive" && binding.id, "serving Worker lacks Hyperdrive");
+  const slot = ["world", "alternate"].find((key) =>
+    inventory.some(
+      ({ address, id }) =>
+        address === `cloudflare_hyperdrive_config.${key}[0]` && id === binding.id,
+    ),
+  );
+  assert(slot, "serving Worker database is not in owned state");
+  return { version, slot };
+}
+
+export function slotConfig(config, scope, slot) {
+  if (slot === "world") return config;
+  assert.equal(slot, "alternate");
+  const { resources } = config;
+  const name = `${resourcePrefix(scope.world, scope.environment)}swap`;
+  assert(
+    name !== resources.database.database && name !== resources.hyperdrive,
+    "alternate database name collision",
+  );
+  return {
+    ...config,
+    resources: {
+      ...resources,
+      hyperdrive: name,
+      database: { ...resources.database, database: name },
+    },
+  };
+}
+
+export const hasAlternate = (inventory) =>
+  inventory.some(({ address }) => address === "neon_database.alternate[0]");
 
 // The generated passwords of the roles the migration role creates with SQL, keyed by role key.
 export function restrictedRolePasswords(credentials, config) {

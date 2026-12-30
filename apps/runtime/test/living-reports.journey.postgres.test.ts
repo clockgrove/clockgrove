@@ -96,10 +96,30 @@ it("separates storyteller receipts and protects misunderstood words", async ({
     answerBytes: 321,
     modelCalls: [call, { ...call, feature: "describe", costUsd: 0.0000095 }],
   };
-  expect(await play.act(token, { action: { kind: "go", exit: "north" }, report })).toMatchObject({
+  const traceId = "fedcba98765432100123456789abcdef";
+  const traceparent = `00-${traceId}-1234567890abcdef-01`;
+  const act = await play.act(token, { action: { kind: "go", exit: "north" }, report, traceparent });
+  expect(act.traceId).toBe(traceId);
+  expect(act).toMatchObject({
     ok: true,
     value: { outcome: { status: "committed" } },
   });
+  const spans = () =>
+    bodies
+      .flatMap((body) => JSON.parse(body).resourceSpans?.[0].scopeSpans[0].spans ?? [])
+      .filter((span) => span.traceId === traceId);
+  await expect
+    .poll(() => spans().map((span) => span.name))
+    .toEqual(expect.arrayContaining(["clockgrove.request", "clockgrove.command"]));
+  const request = spans().find((span) => span.name === "clockgrove.request");
+  expect(request.parentSpanId).toBe("1234567890abcdef");
+  expect(spans().find((span) => span.name === "clockgrove.command").parentSpanId).toBe(
+    request.spanId,
+  );
+  const invalid = await play.look("invalid", { traceparent: "bad" });
+  expect(invalid.ok).toBe(false);
+  expect(invalid.traceId).toMatch(/^[0-9a-f]{32}$/u);
+  expect(invalid.traceId).not.toBe(traceId);
   const state = () =>
     sql(
       "SELECT model_calls_admitted,(SELECT count(*) FROM clockgrove.journal_events) FROM clockgrove.timelines",
@@ -143,6 +163,16 @@ it("separates storyteller receipts and protects misunderstood words", async ({
   ]);
   expect(latest.clientReports.nextBefore).toEqual(expect.any(String));
   const older = await page({ before: latest.clientReports.nextBefore });
+  const lastRead = async () =>
+    JSON.parse(
+      await sql(`SELECT row_to_json(o) FROM clockgrove.inspection_outcomes o
+    WHERE operation='model-calls/search' AND principal_id='${world.owner.principalId}' ORDER BY outcome_id DESC LIMIT 1`),
+    );
+  expect(await lastRead()).toMatchObject({
+    page: { reports: { before: latest.clientReports.nextBefore }, limit: 1 },
+    conversation_shown: true,
+    calls: expect.arrayContaining([{ callId: report.reportId + ":0", shown: true }]),
+  });
   expect(older.clientReports).toMatchObject({
     reports: [{ ...report, personaId, operation: "play_act", reportedBy: "client" }],
     nextBefore: null,
@@ -250,6 +280,21 @@ it("separates storyteller receipts and protects misunderstood words", async ({
     `UPDATE clockgrove.world_memberships SET privacy_ceiling='{"version":1,"allowedCategories":["public_scene","operator_evidence"]}' WHERE principal_id='${world.owner.principalId}'`,
   );
   const hidden = await page({});
+  expect(await lastRead()).toMatchObject({
+    page: { reports: { before: null } },
+    conversation_shown: false,
+    calls: [{ callId: missed.reportId + ":0", shown: false, reason: "conversation_required" }],
+  });
+  expect(hidden.clientReports.reports).toMatchObject([
+    {
+      wordsWithheldReason: "conversation_required",
+      modelCalls: [{ input: { withheldReason: "conversation_required" } }],
+    },
+  ]);
+  for (const secret of [call.input.text, report.words, missed.words])
+    expect(
+      await sql("SELECT json_agg(o)::text FROM clockgrove.inspection_outcomes o"),
+    ).not.toContain(secret);
   expect(hidden.clientReports.reports).toMatchObject([
     {
       words: "redacted",

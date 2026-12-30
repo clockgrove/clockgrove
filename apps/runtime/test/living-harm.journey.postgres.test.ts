@@ -2,7 +2,6 @@
 // test-seconds: 40
 // test-claim: Living guests choose personal and away risks, perceive only their own health costs and confirm death. A struck resident remembers the attacker.
 // test-reason: Private and shared entry, guest cursors and resident memory cross the Worker and PostgreSQL.
-import { createHash } from "node:crypto";
 import { expect, it, type OnTestFinishedHandler } from "vitest";
 import { guestWorlds, pair } from "./guest-shared-world.js";
 import { decodeStored, storedState } from "./stored-state.js";
@@ -154,7 +153,7 @@ async function game(
   const state = async () =>
     decodeStored(JSON.parse(await sql(`SELECT ${storedState()} FROM clockgrove.partition_states`)))
       .state;
-  return { ada, join, act, play, ask, sql, state };
+  return { ada, join, act, play, ask, sql, state, expectedCitation: fixture!.expectedCitation };
 }
 const strike = (targetId: string) => ({ kind: "strike", toolId, targetId });
 function felt(
@@ -216,14 +215,14 @@ it("entry 1 asks on start and join before entry 2 blows, falls, collapse, battle
   felt(await play(token, { kind: "go", exit: "north" }), "Deep water", 7500, 6200);
 });
 it("entry 2 perceives the keeper's scheduled blow", async ({ onTestFinished }) => {
-  const { ada, play, sql } = await game(onTestFinished, "guard");
+  const { ada, play, sql, expectedCitation } = await game(onTestFinished, "guard");
   await play(ada.token, present);
   const rest = await play(ada.token, { kind: "rest", minutes: 2 });
   const eventId = await sql(
     "SELECT event_id FROM clockgrove.events WHERE event_type='resident.stepped' ORDER BY partition_sequence DESC LIMIT 1",
   );
   // The command's own id can name a room, so a player gets only its digest.
-  const citation = `perceived:${createHash("sha256").update(eventId).digest("hex")}`;
+  const citation = expectedCitation(eventId);
   expect(rest.items).toContainEqual(
     expect.objectContaining({ category: "danger", eventIds: [citation] }),
   );
