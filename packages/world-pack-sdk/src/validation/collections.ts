@@ -15,7 +15,15 @@ import {
   validateWorldBehaviorPack,
   type WorldBehaviorPolicy,
 } from "@clockgrove/domain";
-import { fail, type Report, readAll, readEach, readTogether } from "../errors.js";
+import {
+  checkGroup,
+  fail,
+  type Report,
+  readAll,
+  readEach,
+  readTogether,
+  refuseEach,
+} from "../errors.js";
 import type { WorldPackLimits } from "../limits.js";
 import {
   CAPABILITY_KINDS,
@@ -46,15 +54,9 @@ export function catalogOf(ports: WorldPackPorts): Catalog {
   return new Set((ports.commandCatalog ?? []).map((item) => commandKey(item.type, item.version)));
 }
 
-/** The structured path of a domain validation error; empty for anything else. */
-function domainPath(error: unknown): string {
-  return error instanceof DomainValidationError ? error.path : "";
-}
-
 /** The domain names a declared surface budget it refused with the stable check `surface.budget@1`. */
-function surfaceBudgetRefused(error: unknown): boolean {
+function surfaceBudgetRefused(error: DomainValidationError): boolean {
   return (
-    error instanceof DomainValidationError &&
     (error as DomainValidationError & { readonly check?: unknown }).check === "surface.budget@1"
   );
 }
@@ -122,9 +124,11 @@ export function parseSpace(
 
       const readGraph = () => {
         const path = "anchorGraph";
-        const graph = located(loc, path, () => parseAnchorGraph(record.anchorGraph, path));
-        if (frame && (graph.frameId !== frame.frameId || graph.frameVersion !== frame.version))
-          fail(
+        const graph = attempt(() =>
+          located(loc, path, () => parseAnchorGraph(record.anchorGraph, path)),
+        );
+        if (outsideFrame(record.anchorGraph, frame))
+          report(
             "INVALID_SPACE",
             `${loc}#anchorGraph.frameId`,
             "anchor graph is not in the space frame",
@@ -143,32 +147,53 @@ function located<T>(loc: string, path: string, read: () => T): T {
     return read();
   } catch (error) {
     if (!(error instanceof DomainValidationError)) throw error;
-    return fail("INVALID_SPACE", `${loc}#${domainPath(error) || path}`, error.message);
+    return refuseEach(error, (fault) => ({
+      code: "INVALID_SPACE",
+      path: `${loc}#${fault.path || path}`,
+      message: fault.message,
+    }));
   }
 }
 
 function readFrame(value: unknown, path: string): SpatialFrame {
-  exact(
-    value,
-    ["frameId", "version", "dimensions", "unit", "axes", "origin", "gravity"],
-    ["parentFrameId", "parentTransform"],
-    path,
-    "INVALID_SPACE",
-  );
-  const frame = value as SpatialFrame;
-  try {
-    validateSpatialFrame(frame);
-  } catch (error) {
-    const sub = domainPath(error).replace(/^spatialFrame/u, "");
-    fail(
+  return readTogether<SpatialFrame>((_, report) => {
+    exact(
+      value,
+      ["frameId", "version", "dimensions", "unit", "axes", "origin", "gravity"],
+      ["parentFrameId", "parentTransform"],
+      path,
       "INVALID_SPACE",
-      `${path}${sub}`,
-      error instanceof Error ? error.message : "invalid spatial frame",
+      report,
     );
-  }
-  if (frame.dimensions !== 2 && frame.dimensions !== 3)
-    fail("INVALID_SPACE", `${path}.dimensions`, "expected 2 or 3 dimensions");
-  return frame;
+    const frame = value as SpatialFrame;
+    const { origin } = value as Rec;
+    const sound = frame.dimensions === 2 || frame.dimensions === 3;
+    if (!sound) report("INVALID_SPACE", `${path}.dimensions`, "expected 2 or 3 dimensions");
+    // Dimensions at fault are taken from the origin, so that nothing sound is blamed for them.
+    const dimensions = Array.isArray(origin) && origin.length === 3 ? 3 : 2;
+    try {
+      validateSpatialFrame(sound ? frame : { ...frame, dimensions });
+    } catch (error) {
+      if (error instanceof DomainValidationError)
+        refuseEach(error, (fault) => ({
+          code: "INVALID_SPACE",
+          path: `${path}${fault.path.replace(/^spatialFrame/u, "")}`,
+          message: fault.message,
+        }));
+      fail("INVALID_SPACE", path, error instanceof Error ? error.message : "invalid spatial frame");
+    }
+    return frame;
+  });
+}
+
+/** Whether a region or graph names another frame than its space's, as far as both can be read. */
+function outsideFrame(value: unknown, frame: SpatialFrame | undefined): boolean {
+  if (!frame || !isRecord(value)) return false;
+  const { frameId, frameVersion } = value;
+  return (
+    (typeof frameId === "string" && frameId !== frame.frameId) ||
+    (typeof frameVersion === "number" && frameVersion !== frame.version)
+  );
 }
 
 function readRegion(
@@ -179,17 +204,19 @@ function readRegion(
   frame: SpatialFrame | undefined,
   ids: Set<string>,
 ): SpatialRegion {
-  return readTogether<SpatialRegion>((_, report) => {
-    const region = located(loc, path, () => parseSpatialRegion(raw, path));
+  return readTogether<SpatialRegion>((attempt, report) => {
+    const region = attempt(() => located(loc, path, () => parseSpatialRegion(raw, path)));
     const at = `${loc}#${path}`;
-    if (frame && (region.frameId !== frame.frameId || region.frameVersion !== frame.version))
+    if (outsideFrame(raw, frame))
       report("INVALID_SPACE", `${at}.frameId`, "region is not in the space frame");
-    if (frame && shapeDimensions(region.shape) !== frame.dimensions)
+    if (frame && region && shapeDimensions(region.shape) !== frame.dimensions)
       report("INVALID_SPACE", `${at}.shape`, "region dimensions differ from the frame");
-    if (ids.has(region.regionId))
-      report("DUPLICATE_IDENTITY", `${at}.regionId`, "duplicate region id");
-    ids.add(region.regionId);
-    return region;
+    const regionId = isRecord(raw) ? raw.regionId : undefined;
+    if (typeof regionId === "string") {
+      if (ids.has(regionId)) report("DUPLICATE_IDENTITY", `${at}.regionId`, "duplicate region id");
+      ids.add(regionId);
+    }
+    return region!;
   });
 }
 
@@ -261,7 +288,11 @@ export function parseRule(
         return deepFreeze(validateRuleDefinition(decoded, catalog ?? [], "rule"));
       } catch (error) {
         if (error instanceof RuleValidationError)
-          return fail("INVALID_RULE", `${loc}#${error.path}`, error.message);
+          return refuseEach<DomainValidationError>(error, ({ path, message }) => ({
+            code: "INVALID_RULE",
+            path: `${loc}#${path}`,
+            message,
+          }));
         return fail("INVALID_RULE", `${loc}#rule`, "rule could not be read");
       }
     });
@@ -417,7 +448,10 @@ export function readStep(
   });
 }
 
-/** A world behaviour policy resource: `{ type, policy }` validated by the domain. */
+/**
+ * A world behaviour policy resource: `{ type, policy }` validated by the domain. The policy is
+ * given with the sections refused, so that the names in all of it can still be held to the pack.
+ */
 export function parseBehaviorPolicy(
   decoded: Rec,
   packId: string,
@@ -425,12 +459,20 @@ export function parseBehaviorPolicy(
   loc: string,
   /** The pack's archetypes, each `id@version`. */
   archetypes: readonly string[],
-): WorldBehaviorPolicy {
-  const record = exact(decoded, ["type", "policy"], [], loc, "MALFORMED_RESOURCE");
+  report: Report,
+): { readonly policy: WorldBehaviorPolicy; readonly unread: ReadonlySet<string> } {
+  const unread = new Set<string>();
+  const record = exact(decoded, ["type", "policy"], [], loc, "MALFORMED_RESOURCE", (...issue) => {
+    unread.add("");
+    report(...issue);
+  });
   if (!isRecord(record.policy)) fail("INVALID_POLICY", `${loc}#policy`, "expected a policy record");
-  if (Object.hasOwn(record.policy, "resourcePerception"))
-    fail("INVALID_POLICY", `${loc}#policy.resourcePerception`, "derived from perception policy");
-  const policy = record.policy as unknown as WorldBehaviorPolicy;
+  const { resourcePerception, ...declared } = record.policy;
+  if (Object.hasOwn(record.policy, "resourcePerception")) {
+    unread.add("resourcePerception");
+    report("INVALID_POLICY", `${loc}#policy.resourcePerception`, "derived from perception policy");
+  }
+  const policy = declared as unknown as WorldBehaviorPolicy;
   try {
     validateWorldBehaviorPack({
       schemaVersion: 1,
@@ -441,11 +483,22 @@ export function parseBehaviorPolicy(
       policy,
     });
   } catch (error) {
-    fail(
-      surfaceBudgetRefused(error) ? "SURFACE_BUDGET_EXCEEDED" : "INVALID_POLICY",
-      `${loc}#${domainPath(error) || "policy"}`,
-      error instanceof Error ? error.message : "invalid behaviour policy",
+    if (!(error instanceof DomainValidationError))
+      fail(
+        "INVALID_POLICY",
+        `${loc}#policy`,
+        error instanceof Error ? error.message : "invalid behaviour policy",
+      );
+    checkGroup(report, () =>
+      refuseEach(error, (fault) => {
+        unread.add(/^policy\.(\w+)/u.exec(fault.path)?.[1] ?? "");
+        return {
+          code: surfaceBudgetRefused(fault) ? "SURFACE_BUDGET_EXCEEDED" : "INVALID_POLICY",
+          path: `${loc}#${fault.path || "policy"}`,
+          message: fault.message,
+        };
+      }),
     );
   }
-  return deepFreeze(policy);
+  return { policy: deepFreeze(policy), unread };
 }

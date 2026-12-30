@@ -21,6 +21,7 @@ import {
   CompositionError,
   createDefinitionRegistry,
   createInitialComponentRegistry,
+  DomainValidationError,
   decodeStructuralRelationshipCatalog,
   decodeSuccessorPolicy,
   FIXED_ACT_LENGTHS,
@@ -52,6 +53,7 @@ import {
   readAll,
   readEach,
   readTogether,
+  refuseEach,
   unreadIn,
   WorldPackError,
 } from "../errors.js";
@@ -186,7 +188,8 @@ function everyUnknown<T extends object>(
   if (!policy) return [];
   const copy = structuredClone(policy);
   const paths: string[] = [];
-  for (let path = first(copy); path !== undefined; path = first(copy)) {
+  // A path met again is one that mending did not help, in a policy already refused.
+  for (let path = first(copy); path !== undefined && !paths.includes(path); path = first(copy)) {
     paths.push(path);
     const keys = path.match(/[^.[\]]+/gu)!;
     const last = keys.pop()!;
@@ -202,9 +205,12 @@ function relocate<T>(loc: string, run: () => T): T {
   try {
     return run();
   } catch (error) {
-    if (error instanceof CompositionError)
-      return fail(error.code, loc === "" ? error.path : `${loc}#${error.path}`, error.message);
-    throw error;
+    if (!(error instanceof CompositionError)) throw error;
+    return refuseEach(error as DomainValidationError, (fault) => ({
+      code: fault instanceof CompositionError ? fault.code : error.code,
+      path: loc === "" ? fault.path : `${loc}#${fault.path}`,
+      message: fault.message,
+    }));
   }
 }
 
@@ -586,6 +592,75 @@ const BELIEF_POLICY_BASIS_POINTS = [
   "assumedFreshness",
 ];
 
+const records = (value: unknown): Rec[] =>
+  Array.isArray(value) ? value.map((entry: unknown) => (isRecord(entry) ? entry : {})) : [];
+const stringsIn = (value: unknown): [number, string][] =>
+  Array.isArray(value)
+    ? [...value.entries()].filter(
+        (entry): entry is [number, string] => typeof entry[1] === "string",
+      )
+    : [];
+
+/** What a schema refused, each at `policy` and its path there: an unknown field is at the field. */
+function schemaIssues(error: unknown): { readonly path: string; readonly message: string }[] {
+  const { issues = [] } = error as {
+    issues?: readonly {
+      readonly path: readonly PropertyKey[];
+      readonly keys?: readonly string[];
+      readonly message: string;
+    }[];
+  };
+  return issues.flatMap(({ path, keys, message }) =>
+    (keys?.map((key) => [...path, key]) ?? [path]).map((parts) => ({
+      path: `policy${parts.map((key) => (typeof key === "number" ? `[${key}]` : `.${String(key)}`)).join("")}`,
+      message,
+    })),
+  );
+}
+
+/**
+ * Reports all that a decoder refuses, then the unknown names in the value as it was written. A
+ * field already refused is not blamed again.
+ */
+function checkDecoded(
+  report: Report,
+  decode: () => unknown,
+  /** Where a refused path is in the pack: at more than one place if the decoder cannot tell. */
+  placed: (path: string) => string | readonly string[],
+  checkNames?: (report: Report) => void,
+): void {
+  const refused = new Set<string>();
+  const issues = (fault: { readonly path: string; readonly message: string }) =>
+    [placed(fault.path)]
+      .flat()
+      .map((path) => ({ code: "INVALID_POLICY", path, message: fault.message }));
+  checkGroup(
+    (code, path, message) => {
+      refused.add(path);
+      report(code, path, message);
+    },
+    () => {
+      try {
+        decode();
+      } catch (error) {
+        if (error instanceof ContractDecodeError) refuseEach(error, issues);
+        if (error instanceof ConsolidationPolicyError) refuseEach(error, issues);
+        if (error instanceof DomainValidationError) refuseEach(error, issues);
+        const found = schemaIssues(error);
+        if (found.length === 0) throw error;
+        for (const issue of found)
+          for (const { code, path, message } of issues(issue)) {
+            refused.add(path);
+            report(code, path, message);
+          }
+      }
+    },
+  );
+  checkNames?.((code, path, message) => {
+    if (!refused.has(path)) report(code, path, message);
+  });
+}
+
 /** Everyone and everything a rule names must be the pack's. */
 function checkGuesses(
   value: unknown,
@@ -593,26 +668,27 @@ function checkGuesses(
   loc: string,
   report: Report,
 ): void {
-  try {
-    decodeGuessRules(value, loc).forEach((rule, index) => {
-      const known = (id: unknown, path: string) => {
-        if (typeof id === "string" && !actorIds.has(id))
-          report("INVALID_POLICY", `${loc}[${index}].${path}`, "unknown object");
-      };
-      rule.actorIds.forEach((id, at) => {
-        known(id, `actorIds[${at}]`);
-      });
-      for (const part of GUESS_PARTS)
-        rule.when.forEach((premise, at) => {
-          known(premise[part], `when[${at}].${part}`);
-        });
-      known(rule.conclude.subjectId, "conclude.subjectId");
-      known(rule.conclude.placeId, "conclude.placeId");
-    });
-  } catch (error) {
-    if (!(error instanceof ContractDecodeError)) throw error;
-    fail("INVALID_POLICY", error.path, error.message);
-  }
+  checkDecoded(
+    report,
+    () => decodeGuessRules(value, loc),
+    (path) => path,
+    (report) =>
+      records(value).forEach((rule, index) => {
+        const known = (id: unknown, path: string) => {
+          if (typeof id === "string" && !actorIds.has(id))
+            report("INVALID_POLICY", `${loc}[${index}].${path}`, "unknown object");
+        };
+        for (const [at, id] of stringsIn(rule.actorIds)) known(id, `actorIds[${at}]`);
+        const premises = records(rule.when);
+        for (const part of GUESS_PARTS)
+          premises.forEach((premise, at) => {
+            known(premise[part], `when[${at}].${part}`);
+          });
+        const [conclude] = records([rule.conclude]);
+        known(conclude!.subjectId, "conclude.subjectId");
+        known(conclude!.placeId, "conclude.placeId");
+      }),
+  );
 }
 
 /** Validation only: structural. The kernel's `decodeBeliefPolicy` decodes it at use. */
@@ -640,7 +716,7 @@ function checkBeliefPolicy(
   const bad = (field: string, message: string) =>
     report("INVALID_POLICY", `${loc}.${field}`, message);
   if (record.guesses !== undefined)
-    checkGroup(report, () => checkGuesses(record.guesses, actorIds, `${loc}.guesses`, report));
+    checkGuesses(record.guesses, actorIds, `${loc}.guesses`, report);
   if (record.schemaVersion !== 1) bad("schemaVersion", "expected schema version 1");
   if (record.learning !== "on" && record.learning !== "off")
     bad("learning", 'expected "on" or "off"');
@@ -662,59 +738,106 @@ function checkBeliefPolicy(
 }
 
 function checkConsolidationPolicy(
-  value: unknown,
+  value: Rec,
   version: string,
   actorIds: ReadonlySet<string>,
   loc: string,
   report: Report,
 ): void {
-  try {
-    const policy = decodeConsolidationPolicy(value, version);
-    checkOptOutActors(policy.optOutActors, actorIds, (field, message) =>
-      report("INVALID_POLICY", `${loc}.${field}`, message),
-    );
-  } catch (error) {
-    if (!(error instanceof ConsolidationPolicyError)) throw error;
-    const path = error.path === "policy" ? loc : `${loc}.${error.path.slice("policy.".length)}`;
-    fail("INVALID_POLICY", path, error.message);
-  }
+  checkDecoded(
+    report,
+    () => decodeConsolidationPolicy(value, version),
+    (path) => loc + path.slice("policy".length),
+    (report) => {
+      if (Array.isArray(value.optOutActors))
+        checkOptOutActors(value.optOutActors, actorIds, (field, message) =>
+          report("INVALID_POLICY", `${loc}.${field}`, message),
+        );
+    },
+  );
 }
 
 function checkDisclosurePolicy(
-  value: unknown,
+  value: Rec,
   actorIds: ReadonlySet<string>,
   loc: string,
   report: Report,
 ): void {
-  try {
-    const policy = decodeDisclosurePolicy(value, loc);
-    policy.actors.forEach(({ actorId, withhold }, index) => {
-      const actorPath = `${loc}.actors[${index}]`;
-      if (!actorIds.has(actorId)) report("INVALID_POLICY", `${actorPath}.actorId`, "unknown actor");
-      withhold.forEach(({ about }, rule) => {
-        about?.forEach((objectId, object) => {
-          if (!actorIds.has(objectId))
-            report(
-              "INVALID_POLICY",
-              `${actorPath}.withhold[${rule}].about[${object}]`,
-              "unknown object",
-            );
+  checkDecoded(
+    report,
+    () => decodeDisclosurePolicy(value, loc),
+    (path) => path,
+    (report) =>
+      records(value.actors).forEach(({ actorId, withhold }, index) => {
+        const at = `${loc}.actors[${index}]`;
+        if (typeof actorId === "string" && !actorIds.has(actorId))
+          report("INVALID_POLICY", `${at}.actorId`, "unknown actor");
+        records(withhold).forEach(({ about }, rule) => {
+          for (const [object, objectId] of stringsIn(about))
+            if (!actorIds.has(objectId))
+              report(
+                "INVALID_POLICY",
+                `${at}.withhold[${rule}].about[${object}]`,
+                "unknown object",
+              );
         });
-      });
-    });
-  } catch (error) {
-    if (!(error instanceof ContractDecodeError)) throw error;
-    fail("INVALID_POLICY", error.path, error.message);
-  }
+      }),
+  );
 }
 
-function checkDeedPolicy(value: unknown, loc: string): void {
-  try {
-    decodeDeedPolicy(value, loc);
-  } catch (error) {
-    if (!(error instanceof ContractDecodeError)) throw error;
-    fail("INVALID_POLICY", error.path, error.message);
-  }
+function checkExternalObservationPolicy(
+  value: Rec,
+  actorIds: ReadonlySet<string>,
+  spaceIds: ReadonlySet<string>,
+  loc: string,
+  report: Report,
+): void {
+  const [capture] = records([value.previewCapture]);
+  const [read] = records([capture!.report]);
+  /** The decoder names an unreadable id by its type alone, and the capture repeats two of them. */
+  const ids: Readonly<Record<string, readonly (readonly [string, unknown])[]>> = {
+    ExternalAdapterId: [
+      ["adapterId", value.adapterId],
+      ["previewCapture.report.adapterId", read!.adapterId],
+    ],
+    ExternalSourceId: [
+      ["sourceId", value.sourceId],
+      ["previewCapture.report.sourceId", read!.sourceId],
+    ],
+    PrincipalId: [["principalId", value.principalId]],
+    SpaceId: [["previewCapture.spaceId", capture!.spaceId]],
+    ObjectId: [["previewCapture.actorId", capture!.actorId]],
+  };
+  const isId = (id: unknown) => typeof id === "string" && id !== "" && id.trim() === id;
+  checkDecoded(
+    report,
+    () => decodeExternalObservationPolicy(value),
+    (path) => {
+      const [first, ...others] = ids[path] ?? [];
+      if (!first)
+        return path
+          .replace(/^externalObservationPolicy/u, loc)
+          .replace(/^previewCapture/u, `${loc}.previewCapture`)
+          .replace(/^capturedWeatherReport/u, `${loc}.previewCapture.report`);
+      return [first, ...(isRecord(capture!.report) ? others : [])]
+        .filter(([, id]) => !isId(id))
+        .map(([field]) => `${loc}.${field}`);
+    },
+    (report) => {
+      for (const [field, known] of [
+        ["actorId", actorIds],
+        ["spaceId", spaceIds],
+      ] as const) {
+        const id = capture![field];
+        if (typeof id === "string" && !known.has(id))
+          report(
+            "INVALID_POLICY",
+            `${loc}.previewCapture.${field}`,
+            "previewCapture audience must name a pack actor and space",
+          );
+      }
+    },
+  );
 }
 
 const RELATIONSHIP_TYPES = ["trust", "affection", "familiarity", "fear"];
@@ -1293,7 +1416,15 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
   let visitorPolicyPath = "";
   let deathPolicySeen = false;
   let ecologyEnvelopePolicySeen = false;
-  let structural: { catalog: StructuralRelationshipCatalog; loc: string } | undefined;
+  let structural:
+    | {
+        /** Absent when it is refused; its edges as they are written then still have ends. */
+        catalog?: StructuralRelationshipCatalog;
+        readonly edges: readonly Rec[];
+        readonly refused: Set<string>;
+        readonly loc: string;
+      }
+    | undefined;
   const actorIds = new Set(actors.map((item) => item.entry.id));
   const checkPolicy = (policy: (typeof policies)[number]) => {
     const decoded = decode(policy);
@@ -1393,7 +1524,11 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
     if (isRecord(decoded) && decoded.type === DEED_POLICY_TYPE) {
       if (deedPolicySeen) fail("DUPLICATE_POLICY", policy.loc, "at most one deed policy");
       deedPolicySeen = true;
-      checkDeedPolicy(decoded, policy.loc);
+      checkDecoded(
+        conflicts.report,
+        () => decodeDeedPolicy(decoded, policy.loc),
+        (path) => path,
+      );
       return;
     }
     if (isRecord(decoded) && decoded.type === "clockgrove.graph-extraction-policy") {
@@ -1407,35 +1542,33 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       if (externalObservationPolicySeen)
         fail("DUPLICATE_POLICY", policy.loc, "at most one external observation policy");
       externalObservationPolicySeen = true;
-      try {
-        const { previewCapture } = decodeExternalObservationPolicy(decoded);
-        const unknown = previewCapture && [
-          ...(actorIds.has(previewCapture.actorId) ? [] : ["actorId"]),
-          ...(spaces.some(({ entry }) => entry.id === previewCapture.spaceId) ? [] : ["spaceId"]),
-        ];
-        for (const field of unknown ?? [])
-          conflicts.report(
-            "INVALID_POLICY",
-            `${policy.loc}.previewCapture.${field}`,
-            "previewCapture audience must name a pack actor and space",
-          );
-      } catch (error) {
-        fail("INVALID_POLICY", policy.loc, error instanceof Error ? error.message : String(error));
-      }
+      checkExternalObservationPolicy(
+        decoded,
+        actorIds,
+        new Set(spaces.map(({ entry }) => entry.id)),
+        policy.loc,
+        conflicts.report,
+      );
       return;
     }
     if (isRecord(decoded) && decoded.type === STRUCTURAL_RELATIONSHIPS_TYPE) {
       if (structural)
         fail("DUPLICATE_POLICY", policy.loc, "at most one structural relationship catalog");
-      try {
-        structural = { catalog: decodeStructuralRelationshipCatalog(decoded), loc: policy.loc };
-      } catch (error) {
-        fail(
-          "INVALID_POLICY",
-          policy.loc,
-          error instanceof Error ? error.message : "invalid structural relationship catalog",
-        );
-      }
+      structural = {
+        edges: records(decoded.relationships),
+        refused: new Set(),
+        loc: policy.loc,
+      };
+      checkDecoded(
+        (code, path, message) => {
+          structural!.refused.add(path);
+          conflicts.report(code, path, message);
+        },
+        () => {
+          structural!.catalog = decodeStructuralRelationshipCatalog(decoded);
+        },
+        (path) => policy.loc + path.slice("policy".length),
+      );
       return;
     }
     if (isRecord(decoded) && decoded.type === ECOLOGY_ENVELOPE_POLICY_TYPE) {
@@ -1641,81 +1774,107 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       return;
     }
     if (isRecord(decoded) && decoded.type === SUCCESSOR_POLICY_TYPE) {
-      try {
-        decodeSuccessorPolicy(decoded);
-      } catch (error) {
-        fail("INVALID_POLICY", policy.loc, error instanceof Error ? error.message : String(error));
-      }
+      checkDecoded(
+        conflicts.report,
+        () => decodeSuccessorPolicy(decoded),
+        (path) => policy.loc + path.slice("policy".length),
+      );
       return;
     }
     if (isRecord(decoded) && decoded.type === BEHAVIOR_POLICY_TYPE) {
       if (behaviorPolicySeen)
         fail("DUPLICATE_POLICY", policy.loc, "at most one world behaviour policy");
       behaviorPolicySeen = true;
-      const behavior = parseBehaviorPolicy(
+      const { policy: behavior, unread } = parseBehaviorPolicy(
         decoded,
         id,
         version,
         policy.loc,
         archetypes.map(({ entry }) => `${entry.id}@${entry.version}`),
+        conflicts.report,
       );
-      behavior.amounts?.kinds.forEach((kind, i) => {
-        const at = `${policy.loc}#policy.amounts.kinds[${i}]`;
-        visitorNames.add(kind.one, `${at}.one`, conflicts.report);
-        visitorNames.add(kind.many, `${at}.many`, conflicts.report);
-        kind.names?.forEach((name, j) =>
-          visitorNames.add(name, `${at}.names[${j}]`, conflicts.report),
-        );
-      });
-      for (const fight of behavior.amounts?.clashes ?? []) {
-        if (
-          !actorIds.has(fight.left.objectId) ||
-          !actorIds.has(fight.right.objectId) ||
-          !spaces.some(({ entry }) => entry.id === fight.spaceId)
-        )
-          conflicts.report("INVALID_POLICY", policy.loc, "unknown clash group or ground");
-        if (fight.chance && !randomStreams.some(({ name }) => name === "clash"))
-          conflicts.report(
-            "INVALID_POLICY",
-            policy.loc,
-            "declare the clash random stream for even odds",
+      /** The names in a section the domain refused are judged as far as it can be read. */
+      const judge = (section: keyof WorldBehaviorPolicy, check: () => void) => {
+        try {
+          check();
+        } catch (error) {
+          if (!unread.has(section)) throw error;
+        }
+      };
+      judge("amounts", () =>
+        behavior.amounts?.kinds.forEach((kind, i) => {
+          const at = `${policy.loc}#policy.amounts.kinds[${i}]`;
+          visitorNames.add(kind.one, `${at}.one`, conflicts.report);
+          visitorNames.add(kind.many, `${at}.many`, conflicts.report);
+          kind.names?.forEach((name, j) =>
+            visitorNames.add(name, `${at}.names[${j}]`, conflicts.report),
           );
-      }
-      const repertoire = behavior.utility?.repertoire;
-      if (repertoire !== undefined) {
-        for (const field of ["choiceStream", "timingStream"] as const) {
-          if (!randomStreams.some((stream) => stream.name === repertoire[field]))
+        }),
+      );
+      const spaceIds = new Set(spaces.map(({ entry }) => entry.id));
+      judge("amounts", () =>
+        behavior.amounts?.clashes?.forEach((fight, i) => {
+          const at = `${policy.loc}#policy.amounts.clashes[${i}]`;
+          for (const [field, id, known] of [
+            ["left.objectId", fight.left?.objectId, actorIds],
+            ["right.objectId", fight.right?.objectId, actorIds],
+            ["spaceId", fight.spaceId, spaceIds],
+          ] as const)
+            if (typeof id === "string" && !known.has(id))
+              conflicts.report("INVALID_POLICY", `${at}.${field}`, "unknown clash group or ground");
+          if (fight.chance && !randomStreams.some(({ name }) => name === "clash"))
+            conflicts.report(
+              "INVALID_POLICY",
+              `${at}.chance`,
+              "declare the clash random stream for even odds",
+            );
+        }),
+      );
+      judge("utility", () => {
+        const repertoire = behavior.utility?.repertoire;
+        for (const field of repertoire ? (["choiceStream", "timingStream"] as const) : []) {
+          const named = repertoire![field];
+          if (typeof named === "string" && !randomStreams.some(({ name }) => name === named))
             conflicts.report(
               "INVALID_POLICY",
               `${policy.loc}#policy.utility.repertoire.${field}`,
               "routine stream is not declared in manifest.randomStreams",
             );
         }
-      }
-      const isActor = (id: string) => id === MENDED || actorIds.has(id);
-      const isSpace = (id: string) => id === MENDED || spaces.some(({ entry }) => entry.id === id);
-      for (const unknown of everyUnknown(behavior.ownership, (ownership) =>
-        ownershipDisagreement({ ...behavior, ownership }, { thing: isActor, space: isSpace }),
-      ))
-        conflicts.report(
-          "INVALID_POLICY",
-          `${policy.loc}#policy.ownership.${unknown}`,
-          "unknown reference",
-        );
-      for (const absent of everyUnknown(behavior.stances, (stances) =>
-        stancesDisagreement(stances, {
-          character: isActor,
-          thing: (id) =>
-            isActor(id) ||
-            isSpace(id) ||
-            behavior.plots?.entries.some((plot) => plot.id === id) === true,
-        }),
-      ))
-        conflicts.report(
-          "INVALID_POLICY",
-          `${policy.loc}#policy.stances.${absent}`,
-          "unknown reference",
-        );
+      });
+      // What is no name at all has been refused already.
+      const isActor = (id: unknown) => typeof id !== "string" || id === MENDED || actorIds.has(id);
+      const isSpace = (id: unknown) => typeof id !== "string" || id === MENDED || spaceIds.has(id);
+      judge("ownership", () => {
+        // A household that could not be read may be the one named.
+        for (const unknown of everyUnknown(behavior.ownership, (ownership) =>
+          ownershipDisagreement({ ...behavior, ownership }, { thing: isActor, space: isSpace }),
+        ))
+          if (!unread.has("ownership") || !unknown.endsWith(".householdId"))
+            conflicts.report(
+              "INVALID_POLICY",
+              `${policy.loc}#policy.ownership.${unknown}`,
+              "unknown reference",
+            );
+      });
+      judge("stances", () => {
+        for (const absent of everyUnknown(behavior.stances, (stances) =>
+          stancesDisagreement(stances, {
+            character: isActor,
+            thing: (id) =>
+              isActor(id) ||
+              isSpace(id) ||
+              unread.has("plots") ||
+              behavior.plots?.entries.some((plot) => plot.id === id) === true,
+          }),
+        ))
+          conflicts.report(
+            "INVALID_POLICY",
+            `${policy.loc}#policy.stances.${absent}`,
+            "unknown reference",
+          );
+      });
+      if (unread.size > 0) return;
       behaviors.push(behavior);
       return;
     }
@@ -2180,14 +2339,17 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
           );
     }
     if (structural)
-      for (const [index, edge] of structural.catalog.relationships.entries())
-        for (const side of ["fromId", "toId"] as const)
-          if (!placed.has(edge[side]))
+      for (const [index, edge] of structural.edges.entries())
+        for (const side of ["fromId", "toId"] as const) {
+          const path = `${structural.loc}.relationships[${index}].${side}`;
+          const id = edge[side];
+          if (typeof id === "string" && !placed.has(id) && !structural.refused.has(path))
             conflicts.report(
               "INVALID_POLICY",
-              `${structural.loc}.relationships[${index}].${side}`,
+              path,
               "structural relationship endpoint must be a placed actor",
             );
+        }
   }
 
   const tenantId = decodeOpaqueId("pack-validation", "TenantId");
@@ -2556,7 +2718,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
     randomStreams,
     expectedSeedProjectionHash: expected,
     ...(openingRun ? { openingRun } : {}),
-    ...(structural ? { structuralRelationships: structural.catalog } : {}),
+    ...(structural?.catalog ? { structuralRelationships: structural.catalog } : {}),
     clockPolicy,
     spaces: spaceEntries,
     rules: ruleList.map((item) => item.rule),

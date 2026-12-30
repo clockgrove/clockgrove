@@ -1,4 +1,5 @@
 import type { BeliefRevisedPayload } from "./cognitive-events.js";
+import { collector } from "./validation.js";
 
 /**
  * Consolidation jobs (`docs/protocols/consolidation.md`, Wave 6 §11, RW-0608): a bounded job over a
@@ -44,6 +45,8 @@ export interface ConsolidationPolicy {
 
 /** A consolidation policy resource that breaks the schema, at the offending path. */
 export class ConsolidationPolicyError extends RangeError {
+  /** The policy's other faults. */
+  also: readonly ConsolidationPolicyError[] = [];
   constructor(
     readonly path: string,
     message: string,
@@ -52,6 +55,8 @@ export class ConsolidationPolicyError extends RangeError {
     this.name = "ConsolidationPolicyError";
   }
 }
+
+const together = collector(ConsolidationPolicyError);
 
 const RESOURCE_KEYS = [
   "type",
@@ -82,106 +87,116 @@ export function decodeConsolidationPolicy(
   value: unknown,
   policyVersion: string,
 ): ConsolidationPolicy {
-  const bad = (path: string, message: string): never => {
-    throw new ConsolidationPolicyError(path, message);
-  };
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    return bad("policy", "expected an object");
-  const input = value as Record<string, unknown>;
-  const keys = Object.keys(input);
-  for (const key of keys)
-    if (!RESOURCE_KEYS.includes(key) && !DISTILLATION_KEYS.includes(key))
-      bad(`policy.${key}`, "unknown member");
-  for (const key of RESOURCE_KEYS) if (!keys.includes(key)) bad(`policy.${key}`, "missing member");
-  if (input.type !== CONSOLIDATION_POLICY_TYPE)
-    bad("policy.type", `expected ${CONSOLIDATION_POLICY_TYPE}`);
-  if (input.schemaVersion !== 1) bad("policy.schemaVersion", "expected schema version 1");
-  if (input.consolidation !== "on" && input.consolidation !== "off")
-    bad("policy.consolidation", 'expected "on" or "off"');
-  const optOut = input.optOutActors;
-  if (!Array.isArray(optOut)) return bad("policy.optOutActors", "expected a list of actor ids");
-  optOut.forEach((actor: unknown, index) => {
-    if (typeof actor !== "string" || actor.length === 0)
-      bad(`policy.optOutActors[${index}]`, "expected an actor id");
-    if (index > 0 && !((optOut[index - 1] as string) < (actor as string)))
-      bad(`policy.optOutActors[${index}]`, "expected unique actor ids in sorted order");
-  });
-  const integer = (key: string, min: number, max: number, what: string): number => {
-    const found = input[key];
-    if (typeof found !== "number" || !Number.isSafeInteger(found) || found < min || found > max)
-      return bad(`policy.${key}`, `expected ${what}`);
-    return found;
-  };
-  const distillationInteger = (key: string, fallback: number, min: number, max: number): number => {
-    if (input[key] === undefined) return fallback;
-    return integer(key, min, max, `an integer from ${min} to ${max}`);
-  };
-  const distillationWindow = distillationInteger(
-    "distillationWindow",
-    50,
-    1,
-    CONSOLIDATION_MAX_MANIFEST_ITEMS,
-  );
-  const distillationMinimumChoices = distillationInteger(
-    "distillationMinimumChoices",
-    20,
-    1,
-    distillationWindow,
-  );
-  if (distillationMinimumChoices > distillationWindow)
-    bad("policy.distillationMinimumChoices", "minimum exceeds window");
-  const modelAlias = input.modelAlias;
-  if (typeof modelAlias !== "string" || modelAlias.length === 0)
-    bad("policy.modelAlias", "expected a model alias");
-  return Object.freeze({
-    policyVersion,
-    distillationMinimumChoices,
-    distillationWindow,
-    distillationDisagreementCeilingBp: distillationInteger(
-      "distillationDisagreementCeilingBp",
-      500,
-      0,
-      10000,
-    ),
-    consolidation: input.consolidation === "on",
-    optOutActors: Object.freeze([...(optOut as string[])]),
-    cadenceMs: integer("cadenceMs", 1, Number.MAX_SAFE_INTEGER, "a positive integer"),
-    maxManifestItems: integer(
-      "maxManifestItems",
+  return together<ConsolidationPolicy>((attempt) => {
+    const bad = (path: string, message: string) =>
+      attempt(() => {
+        throw new ConsolidationPolicyError(path, message);
+      });
+    if (typeof value !== "object" || value === null || Array.isArray(value))
+      throw new ConsolidationPolicyError("policy", "expected an object");
+    const input = value as Record<string, unknown>;
+    const keys = Object.keys(input);
+    for (const key of keys)
+      if (!RESOURCE_KEYS.includes(key) && !DISTILLATION_KEYS.includes(key))
+        bad(`policy.${key}`, "unknown member");
+    for (const key of RESOURCE_KEYS)
+      if (!keys.includes(key)) bad(`policy.${key}`, "missing member");
+    if (input.type !== CONSOLIDATION_POLICY_TYPE)
+      bad("policy.type", `expected ${CONSOLIDATION_POLICY_TYPE}`);
+    if (input.schemaVersion !== 1) bad("policy.schemaVersion", "expected schema version 1");
+    if (input.consolidation !== "on" && input.consolidation !== "off")
+      bad("policy.consolidation", 'expected "on" or "off"');
+    const optOut = input.optOutActors;
+    if (!Array.isArray(optOut)) bad("policy.optOutActors", "expected a list of actor ids");
+    else
+      optOut.forEach((actor: unknown, index) => {
+        const previous: unknown = optOut[index - 1];
+        if (typeof actor !== "string" || actor.length === 0)
+          bad(`policy.optOutActors[${index}]`, "expected an actor id");
+        else if (typeof previous === "string" && previous >= actor)
+          bad(`policy.optOutActors[${index}]`, "expected unique actor ids in sorted order");
+      });
+    const integer = (key: string, min: number, max: number, what: string) => {
+      const found = input[key];
+      if (typeof found !== "number" || !Number.isSafeInteger(found) || found < min || found > max)
+        return bad(`policy.${key}`, `expected ${what}`);
+      return found;
+    };
+    const distillationInteger = (key: string, fallback: number, min: number, max: number) => {
+      if (input[key] === undefined) return fallback;
+      return integer(key, min, max, `an integer from ${min} to ${max}`);
+    };
+    const distillationWindow = distillationInteger(
+      "distillationWindow",
+      50,
       1,
       CONSOLIDATION_MAX_MANIFEST_ITEMS,
-      `an integer from 1 to ${CONSOLIDATION_MAX_MANIFEST_ITEMS}`,
-    ),
-    maxDecisions: integer("maxDecisions", 1, 64, "an integer from 1 to 64"),
-    modelAlias: modelAlias as string,
-    confidenceThreshold: integer(
-      "confidenceThreshold",
-      0,
-      10000,
-      "integer basis points from 0 to 10000",
-    ),
-    jobCeilingMicrousd: integer(
-      "jobCeilingMicrousd",
-      0,
-      Number.MAX_SAFE_INTEGER,
-      "a non-negative integer",
-    ),
-    decayIntervalMs: integer("decayIntervalMs", 1, Number.MAX_SAFE_INTEGER, "a positive integer"),
-    decayAmount: integer("decayAmount", 1, 10000, "integer basis points from 1 to 10000"),
-    accessibilityHorizonMs: integer(
-      "accessibilityHorizonMs",
-      0,
-      Number.MAX_SAFE_INTEGER,
-      "a non-negative integer",
-    ),
-    salienceFloor: integer("salienceFloor", 0, Number.MAX_SAFE_INTEGER, "a non-negative integer"),
-    revisionLimit: integer("revisionLimit", 1, Number.MAX_SAFE_INTEGER, "a positive integer"),
-    dailyBudgetMicrousd: integer(
-      "dailyBudgetMicrousd",
-      0,
-      Number.MAX_SAFE_INTEGER,
-      "a non-negative integer",
-    ),
+    );
+    const distillationMinimumChoices = distillationInteger(
+      "distillationMinimumChoices",
+      20,
+      1,
+      distillationWindow ?? CONSOLIDATION_MAX_MANIFEST_ITEMS,
+    );
+    if (
+      distillationMinimumChoices !== undefined &&
+      distillationWindow !== undefined &&
+      distillationMinimumChoices > distillationWindow
+    )
+      bad("policy.distillationMinimumChoices", "minimum exceeds window");
+    const modelAlias = input.modelAlias;
+    if (typeof modelAlias !== "string" || modelAlias.length === 0)
+      bad("policy.modelAlias", "expected a model alias");
+    return Object.freeze({
+      policyVersion,
+      distillationMinimumChoices,
+      distillationWindow,
+      distillationDisagreementCeilingBp: distillationInteger(
+        "distillationDisagreementCeilingBp",
+        500,
+        0,
+        10000,
+      ),
+      consolidation: input.consolidation === "on",
+      optOutActors: Object.freeze(Array.isArray(optOut) ? [...(optOut as string[])] : []),
+      cadenceMs: integer("cadenceMs", 1, Number.MAX_SAFE_INTEGER, "a positive integer"),
+      maxManifestItems: integer(
+        "maxManifestItems",
+        1,
+        CONSOLIDATION_MAX_MANIFEST_ITEMS,
+        `an integer from 1 to ${CONSOLIDATION_MAX_MANIFEST_ITEMS}`,
+      ),
+      maxDecisions: integer("maxDecisions", 1, 64, "an integer from 1 to 64"),
+      modelAlias: modelAlias as string,
+      confidenceThreshold: integer(
+        "confidenceThreshold",
+        0,
+        10000,
+        "integer basis points from 0 to 10000",
+      ),
+      jobCeilingMicrousd: integer(
+        "jobCeilingMicrousd",
+        0,
+        Number.MAX_SAFE_INTEGER,
+        "a non-negative integer",
+      ),
+      decayIntervalMs: integer("decayIntervalMs", 1, Number.MAX_SAFE_INTEGER, "a positive integer"),
+      decayAmount: integer("decayAmount", 1, 10000, "integer basis points from 1 to 10000"),
+      accessibilityHorizonMs: integer(
+        "accessibilityHorizonMs",
+        0,
+        Number.MAX_SAFE_INTEGER,
+        "a non-negative integer",
+      ),
+      salienceFloor: integer("salienceFloor", 0, Number.MAX_SAFE_INTEGER, "a non-negative integer"),
+      revisionLimit: integer("revisionLimit", 1, Number.MAX_SAFE_INTEGER, "a positive integer"),
+      dailyBudgetMicrousd: integer(
+        "dailyBudgetMicrousd",
+        0,
+        Number.MAX_SAFE_INTEGER,
+        "a non-negative integer",
+      ),
+    });
   });
 }
 

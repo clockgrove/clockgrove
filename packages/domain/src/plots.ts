@@ -15,6 +15,7 @@ import {
 import type { EcologyEventData, EcologyPolicy } from "./ecology/ecology.js";
 import { findEntity, withEntities } from "./entity-list.js";
 import { EnvironmentValidationError } from "./environment/environment.js";
+import { note, refuse, refusedBy, together } from "./faults.js";
 import type { WorldBehaviorPolicy, WorldState } from "./world.js";
 
 const name = z
@@ -319,33 +320,46 @@ export type PlotEventData =
     }>;
 
 function validate(schema: z.ZodType, value: unknown, path: string): void {
-  const parsed = schema.safeParse(value);
-  if (!parsed.success) {
-    const at = parsed.error.issues[0]?.path.map(String).join(".");
-    throw new EnvironmentValidationError(at ? `${path}.${at}` : path, "invalid plots");
-  }
+  refuse(schemaFaults(schema.safeParse(value).error?.issues ?? [], path));
 }
+const schemaFaults = (issues: readonly z.core.$ZodIssue[], path: string) =>
+  issues.map(
+    (issue) =>
+      new EnvironmentValidationError([path, ...issue.path.map(String)].join("."), "invalid plots"),
+  );
 
 /** Validates `policy.plots`; each plot's plant must be a plant of `ecology`. */
 export function validatePlots(
   value: unknown,
   ecology: EcologyPolicy | undefined,
+  /** False when the ecology is refused itself: no plant is then unknown. */
+  ecologyRead = true,
 ): asserts value is PlotsPolicy {
-  validate(policySchema, value, "policy.plots");
-  for (const [index, plot] of (value as PlotsPolicy).entries.entries()) {
-    if (!ecology?.plants.some((plant) => plant.objectId === plot.plantId))
-      throw new EnvironmentValidationError(
-        `policy.plots.entries[${index}].plantId`,
-        "a plot's plant must be an ecology plant",
+  together<void>((attempt) => {
+    const issues = policySchema.safeParse(value).error?.issues ?? [];
+    attempt(() => refuse(schemaFaults(issues, "policy.plots")));
+    const refused = refusedBy(issues);
+    const bad = (index: number, field: string, message: string) =>
+      note(
+        attempt,
+        new EnvironmentValidationError(`policy.plots.entries[${index}].${field}`, message),
       );
-    const open = plot.ownerActorId === undefined;
-    for (const key of ["waterObjectId", "foodObjectId"] as const)
-      if ((plot[key] === undefined) === open)
-        throw new EnvironmentValidationError(
-          `policy.plots.entries[${index}].${key}`,
-          open ? "an open plot names its water and food holders" : "an owned plot names no holders",
-        );
-  }
+    for (const [index, plot] of (value as PlotsPolicy).entries.entries()) {
+      if (refused("entries", index)) continue;
+      if (ecologyRead && !ecology?.plants.some((plant) => plant.objectId === plot.plantId))
+        bad(index, "plantId", "a plot's plant must be an ecology plant");
+      const open = plot.ownerActorId === undefined;
+      for (const key of ["waterObjectId", "foodObjectId"] as const)
+        if ((plot[key] === undefined) === open)
+          bad(
+            index,
+            key,
+            open
+              ? "an open plot names its water and food holders"
+              : "an owned plot names no holders",
+          );
+    }
+  });
 }
 export function validatePlotState(value: unknown): asserts value is readonly PlotState[] {
   validate(stateSchema, value, "state.plots");

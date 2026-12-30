@@ -69,8 +69,10 @@ export * from "./usage-admission.js";
 export * from "./usage-forwarding.js";
 export * from "./usage-webhooks.js";
 export {
+  type Attempt,
   array,
   ContractDecodeError,
+  collector,
   exactKeys,
   integer,
   literal,
@@ -78,6 +80,7 @@ export {
   nonNegativeInteger,
   optional,
   record,
+  stopAtFirst,
   string,
   w3cTraceparent,
 } from "./validation.js";

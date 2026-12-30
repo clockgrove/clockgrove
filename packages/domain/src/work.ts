@@ -3,6 +3,7 @@
 import type { ObjectId } from "@clockgrove/contracts";
 import { z } from "zod";
 import { EnvironmentValidationError } from "./environment/environment.js";
+import { keyPath, note, refusedBy, together } from "./faults.js";
 import { PLOT_USES } from "./plots.js";
 import type { WorldBehaviorPolicy, WorldState } from "./world.js";
 
@@ -103,42 +104,49 @@ export type WorkInterests = z.infer<typeof interests>;
 export type WorkResident = WorkPolicy["residents"][number];
 
 /** Validates `policy.utility.work` against the plots, trading and day it works by. */
-export function validateWorkPolicy(value: unknown, policy: WorldBehaviorPolicy): void {
+export function validateWorkPolicy(
+  value: unknown,
+  policy: WorldBehaviorPolicy,
+  /** Sections of the policy refused already: nothing is held to them. */
+  unread: ReadonlySet<string> = new Set(),
+): void {
   const root = "policy.utility.work";
-  const fail = (at: string, message: string): never => {
-    throw new EnvironmentValidationError(at === "" ? root : `${root}.${at}`, message);
-  };
-  const parsed = policySchema.safeParse(value);
-  if (!parsed.success) {
-    const at = (parsed.error.issues[0]?.path ?? []).reduce<string>(
-      (path, key) =>
-        typeof key === "number"
-          ? `${path}[${key}]`
-          : path === ""
-            ? String(key)
-            : `${path}.${String(key)}`,
-      "",
-    );
-    return fail(at, "invalid work");
-  }
-  const work = parsed.data;
-  if (policy.plots === undefined) fail("", "work needs plots");
-  const day = policy.environment!.dayLengthMs;
-  if (work.hours.endMs > day) fail("hours.endMs", "beyond the day");
-  if (work.market !== undefined) {
-    if (work.market.startMs < work.hours.startMs || work.market.endMs > work.hours.endMs)
-      fail("market", "outside the working day");
-    if (policy.trading === undefined) fail("market", "a market needs trading");
-  }
-  for (const [index, resident] of work.residents.entries()) {
-    const at = `residents[${index}]`;
-    if (resident.tasks.includes("draw") && policy.plots!.water === undefined)
-      fail(`${at}.tasks`, "drawing needs declared water sources");
-    if (resident.tasks.includes("trade") && policy.trading === undefined)
-      fail(`${at}.tasks`, "trade needs trading");
-    if (resident.tasks.includes("store") !== (resident.storeObjectId !== undefined))
-      fail(`${at}.storeObjectId`, "a store goes with the store task");
-  }
+  together<void>((attempt) => {
+    const fail = (at: string, message: string) =>
+      note(attempt, new EnvironmentValidationError(at === "" ? root : `${root}.${at}`, message));
+    const issues = policySchema.safeParse(value).error?.issues ?? [];
+    for (const { path } of issues) fail(keyPath(path).replace(/^\./u, ""), "invalid work");
+    const refused = refusedBy(issues);
+    const work = value as WorkPolicy;
+    if (policy.plots === undefined) fail("", "work needs plots");
+    if (!refused("hours")) {
+      const day = unread.has("environment") ? undefined : policy.environment!.dayLengthMs;
+      if (day !== undefined && work.hours.endMs > day) fail("hours.endMs", "beyond the day");
+    }
+    if (work.market !== undefined && !refused("market")) {
+      if (
+        !refused("hours") &&
+        (work.market.startMs < work.hours.startMs || work.market.endMs > work.hours.endMs)
+      )
+        fail("market", "outside the working day");
+      if (policy.trading === undefined) fail("market", "a market needs trading");
+    }
+    for (const [index, resident] of work.residents.entries()) {
+      if (refused("residents", index)) continue;
+      const at = `residents[${index}]`;
+      if (
+        resident.tasks.includes("draw") &&
+        policy.plots !== undefined &&
+        !unread.has("plots") &&
+        policy.plots.water === undefined
+      )
+        fail(`${at}.tasks`, "drawing needs declared water sources");
+      if (resident.tasks.includes("trade") && policy.trading === undefined)
+        fail(`${at}.tasks`, "trade needs trading");
+      if (resident.tasks.includes("store") !== (resident.storeObjectId !== undefined))
+        fail(`${at}.storeObjectId`, "a store goes with the store task");
+    }
+  });
 }
 
 /** The resident's declaration, or undefined when it has no working day. */

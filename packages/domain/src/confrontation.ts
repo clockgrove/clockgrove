@@ -3,6 +3,7 @@
 import type { ObjectId } from "@clockgrove/contracts";
 import { DomainValidationError } from "./actor-process.js";
 import { findEntity, withEntities } from "./entity-list.js";
+import { together } from "./faults.js";
 import { exactRecord, fail, literal, oneOf } from "./spatial/parse.js";
 import { sameCoordinates } from "./spatial/reduce.js";
 import { shelterMatches } from "./state-checks.js";
@@ -69,33 +70,43 @@ export function validateConfrontations(
   value: unknown,
 ): asserts value is readonly ConfrontationDeclaration[] {
   array(value, "policy.confrontations");
-  for (const [i, raw] of value.entries()) {
-    const at = `policy.confrontations[${i}]`;
-    const item = exactRecord(raw, at, [
-      "id",
-      "kind",
-      "playerId",
-      "residentId",
-      "at",
-      "tell",
-      "outcomes",
-    ]);
-    for (const field of ["id", "playerId", "residentId", "at", "tell"])
-      name(item[field], `${at}.${field}`);
-    if (item.playerId === item.residentId) fail(`${at}.residentId`, "must differ from player");
-    oneOf(item.kind, `${at}.kind`, ["duel", "standoff", "chase"]);
-    const outcomes = exactRecord(item.outcomes, `${at}.outcomes`, ["win", "lose"]);
-    for (const outcome of ["win", "lose"]) {
-      const result = exactRecord(outcomes[outcome], `${at}.outcomes.${outcome}`, [
-        "playerTo",
-        "residentTo",
-        "memory",
-      ]);
-      for (const field of ["playerTo", "residentTo", "memory"])
-        name(result[field], `${at}.outcomes.${outcome}.${field}`);
-    }
-  }
-  unique(value as readonly ConfrontationDeclaration[], "policy.confrontations");
+  together<void>((attempt) => {
+    for (const [i, raw] of value.entries())
+      attempt(() => checkConfrontation(raw, `policy.confrontations[${i}]`));
+    const named = (value as readonly ConfrontationDeclaration[]).filter(
+      (item) => typeof item?.id === "string",
+    );
+    attempt(() => unique(named, "policy.confrontations"));
+    // The list is named as it always was, then each repeated encounter.
+    for (const [i, item] of (value as readonly ConfrontationDeclaration[]).entries())
+      if (named.includes(item) && named.findIndex(({ id }) => id === item.id) < named.indexOf(item))
+        attempt(() => fail(`policy.confrontations[${i}].id`, "duplicate encounter id"));
+  });
+}
+function checkConfrontation(raw: unknown, at: string): void {
+  together<void>((attempt) => {
+    const names = (record: Record<string, unknown>, fields: readonly string[], path: string) => {
+      for (const field of fields) attempt(() => name(record[field], `${path}.${field}`));
+    };
+    const item = exactRecord(
+      raw,
+      at,
+      ["id", "kind", "playerId", "residentId", "at", "tell", "outcomes"],
+      [],
+      attempt,
+    );
+    names(item, ["id", "playerId", "residentId", "at", "tell"], at);
+    if (item.playerId === item.residentId)
+      attempt(() => fail(`${at}.residentId`, "must differ from player"));
+    attempt(() => oneOf(item.kind, `${at}.kind`, ["duel", "standoff", "chase"]));
+    const outcomes = exactRecord(item.outcomes, `${at}.outcomes`, ["win", "lose"], [], attempt);
+    for (const outcome of ["win", "lose"])
+      attempt(() => {
+        const path = `${at}.outcomes.${outcome}`;
+        const fields = ["playerTo", "residentTo", "memory"];
+        names(exactRecord(outcomes[outcome], path, fields, [], attempt), fields, path);
+      });
+  });
 }
 export function validateConfrontationState(
   value: unknown,

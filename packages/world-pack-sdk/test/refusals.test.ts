@@ -405,7 +405,7 @@ const cases: Case[] = [
   ],
   [
     "INVALID_POLICY",
-    "manifest.policies[2]",
+    "manifest.policies[2].relationships",
     (c) => addStructuralCatalog(c, "unit.unknown", "unit.actor"),
   ],
   [

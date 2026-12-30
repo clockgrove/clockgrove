@@ -5,6 +5,7 @@ import { DomainValidationError } from "./actor-process.js";
 import type { ContainmentPayload } from "./commands/containment-commands.js";
 import { findEntity } from "./entity-list.js";
 import { type EnvironmentPolicy, EnvironmentValidationError } from "./environment/environment.js";
+import { type Attempt, stopAtFirst, together } from "./faults.js";
 import { regionContains } from "./spatial/region.js";
 import type { WorldBehaviorPolicy, WorldState } from "./world.js";
 
@@ -184,22 +185,27 @@ function record(
   keys: readonly string[],
   path: string,
   optional: readonly string[] = [],
+  attempt: Attempt = stopAtFirst,
 ): Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value)) bad(path);
   const raw = value as Record<string, unknown>;
-  const present = Object.keys(raw);
-  if (
-    keys.some((key) => !Object.hasOwn(raw, key)) ||
-    present.some((key) => !keys.includes(key) && !optional.includes(key))
-  )
-    bad(path);
+  const wrong = [
+    ...keys.filter((key) => !Object.hasOwn(raw, key)),
+    ...Object.keys(raw).filter((key) => !keys.includes(key) && !optional.includes(key)),
+  ];
+  // The record is named as it always was, then each of its fields at fault.
+  if (wrong.length > 0) attempt(() => bad(path));
+  for (const key of wrong) attempt(() => bad(`${path}.${key}`));
   return raw;
 }
 function modalities(value: unknown, path: string): void {
   const seen = new Set<unknown>();
-  array(value, 1, 2, path).forEach((modality, k) => {
-    if ((modality !== "sight" && modality !== "smell") || seen.has(modality)) bad(`${path}[${k}]`);
-    seen.add(modality);
+  together<void>((attempt) => {
+    array(value, 1, 2, path).forEach((modality, k) => {
+      if ((modality !== "sight" && modality !== "smell") || seen.has(modality))
+        attempt(() => bad(`${path}[${k}]`));
+      seen.add(modality);
+    });
   });
 }
 function name(value: unknown, path: string): string {
@@ -229,154 +235,251 @@ function compare(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
+/** What the rest of the policy reads of a channel; a part at fault is absent. */
+interface ReadChannel {
+  readonly max: number | undefined;
+  readonly carried: boolean | undefined;
+}
+
 export function validateSurfacePolicy(value: unknown): asserts value is SurfacePolicy {
-  const root = "policy.surfaces";
+  together<void>((attempt) => checkSurfaces(value, "policy.surfaces", attempt));
+}
+
+function checkSurfaces(value: unknown, root: string, attempt: Attempt): void {
   const raw = record(
     value,
     ["schemaVersion", "budgets", "channels", "zones", "interactions"],
     root,
     ["senses"],
+    attempt,
   );
-  if (raw.schemaVersion !== 1) bad(`${root}.schemaVersion`);
-  const budgets = record(raw.budgets, ["zones", "marksPerZone"], `${root}.budgets`);
-  const zoneBudget = int(budgets.zones, 1, MAX_SURFACE_ZONES, `${root}.budgets.zones`);
-  const markBudget = int(
-    budgets.marksPerZone,
-    0,
-    MAX_SURFACE_MARKS,
-    `${root}.budgets.marksPerZone`,
-  );
-  const channels = new Map<string, SurfaceChannel>();
-  array(raw.channels, 0, MAX_SURFACE_CHANNELS, `${root}.channels`).forEach((candidate, i) => {
-    const path = `${root}.channels[${i}]`;
-    const entry = record(candidate, ["id", "max", "carried", "bands", "recovery"], path);
-    const id = name(entry.id, `${path}.id`);
-    if (channels.has(id)) bad(`${path}.id`);
-    const max = int(entry.max, 1, MAX_CHANNEL_VALUE, `${path}.max`);
-    if (typeof entry.carried !== "boolean") bad(`${path}.carried`);
-    const names = new Set<string>();
-    array(entry.bands, 1, MAX_SURFACE_BANDS, `${path}.bands`).forEach((band, k) => {
-      const bandPath = `${path}.bands[${k}]`;
-      const b = record(band, ["name", "min", "max"], bandPath, ["senses"]);
-      if (Object.hasOwn(b, "senses")) modalities(b.senses, `${bandPath}.senses`);
-      const bandName = name(b.name, `${bandPath}.name`);
-      if (names.has(bandName)) bad(`${bandPath}.name`);
-      names.add(bandName);
-      const min = int(b.min, 0, max, `${bandPath}.min`);
-      int(b.max, min, max, `${bandPath}.max`);
-    });
-    const recovery = entry.recovery as Record<string, unknown> | null;
-    const driver = recovery !== null && typeof recovery === "object" ? recovery.driver : undefined;
-    if (driver === "time" || driver === "rain" || driver === "growth") {
-      const r = record(
-        recovery,
-        driver === "growth"
-          ? ["driver", "amount", "periodMs", "lightBands"]
-          : ["driver", "amount", "periodMs"],
-        `${path}.recovery`,
-      );
-      int(r.amount, 1, Number.MAX_SAFE_INTEGER, `${path}.recovery.amount`);
-      const limit = driver === "rain" ? MAX_RAIN_PERIOD : MAX_DURATION;
-      if (typeof r.periodMs !== "bigint" || r.periodMs <= 0n || r.periodMs > limit)
-        bad(`${path}.recovery.periodMs`);
-      if (driver === "growth") {
-        const bandsPath = `${path}.recovery.lightBands`;
-        const seenBands = new Set<string>();
-        array(r.lightBands, 1, MAX_LIGHT_BANDS, bandsPath).forEach((band, k) => {
-          const bandName = name(band, `${bandsPath}[${k}]`);
-          if (seenBands.has(bandName)) bad(`${bandsPath}[${k}]`);
-          seenBands.add(bandName);
-        });
-      }
-    } else {
-      const r = record(recovery, ["driver"], `${path}.recovery`);
-      if (r.driver !== "none") bad(`${path}.recovery.driver`);
-    }
-    channels.set(id, entry as unknown as SurfaceChannel);
+  if (raw.schemaVersion !== 1) attempt(() => bad(`${root}.schemaVersion`));
+  const budgets = attempt(() => {
+    const at = `${root}.budgets`;
+    const given = record(raw.budgets, ["zones", "marksPerZone"], at, [], attempt);
+    return {
+      zones: attempt(() => int(given.zones, 1, MAX_SURFACE_ZONES, `${at}.zones`)),
+      marks: attempt(() => int(given.marksPerZone, 0, MAX_SURFACE_MARKS, `${at}.marksPerZone`)),
+    };
   });
-  const zones = array(raw.zones, 0, MAX_SURFACE_ZONES, `${root}.zones`);
-  if (zones.length > zoneBudget) overBudget(`${root}.zones`);
+  /** Checks each entry of a list; false when one, or the list, could not be read. */
+  const every = (
+    key: string,
+    most: number,
+    check: (candidate: unknown, path: string) => void,
+    before?: (entries: readonly unknown[]) => void,
+  ) =>
+    attempt(() => {
+      const entries = array(raw[key], 0, most, `${root}.${key}`);
+      before?.(entries);
+      return entries
+        .map((candidate, i) =>
+          attempt(() => {
+            check(candidate, `${root}.${key}[${i}]`);
+            return true;
+          }),
+        )
+        .every(Boolean);
+    }) === true;
+
+  const channels = new Map<string, ReadChannel>();
+  const channelsRead = every("channels", MAX_SURFACE_CHANNELS, (candidate, path) =>
+    checkChannel(candidate, path, channels),
+  );
+  /** A channel by its name, which is at fault only while all of them could be read. */
+  const channelOf = (id: unknown, path: string): ReadChannel | undefined => {
+    const channel = channels.get(name(id, path));
+    if (channel === undefined && channelsRead) bad(path);
+    return channel;
+  };
   const zoneIds = new Set<string>();
   const traffic: { path: string; zone: Record<string, unknown> }[] = [];
-  zones.forEach((candidate, i) => {
-    const path = `${root}.zones[${i}]`;
-    const entry = record(candidate, ["id", "host", "channels", "markCapacity"], path, ["traffic"]);
-    const withTraffic = Object.hasOwn(entry, "traffic");
-    const id = name(entry.id, `${path}.id`);
-    if (zoneIds.has(id)) bad(`${path}.id`);
-    zoneIds.add(id);
-    const host = entry.host as Record<string, unknown> | null;
-    if (host !== null && typeof host === "object" && host.kind === "object") {
-      const h = record(host, ["kind", "objectId"], `${path}.host`);
-      try {
-        decodeOpaqueId(h.objectId, "ObjectId");
-      } catch {
-        bad(`${path}.host.objectId`);
-      }
-    } else {
-      const h = record(host, ["kind", "regionId"], `${path}.host`);
-      if (h.kind !== "region") bad(`${path}.host.kind`);
-      name(h.regionId, `${path}.host.regionId`);
-    }
-    const seen = new Set<string>();
-    array(entry.channels, 1, MAX_SURFACE_CHANNELS, `${path}.channels`).forEach((zc, k) => {
-      const zcPath = `${path}.channels[${k}]`;
-      const c = record(zc, ["channel", "initial"], zcPath);
-      const channel = channels.get(name(c.channel, `${zcPath}.channel`));
-      if (channel === undefined || seen.has(c.channel as string)) bad(`${zcPath}.channel`);
-      seen.add(c.channel as string);
-      int(c.initial, 0, channel.max, `${zcPath}.initial`);
-    });
-    const capacity = int(entry.markCapacity, 0, MAX_SURFACE_MARKS, `${path}.markCapacity`);
-    if (capacity > markBudget) overBudget(`${path}.markCapacity`);
-    if (withTraffic) {
-      name(entry.traffic, `${path}.traffic`);
-      traffic.push({ path, zone: entry });
-    }
-  });
-  const interactionIds = new Set<string>();
-  const effectChannels = new Map<string, readonly string[]>();
-  array(raw.interactions, 0, MAX_SURFACE_INTERACTIONS, `${root}.interactions`).forEach(
-    (candidate, i) => {
-      const path = `${root}.interactions[${i}]`;
-      const entry = record(candidate, ["id", "effects", "leavesMark"], path);
-      const id = name(entry.id, `${path}.id`);
-      if (interactionIds.has(id)) bad(`${path}.id`);
-      interactionIds.add(id);
-      if (typeof entry.leavesMark !== "boolean") bad(`${path}.leavesMark`);
-      const used: string[] = [];
-      effectChannels.set(id, used);
-      array(entry.effects, 1, MAX_SURFACE_EFFECTS, `${path}.effects`).forEach((effect, k) => {
-        const effectPath = `${path}.effects[${k}]`;
-        const e = record(effect, ["channel", "kind", "amount"], effectPath);
-        const channel = channels.get(name(e.channel, `${effectPath}.channel`));
-        used.push(e.channel as string);
-        if (channel === undefined) bad(`${effectPath}.channel`);
-        if (e.kind !== "add" && e.kind !== "pickup" && e.kind !== "deposit")
-          bad(`${effectPath}.kind`);
-        if ((e.kind === "add") === channel.carried) bad(`${effectPath}.kind`);
-        int(e.amount, 1, MAX_CHANNEL_VALUE, `${effectPath}.amount`);
-      });
+  every(
+    "zones",
+    MAX_SURFACE_ZONES,
+    (candidate, path) => {
+      const zone = checkZone(candidate, path, zoneIds, channelOf, budgets?.marks);
+      if (Object.hasOwn(zone, "traffic")) traffic.push({ path, zone });
+    },
+    (zones) => {
+      if (budgets?.zones !== undefined && zones.length > budgets.zones)
+        attempt(() => overBudget(`${root}.zones`));
     },
   );
+  const interactionIds = new Set<string>();
+  const effectChannels = new Map<string, readonly string[]>();
+  const interactionsRead = every("interactions", MAX_SURFACE_INTERACTIONS, (candidate, path) => {
+    const { id, used } = checkInteraction(candidate, path, interactionIds, channelOf);
+    effectChannels.set(id, used);
+  });
   if (Object.hasOwn(raw, "senses")) {
     const archetypes = new Set<string>();
-    array(raw.senses, 0, 64, `${root}.senses`).forEach((candidate, i) => {
-      const path = `${root}.senses[${i}]`;
-      const entry = record(candidate, ["archetypeId", "modalities"], path);
-      const archetypeId = name(entry.archetypeId, `${path}.archetypeId`);
-      if (archetypes.has(archetypeId)) bad(`${path}.archetypeId`);
-      archetypes.add(archetypeId);
-      modalities(entry.modalities, `${path}.modalities`);
-    });
+    every("senses", 64, (candidate, path) => checkSense(candidate, path, archetypes));
   }
   for (const { path, zone } of traffic) {
     const used = effectChannels.get(zone.traffic as string);
     const host = zone.host as { kind: string };
     const has = (zone.channels as { channel: string }[]).map((c) => c.channel);
-    if (host.kind !== "region" || used === undefined || used.some((c) => !has.includes(c)))
-      bad(`${path}.traffic`);
+    if (
+      host.kind !== "region" ||
+      (used === undefined ? interactionsRead : used.some((c) => !has.includes(c)))
+    )
+      attempt(() => bad(`${path}.traffic`));
   }
+}
+
+/** A name that no earlier entry has. */
+function newName(value: unknown, path: string, taken: { has(name: string): boolean }): string {
+  const found = name(value, path);
+  if (taken.has(found)) bad(path);
+  return found;
+}
+
+function checkChannel(value: unknown, path: string, channels: Map<string, ReadChannel>): void {
+  together<void>((attempt) => {
+    const fields = ["id", "max", "carried", "bands", "recovery"];
+    const entry = record(value, fields, path, [], attempt);
+    const id = attempt(() => newName(entry.id, `${path}.id`, channels));
+    const max = attempt(() => int(entry.max, 1, MAX_CHANNEL_VALUE, `${path}.max`));
+    const carried = typeof entry.carried === "boolean" ? entry.carried : undefined;
+    if (carried === undefined) attempt(() => bad(`${path}.carried`));
+    if (id !== undefined) channels.set(id, { max, carried });
+    const names = new Set<string>();
+    attempt(() => {
+      array(entry.bands, 1, MAX_SURFACE_BANDS, `${path}.bands`).forEach((band, k) =>
+        attempt(() => {
+          const at = `${path}.bands[${k}]`;
+          const b = record(band, ["name", "min", "max"], at, ["senses"], attempt);
+          if (Object.hasOwn(b, "senses")) attempt(() => modalities(b.senses, `${at}.senses`));
+          attempt(() => names.add(newName(b.name, `${at}.name`, names)));
+          const most = max ?? MAX_CHANNEL_VALUE;
+          const min = attempt(() => int(b.min, 0, most, `${at}.min`));
+          int(b.max, min ?? 0, most, `${at}.max`);
+        }),
+      );
+    });
+    checkRecovery(entry.recovery, `${path}.recovery`);
+  });
+}
+
+function checkRecovery(value: unknown, path: string): void {
+  together<void>((attempt) => {
+    const driver =
+      value !== null && typeof value === "object"
+        ? (value as Record<string, unknown>).driver
+        : undefined;
+    if (driver !== "time" && driver !== "rain" && driver !== "growth") {
+      const r = record(value, ["driver"], path, [], attempt);
+      if (r.driver !== "none") bad(`${path}.driver`);
+      return;
+    }
+    const grows = driver === "growth";
+    const fields = ["driver", "amount", "periodMs", ...(grows ? ["lightBands"] : [])];
+    const r = record(value, fields, path, [], attempt);
+    attempt(() => int(r.amount, 1, Number.MAX_SAFE_INTEGER, `${path}.amount`));
+    const limit = driver === "rain" ? MAX_RAIN_PERIOD : MAX_DURATION;
+    if (typeof r.periodMs !== "bigint" || r.periodMs <= 0n || r.periodMs > limit)
+      attempt(() => bad(`${path}.periodMs`));
+    if (!grows) return;
+    const seen = new Set<string>();
+    array(r.lightBands, 1, MAX_LIGHT_BANDS, `${path}.lightBands`).forEach((band, k) =>
+      attempt(() => seen.add(newName(band, `${path}.lightBands[${k}]`, seen))),
+    );
+  });
+}
+
+type ChannelOf = (id: unknown, path: string) => ReadChannel | undefined;
+
+function checkZone(
+  value: unknown,
+  path: string,
+  zoneIds: Set<string>,
+  channelOf: ChannelOf,
+  markBudget: number | undefined,
+): Record<string, unknown> {
+  return together<Record<string, unknown>>((attempt) => {
+    const fields = ["id", "host", "channels", "markCapacity"];
+    const entry = record(value, fields, path, ["traffic"], attempt);
+    attempt(() => zoneIds.add(newName(entry.id, `${path}.id`, zoneIds)));
+    attempt(() => checkHost(entry.host, `${path}.host`));
+    const seen = new Set<unknown>();
+    attempt(() => {
+      array(entry.channels, 1, MAX_SURFACE_CHANNELS, `${path}.channels`).forEach((zc, k) =>
+        attempt(() => {
+          const at = `${path}.channels[${k}]`;
+          const c = record(zc, ["channel", "initial"], at, [], attempt);
+          const channel = attempt(() => {
+            const channel = channelOf(c.channel, `${at}.channel`);
+            if (seen.has(c.channel)) bad(`${at}.channel`);
+            seen.add(c.channel);
+            return channel;
+          });
+          int(c.initial, 0, channel?.max ?? MAX_CHANNEL_VALUE, `${at}.initial`);
+        }),
+      );
+    });
+    attempt(() => {
+      const capacity = int(entry.markCapacity, 0, MAX_SURFACE_MARKS, `${path}.markCapacity`);
+      if (markBudget !== undefined && capacity > markBudget) overBudget(`${path}.markCapacity`);
+    });
+    if (Object.hasOwn(entry, "traffic")) attempt(() => name(entry.traffic, `${path}.traffic`));
+    return entry;
+  });
+}
+
+function checkHost(value: unknown, path: string): void {
+  together<void>((attempt) => {
+    if (value !== null && typeof value === "object" && "kind" in value && value.kind === "object") {
+      const h = record(value, ["kind", "objectId"], path, [], attempt);
+      try {
+        decodeOpaqueId(h.objectId, "ObjectId");
+      } catch {
+        bad(`${path}.objectId`);
+      }
+    } else {
+      const h = record(value, ["kind", "regionId"], path, [], attempt);
+      if (h.kind !== "region") bad(`${path}.kind`);
+      name(h.regionId, `${path}.regionId`);
+    }
+  });
+}
+
+function checkInteraction(
+  value: unknown,
+  path: string,
+  ids: Set<string>,
+  channelOf: ChannelOf,
+): { id: string; used: readonly string[] } {
+  return together<{ id: string; used: readonly string[] }>((attempt) => {
+    const entry = record(value, ["id", "effects", "leavesMark"], path, [], attempt);
+    const id = attempt(() => newName(entry.id, `${path}.id`, ids));
+    if (id !== undefined) ids.add(id);
+    if (typeof entry.leavesMark !== "boolean") attempt(() => bad(`${path}.leavesMark`));
+    const used: string[] = [];
+    array(entry.effects, 1, MAX_SURFACE_EFFECTS, `${path}.effects`).forEach((effect, k) =>
+      attempt(() => {
+        const at = `${path}.effects[${k}]`;
+        const e = record(effect, ["channel", "kind", "amount"], at, [], attempt);
+        const channel = attempt(() => channelOf(e.channel, `${at}.channel`));
+        used.push(e.channel as string);
+        if (
+          (e.kind !== "add" && e.kind !== "pickup" && e.kind !== "deposit") ||
+          (e.kind === "add") === channel?.carried
+        )
+          attempt(() => bad(`${at}.kind`));
+        int(e.amount, 1, MAX_CHANNEL_VALUE, `${at}.amount`);
+      }),
+    );
+    return { id, used };
+  });
+}
+
+function checkSense(value: unknown, path: string, archetypes: Set<string>): void {
+  together<void>((attempt) => {
+    const entry = record(value, ["archetypeId", "modalities"], path, [], attempt);
+    attempt(() => archetypes.add(newName(entry.archetypeId, `${path}.archetypeId`, archetypes)));
+    modalities(entry.modalities, `${path}.modalities`);
+  });
 }
 
 function stateBad(path: string): never {

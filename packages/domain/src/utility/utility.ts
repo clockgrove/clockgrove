@@ -2,6 +2,7 @@ import { decodeOpaqueId, type ObjectId, type SimTimeMs } from "@clockgrove/contr
 import { THING_WANTS, type ThingWant } from "../belief-acts.js";
 import { findEntity } from "../entity-list.js";
 import { EnvironmentValidationError } from "../environment/environment.js";
+import { type Attempt, stopAtFirst, together } from "../faults.js";
 import { LIFECYCLE_MAX_KINDS, LIFECYCLE_MAX_STAGES } from "../lifecycle/lifecycle.js";
 import { FIXED_POINT_LIMIT } from "../spatial/parse.js";
 import type { WellbeingPolicy } from "../wellbeing/wellbeing.js";
@@ -289,6 +290,7 @@ function exactObject(
   value: unknown,
   keys: readonly string[],
   path: string,
+  attempt: Attempt = stopAtFirst,
 ): Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value))
     return fail(path, "expected an object");
@@ -297,14 +299,17 @@ function exactObject(
     return fail(path, "expected a plain object");
   const descriptors = Object.getOwnPropertyDescriptors(value);
   for (const key of Reflect.ownKeys(descriptors)) {
-    if (typeof key !== "string" || !keys.includes(key))
-      return fail(`${path}.${String(key)}`, "unknown field");
+    if (typeof key !== "string" || !keys.includes(key)) {
+      attempt(() => fail(`${path}.${String(key)}`, "unknown field"));
+      continue;
+    }
     const descriptor = descriptors[key]!;
     if (!("value" in descriptor)) return fail(`${path}.${key}`, "accessors are not data");
-    if (descriptor.value === undefined) return fail(`${path}.${key}`, "undefined is not data");
+    if (descriptor.value === undefined)
+      attempt(() => fail(`${path}.${key}`, "undefined is not data"));
   }
   for (const key of keys)
-    if (!Object.hasOwn(descriptors, key)) return fail(`${path}.${key}`, "missing field");
+    if (!Object.hasOwn(descriptors, key)) attempt(() => fail(`${path}.${key}`, "missing field"));
   return value as Record<string, unknown>;
 }
 
@@ -326,6 +331,15 @@ export function validateUtilityPolicy(
   wellbeing: WellbeingPolicy | undefined,
   path = "policy.utility",
 ): asserts value is UtilityPolicy {
+  together<void>((attempt) => checkUtilityPolicy(value, wellbeing, path, attempt));
+}
+
+function checkUtilityPolicy(
+  value: unknown,
+  wellbeing: WellbeingPolicy | undefined,
+  path: string,
+  attempt: Attempt,
+): void {
   const hasScaling =
     value !== null && typeof value === "object" && Object.hasOwn(value, "scaleExpectationByNeed");
   const hasAmbiguity =
@@ -361,178 +375,217 @@ export function validateUtilityPolicy(
       ...(hasWork ? ["work"] : []),
     ],
     path,
+    attempt,
   );
   if (root.schemaVersion !== UTILITY_POLICY_VERSION)
-    fail(`${path}.schemaVersion`, "unsupported utility schema version");
-  if (root.scorer !== UTILITY_SCORER) fail(`${path}.scorer`, "unsupported utility scorer");
+    attempt(() => fail(`${path}.schemaVersion`, "unsupported utility schema version"));
+  if (root.scorer !== UTILITY_SCORER)
+    attempt(() => fail(`${path}.scorer`, "unsupported utility scorer"));
   if (root.scorerVersion !== UTILITY_SCORER_VERSION)
-    fail(`${path}.scorerVersion`, "unsupported utility scorer version");
-  if (wellbeing === undefined) fail(path, "utility requires a wellbeing record");
+    attempt(() => fail(`${path}.scorerVersion`, "unsupported utility scorer version"));
+  if (wellbeing === undefined) attempt(() => fail(path, "utility requires a wellbeing record"));
   for (const key of ["thirstWeight", "expectationWeight", "travelWeight"] as const)
-    basisPoints(root[key], `${path}.${key}`, 0);
+    attempt(() => basisPoints(root[key], `${path}.${key}`, 0));
   if (hasScaling && typeof root.scaleExpectationByNeed !== "boolean")
-    fail(`${path}.scaleExpectationByNeed`, "expected a boolean");
+    attempt(() => fail(`${path}.scaleExpectationByNeed`, "expected a boolean"));
   const speed = root.unitsPerSecond;
   if (typeof speed !== "bigint" || speed <= 0n || speed > FIXED_POINT_LIMIT)
-    fail(`${path}.unitsPerSecond`, "expected a positive fixed-point bigint");
+    attempt(() => fail(`${path}.unitsPerSecond`, "expected a positive fixed-point bigint"));
   const range = root.perceptionRange;
   if (typeof range !== "bigint" || range < 0n || range > FIXED_POINT_LIMIT)
-    fail(`${path}.perceptionRange`, "expected a nonnegative fixed-point bigint");
+    attempt(() => fail(`${path}.perceptionRange`, "expected a nonnegative fixed-point bigint"));
   const bite = root.biteQuantity;
   if (typeof bite !== "number" || !Number.isSafeInteger(bite) || bite < 1)
-    fail(`${path}.biteQuantity`, "expected a positive safe integer");
+    attempt(() => fail(`${path}.biteQuantity`, "expected a positive safe integer"));
   for (const key of ["hungerReliefPerUnit", "thirstReliefPerUnit"] as const)
-    basisPoints(root[key], `${path}.${key}`, 1);
-  if (hasRepertoire) validateRoutineRepertoire(root.repertoire, `${path}.repertoire`);
+    attempt(() => basisPoints(root[key], `${path}.${key}`, 1));
+  if (hasRepertoire)
+    attempt(() => validateRoutineRepertoire(root.repertoire, `${path}.repertoire`));
   if (hasFamilySafety) {
-    if (!hasRepertoire) fail(`${path}.familySafety`, "family safety requires a repertoire");
-    validateFamilySafety(root.familySafety, `${path}.familySafety`);
+    if (!hasRepertoire)
+      attempt(() => fail(`${path}.familySafety`, "family safety requires a repertoire"));
+    attempt(() => validateFamilySafety(root.familySafety, `${path}.familySafety`));
   }
-  if (hasWants) validateThingWants(root.wants, `${path}.wants`);
-  if (hasAmbiguity) validateAmbiguityDeclaration(root.ambiguity, `${path}.ambiguity`);
+  if (hasWants) attempt(() => validateThingWants(root.wants, `${path}.wants`));
+  if (hasAmbiguity)
+    attempt(() => validateAmbiguityDeclaration(root.ambiguity, `${path}.ambiguity`));
   if (hasPoints) {
     if (!hasAmbiguity)
-      fail(`${path}.decisionPoints`, "decision points require an ambiguity declaration");
-    validateDecisionPoints(root.decisionPoints, `${path}.decisionPoints`);
+      attempt(() =>
+        fail(`${path}.decisionPoints`, "decision points require an ambiguity declaration"),
+      );
+    attempt(() => validateDecisionPoints(root.decisionPoints, `${path}.decisionPoints`));
   }
 }
 
 function validateThingWants(value: unknown, path: string): void {
-  if (
-    !Array.isArray(value) ||
-    Object.getPrototypeOf(value) !== Array.prototype ||
-    Reflect.ownKeys(value).length !== value.length + 1 ||
-    value.length === 0 ||
-    value.length > MAX_SCRIPTED_ENTRIES
-  )
+  together<void>((attempt) => checkThingWants(value, path, attempt));
+}
+
+function checkThingWants(value: unknown, path: string, attempt: Attempt): void {
+  if (!isDense(value) || value.length === 0 || value.length > MAX_SCRIPTED_ENTRIES)
     return fail(path, `expected one to ${MAX_SCRIPTED_ENTRIES} dense wants`);
   let previous: readonly [string, string] | undefined;
-  for (const [index, entry] of (value as unknown[]).entries()) {
-    const at = `${path}[${index}]`;
-    const puts =
-      entry !== null &&
-      typeof entry === "object" &&
-      Object.getOwnPropertyDescriptor(entry, "want")?.value === "put";
-    const want = exactObject(
-      entry,
-      ["actorId", "thingId", "want", ...(puts ? ["placeId"] : []), "weight"],
-      at,
-    );
-    if (!(THING_WANTS as readonly unknown[]).includes(want.want))
-      fail(`${at}.want`, "expected look, take or put");
-    const ids = ["actorId", "thingId", ...(puts ? ["placeId"] : [])].map((key) => {
-      try {
-        return decodeOpaqueId(want[key], "ObjectId", `${at}.${key}`) as string;
-      } catch {
-        return fail(`${at}.${key}`, "expected an object id");
+  for (const [index, entry] of value.entries())
+    attempt(() => {
+      const at = `${path}[${index}]`;
+      const puts =
+        entry !== null &&
+        typeof entry === "object" &&
+        Object.getOwnPropertyDescriptor(entry, "want")?.value === "put";
+      const want = exactObject(
+        entry,
+        ["actorId", "thingId", "want", ...(puts ? ["placeId"] : []), "weight"],
+        at,
+        attempt,
+      );
+      if (!(THING_WANTS as readonly unknown[]).includes(want.want))
+        attempt(() => fail(`${at}.want`, "expected look, take or put"));
+      const ids = ["actorId", "thingId", ...(puts ? ["placeId"] : [])].map((key) =>
+        attempt(() => objectId(want[key], `${at}.${key}`)),
+      );
+      const read = ids.filter((id) => id !== undefined);
+      if (new Set(read).size !== read.length)
+        attempt(() =>
+          fail(at, "the actor, the thing and the place must be three different objects"),
+        );
+      const [actorId, thingId] = ids;
+      const before = previous;
+      if (actorId !== undefined && thingId !== undefined) {
+        previous = [actorId, thingId];
+        if (before && (before[0] > actorId || (before[0] === actorId && before[1] >= thingId)))
+          attempt(() => fail(at, "wants must be sorted by unique actor and thing"));
       }
+      basisPoints(want.weight, `${at}.weight`, 1);
     });
-    if (new Set(ids).size !== ids.length)
-      fail(at, "the actor, the thing and the place must be three different objects");
-    const [actorId, thingId] = ids as [string, string];
-    if (
-      previous !== undefined &&
-      (previous[0] > actorId || (previous[0] === actorId && previous[1] >= thingId))
-    )
-      fail(at, "wants must be sorted by unique actor and thing");
-    previous = [actorId, thingId];
-    basisPoints(want.weight, `${at}.weight`, 1);
+}
+
+const isDense = (value: unknown): value is readonly unknown[] =>
+  Array.isArray(value) &&
+  Object.getPrototypeOf(value) === Array.prototype &&
+  Reflect.ownKeys(value).length === value.length + 1;
+
+function objectId(value: unknown, path: string): string {
+  try {
+    return decodeOpaqueId(value, "ObjectId", path);
+  } catch {
+    return fail(path, "expected an object id");
   }
 }
 
+/** An own item of an array, never read through an accessor. */
+function ownItem(items: readonly unknown[], index: number, path: string): unknown {
+  const descriptor = Object.getOwnPropertyDescriptor(items, String(index));
+  if (descriptor === undefined || !descriptor.enumerable || !("value" in descriptor))
+    return fail(path, "expected an own enumerable data property");
+  return descriptor.value;
+}
+
 function validateFamilySafety(value: unknown, path: string): void {
+  together<void>((attempt) => checkFamilySafety(value, path, attempt));
+}
+
+function checkFamilySafety(value: unknown, path: string, attempt: Attempt): void {
   const root = exactObject(
     value,
     ["dependentStages", "maxParentDistance", "refugeObjectId", "rainIntensityAtLeast"],
     path,
+    attempt,
   );
-  const stages = root.dependentStages;
-  if (
-    !Array.isArray(stages) ||
-    Object.getPrototypeOf(stages) !== Array.prototype ||
-    stages.length === 0 ||
-    stages.length > LIFECYCLE_MAX_KINDS * LIFECYCLE_MAX_STAGES ||
-    Reflect.ownKeys(stages).length !== stages.length + 1
-  )
-    return fail(`${path}.dependentStages`, "expected a nonempty dense stage-name array");
-  let previous: string | undefined;
-  for (let i = 0; i < stages.length; i++) {
-    const descriptor = Object.getOwnPropertyDescriptor(stages, String(i));
-    const at = `${path}.dependentStages[${i}]`;
-    if (descriptor === undefined || !descriptor.enumerable || !("value" in descriptor))
-      fail(at, "expected an own enumerable data property");
-    const stage = descriptor.value;
+  attempt(() => {
+    const stages = root.dependentStages;
     if (
-      typeof stage !== "string" ||
-      stage.length === 0 ||
-      stage.length > 512 ||
-      stage.trim() !== stage ||
-      (previous !== undefined && previous >= stage)
+      !isDense(stages) ||
+      stages.length === 0 ||
+      stages.length > LIFECYCLE_MAX_KINDS * LIFECYCLE_MAX_STAGES
     )
-      fail(at, "expected sorted unique nonempty stage names");
-    previous = stage;
-  }
+      return fail(`${path}.dependentStages`, "expected a nonempty dense stage-name array");
+    let previous: string | undefined;
+    for (let i = 0; i < stages.length; i++)
+      attempt(() => {
+        const at = `${path}.dependentStages[${i}]`;
+        const stage = ownItem(stages, i, at);
+        const before = previous;
+        if (typeof stage === "string") previous = stage;
+        if (
+          typeof stage !== "string" ||
+          stage.length === 0 ||
+          stage.length > 512 ||
+          stage.trim() !== stage ||
+          (before !== undefined && before >= stage)
+        )
+          fail(at, "expected sorted unique nonempty stage names");
+      });
+  });
   if (
     typeof root.maxParentDistance !== "bigint" ||
     root.maxParentDistance < 0n ||
     root.maxParentDistance > FIXED_POINT_LIMIT
   )
-    fail(`${path}.maxParentDistance`, "expected a nonnegative fixed-point bigint");
-  try {
-    decodeOpaqueId(root.refugeObjectId, "ObjectId", `${path}.refugeObjectId`);
-  } catch {
-    fail(`${path}.refugeObjectId`, "expected an object id");
-  }
-  basisPoints(root.rainIntensityAtLeast, `${path}.rainIntensityAtLeast`, 1);
+    attempt(() => fail(`${path}.maxParentDistance`, "expected a nonnegative fixed-point bigint"));
+  attempt(() => objectId(root.refugeObjectId, `${path}.refugeObjectId`));
+  attempt(() => basisPoints(root.rainIntensityAtLeast, `${path}.rainIntensityAtLeast`, 1));
 }
 
 function validateRoutineRepertoire(value: unknown, path: string): void {
+  together<void>((attempt) => checkRoutineRepertoire(value, path, attempt));
+}
+
+function checkRoutineRepertoire(value: unknown, path: string, attempt: Attempt): void {
   const root = exactObject(
     value,
     ["schemaVersion", "choiceStream", "timingStream", "timingJitterMs", "routines"],
     path,
+    attempt,
   );
   if (root.schemaVersion !== 1)
-    fail(`${path}.schemaVersion`, "unsupported routine repertoire schema version");
+    attempt(() => fail(`${path}.schemaVersion`, "unsupported routine repertoire schema version"));
   for (const field of ["choiceStream", "timingStream"] as const) {
     const name = root[field];
     if (typeof name !== "string" || name.length === 0 || name.length > 128)
-      fail(`${path}.${field}`, "expected a stream name of 1 to 128 characters");
+      attempt(() => fail(`${path}.${field}`, "expected a stream name of 1 to 128 characters"));
   }
-  if (root.choiceStream === root.timingStream)
-    fail(`${path}.timingStream`, "timing and choice streams must be distinct");
-  if (
-    typeof root.timingJitterMs !== "bigint" ||
-    root.timingJitterMs < 0n ||
-    root.timingJitterMs > MAX_SIM_TIME
-  )
-    fail(`${path}.timingJitterMs`, "expected a nonnegative signed-64-bit simulation duration");
+  if (typeof root.choiceStream === "string" && root.choiceStream === root.timingStream)
+    attempt(() => fail(`${path}.timingStream`, "timing and choice streams must be distinct"));
+  const jitter = attempt(() =>
+    simulationDuration(
+      root.timingJitterMs,
+      0n,
+      `${path}.timingJitterMs`,
+      "expected a nonnegative signed-64-bit simulation duration",
+    ),
+  );
   const routines = root.routines;
-  if (
-    !Array.isArray(routines) ||
-    Object.getPrototypeOf(routines) !== Array.prototype ||
-    routines.length !== ROUTINE_REPERTOIRE_KINDS.length ||
-    Reflect.ownKeys(routines).length !== routines.length + 1
-  )
+  if (!isDense(routines) || routines.length !== ROUTINE_REPERTOIRE_KINDS.length)
     return fail(`${path}.routines`, "expected exactly six dense routine entries");
-  for (let i = 0; i < ROUTINE_REPERTOIRE_KINDS.length; i++) {
-    const at = `${path}.routines[${i}]`;
-    const descriptor = Object.getOwnPropertyDescriptor(routines, String(i));
-    if (descriptor === undefined || !descriptor.enumerable || !("value" in descriptor))
-      fail(at, "expected an own enumerable data property");
-    const routine = exactObject(descriptor.value, ["kind", "weight", "durationMs"], at);
-    if (routine.kind !== ROUTINE_REPERTOIRE_KINDS[i])
-      fail(`${at}.kind`, "expected each repertoire kind once in canonical order");
-    basisPoints(routine.weight, `${at}.weight`, 1);
-    if (
-      typeof routine.durationMs !== "bigint" ||
-      routine.durationMs <= 0n ||
-      routine.durationMs > MAX_SIM_TIME
-    )
-      fail(`${at}.durationMs`, "expected a positive signed-64-bit simulation duration");
-    if (routine.durationMs + root.timingJitterMs > MAX_SIM_TIME)
-      fail(`${at}.durationMs`, "duration plus timing jitter exceeds simulation-time range");
-  }
+  for (const [i, kind] of ROUTINE_REPERTOIRE_KINDS.entries())
+    attempt(() => {
+      const at = `${path}.routines[${i}]`;
+      const fields = ["kind", "weight", "durationMs"];
+      const routine = exactObject(ownItem(routines, i, at), fields, at, attempt);
+      if (routine.kind !== kind)
+        attempt(() => fail(`${at}.kind`, "expected each repertoire kind once in canonical order"));
+      attempt(() => basisPoints(routine.weight, `${at}.weight`, 1));
+      const lasts = simulationDuration(
+        routine.durationMs,
+        1n,
+        `${at}.durationMs`,
+        "expected a positive signed-64-bit simulation duration",
+      );
+      if (jitter !== undefined && lasts + jitter > MAX_SIM_TIME)
+        fail(`${at}.durationMs`, "duration plus timing jitter exceeds simulation-time range");
+    });
+}
+
+function simulationDuration(
+  value: unknown,
+  minimum: bigint,
+  path: string,
+  message: string,
+): bigint {
+  if (typeof value !== "bigint" || value < minimum || value > MAX_SIM_TIME)
+    return fail(path, message);
+  return value;
 }
 
 function boundedInteger(value: unknown, path: string, minimum: number, maximum: number): void {
@@ -548,9 +601,13 @@ function boundedInteger(value: unknown, path: string, minimum: number, maximum: 
 
 /** Validates an untrusted decision-points declaration; throws `UtilityValidationError`. */
 function validateDecisionPoints(value: unknown, path: string): void {
-  const root = exactObject(value, ["schemaVersion", "points"], path);
+  together<void>((attempt) => checkDecisionPoints(value, path, attempt));
+}
+
+function checkDecisionPoints(value: unknown, path: string, attempt: Attempt): void {
+  const root = exactObject(value, ["schemaVersion", "points"], path, attempt);
   if (root.schemaVersion !== DECISION_POINTS_VERSION)
-    fail(`${path}.schemaVersion`, "unsupported decision points schema version");
+    attempt(() => fail(`${path}.schemaVersion`, "unsupported decision points schema version"));
   const points = root.points;
   if (!Array.isArray(points) || Object.getPrototypeOf(points) !== Array.prototype)
     return fail(`${path}.points`, "expected an array");
@@ -559,132 +616,167 @@ function validateDecisionPoints(value: unknown, path: string): void {
   if (points.length === 0 || points.length > MAX_DECISION_POINTS)
     return fail(`${path}.points`, `expected one to ${MAX_DECISION_POINTS} points`);
   let previous: string | undefined;
-  for (const [index, point] of (points as unknown[]).entries()) {
-    const at = `${path}.points[${index}]`;
-    const record = exactObject(
-      point,
-      [
-        "id",
-        ...(point !== null && typeof point === "object" && Object.hasOwn(point, "scope")
-          ? ["scope"]
-          : []),
-        "trigger",
-        "candidates",
-        "signatureScope",
-        "marginBuckets",
-        "features",
-        "modelAlias",
-        "confidenceThreshold",
-        "budget",
-        "fallback",
-      ],
-      at,
-    );
-    if (record.scope !== undefined) {
-      const value = record.scope;
-      const keys =
-        value !== null && typeof value === "object"
-          ? ["actorIds", "archetypes"].filter((key) => Object.hasOwn(value, key))
-          : [];
-      const scope = exactObject(value, keys, `${at}.scope`);
-      if (keys.length === 0) fail(`${at}.scope`, "expected actorIds or archetypes");
-      for (const key of keys) {
-        const selectors = scope[key];
+  for (const [index, point] of (points as unknown[]).entries())
+    attempt(() => {
+      const at = `${path}.points[${index}]`;
+      const record = exactObject(
+        point,
+        [
+          "id",
+          ...(point !== null && typeof point === "object" && Object.hasOwn(point, "scope")
+            ? ["scope"]
+            : []),
+          "trigger",
+          "candidates",
+          "signatureScope",
+          "marginBuckets",
+          "features",
+          "modelAlias",
+          "confidenceThreshold",
+          "budget",
+          "fallback",
+        ],
+        at,
+        attempt,
+      );
+      if (record.scope !== undefined)
+        attempt(() => validatePointScope(record.scope, `${at}.scope`));
+      attempt(() => {
+        const id = record.id;
+        if (typeof id !== "string" || !DECISION_POINT_ID.test(id))
+          return fail(`${at}.id`, "expected a lowercase identifier of at most 64 characters");
+        const before = previous;
+        previous = id;
+        if (before !== undefined && id <= before)
+          fail(`${at}.id`, "points must be unique and sorted by id");
+      });
+      attempt(() => validatePointTrigger(record.trigger, `${at}.trigger`));
+      if (record.candidates !== "kernel-valid")
+        attempt(() =>
+          fail(
+            `${at}.candidates`,
+            'expected "kernel-valid": the model only chooses among valid options',
+          ),
+        );
+      if (record.signatureScope !== "actor" && record.signatureScope !== "archetype")
+        attempt(() => fail(`${at}.signatureScope`, 'expected "actor" or "archetype"'));
+      attempt(() => validateMarginBuckets(record.marginBuckets, `${at}.marginBuckets`));
+      attempt(() => {
+        const features = record.features;
         if (
-          !Array.isArray(selectors) ||
-          Object.getPrototypeOf(selectors) !== Array.prototype ||
-          Reflect.ownKeys(selectors).length !== selectors.length + 1 ||
-          selectors.length === 0
+          !isDense(features) ||
+          features.length === 0 ||
+          features.length > MAX_DECISION_POINT_FEATURES
         )
-          fail(`${at}.scope.${key}`, "expected a nonempty dense array");
-        (selectors as unknown[]).forEach((selector, index, all) => {
-          if (
-            typeof selector !== "string" ||
-            selector.length === 0 ||
-            selector.length > 256 ||
-            selector.trim() !== selector
-          )
-            fail(
-              `${at}.scope.${key}[${index}]`,
-              "expected a nonempty identifier of at most 256 characters",
-            );
-          if (index > 0 && (selector as string) <= (all[index - 1] as string))
-            fail(`${at}.scope.${key}[${index}]`, "selectors must be unique and sorted");
-        });
-      }
-    }
-    const id = record.id;
-    if (typeof id !== "string" || !DECISION_POINT_ID.test(id))
-      fail(`${at}.id`, "expected a lowercase identifier of at most 64 characters");
-    if (previous !== undefined && (id as string) <= previous)
-      fail(`${at}.id`, "points must be unique and sorted by id");
-    previous = id as string;
+          return fail(
+            `${at}.features`,
+            `expected one to ${MAX_DECISION_POINT_FEATURES} feature names`,
+          );
+        validateSortedNames(
+          features,
+          `${at}.features`,
+          (feature) => DECISION_FEATURE.test(feature),
+          ["expected a feature name", "features must be unique and sorted"],
+        );
+      });
+      if (typeof record.modelAlias !== "string" || !DECISION_MODEL_ALIAS.test(record.modelAlias))
+        attempt(() => fail(`${at}.modelAlias`, "expected a model alias"));
+      attempt(() =>
+        boundedInteger(record.confidenceThreshold, `${at}.confidenceThreshold`, 0, 10_000),
+      );
+      attempt(() => {
+        const fields = ["maxCalls", "maxMicrousd"];
+        const budget = exactObject(record.budget, fields, `${at}.budget`, attempt);
+        attempt(() => boundedInteger(budget.maxCalls, `${at}.budget.maxCalls`, 1, 1_000_000));
+        boundedInteger(budget.maxMicrousd, `${at}.budget.maxMicrousd`, 1, 1_000_000_000);
+      });
+      if (record.fallback !== "utility-top-pick")
+        fail(`${at}.fallback`, 'expected "utility-top-pick"');
+    });
+}
+
+function validateSortedNames(
+  values: readonly unknown[],
+  path: string,
+  allowed: (name: string) => boolean,
+  [unnamed, unsorted]: readonly [string, string],
+): void {
+  together<void>((attempt) => {
+    for (const [index, value] of values.entries())
+      attempt(() => {
+        if (typeof value !== "string" || !allowed(value)) return fail(`${path}[${index}]`, unnamed);
+        const before = values[index - 1];
+        if (typeof before === "string" && value <= before) fail(`${path}[${index}]`, unsorted);
+      });
+  });
+}
+
+function validatePointScope(value: unknown, path: string): void {
+  together<void>((attempt) => {
+    const keys =
+      value !== null && typeof value === "object"
+        ? ["actorIds", "archetypes"].filter((key) => Object.hasOwn(value, key))
+        : [];
+    const scope = exactObject(value, keys, path, attempt);
+    if (keys.length === 0) fail(path, "expected actorIds or archetypes");
+    for (const key of keys)
+      attempt(() => {
+        const selectors = scope[key];
+        if (!isDense(selectors) || selectors.length === 0)
+          return fail(`${path}.${key}`, "expected a nonempty dense array");
+        validateSortedNames(
+          selectors,
+          `${path}.${key}`,
+          (selector) =>
+            selector.length > 0 && selector.length <= 256 && selector.trim() === selector,
+          [
+            "expected a nonempty identifier of at most 256 characters",
+            "selectors must be unique and sorted",
+          ],
+        );
+      });
+  });
+}
+
+function validatePointTrigger(value: unknown, path: string): void {
+  together<void>((attempt) => {
     const kind: unknown =
-      typeof record.trigger === "object" && record.trigger !== null
-        ? Object.getOwnPropertyDescriptor(record.trigger, "kind")?.value
+      typeof value === "object" && value !== null
+        ? Object.getOwnPropertyDescriptor(value, "kind")?.value
         : undefined;
     if (!DECISION_TRIGGER_KINDS.includes(kind as never))
-      fail(`${at}.trigger.kind`, "unsupported decision trigger");
-    const trigger = exactObject(
-      record.trigger,
-      kind === "score-margin" ? ["kind", "maxMargin"] : ["kind"],
-      `${at}.trigger`,
-    );
-    if (kind === "score-margin") {
-      const margin = trigger.maxMargin;
-      if (typeof margin !== "bigint" || margin < 0n || margin > FIXED_POINT_LIMIT)
-        fail(`${at}.trigger.maxMargin`, "expected a nonnegative fixed-point bigint");
-    }
-    if (record.candidates !== "kernel-valid")
-      fail(
-        `${at}.candidates`,
-        'expected "kernel-valid": the model only chooses among valid options',
-      );
-    if (record.signatureScope !== "actor" && record.signatureScope !== "archetype")
-      fail(`${at}.signatureScope`, 'expected "actor" or "archetype"');
-    const buckets = exactObject(
-      record.marginBuckets,
-      ["noneMax", "smallMax"],
-      `${at}.marginBuckets`,
-    );
-    for (const key of ["noneMax", "smallMax"] as const) {
-      const bound = buckets[key];
-      if (typeof bound !== "bigint" || bound < 0n || bound > FIXED_POINT_LIMIT)
-        fail(`${at}.marginBuckets.${key}`, "expected a nonnegative fixed-point bigint");
-    }
-    if ((buckets.noneMax as bigint) >= (buckets.smallMax as bigint))
-      fail(`${at}.marginBuckets`, "noneMax must be below smallMax");
-    const features = record.features;
-    if (
-      !Array.isArray(features) ||
-      Object.getPrototypeOf(features) !== Array.prototype ||
-      Reflect.ownKeys(features).length !== features.length + 1 ||
-      features.length === 0 ||
-      features.length > MAX_DECISION_POINT_FEATURES
-    )
-      fail(`${at}.features`, `expected one to ${MAX_DECISION_POINT_FEATURES} feature names`);
-    (features as unknown[]).forEach((feature, featureIndex, all) => {
-      if (typeof feature !== "string" || !DECISION_FEATURE.test(feature))
-        fail(`${at}.features[${featureIndex}]`, "expected a feature name");
-      if (featureIndex > 0 && (feature as string) <= (all[featureIndex - 1] as string))
-        fail(`${at}.features[${featureIndex}]`, "features must be unique and sorted");
-    });
-    if (typeof record.modelAlias !== "string" || !DECISION_MODEL_ALIAS.test(record.modelAlias))
-      fail(`${at}.modelAlias`, "expected a model alias");
-    boundedInteger(record.confidenceThreshold, `${at}.confidenceThreshold`, 0, 10_000);
-    const budget = exactObject(record.budget, ["maxCalls", "maxMicrousd"], `${at}.budget`);
-    boundedInteger(budget.maxCalls, `${at}.budget.maxCalls`, 1, 1_000_000);
-    boundedInteger(budget.maxMicrousd, `${at}.budget.maxMicrousd`, 1, 1_000_000_000);
-    if (record.fallback !== "utility-top-pick")
-      fail(`${at}.fallback`, 'expected "utility-top-pick"');
-  }
+      fail(`${path}.kind`, "unsupported decision trigger");
+    const scored = kind === "score-margin";
+    const trigger = exactObject(value, scored ? ["kind", "maxMargin"] : ["kind"], path, attempt);
+    if (scored) margin(trigger.maxMargin, `${path}.maxMargin`);
+  });
+}
+
+function margin(value: unknown, path: string): bigint {
+  if (typeof value !== "bigint" || value < 0n || value > FIXED_POINT_LIMIT)
+    return fail(path, "expected a nonnegative fixed-point bigint");
+  return value;
+}
+
+function validateMarginBuckets(value: unknown, path: string): void {
+  together<void>((attempt) => {
+    const buckets = exactObject(value, ["noneMax", "smallMax"], path, attempt);
+    const none = attempt(() => margin(buckets.noneMax, `${path}.noneMax`));
+    const small = attempt(() => margin(buckets.smallMax, `${path}.smallMax`));
+    if (none !== undefined && small !== undefined && none >= small)
+      fail(path, "noneMax must be below smallMax");
+  });
 }
 
 /** Validates an untrusted ambiguity declaration; throws `UtilityValidationError`. */
 function validateAmbiguityDeclaration(value: unknown, path: string): void {
-  const root = exactObject(value, ["schemaVersion", "conditions"], path);
+  together<void>((attempt) => checkAmbiguityDeclaration(value, path, attempt));
+}
+
+function checkAmbiguityDeclaration(value: unknown, path: string, attempt: Attempt): void {
+  const root = exactObject(value, ["schemaVersion", "conditions"], path, attempt);
   if (root.schemaVersion !== AMBIGUITY_DECLARATION_VERSION)
-    fail(`${path}.schemaVersion`, "unsupported ambiguity schema version");
+    attempt(() => fail(`${path}.schemaVersion`, "unsupported ambiguity schema version"));
   const conditions = root.conditions;
   if (!Array.isArray(conditions) || Object.getPrototypeOf(conditions) !== Array.prototype)
     return fail(`${path}.conditions`, "expected an array");
@@ -694,22 +786,27 @@ function validateAmbiguityDeclaration(value: unknown, path: string): void {
   if (conditions.length === 0 || conditions.length > AMBIGUITY_CONDITION_KINDS.length)
     return fail(`${path}.conditions`, "expected one condition per declared kind at most");
   let previous = -1;
-  for (const [index, condition] of (conditions as unknown[]).entries()) {
-    const at = `${path}.conditions[${index}]`;
-    if (condition === null || typeof condition !== "object" || Array.isArray(condition))
-      return fail(at, "expected an object");
-    const kind: unknown = Object.getOwnPropertyDescriptor(condition, "kind")?.value;
-    const order = AMBIGUITY_CONDITION_KINDS.indexOf(kind as AmbiguityConditionKind);
-    if (order < 0) fail(`${at}.kind`, "unsupported ambiguity condition");
-    if (order <= previous) fail(`${at}.kind`, "conditions must be unique and sorted by kind");
-    previous = order;
-    const record = exactObject(
-      condition,
-      kind === "score-margin" ? ["kind", "maxMarginBp"] : ["kind"],
-      at,
-    );
-    if (kind === "score-margin") basisPoints(record.maxMarginBp, `${at}.maxMarginBp`, 0);
-  }
+  for (const [index, condition] of (conditions as unknown[]).entries())
+    attempt(() => {
+      const at = `${path}.conditions[${index}]`;
+      if (condition === null || typeof condition !== "object" || Array.isArray(condition))
+        return fail(at, "expected an object");
+      const kind: unknown = Object.getOwnPropertyDescriptor(condition, "kind")?.value;
+      const order = AMBIGUITY_CONDITION_KINDS.indexOf(kind as AmbiguityConditionKind);
+      if (order < 0) fail(`${at}.kind`, "unsupported ambiguity condition");
+      const before = previous;
+      previous = order;
+      if (order <= before)
+        attempt(() => fail(`${at}.kind`, "conditions must be unique and sorted by kind"));
+      const scored = kind === "score-margin";
+      const record = exactObject(
+        condition,
+        scored ? ["kind", "maxMarginBp"] : ["kind"],
+        at,
+        attempt,
+      );
+      if (scored) basisPoints(record.maxMarginBp, `${at}.maxMarginBp`, 0);
+    });
 }
 
 const KINDS: readonly unknown[] = ["belief", "memory"];

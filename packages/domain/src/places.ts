@@ -12,6 +12,7 @@ import type {
 } from "./ecology/ecology.js";
 import type { ThingElements, WorldElements } from "./elements.js";
 import { entitiesNaming, findEntity, withEntities } from "./entity-list.js";
+import { together } from "./faults.js";
 import type { LifecycleEntry } from "./lifecycle/lifecycle.js";
 import { orderThings, underWay } from "./orders.js";
 import type { Owner } from "./ownership.js";
@@ -63,21 +64,26 @@ export function validatePlaceDeclarations(
     return fail("policy.places", "expected at least one place");
   const places = new Set<string>();
   const spaces = new Set<string>();
-  for (const [index, place] of (value as unknown[]).entries()) {
-    const path = `policy.places[${index}]`;
-    if (typeof place !== "object" || place === null || Object.keys(place).length !== 2)
-      return fail(path, "expected placeId and spaces");
-    const { placeId, spaces: own } = place as Record<string, unknown>;
-    if (!isName(placeId) || places.has(placeId)) return fail(`${path}.placeId`, "must be unique");
-    places.add(placeId);
-    if (!Array.isArray(own) || own.length === 0)
-      return fail(`${path}.spaces`, "expected at least one space");
-    for (const [at, space] of (own as unknown[]).entries()) {
-      if (!isName(space) || spaces.has(space))
-        return fail(`${path}.spaces[${at}]`, "a space is in one place, once");
-      spaces.add(space);
-    }
-  }
+  together<void>((attempt) => {
+    for (const [index, place] of (value as unknown[]).entries())
+      attempt(() => {
+        const path = `policy.places[${index}]`;
+        if (typeof place !== "object" || place === null)
+          return fail(path, "expected placeId and spaces");
+        const bad = (at: string, message: string) => attempt(() => fail(`${path}${at}`, message));
+        if (Object.keys(place).length !== 2) bad("", "expected placeId and spaces");
+        const { placeId, spaces: own, ...others } = place as Record<string, unknown>;
+        if (!isName(placeId) || places.has(placeId)) bad(".placeId", "must be unique");
+        else places.add(placeId);
+        if (!Array.isArray(own) || own.length === 0) bad(".spaces", "expected at least one space");
+        else
+          for (const [at, space] of (own as unknown[]).entries())
+            if (!isName(space) || spaces.has(space))
+              bad(`.spaces[${at}]`, "a space is in one place, once");
+            else spaces.add(space);
+        for (const key of Object.keys(others)) bad(`.${key}`, "expected placeId and spaces");
+      });
+  });
 }
 
 /** The place a space is in; `undefined` where the pack declares none or not this space. */

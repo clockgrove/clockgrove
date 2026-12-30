@@ -1,7 +1,17 @@
 import type { SpatialFrameId } from "@clockgrove/contracts";
 
+import { together } from "../faults.js";
 import type { FixedPoint } from "../spatial.js";
-import { exactRecord, fail, oneOf, point, positiveFixed, text, time, version } from "./parse.js";
+import {
+  exactRecord,
+  fail,
+  oneOf,
+  positiveFixed,
+  text,
+  time,
+  version,
+  wholePoint,
+} from "./parse.js";
 
 export type Vec2 = readonly [FixedPoint, FixedPoint];
 export type Vec3 = readonly [FixedPoint, FixedPoint, FixedPoint];
@@ -127,91 +137,102 @@ export function validatePolygonVertices(vertices: readonly P2[], path: string): 
 
 /** Structural and geometric validation of untrusted input; throws DomainValidationError. */
 export function parseSpatialRegion(value: unknown, path = "region"): SpatialRegion {
-  const record = exactRecord(
-    value,
-    path,
-    ["regionId", "version", "frameId", "frameVersion", "shape"],
-    ["parent", "dwell"],
-  );
-  const regionId = text(record.regionId, `${path}.regionId`);
-  const regionVersion = version(record.version, `${path}.version`);
-  const frameId = text(record.frameId, `${path}.frameId`) as SpatialFrameId;
-  const frameVersion = version(record.frameVersion, `${path}.frameVersion`);
-  const shapeValue = exactRecord(
-    record.shape,
-    `${path}.shape`,
-    ["kind"],
-    ["center", "radius", "min", "max", "vertices"],
-  );
-  const kind = oneOf(shapeValue.kind, `${path}.shape.kind`, REGION_SHAPE_KINDS);
-  const at = `${path}.shape`;
-  let shape: RegionShape;
-  switch (kind) {
-    case "circle": {
-      const body = exactRecord(shapeValue, at, ["kind", "center", "radius"]);
-      shape = {
-        kind,
-        center: point(body.center, `${at}.center`, 2) as unknown as Vec2,
-        radius: positiveFixed(body.radius, `${at}.radius`),
-      };
-      break;
-    }
-    case "rectangle":
-    case "box": {
-      const body = exactRecord(shapeValue, at, ["kind", "min", "max"]);
-      const dimensions = kind === "box" ? 3 : 2;
-      const min = point(body.min, `${at}.min`, dimensions);
-      const max = point(body.max, `${at}.max`, dimensions);
-      for (let axis = 0; axis < dimensions; axis += 1)
-        if (min[axis]! >= max[axis]!)
-          fail(at, "must have positive extent on every axis (no zero-area regions)");
-      shape = { kind, min, max } as unknown as RegionShape;
-      break;
-    }
-    case "polygon": {
-      const body = exactRecord(shapeValue, at, ["kind", "vertices"]);
-      if (!Array.isArray(body.vertices)) return fail(`${at}.vertices`, "must be an array");
-      if (body.vertices.length > MAX_POLYGON_VERTICES)
-        return fail(`${at}.vertices`, `must contain at most ${MAX_POLYGON_VERTICES} vertices`);
-      const vertices = (body.vertices as unknown[]).map(
-        (vertex, index) => point(vertex, `${at}.vertices[${index}]`, 2) as unknown as Vec2,
-      );
-      validatePolygonVertices(vertices, `${at}.vertices`);
-      shape = { kind, vertices };
-      break;
-    }
-  }
-  let parent: SemanticParentRef | undefined;
-  if (record.parent !== undefined) {
-    const at = `${path}.parent`;
-    const ref = exactRecord(record.parent, at, ["regionId", "version"], ["worldId", "timelineId"]);
-    parent = Object.freeze({
-      regionId: text(ref.regionId, `${at}.regionId`),
-      version: version(ref.version, `${at}.version`),
-      ...(ref.worldId === undefined ? {} : { worldId: text(ref.worldId, `${at}.worldId`) }),
-      ...(ref.timelineId === undefined
-        ? {}
-        : { timelineId: text(ref.timelineId, `${at}.timelineId`) }),
-    });
-  }
-  let dwell: RegionDwell | undefined;
-  if (record.dwell !== undefined) {
-    const at = `${path}.dwell`;
-    const durationMs = time(
-      exactRecord(record.dwell, at, ["durationMs"]).durationMs,
-      `${at}.durationMs`,
+  return together<SpatialRegion>((attempt) => {
+    const record = exactRecord(
+      value,
+      path,
+      ["regionId", "version", "frameId", "frameVersion", "shape"],
+      ["parent", "dwell"],
+      attempt,
     );
+    const regionId = attempt(() => text(record.regionId, `${path}.regionId`));
+    const regionVersion = attempt(() => version(record.version, `${path}.version`));
+    const frameId = attempt(() => text(record.frameId, `${path}.frameId`) as SpatialFrameId);
+    const frameVersion = attempt(() => version(record.frameVersion, `${path}.frameVersion`));
+    const shape = attempt(() => parseShape(record.shape, `${path}.shape`));
+    const parent =
+      record.parent === undefined
+        ? undefined
+        : attempt(() => parseParent(record.parent, `${path}.parent`));
+    const dwell =
+      record.dwell === undefined
+        ? undefined
+        : attempt(() => parseDwell(record.dwell, `${path}.dwell`));
+    return Object.freeze({
+      regionId,
+      version: regionVersion,
+      frameId,
+      frameVersion,
+      shape,
+      ...(parent === undefined ? {} : { parent }),
+      ...(dwell === undefined ? {} : { dwell }),
+    });
+  });
+}
+
+function parseShape(value: unknown, at: string): RegionShape {
+  return together<RegionShape>((attempt) => {
+    const optional = ["center", "radius", "min", "max", "vertices"];
+    const fields = exactRecord(value, at, ["kind"], optional, attempt);
+    const kind = oneOf(fields.kind, `${at}.kind`, REGION_SHAPE_KINDS);
+    switch (kind) {
+      case "circle": {
+        const body = exactRecord(fields, at, ["kind", "center", "radius"], [], attempt);
+        return {
+          kind,
+          center: attempt(() => wholePoint(body.center, `${at}.center`, 2) as unknown as Vec2),
+          radius: attempt(() => positiveFixed(body.radius, `${at}.radius`)),
+        };
+      }
+      case "rectangle":
+      case "box": {
+        const body = exactRecord(fields, at, ["kind", "min", "max"], [], attempt);
+        const dimensions = kind === "box" ? 3 : 2;
+        const min = attempt(() => wholePoint(body.min, `${at}.min`, dimensions));
+        const max = attempt(() => wholePoint(body.max, `${at}.max`, dimensions));
+        if (min && max && min.some((low, axis) => low >= max[axis]!))
+          fail(at, "must have positive extent on every axis (no zero-area regions)");
+        return { kind, min, max } as unknown as RegionShape;
+      }
+      case "polygon": {
+        const body = exactRecord(fields, at, ["kind", "vertices"], [], attempt);
+        const listed = body.vertices;
+        if (!Array.isArray(listed)) return fail(`${at}.vertices`, "must be an array");
+        if (listed.length > MAX_POLYGON_VERTICES)
+          return fail(`${at}.vertices`, `must contain at most ${MAX_POLYGON_VERTICES} vertices`);
+        const vertices = together<Vec2[]>((attempt) =>
+          (listed as unknown[]).map((vertex, index) =>
+            attempt(() => wholePoint(vertex, `${at}.vertices[${index}]`, 2) as unknown as Vec2),
+          ),
+        );
+        validatePolygonVertices(vertices, `${at}.vertices`);
+        return { kind, vertices };
+      }
+    }
+  });
+}
+
+function parseParent(value: unknown, at: string): SemanticParentRef {
+  return together<SemanticParentRef>((attempt) => {
+    const optional = ["worldId", "timelineId"];
+    const ref = exactRecord(value, at, ["regionId", "version"], optional, attempt);
+    const scope = (key: "worldId" | "timelineId") =>
+      ref[key] === undefined ? {} : { [key]: attempt(() => text(ref[key], `${at}.${key}`)) };
+    return Object.freeze({
+      regionId: attempt(() => text(ref.regionId, `${at}.regionId`)),
+      version: attempt(() => version(ref.version, `${at}.version`)),
+      ...scope("worldId"),
+      ...scope("timelineId"),
+    });
+  });
+}
+
+function parseDwell(value: unknown, at: string): RegionDwell {
+  return together<RegionDwell>((attempt) => {
+    const body = exactRecord(value, at, ["durationMs"], [], attempt);
+    const durationMs = time(body.durationMs, `${at}.durationMs`);
     if (durationMs === 0n) fail(`${at}.durationMs`, "must be positive");
-    dwell = Object.freeze({ durationMs });
-  }
-  return Object.freeze({
-    regionId,
-    version: regionVersion,
-    frameId,
-    frameVersion,
-    shape,
-    ...(parent === undefined ? {} : { parent }),
-    ...(dwell === undefined ? {} : { dwell }),
+    return Object.freeze({ durationMs });
   });
 }
 

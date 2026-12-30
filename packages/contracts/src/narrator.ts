@@ -1,4 +1,4 @@
-import { ContractDecodeError, exactKeys, record, string } from "./validation.js";
+import { ContractDecodeError, each, exactKeys, record, string, together } from "./validation.js";
 
 /** Presentation hints only. Neither field supplies evidence about the world. */
 export interface NarratorVoice {
@@ -26,33 +26,41 @@ function text(value: unknown, path: string, limit: number): string {
 }
 
 export function decodeNarrator(value: unknown, path = "narrator"): Narrator {
-  const input = record(value, path);
-  exactKeys(input, ["defaultId", "voices"], [], path);
-  const defaultId = text(input.defaultId, `${path}.defaultId`, MAX_KEY);
-  const offers = input.voices;
-  if (!Array.isArray(offers) || offers.length < 1 || offers.length > MAX_VOICES) {
-    throw new ContractDecodeError(`${path}.voices`, `expected 1 to ${MAX_VOICES} voices`);
-  }
-  const ids = new Set<string>();
-  const voices = Array.from(offers, (offer, index) => {
-    const at = `${path}.voices[${index}]`;
-    const voice = record(offer, at);
-    exactKeys(voice, ["id", "style"], ["speechVoice"], at);
-    const id = text(voice.id, `${at}.id`, MAX_KEY);
-    if (ids.has(id)) throw new ContractDecodeError(`${at}.id`, "duplicate voice");
-    ids.add(id);
-    return Object.freeze({
-      id,
-      style: text(voice.style, `${at}.style`, MAX_STYLE),
-      ...(Object.hasOwn(voice, "speechVoice")
-        ? { speechVoice: text(voice.speechVoice, `${at}.speechVoice`, MAX_KEY) }
-        : {}),
-    });
+  return together<Narrator>((attempt) => {
+    const input = record(value, path);
+    exactKeys(input, ["defaultId", "voices"], [], path, attempt);
+    const defaultId = attempt(() => text(input.defaultId, `${path}.defaultId`, MAX_KEY));
+    const offers = input.voices;
+    if (!Array.isArray(offers) || offers.length < 1 || offers.length > MAX_VOICES) {
+      throw new ContractDecodeError(`${path}.voices`, `expected 1 to ${MAX_VOICES} voices`);
+    }
+    const ids = new Set<string | undefined>();
+    const voices = each(Array.from(offers), `${path}.voices`, (offer, at) =>
+      decodeVoice(offer, at, ids),
+    );
+    if (defaultId !== undefined && !ids.has(defaultId)) {
+      throw new ContractDecodeError(`${path}.defaultId`, "default must name an offered voice");
+    }
+    return Object.freeze({ defaultId, voices });
   });
-  if (!ids.has(defaultId)) {
-    throw new ContractDecodeError(`${path}.defaultId`, "default must name an offered voice");
-  }
-  return Object.freeze({ defaultId, voices: Object.freeze(voices) });
+}
+
+function decodeVoice(offer: unknown, at: string, ids: Set<string | undefined>): NarratorVoice {
+  return together<NarratorVoice>((attempt) => {
+    const voice = record(offer, at);
+    exactKeys(voice, ["id", "style"], ["speechVoice"], at, attempt);
+    const id = attempt(() => {
+      const id = text(voice.id, `${at}.id`, MAX_KEY);
+      if (ids.has(id)) throw new ContractDecodeError(`${at}.id`, "duplicate voice");
+      return id;
+    });
+    ids.add(id);
+    const style = attempt(() => text(voice.style, `${at}.style`, MAX_STYLE));
+    const speechVoice = Object.hasOwn(voice, "speechVoice")
+      ? attempt(() => text(voice.speechVoice, `${at}.speechVoice`, MAX_KEY))
+      : undefined;
+    return Object.freeze({ id, style, ...(speechVoice === undefined ? {} : { speechVoice }) });
+  });
 }
 
 /** Resolve a player's local preference without changing the pack's default. */

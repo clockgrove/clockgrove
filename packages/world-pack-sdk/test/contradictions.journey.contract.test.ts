@@ -42,6 +42,13 @@ async function refused(edit: (docs: Json, manifest: Json) => void, spoil?: (file
   return lines.length > 1 ? lines.map((line) => line.split(": ")[0]).sort() : [path];
 }
 
+/** Adds a resource to one of the manifest's lists. */
+const adder = (docs: Json, manifest: Json) => (list: string, id: string, doc: Json) => {
+  const path = `${list}/${id}.json`;
+  docs[path] = doc;
+  manifest[list] ??= [];
+  manifest[list].push({ id: `beacon.${id}`, version: 1, path, sha256: "x" });
+};
 const actor = (id: string) => `actors/${id}.json`;
 const containment = { type: "clockgrove.containment", version: 1 };
 const inside = (containerId: string) => [
@@ -368,12 +375,7 @@ it("names every fault within one entry of the policy's other lists", async () =>
 
 it("names every fault within one resource, policy, migration and opening run", async () => {
   const paths = await refused((docs, manifest) => {
-    const add = (list: string, id: string, doc: Json) => {
-      const path = `${list}/${id}.json`;
-      docs[path] = doc;
-      manifest[list] ??= [];
-      manifest[list].push({ id: `beacon.${id}`, version: 1, path, sha256: "x" });
-    };
+    const add = adder(docs, manifest);
     const step = { key: "beacon.s", type: "world.weather.set", version: 2, payload: {} };
     const move = { id: "beacon.one", version: 1, fromPackVersion: "0.1.0", steps: [step] };
     add("migrations", "one", { ...move, fromPackVersion: "x", toPackVersion: "99.0.0", steps: [] });
@@ -463,9 +465,235 @@ it("names every fault within one resource, policy, migration and opening run", a
     policies[8].measures.foodAvailability policies[8].measures.modelCalls
     policies[8].measures.population policies[8].measures.shelterUse.max
     policies[8].measures.storageGrowth policies[8].windowMs
-    rules[0] rules[0]#rule.schemaVersion spaces[1].parent spaces[2].parent
-    spaces[3] spaces[3]#anchorGraph spaces[3]#frame.origin spaces[3]#regions[0].version
+    rules[0] rules[0]#rule.bindings rules[0]#rule.budget rules[0]#rule.condition
+    rules[0]#rule.intents rules[0]#rule.schemaVersion rules[0]#rule.trigger spaces[1].parent spaces[2].parent
+    spaces[3] spaces[3]#anchorGraph spaces[3]#frame.dimensions spaces[3]#regions[0].version
     traits[0] traits[0]#components["clockgrove.nosuch"] traits[0].traits[0].id
     traits[0].traits[0].version`;
+  expect(paths).toEqual(listed("manifest.", faults).sort());
+});
+
+it("names every fault within a value that the domain or a contract decodes", async () => {
+  const paths = await refused((docs, manifest) => {
+    const add = adder(docs, manifest);
+    const variable = (name: string) => ({ op: "variable", name });
+    const both = (op: string, left: Json, right: Json) => ({ op, left, right });
+    const no = { op: "literal", type: "boolean", value: false };
+    // Neither the binding that cannot be read nor what uses it is a mismatch or an unknown name.
+    add("rules", "rule", {
+      schemaVersion: 1,
+      id: "beacon.rule",
+      version: 1,
+      trigger: { kind: "schedule", everyMs: 0n, offsetMs: -1n },
+      budget: { maxFanout: 0, maxDepth: 9, cooldownMs: 0n },
+      bindings: [
+        { name: "sum", expression: both("add", no, { op: "literal", type: "integer", value: 1 }) },
+        { name: "Loud", expression: no },
+        { name: "loud", expression: { op: "field", name: "x", type: "boolean" } },
+      ],
+      condition: both("and", variable("sum"), { op: "shout" }),
+      intents: [
+        { commandType: "", commandVersion: 0, payload: { a: variable("Loud"), "?": no, b: 5 } },
+        { commandType: "world.nosuch", commandVersion: 1, payload: { a: both("lt", no, no) } },
+      ],
+    });
+    const hall = docs["spaces/hall.json"];
+    Object.assign(hall.frame, { version: 0, origin: [0n] });
+    hall.frame.unit = { name: "", fractionalDigits: -1 };
+    Object.assign(hall.regions[0], { version: 0, shape: { kind: "circle" }, oops: 1 });
+    hall.anchorGraph = {
+      graphId: "",
+      version: 0,
+      frameId: "beacon.hall",
+      frameVersion: 1,
+      anchors: [{ anchorId: "a", coordinates: [0n, 0n] }],
+      edges: [{ from: "a", to: "b", cost: 0n }],
+    };
+    docs["traits/needs.json"].components["clockgrove.physics"] = {
+      type: "clockgrove.physics",
+      version: 1,
+      state: {},
+    };
+    docs[actor("chair")].overrides = [
+      { type: "clockgrove.containment", version: 1, state: { kind: "x", capacity: -1 } },
+      { type: "clockgrove.shelter", version: 9, state: {} },
+    ];
+    const { policy } = docs["policies/behavior.json"];
+    Object.assign(policy, { hungerWieght: 1, hungerWeight: -1 });
+    policy.environment.wetThreshold = -1;
+    policy.environment.phases[1].name = "";
+    policy.wellbeing.criticalHealth = -1;
+    Object.assign(policy.utility, { biteQuantity: 0, travelWeight: -1 });
+    policy.surfaces = {
+      schemaVersion: 2,
+      budgets: { zones: 1, marksPerZone: 0 },
+      channels: [{ id: "wear", max: 0, carried: 1, bands: [], recovery: { driver: "x" } }],
+      zones: [{ id: "z", host: { kind: "region", regionId: "" }, channels: [], markCapacity: 5 }],
+      interactions: [{ id: "i", effects: [], leavesMark: 1 }],
+    };
+    policy.ownership = { schemaVersion: 1, belongings: [{ objectId: "NOBODY", owner: null }] };
+    policy.stances = {
+      schemaVersion: 1,
+      subjects: [
+        { id: "s", about: ["NOTHING"], asked: ["a", "a"], facts: [] },
+        { id: "s", about: [], asked: [], facts: [] },
+      ],
+      characters: [{ actorId: "NOBODY", believes: 5, subjects: [] }],
+    };
+    add("policies", "structural", {
+      type: "clockgrove.structural-relationships",
+      schemaVersion: 2,
+      kinds: ["beacon.near", ""],
+      relationships: [{ id: "", kind: "beacon.near", fromId: "beacon.desk", toId: "NOBODY" }],
+      oops: 1,
+    });
+    add("policies", "successor", { type: "clockgrove.lifecycle-successor-policy", rule: "", x: 1 });
+    add("policies", "deeds", {
+      type: "clockgrove.deed-policy",
+      schemaVersion: 2,
+      confidence: { seen: -1, heard: 10001 },
+      regard: { took: { fadesOverMs: 0, trust: 20000 }, sang: {} },
+      encounters: ["sing", "dance"],
+    });
+    add("policies", "disclosure", {
+      type: "clockgrove.disclosure-policy",
+      schemaVersion: 2,
+      actors: [
+        { actorId: "NOBODY", withhold: [{ id: "A", kinds: ["song"], about: ["", "NOTHING"] }] },
+        { actorId: "", withhold: 5 },
+      ],
+    });
+    add("policies", "consolidation", {
+      type: "clockgrove.consolidation-policy",
+      schemaVersion: 2,
+      consolidation: "maybe",
+      optOutActors: ["NOBODY", ""],
+      cadenceMs: 0,
+      maxManifestItems: 1,
+      maxDecisions: 1,
+      modelAlias: "",
+      confidenceThreshold: 1,
+      jobCeilingMicrousd: 1,
+      dailyBudgetMicrousd: 1,
+      decayIntervalMs: 1,
+      decayAmount: 1,
+      accessibilityHorizonMs: 1,
+      salienceFloor: 1,
+      revisionLimit: 1,
+    });
+    const points = {
+      initialConfidence: 1,
+      testimonyConfidence: 1,
+      reinforcement: 1,
+      weakening: 1,
+      contradictedBelow: 1,
+      episodeMemoryValue: 1,
+      assumedFreshness: 1,
+    };
+    add("policies", "beliefs", {
+      type: "clockgrove.belief-policy",
+      schemaVersion: 1,
+      learning: "on",
+      optOutActors: [],
+      bindingLifetime: 1,
+      ...points,
+      guesses: [
+        {
+          id: "",
+          actorIds: ["NOBODY"],
+          when: [{ relation: "is-at", subjectId: "NOTHING", placeId: 5 }],
+          conclude: { relation: "sings", subjectId: "NOTHING" },
+          confidence: -1,
+        },
+        5,
+      ],
+    });
+    add("policies", "weather", {
+      type: "clockgrove.external-observation-policy",
+      schemaVersion: 2,
+      adapterId: "",
+      adapterVersion: 1,
+      sourceId: "s",
+      principalId: "",
+      maxAgeMs: -1,
+      timeMapping: "wall",
+      previewCapture: {
+        spaceId: "NOWHERE",
+        actorId: "",
+        report: {
+          schemaVersion: 1,
+          adapterId: "a",
+          sourceId: "",
+          observedAt: "",
+          rainIntensity: 1,
+        },
+      },
+    });
+    docs["policies/visitors.json"].narrator = {
+      defaultId: "",
+      voices: [
+        { id: "v", style: "" },
+        { id: "v", style: "s", pitch: 1 },
+      ],
+    };
+  });
+  const faults = `
+    actors[7]#definition.overrides["clockgrove.containment"].state.capacity
+    actors[7]#definition.overrides["clockgrove.containment"].state.kind
+    actors[7]#definition.overrides["clockgrove.shelter"].version policies[10].cadenceMs
+    policies[10].consolidation policies[10].modelAlias policies[10].optOutActors[0]
+    policies[10].optOutActors[1] policies[10].schemaVersion
+    policies[11].guesses[0].actorIds[0] policies[11].guesses[0].conclude.relation
+    policies[11].guesses[0].conclude.subjectId policies[11].guesses[0].confidence
+    policies[11].guesses[0].id policies[11].guesses[0].when[0].placeId
+    policies[11].guesses[0].when[0].subjectId policies[11].guesses[1] policies[12].adapterId
+    policies[12].maxAgeMs policies[12].previewCapture.actorId
+    policies[12].previewCapture.report.observedAt policies[12].previewCapture.report.sourceId
+    policies[12].previewCapture.spaceId policies[12].principalId policies[12].schemaVersion
+    policies[12].timeMapping policies[3]#policy.environment.phases[1].name
+    policies[3]#policy.environment.wetThreshold policies[3]#policy.hungerWeight
+    policies[3]#policy.hungerWieght policies[3]#policy.ownership.belongings[0].objectId
+    policies[3]#policy.stances.characters[0].actorId
+    policies[3]#policy.stances.characters[0].believes
+    policies[3]#policy.stances.subjects[0].about[0]
+    policies[3]#policy.stances.subjects[0].facts policies[3]#policy.stances.subjects[1].about
+    policies[3]#policy.stances.subjects[1].asked policies[3]#policy.stances.subjects[1].facts
+    policies[3]#policy.stances.subjects[1].id policies[3]#policy.surfaces.channels[0].bands
+    policies[3]#policy.surfaces.channels[0].carried
+    policies[3]#policy.surfaces.channels[0].max
+    policies[3]#policy.surfaces.channels[0].recovery.driver
+    policies[3]#policy.surfaces.interactions[0].effects
+    policies[3]#policy.surfaces.interactions[0].leavesMark
+    policies[3]#policy.surfaces.schemaVersion policies[3]#policy.surfaces.zones[0].channels
+    policies[3]#policy.surfaces.zones[0].host.regionId
+    policies[3]#policy.surfaces.zones[0].markCapacity policies[3]#policy.utility.biteQuantity
+    policies[3]#policy.utility.travelWeight policies[3]#policy.wellbeing.criticalHealth
+    policies[5].narrator.defaultId policies[5].narrator.voices[0].style
+    policies[5].narrator.voices[1].id policies[5].narrator.voices[1].pitch
+    policies[6].kinds[1] policies[6].oops policies[6].relationships[0].id
+    policies[6].relationships[0].toId policies[6].schemaVersion policies[7].rule policies[7].x
+    policies[8].confidence.heard policies[8].confidence.seen policies[8].encounters[0]
+    policies[8].encounters[1] policies[8].regard.sang policies[8].regard.took.fadesOverMs
+    policies[8].regard.took.trust policies[8].schemaVersion policies[9].actors[0].actorId
+    policies[9].actors[0].withhold[0].about[0] policies[9].actors[0].withhold[0].about[1]
+    policies[9].actors[0].withhold[0].id policies[9].actors[0].withhold[0].kinds[0]
+    policies[9].actors[1].actorId policies[9].actors[1].withhold policies[9].schemaVersion
+    rules[0]#rule.bindings[0].expression.left rules[0]#rule.bindings[0].expression.right.value
+    rules[0]#rule.bindings[1].name rules[0]#rule.budget.maxDepth
+    rules[0]#rule.budget.maxFanout rules[0]#rule.condition.right
+    rules[0]#rule.intents[0].commandType rules[0]#rule.intents[0].commandVersion
+    rules[0]#rule.intents[0].payload.? rules[0]#rule.intents[0].payload.b
+    rules[0]#rule.intents[1].commandType rules[0]#rule.intents[1].payload.a.left
+    rules[0]#rule.intents[1].payload.a.right rules[0]#rule.trigger.everyMs
+    rules[0]#rule.trigger.offsetMs spaces[0]#anchorGraph.edges[0].cost
+    spaces[0]#anchorGraph.edges[0].to spaces[0]#anchorGraph.graphId
+    spaces[0]#anchorGraph.version spaces[0]#frame.origin spaces[0]#frame.unit.fractionalDigits
+    spaces[0]#frame.unit.name spaces[0]#frame.version spaces[0]#regions[0].oops
+    spaces[0]#regions[0].shape.center spaces[0]#regions[0].shape.radius
+    spaces[0]#regions[0].version traits[0]#components["clockgrove.physics"].state.breakable
+    traits[0]#components["clockgrove.physics"].state.mass
+    traits[0]#components["clockgrove.physics"].state.material
+    traits[0]#components["clockgrove.physics"].state.movable
+    traits[0]#components["clockgrove.physics"].state.shape`;
   expect(paths).toEqual(listed("manifest.", faults).sort());
 });

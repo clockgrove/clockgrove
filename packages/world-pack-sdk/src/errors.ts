@@ -22,6 +22,15 @@ export function fail(code: string, path: string, message: string): never {
   throw new WorldPackError(code, path, message);
 }
 
+/** Refuses with every fault of a decoder's error, each given its code and its path in the pack. */
+export function refuseEach<F extends { readonly also: readonly F[] }>(
+  error: F,
+  issues: (fault: F) => WorldPackIssue | readonly WorldPackIssue[],
+): never {
+  const [first, ...also] = [error, ...error.also].flatMap(issues);
+  throw new WorldPackError(first!.code, first!.path, first!.message, also);
+}
+
 export type Report = (code: string, path: string, message: string) => void;
 
 function reportAll(report: Report, { code, path, message, also }: WorldPackError) {

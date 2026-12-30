@@ -67,7 +67,10 @@ export const amountsSection: WorldSection<"amounts"> = {
       decode: (value) => value as AmountsPolicy,
     },
   },
-  agrees: { order: 130, check: (policy, pack) => validateAmounts(policy, pack.archetypes) },
+  agrees: {
+    order: 130,
+    check: (policy, pack, unread) => validateAmounts(policy, pack.archetypes, unread),
+  },
   thing: {
     made: {
       check(thing) {

@@ -15,6 +15,7 @@ import {
   withClaims,
 } from "./claims.js";
 import { entitiesInside, findEntity, withEntities } from "./entity-list.js";
+import { keyPath, refuse } from "./faults.js";
 import { type GamePerson, onGameSide, sideHolding } from "./games.js";
 import { type Holder, holderSchema } from "./visitor-body.js";
 import type { WorldBehaviorPolicy, WorldEntity, WorldState } from "./world.js";
@@ -128,13 +129,11 @@ const policySchema = z
 export function validateOwnershipPolicy(value: unknown): asserts value is OwnershipPolicy {
   const parsed = policySchema.safeParse(value);
   if (!parsed.success) {
-    const issue = parsed.error.issues[0];
-    const path = issue?.path.map((key) =>
-      typeof key === "number" ? `[${key}]` : `.${String(key)}`,
-    );
-    throw new DomainValidationError(
-      `policy.ownership${path?.join("") ?? ""}`,
-      issue?.message ?? "invalid ownership policy",
+    refuse(
+      parsed.error.issues.map(
+        ({ path, message }) =>
+          new DomainValidationError(`policy.ownership${keyPath(path)}`, message),
+      ),
     );
   }
 }

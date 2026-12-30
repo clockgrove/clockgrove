@@ -1,6 +1,6 @@
 import type { ObjectId, SimTimeMs } from "@clockgrove/contracts";
-
 import { type EnvironmentPolicy, EnvironmentValidationError } from "../environment/environment.js";
+import { type Attempt, stopAtFirst, together } from "../faults.js";
 import { LIFECYCLE_MAX_ENTRIES } from "../lifecycle/lifecycle.js";
 import type { WorldEntity } from "../world.js";
 
@@ -104,6 +104,7 @@ function exactObject(
   value: unknown,
   keys: readonly string[],
   path: string,
+  attempt: Attempt = stopAtFirst,
 ): Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value))
     return fail(path, "expected an object");
@@ -112,14 +113,17 @@ function exactObject(
     return fail(path, "expected a plain object");
   const descriptors = Object.getOwnPropertyDescriptors(value);
   for (const key of Reflect.ownKeys(descriptors)) {
-    if (typeof key !== "string" || !keys.includes(key))
-      return fail(`${path}.${String(key)}`, "unknown field");
+    if (typeof key !== "string" || !keys.includes(key)) {
+      attempt(() => fail(`${path}.${String(key)}`, "unknown field"));
+      continue;
+    }
     const descriptor = descriptors[key]!;
     if (!("value" in descriptor)) return fail(`${path}.${key}`, "accessors are not data");
-    if (descriptor.value === undefined) return fail(`${path}.${key}`, "undefined is not data");
+    if (descriptor.value === undefined)
+      attempt(() => fail(`${path}.${key}`, "undefined is not data"));
   }
   for (const key of keys)
-    if (!Object.hasOwn(descriptors, key)) return fail(`${path}.${key}`, "missing field");
+    if (!Object.hasOwn(descriptors, key)) attempt(() => fail(`${path}.${key}`, "missing field"));
   return value as Record<string, unknown>;
 }
 
@@ -141,30 +145,17 @@ export function validateWellbeingPolicy(
   environment: EnvironmentPolicy | undefined,
   path = "policy.wellbeing",
 ): asserts value is WellbeingPolicy {
-  const root = exactObject(
-    value,
-    [
-      "schemaVersion",
-      "thirstPerInterval",
-      "healthLossPerInterval",
-      "healthRecoveryPerInterval",
-      "urgentHunger",
-      "urgentThirst",
-      "criticalHealth",
-    ],
-    path,
-  );
-  if (root.schemaVersion !== WELLBEING_POLICY_VERSION)
-    fail(`${path}.schemaVersion`, "unsupported wellbeing schema version");
-  if (environment === undefined) fail(path, "wellbeing requires an environment record");
-  for (const key of [
-    "thirstPerInterval",
-    "healthLossPerInterval",
-    "healthRecoveryPerInterval",
-  ] as const)
-    basisPoints(root[key], `${path}.${key}`, 0);
-  for (const key of ["urgentHunger", "urgentThirst", "criticalHealth"] as const)
-    basisPoints(root[key], `${path}.${key}`, 1);
+  together<void>((attempt) => {
+    const amounts = ["thirstPerInterval", "healthLossPerInterval", "healthRecoveryPerInterval"];
+    const thresholds = ["urgentHunger", "urgentThirst", "criticalHealth"];
+    const root = exactObject(value, ["schemaVersion", ...amounts, ...thresholds], path, attempt);
+    if (root.schemaVersion !== WELLBEING_POLICY_VERSION)
+      attempt(() => fail(`${path}.schemaVersion`, "unsupported wellbeing schema version"));
+    if (environment === undefined)
+      attempt(() => fail(path, "wellbeing requires an environment record"));
+    for (const key of amounts) attempt(() => basisPoints(root[key], `${path}.${key}`, 0));
+    for (const key of thresholds) attempt(() => basisPoints(root[key], `${path}.${key}`, 1));
+  });
 }
 
 const COMFORTS: readonly unknown[] = ["comfortable", "uncomfortable"];

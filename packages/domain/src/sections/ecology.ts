@@ -265,7 +265,13 @@ export const ecologySection: WorldSection<"ecology"> = {
   policy: {
     ecology: {
       order: 100,
-      check: (policy) => validateEcologyPolicy(policy.ecology, policy.environment),
+      check: (policy, _, unread) =>
+        validateEcologyPolicy(
+          policy.ecology,
+          policy.environment,
+          undefined,
+          !unread.has("environment"),
+        ),
       decode: ecologyPolicy,
     },
   },

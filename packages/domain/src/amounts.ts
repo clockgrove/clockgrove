@@ -15,6 +15,7 @@ import { spillContents, withoutMaterials } from "./elements.js";
 import { findEntity, withEntities } from "./entity-list.js";
 import { EnvironmentValidationError } from "./environment/environment.js";
 import type { ContainmentEventData } from "./events/containment-events.js";
+import { note, refusedBy, together } from "./faults.js";
 import { isOwnershipPass, type OwnershipPass } from "./ownership.js";
 import { sha256Hex } from "./sha256.js";
 import { withoutThing } from "./without-thing.js";
@@ -326,47 +327,66 @@ export function amountKind(
   return policy.amounts?.kinds.find((entry) => entry.kind === kind);
 }
 
+/** Whether the declared amounts, if any, are well formed: else no kind is unknown. */
+export const amountsRead = (policy: Pick<WorldBehaviorPolicy, "amounts">): boolean =>
+  policy.amounts === undefined || amountsSchema.safeParse(policy.amounts).success;
+
 /** Checks the section itself, and that every kind another section names is one the world has. */
-export function validateAmounts(policy: WorldBehaviorPolicy, archetypes: readonly string[]): void {
-  const refuse = (path: string, reason: string): never => {
-    throw new EnvironmentValidationError(path, reason);
-  };
-  if (Object.hasOwn(policy, "amounts")) {
-    const parsed = amountsSchema.safeParse(policy.amounts);
-    if (!parsed.success) {
-      const issue = parsed.error.issues[0]!;
-      refuse(["policy.amounts", ...issue.path.map(String)].join("."), issue.message);
-    }
-    policy.amounts!.kinds.forEach(({ archetypeId }, index) => {
-      if (!archetypes.includes(archetypeId))
-        refuse(`policy.amounts.kinds.${index}.archetypeId`, "must name a pinned archetype");
+export function validateAmounts(
+  policy: WorldBehaviorPolicy,
+  archetypes: readonly string[],
+  /** Sections of the policy refused already: nothing is held to them. */
+  unread: ReadonlySet<string> = new Set(),
+): void {
+  together<void>((attempt) => {
+    const refuse = (path: string, reason: string) =>
+      note(attempt, new EnvironmentValidationError(path, reason));
+    const issues = Object.hasOwn(policy, "amounts")
+      ? (amountsSchema.safeParse(policy.amounts).error?.issues ?? [])
+      : [];
+    for (const { path, message } of issues)
+      refuse(["policy.amounts", ...path.map(String)].join("."), message);
+    const refused = refusedBy(issues);
+    const kindsRead = !refused("kinds") && Array.isArray(policy.amounts?.kinds ?? []);
+    if (Array.isArray(policy.amounts?.kinds))
+      policy.amounts.kinds.forEach((kind, index) => {
+        if (!refused("kinds", index) && !archetypes.includes(kind.archetypeId))
+          refuse(`policy.amounts.kinds.${index}.archetypeId`, "must name a pinned archetype");
+      });
+    const known = (kind: string, path: string) => {
+      if (kindsRead && !isBuiltInKind(kind) && amountKind(policy, kind) === undefined)
+        refuse(path, `${kind} is not a kind this world declares`);
+    };
+    /** The entries of a section's list that were read, each on its own. */
+    const eachOf = <T>(list: readonly T[] | undefined, check: (entry: T, index: number) => void) =>
+      list?.forEach((entry, index) => attempt(() => check(entry, index)));
+    eachOf(policy.amounts?.recipes, ({ uses, makes }, index) => {
+      if (refused("recipes", index)) return;
+      for (const { kind } of [...uses, makes]) known(kind, `policy.amounts.recipes.${index}`);
     });
-  }
-  const known = (kind: string, path: string) => {
-    if (!isBuiltInKind(kind) && amountKind(policy, kind) === undefined)
-      refuse(path, `${kind} is not a kind this world declares`);
-  };
-  for (const [index, { uses, makes }] of (policy.amounts?.recipes ?? []).entries())
-    for (const { kind } of [...uses, makes]) known(kind, `policy.amounts.recipes.${index}`);
-  for (const [index, { kind, payment }] of (policy.boundaryExchanges ?? []).entries()) {
-    known(kind, `policy.boundaryExchanges[${index}].kind`);
-    if (payment) known(payment.kind, `policy.boundaryExchanges[${index}].payment.kind`);
-  }
-  for (const [index, { command }] of (policy.processes ?? []).entries()) {
-    const path = `policy.processes[${index}].command.payload`;
-    known(command.payload.kind, `${path}.kind`);
-    if (command.type !== "amount.settle" || command.payload.when === undefined) continue;
-    const { phases = [], temperatures = [] } = command.payload.when;
-    const { environment } = policy;
-    if (phases.some((phase) => !environment?.phases.some((entry) => entry.name === phase)))
-      refuse(`${path}.when.phases`, "must name phases of the environment");
-    if (
-      temperatures.some(
-        (band) => !environment?.weatherSegments.some((entry) => entry.temperatureBand === band),
+    if (!unread.has("boundaryExchanges"))
+      eachOf(policy.boundaryExchanges, ({ kind, payment }, index) => {
+        known(kind, `policy.boundaryExchanges[${index}].kind`);
+        if (payment) known(payment.kind, `policy.boundaryExchanges[${index}].payment.kind`);
+      });
+    if (unread.has("processes")) return;
+    eachOf(policy.processes, ({ command }, index) => {
+      const path = `policy.processes[${index}].command.payload`;
+      known(command.payload.kind, `${path}.kind`);
+      if (command.type !== "amount.settle" || command.payload.when === undefined) return;
+      const { phases = [], temperatures = [] } = command.payload.when;
+      const { environment } = policy;
+      if (unread.has("environment")) return;
+      if (phases.some((phase) => !environment?.phases.some((entry) => entry.name === phase)))
+        refuse(`${path}.when.phases`, "must name phases of the environment");
+      if (
+        temperatures.some(
+          (band) => !environment?.weatherSegments.some((entry) => entry.temperatureBand === band),
+        )
       )
-    )
-      refuse(`${path}.when.temperatures`, "must name temperatures of the environment's weather");
-  }
+        refuse(`${path}.when.temperatures`, "must name temperatures of the environment's weather");
+    });
+  });
 }
 
 /** The first path where a thing of `state` is of a kind the policy does not know, else undefined. */

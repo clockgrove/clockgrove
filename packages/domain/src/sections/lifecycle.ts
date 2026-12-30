@@ -275,7 +275,13 @@ export const lifecycleSection: WorldSection<"lifecycle"> = {
   policy: {
     lifecycle: {
       order: 160,
-      check: (policy) => validateLifecyclePolicy(policy.lifecycle, policy.wellbeing),
+      check: (policy, _, unread) =>
+        validateLifecyclePolicy(
+          policy.lifecycle,
+          policy.wellbeing,
+          undefined,
+          !unread.has("wellbeing"),
+        ),
       decode: lifecyclePolicy,
     },
   },

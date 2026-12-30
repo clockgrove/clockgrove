@@ -1,6 +1,6 @@
 import { ContractDecodeError, decodeNarrator, type Narrator } from "@clockgrove/contracts";
 import type { VisitorDeclaration } from "../declaration.js";
-import { fail } from "../errors.js";
+import { refuseEach } from "../errors.js";
 
 declare module "../declaration.js" {
   interface VisitorDeclarations {
@@ -20,7 +20,7 @@ function parseNarrator(value: unknown, path: string): Narrator {
     return decodeNarrator(value, path);
   } catch (error) {
     if (!(error instanceof ContractDecodeError)) throw error;
-    fail("INVALID_POLICY", error.path, error.message);
+    refuseEach(error, ({ path, message }) => ({ code: "INVALID_POLICY", path, message }));
   }
 }
 

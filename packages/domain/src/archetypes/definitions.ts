@@ -5,6 +5,7 @@ import {
   type DefinitionRef,
   immutableCopy,
 } from "../components/registry/index.js";
+import { type Attempt, stopAtFirst, together } from "../faults.js";
 import type { ArchetypeDefinition, TraitDefinition, VersionedTraitRef } from "./types.js";
 
 export interface DefinitionRegistry {
@@ -67,18 +68,21 @@ function definitionShape(
   path: string,
   archetype: boolean,
 ): void {
-  exact(
-    input,
-    ["id", "version", "traits", "components"],
-    archetype ? ["conflictResolutions"] : [],
-    path,
-  );
-  name(input.id, `${path}.id`);
-  positiveVersion(input.version, `${path}.version`);
-  references(input.traits, `${path}.traits`);
-  componentMap(input.components, `${path}.components`);
-  if ("conflictResolutions" in input && input.conflictResolutions !== undefined)
-    resolutions(input.conflictResolutions, `${path}.conflictResolutions`);
+  together<void>((attempt) => {
+    exact(
+      input,
+      ["id", "version", "traits", "components"],
+      archetype ? ["conflictResolutions"] : [],
+      path,
+      attempt,
+    );
+    attempt(() => name(input.id, `${path}.id`));
+    attempt(() => positiveVersion(input.version, `${path}.version`));
+    attempt(() => references(input.traits, `${path}.traits`));
+    attempt(() => componentMap(input.components, `${path}.components`));
+    if ("conflictResolutions" in input && input.conflictResolutions !== undefined)
+      resolutions(input.conflictResolutions, `${path}.conflictResolutions`);
+  });
 }
 
 export function fail(code: string, path: string, message: string): never {
@@ -97,19 +101,23 @@ export function exact(
   required: readonly string[],
   optional: readonly string[],
   path: string,
+  attempt: Attempt = stopAtFirst,
 ): void {
   if (input === null || typeof input !== "object" || Array.isArray(input))
     fail("INVALID_STATE", path, "expected a record");
   for (const key of Object.keys(input).sort(compareUtf16))
     if (![...required, ...optional].includes(key))
-      fail("INVALID_STATE", `${path}[${JSON.stringify(key)}]`, "unknown field");
+      attempt(() => fail("INVALID_STATE", `${path}[${JSON.stringify(key)}]`, "unknown field"));
   for (const key of required)
-    if (!Object.hasOwn(input, key)) fail("INVALID_STATE", `${path}.${key}`, "missing field");
+    if (!Object.hasOwn(input, key))
+      attempt(() => fail("INVALID_STATE", `${path}.${key}`, "missing field"));
 }
 export function reference(input: DefinitionRef, path: string): void {
-  exact(input, ["id", "version"], [], path);
-  name(input.id, `${path}.id`);
-  positiveVersion(input.version, `${path}.version`);
+  together<void>((attempt) => {
+    exact(input, ["id", "version"], [], path, attempt);
+    attempt(() => name(input.id, `${path}.id`));
+    positiveVersion(input.version, `${path}.version`);
+  });
 }
 export function compareRefs(left: DefinitionRef, right: DefinitionRef): number {
   return compareUtf16(left.id, right.id) || left.version - right.version;
@@ -119,28 +127,37 @@ export function refKey(ref: DefinitionRef): string {
 }
 export function references(input: readonly VersionedTraitRef[], path: string): void {
   if (!Array.isArray(input)) fail("INVALID_STATE", path, "expected pinned trait references");
-  input.forEach((ref, index) => reference(ref, `${path}[${index}]`));
-  const seen = new Set<string>();
-  for (const ref of [...input].sort(compareRefs)) {
-    if (seen.has(refKey(ref)))
-      fail("DUPLICATE_DEFINITION", `${path}[${refKey(ref)}]`, "duplicate trait reference");
-    seen.add(refKey(ref));
-  }
+  together<void>((attempt) => {
+    const read = input.filter((ref, index) =>
+      attempt(() => {
+        reference(ref, `${path}[${index}]`);
+        return true;
+      }),
+    );
+    const seen = new Set<string>();
+    for (const ref of read.sort(compareRefs)) {
+      const key = refKey(ref);
+      if (seen.has(key))
+        attempt(() => fail("DUPLICATE_DEFINITION", `${path}[${key}]`, "duplicate trait reference"));
+      seen.add(key);
+    }
+  });
 }
 export function componentMap(input: ComponentMap, path: string): void {
   if (input === null || typeof input !== "object" || Array.isArray(input))
     fail("INVALID_STATE", path, "expected a component map");
-  for (const key of Object.keys(input).sort(compareUtf16)) {
-    name(key, `${path}.key`);
-    const snapshot = input[key]!;
-    exact(snapshot, ["type", "version", "state"], [], `${path}[${JSON.stringify(key)}]`);
-    if (snapshot.type !== key)
-      fail(
-        "INVALID_STATE",
-        `${path}[${JSON.stringify(key)}].type`,
-        "component key must match snapshot type",
-      );
-  }
+  together<void>((attempt) => {
+    for (const key of Object.keys(input).sort(compareUtf16)) {
+      attempt(() => name(key, `${path}.key`));
+      attempt(() => {
+        const at = `${path}[${JSON.stringify(key)}]`;
+        const snapshot = input[key]!;
+        exact(snapshot, ["type", "version", "state"], [], at, attempt);
+        if (snapshot.type !== key)
+          fail("INVALID_STATE", `${at}.type`, "component key must match snapshot type");
+      });
+    }
+  });
 }
 export function resolutions(
   input: Readonly<Record<string, VersionedTraitRef>>,
@@ -148,8 +165,10 @@ export function resolutions(
 ): void {
   if (input === null || typeof input !== "object" || Array.isArray(input))
     fail("TRAIT_CONFLICT", path, "expected a pinned writer resolution map");
-  for (const key of Object.keys(input).sort(compareUtf16)) {
-    name(key, `${path}.key`);
-    reference(input[key]!, `${path}[${JSON.stringify(key)}]`);
-  }
+  together<void>((attempt) => {
+    for (const key of Object.keys(input).sort(compareUtf16)) {
+      attempt(() => name(key, `${path}.key`));
+      attempt(() => reference(input[key]!, `${path}[${JSON.stringify(key)}]`));
+    }
+  });
 }

@@ -71,6 +71,7 @@ import type { MovementEventData } from "./events/movement-events.js";
 import type { PortalEventData } from "./events/portal-events.js";
 import { worldEventVersion } from "./events/world-events.js";
 import { bracesAfter } from "./fastenings.js";
+import { type Attempt, note, together } from "./faults.js";
 import { footprintsAfter } from "./footprints.js";
 import { remainingGifts } from "./gifts.js";
 import { type HarmChange, replayHarm } from "./harm.js";
@@ -464,41 +465,37 @@ export function withResourcePerception(
 }
 
 export function validateWorldBehaviorPack(pack: WorldBehaviorPack): void {
-  requireVersion(pack.schemaVersion, "pack.schemaVersion");
-  requireName(pack.packId, "pack.packId");
-  requireName(pack.packVersion, "pack.packVersion");
-  if (!/^[a-f0-9]{64}$/u.test(pack.contentHash)) {
-    throw new DomainValidationError("pack.contentHash", "must be a lowercase SHA-256 digest");
-  }
-  if (pack.archetypes.length === 0) {
-    throw new DomainValidationError(
-      "pack.archetypes",
-      "must declare at least one pinned archetype",
-    );
-  }
-  uniqueNames(pack.archetypes, "pack.archetypes");
+  together<void>((attempt) => checkBehaviorPack(pack, attempt));
+}
+
+function checkBehaviorPack(pack: WorldBehaviorPack, attempt: Attempt): void {
+  attempt(() => requireVersion(pack.schemaVersion, "pack.schemaVersion"));
+  attempt(() => requireName(pack.packId, "pack.packId"));
+  attempt(() => requireName(pack.packVersion, "pack.packVersion"));
+  const bad = (path: string, message: string) =>
+    note(attempt, new DomainValidationError(path, message));
+  if (!/^[a-f0-9]{64}$/u.test(pack.contentHash))
+    bad("pack.contentHash", "must be a lowercase SHA-256 digest");
+  if (pack.archetypes.length === 0)
+    bad("pack.archetypes", "must declare at least one pinned archetype");
+  attempt(() => uniqueNames(pack.archetypes, "pack.archetypes"));
   const policy = pack.policy;
-  for (const key of Object.keys(policy).sort()) {
-    if (!POLICY_FIELD_NAMES.has(key)) {
-      throw new DomainValidationError(`policy.${key}`, "unknown policy section");
-    }
-  }
-  requireVersion(policy.schemaVersion, "policy.schemaVersion");
-  requireName(policy.version, "policy.version");
-  requireTime(policy.decisionIntervalMs, "policy.decisionIntervalMs");
-  if (policy.decisionIntervalMs === 0n) {
-    throw new DomainValidationError("policy.decisionIntervalMs", "must be positive");
-  }
+  for (const key of Object.keys(policy).sort())
+    if (!POLICY_FIELD_NAMES.has(key)) bad(`policy.${key}`, "unknown policy section");
+  attempt(() => requireVersion(policy.schemaVersion, "policy.schemaVersion"));
+  attempt(() => requireName(policy.version, "policy.version"));
+  attempt(() => requireTime(policy.decisionIntervalMs, "policy.decisionIntervalMs"));
+  if (policy.decisionIntervalMs === 0n) bad("policy.decisionIntervalMs", "must be positive");
   for (const key of [
     "hungerPerInterval",
     "wetnessPerInterval",
     "dryingPerInterval",
     "hungerWeight",
     "shelterWeight",
-  ] as const) {
-    requireBasisPoints(policy[key], `policy.${key}`);
-  }
-  for (const check of POLICY_CHECKS) check(policy, pack);
+  ] as const)
+    attempt(() => requireBasisPoints(policy[key], `policy.${key}`));
+  const unread = new Set<string>();
+  for (const check of POLICY_CHECKS) attempt(() => check(policy, pack, unread));
 }
 
 /**
