@@ -59,6 +59,7 @@ import { guestRecap, guestWhy, previewHint, statedGoal } from "./guest-game-read
 import {
   body,
   fieldsOf,
+  type GuestActionStep,
   type GuestLedger,
   type GuestWorld,
   guestWorld,
@@ -90,13 +91,7 @@ import {
   type PrivateGameMedia,
 } from "./private-game-media.js";
 import { NEWS_KINDS, offeredNews, parseNewsChange } from "./private-game-news.js";
-import {
-  changedAnswer,
-  type GameStore,
-  type GuestActionStep,
-  jsonAnswer,
-  microdollars,
-} from "./private-game-store.js";
+import { changedAnswer, type GameStore, jsonAnswer, microdollars } from "./private-game-store.js";
 import {
   gameJournal,
   playerAnswer,
@@ -844,7 +839,7 @@ const PLAYED_GAMES = 8;
 const LOOKS: ReadonlySet<string> = new Set(["answer", "look", "resume", "score"]);
 
 export function openPrivateGames(options: {
-  registerPlay?: (worldId: string) => Promise<void>;
+  registerPlay?: (worldId: string, tenant?: string) => Promise<void>;
   /** The living world alone knows whether the verified guest still belongs. */
   playerStay?: (
     guest: Pick<IssuedToken, "issuer" | "subject">,
@@ -1105,15 +1100,18 @@ export function openPrivateGames(options: {
       wakes.add(wake);
     });
   }
+  const visitorLedger: GuestLedger = options.ledger ?? {
+    guestAction: async (...args) => store.actions.guestAction(...args),
+    retireActions: async (digests) => store.actions.retireActions(digests),
+    key: store.key,
+    homes: () => [],
+    ended: async (digest) => store.digestEnded(digest),
+    end: async () => {},
+  };
   const authority = openGuestIssuer({
     ...options,
     policy: options.definition.policy,
-    ledger: options.ledger ?? {
-      key: store.key,
-      homes: () => [],
-      ended: async (digest) => store.digestEnded(digest),
-      end: async () => {},
-    },
+    ledger: visitorLedger,
   });
   const { guest, keys, issuers, mintGuest, guestScope, tokenScope } = authority;
   // A play's answer carries this pass, so how long its file opens is in the pass and nothing is kept.
@@ -1143,7 +1141,8 @@ export function openPrivateGames(options: {
     }
   };
   // Same UTF-8 input as clockgrove.media_world_digest.
-  const playDigest = (worldId: string) => fingerprint(guestScope().tenantId + "\0" + worldId);
+  const playDigest = (worldId: string, tenant = guestScope().tenantId) =>
+    fingerprint(tenant + "\0" + worldId);
 
   const { sharedGuests, privateGuests = sharedGuests } = options.definition.policy;
   const currentStay = (token: IssuedToken) => options.playerStay?.(token, tokenScope(token));
@@ -1766,7 +1765,8 @@ export function openPrivateGames(options: {
       )
         return json({ error: "invalid-body" }, 400);
       const retired = new Set(digests);
-      store.retireWorlds(digests, (subject) => {
+      await visitorLedger.retireActions(digests);
+      store.retirePasses((subject) => {
         const world = passGuest({ subject, id: null })?.world;
         return world !== undefined && retired.has(playDigest(world.worldId));
       });
@@ -1783,19 +1783,15 @@ export function openPrivateGames(options: {
       } catch {}
       let owner: string;
       let destination: string;
+      let tenant: string;
       if (path === "/internal/member-actions") {
         // Internal binding only. MCP has authenticated the principal and checked the destination.
         const scope = guestWorld(value.scope);
         if (!scope || typeof value.member !== "string") return json({ error: "invalid-body" }, 400);
         destination = scope.worldId;
+        tenant = scope.tenantId ?? guestScope().tenantId;
         owner = fingerprint(
-          JSON.stringify([
-            "member",
-            value.member,
-            guestScope().tenantId,
-            scope.worldId,
-            scope.timelineId,
-          ]),
+          JSON.stringify(["member", value.member, tenant, scope.worldId, scope.timelineId]),
         );
       } else {
         const bearer = /^Bearer (\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
@@ -1806,6 +1802,7 @@ export function openPrivateGames(options: {
         // another act, and neither its answer nor its kept bytes cross over.
         const { tenantId, worldId, timelineId } = tokenScope(verified);
         destination = worldId;
+        tenant = tenantId;
         owner = fingerprint(
           JSON.stringify([await viewerId(verified), tenantId, worldId, timelineId]),
         );
@@ -1824,15 +1821,15 @@ export function openPrivateGames(options: {
       const sensitive = await screenSensitiveText([key], authoredValues);
       if (sensitive) return json(sensitiveTextRefusal(sensitive), SENSITIVE_TEXT_STATUS);
       const asked = actionDigest(sent);
-      const digest = playDigest(destination);
+      const digest = playDigest(destination, tenant);
       const at = (step: GuestActionStep) =>
-        store.guestAction(digest + ":" + owner, key, asked, step);
+        visitorLedger.guestAction(digest + ":" + owner, key, asked, step);
       const wake = `guest-action\n${owner}\n${key}`;
       const hook = options.onGuestAction ?? (() => undefined);
       if (step === "claim") {
-        await options.registerPlay?.(destination);
+        await options.registerPlay?.(destination, tenant);
         const claim = crypto.randomUUID();
-        const state = at({ claim });
+        const state = await at({ claim });
         if (state.state !== "run") return json(state);
         await hook("claim", key);
         // A takeover changes the holder but keeps the original operation until the key expires.
@@ -1845,7 +1842,7 @@ export function openPrivateGames(options: {
         });
       }
       if (step === "bytes" && typeof holder === "string" && typeof bytes === "string") {
-        const state = at({
+        const state = await at({
           holder,
           bytes: attemptEnvelope(bytes),
           ...(typeof listener === "string" && { listener }),
@@ -1857,16 +1854,16 @@ export function openPrivateGames(options: {
       if (step === "check" && typeof holder === "string") {
         // Just before the holder observes: it reads nothing unless it still holds its claim.
         await hook("check", key);
-        return json(at({ check: holder }));
+        return json(await at({ check: holder }));
       }
       if (step === "answer" && typeof answer === "string") {
         await hook("answer", key);
-        const state = at({ answer });
+        const state = await at({ answer });
         notify(wake);
         return json(state);
       }
       if ((step === "release" || step === "held") && typeof holder === "string") {
-        const state = at({ release: holder, held: step === "held" });
+        const state = await at({ release: holder, held: step === "held" });
         notify(wake);
         return json(state);
       }
@@ -1875,7 +1872,7 @@ export function openPrivateGames(options: {
         await hook("wait", key);
         const deadline = now() + MAX_WAIT_MS;
         for (;;) {
-          const state = at({});
+          const state = await at({});
           const left = deadline - now();
           if (state.state !== "running" || left <= 0 || closing) return json(state);
           // Woken when this handler keeps or releases it; a claim kept elsewhere is checked often.

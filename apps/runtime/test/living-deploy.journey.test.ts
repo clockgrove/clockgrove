@@ -38,7 +38,10 @@ afterAll(async () => {
 async function deploy(
   name: string,
   opening: string,
-  run: (send: (init: RequestInit) => Promise<Response>) => Promise<void>,
+  run: (
+    send: (init: RequestInit) => Promise<Response>,
+    action: (token: string, step: string) => Promise<unknown>,
+  ) => Promise<void>,
 ) {
   const published = await privateGameDefinition(
     await localWorldSource(path.resolve(import.meta.dirname, "../../../worlds/fixture")),
@@ -71,7 +74,29 @@ async function deploy(
   );
   try {
     await (await worker.getR2Bucket("ASSETS_BUCKET")).put(privateGameDefinitionKey(digest), bytes);
-    await run((init) => worker.dispatchFetch(url, init));
+    await run(
+      (init) => worker.dispatchFetch(url, init),
+      async (token, step) => {
+        const objects = await worker.getDurableObjectNamespace("PRIVATE_GAME_DO");
+        const store = objects.get(objects.idFromName(digest));
+        const response = await store.fetch(origin + "/internal/guest-actions", {
+          method: "POST",
+          headers: {
+            authorization: "Bearer " + token,
+            "clockgrove-private-game-digest": digest,
+            "clockgrove-request-admitted": "1",
+          },
+          body: JSON.stringify({
+            step,
+            key: "once",
+            request: "act",
+            ...(step === "answer" && { answer: "saved" }),
+          }),
+        });
+        expect(response.status).toBe(200);
+        return response.json();
+      },
+    );
   } finally {
     await worker.dispose();
   }
@@ -115,5 +140,17 @@ it("claim 2 keeps the same visitor and private scope after a definition change",
     const value = (await response.json()) as { subject: string; scope: unknown };
     expect(value.subject).toBe(subject);
     expect(value.scope).toMatchObject(world);
+  });
+});
+
+it("replays a keyed guest receipt after a definition change", async () => {
+  let token: string;
+  await deploy("receipt", "Dawn", async (send, action) => {
+    ({ token } = (await (await send({ method: "POST" })).json()) as { token: string });
+    expect(await action(token, "claim")).toMatchObject({ state: "run" });
+    expect(await action(token, "answer")).toEqual({ state: "answer", answer: "saved" });
+  });
+  await deploy("receipt", "Dusk", async (_send, action) => {
+    expect(await action(token, "claim")).toEqual({ state: "answer", answer: "saved" });
   });
 });

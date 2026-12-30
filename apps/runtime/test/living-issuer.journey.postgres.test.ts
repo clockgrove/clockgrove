@@ -51,10 +51,14 @@ it("claim 3 finds and reopens a player's world after a pack version change", asy
       guest: "Sam",
     });
     expect(started.personaId).toBeTruthy();
+    const say = { token, action: { kind: "say", text: "I see the light." }, key: "before-deploy" };
+    const said = await first.call("play_act", say);
+    expect(said.value.outcome.status).toBe("committed");
     await first.close();
     const next = await launch("9.0.0");
     try {
       expect(next.world.scope.tenantId).not.toBe(first.world.scope.tenantId);
+      expect((await next.call("play_act", say)).value.outcome).toEqual(said.value.outcome);
       const resumed = await program(next.world.origin, next.world.owner.credential, "play_join", {
         guest: "Sam",
         worldName: started.worldName,
@@ -117,4 +121,18 @@ it("claim 5 refuses a guest signed by a different installation of the same pack"
   const refused = await second.call("play_join", { token });
   expect(refused.error).toBe(true);
   expect(refused.value.error).toBe("invalid-token");
+});
+
+it("admits a new program guest by open world ID", async ({ onTestFinished }) => {
+  const start = await guestWorlds(onTestFinished);
+  const { world, call } = await start("open", true, undefined, { policy });
+  const host = await call("play_start", { entry: "anyone" });
+  expect(host.error).toBe(false);
+  const worldId = host.value.world.worldId;
+  const joined = await program(world.origin, world.owner.credential, "play_join", {
+    guest: "Rae",
+    worldId,
+  });
+  expect(joined).toMatchObject({ as: "play", world: { worldId }, personaId: expect.any(String) });
+  expect(joined.personaId).not.toBe(host.value.personaId);
 });

@@ -372,9 +372,9 @@ it("shows a guest a brought thing's words over /mcp, and a repeated key only whi
     by(a.personaId),
   );
 
-  // The kept answer is in the games' own store: it holds the events, never the words.
-  const [directory] = await readdir(open.state);
-  using db = new DatabaseSync(join(open.state, directory!, "games.sqlite"));
+  // The kept answer is in the installation's visitor store: it holds the events, never the words.
+  const [directory] = await readdir(join(open.state, "visitors"));
+  using db = new DatabaseSync(join(open.state, "visitors", directory!, "visitors.sqlite"));
   const kept = db.prepare("SELECT answer FROM guest_actions WHERE key = 'show-1'").get();
   expect(kept!.answer).toContain(shown.value.items[0].eventIds[0]);
   expect(kept!.answer).not.toContain("PLANTED-SIGN");

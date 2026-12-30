@@ -43,7 +43,7 @@ There is one per world and published definition, named by the sha256 of the defi
 bytes. Games persist across Worker restarts and redeploys of the same pack. An operator can
 [move them nearer the database](../../runbooks/runtime.md#where-owners-run): every game and its records
 go along, and requests wait meanwhile. A deploy whose
-pack changes the definition starts a fresh game store. Living guests keep their credentials.
+pack changes the definition starts a fresh game store. Living guests keep their credentials and keyed action receipts in the installation’s visitor object.
 The local limits apply: 1,024 games, and 14 days of guest or 365 days of other inactivity.
 Each store also keeps a Durable Object alarm at its next game's expiry, or its next
 [file cleanup](media.md) if sooner, which deletes

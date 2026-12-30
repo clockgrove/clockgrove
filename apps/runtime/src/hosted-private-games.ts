@@ -169,10 +169,10 @@ export class PrivateGameHost {
         : {},
       environment: env.PROVIDER_ENVIRONMENT ?? "",
       playerMedia: this.uploads,
-      registerPlay: async (destination) => {
+      registerPlay: async (destination, tenant = tenantId) => {
         await this.mediaConnect?.((client) =>
           client.query("SELECT clockgrove.register_world_play($1,$2,$3)", [
-            tenantId,
+            tenant,
             destination,
             digest,
           ]),

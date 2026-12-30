@@ -44,7 +44,8 @@ definePlayTool({
       const town = await playerHome(context);
       // An unlisted private ID may still admit a new player. Only names and the
       // town ID require a listing before admission.
-      const choices = (await playerWorlds(context, resumed, town)).filter((world) =>
+      const priorOnly = worldName === undefined && way.worldId !== town.worldId;
+      const choices = (await playerWorlds(context, resumed, town, priorOnly)).filter((world) =>
         worldName === undefined
           ? world.worldId === way.worldId
           : world.name === worldName.trim().toLowerCase(),

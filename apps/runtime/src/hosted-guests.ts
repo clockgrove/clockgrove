@@ -1,11 +1,12 @@
 // The Worker publishes one visitor policy with each definition. Credentials belong to
 // the installation across those definitions, including when a deployment rolls back.
+import { now } from "./clock.js";
 import { clientOrigins, withCors } from "./cors.js";
+import { openGuestActions, type VisitorSql } from "./guest-actions.js";
 import { isGuestRoute, openGuestIssuer } from "./guest-shared.js";
 import {
   DIGEST_HEADER,
   type GuestEnvironment,
-  type GuestSql,
   guestLedger,
   readGuestDefinition,
   recordHome,
@@ -52,8 +53,9 @@ export async function serveVisitors(
   return response;
 }
 
-export function hostedGuests(query: GuestSql, env: GuestEnvironment) {
-  const ledger = guestLedger(query);
+export function hostedGuests(db: VisitorSql, env: GuestEnvironment) {
+  const { query } = db;
+  const ledger = guestLedger(query, openGuestActions(db, now));
   let current:
     | { digest: string; issuer: ReturnType<ReturnType<typeof openGuestIssuer>["bind"]> }
     | undefined;

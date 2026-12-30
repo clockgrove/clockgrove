@@ -1,9 +1,14 @@
 import { decodeCanonicalNode } from "@clockgrove/contracts";
 import { base64url } from "jose";
 import { now } from "./clock.js";
+import type { GuestActions } from "./guest-actions.js";
 import type { RequestAdmissionEnvironment } from "./request-admission.js";
 export type Town = { tenantId: string; worldId: string; timelineId: string; spaceId: string };
 export interface GuestLedger {
+  guestAction(
+    ...args: Parameters<GuestActions["guestAction"]>
+  ): Promise<ReturnType<GuestActions["guestAction"]>>;
+  retireActions(digests: string[]): Promise<void>;
   key: string;
   homes(): Town[];
   ended(digest: string): Promise<boolean>;
@@ -12,7 +17,7 @@ export interface GuestLedger {
 export type GuestSql = (sql: string, ...values: (string | number)[]) => Record<string, unknown>[];
 
 // One installation owns the signing key. A town stays discoverable for the lifetime of its worlds.
-export function guestLedger(query: GuestSql): GuestLedger {
+export function guestLedger(query: GuestSql, actions: GuestActions): GuestLedger {
   query(
     "CREATE TABLE IF NOT EXISTS signing (id INTEGER PRIMARY KEY CHECK(id=1), secret TEXT NOT NULL)",
   );
@@ -27,6 +32,12 @@ export function guestLedger(query: GuestSql): GuestLedger {
   if (typeof key !== "string") throw new Error("Missing guest signing key");
   return {
     key,
+    async guestAction(...args) {
+      return actions.guestAction(...args);
+    },
+    async retireActions(digests) {
+      actions.retireActions(digests);
+    },
     homes: () =>
       query("SELECT scope FROM homes").map((row) => JSON.parse(String(row.scope)) as Town),
     async ended(digest) {

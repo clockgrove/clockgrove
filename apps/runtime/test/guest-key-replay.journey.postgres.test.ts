@@ -6,7 +6,7 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
-import { GUEST_ACTION_CLAIM_MS } from "../src/private-game-store.js";
+import { GUEST_ACTION_CLAIM_MS } from "../src/guest-actions.js";
 import { guestWorlds, line } from "./guest-shared-world.js";
 import { truthOf } from "./world-fixture.js";
 
@@ -96,8 +96,8 @@ it("leaves later speech for the next act after takeover of a wait or talk", asyn
       }),
     ]);
     if (key === "speech") {
-      const [directory] = await readdir(state);
-      using db = new DatabaseSync(join(state, directory!, "games.sqlite"));
+      const [directory] = await readdir(join(state, "visitors"));
+      using db = new DatabaseSync(join(state, "visitors", directory!, "visitors.sqlite"));
       const row = db.prepare("SELECT bytes FROM guest_actions WHERE key='speech'").get();
       expect(row?.bytes).toContain("visitor.referee");
       expect(row?.bytes).not.toContain(words);

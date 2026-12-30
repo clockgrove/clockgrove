@@ -201,6 +201,7 @@ import {
   runSourceGraphExtraction,
 } from "./graph-extraction.js";
 import { PostgreSqlGraphInspector } from "./graph-inspector.js";
+import type { GuestActions, VisitorSql } from "./guest-actions.js";
 import { handleGuestMcpRequest } from "./guest-mcp.js";
 import { readGuestPerceptions, readVisitorPage } from "./guest-perceptions.js";
 import { type GuestEnvironment, guestIssuerPort, isGuestRoute } from "./guest-shared.js";
@@ -2742,7 +2743,12 @@ export interface RuntimeEnvironment {
   /** The published private game's guest play (`hosted-private-games.ts`); unbound, none is served. */
   readonly PRIVATE_GAME_DO?: DurableObjectNamespace<
     Pick<PrivateGameDO, "fetch"> &
-      Partial<Pick<PrivateGameDO, "issuerKey" | "endGuest" | "guestEnded">> &
+      Partial<
+        Pick<
+          PrivateGameDO,
+          "issuerKey" | "endGuest" | "guestEnded" | "guestAction" | "retireActions"
+        >
+      > &
       Partial<Pick<PrivateGameDO, "takeGames" | "takeOver" | "gamesSeat">> &
       Partial<ReplaceableOwner>
   >;
@@ -3383,13 +3389,24 @@ class PrivateGameDO extends DurableObject<RuntimeEnvironment> implements Replace
     });
     if (state.id.name === GUEST_OWNER)
       this.guests = hostedGuests(
-        (sql, ...args) => state.storage.sql.exec(sql, ...args).toArray(),
+        {
+          exec: (sql) => void state.storage.sql.exec(sql).toArray(),
+          query: (sql, ...args) =>
+            state.storage.sql.exec(sql, ...args).toArray() as ReturnType<VisitorSql["query"]>,
+          transaction: (run) => state.storage.transactionSync(run),
+        },
         environment,
       );
   }
 
   // Only the internal namespace can call these methods. Game consumers share the
   // issuer, while credential traffic never opens a game's database.
+  guestAction(...args: Parameters<GuestActions["guestAction"]>) {
+    return this.guests!.ledger.guestAction(...args);
+  }
+  retireActions(digests: string[]) {
+    return this.guests!.ledger.retireActions(digests);
+  }
   issuerKey() {
     return this.guests!.ledger.key;
   }
@@ -3420,6 +3437,8 @@ class PrivateGameDO extends DurableObject<RuntimeEnvironment> implements Replace
         const owner = () => durableObject(environment, environment.PRIVATE_GAME_DO!, GUEST_OWNER);
         return {
           key: await owner().issuerKey!(),
+          guestAction: (...args) => owner().guestAction!(...args),
+          retireActions: (digests) => owner().retireActions!(digests),
           homes: () => [],
           ended: (digest) => owner().guestEnded!(digest),
           end: (digest, expires) => owner().endGuest!(digest, expires),

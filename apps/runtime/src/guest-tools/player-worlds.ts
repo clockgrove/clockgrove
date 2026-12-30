@@ -24,13 +24,18 @@ export async function playerHome({ shared, member }: Player) {
   return sharedScope(scope);
 }
 
-export async function playerWorlds(context: Player, token: string, home?: Fields) {
+export async function playerWorlds(
+  context: Player,
+  token: string,
+  home?: Fields,
+  priorOnly = false,
+) {
   const { shared } = context;
   await shared.charge(token);
   const { scope, homes } = await shared.required("games", "/internal/guest-scope");
   const town = home ?? sharedScope(scope);
   const towns = [
-    town,
+    ...(priorOnly ? [] : [town]),
     ...list(homes)
       .filter((home) => home.worldId !== town.worldId)
       .map((home) => sharedScope(home)),
@@ -47,7 +52,11 @@ export async function playerWorlds(context: Player, token: string, home?: Fields
         );
       } catch (error) {
         // An installation may have towns this player never joined.
-        if (towns.length > 1 && error instanceof SharedRefusal && error.body.status === 403)
+        if (
+          error instanceof SharedRefusal &&
+          ((towns.length > 1 && error.body.status === 403) ||
+            (priorOnly && (error.body.status === 401 || error.body.status === 403)))
+        )
           return [];
         throw error;
       }

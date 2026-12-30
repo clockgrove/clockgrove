@@ -1,18 +1,37 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { VisitorSql } from "../src/guest-actions.js";
+import { openGuestActions } from "../src/guest-actions.js";
 import { openGuestIssuer } from "../src/guest-shared.js";
-import { type GuestSql, guestLedger, recordHome } from "../src/living-guests.js";
+import { guestLedger, recordHome } from "../src/living-guests.js";
 
 export function localGuests(
   directory: string,
+  now: () => number,
   options: Omit<Parameters<typeof openGuestIssuer>[0], "ledger" | "environment" | "guest">,
 ) {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
-  // Use the same busy timeout as the other local SQLite writers.
   const db = new DatabaseSync(join(directory, "visitors.sqlite"), { timeout: 5000 });
-  const query: GuestSql = (sql, ...args) => db.prepare(sql).all(...args);
-  const ledger = guestLedger(query);
+  db.exec("PRAGMA secure_delete = ON");
+  const sql: VisitorSql = {
+    exec: (text) => db.exec(text),
+    query: (text, ...args) => db.prepare(text).all(...args) as ReturnType<VisitorSql["query"]>,
+    transaction(run) {
+      // IMMEDIATE takes the write lock first, so concurrent processes serialize.
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const result = run();
+        db.exec("COMMIT");
+        return result;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  };
+  const { query } = sql;
+  const ledger = guestLedger(query, openGuestActions(sql, now));
   recordHome(query, { ...options.scope, spaceId: options.spaces[0]! });
   const authority = openGuestIssuer({
     ...options,

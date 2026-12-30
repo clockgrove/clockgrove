@@ -8,6 +8,7 @@ import { sha256Hex } from "@clockgrove/kernel";
 import { base64url, SignJWT } from "jose";
 import { type GuestLedger, type Town, tokenDigest } from "./living-guests.js";
 
+export { type GuestActionStep, openGuestActions } from "./guest-actions.js";
 export {
   DIGEST_HEADER,
   type GuestEnvironment,

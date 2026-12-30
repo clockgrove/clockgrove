@@ -602,7 +602,7 @@ export async function runLocalWorld(
       const installation = createHash("sha256")
         .update(JSON.stringify([pack, artifact.packId, options.seed]))
         .digest("hex");
-      guests = localGuests(path.join(root, installation), {
+      guests = localGuests(path.join(root, "visitors", installation), settings.now, {
         scope,
         spaces,
         policy: visitors,

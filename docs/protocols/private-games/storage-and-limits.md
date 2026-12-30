@@ -29,5 +29,5 @@ resolved pack path, content hash and seed option. Restart with the same
 pack and seed to resume. The shared world's temporary database is independent.
 
 Keep both SQLite databases private. `games.sqlite` holds conversation records and journals for a
-definition. `visitors.sqlite` holds the installation’s guest signing key, ended tokens and town scopes.
+definition. `visitors.sqlite` holds the installation’s guest signing key, ended tokens, town scopes and keyed living action receipts under `visitors/<installation>/`.
 Removing a game directory leaves guest credentials usable in the installation’s living worlds.
