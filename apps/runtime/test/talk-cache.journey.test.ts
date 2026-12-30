@@ -17,7 +17,7 @@ import {
   PERSONAL_DETAILS_RULE,
   PRODUCTION_ALIASES,
 } from "@clockgrove/model-gateway";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 import { actorPreparedResponder } from "../src/actor-model.js";
 import { scriptedJudge } from "./reply-judge.js";
 
@@ -59,7 +59,7 @@ const openrouter = [
 
 it.each(["vercel", "openrouter"] as const)(
   "reuses only Keeper's fixed text and prices cache reads and writes via %s",
-  async (name, { onTestFinished }) => {
+  async (name) => {
     const bodies: string[] = [];
     const records: ModelCallRecord[] = [];
     const server = createServer(async (request, response) => {
