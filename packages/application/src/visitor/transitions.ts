@@ -19,6 +19,7 @@ import {
   type PlaceHalf,
   placeAfter,
   placeBefore,
+  type VisitorMap,
   type VisitorTransition,
   visitorAudience,
   visitorInventory,
@@ -51,9 +52,11 @@ export function witnessedVisit(
     | "no-visitor-map"
     | (Pick<
         VisitorAct,
-        "policy" | "principalId" | "worldMembershipId" | "personaId" | "perception" | "senses"
+        "principalId" | "worldMembershipId" | "personaId" | "perception" | "senses"
       > &
-        Partial<Pick<VisitorAct, "installed" | "current">> & {
+        Partial<Pick<VisitorAct, "current">> & {
+          readonly policy: VisitorMap;
+          readonly installed?: Pick<VisitorAct["installed"], "facts">;
           readonly crossingInventory?: readonly string[];
           readonly sharedPassenger?: boolean;
         }),

@@ -9,6 +9,7 @@ import {
 } from "@clockgrove/domain";
 import {
   actingHolder,
+  burnedExitRequirements,
   commonsVisitorMap,
   decideVisitorAction,
   forbiddenHolds,
@@ -262,24 +263,30 @@ export const movingFamily: VisitorFamily<"moving"> = {
       );
     };
   },
-  offers: ({ exits }) => [
-    ...exits.map(({ name, description }) =>
+  offers: ({ exits, policy, state, things, spaceId }) => {
+    const ways = policy.spaces.find((room) => room.id === spaceId)?.exits;
+    const blocked = burnedExitRequirements(state, ways ?? [], things);
+    return [
+      ...exits
+        .filter(({ name }) => !blocked.has(name))
+        .map(({ name, description }) =>
+          offer(
+            { kind: "move", exit: name },
+            `take the way called ${name}, ${description}`,
+            VISITOR_MOVE,
+            {
+              exit: name,
+            },
+          ),
+        ),
       offer(
-        { kind: "move", exit: name },
-        `take the way called ${name}, ${description}`,
-        VISITOR_MOVE,
-        {
-          exit: name,
-        },
+        { kind: "leave" },
+        "leave this whole world and stop playing in it, which is never just going out of this room",
+        VISITOR_LEAVE,
+        {},
       ),
-    ),
-    offer(
-      { kind: "leave" },
-      "leave this whole world and stop playing in it, which is never just going out of this room",
-      VISITOR_LEAVE,
-      {},
-    ),
-  ],
+    ];
+  },
   reads({ type, payload }, place) {
     const { anchor, world, behavior } = place;
     if (type !== VISITOR_MOVE || anchor === undefined) return {};

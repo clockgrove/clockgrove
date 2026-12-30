@@ -12,6 +12,7 @@ import type { WorldBehaviorPack, WorldState } from "@clockgrove/domain";
 import {
   attendingCalls,
   cognitionTime,
+  commonsVisitorMap,
   DEFAULT_RELATIONSHIP_POLICY,
   type MobilityState,
   type PerceivedCognition,
@@ -33,6 +34,20 @@ import type { VisitorOffer, VisitorScene } from "./offers.js";
 /** What a committed act's perceptions are worked out with, when the world declares perception. */
 export type ActPerception = Omit<WorldCommandPerceptions, "perceptions" | "end">;
 
+declare const projected: unique symbol;
+type ActMap = VisitorMap & {
+  readonly spaces: VisitorMap["spaces"] & { readonly [projected]: true };
+};
+
+export function actMap<P extends VisitorMap>(
+  policy: P,
+  { commons, simulationTime }: WorldState,
+  personaId: WorldPersonaId,
+  spaceId: SpaceId,
+): P & ActMap {
+  return commonsVisitorMap(policy, commons, personaId, simulationTime, spaceId) as P & ActMap;
+}
+
 /**
  * One admitted act on the locked state: who acts, where, on what, and the ways to answer. `run` of
  * every family is passed one, so a family file imports nothing that builds it.
@@ -41,8 +56,8 @@ export interface VisitorAct {
   readonly request: JournalExecuteRequest;
   readonly locked: LockedPartitionState;
   readonly behavior: WorldBehaviorPack;
-  readonly installed: InstalledVisitorPolicy;
-  readonly policy: VisitorMap;
+  readonly installed: InstalledVisitorPolicy & { readonly policy: ActMap };
+  readonly policy: ActMap;
   readonly state: WorldState;
   readonly current: MobilityState;
   readonly senses: VisitorSenses;

@@ -7,7 +7,7 @@ import {
   type WorldBehaviorPolicy,
 } from "@clockgrove/domain";
 import { takesLast, useTakes } from "../amounts.js";
-import { ashUseDenial } from "../ash.js";
+import { ashUseDenial, usableCondition, usableResource } from "../ash.js";
 import { personName, promisedDenial } from "../characters.js";
 import {
   type RecordedUse,
@@ -18,7 +18,7 @@ import {
 import type { VisitorFamily } from "../family.js";
 import { type FedEvent, mealRelief } from "../feeding.js";
 import type { VisitorSenses } from "../knowledge.js";
-import { bodyKind, type CarryingMap, visitorFact } from "../loads.js";
+import { bodyKind, type CarryingMap, usableFact } from "../loads.js";
 import { consentDenial } from "../owning.js";
 import { PLAIN_FEEDS } from "../player-needs.js";
 import type { MobilityState } from "../possessions.js";
@@ -58,7 +58,7 @@ export function decideVisitorTending(
   )
     return refuse("target-unreachable", "Choose a character or an animal here.");
   const who = personName(policy, targetId);
-  const was = target.useCondition;
+  const was = usableCondition(state, target);
   const settled = (
     condition: UseCondition | undefined,
     used: Pick<RecordedUse, "toolCondition" | "toolLost"> = {},
@@ -86,16 +86,18 @@ export function decideVisitorTending(
   const ash = ashUseDenial(state, toolId);
   if (ash) return ash;
   if (use === "show") return settled(was);
-  if (tool.useCondition?.broken || tool.useCondition?.consumed)
+  const condition = usableCondition(state, tool);
+  if (condition?.broken || condition?.consumed)
     return refuse("unusable", "Broken or consumed objects cannot be used.");
   const kind = bodyKind(target);
   // A part an act made of an amount has no facts of its own, only what its kind declares.
-  const amount = amountKind(policy, tool.resource?.kind);
+  const supply = usableResource(state, tool);
+  const amount = amountKind(policy, supply?.kind);
   const says = (fact: "food" | "feeds" | "serves") =>
-    visitorFact(policy, toolId, fact) ?? amount?.[fact];
-  if (amount && tool.resource!.quantity === 0) return refuse("unusable", "There is none left.");
+    usableFact(state, policy, toolId, fact) ?? amount?.[fact];
+  if (amount && supply?.quantity === 0) return refuse("unusable", "There is none left.");
   const toolLost = useTakes(policy, "consume", tool);
-  const consumed = { ...tool.useCondition, consumed: true as const };
+  const consumed = { ...condition, consumed: true as const };
   const usedUp = {
     ...(toolLost && { toolLost }),
     ...((!toolLost || takesLast(tool, toolLost)) && { toolCondition: consumed }),
@@ -104,7 +106,7 @@ export function decideVisitorTending(
   // amount, one is.
   const spent = () =>
     consentDenial(policy, state, visitor, [toolId], { kind: "character", objectId: targetId }) ??
-    visitorUseDenial(policy, state, senses, tool.useCondition, {
+    visitorUseDenial(policy, state, senses, usableCondition(state, tool), {
       targetId: toolId,
       spaceId,
       use: "consume",
@@ -113,7 +115,7 @@ export function decideVisitorTending(
   if (use === "feed") {
     const food = says("food");
     if (typeof food !== "string") return refuse("tool-unsupported", "That is not food.");
-    const eats = visitorFact(policy, kind, "eats");
+    const eats = usableFact(state, policy, kind, "eats");
     if (!Array.isArray(eats) || !eats.includes(food))
       return refuse("declined", `${who} does not eat ${food}.`);
     const feeds = says("feeds");
@@ -137,9 +139,9 @@ export function decideVisitorTending(
     const theirs = consentDenial(policy, state, visitor, [targetId]);
     if (theirs) return theirs;
     if (was?.lead) return refuse("already-led", `${who} is on a lead already.`);
-    if (state.entities.some(({ useCondition }) => useCondition?.lead === toolId))
+    if (state.entities.some((entity) => usableCondition(state, entity)?.lead === toolId))
       return refuse("unusable", "That lead is on another already.");
-    if (visitorFact(policy, kind, "led") !== "comes")
+    if (usableFact(state, policy, kind, "led") !== "comes")
       return refuse("declined", `${who} will not come on a lead.`);
     const promised = promisedDenial(policy, state, targetId);
     if (promised) return refuse("declined", promised);

@@ -26,7 +26,7 @@ import {
 import { deployScope } from "./ci/deployment-authority.mjs";
 import { root } from "./ci/evidence.mjs";
 import { mcpAppsReport, readMcpApps } from "./ci/mcp-apps-deploy.mjs";
-import { factoryDeployment, playerDeployment } from "./ci/media-factory-deploy.mjs";
+import { planFactory, playerDeployment } from "./ci/media-factory-deploy.mjs";
 import { planWorldOffline, summarizePlan } from "./infra-plan.mjs";
 import { readWorld, readWorldEnvironment } from "./world/repository.mjs";
 
@@ -102,7 +102,7 @@ export async function planWorldDeploy({ world: directory, environment }) {
     },
   );
   modelGatewaySecrets(config, secrets, process.env);
-  const factory = factoryDeployment(config, secrets, process.env, root);
+  const factory = await planFactory(config, secrets, process.env, root, world.directory);
   const pack = await assertProvisionableWorld(world.directory);
   const player = playerDeployment(config, secrets, process.env, root, pack.world);
   mediaSearchBindings(config, secrets, process.env, pack.world);

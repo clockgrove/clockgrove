@@ -206,6 +206,8 @@ export async function choices(
   const { ready = [], refused = [] } = judged ?? {};
   return {
     ready: ready.map(played),
+    needs:
+      judged?.needs.map(({ candidate, reason }) => ({ action: played(candidate), reason })) ?? [],
     refused: refused.map(played),
     refusedSenses,
     withheld,

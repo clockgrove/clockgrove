@@ -58,7 +58,7 @@ import { mcpAppsReport, mcpAppVariables, publishMcpApps, readMcpApps } from "./m
 import {
   bindFactory,
   bindPlayerMedia,
-  factoryDeployment,
+  planFactory,
   playerDeployment,
   publishFactoryAssets,
 } from "./media-factory-deploy.mjs";
@@ -1105,11 +1105,11 @@ export async function runDeployment() {
     const pack = await assertProvisionableWorld(world.directory);
     const keyring = artifactKeyring(env.ARTIFACT_KEYRING);
     const search = mediaSearchBindings(config, declarations, env, pack.world);
-    const factory = factoryDeployment(config, declarations, env, root);
+    const factory = await planFactory(config, declarations, env, root, world.directory);
     const gateway = modelGatewaySecrets(config, declarations, env);
     const player = playerDeployment(config, declarations, env, root, pack.world);
     const apps = await readMcpApps(config, world.directory, wrangler);
-    if (player || factory) await assertContainerAccess(config, env.CLOUDFLARE_API_TOKEN);
+    if (player || factory?.container) await assertContainerAccess(config, env.CLOUDFLARE_API_TOKEN);
     const telemetry = telemetrySecrets(env.TELEMETRY_OTLP_ENDPOINT, env.TELEMETRY_OTLP_HEADERS);
     const issuerKeys = trustedIssuerKeys(
       config.authentication.trustedIssuers,

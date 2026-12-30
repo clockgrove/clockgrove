@@ -18,12 +18,14 @@ import { amountActs } from "../../world/amounts.js";
 import {
   amountDecision,
   canCarry,
+  divisibleAmount,
   heldAmounts,
   loosens,
   mostApart,
   partFor,
   type VisitorAmountDecision,
 } from "../amounts.js";
+import { usableResource } from "../ash.js";
 import type { VisitorFamily } from "../family.js";
 import type { VisitorSenses } from "../knowledge.js";
 import { consentDenial } from "../owning.js";
@@ -81,7 +83,7 @@ function makings(
   );
   // Food and water are made into something held that holds them; the rest is a new thing here.
   const into = isBuiltInKind(recipe?.makes.kind ?? "")
-    ? held.find(({ resource }) => resource?.kind === recipe?.makes.kind)
+    ? held.find((thing) => usableResource(current.state, thing)?.kind === recipe?.makes.kind)
     : undefined;
   return { sources: held.filter((entity) => entity !== into), into };
 }
@@ -245,10 +247,10 @@ export function mostVisitorAmount(
     return mostTimes(recipe, sources, into);
   }
   const entity = current.state.entities.find(({ objectId }) => objectId === ask.objectId)!;
-  if (ask.kind === "amount-give") return entity.resource!.quantity;
+  if (ask.kind === "amount-give") return divisibleAmount(entity)!.quantity;
   return visitorInventory(current.possessions, visitor.personaId).includes(entity.objectId)
     ? mostApart(policy, current, visitor.personaId, entity)
-    : entity.resource!.quantity - 1;
+    : divisibleAmount(entity)!.quantity - 1;
 }
 
 declare module "../family.js" {

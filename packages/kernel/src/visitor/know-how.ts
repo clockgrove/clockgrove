@@ -12,6 +12,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import { canonicalBytes } from "../canonical.js";
+import { isAsh } from "./ash.js";
 import { visitorBodySenses } from "./body-senses.js";
 import { ownStart } from "./game-starts.js";
 import { characterSeat } from "./game-turns.js";
@@ -269,7 +270,7 @@ export function decideReading(
   objectId: ObjectId,
 ) {
   if (
-    state.elements?.things[objectId]?.ash ||
+    isAsh(state, objectId) ||
     !visitorBodySenses(policy).includes("sight") ||
     visitorFactRecord(policy, objectId, "writing")?.secret
   )
