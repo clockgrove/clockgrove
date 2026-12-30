@@ -186,8 +186,12 @@ generator with `npm install --global clockgrove create-clockgrove`. The generato
 
 For [text-first worlds](../plugin/skills/make-a-world/references/text.md), the assistant keeps
 a JSON draft and compiles each revision with `clockgrove pack from-text` into a fresh directory
-beside the scaffold's web pack. Only a validated, winnable revision replaces the previous
-choice in Git. The built visitor policy carries the narrator's voice and permitted media,
+beside the scaffold's web pack. The draft’s `time` selects play (default), own or either
+independently of `policy.games`. [Night Market](../plugin/skills/make-a-world/references/night-market.json)
+runs on its own without a game. Tidal Post advances with play and has one game.
+Check visitor play and require a win for every declared game before committing the revision.
+Use the look named in the person’s brief. An explicit `--look` file takes precedence over
+`look.preset` during initialization. The built visitor policy carries the narrator's voice and permitted media,
 also available in `presentation.json`. The pack includes an opening scenario and golden
 reference for `clockgrove pack check`.
 The person approves the look and the estimated project limit separately before either is set.

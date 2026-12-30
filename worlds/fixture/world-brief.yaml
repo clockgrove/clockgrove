@@ -1,6 +1,9 @@
 format: world-brief/1
 name: Fixture lighthouse hall
 pitch: A lighthouse keeper seeks finite food, water and shelter while the weather changes.
+places:
+  - name: Fixture lighthouse hall
+    description: A lighthouse keeper seeks finite food, water and shelter while the weather changes.
 view:
   dimension: 2d
   camera: overhead

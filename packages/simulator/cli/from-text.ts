@@ -69,7 +69,7 @@ export function savePack(out: string, files: Files): void {
 }
 
 async function textSource(value: unknown) {
-  const known = ["id", "policy", "placements", "presentation", "economy", "facts"];
+  const known = ["id", "time", "policy", "placements", "presentation", "economy", "facts"];
   if (
     !record(value) ||
     typeof value.id !== "string" ||
@@ -78,9 +78,9 @@ async function textSource(value: unknown) {
     throw new WorldPackError(
       "invalid-input",
       "--brief",
-      "expected id, policy, placements, presentation and optionally economy and facts",
+      "expected id, policy, placements, presentation and optionally time, economy and facts",
     );
-  const { id, placements, presentation, economy = {}, facts } = value;
+  const { id, time = "play", placements, presentation, economy = {}, facts } = value;
   if (
     !record(economy) ||
     Object.keys(economy).some((key) => !["kinds", "amounts", "shops", "trading"].includes(key)) ||
@@ -115,29 +115,19 @@ async function textSource(value: unknown) {
       "policy.game",
       "Replace game with games[].endings for wins and games[].score.points for points.",
     );
+  const settings = { ...value.policy };
+  // An unpopulated draft list becomes the SDK's omitted games declaration.
+  if (Array.isArray(settings.games) && !settings.games.length) delete settings.games;
   const visitor = {
     livingOnly: true,
     sharedGuests: true,
     maximumPlayers: 1,
-    ...value.policy,
+    ...settings,
     presentation,
   };
   const policy = parseVisitorPolicy(visitor, "policy");
-  const game = policy.games?.[0];
-  if (
-    !policy.livingOnly ||
-    !policy.sharedGuests ||
-    policy.games?.length !== 1 ||
-    !game ||
-    policy.maximumPlayers !== game.players.max ||
-    game.start.on !== (game.players.max === 1 ? "world" : "players") ||
-    !game.score?.points?.length
-  )
-    throw new WorldPackError(
-      "INVALID_POLICY",
-      "policy.games",
-      "Declare one game with games[].endings and games[].score.points. A solo game starts on world, one for several players on players. Set maximumPlayers to its players.max, and keep livingOnly and sharedGuests true.",
-    );
+  if (!policy.livingOnly || !policy.sharedGuests)
+    throw new WorldPackError("INVALID_POLICY", "policy", "Keep livingOnly and sharedGuests true.");
   const places = new Set(policy.spaces.map((space) => space.id));
   if (!record(placements) || Object.keys(placements).length !== policy.entities.length)
     throw new WorldPackError("invalid-input", "placements", "place each entity exactly once");
@@ -233,7 +223,7 @@ async function textSource(value: unknown) {
   const policies = [
     await add("policies/clock.json", "text.clock", {
       type: "clockgrove.clock-policy",
-      time: "play",
+      time,
       epoch: 0n,
       wallEpoch: "2026-01-01T00:00:00.000Z",
       simulationMillisecondsPerWallMillisecond: 1,
@@ -292,7 +282,6 @@ async function textSource(value: unknown) {
     expectedSeedProjectionHash: "0".repeat(64),
   };
   return {
-    gameId: game.id,
     source: { manifest, resources, dependencyArtifacts: [] },
     presentation,
   };
@@ -317,7 +306,7 @@ export const fromText = (check: CommandSpec["run"]): CommandSpec => ({
         process.exit(128 + constants.signals[signal]);
       };
       try {
-        const { gameId, source, presentation } = await textSource(decodeResource(bytes, "--brief"));
+        const { source, presentation } = await textSource(decodeResource(bytes, "--brief"));
         const preview = await previewSeedProjection(source, ports);
         if (!preview.ok) return failed(preview.error);
         source.manifest.expectedSeedProjectionHash = preview.value.actual;
@@ -365,7 +354,6 @@ export const fromText = (check: CommandSpec["run"]): CommandSpec => ({
         writeFiles(staging, files);
         const checked = await check({
           "--pack": staging,
-          "--game": gameId,
           ...(search && { "--search": search }),
         });
         if (checked.status !== "ok") return checked;
