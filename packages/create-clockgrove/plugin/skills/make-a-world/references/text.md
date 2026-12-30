@@ -121,7 +121,8 @@ agreed additions from `image` and `audio`.
 }
 ```
 
-Use one solo [game](https://github.com/clockgrove/clockgrove/blob/main/docs/world-and-play.md#game) starting with the world. The compiler enables guest play, sets
+For a draft built with `clockgrove pack from-text`, declare one solo
+[game](https://github.com/clockgrove/clockgrove/blob/main/docs/world-and-play.md#game) starting with the world. The compiler enables guest play, sets
 `livingOnly` and limits the world to one player. Time advances with play.
 Place each entity by ID. Set the game's space to the entry place. Give each point
 a unique ID, its worth and a condition. It scores once per player. Give each ending
@@ -620,3 +621,24 @@ Use the list to choose and check an act. Reveal a use the player hasn't thought
 of only if they ask for help. Pass the token to `play_games` to check the score
 and ending. Narrate only what this player perceived.
 The web demo runs a separate quest.
+
+## Replay a win with one player or two
+
+Save the winning `result.walkthrough` array in the pack's tests. Replay it after
+an edit with `clockgrove pack walkthrough`, passing the pack directory, game ID
+and saved steps as below. Check that the ending still matches the intended win.
+Keep the solution out of the player's opening description.
+
+For a shared light puzzle, start from the complete [Humming cave pack](https://github.com/clockgrove/clockgrove/tree/main/examples/world-packs/humming-cave).
+From the Clockgrove repository root, compare its two solutions.
+
+```sh
+clockgrove pack walkthrough --pack examples/world-packs/humming-cave --game humming --steps "$(cat examples/world-packs/humming-cave/walkthrough.json)"
+clockgrove pack walkthrough --pack examples/world-packs/humming-cave --game humming --steps "$(cat examples/world-packs/humming-cave/walkthrough-two.json)"
+```
+
+Both walks end at `home`. In the second, player two carries the lantern and
+puts it out at the seep. Player one feels for the stone and uses the handle
+they learned by touch to take it home. Carrying the light gives player two
+no knowledge of that handle. See the [living examples](https://github.com/clockgrove/clockgrove/blob/main/packages/world-toolchain/docs/distribution.md#play-the-living-examples)
+for Bellwater and Expedition, including their two-player solutions.
