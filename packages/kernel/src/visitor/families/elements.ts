@@ -15,6 +15,7 @@ import {
 import { burnedReason, isAsh } from "../ash.js";
 import type { DamageChange } from "../damage.js";
 import type { VisitorFamily } from "../family.js";
+import { knownByFeel } from "../knowledge.js";
 import { visitorDark } from "../light.js";
 import type { VisitorMap } from "../map.js";
 import { burningSupports, consentDenial, fireDenial, visible } from "../owning.js";
@@ -60,7 +61,7 @@ export function decideVisitorElement(
     target &&
     !held.includes(target.objectId) &&
     visitorDark(policy, visitor.spaceId, state, visitor.senses) &&
-    !visitorItemById(policy, target.objectId)?.discoverBy
+    !knownByFeel(visitor, visitorItemById(policy, target.objectId) ?? { id: target.objectId })
   )
     return unknown;
   if (isAsh(state, objectId) || (action.kind === "hold" && target && isAsh(state, target.objectId)))

@@ -16,6 +16,7 @@ import {
   actingHolder,
   decideVisitorReferee,
   decideVisitorRefereeFound,
+  knownByFeel,
   lookAsVisitor,
   type MobilityState,
   type RefereeTransition,
@@ -111,7 +112,7 @@ function candidates({ policy, current, visitor }: Context) {
     const item = visitorItemById(policy, objectId);
     if (!item) return [];
     const view = visitorItem(policy, visitor, item, lit, entity);
-    return view && (visible.has(view.id) || held.has(objectId) || item.discoverBy)
+    return view && (visible.has(view.id) || held.has(objectId) || knownByFeel(visitor, item))
       ? [
           {
             objectId,

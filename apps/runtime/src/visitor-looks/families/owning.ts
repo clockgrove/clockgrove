@@ -1,6 +1,7 @@
 import { claimOn, claimTerm, ownerId, ownerOf, sameOwner, withheldFrom } from "@clockgrove/domain";
 import {
   isSightless,
+  knownByFeel,
   ownerInWords,
   visitorDark,
   visitorHandle,
@@ -9,11 +10,16 @@ import {
   visitorItemById,
 } from "@clockgrove/kernel";
 import { lapseNotice } from "@clockgrove/simulator";
+import { type AwayAccount, readVisitorAway } from "../../visitor-away.js";
 import { actsOf, type LookFamily } from "../family.js";
 
 declare module "../family.js" {
   interface LookFamilies {
     owning: true;
+  }
+  interface LookReads {
+    /** What happened to what is theirs since they last did anything (`play_join`). */
+    visitorAway(): Promise<AwayAccount | undefined>;
   }
   interface LookFields {
     /** Whose each thing in view is, where the world says: a thing left out is nobody's. */
@@ -55,6 +61,7 @@ export const owningLookFamily: LookFamily<"owning"> = {
       ...(mine ? actsOf("own-release", "own-allow", "own-disallow") : []),
     ];
   },
+  reads: { visitorAway: (read) => readVisitorAway(read) },
   looks: [
     {
       order: 55,
@@ -81,7 +88,7 @@ export const owningLookFamily: LookFamily<"owning"> = {
           const seen = item && visitorItem(policy, observer, item, lit);
           // Only a thing they can tell from the rest: not one of a group, nor what the dark hides.
           if (!item || !seen || seen.id !== visitorHandle(policy, item)) return [];
-          if (!lit && !held && !item.discoverBy) return [];
+          if (!lit && !held && !knownByFeel(observer, item)) return [];
           const yours = sameOwner(owner, me);
           const claim = yours ? claimOn(state, "thing", id) : undefined;
           const notice = claim && lapseNotice(claim, seen.name, state.simulationTime);

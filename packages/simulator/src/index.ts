@@ -13,6 +13,7 @@ export {
   type PlotAwayReport,
   type PlotAwayReportInput,
   plotAwayReport,
+  reportTime,
 } from "./away-report.js";
 export { decodeCanonicalBytes } from "./canonical-decode.js";
 export type { CaveEvent } from "./cave.js";

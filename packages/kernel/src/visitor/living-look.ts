@@ -84,9 +84,11 @@ export function livingLook(read: Read): LivingScene {
   const touched =
     !visible && senses.includes("touch")
       ? new Set(
-          observer.senses.discoveries.flatMap((find) =>
-            find.touch && find.personaId === observer.personaId ? [find.objectId] : [],
-          ),
+          observer.senses.discoveries
+            .flatMap((find) =>
+              find.touch && find.personaId === observer.personaId ? [find.objectId] : [],
+            )
+            .concat(observer.senses.felt ?? []),
         )
       : undefined;
   const tactilePolicy =

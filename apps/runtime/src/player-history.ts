@@ -5,7 +5,14 @@ import type { RuntimeScope } from "./types.js";
 
 export type HistoryRequest =
   | { assists: boolean | "read" }
-  | { save: { id: string; kind: string; outcome: Record<string, unknown> } }
+  | {
+      save: {
+        id: string;
+        kind: string;
+        operands: Record<string, unknown> | undefined;
+        outcome: Record<string, unknown>;
+      };
+    }
   | { refusalId: string }
   | { recent: number; beforeAct?: string }
   | { last: true };
@@ -34,7 +41,7 @@ export async function playerHistory(
       };
     const destination = [scope.worldId, scope.timelineId];
     if ("save" in request) {
-      const { id, kind, outcome } = request.save;
+      const { id, kind, operands, outcome } = request.save;
       await client.query(
         `INSERT INTO clockgrove.player_history
          (tenant_id,world_id,timeline_id,principal_id,act_id,partition_id,through_sequence,summary)
@@ -45,7 +52,7 @@ export async function playerHistory(
           id,
           position.partitionId,
           position.sequence.toString(),
-          JSON.stringify({ kind, outcome }),
+          JSON.stringify({ kind, operands, outcome }),
         ],
       );
       return { recorded: true };
@@ -69,7 +76,7 @@ export async function playerHistory(
     );
     const acts = rows as {
       act_id: string;
-      summary: { kind: string; outcome: { status: string } };
+      summary: { kind: string; operands?: object; outcome: { status: string } };
       partition_id: string;
       through_sequence: string;
     }[];

@@ -1,7 +1,7 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import type { WorldEntity } from "@clockgrove/domain";
 import { sightInLight } from "./body-senses.js";
-import { seenHidden, shownLit, type VisitorObserver } from "./knowledge.js";
+import { knownByFeel, seenHidden, shownLit, type VisitorObserver } from "./knowledge.js";
 import type { VisitorMap } from "./map.js";
 import { indexedSpaces } from "./rooms.js";
 import { op, visit } from "./steps.js";
@@ -342,7 +342,9 @@ export function identifiableItem(
   const view = item && visitorItem(policy, visitor, item, lit, entity);
   // In the light a group hides which of its things is which; in the dark only what is carried or
   // found by touch or ear can be named.
-  return item && view?.id === visitorHandle(policy, item) && (lit || held || item.discoverBy)
+  return item &&
+    view?.id === visitorHandle(policy, item) &&
+    (lit || held || knownByFeel(visitor, item))
     ? { ...view, item }
     : undefined;
 }

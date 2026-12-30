@@ -3,6 +3,7 @@ import {
   carriedAlong,
   characterHolder,
   type Holder,
+  hasCharacter,
   isBuiltInKind,
   isCharacter,
   type Lift,
@@ -277,6 +278,8 @@ function exceedsCeiling(
   if (entity.spaceId !== updated.spaceId) return ceiling !== "world";
   return (
     ceiling === "anchored" &&
+    // A resident who can hold things still walks about their own room.
+    !hasCharacter(entity) &&
     (updated.containment?.containerId !== entity.containment?.containerId ||
       updated.pose.frameId !== entity.pose.frameId ||
       updated.pose.frameVersion !== entity.pose.frameVersion ||

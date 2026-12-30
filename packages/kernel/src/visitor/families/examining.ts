@@ -7,6 +7,7 @@ import type { VisitorFamily } from "../family.js";
 import { forceMarks, holdsFast, livingDoor, thingFasteningHold } from "../fastenings.js";
 import { describePrints } from "../footprints.js";
 import { examinedWriting } from "../know-how.js";
+import { knownByFeel } from "../knowledge.js";
 import type { Examined } from "../lift-readings.js";
 import { burningSpaces, visitorDark, visitorRoomSight } from "../light.js";
 import { type CarryingMap, VISITOR_BODY_KIND } from "../loads.js";
@@ -289,7 +290,7 @@ export function examineThing(
       held === objectId && holder.kind === "persona" && holder.personaId === visitor.personaId,
   );
   // In the dark only what is in hand, or was found by touch or ear, can be told from the rest.
-  if (!thing || !view || !(lit || inHand || item.discoverBy)) return unknown;
+  if (!thing || !view || !(lit || inHand || knownByFeel(visitor, item))) return unknown;
   const senses = selected(sensesReaching(policy, thing, lit), sense);
   if (senses.length) sensed?.thing(objectId);
   const sounds = soundsAt(policy, current.state, visitor, senses, objectId, sensed?.sound);

@@ -228,7 +228,9 @@ function look(
     if (
       seen.carriedOpenly
         ? items.itemsOf(id)[0]?.discoverBy
-        : seen.loose && !seen.held && (!sightless || discovered(visitor, id))
+        : seen.loose &&
+          !seen.held &&
+          (!sightless || discovered(visitor, id) || visitor?.senses.felt?.some((one) => one === id))
     )
       local.set(id, seen.entity);
   const named = (view: { name: string; article?: string }) =>

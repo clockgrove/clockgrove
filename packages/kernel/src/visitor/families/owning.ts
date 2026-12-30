@@ -17,7 +17,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import type { VisitorFamily } from "../family.js";
-import type { VisitorSenses } from "../knowledge.js";
+import { knownByFeel, type VisitorSenses } from "../knowledge.js";
 import { visitorDark } from "../light.js";
 import { capital, thingName } from "../loads.js";
 import type { VisitorMap } from "../map.js";
@@ -82,7 +82,7 @@ export function decideVisitorOwning(
       (thing.lifecycle && thing.lifecycle.status !== "active") ||
       (holder && !held) ||
       isBorne(state, objectId) ||
-      (!held && !item.discoverBy && visitorDark(policy, spaceId, state, senses)) ||
+      (!held && !knownByFeel(visitor, item) && visitorDark(policy, spaceId, state, senses)) ||
       (thing.containment?.containerId &&
         !visitorInView(policy, { state, possessions }, visitor, spaceId)?.has(objectId))
     )

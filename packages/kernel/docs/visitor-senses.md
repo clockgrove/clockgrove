@@ -20,6 +20,8 @@ Private `light-seen` evidence fixes the witnesses for recovery. A physical
 placement without an attributed persona names no doer.
 
 Listening, touching, smelling and tasting find local things marked with the matching `discoverBy`.
+In the dark, touching also finds every loose ordinary thing in the room, though no people. What the hands found
+(`felt`) can be named and used until the visitor leaves the room or someone moves it.
 Living looks suggest a search when it would find something, and listening also
 when a standing sound is audible. An authored refusal goes in `may.refused`
 without the reason or any hidden identity. Trying it gives the sentence.

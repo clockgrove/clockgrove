@@ -1,7 +1,7 @@
 import { GUEST_JOIN_ROUTE, GUEST_PATH } from "../guest-shared.js";
 import { gameGoals } from "./game-goals.js";
 import type { GuestToolContext } from "./registry.js";
-import { FILE_WORDS, message, text } from "./schema.js";
+import { FILE_WORDS, type Fields, message, text } from "./schema.js";
 import { defineSharedTool, type SharedPlay, SharedRefusal, sharedScope } from "./shared-play.js";
 
 /**
@@ -59,6 +59,11 @@ export async function join(
     const playing = await gameGoals(shared.observe, token, scope);
     const question = message(look.condition)?.harmQuestion;
     const { opening, ...unread } = await perceptions(token, scope, undefined, { entering: true });
+    // Someone new has nothing here yet. A return stands even when its account cannot be read.
+    const back: Fields =
+      existing === undefined && !member
+        ? {}
+        : await shared.observe("/v1/runtime/visitors/away", token, scope).catch((): Fields => ({}));
     return {
       ...(opening !== undefined && { opening }),
       token,
@@ -77,6 +82,7 @@ export async function join(
       suggestions: placeActions(look.place.id),
       look,
       ...unread,
+      ...(message(back.away) && { away: back.away }),
     };
   } catch (error) {
     if (error instanceof SharedRefusal) throw new SharedRefusal({ ...error.body, token });

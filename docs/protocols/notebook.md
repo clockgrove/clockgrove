@@ -60,7 +60,7 @@ that, and `about` with the place's id still finds them all.
 - Word of an order they gave, from whoever brings it.
 - What their own acts told them: a place they came into, a close look, a find, a listen, a character's answer or its no.
 
-Their own words and deeds are not entries. Neither is anything from before they joined, while they were gone, out
+Their own words and deeds are not entries. `play_notebook` gives the player's own acts and refusals beside them, as `acts`. Neither is anything from before they joined, while they were gone, out
 of their reach or in another's ear. A private Talk session is not part of the world, so it isn't here either.
 
 ## Where it is kept
