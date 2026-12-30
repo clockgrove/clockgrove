@@ -874,11 +874,11 @@ describe("regard", () => {
     expect([warned("bo"), warned("ada"), warned("cy")]).toEqual(["ada", "bo", "bo"]);
   });
 
-  it("fetches the friend elsewhere who trusts the caller most while afraid", () => {
-    const edge = (fromActorId: string, magnitude: number) =>
+  it("fetches the friend elsewhere the frightened caller trusts most", () => {
+    const edge = (toActorId: string, magnitude: number, fromActorId = "smith") =>
       ({
         fromActorId,
-        toActorId: "smith",
+        toActorId,
         magnitude,
         type: "trust",
         simulationTime: 100,
@@ -893,12 +893,27 @@ describe("regard", () => {
       away: new Set(["porter", "baker"]),
       quiet: new Set<string>(),
     };
-    expect(deedChoices(input)).toEqual({ guard: false, fetchId: "baker", words: [] });
-    expect(deedChoices({ ...input, relationships: [edge("porter", 4999)] })).toEqual({
-      guard: false,
-      words: [],
-    });
-    expect(deedChoices({ ...input, at: 100 + WEEK })).toEqual({ guard: false, words: [] });
+    const none = { guard: false, words: [] };
+    expect(deedChoices(input)).toEqual({ ...none, fetchId: "baker" });
+    const reverse = [edge("smith", 9000, "baker"), edge("smith", 1000, "porter")];
+    expect(deedChoices({ ...input, relationships: [...reverse, edge("baker", 4999)] })).toEqual(
+      none,
+    );
+    expect(
+      deedChoices({
+        ...input,
+        relationships: [...reverse, edge("porter", 5000)],
+      }),
+    ).toEqual({ ...none, fetchId: "porter" });
+    const initialTrust = new Map([["smith", new Map([["porter", 7000]])]]);
+    expect(
+      deedChoices({
+        ...input,
+        policy: { ...input.policy, initialTrust },
+        relationships: [edge("baker", 6000)],
+      }),
+    ).toEqual({ ...none, fetchId: "porter" });
+    expect(deedChoices({ ...input, at: 100 + WEEK })).toEqual(none);
   });
 
   it("fades by world time however often it is asked, or holds, as the pack says", () => {
