@@ -39,7 +39,7 @@ it("previews Chart gallery and a text world with drawing, sound and capped paint
     if (!key) expect(guide.split("\n")).toContain(command);
     return promisify(execFile)("npx", ["clockgrove", "media", ...args], {
       cwd,
-      env: { PATH: process.env.PATH, HOME: cwd, ...registry, AI_GATEWAY_API_KEY: key },
+      env: { PATH: process.env.PATH, HOME: cwd, TMPDIR: cwd, ...registry, AI_GATEWAY_API_KEY: key },
       encoding: "utf8",
     });
   }
@@ -51,7 +51,7 @@ it("previews Chart gallery and a text world with drawing, sound and capped paint
   await promisify(execFile)(
     "npx",
     ["clockgrove", "pack", "from-text", "--brief", "draft.json", "--out", "text-pack"],
-    { cwd, env: { PATH: process.env.PATH, HOME: cwd, ...registry } },
+    { cwd, env: { PATH: process.env.PATH, HOME: cwd, TMPDIR: cwd, ...registry } },
   );
   const textPack = ["--pack", "text-pack", "--out"];
   const draw = await run(["draw", "Brass roller", ...textPack, "roller.png"], "unused");

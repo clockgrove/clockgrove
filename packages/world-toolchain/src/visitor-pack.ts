@@ -1,3 +1,5 @@
+import type { WorldBehaviorPolicy, WorldState } from "../../domain/src/index.js";
+import type { CarryingMap } from "../../kernel/src/visitor/loads.js";
 import { secretElementsOf } from "../../kernel/src/visitor/loads.js";
 import { behaviorPackOf, seededPack } from "../../simulator/src/genesis.js";
 import {
@@ -7,7 +9,13 @@ import {
 } from "../../world-pack-sdk/src/index.js";
 import { seedPack } from "./play-world.js";
 
-export async function visitorPack(directory: string) {
+export async function visitorPack(directory: string): Promise<{
+  state: WorldState;
+  environment: WorldBehaviorPolicy["environment"];
+  policy: ReturnType<typeof parseVisitorPolicy> &
+    CarryingMap &
+    Pick<WorldBehaviorPolicy, "ecology" | "lifecycle">;
+}> {
   const result = await seedPack(directory);
   if (!result.ok) throw new Error(result.error.message);
   const { source, seed } = result;
