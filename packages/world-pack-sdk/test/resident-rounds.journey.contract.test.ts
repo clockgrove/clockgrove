@@ -319,7 +319,7 @@ it("reads a strike with a declared tool on a resident round", () => {
   expect(
     parseVisitorPolicy({
       ...policy,
-      game: { harm: true },
+      harm: true,
       playerNeeds: { harmSteps: { blow: 1500 } },
       residentRounds: rounds,
     }).residentRounds,
@@ -332,7 +332,7 @@ it("requires resident harm permission to name a resident as a strike target", ()
   const read = (residents: boolean) =>
     parseVisitorPolicy({
       ...policy,
-      game: { harm: true },
+      harm: true,
       playerNeeds: { harmSteps: { blow: 1500, residents } },
       residentRounds,
     });

@@ -22,8 +22,8 @@ function healthLoss(value: unknown, path: string) {
 }
 
 export function readHarmSteps(value: unknown, path: string, { policy }: PolicyReading): HarmSteps {
-  if (!policy.livingOnly || !policy.game?.harm)
-    fail(code, path, "harm steps require livingOnly and game.harm");
+  if (!policy.livingOnly || !policy.harm)
+    fail(code, path, "harm steps require livingOnly and harm");
   const row = exact(value, [], [...causes, "battles", "residents"], path, code);
   const steps: Partial<Record<Cause, number>> = {};
   for (const cause of causes)

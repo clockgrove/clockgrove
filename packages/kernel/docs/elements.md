@@ -31,7 +31,7 @@ mass lost and any spilled contents. The caller owns placement, authorization and
 ## Living worlds
 
 Genesis compiles manifest facts and element classes for non-character objects. The visitor
-policy's explicit `game.fire` enables combustion. The physical header keeps the resulting
+policy's explicit `fire` enables combustion. The physical header keeps the resulting
 rules, current readings, last integrated time and decision interval. Live places and PostgreSQL
 include the next exposure in the earliest wake even without actor schedules. A timed load includes those things and their
 containers. At each deadline, after weather and before decisions, a single `elements.changed`

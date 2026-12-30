@@ -15,7 +15,7 @@ it("raises a frame with four after a refused lift and an unsupported fall", asyn
   const world = await living(
     await chairSource(
       {
-        visitors: { maximum: 3 },
+        maximumPlayers: 3,
         structure: [
           { id: footing, part: "floor", bears: 20000 },
           { id: post, part: "post", restsOn: [footing], bears: 10000, build },

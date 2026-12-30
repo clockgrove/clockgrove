@@ -27,7 +27,7 @@ harm or death.
 
 ## Danger and recovery declarations
 
-With `game.harm` set to true, the SDK accepts either or both of these fields in
+With `harm` set to true, the SDK accepts either or both of these fields in
 `playerNeeds`. See [visitor care](../../../docs/protocols/visitor-anchors.md) for warnings and confirmation.
 
 ```json
@@ -79,7 +79,7 @@ nor changes a body.
 ```json
 {
   "livingOnly": true,
-  "game": { "harm": true },
+  "harm": true,
   "playerNeeds": {
     "harmSteps": {
       "blow": 500,

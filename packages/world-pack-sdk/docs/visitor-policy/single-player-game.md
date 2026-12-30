@@ -206,50 +206,9 @@ positive, `lasts` at most `every`). Rain takes the prints soft ground keeps.
 
 ## Fastenings
 
-A living world lists `fastenings` directly on the visitor policy. Set `word` to a word or phrase to open it by speaking aloud. Only a living fastening with a word can also take `allowWhisper: true`. Private games also use this list unless they specify their own list under `game`. See [living fastenings](../../../kernel/docs/fastenings.md).
-
-An ordinary game can list `fastenings`: what holds a door, a passage, a
-container's lid, or a thing to another thing. The simulator's
-[private games](../../../simulator/docs/private-game.md#fastenings) play them.
-
-```json
-[
-  {
-    "id": "blue-door",
-    "kind": "lock",
-    "on": { "spaceId": "hall", "exit": "north" },
-    "keyId": "hammer",
-    "withstands": 60
-  },
-  { "id": "chair-chain", "kind": "chain", "on": { "entityId": "chair" }, "to": "desk", "withstands": 50 }
-]
-```
-
-- `id` is distinct. `kind` is `lock`, `latch`, `bar`, `wedge`, `chain` or `nail`.
-- `on` is an exit, `{ spaceId, exit }`, or a listed entity, `{ entityId }`. An exit
-  fastens its door: the exit and its return, paired as a remembered passage is: the
-  exit's `reverse`, else the exit back that names it as its `reverse`, else the only
-  way back when no other way joins the two places. One door, or one thing, carries at
-  most one fastening.
-- `to` names the entity a thing is held to, by a `chain`, `nail` or `lock`. A
-  `chain` or `nail` needs it; without `to`, a thing's fastening shuts its lid: a
-  container stands shut while it is fastened and open once it is opened or broken,
-  whatever its archetype's `container.open` says.
-- In living worlds `alternateKeys` lists distinct additional entity ids beside `keyId`.
-  Any one carried key suffices, with the primary key checked first, then list order.
-- `keyId` names the entity whose carrying opens and fastens it, and `word`
-  (one line, at most 64 characters, matched ignoring case and spacing) the word
-  that does. Either works from both sides. A fastening with neither opens by hand
-  only from its `on.spaceId` side, its inside.
-- `withstands` is the force it stands before it breaks, a positive integer in
-  kilogram-force.
-- `fastened` is `false` for one that starts open; the default is `true`.
-- `sealed: true` means only its key opens it: it needs `keyId`, takes no `word`,
-  and no force breaks it. Seal a fastening to close a route you did not write:
-  [`pack winnability`](../../../simulator/docs/private-game.md#routes-traps-and-seals)
-  lists each route the seal closes.
-
-Faults refuse the pack with `INVALID_POLICY` at the field.
+An ordinary game uses the visitor policy's [fastenings](objects.md#fastenings)
+unless you list `fastenings` inside `game`. That list accepts the same fields
+except `alternateKeys` and `allowWhisper`. See [private games](../../../simulator/docs/private-game.md#fastenings).
 
 A character can also hold know-how from before the game in `knows`, each entry
 naming a `knowHow` id of this game and how the character came by it (`cause`:
@@ -261,116 +220,16 @@ naming a `knowHow` id of this game and how the character came by it (`cause`:
 An ordinary game can list a `structure`: up to 64 parts of a building that hold each
 other up. The simulator's [structures](../../../simulator/docs/structures.md) settle them.
 
-```json
-[
-  { "id": "post", "part": "post", "bears": 400000 },
-  { "id": "beam", "part": "beam", "bears": 400000, "restsOn": ["post"] },
-  { "id": "door", "part": "door", "bears": 100000, "joinedTo": ["beam"] }
-]
-```
-
-- `id` is a listed entity, at most once. `part` is `post`, `beam`, `panel`, `floor` or `door`.
-- `restsOn` lists the parts that carry its weight, and `joinedTo` the parts it hangs
-  from; each names another part of the structure, at most once. No part may hold itself
-  up through others.
-- `bears` is the load in grams it bears on top of its own `mass` fact, a nonnegative
-  integer.
-
-In a living world, add `"build": { "site": "yard", "interior": "barn" }` to
-each part that starts loose. Both are listed spaces. The interior must differ
-from the site and the entry space. Give it ordinary ways in and out. A grounded
-part can serve as a footing, a post rests on it, a beam rests on posts and
-floorboards rest on the beam. Set the beam's `people` fact to 4 for a four-person
-lift. See [placing parts](../../../kernel/docs/breakage.md#placing-parts).
-
-Faults refuse the pack with `INVALID_POLICY` at the field.
+Use the [structure fields](objects.md#structures) for each part.
 
 ## Know-how
 
-People grow by what they learn, never by levels. A world or an ordinary game can list 1
-to 16 kinds of `knowHow`. Each has a distinct `id`, a `name` of at most 500
-characters, and `opens`: one or more `{ "use", "targetId" }` pairs naming a
-use of a thing that only someone with this know-how can perform. The pack's
-`toolUses`, `targetUses` and `visitorUses` still decide whether the use exists
-at all. A use two kinds open takes both, and a referee's mark takes what a
-strike on its target takes. Optional `readIn` lists the things a visitor can read it in, here or held, and
-optional `workedOutBy` is an event, written like a point's `when`, that teaches
-it to whoever does it. Living worlds accept the targeted use below or
-`"workedOutBy": { "kind": "act", "act": "pickup" }` for a successful act by
-its length key or action kind, such as `move`, `pickup` or `eat`. The engine rejects
-unknown names. Requesting a group wait counts as `wait` when accepted, even
-while others decide. Giving permission alone teaches nothing about waiting. A request
-to a character counts as `ask` for the visitor. The requested act belongs to the character.
-
-Set `oneLessonPerRead: true` on a living entity to teach each reader only the first
-unknown lesson in declaration order per reading. Otherwise reading teaches all available lessons.
-
-Use `"workedOutBy": { "kind": "sound-stopped", "soundId": "hum" }` or
-`sound-returned` for a standing sound. The actor must hear that change.
-The lesson names the change kind without identifying the sound's origin.
-
-Living lessons keep their first `source` in `look.knowHow`. Teaching defaults
-to `told` or can be `shown` (requires light). Reading gives `read` and practice
-gives `worked-out`. The `by` field names the teacher, reading material or act
-and any known target. Starting knowledge has no inferred source.
-The actor's answer lists newly `learned` lesson IDs.
-
-In a living world, `readsScript` teaches the matching `script` phrase on any
-thing. The visitor body's `reads` still lists scripts everyone knows.
-Put `script` “harbour hand” and the `writing` on the chair. Keep labels,
-descriptions and media free of the answer. A lesson like this teaches the script.
-
-```json
-{ "id": "cipher", "name": "harbour hand", "opens": [], "readsScript": "harbour hand", "readIn": ["beacon.desk"] }
-```
-
-Examining the chair with sight and literacy or using `read` remembers the
-message automatically. Use its id from `look.knowHow` with `teach` to pass
-on the words. The listener sees the `writing` with source `told` and gains
-no ability to read the script. The first source stays with the lesson.
-
-Optionally name the message with a separate lesson such as
-`{ "id": "note", "name": "the chair inscription", "opens": [], "writingIn": "beacon.chair" }`.
-Both lesson forms allow empty `opens` and track sources.
-
-Optional `knownBy` lists the characters who
-know it when a living world begins. To give a character an origin for that knowledge,
-use `"learnedBy": [{"actorId": "beacon.pilot", "cause": "read"}]` on the lesson.
-Choose `taught`, `read` or `worked-out`. Name each character once across both lists.
-The origin describes earlier learning without implying a particular teacher or book. [People](../../../domain/docs/people.md) says how it is taught there.
-
-```json
-{
-  "id": "simple-locks",
-  "name": "picking a simple lock",
-  "opens": [{ "use": "open", "targetId": "beacon.desk" }],
-  "readIn": ["beacon.chest"],
-  "workedOutBy": { "kind": "use", "use": "pry", "targetId": "beacon.chest" }
-}
-```
-
-Know-how is held or not, with the cause that gave it: taught, read, or worked
-out by doing. Doing a thing again, or any number of times, adds nothing. No
-attribute or know-how can be bought: a purchase grants only a thing
-([usage events](../../../../docs/protocols/usage.md#purchase-grants)).
+An ordinary game accepts 1 to 16 kinds of `knowHow`. Give each a distinct
+`id`, a `name` of at most 500 characters and one or more uses in `opens`
+as in [living lessons](people.md#know-how). Optional `readIn` lists things
+to learn from. Optional `workedOutBy` takes an event like a point's `when`.
 
 ## Tiredness
-
-A living world takes `"tiredness": { "limit": 3, "restMs": 3600000 }`. Each act of work needs
-`restMs` more [world milliseconds](../../../../docs/world-and-play.md#time) of rest, at most a week, and
-none may bring anyone past `limit` acts ([people](../../../domain/docs/people.md#tiredness)).
-Add `"warm": ["beacon.hall"]` to clear outstanding work on an approved
-play-clock wait there. Add `"easeOnEat": true` to subtract one `restMs` per
-food serving. The eater gets relief through care, consuming food with a tool,
-or being fed. A consume target counts as food by resource kind, food fact or
-edible amount kind. Drinking gives no such relief. A pack enabling this rule
-must provide a way to eat.
-
-On a play clock, explicit `rest` reports “Nothing here tires you.” without
-`tiredness` or “You are not tired.” at zero. Neither advances time unless
-the player requests a timed break with `playerNeeds` enabled. That break
-still passes time for care and returns the explanation in `restReason`.
-Ordinary waits and sleep remain available regardless of fatigue.
 
 An ordinary game can turn on tiredness with `"tiredness": { "limit": 3 }`, a
 limit from 1 to 8, and optional `warm`, a list of places of this policy where

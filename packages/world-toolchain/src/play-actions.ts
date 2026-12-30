@@ -481,7 +481,7 @@ export async function* choices(
     if (!space) continue;
     const needs = bodyOf(player)?.needs;
     if (needs?.diedBy) continue;
-    if (needs?.health === 0 && policy.game?.harm) yield [{ player, kind: "fatal" }];
+    if (needs?.health === 0 && policy.harm) yield [{ player, kind: "fatal" }];
     const offers = scope.needed ? await menu(player) : [];
     if (!offers) {
       yield "visitor menu unavailable";

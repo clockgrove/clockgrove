@@ -50,7 +50,7 @@ export interface PlayerConsent {
 
 export function applyPlayerCare(
   state: WorldState,
-  map: Pick<VisitorMap, "playerNeeds"> & { readonly game?: { readonly harm?: true } },
+  map: Pick<VisitorMap, "playerNeeds" | "harm">,
   actor: VisitorIdentity,
   target: VisitorIdentity,
   action: PlayerCare,
@@ -88,7 +88,7 @@ export function applyPlayerCare(
     } as const;
   }
   if (
-    !map.game?.harm ||
+    !map.harm ||
     !consent ||
     visitorKey(consent.player) !== visitorKey(body) ||
     !consent.agreed.includes("harm")

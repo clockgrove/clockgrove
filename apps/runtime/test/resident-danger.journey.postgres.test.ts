@@ -20,7 +20,8 @@ it("warns residents and animals in their own rooms and harms those who stay", as
       steadyWeather: true,
       policy: {
         livingOnly: true,
-        game: { harm: true, visitors: { maximum: 4 } },
+        harm: true,
+        maximumPlayers: 4,
         playerNeeds: {
           dangers: ["beacon.hall", "beacon.gallery"].map((spaceId, i) => ({
             spaceId,

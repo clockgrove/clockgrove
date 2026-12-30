@@ -92,7 +92,7 @@ async function soundingWorld() {
   });
   return editVisitorPolicy(source, (policy) => ({
     ...policy,
-    game: { fire: true },
+    fire: true,
     mobility: {
       ...policy.mobility,
       archetypes: [...policy.mobility!.archetypes, { id: "beacon.glass-kind", mobility: "world" }],

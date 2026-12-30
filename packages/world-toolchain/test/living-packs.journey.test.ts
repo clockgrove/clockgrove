@@ -110,7 +110,7 @@ it("proves and replays the shortest living retrievals within the CLI heap", asyn
         cave,
         await editVisitorPolicy(fire, (policy) => ({
           ...policy,
-          game: { fire: true },
+          fire: true,
           entities: [
             ...policy.entities,
             { id: subject, name: "torch", description: "A burning torch." },

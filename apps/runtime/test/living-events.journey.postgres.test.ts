@@ -12,7 +12,7 @@ it("follows only the player's items and endings across disconnects", { timeout: 
   const town = await (await guestWorlds(onTestFinished))("events", true, undefined, {
     time: "either",
     policy: ({ entities }) => ({
-      game: { fire: true },
+      fire: true,
       actLengths: { pickup: 0, light: 0, move: 0 },
       entities: entities.map((item) =>
         item.id === "beacon.hammer" ? { ...item, light: true } : item,
@@ -184,7 +184,7 @@ it("replays a personal ending once in a world with separate places", async ({ on
       ],
     },
     policy: {
-      game: { fire: true },
+      fire: true,
       standingSounds: [
         {
           id: "tick",

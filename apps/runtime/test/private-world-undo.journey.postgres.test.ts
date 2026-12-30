@@ -510,7 +510,7 @@ it("brings back a player who died, and all that ended with them", async ({ onTes
       delete policy.games;
       Object.assign(policy, {
         ...{ playerNeeds: {}, carrying: true },
-        game: { harm: true },
+        harm: true,
       });
     },
     facts: [fact("mass", 20_000), fact("people", 2), fact("size", "two-person")],

@@ -104,15 +104,13 @@ it("plays the whole at once", async ({ onTestFinished }) => {
           withstands: 60,
         },
       ],
-      game: {
-        fire: true,
-        harm: true,
-        visitors: { maximum: 4 },
-        structure: [
-          { id: desk, part: "post", bears: 20000 },
-          { id: chest, part: "panel", restsOn: [desk], bears: 3000 },
-        ],
-      },
+      fire: true,
+      harm: true,
+      maximumPlayers: 4,
+      structure: [
+        { id: desk, part: "post", bears: 20000 },
+        { id: chest, part: "panel", restsOn: [desk], bears: 3000 },
+      ],
       games: [
         {
           id: "salvage",

@@ -15,7 +15,7 @@ import { editVisitorPolicy } from "../../simulator/test/fixtures/winnability.js"
 import { living } from "./living-lighthouse.js";
 
 it("plays the chair witness inputs, then makes the pieces available to mend a desk", async () => {
-  const world = await living(await chairSource({ visitors: { maximum: 2 } }));
+  const world = await living(await chairSource({ maximumPlayers: 2 }));
   await world.join("ada");
   await world.join("bo");
   for (const action of chairInputs) {
@@ -214,7 +214,7 @@ it.each(["lift", "standing lift", "ask", "strike"])(
     const world = await living(
       await chairSource(
         {
-          visitors: { maximum: 2 },
+          maximumPlayers: 2,
           structure: [
             { id: larder, part: "post", bears: 100000 },
             { id: objectId, part: "post", restsOn: [larder], bears: 30000 },
@@ -317,7 +317,7 @@ async function atGalleryDoor() {
   const objectId = "beacon.hammer";
   const world = await living(
     await chairSource({
-      visitors: { maximum: 2 },
+      maximumPlayers: 2,
       structure: [
         { id: "beacon.chair", part: "post", bears: 30000 },
         { id: objectId, part: "panel", restsOn: ["beacon.chair"], bears: 0 },

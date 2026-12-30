@@ -26,16 +26,14 @@ it("warns before a spoken strike and ignition and tells witnesses what the fire 
     policy: ({ entities }) => ({
       livingOnly: true,
       entities: entities.map((item) => (item.id === hammer ? { ...item, light: true } : item)),
-      game: {
-        fire: true,
-        structure: [
-          { id: glass, part: "post", bears: 30000 },
-          { id: chair, part: "panel", restsOn: [glass], bears: 0 },
-          { id: axe, part: "post", bears: 30000 },
-          { id: desk, part: "post", restsOn: [axe], bears: 30000 },
-          { id: chest, part: "panel", restsOn: [desk], bears: 0 },
-        ],
-      },
+      fire: true,
+      structure: [
+        { id: glass, part: "post", bears: 30000 },
+        { id: chair, part: "panel", restsOn: [glass], bears: 0 },
+        { id: axe, part: "post", bears: 30000 },
+        { id: desk, part: "post", restsOn: [axe], bears: 30000 },
+        { id: chest, part: "panel", restsOn: [desk], bears: 0 },
+      ],
     }),
     elementClasses: [{ material: "oak", class: "wood", status: "confirmed" }],
     facts: [

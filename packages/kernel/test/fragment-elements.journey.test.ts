@@ -61,7 +61,7 @@ async function start(heat: string, rain = false) {
   const elements = initialWorldElements(
     {
       entities: policy.entities,
-      game: { fire: true },
+      fire: true,
       elementClasses: [{ material: "wood", class: "wood" }],
       facts: [
         ...facts,

@@ -2084,7 +2084,9 @@ export function createPrivateGameWorld(
   if (!entrance.ok) throw new Error(entrance.reason);
   const firstPlace = entrance.spaceId;
   const elementsOf =
-    policy.game?.cave || policy.game?.expedition ? undefined : elementRules(policy, bodies);
+    policy.game?.cave || policy.game?.expedition
+      ? undefined
+      : elementRules({ ...policy, fire: policy.game?.fire }, bodies);
   const bodySensed = bodySenses(policy);
   // Kernel transitions replace state, so prior turns can share unchanged entities.
   const origin: Turn = {

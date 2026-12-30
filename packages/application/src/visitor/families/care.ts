@@ -622,7 +622,7 @@ export const careFamily: VisitorFamily<"care"> = {
                 : recovery
                   ? { setback: recovery.setback }
                   : {},
-            ...("agree" in action && { game: { harm: true } }),
+            ...("agree" in action && { harm: true }),
           },
           visitorOf(event.attribution),
           action,

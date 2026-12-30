@@ -122,7 +122,7 @@ it("explains living paths and their consequences", async () => {
           ],
         }),
         ...(danger && {
-          game: { harm: true },
+          harm: true,
           actLengths: { care: 1, move: 1000 },
           playerNeeds: {
             dangers: [hall, gallery].map((spaceId) => ({

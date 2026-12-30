@@ -64,7 +64,6 @@ const policy = {
   entities: ["coat", "food", "water"].map((id) => ({ id, name: id, description: id })),
   playerNeeds: { clothing: ["coat"], diagnosis: "aid" },
   knowHow: [{ id: "aid", name: "First aid", opens: [] }],
-  game: { harm: true },
 };
 
 function session(
@@ -188,7 +187,7 @@ function session(
       ? initialWorldElements(
           {
             entities: fuels.map((id) => ({ id })),
-            game: { fire: true },
+            fire: true,
             elementClasses: [{ material: "cloth", class: "cloth" }],
             facts: fuels.map((subject) => ({
               subject,
@@ -364,7 +363,7 @@ function session(
         ],
       },
     }),
-    game: harm ? policy.game : {},
+    ...(harm && { harm: true }),
   };
   // During this journey Pat is still busy with an earlier act.
   const now = initial.simulationTime;

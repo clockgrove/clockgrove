@@ -24,7 +24,7 @@ it.for(["town", "private"])(
       modelsOff: true,
       time: "play",
       policy: {
-        game: { harm: true },
+        harm: true,
         actLengths: { care: 0 },
         playerNeeds: {
           dangers: [
@@ -124,7 +124,7 @@ it("confirms lasting steps only after warning the guest", async ({ onTestFinishe
   const host = await (await guestWorlds(onTestFinished))("injury", true, undefined, {
     modelsOff: true,
     time: "play",
-    policy: { game: { harm: true }, playerNeeds: {}, actLengths: { care: 0 } },
+    policy: { harm: true, playerNeeds: {}, actLengths: { care: 0 } },
   });
   const journal = journalOf(host);
   const { token } = (await host.call("play_join")).value;
