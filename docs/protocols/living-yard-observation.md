@@ -157,6 +157,9 @@ revision invalidates the cursor.
 
 ## Recorded Why
 
+Guests and a private world's players are refused here and at `/v1/runtime/flashback` (403) unless they may
+inspect. They read why through [their own perceptions](mcp/http.md#post-v1runtimeguestsperceptions).
+
 `POST /v1/runtime/why` takes `RecordedWhyRequest`: version 1, the four scope IDs and one entry:
 
 | Entry | Answers |
@@ -225,6 +228,11 @@ link points at the receiving holder.
   each with its recorded cause (command, causation, effective actor, root action, [rule firing](rules.md#inspect-a-firing),
   decision trace) and no payload, and `takenBack: true` where an [undo](undo.md) put it out of play. It adds `journalHead` and the next older `beforeSequence` (`null`
   at the start).
+- `attempts` lists what players tried in their own words while the window was written, accepted or refused:
+  `commandId` for the causal chain, `decidedAt`, `outcome`, and a refusal's `code` and `rule`. The `words` are
+  `"redacted"`: only their author reads them. It holds at most as many as the page's events, the newest;
+  `moreAttempts: true` says older ones were left out. Without `conversation`, the causal chain withholds the words
+  of the act chosen for them too.
 - Each row names its `partitionId`, home `spaceId` and `placeId` (the home space for an undeclared place).
 - Each entry includes its decimal `journalPosition`. On live and copies, `allPlaces: true` on this page or `world_journal` selects
   [engine order](places.md#reading-them-back) across places. Keep the home scope and pass back

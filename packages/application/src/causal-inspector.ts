@@ -38,6 +38,7 @@ import {
   VISITOR_HOLDING,
   VISITOR_SENSE,
 } from "./visitor/events.js";
+import { isRecord } from "./visitor/reading.js";
 import { visitorReceipt } from "./visitor/registered.js";
 import { answersAnotherPlace, rejoinCause, type WorldPartitionScope } from "./world-command.js";
 
@@ -275,6 +276,34 @@ function matchesVisitorProjection(
 }
 
 /**
+ * An act picked for a player's own words, less the words it took from them: a line to say is its
+ * `text`, and `heard` lists every other run of words, which its operands repeat.
+ */
+function withoutChosenWords<T>(result: T): T {
+  if (!isRecord(result) || !isRecord(result.value) || !isRecord(result.value.chosen)) return result;
+  const { chosen } = result.value;
+  const heard = new Set(Array.isArray(chosen.heard) ? chosen.heard : []);
+  let withheld = false;
+  const shown = (node: unknown, key?: string): unknown => {
+    if (Array.isArray(node)) return node.map((item) => shown(item, key));
+    if (isRecord(node))
+      return Object.fromEntries(
+        Object.entries(node).map(([name, item]) => [name, shown(item, name)]),
+      );
+    if (typeof node !== "string" || key === "kind" || key === "type") return node;
+    if (key !== "text" && !heard.has(node)) return node;
+    withheld = true;
+    return "redacted";
+  };
+  const act = shown(chosen) as Record<string, unknown>;
+  if (!withheld) return result;
+  return {
+    ...result,
+    value: { ...result.value, chosen: { ...act, withheldReason: "conversation_required" } },
+  };
+}
+
+/**
  * Reads one command's causal chain under the caller's authorization: receipt and authority decision,
  * events through the verified range reader, schedules, dispatches, and the commands linked to it.
  * Every read installs `authorization` in its own transaction; nothing is written or cached.
@@ -399,7 +428,14 @@ export async function inspectCommand(
   return {
     evidence: COMMAND_VIEW_EVIDENCE,
     receipt:
-      scene && !partial && !withheld && result !== undefined ? { ...identity, result } : identity,
+      scene && !partial && !withheld && result !== undefined
+        ? {
+            ...identity,
+            result: authorization.privacyCeiling.allowedCategories.includes("conversation")
+              ? result
+              : withoutChosenWords(result),
+          }
+        : identity,
     ...(decision === undefined ? {} : { decision }),
     ...(span?.takenBack && { takenBack: true }),
     events: shown,

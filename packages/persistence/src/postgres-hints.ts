@@ -96,6 +96,7 @@ function hintModelStatus(ruling: string) {
     case "referee-off":
       return "off";
     case "referee-budget":
+    case "usage_budget_exhausted":
       return "budget";
     case "invalid":
     case "spoiler":
@@ -107,7 +108,8 @@ function hintModelStatus(ruling: string) {
     case "referee-unavailable":
       return "unavailable";
     default:
-      return "not-asked";
+      // The exact cause the world's mode, budgets or admission hook refused the check for.
+      return /^(usage_|world_mode_)/u.test(ruling) ? "unavailable" : "not-asked";
   }
 }
 
@@ -136,14 +138,15 @@ export function hintHistory(
       ],
     );
     // SQL reads one beyond the 50-entry page to distinguish the last page.
-    const history = (rows.slice(0, 50) as { position: string; ruling: string }[]).map((row) => ({
+    const page = rows.slice(0, 50) as { position: string; ruling: string | null }[];
+    const history = page.map(({ ruling, ...row }) => ({
       ...row,
-      modelStatus: hintModelStatus(row.ruling),
+      ...(ruling !== null && { ruling, modelStatus: hintModelStatus(ruling) }),
     }));
     return {
       history,
       ...(rows.length > history.length && {
-        earlier: (history.at(-1) as { position: string }).position,
+        earlier: page.at(-1)!.position,
       }),
     };
   });

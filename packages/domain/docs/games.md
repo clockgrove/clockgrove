@@ -62,8 +62,8 @@ private `game` item even across places or while stepped out. It names no other p
 
 `POST /v1/runtime/visitors/games`, or the guests' `play_games`, answers one visitor with
 `{playing, ended, invitations, mayStart, over}`. Each game in `playing` has its players (`you` marks the one
-asking), `turn`, `score`, any `tests` of skill and `endsWhen`: each declared ending with its condition `when` (which says that a
-[piece](private-holdings.md) or earned point decides it, never which) and `who` it must hold for, giving up with the number of players it needs
+asking), `turn`, `score`, any `tests` of skill (`id` and what the player `does`) and `endsWhen`: each declared ending with its condition `when` (which says
+that a thing, place, act, [piece](private-holdings.md) or earned point decides it, never which) and `who` it must hold for, giving up with the number of players it needs
 (`fewerThan`), and agreeing. `turn` shows the [current phase](game-turns.md) or null for play without turns.
 
 In open and ended games the player's own `score.changes` explains `yours`, with a signed value, the

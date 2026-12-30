@@ -13,6 +13,7 @@ import { composeEffectControls, type EffectControlsConfiguration } from "./effec
 import type { ResearchConfiguration, ResearchResumeTarget } from "./research.js";
 import {
   authenticationRefusalBody,
+  authenticationRefusalStatus,
   type RuntimeAuthenticationDependencies,
   TrustedRuntimeRequestAuthenticator,
 } from "./trusted-composition.js";
@@ -119,7 +120,10 @@ export async function handleEffectEndpoint(
     return Response.json(value, { headers });
   } catch (error) {
     if (error instanceof AuthenticationRefusedError)
-      return Response.json(authenticationRefusalBody(error), { status: 401, headers });
+      return Response.json(authenticationRefusalBody(error), {
+        status: authenticationRefusalStatus(error),
+        headers,
+      });
     return Response.json({ error: "effect_control_refused" }, { status: 403, headers });
   }
 }

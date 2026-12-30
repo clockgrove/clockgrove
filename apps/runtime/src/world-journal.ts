@@ -12,6 +12,7 @@ import {
 import { ContractDecodeError } from "@clockgrove/contracts";
 import {
   JOURNAL_WINDOW,
+  type JournalAttempt,
   type PostgreSqlClient,
   type PostgreSqlObjectHistoryReader,
   PostgreSqlWorldOwnerReader,
@@ -118,6 +119,18 @@ export function journalRow(
   };
 }
 
+/** At most `limit` of the attempts read, saying so when older ones were left out. */
+export const attemptRows = (
+  found: readonly JournalAttempt[],
+  limit: number,
+): Pick<JournalPage, "attempts" | "moreAttempts"> =>
+  found.length
+    ? {
+        attempts: found.slice(0, limit),
+        ...(found.length > limit && { moreAttempts: true as const }),
+      }
+    : {};
+
 export async function mergedPage(
   reader: WorldAuthorizationPort | undefined,
   history: PostgreSqlObjectHistoryReader,
@@ -152,6 +165,7 @@ export async function mergedPage(
   if (!heads.length || (cursor && cursor.length !== heads.length)) invalid();
 
   const windows = [];
+  const attempted: JournalAttempt[] = [];
   for (const [index, place] of heads.entries()) {
     const { spaceId, partitionId } = place;
     const saved = cursor?.[index];
@@ -168,6 +182,8 @@ export async function mergedPage(
       caller,
       head,
       after,
+      // A place read to its head on an earlier page has nothing new to say on this one.
+      attempts: !saved || after < head ? { from: saved && after + 1n } : undefined,
       end,
       events: [...window.events].reverse(),
       takenBack: window.takenBack,
@@ -210,8 +226,20 @@ export async function mergedPage(
     if (!events.length && windows.some((w) => w.after < w.head))
       throw new ReadingOrderError("no readable next event");
   }
+  for (const { attempts, history, caller, partition, after, head } of windows)
+    if (attempts)
+      attempted.push(
+        ...(await history.attempts(caller, partition, {
+          from: attempts.from,
+          before: after < head ? after + 1n : undefined,
+          limit,
+        })),
+      );
+  attempted.sort((a, b) => (a.decidedAt < b.decidedAt ? 1 : a.decidedAt > b.decidedAt ? -1 : 0));
+  const { attempts = [], ...more } = attemptRows(attempted, limit);
   return {
     schemaVersion: 1,
+    ...(attempts.length && { attempts: attempts.toReversed(), ...more }),
     journalHead: String(windows.reduce((sum, w) => sum + w.head, 0n)),
     beforeSequence: null,
     events,

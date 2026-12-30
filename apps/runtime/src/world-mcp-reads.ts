@@ -44,6 +44,7 @@ export type WorldMcpReadResult =
         | "authentication_refused"
         | "authorization_refused"
         | "read_rate_limited"
+        | "inspection_rate_limited"
         | "read_refused"
         | "read_unavailable";
     };
@@ -146,6 +147,12 @@ export async function readWorldMcpTool(
   return dispatchRead(application, path, credential, body);
 }
 
+/** Whose limit a 429 is: the run inspector's own code passes, and any other body stays unread. */
+async function limitOf(response: Response) {
+  const { error } = (await response.json().catch(() => ({}))) as { error?: unknown };
+  return error === "inspection_rate_limited" ? error : "read_rate_limited";
+}
+
 export async function dispatchRead(
   application: WorldMcpReadApplication,
   path: string,
@@ -170,7 +177,7 @@ export async function dispatchRead(
         : status === 403
           ? "authorization_refused"
           : status === 429
-            ? "read_rate_limited"
+            ? await limitOf(response)
             : status >= 500
               ? "read_unavailable"
               : "read_refused";

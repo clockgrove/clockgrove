@@ -1,7 +1,7 @@
 import type { GuestPlay } from "./family.js";
 import { type Fields, list, message } from "./schema.js";
 
-// Describe the rule, never its private operands or the author's label for them.
+// The game read already leaves out a rule's private operands. Leave out the author's label too.
 function goal(value: unknown): string {
   const when = message(value);
   switch (when?.is) {
@@ -31,7 +31,7 @@ function goal(value: unknown): string {
     case "move-is":
       return "a player makes a particular move";
     case "sensed":
-      return "a player senses " + ("sound" in when ? "a sound" : "an object");
+      return "a player senses " + (when.what === "sound" ? "a sound" : "an object");
     case "sound-stopped":
       return "a sound stops";
     case "sound-returned":

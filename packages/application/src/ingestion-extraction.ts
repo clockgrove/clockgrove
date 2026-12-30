@@ -11,6 +11,12 @@ export interface IngestionTranscriptWord {
   readonly startMs: number;
   readonly endMs: number;
 }
+interface IngestionSpace {
+  readonly tenantId: string;
+  readonly worldId: string;
+  readonly timelineId: string;
+  readonly spaceId: string;
+}
 export interface IngestionTranscriptionPort {
   transcribe(request: {
     readonly audio: Uint8Array;
@@ -18,6 +24,8 @@ export interface IngestionTranscriptionPort {
     readonly durationMs: number;
     /** The submitting principal (issue 270); the runtime derives its vendor safety identifier. */
     readonly principal?: { readonly tenantId: string; readonly principalId: string };
+    /** The space the source was sent to, whose budgets the call spends. */
+    readonly scope?: IngestionSpace;
   }): Promise<{
     readonly model: string;
     readonly version: string;
@@ -94,6 +102,7 @@ export async function extractIngestionSource(
   transcription?: IngestionTranscriptionPort,
   durationMs?: number,
   principal?: { readonly tenantId: string; readonly principalId: string },
+  scope?: IngestionSpace,
 ): Promise<IngestionExtraction> {
   if (mediaType === "audio/ogg" || mediaType === "audio/mp4") {
     if (transcription === undefined) throw new Error("transcription_unavailable");
@@ -104,6 +113,7 @@ export async function extractIngestionSource(
       mediaType,
       durationMs,
       ...(principal === undefined ? {} : { principal }),
+      ...(scope === undefined ? {} : { scope }),
     });
     const transcript = decodeIngestionTranscript(result.words);
     if (transcript.some((word) => word.endMs > durationMs))

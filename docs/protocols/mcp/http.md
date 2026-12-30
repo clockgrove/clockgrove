@@ -63,6 +63,17 @@ partitionRevision`. Epochs and revision are decimal strings. Add `revision: "sto
 for preview without catch-up or `revision: false` to omit the revision. Refresh before
 acting after a conflict.
 
+Add one of these for the player's own play, as kept by the play tools. The answer omits
+the revision unless you ask for `"stored"`.
+
+| Field | Answer |
+| --- | --- |
+| `assists`: true or false to [switch hints and suggested acts](play/play_hint.md), or `"read"` | `assists` |
+| `recent`: 1–50, optionally with the last `earlierAct` as `beforeAct` | `acts`, oldest first, each with `kind`, `operands` and `outcome`, and `earlierAct` when more remain |
+| `refusalId`: from an act's answer | `refusal` with the same three fields, absent when the player has none by that ID |
+
+Any other value or combination gives 400.
+
 ## POST /v1/runtime/commands
 
 Send the IDs plus `schemaVersion: 1, requireVisitorIdentity: true, routingEpoch,

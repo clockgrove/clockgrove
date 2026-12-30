@@ -16,7 +16,7 @@ import { decodeOpaqueId, wireValue } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import { OPERATE_GRANT } from "../inspector.js";
 import { findSensitiveText } from "../sensitive-text.js";
-import { authenticationRefusalBody } from "../trusted-composition.js";
+import { authenticationRefusalBody, authenticationRefusalStatus } from "../trusted-composition.js";
 import type { RuntimeScope } from "../types.js";
 import { runtimeFailureClass, visitorLogIds } from "../world-commands.js";
 
@@ -159,8 +159,9 @@ export function jsonResponse(
 }
 
 export function authenticationRefusal(note: RequestNote, error: unknown): Response {
-  note.code = "authentication_refused";
-  return jsonResponse(authenticationRefusalBody(error), 401);
+  const body = authenticationRefusalBody(error);
+  note.code = body.error;
+  return jsonResponse(body, authenticationRefusalStatus(error));
 }
 
 export function holdsOperateGrant(context: TrustedContext): boolean {

@@ -23,6 +23,8 @@ import { ContractDecodeError, decodeBrowserScope, type PrincipalId } from "@cloc
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   type InspectorAccess,
+  JOURNAL_WINDOW,
+  type JournalAttempt,
   type PostgreSqlBranchTimelines,
   type PostgreSqlClient,
   PostgreSqlInspectorAudit,
@@ -38,6 +40,7 @@ import { openingCauses } from "./opening-causes.js";
 import type { RuntimeScope } from "./types.js";
 import { assertWorldCommandContext, worldAuthorization } from "./world-commands.js";
 import {
+  attemptRows,
   decodeMerged,
   type JournalCursor,
   journalPlaces,
@@ -118,6 +121,12 @@ export interface JournalPage {
   /** Merged pages follow engine order. Local pages are newest first. */
   readonly cursor?: JournalCursor | null;
   readonly events: readonly JournalEventRow[];
+  /**
+   * What players tried in their own words while this window was written, in the page's order, at most
+   * as many as its events. A refused attempt has no event. `moreAttempts` says the oldest are left out.
+   */
+  readonly attempts?: readonly JournalAttempt[];
+  readonly moreAttempts?: true;
   /** The cursor of the next older window, or null at the start of the journal. */
   readonly beforeSequence: string | null;
   readonly replay?: JournalReplay;
@@ -240,6 +249,15 @@ export class PostgreSqlJournalInspector {
           ? head + 1n
           : input.beforeSequence;
       const window = await history.read(authorization, partition, before);
+      const attempts = await history.attempts(
+        authorization,
+        { ...partition, spaceId: input.scope.spaceId },
+        {
+          from: window.beforeSequence ?? undefined,
+          before: before > head ? undefined : before,
+          limit: JOURNAL_WINDOW,
+        },
+      );
       const replay =
         input.replayTo === undefined
           ? undefined
@@ -268,6 +286,7 @@ export class PostgreSqlJournalInspector {
             window.positions.get(event)!,
           ),
         ),
+        ...attemptRows(attempts, JOURNAL_WINDOW),
         beforeSequence: window.beforeSequence?.toString() ?? null,
         ...(replay === undefined ? {} : { replay }),
       };

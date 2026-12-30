@@ -17,7 +17,10 @@ import {
 } from "@clockgrove/contracts";
 import { signConnectionTicket, verifyConnectionTicket } from "../../connection-tickets.js";
 import { INSPECT_GRANT, OBSERVE_GRANT } from "../../inspector.js";
-import { authenticationRefusalBody } from "../../trusted-composition.js";
+import {
+  authenticationRefusalBody,
+  authenticationRefusalStatus,
+} from "../../trusted-composition.js";
 import { RuntimeRouteNotFoundError } from "../../types.js";
 import { type GrantRight, type RouteGroup, type RouteServer, route } from "../group.js";
 import {
@@ -181,7 +184,7 @@ async function joinScene(
     return await server.bindings.sceneConnection(scope, context, interest);
   } catch (error) {
     if (error instanceof AuthenticationRefusedError)
-      return jsonResponse(authenticationRefusalBody(error), 401);
+      return jsonResponse(authenticationRefusalBody(error), authenticationRefusalStatus(error));
     if (error instanceof AuthorizationRefusedError)
       return jsonResponse({ error: "authorization_refused" }, 403);
     if (error instanceof ContractDecodeError)

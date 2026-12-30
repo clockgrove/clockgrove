@@ -115,6 +115,19 @@ it("keeps player replies and reuses rulings across undo, replay and restart", as
       });
       expect((await ask(token, { level: "answer" })).hint.text).toBe("Try again.");
       const records = (await ask(token, { history: true })).history;
+      expect(JSON.stringify(records)).not.toMatch(/"ruling"|"modelStatus"/u);
+      const owned = async (scope: object) =>
+        (
+          (await (
+            await poster(world.origin)(
+              "/v1/runtime/visitors/hint-history",
+              { version: 1, ...scope },
+              world.owner.credential,
+            )
+          ).json()) as { history: Record<string, unknown>[] }
+        ).history;
+      const rulings = await owned(first.world);
+      expect(rulings.map(({ ruling: _, modelStatus: __, ...told }) => told)).toEqual(records);
       const held = {
         level: "answer",
         text: "Try again.",
@@ -123,7 +136,7 @@ it("keeps player replies and reuses rulings across undo, replay and restart", as
         ruling: "spoiler",
         modelStatus: "invalid",
       };
-      expect(records).toMatchObject([
+      expect(rulings).toMatchObject([
         held,
         {
           level: "pointer",
@@ -184,17 +197,16 @@ it("keeps player replies and reuses rulings across undo, replay and restart", as
           level: "pointer",
           cost: 0,
           outcome: "refused",
-          ruling: "not-playing",
         },
       ]);
       const all = (await ask(saved, { history: true })).history;
-      const owner = await poster(world.origin)(
-        "/v1/runtime/visitors/hint-history",
-        { version: 1, ...fresh.world },
-        world.owner.credential,
-      );
-      expect(await owner.json()).toEqual({ history: all });
-      expect(all).toMatchObject([own[0], { text: nudge, modelStatus: "picked" }]);
+      const everyone = await owned(fresh.world);
+      expect(everyone.map(({ ruling: _, modelStatus: __, ...told }) => told)).toEqual(all);
+      expect(all).toMatchObject([own[0], { text: nudge }]);
+      expect(everyone).toMatchObject([
+        { ruling: "not-playing", modelStatus: "not-asked" },
+        { text: nudge, modelStatus: "picked" },
+      ]);
       expect((await ask(saved, { history: true, before: own[0].position })).history).toMatchObject([
         { text: nudge },
       ]);

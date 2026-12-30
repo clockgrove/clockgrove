@@ -263,6 +263,7 @@ Results are `encodeCanonicalNode(WorldCommandResult)` with `commandId`, `outcome
 | 401 | `authentication_refused` | No valid session |
 | 403 | `authorization_refused` | Outside the tenant, or owner scope refused |
 | 404 | `space_not_found` | An authorized caller named a space outside the world's partitions |
+| 410 | `world-gone` | The guest token's private world has expired or been lost; start a new one |
 | 409 | `world_not_ready` | Tenant member, world not ready |
 | 409 | `world_command_conflict` (+ `kind`) | Stale epoch or revision; nothing written |
 | 409 | `command_id_reused` | Same command ID with different accepted bytes |

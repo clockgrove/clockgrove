@@ -24,6 +24,7 @@ export function notRuled(said) {
       "unavailable",
       "referee-off",
       "referee-budget",
+      "referee-paused",
       "referee-unavailable",
       "spend-cap-reached",
       "won",

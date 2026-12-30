@@ -634,6 +634,7 @@ export class LocalRuntimeOwnerBindings implements RuntimeOwnerBindings {
 /** The outcome each stable error code stands for, when no command outcome was set. */
 const CODE_OUTCOMES: Readonly<Record<RuntimeResponseCode, RuntimeLogOutcome>> = {
   authentication_refused: "refused",
+  "world-gone": "refused",
   authorization_refused: "refused",
   invalid_noop_command: "refused",
   request_too_large: "refused",
@@ -737,7 +738,7 @@ export class RuntimeWorker {
       return route.answer(this, request, { ids: {}, authorization: "not_evaluated" });
     return this.answer(route.logs, async (note) => {
       const write = this.bindings.recordInspection;
-      const inspection = write && InspectionOutcome.forRoute(route.path);
+      const inspection = write && InspectionOutcome.forRoute(route);
       if (!inspection || !write) return route.answer(this, request, note);
       note.inspection = inspection;
       const response = await route.answer(this, request, note);

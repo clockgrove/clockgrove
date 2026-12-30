@@ -8,6 +8,7 @@ import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { OwnerMailboxError } from "./mailbox.js";
 import {
   authenticationRefusalBody,
+  authenticationRefusalStatus,
   type RuntimeAuthenticationDependencies,
   TrustedRuntimeRequestAuthenticator,
 } from "./trusted-composition.js";
@@ -106,7 +107,10 @@ export async function handleLocalClockAdvance(
     if (error instanceof InvalidClockAdvanceError || error instanceof ContractDecodeError)
       return Response.json({ error: "invalid_clock_advance" }, { status: 400, headers });
     if (error instanceof AuthenticationRefusedError)
-      return Response.json(authenticationRefusalBody(error), { status: 401, headers });
+      return Response.json(authenticationRefusalBody(error), {
+        status: authenticationRefusalStatus(error),
+        headers,
+      });
     if (error instanceof AuthorizationRefusedError)
       return Response.json({ error: "authorization_refused" }, { status: 403, headers });
     if (error instanceof JournalRouteNotFoundError)
