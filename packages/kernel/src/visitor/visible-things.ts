@@ -24,7 +24,8 @@ import { sensedElements } from "./sensed-facts.js";
 import { ALTERED } from "./thing-readings.js";
 import { type Item, visitorHandle, visitorItemById } from "./things.js";
 
-type Policy = CarryingMap & Pick<WorldBehaviorPolicy, "ecology" | "lifecycle">;
+type Policy = CarryingMap &
+  Pick<WorldBehaviorPolicy, "ecology" | "environment" | "lifecycle" | "plots">;
 type Reading = {
   subject: string;
   fact: string;
@@ -39,7 +40,7 @@ type Vocabulary = Record<string, readonly string[]>;
 const counts = [...new Set(Array.from({ length: 101 }, (_, n) => countInWords(n)))];
 const levels = ["empty", "partly full", "full"];
 const level = (quantity: number, capacity: number) =>
-  quantity === 0 ? "empty" : quantity === capacity ? "full" : "partly full";
+  quantity === 0 ? "empty" : quantity >= capacity ? "full" : "partly full";
 
 function states(
   policy: Policy,
@@ -90,6 +91,8 @@ function states(
               : "It belongs to everyone.";
     tell("owner", ["yours", "another", "character", "household", "side", "everyone"], value, words);
   }
+  const container = policy.mobility?.archetypes.find((a) => a.id === archetype(thing))?.container;
+  const closed = view && container && !containerOpen(policy.mobility, thing);
   const status = visitorCondition(policy, state, thing, view?.observer.senses.burning.includes(id));
   const element = state.elements?.things[id];
   const hidden =
@@ -128,7 +131,7 @@ function states(
         tell("amount", levels, amount, `It is ${amount}.`);
       }
     }
-    if (!other && item.light && thing.resource?.capacity) {
+    if (!closed && !other && item.light && thing.resource?.capacity) {
       const fuel = level(thing.resource.quantity, thing.resource.capacity);
       tell(
         "fuel",
@@ -138,8 +141,42 @@ function states(
       );
     }
   }
+  const plant = policy.ecology?.plants.find((p) => p.objectId === id);
+  const growth = plant && state.ecology?.plants.find((p) => p.objectId === id);
+  if (plant && !secret("wetness") && !secret("growth")) {
+    const soil =
+      growth && policy.environment
+        ? growth.wetness >= policy.environment.wetThreshold
+          ? "wet"
+          : "dry"
+        : undefined;
+    tell("soil", ["dry", "wet"], soil, `The soil is ${soil}.`);
+  }
+  const resource = thing.resource;
+  if (resource && !hidden && !closed && !secret("store") && !secret("quantity")) {
+    const firstYield = plant?.stages.findIndex((stage) => stage.yield);
+    const bears = firstYield !== undefined && firstYield >= 0;
+    if (bears && !secret("growth")) {
+      const bare = growth && growth.stage >= firstYield && resource.quantity === 0;
+      tell("harvest", ["bare"], bare ? "bare" : undefined, "It is picked bare.");
+    }
+    if (!other && !(item.light && resource.capacity) && !(bears && secret("harvest"))) {
+      const capacity = Math.min(
+        resource.capacity ?? Infinity,
+        policy.ecology?.waterHolders?.find((h) => h.objectId === id)?.capacity ?? Infinity,
+        policy.plots?.water?.vessels.find((v) => v.objectId === id)?.capacity ?? Infinity,
+      );
+      const bounded = Number.isFinite(capacity);
+      const value = bounded
+        ? level(resource.quantity, capacity)
+        : resource.quantity === 0
+          ? "empty"
+          : "not empty";
+      tell("store", bounded ? levels : ["empty", "not empty"], value, `Its store is ${value}.`);
+    }
+  }
   const kind = amountKind(policy, thing.resource?.kind);
-  if (!other && !secret("amount") && kind && thing.resource && !thing.individual) {
+  if (!closed && !other && !secret("amount") && kind && thing.resource && !thing.individual) {
     const count = thing.resource.quantity;
     tell("count", counts, countInWords(count), amountInWords(kind, count));
   }
@@ -154,12 +191,11 @@ function states(
           : undefined;
     tell("activity", ["walking", "resting"], activity, `They are ${activity}.`);
   }
-  const plant = policy.ecology?.plants.find((p) => p.objectId === id);
   const life = policy.lifecycle && lifecycleForKind(policy.lifecycle, thing.archetypeId);
   const stages = plant?.stages ?? life?.stages;
   if (stages) {
     const index = plant
-      ? state.ecology?.plants.find((p) => p.objectId === id)?.stage
+      ? growth?.stage
       : state.lifecycle?.entries.find((e) => e.objectId === id)?.stageIndex;
     const name = index === undefined ? undefined : stages[index]?.name;
     tell(
@@ -182,8 +218,8 @@ function states(
         hold.fastening.to ? "another object" : undefined,
       ),
     );
-  if (policy.mobility?.archetypes.some((a) => a.id === archetype(thing) && a.container)) {
-    const lid = containerOpen(policy.mobility, thing) ? "open" : "closed";
+  if (container) {
+    const lid = closed ? "closed" : "open";
     tell("lid", ["open", "closed"], lid, `It is ${lid}.`);
   }
   const placed = ceilingOf(policy, thing.archetypeId) === "anchored" ? ["heldBy", "restsOn"] : [];

@@ -14,7 +14,7 @@ export async function visitorPack(directory: string): Promise<{
   environment: WorldBehaviorPolicy["environment"];
   policy: ReturnType<typeof parseVisitorPolicy> &
     CarryingMap &
-    Pick<WorldBehaviorPolicy, "ecology" | "lifecycle">;
+    Pick<WorldBehaviorPolicy, "ecology" | "environment" | "lifecycle" | "plots">;
 }> {
   const result = await seedPack(directory);
   if (!result.ok) throw new Error(result.error.message);
@@ -37,7 +37,11 @@ export async function visitorPack(directory: string): Promise<{
           ...(pack.facts && { facts: pack.facts, secretElements: secretElementsOf(pack.facts) }),
           ...(behavior?.amounts && { amounts: behavior.amounts }),
           ...(behavior?.ownership && { ownership: behavior.ownership }),
-          ...(behavior?.ecology && { ecology: behavior.ecology }),
+          ...(behavior?.ecology && {
+            ecology: behavior.ecology,
+            ...(behavior.environment && { environment: behavior.environment }),
+          }),
+          ...(behavior?.plots && { plots: behavior.plots }),
           ...(behavior?.lifecycle && { lifecycle: behavior.lifecycle }),
         },
       };
