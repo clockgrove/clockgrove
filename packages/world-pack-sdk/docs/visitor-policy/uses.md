@@ -1,5 +1,48 @@
 # Object use
 
+## Named uses in living play
+
+List up to 128 `uses` on the visitor policy. Each entry permits one visitor act.
+
+```json
+{
+  "uses": [
+    {
+      "name": "scan",
+      "before": "Scan the pass",
+      "after": "The gate swings open.",
+      "targetId": "port.gate",
+      "tools": ["port.pass", "port.badge"],
+      "held": true,
+      "requires": "closed",
+      "opens": true
+    }
+  ]
+}
+```
+
+Choose a unique lowercase `name` starting with a letter, followed by letters, digits, dots or
+hyphens. Built-in act names are reserved. Give a distinct command in `before` and the words
+of success in `after`, each up to 500 characters. A look offers the command when possible.
+
+Name one listed thing by `targetId` or the place where the player must stand by `spaceId`.
+Omit `tools` for bare hands. Otherwise list the IDs of interchangeable tools within reach.
+Set `held` to require the player to carry one. A named use requires sight of the room.
+The first available tool in the look answers the phrase. Players can choose another
+with its structured action. Set `irreversible` to ask for confirmation and end the
+private timeline’s undo window when the act commits.
+
+A thing can require `"requires": "opened"`, `"closed"` or `"marked"`. Set `opens` to open it,
+or `takes` to spend a positive whole number of units of its declared amount kind. A use
+without either effect still records the act. [State conditions](conditions.md) on opening
+or consuming apply, including to partial spending.
+
+Use `{"is":"acted","act":"scan","thing":"port.gate"}` in a game ending or score point.
+For [game needs](games.md) set `when` to `{"kind":"use","use":"scan","targetId":"port.gate"}`.
+For a place use the space ID as the target in both cases.
+
+## Built-in physical uses
+
 An entity can list `toolUses` for actions it can perform as a tool and `targetUses`
 for actions it can receive. Each omitted list grants no affordance in that role.
 The target's `visitorUses` explicitly permits visitors to perform a subset of

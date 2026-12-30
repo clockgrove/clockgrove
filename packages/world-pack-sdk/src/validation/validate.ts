@@ -2043,7 +2043,10 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
     });
     game.turns?.phases.forEach((phase, j) => {
       if (phase.rule === "sealed" && actKinds) {
-        const uses = visitorPolicy!.entities.flatMap(({ toolUses = [] }) => toolUses);
+        const uses = [
+          ...visitorPolicy!.entities.flatMap(({ toolUses = [] }) => toolUses),
+          ...(visitorPolicy!.uses ?? []).map((use) => use.name),
+        ];
         // Waiting spends a step and has no entry in the length catalog.
         const known = new Set(["wait", ...actKinds, ...GAME_ACT_ALIASES.values(), ...uses]);
         phase.orders?.kinds.forEach((kind, k) => {
@@ -2556,6 +2559,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
         character,
         ...(item.placement && { space: item.placement.space.id }),
         ...(pile && { resourceKind: pile.kind }),
+        ...(pile?.capacity !== undefined && { capacity: pile.capacity }),
       });
     if (shopResidents.has(actorId) && !character)
       conflicts.report(

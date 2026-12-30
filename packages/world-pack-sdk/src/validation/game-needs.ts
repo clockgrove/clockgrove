@@ -37,6 +37,7 @@ export function checkGameNeeds(
     return !actor?.character && profile && profile.mobility !== "anchored";
   });
   function usable(use: string, target: string): boolean {
+    if (policy.uses?.some((entry) => entry.name === use && entry.spaceId === target)) return true;
     const actor = actors.get(target);
     if (!actor) return false;
     const tool = (fits: (id: string) => boolean) =>
