@@ -167,7 +167,6 @@ export function packBuildCommand(ports: WorldPackPorts | (() => WorldPackPorts))
           ...(resolved.limits === undefined ? {} : { packLimits: resolved.limits }),
         };
         let opening: Uint8Array | undefined;
-        const record = join(directory, OPENING_FILE);
         const seeded = await seedGenesis({ source, artifact: built.value.artifact }, ports);
         if (!seeded.ok) return failed(seeded.error);
         if (declaresOpening(source)) {
