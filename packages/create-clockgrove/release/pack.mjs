@@ -28,7 +28,9 @@ const importResolutions = new Map();
 // These have LGPL parts, so each ships whole, as its own unmodified, replaceable package, never bundled
 // into Clockgrove's or Assetgrove's code (owner decision on #2110, for these three only).
 // mpg123-decoder declares only its MIT wrapper.
-const replaceable = ["@audio/encode-mp3", "libheif-js", "mpg123-decoder"];
+const lgpl = ["@audio/encode-mp3", "libheif-js", "mpg123-decoder"];
+const soundTouch = ["@soundtouchjs/core", "@soundtouchjs/interpolation-strategy-lanczos"];
+const replaceable = [...lgpl, ...soundTouch];
 const scratch = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "create-world-pack-"));
 try {
   const npmCache = path.join(scratch, "npm-cache");
@@ -155,12 +157,11 @@ try {
         if (!file.startsWith(`${assetgrove}${path.sep}`)) return undefined;
         let source = await readFile(file, "utf8");
         if (file === path.join(assetgrove, "dist/cli/main.js")) {
-          const strict = "spec.reportsPacks && { tolerantPacks: true }";
-          if (!source.includes(strict)) throw new Error("Assetgrove pack-loading dispatch changed");
-          source = source.replace(
-            strict,
-            '(spec.reportsPacks || spec.name === "extensions add" || spec.name === "look sample" || (spec.name === "bible" && args.action === "preview")) && { tolerantPacks: true }',
-          );
+          // A budget must include every configured add-on, even when core could run without it.
+          const dispatch = 'spec.name !== "extensions" && spec.name !== "mcp"';
+          if (!source.includes(dispatch))
+            throw new Error("Assetgrove pack-loading dispatch changed");
+          source = source.replace(dispatch, `${dispatch} && spec.name !== "estimate"`);
         }
         auditRuntimeImports(source, file, runtimeImports, runtimeFiles, optionalPeers);
         const original = path
@@ -259,7 +260,7 @@ try {
       },
     ]),
   );
-  // Assetgrove 1.3.0 protects only configDir in Copilot; protect its separate ledger too.
+  // Assetgrove protects only configDir in Copilot; protect its separate ledger too.
   const copilot = portableRecipes["copilot-cli"].steps.find(
     (step) => step.id === "copilot-cli.deny-read",
   );
@@ -500,6 +501,8 @@ async function notices(inputs) {
         `${license}\n${await readFile(path.join(root, "LICENSES", `${license}.txt`), "utf8")}`,
     ),
   );
+  if ([...packages.values()].some(({ name }) => soundTouch.includes(name)))
+    sections.push(await readFile(path.join(directory, "release/notices/MPL-2.0.LICENSE"), "utf8"));
   for (const [current, manifest] of [...packages].sort((a, b) =>
     a[1].name.localeCompare(b[1].name),
   )) {
@@ -520,6 +523,10 @@ async function notices(inputs) {
     const texts = await Promise.all(
       files.map(async (name) => `${name}\n${await readFile(path.join(current, name), "utf8")}`),
     );
+    if (soundTouch.includes(manifest.name))
+      texts.push(
+        `Source: https://github.com/cutterbl/SoundTouchJS (${manifest.repository.directory}, version ${manifest.version})`,
+      );
     sections.push(
       `${manifest.name}@${manifest.version} (${manifest.license ?? "see notice"})\n${texts.join("\n")}`,
     );
