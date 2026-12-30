@@ -85,6 +85,13 @@ function enter(state: CommonsState, personaId: string, from: string, exit: strin
 }
 
 it("a builder adds, describes and guards a room off a plot they own, and the rules say why when refused", () => {
+  expect(
+    decideCommons({ ...map, bodySenses: ["touch"] }, undefined, builder("ada", "lamp-court"), kiln),
+  ).toEqual({
+    ok: false,
+    code: "not-owner",
+    reason: "No one owns that place; build from a space you own.",
+  });
   expect(decideCommons(map, undefined, builder("ada", "lamp-court"), kiln)).toEqual({
     ok: false,
     code: "not-owner",
