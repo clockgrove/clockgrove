@@ -159,7 +159,8 @@ function styled(
   if (!scene) token("you", relative(look.slots.you), false);
   things(view.things, look.slots.things.map(relative));
   things(view.carried, look.slots.carried);
-  const captions = captionChanges && view.since ? changesIn(view.since, view.light) : [];
+  const captions =
+    captionChanges && view.since ? changesIn(view.since, view.light, view.lightWords) : [];
   if (captions.length > 0) {
     const lines = lined(
       `Since your last look: ${captions.join(", ")}`,
@@ -288,7 +289,7 @@ export function plainMap(view: View, sceneOnly = false): string {
   const inner = PLACE_WIDTH - 12;
   const place: Line[] = [
     ...lined(view.place, inner, 16),
-    ...lined(LIGHT[view.light], inner, 12),
+    ...lined(view.lightWords ?? LIGHT[view.light], inner, 12),
     ...shown.flatMap((entry) => lined(seen(entry), inner, 12)),
     ...(more > 0 ? lined(`+${more} more`, inner, 12) : []),
   ];
@@ -346,6 +347,7 @@ export function sceneLayout(scene: PaintingScene, look: Look | undefined) {
   const view: View = {
     place: scene.place,
     light: scene.light,
+    ...(scene.lightWords && { lightWords: scene.lightWords }),
     ways: scene.ways.map((exit) => ({
       exit,
       ...(look?.places.has(scene.place) && look.places.has(exit) && { to: exit }),

@@ -1,4 +1,5 @@
 // package-export: *
+import { sentenceName } from "@clockgrove/contracts";
 import { FACT_SIZES, type MaterialKind, materialKind } from "@clockgrove/domain";
 
 export const PIECE_ARCHETYPE = "clockgrove.piece@1";
@@ -11,6 +12,11 @@ export type ConditionStep = (typeof CONDITION_STEPS)[number];
 export interface Matter {
   readonly mass: number;
   readonly material: string;
+}
+
+interface NamedMatter extends Matter {
+  readonly name: string;
+  readonly article?: string;
 }
 
 type Size = (typeof FACT_SIZES)[number];
@@ -194,7 +200,7 @@ export const PIECE_DEPTH = 2;
  * those is in `taken`, `<thing>.broken-<k>.piece-<n>` with the first `k` that frees them all.
  */
 export function piecesOf(
-  thing: Matter & { readonly id: string; readonly name: string; readonly size?: Size },
+  thing: NamedMatter & { readonly id: string; readonly size?: Size },
   depth: number,
   taken: ReadonlySet<string> = new Set(),
 ): PieceSpec[] {
@@ -206,7 +212,7 @@ export function piecesOf(
 }
 
 function piecesAt(
-  thing: Matter & { readonly id: string; readonly name: string; readonly size?: Size },
+  thing: NamedMatter & { readonly id: string; readonly size?: Size },
   depth: number,
   stem: string,
 ): PieceSpec[] {
@@ -217,7 +223,7 @@ function piecesAt(
     kind === "loose" ||
     !rules.piece ||
     (depth > 0 && (thing.mass < PIECE_MASS || depth >= PIECE_DEPTH));
-  const from = `from the ${thing.name.toLowerCase()}`;
+  const from = `from ${sentenceName(thing)}`;
   const heap = (mass: number): PieceSpec => ({
     id: `${stem}.heap`,
     name: rules.heap,
@@ -262,21 +268,21 @@ export function shares(total: number, weights: readonly number[]): number[] {
 
 /** Why `mend` cannot mend `target` with `material` and `tool`, or undefined when it can. */
 export function mendRefusal(
-  target: Matter & { readonly name: string; readonly step: ConditionStep },
-  material: Matter & { readonly name: string },
-  tool: Matter & { readonly name: string },
+  target: NamedMatter & { readonly step: ConditionStep },
+  material: NamedMatter,
+  tool: NamedMatter,
   knows: readonly string[],
 ): { readonly code: string; readonly reason: string } | undefined {
   const kind = materialKind(target.material);
   if (target.step === "whole")
-    return { code: "not-damaged", reason: `The ${target.name} needs no mending.` };
+    return { code: "not-damaged", reason: `${sentenceName(target, true)} needs no mending.` };
   if (materialKind(material.material) !== kind || kind === "loose")
     return {
       code: "wrong-material",
-      reason: `The ${material.name} is not the right material to mend the ${target.name}.`,
+      reason: `${sentenceName(material, true)} is not the right material to mend ${sentenceName(target)}.`,
     };
   if (KINDS[materialKind(tool.material)].hardness === 0)
-    return { code: "no-tool", reason: `The ${tool.name} is no tool for mending.` };
+    return { code: "no-tool", reason: `${sentenceName(tool, true)} is no tool for mending.` };
   if (!knows.includes(kind))
     return { code: "no-know-how", reason: `You do not know how to mend ${kind}.` };
   return undefined;

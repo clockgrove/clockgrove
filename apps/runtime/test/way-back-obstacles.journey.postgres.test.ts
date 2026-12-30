@@ -90,7 +90,7 @@ it("weighs known ways against the guest's actual moves", async ({ onTestFinished
   expect(await act({ kind: "carry", act: "pickup", thingId: hammer })).toMatchObject({
     status: "committed",
   });
-  const plank = "Plank would not bear all you carry. You could put down the hammer first.";
+  const plank = "Plank would not bear all you carry. You could put down Hammer first.";
   for (const [exit, reason] of Object.entries({
     plank,
     wall: "The way wall is out of your reach alone. You could ask someone here for a leg up.",

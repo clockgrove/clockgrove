@@ -20,6 +20,7 @@ export function turnSnapshot(result: Fields): GuestTurn | undefined {
   const ids = new Set(residents.map(({ id }) => id));
   return {
     view: {
+      living: true,
       moves: look.moves,
       look: {
         ok: true,

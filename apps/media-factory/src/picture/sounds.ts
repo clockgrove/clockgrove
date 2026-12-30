@@ -58,7 +58,7 @@ export function chooseSounds(view: View, sounds: ReadonlyMap<string, LookSound>)
         file: "bed",
         role: "bed",
         start: 0,
-        name: `You are in ${view.place}, ${LIGHT[view.light]}.`,
+        name: `You are in ${view.place}, ${view.lightWords ?? LIGHT[view.light]}.`,
       },
     },
   ];

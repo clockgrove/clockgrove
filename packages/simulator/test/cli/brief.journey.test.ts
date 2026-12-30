@@ -330,9 +330,25 @@ describe("world-brief/1 through the CLI", () => {
     }
   });
 
-  it("collects independent schema, identity, reference and target errors together", async () => {
+  it("collects independent schema, identity, reference, target and geometry errors together", async () => {
     const { run, envelope } = await check({
       ...minimal(),
+      view: { dimension: "2d", camera: "side-on" },
+      landmarks: [{ at: [60001, 1] }, { at: [60002, 0] }],
+      confrontations: [
+        {
+          id: "duel",
+          kind: "duel",
+          resident: "same",
+          at: "landmark-1",
+          trigger: { kind: "interact" },
+          tell: "Draw!",
+          outcomes: {
+            win: { playerTo: "landmark-2", residentTo: "landmark-1", memory: "Won" },
+            lose: { playerTo: "landmark-1", residentTo: "landmark-2", memory: "Lost" },
+          },
+        },
+      ],
       name: 7,
       actors: [{ id: "same" }, { id: "same" }],
       quest: [{ wakes: ["absent"] }],
@@ -351,6 +367,33 @@ describe("world-brief/1 through the CLI", () => {
         code: "BRIEF_UNKNOWN_REFERENCE",
         path: "quest[0].wakes[0]",
         message: "unknown actor id: absent",
+      },
+      {
+        code: "BRIEF_CONFRONTATION_DISTANCE",
+        path: "confrontations[0].at",
+        message:
+          "confrontation travel from origin to landmark-1 exceeds 60000 units (one decision interval at 1000 units/second)",
+      },
+      {
+        code: "BRIEF_CONFRONTATION_DISTANCE",
+        path: "confrontations[0].outcomes.win.playerTo",
+        message:
+          "confrontation travel from origin to landmark-2 exceeds 60000 units (one decision interval at 1000 units/second)",
+      },
+      {
+        code: "BRIEF_OFF_GROUND",
+        path: "landmarks[0].at",
+        message: "landmark landmark-1 must stand on the side-on ground line y=0",
+      },
+      {
+        code: "BRIEF_OUT_OF_BOUNDS",
+        path: "landmarks[0].at",
+        message: "landmark landmark-1 and its one-unit collider must fit within the side-on width",
+      },
+      {
+        code: "BRIEF_OUT_OF_BOUNDS",
+        path: "landmarks[1].at",
+        message: "landmark landmark-2 and its one-unit collider must fit within the side-on width",
       },
     ]);
   });
@@ -396,6 +439,13 @@ describe("world-brief/1 through the CLI", () => {
   });
 
   it("uses existing usage and unreadable exit codes for absent options, files and malformed YAML", async () => {
+    const wrong = await runExecutable(["brief", "check", "--file", "brief.yaml"]);
+    expect(wrong.exitCode).toBe(2);
+    expect(readEnvelope(wrong.stdout).refusal).toEqual({
+      code: "UNKNOWN_OPTION",
+      path: "--file",
+      message: "unknown option. Usage: clockgrove brief check --brief <value>",
+    });
     expect((await runExecutable(["brief", "check"])).exitCode).toBe(2);
     const missing = await runExecutable([
       "brief",

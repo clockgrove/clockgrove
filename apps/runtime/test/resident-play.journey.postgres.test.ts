@@ -129,7 +129,7 @@ for (const name of ["cards", "fight"])
     expect(perceived).toEqual(
       fight
         ? ["Keeper takes Hammer.", "Keeper strikes Glass with Hammer. It breaks."]
-        : [`Keeper laid the ${cards.find((card) => card !== mine)}.`],
+        : [`Keeper laid ${cards.find((card) => card !== mine)}.`],
     );
     // A player's own ending is their private notice, with their result.
     expect(items.at(-1)).toMatchObject({

@@ -1,7 +1,7 @@
 import { CompositionError } from "@clockgrove/domain";
 import { type ElementClassRecord, sortMaterials, unsortedMaterials } from "./elements.js";
 import { WorldPackError, type WorldPackIssue } from "./errors.js";
-import { type PlainFactRecord, proposeFacts } from "./facts.js";
+import { type FactSubject, type PlainFactRecord, proposeFacts } from "./facts.js";
 import {
   type MaterialClassRecord,
   type ResourceEntry,
@@ -31,6 +31,8 @@ export interface WorldPackBuild {
    * `source` carries it as the manifest's `facts`.
    */
   readonly facts: readonly PlainFactRecord[];
+  /** Subjects skipped when the configured proposal budget ran out, in request order. */
+  readonly missingFacts?: readonly Pick<FactSubject, "subject" | "facts">[];
   /** The element class of each material the facts name; `source` carries it as `elementClasses`. */
   readonly elementClasses: readonly ElementClassRecord[];
   /** The materials the facts name that no class sorts: the element rules leave them alone. */
@@ -206,7 +208,13 @@ async function buildValidated(
     validated.materialClasses,
     ports.materialDecision,
   );
-  const facts = await proposeFacts(validated.factSubjects, validated.facts, ports.factProposal);
+  const missing: Pick<FactSubject, "subject" | "facts">[] = [];
+  const facts = await proposeFacts(
+    validated.factSubjects,
+    validated.facts,
+    ports.factProposal,
+    missing,
+  );
   validated.checkProposedFacts?.(facts);
   const elementClasses = await sortMaterials(facts, validated.elementClasses, ports.materialSort);
   const { pack, copyOf, publishedPolicyHash } = validated;
@@ -220,7 +228,7 @@ async function buildValidated(
     ports,
   );
   if (copyOf && built.artifact.contentHash !== copyOf.builtAs) throw copyOf.refusal;
-  return built;
+  return missing.length ? Object.freeze({ ...built, missingFacts: deepFreeze(missing) }) : built;
 }
 
 /** Validates complete source and builds the immutable, content-addressed artifact reference. */

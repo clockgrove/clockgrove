@@ -78,7 +78,7 @@ it("examines a built room and sends the pilot by the name a visitor saw", async 
   expect((await send()).code).toBe("unknown-space");
   expect((await access("open")).refusal).toBeUndefined();
   expect(await send()).toMatchObject({
-    answer: { reason: "The pilot sets out for the sail loft." },
+    answer: { reason: "Pilot sets out for Sail Loft." },
   });
   const targetTime = world.state().orders![0]!.nextAt;
   const step = await world.act("bo", "world.advance", {

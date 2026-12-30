@@ -42,18 +42,19 @@ import {
   type WithdrawnPayload,
   withBrought,
 } from "@clockgrove/application";
-import type {
-  JournaledSource,
-  PartitionId,
-  PrincipalId,
-  SceneConnectionAttachment,
-  SceneCueKind,
-  ScenePerception,
-  ScenePerceptionGap,
-  SceneSpaceDescription,
-  SpaceId,
-  WorldMembershipId,
-  WorldPersonaId,
+import {
+  type JournaledSource,
+  type PartitionId,
+  type PrincipalId,
+  type SceneConnectionAttachment,
+  type SceneCueKind,
+  type ScenePerception,
+  type ScenePerceptionGap,
+  type SceneSpaceDescription,
+  type SpaceId,
+  sentenceName,
+  type WorldMembershipId,
+  type WorldPersonaId,
 } from "@clockgrove/contracts";
 import { anonymousDoorResolver, doorResolvers } from "@clockgrove/contracts/client";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
@@ -535,11 +536,11 @@ function describeHolding(
   if (assignedStartOf(payload) || sealedFactOf(payload) || quoteChangesOf(payload))
     return undefined;
   const fact = decodeHoldingFact(payload);
-  const the = (piece: string) => `the ${holdingPiece(policy?.holdings, fact, piece).name}`;
+  const pieceName = (piece: string) => sentenceName(holdingPiece(policy?.holdings, fact, piece));
   if (fact.action !== "dealt" && !("spaceId" in fact)) return undefined;
   const own = samePerson(fact.by, reader);
   if (fact.action === "dealt") {
-    const pieces = fact.pieces.map(the);
+    const pieces = fact.pieces.map(pieceName);
     return own && pieces.length
       ? ({
           own: false,
@@ -566,10 +567,10 @@ function describeHolding(
     const text =
       fact.action === "drew"
         ? own
-          ? `You drew ${the(fact.piece)}.`
+          ? `You drew ${pieceName(fact.piece)}.`
           : `${who} drew a piece.`
         : fact.face === "up"
-          ? pieceCaption(fact.pieces.map(the), `${who} laid`)
+          ? pieceCaption(fact.pieces.map(pieceName), `${who} laid`)
           : `${who} laid pieces face down.`;
     return { own, alone: fact.action === "drew" && own, modality: "sight", text, people } as const;
   }
@@ -578,7 +579,7 @@ function describeHolding(
       own,
       alone: false,
       modality: "sound",
-      text: `${who} played ${the(fact.piece)}.`,
+      text: `${who} played ${pieceName(fact.piece)}.`,
       people,
     } as const;
   const did = fact.action === "shown" ? "showed" : fact.action;
@@ -587,7 +588,7 @@ function describeHolding(
       own: false,
       alone: true,
       modality: "sight",
-      text: `${who} ${did} you ${the(fact.piece)}.`,
+      text: `${who} ${did} you ${pieceName(fact.piece)}.`,
       people,
     } as const;
   const to = handlingName(
@@ -597,7 +598,7 @@ function describeHolding(
     own,
     alone: own,
     modality: "sight",
-    text: `${who} ${did} ${to} ${own ? the(fact.piece) : "something hidden"}.`,
+    text: `${who} ${did} ${to} ${own ? pieceName(fact.piece) : "something hidden"}.`,
     people,
   } as const;
 }
@@ -2120,7 +2121,7 @@ export async function readScenePerceptions(
           spaceId,
         );
         const one = map.spaces.find((space) => space.id === id);
-        return one ? [one.article, one.name].filter(Boolean).join(" ") : "a place";
+        return one ? sentenceName(one) : "a place";
       };
       const behavior = behaviorPolicyOf(resources.map(({ value }) => value));
       const shown = async (id: string) =>

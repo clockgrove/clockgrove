@@ -170,26 +170,26 @@ it("weighs what a body holds by its hands and strength, and refuses too much wit
   ada.take("Glass");
   expect(refused(ada.put("Glass", "Chest"))).toEqual([
     "does-not-fit",
-    "The chest would not hold the weight of the glass as well. You could keep holding it.",
+    "Chest would not hold the weight of Glass as well. You could keep holding it.",
   ]);
   expect(refused(ada.put("Chest", "Glass"))).toEqual([
     "does-not-fit",
-    "The chest is too big to go in the glass. You could leave it where it is.",
+    "Chest is too big to go in Glass. You could leave it where it is.",
   ]);
   expect(refused(ada.take("Chest"))).toEqual([
     "too-much",
-    "The chest is too much for you to carry: your hands are full. You could put down the glass first.",
+    "Chest is too much for you to carry: your hands are full. You could put down Glass first.",
   ]);
   ada.drop("Glass");
   // A cart rolls: a quarter of its 23 kg is felt, but a way bears all of it.
   expect(ada.take("Chest").load?.band).toBe("easy");
   expect(refused(ada.go("east"))).toEqual([
     "too-wide",
-    "The chest needs a wide way, and east is not. You could put down the chest first.",
+    "Chest needs a wide way, and east is not. You could put down Chest first.",
   ]);
   expect(refused(ada.go("north"))).toEqual([
     "no-footing",
-    "The chest will not roll on the rough ground beyond north. You could put down the chest first.",
+    "Chest will not roll on the rough ground beyond north. You could put down Chest first.",
   ]);
   ada.drop("Chest");
 
@@ -198,11 +198,11 @@ it("weighs what a body holds by its hands and strength, and refuses too much wit
   expect(ada.take("Glass").load).toEqual(heavy);
   expect(refused(ada.take("Chair"))).toEqual([
     "too-much",
-    "The chair is too much for you to carry: it is too heavy with what you already carry. You could put down the glass first.",
+    "Chair is too much for you to carry: it is too heavy with what you already carry. You could put down Glass first.",
   ]);
   expect(refused(ada.go("east"))).toEqual([
     "too-laden",
-    "You are too heavily laden to squeeze through east. You could put down the glass first.",
+    "You are too heavily laden to squeeze through east. You could put down Glass first.",
   ]);
 
   // Characters follow the same rule: the keeper's kind has no hands to take the glass with.
@@ -221,7 +221,7 @@ it("weighs what a body holds by its hands and strength, and refuses too much wit
   );
   expect(give.ok || [give.code, give.reason]).toEqual([
     "too-much",
-    "They cannot carry the glass as well. You could keep it instead.",
+    "They cannot carry Glass as well. You could keep it instead.",
   ]);
 
   const heard = second.perceptions().length;
@@ -234,14 +234,14 @@ it("weighs what a body holds by its hands and strength, and refuses too much wit
   ).toEqual([{ kind: "heard", text: "You hear someone heavily laden moving nearby." }]);
   expect(refused(ada.go("up"))).toEqual([
     "too-laden",
-    "You are too heavily laden to climb up. You could put down the glass first.",
+    "You are too heavily laden to climb up. You could put down Glass first.",
   ]);
 
   // A passage bears only so much, read against what the visitor really carries.
   ada.drop("Hammer");
   expect(refused(ada.go("south"))).toEqual([
     "too-heavy-for-way",
-    "South would not bear all you carry. You could put down the glass first.",
+    "South would not bear all you carry. You could put down Glass first.",
   ]);
   // The cave game's weight guard reads the same rule.
   const guard = { from: "x", exit: "south", refusal: "Too heavy.", maximumLoad: 5000 };
@@ -288,10 +288,10 @@ it("names only a way out that works, and holds containers and carts to the whole
   const seen = actor((await play(true, { facts: oneHand })).ada);
   expect(refused(seen.take("Hammer"))).toEqual([
     "too-much",
-    "The hammer is too much for you to carry: it is fixed in place. You could leave it where it is.",
+    "Hammer is too much for you to carry: it is fixed in place. You could leave it where it is.",
   ]);
   expect(refused(seen.take("Glass"))?.[1]).toBe(
-    "The glass is too much for you to carry: it needs more hands than you have. You could put it in the chest.",
+    "Glass is too much for you to carry: it needs more hands than you have. You could put it in Chest.",
   );
   // A chest a lock holds shut is never offered; the other visitor there is.
   const lock = {
@@ -308,12 +308,12 @@ it("names only a way out that works, and holds containers and carts to the whole
   });
   const shut = actor((await play(true, { facts: oneHand, policy: locked })).ada);
   expect(refused(shut.take("Glass"))?.[1]).toBe(
-    "The glass is too much for you to carry: it needs more hands than you have. You could ask Visitor 2 to help lift it.",
+    "Glass is too much for you to carry: it needs more hands than you have. You could ask Visitor 2 to help lift it.",
   );
   // A chest the visitor has not yet discovered is never offered; the other visitor there is.
   const unheard = actor((await play(true, { facts: oneHand, policy: hidden })).ada);
   expect(refused(unheard.take("Glass"))?.[1]).toBe(
-    "The glass is too much for you to carry: it needs more hands than you have. You could ask Visitor 2 to help lift it.",
+    "Glass is too much for you to carry: it needs more hands than you have. You could ask Visitor 2 to help lift it.",
   );
 
   // A cart starts on firm ground or not at all; and where nothing may be put down, none is offered.
@@ -322,7 +322,7 @@ it("names only a way out that works, and holds containers and carts to the whole
   expect(pusher.take("Chest").refusal).toBeUndefined();
   expect(refused(pusher.go("north"))).toEqual([
     "no-footing",
-    "The chest will not roll on the soft ground here. You could stay where you are.",
+    "Chest will not roll on the soft ground here. You could stay where you are.",
   ]);
 
   // Every container around a thing bears its weight: the chest holds the glass, and no more.
@@ -340,7 +340,7 @@ it("names only a way out that works, and holds containers and carts to the whole
   expect(ada.take("Hammer").refusal).toBeUndefined();
   expect(refused(ada.put("Hammer", "Glass"))).toEqual([
     "does-not-fit",
-    "The chest would not hold the weight of the hammer as well. You could keep holding it.",
+    "Chest would not hold the weight of Hammer as well. You could keep holding it.",
   ]);
 });
 

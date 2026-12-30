@@ -1,5 +1,5 @@
 import type { DamageNotice } from "@clockgrove/application";
-import { decodeCanonicalNode } from "@clockgrove/contracts";
+import { decodeCanonicalNode, sentenceName } from "@clockgrove/contracts";
 import { type HarmChange, samePerson, type WorldEvent } from "@clockgrove/domain";
 import type { DamageEffects, RecordedUse, visitorItem } from "@clockgrove/kernel";
 
@@ -49,14 +49,11 @@ interface Named {
 }
 /** A name as its author has it read inside a sentence. */
 export function handlingName(thing: Named | undefined, fallback = "something") {
-  return thing?.article === undefined
-    ? (thing?.name ?? fallback)
-    : `${thing.article} ${thing.name}`;
+  return thing ? sentenceName(thing) : fallback;
 }
 /** The same name where a sentence begins with it. */
 export function subjectName(thing: Named | undefined, fallback?: string) {
-  const name = handlingName(thing, fallback);
-  return thing?.article === undefined ? name : name.charAt(0).toUpperCase() + name.slice(1);
+  return thing ? sentenceName(thing, true) : (fallback ?? "something");
 }
 
 type Shown = (id: string) => Promise<ReturnType<typeof visitorItem>>;

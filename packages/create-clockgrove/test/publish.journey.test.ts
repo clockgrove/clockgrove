@@ -228,7 +228,15 @@ it("publishes packed worlds with private API contracts, real LFS and interruptio
     expect(issues[0]!.body).toContain('"tick":"17"');
     expect(issues[0]!.body).toContain('"type":"move"');
     expect(issues[0]!.body).toContain(`Screenshot SHA-256: ${oid}`);
-    await rm(path.join(world, ".git/clockgrove-publish.json"));
+    const receipt = path.join(world, ".git/clockgrove-publish.json");
+    for (const damaged of ["{", '{"repositories":{"100":{"invalid":true}}}']) {
+      await writeFile(receipt, damaged);
+      await expect(publish()).rejects.toThrow(
+        "Restore a valid backup or move the damaged receipt aside and run publish again to rebuild it from issue markers and remote claims.",
+      );
+      expect(await readFile(receipt, "utf8")).toBe(damaged);
+    }
+    await rm(receipt);
     await publish();
     expect(issues).toHaveLength(1);
     expect(run(["rev-parse", "HEAD"], world).trim()).toBe(pushed);
@@ -339,7 +347,15 @@ it("publishes packed worlds with private API contracts, real LFS and interruptio
     failBeforeIssue = true;
     await expect(publish()).rejects.toThrow("feedback filing was interrupted");
     failBeforeIssue = false;
-    await expect(publish()).rejects.toThrow("feedback filing was interrupted");
+    const digest = createHash("sha256")
+      .update(await readFile(path.join(world, "uncertain.json")))
+      .digest("hex");
+    await expect(publish()).rejects.toThrow(
+      `World pushed, but feedback filing was interrupted. Feedback claim refs/clockgrove-feedback/${digest} is pending. ` +
+        "After all publishers stop, the owner must check open and closed issues in octocat/world. " +
+        `Restore <!-- clockgrove-feedback:v1:${digest} --> at the end of the existing issue, ` +
+        "or delete only that remote claim ref after confirming no issue was created. Then run publish again.",
+    );
     expect(issues).toHaveLength(3);
     await rm(path.join(world, "uncertain.json"));
     publicRepository = true;
@@ -487,6 +503,16 @@ it("publishes packed worlds with private API contracts, real LFS and interruptio
     );
     run(["commit", "--allow-empty", "-m", "Published by the CLI"], world);
     const cliHead = run(["rev-parse", "HEAD"], world).trim();
+    const hook = path.join(world, ".git/hooks/pre-push");
+    const lfsHook = await readFile(hook, "utf8");
+    await writeFile(
+      hook,
+      `#!/bin/sh
+test -z "\${GH_TOKEN+x}\${GITHUB_TOKEN+x}" || exit 1
+test "$(git config --get-all http.https://github.com/.extraheader)" = "AUTHORIZATION: basic eC1hY2Nlc3MtdG9rZW46Zml4dHVyZS10b2tlbi1ub3QtYS1zZWNyZXQ=" || exit 1
+echo checked > .git/header-check
+${lfsHook}`,
+    );
     const published = await promisify(execFile)(
       process.execPath,
       ["--import", seams, path.join(bin, "cli.mjs"), "publish", "--github", "octocat/world"],
@@ -495,12 +521,14 @@ it("publishes packed worlds with private API contracts, real LFS and interruptio
         env: {
           ...env,
           GH_TOKEN: "fixture-token-not-a-secret",
+          GITHUB_TOKEN: "unused-fixture-token",
           CLOCKGROVE_TEST_API: `http://127.0.0.1:${address.port}`,
           CLOCKGROVE_TEST_REMOTE: activeRemote,
         },
         encoding: "utf8",
       },
     );
+    expect(await readFile(path.join(world, ".git/header-check"), "utf8")).toBe("checked\n");
     expect(published.stdout).toBe("Published private world: https://github.com/octocat/world\n");
     expect(run(["rev-parse", "main"], activeRemote).trim()).toBe(cliHead);
     expect(issues.map((issue) => issue.title).at(-1)).toBe("World feedback: From CLI");

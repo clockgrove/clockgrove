@@ -46,7 +46,8 @@ const policy = {
     { ...item("square"), exits: [{ name: "in", to: rooms[0] }] },
   ],
   entities: [
-    ...["hammer", "jar", "stone", "bench"].map((id) => item(id, uses)),
+    item("jar", { ...uses, article: "the" }),
+    ...["hammer", "stone", "bench"].map((id) => item(id, uses)),
     ...["box", "coins", "logs", "bell", "bag", "purse", "vase"].map((id) => item(id)),
     item(KEEPER, { ...uses, name: "Keeper", proper: true }),
     item("stranger", { targetUses: ["strike"] }),

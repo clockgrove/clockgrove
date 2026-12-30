@@ -42,7 +42,7 @@ async function visit(town: NativeWorldOwner, world: Awaited<ReturnType<typeof pr
   for (const objectId of [AXE, ROPE, HAM]) await move({ kind: "pickup", objectId });
   const recipient = { kind: "character", objectId: KEEPER };
   expect(await move({ kind: "give", objectId: ROPE, recipient }, 409)).toMatchObject({
-    refusal: { code: "gift-refused", reason: "The keeper does not want the rope." },
+    refusal: { code: "gift-refused", reason: "Keeper does not want Rope." },
   });
   await move({ kind: "give", objectId: AXE, recipient });
   expect(await held()).toEqual([ROPE, HAM].sort());
@@ -63,7 +63,7 @@ async function visit(town: NativeWorldOwner, world: Awaited<ReturnType<typeof pr
   expect(await act("visitor.move", { exit: "up" }, 409)).toMatchObject({
     refusal: {
       code: "will-not-climb",
-      reason: expect.stringContaining("The dog has no hands to climb up with."),
+      reason: expect.stringContaining("Dog has no hands to climb up with."),
     },
   });
   await act("visitor.move", { exit: "south" });
@@ -76,7 +76,7 @@ async function visit(town: NativeWorldOwner, world: Awaited<ReturnType<typeof pr
   expect(decodeVisitorReceipt(body).answer).toEqual({
     characterId: KEEPER,
     outcome: "later",
-    reason: "The keeper is looking for water, and will go after that.",
+    reason: "Keeper is looking for water, and will go after that.",
     at: "750000",
   });
   expect(await seen()).toContain(KEEPER);
@@ -96,7 +96,7 @@ async function visit(town: NativeWorldOwner, world: Awaited<ReturnType<typeof pr
   });
   expect(await held()).toContain(AXE);
   expect(await ask({ kind: "take", objectId: AXE }, 409)).toMatchObject({
-    refusal: { code: "declined", reason: "The keeper will not do that when asked." },
+    refusal: { code: "declined", reason: "Keeper will not do that when asked." },
   });
 
   const calls = async () =>

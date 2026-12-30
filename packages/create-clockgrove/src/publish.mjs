@@ -5,6 +5,8 @@ import { pathToFileURL } from "node:url";
 import { git, gitEnvironment } from "./git.mjs";
 import { GitHubPublisher } from "./github.mjs";
 
+class FeedbackRecoveryError extends Error {}
+
 export function githubName(value) {
   if (
     !/^[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?\/[a-zA-Z0-9_.-]+$/u.test(value ?? "") ||
@@ -352,9 +354,12 @@ export async function publishWorld({ directory, github, token }, services = {}) 
               ),
           )
         )
-          throw new Error("Invalid publishing receipt; recover it before publishing again.");
+          throw new Error("Invalid publishing receipt.");
       } catch (error) {
-        if (error.code !== "ENOENT") throw error;
+        if (error.code !== "ENOENT")
+          throw new FeedbackRecoveryError(
+            `World pushed, but feedback filing was interrupted. Cannot read publishing receipt ${receipt}. Restore a valid backup or move the damaged receipt aside and run publish again to rebuild it from issue markers and remote claims.`,
+          );
       }
       const receipts = (ledgers[repository.id] ??= {});
       for (const digest of filed) receipts[digest] ??= true;
@@ -398,8 +403,11 @@ export async function publishWorld({ directory, github, token }, services = {}) 
           const reconciled = await api.markers(owner, name);
           if (!Number.isSafeInteger(number) || number <= 0) {
             if (!reconciled.has(digest))
-              throw new Error(
-                "Feedback claim is pending; reconcile its issue before owner recovery.",
+              throw new FeedbackRecoveryError(
+                `World pushed, but feedback filing was interrupted. Feedback claim ${claim} is pending. ` +
+                  `After all publishers stop, the owner must check open and closed issues in ${owner}/${name}. ` +
+                  `Restore <!-- clockgrove-feedback:v1:${digest} --> at the end of the existing issue, ` +
+                  "or delete only that remote claim ref after confirming no issue was created. Then run publish again.",
               );
           }
           receipts[digest] = Number.isSafeInteger(number) && number > 0 ? number : true;
@@ -416,7 +424,8 @@ export async function publishWorld({ directory, github, token }, services = {}) 
         receipts[digest] = issue;
         await save();
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof FeedbackRecoveryError) throw error;
       throw new Error(
         "World pushed, but feedback filing was interrupted; run publish again to reconcile existing issues.",
       );

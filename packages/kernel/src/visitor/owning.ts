@@ -14,7 +14,7 @@ import { screenedByCover } from "../world/pursuit.js";
 import { isAsh } from "./ash.js";
 import type { VisitorSenses } from "./knowledge.js";
 import { visitorRoomSight } from "./light.js";
-import { capital, thingName } from "./loads.js";
+import { thingName } from "./loads.js";
 import type { VisitorMap } from "./map.js";
 import { containerOpen } from "./possessions.js";
 import { visitorTargetDenial } from "./reach.js";
@@ -240,7 +240,7 @@ export function consentDenial(
     return {
       ok: false,
       code: "not-yours",
-      reason: `${capital(thingName(policy, id))} belongs to ${whose}, who has not said you may. ${guidance}`,
+      reason: `${thingName(policy, id, true)} belongs to ${whose}, who has not said you may. ${guidance}`,
     } as const;
   }
   return withheld ? unseenProperty : undefined;
