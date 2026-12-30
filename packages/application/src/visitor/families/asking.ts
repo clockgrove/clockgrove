@@ -382,6 +382,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
         deadline: decided.deadline,
         task: {
           kind: "go",
+          exit: decided.exit,
           spaceId: way!.spaceId,
           frameId: frameOf(installed, way!.spaceId),
           carried: decided.carried,
