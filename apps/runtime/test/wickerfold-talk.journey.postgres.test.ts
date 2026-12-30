@@ -75,6 +75,7 @@ it("answers a guest who asks a grower about the well from what that grower has h
         id: "wick.bettany",
         name: "Bettany Crake",
         proper: true,
+        kind: "inhabitant",
       });
       expect(asker.look.actions).toContainEqual({ kind: "talk", personId: "wick.bettany" });
       // The village declares no notebook, so its players have none.
@@ -120,7 +121,12 @@ it("answers a guest who asks a grower about the well from what that grower has h
 
       // Corwin was not told. Bettany answers another guest from her memory of the whisper, and he,
       // who heard her say it, knows it from her.
-      const bettany = { id: "wick.bettany", name: "Bettany Crake", proper: true };
+      const bettany = {
+        id: "wick.bettany",
+        name: "Bettany Crake",
+        proper: true,
+        kind: "inhabitant",
+      };
       const corwin = { id: "wick.corwin", name: "Corwin Ashby", proper: true };
       const nothing = "I have heard nothing of it.";
       const heard = `Good day. ${NEWS} A visitor told me.`;

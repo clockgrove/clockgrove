@@ -512,7 +512,10 @@ export function createRadio(deps: RadioDeps): Radio {
       const spoken =
         script.length === 0
           ? { ok: true as const, value: [] }
-          : await factory.speak(script, { signal: deadline });
+          : await factory.speak(
+              script.map(({ shown: _, ...line }) => line),
+              { signal: deadline },
+            );
       if (!spoken.ok) return failed(spoken.error);
       // A line heard back as other words, or not clearly, is never sent.
       const checks = await atOnce(
@@ -532,7 +535,8 @@ export function createRadio(deps: RadioDeps): Radio {
         const effects = had.filter(({ want }) => want.role === "effect");
         const lead = Math.max(0, ...effects.map(({ seconds }) => seconds)) + LEAD_S;
         const end = lead + (last === undefined ? 0 : last.offset + last.durationS) + TAIL_S;
-        const { parts, files } = await scene(mixer, had, spoken.value, { lead, end }, deadline);
+        const told = spoken.value.map((line, index) => ({ ...line, ...script[index]?.shown }));
+        const { parts, files } = await scene(mixer, had, told, { lead, end }, deadline);
         const mixed = await mixer.mix(parts, files, { signal: deadline });
         const played: Played = {
           sent: true,

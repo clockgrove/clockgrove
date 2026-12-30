@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { type PaintingScene, paintingKey } from "@clockgrove/contracts";
+import { PAINTING_RECIPE, type PaintingScene, paintingKey } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { pictureSettings } from "../../../infra/media-factory.js";
 // @ts-expect-error -- installed command sources are JavaScript.
@@ -51,7 +51,7 @@ async function save(
   scene: PaintingScene,
   bytes = original,
   model = painter,
-  recipe = 1,
+  recipe = PAINTING_RECIPE,
 ) {
   const key = await paintingKey(scene, pictureLookDigest, model, recipe);
   await files.savePainting(
@@ -154,7 +154,7 @@ it("checks local pairs and serves only matching scenes from the selected release
             });
             await writeFile(file, original);
             const old = await save(pack, hall, original, "older");
-            const recipe = await save(pack, hall, original, painter, 2);
+            const recipe = await save(pack, hall, original, painter, PAINTING_RECIPE + 1);
             const gone = await Promise.all(
               [
                 { ways: ["east"] },

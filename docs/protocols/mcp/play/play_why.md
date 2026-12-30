@@ -15,7 +15,8 @@ entries only. Pass `earlier` as `before` for older entries.
 
 Pass `day` only with `eventIds`, `before` only with `thing`, or `damage: true`
 alone for damage history. A fully perceived resident act can give a
-`why.explanation` in words. A trust or hesitation cue for the asking player
+`why.explanation` in words. Whoever asked a resident for an act, or heard it asked,
+is told who asked; another witness gets no explanation. A trust or hesitation cue for the asking player
 marks `why` private. Each link in `why.causes` comes from the player's own
 perceptions or an act of theirs marked `you: true`. The chain stops at a
 missing link. Treat event ids as opaque. A scheduled act can have a guest

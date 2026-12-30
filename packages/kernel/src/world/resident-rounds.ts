@@ -19,6 +19,7 @@ import {
 } from "../visitor/characters.js";
 import { type DamageEffects, decideDamage, moveWithDamage } from "../visitor/damage.js";
 import type { ResidentRound } from "../visitor/declarations/residentRounds.js";
+import { wayBetween } from "../visitor/families.list.js";
 import { tiredDenial, workDone } from "../visitor/know-how.js";
 import { bearingDenial } from "../visitor/lifts.js";
 import { visitorDark } from "../visitor/light.js";
@@ -156,10 +157,13 @@ function attempt(
   };
   // Only completed crossings can be remembered. A blocked walk never advances the index.
   let room = round.startSpaceId;
+  let expected = room;
   const crossings = [];
   for (const [i, previous] of round.steps.entries()) {
-    if (i === index && spaceId !== room) return;
-    if (i === index && !completedLap) break;
+    if (i === index) {
+      expected = room;
+      if (!completedLap) break;
+    }
     if (previous.kind !== "go") continue;
     const to = map.spaces
       .find((r) => r.id === room)
@@ -174,16 +178,21 @@ function attempt(
     });
     room = to;
   }
-  if (step.kind === "go") {
-    const exit = map.spaces
-      .find((room) => room.id === spaceId)
-      ?.exits.find((e) => e.name === step.exit);
+  // Help or an errand can end elsewhere. Walk back one way at a time before the step itself.
+  const astray = spaceId !== expected;
+  if (astray || step.kind === "go") {
+    const held = heldByCharacter(visitors.held(), actorId);
+    const exit = astray
+      ? wayBetween(map, state, actor, held, spaceId, expected, true)?.[0]?.exit
+      : map.spaces
+          .find((room) => room.id === spaceId)
+          ?.exits.find((e) => step.kind === "go" && e.name === step.exit);
     if (
       !exit ||
       !decideVisitorAction(
         map,
         spaceId,
-        { kind: "move", exit: step.exit },
+        { kind: "move", exit: exit.name },
         {
           personaId: self,
           senses: { ...senses, crossings },
@@ -195,7 +204,7 @@ function attempt(
       return;
     const walk = characterWalk(context, state, schedules, actor, map, exit.to, exit.name);
     return walk?.events.length
-      ? { moves: walk.events, actions: [], mutations: walk.scheduleMutations }
+      ? { moves: walk.events, actions: [], mutations: walk.scheduleMutations, astray }
       : undefined;
   }
   const person = characterHolder(actorId);
@@ -432,7 +441,7 @@ export function roundStep(
   const result = attempt(context, state, map, round, due, schedules, mover);
   const blocked = !result && round.steps[index]?.kind === "go";
   if (blocked && due.retry) return { moves: [], actions, blocked };
-  const next = blocked ? index : index + 1;
+  const next = blocked || (result && "astray" in result && result.astray) ? index : index + 1;
   const when = at + BigInt(round.intervalMs);
   if (result) actions.push(...result.actions);
   const cursor = {

@@ -32,6 +32,11 @@ The owner's `model_attempt` step records a model answer or why the author's line
 answer keeps the reason in the authority decision's private `referee.talk` evidence.
 A `503` `turn_interrupted` is retriable: the same `messageId` resumes the talk and says neither line twice.
 
+With a deed policy, a resident that holds a wrong against the guest it sees
+[turns them away or asks about it](../../packages/kernel/docs/deeds.md#requests-for-help). A refusal
+replaces every other answer. A question comes before its promise and `unavailable` lines, after what
+it knows. A model is told the same, without a name. A crisis referral ignores regard.
+
 Words that raise a subject the resident's pack [declares and it knows of](../../packages/kernel/docs/stances.md)
 get its author's line, models on or off.
 
@@ -46,4 +51,4 @@ the answer as `speech` by an `inhabitant`; the [perception feed](perception-feed
 visitor a description that names the resident. A member's Talk stays
 [private](conversations.md#talk-and-say).
 
-[word-budget]: # (389)
+[word-budget]: # (445)

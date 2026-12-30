@@ -24,6 +24,7 @@ import {
   replayVisitorRefereeStrike,
   requestSuccessorIntent,
   resolveVisitorTarget,
+  thingName,
   usableProperty,
   type VisitorMap,
   type VisitorObserver,
@@ -647,7 +648,7 @@ export function settleVisitorReferee(
     outcome: {
       changed: true,
       reason: transition.killed
-        ? "The blow ended the inhabitant’s life."
+        ? `The blow ended ${thingName(policy, transition.targetId)}’s life.`
         : lost
           ? `The blow took ${lost.quantity} of them.`
           : condition?.broken

@@ -94,13 +94,13 @@ it("offers a legal pickup and hands the hammer to a local player", async () => {
   const { world, menus, play } = await table(
     ["take", "give", "accept-gift"],
     [hammer],
-    [/pick up .*hammer/i, /give .*hammer to visitor-person-1/i],
+    [/pick up .*hammer/i, /give .*hammer to visitor 1/i],
   );
   await play();
   expect(menus[0]).toEqual(["pick up Hammer"]);
   expect(world.thing(hammer)?.heldBy).toEqual({ kind: "character", objectId: actorId });
   await play();
-  expect(menus[1]).toEqual(["give Hammer to visitor-person-1"]);
+  expect(menus[1]).toEqual(["give Hammer to visitor 1"]);
   expect(menus.flat()).not.toContain("Pass this turn");
   expect(world.state().gifts).toMatchObject([
     { from: { personaId: actorId }, to: { personaId: "visitor-person-1" }, objectId: hammer },
@@ -118,6 +118,20 @@ it("offers a legal pickup and hands the hammer to a local player", async () => {
       .refusal,
   ).toBeUndefined();
   expect(world.thing(hammer)?.heldBy).toEqual({ kind: "persona", personaId: "visitor-person-1" });
+});
+
+it("tells a player from one who took the other's label for a name", async () => {
+  const { world, menus, play } = await table(
+    ["take", "give"],
+    [hammer],
+    [/pick up .*hammer/i, /give .*hammer to visitor 2/i],
+  );
+  const joined = await world.act("bo", "visitor.join", { name: "visitor 1" });
+  expect(joined.refusal).toBeUndefined();
+  await play();
+  await play();
+  expect(menus[1]).toEqual(["give Hammer to visitor 2", "give Hammer to visitor 3"]);
+  expect(world.state().gifts).toMatchObject([{ to: { personaId: "visitor-person-1" } }]);
 });
 
 it("plays a missed pickup, succeeds, then can only pass", async () => {

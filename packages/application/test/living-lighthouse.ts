@@ -272,7 +272,13 @@ export async function living(
       referee,
       characterModel,
       ...(!settling && {
-        visitors: { policy, contentHash: pack.contentHash, spaceDefinitions: spaces, facts },
+        visitors: {
+          policy,
+          contentHash: pack.contentHash,
+          spaceDefinitions: spaces,
+          facts,
+          playerNameSkeleton: (name: string) => name,
+        },
       }),
       accountEvidence: ACCOUNT,
       mayStop: async () => privateWorld,
