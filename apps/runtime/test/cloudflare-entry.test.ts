@@ -129,6 +129,20 @@ it("logs a failed Queue delivery once through the composed logger, by transport 
   }
 });
 
+it("refuses wall time advances in a deployed world", async () => {
+  const response = await native.default.fetch(
+    new Request("https://world.example.test/v1/runtime/clock/advance-wall", {
+      method: "POST",
+      body: JSON.stringify({ spanMs: 60_000 }),
+    }),
+    { PROVIDER_ENVIRONMENT: "production" } as native.RuntimeEnvironment,
+  );
+  expect([response.status, await response.json()]).toEqual([
+    404,
+    { error: "local_clock_unavailable" },
+  ]);
+});
+
 // Issue 679: a deployed world has no local clock; it refuses the advance before composing anything.
 it("refuses the local clock advance in a deployed world", async () => {
   const response = await native.default.fetch(
@@ -314,7 +328,7 @@ it("charges ordinary guest bearer requests to the verified guest subject", async
   const env = {
     RUNTIME_ORIGIN: "https://world.test",
     REQUEST_LIMIT: { limit },
-    PRIVATE_GAMES: {
+    LIVING_GUESTS: {
       fetch: async () =>
         Response.json({
           issuer,

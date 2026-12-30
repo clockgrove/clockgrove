@@ -54,6 +54,18 @@ for your client. Keep it private. Press Ctrl-C to stop. Run the same command aga
 to resume from `saveDirectory`. Keep that folder private. To try pack changes without
 touching the save, add `--ephemeral`. That session disappears when you stop.
 
+To test a reminder, use the ready line as `ready` and jump the whole local runtime
+ahead by 15 minutes. This runs due alarms and checks for away news. The offset
+lasts until shutdown. Resume a paused game before testing its running deadlines.
+
+```js
+const response = await fetch(new URL("/v1/runtime/clock/advance-wall", ready.origin), {
+  method: "POST", headers: { authorization: `Bearer ${ready.owner.credential}`, "content-type": "application/json" },
+  body: JSON.stringify({ ...ready.scope, spanMs: 15 * 60_000 }),
+});
+if (!response.ok) throw new Error(await response.text());
+```
+
 To test object settlement, start the world as its owner with
 `npx clockgrove world dev --pack pack --port 0 --grant-player-move-object`.
 This grants `runtime:world-move-object` only to `player` for this run. Use

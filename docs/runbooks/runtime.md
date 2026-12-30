@@ -1616,6 +1616,13 @@ variable fails its step. Use fixed IDs so runs repeat.
 
 ## Local world clock
 
+For a [local wall-clock jump](../../packages/world-toolchain/README.md#run-a-local-world),
+`POST /v1/runtime/clock/advance-wall` with the ready owner's bearer, scope and a positive
+safe integer `spanMs`. The whole runtime keeps ticking from the new time until shutdown.
+Due space alarms run before one news sweep at the destination. Quiet hours and absence
+use that time. A successful response contains `nowMs` (epoch milliseconds). Repeating
+a span advances twice. Deployed Workers return `404 local_clock_unavailable`.
+
 A `pnpm dev:world` world is born paused (`running: false` until `ResumeWorld`). The ready
 line says `"clock": { "running": false, "advance": "<origin>/v1/runtime/clock/advance" }`.
 
