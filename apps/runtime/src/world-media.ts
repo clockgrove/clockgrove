@@ -14,6 +14,7 @@ import {
 import { turnNarrator } from "@clockgrove/contracts/client";
 import { broughtObjectId } from "@clockgrove/kernel";
 import { readCapped } from "./player-media.js";
+import { type Recordings, sendWithSounds, splitSounds } from "./sound-shelf.js";
 import type { RuntimeScope } from "./types.js";
 import type { MediaRequest, Outcome, ShelfPrivacy, worldMediaStore } from "./world-media-store.js";
 
@@ -24,6 +25,7 @@ export interface WorldMediaSettings {
   shippedOnly?: boolean;
   pictureLookDigest?: string;
   thingIds?: readonly string[];
+  namedPieces?: readonly string[];
   look?: object;
   set?: Record<string, string>;
   files?: Record<string, string>;
@@ -233,18 +235,23 @@ export async function mediaBill(
   painting = false,
 ) {
   if (response.status === 503) return { spentMicrousd: 0, rejection: "busy" as const };
+  if (audio && response.status === 422) {
+    failed("The world couldn't prepare the sound.");
+    return { spentMicrousd: 0 };
+  }
   if (response.status === 402) {
     failed(MEDIA_REFUSAL_SENTENCES.budget_spent);
     return { spentMicrousd: 0, rejection: "budget" as const };
   }
   if (!response.ok) throw new Error("Media command failed");
   // Same maximum frame as the local runner and container.
-  const frame = await readCapped(response, 32 * 1024 * 1024);
-  if (acknowledge && frame?.length === 0) {
+  const raw = await readCapped(response, 32 * 1024 * 1024);
+  if (acknowledge && raw?.length === 0) {
     failed(discarded);
     return { spentMicrousd: 0 };
   }
-  if (!frame) throw new Error("Incomplete command");
+  if (!raw) throw new Error("Incomplete command");
+  const { frame, made } = audio && !clip ? splitSounds(raw) : { frame: raw, made: undefined };
   const {
     content,
     spentMicrousd,
@@ -255,7 +262,7 @@ export async function mediaBill(
     checkFailure,
     providerRefusal,
   } = unpack(frame, audio, clip);
-  if (why === "busy") return { spentMicrousd, rejection: "busy" as const };
+  if (why === "busy") return { made, spentMicrousd, rejection: "busy" as const };
   const qualification = { reader, qualifiedReader, checkFailure, providerRefusal };
   if (painting && (!painted || !content || why)) {
     if (!providerRefusal && why === "budget" && spentMicrousd === 0)
@@ -270,7 +277,7 @@ export async function mediaBill(
   }
   if (why === "budget") failed(MEDIA_REFUSAL_SENTENCES.budget_spent);
   else if (why) failed("The world couldn't verify the result.");
-  return { ...qualification, spentMicrousd, ...(content && !why && { frame }) };
+  return { made, ...qualification, spentMicrousd, ...(content && !why && { frame }) };
 }
 const paintingPending = "The world is still painting this scene. Look again to see it.";
 const foregroundMs = 2000;
@@ -281,11 +288,11 @@ const pictureAnswer = (value: object) => decodeAnswer(JSON.parse(JSON.stringify(
 
 /** Author artwork is independent of shelf privacy. Never accept a link or a holder from the manifest. */
 export async function shippedPainting(factory: WorldMedia, answer: object, grant: Turn["grant"]) {
-  const { shipped, pictureLookDigest, thingIds } = factory.settings;
+  const { shipped, pictureLookDigest } = factory.settings;
   const assets = factory.assets;
   if (!shipped || !pictureLookDigest || !assets || !gate("painting", await grant()).allowed) return;
   const view = pictureAnswer(answer);
-  const scene = paintingScene(view, thingIds, "shipped");
+  const scene = paintingScene(view, factory.settings, "shipped");
   if (!scene) return;
   const key = await paintingKey(scene, pictureLookDigest, shipped.painter);
   async function checked(digest: string, suffix = "") {
@@ -406,19 +413,21 @@ async function render(
           },
     ) + "\n";
   let failure: string | undefined;
-  async function run(qualifiedReader?: string) {
+  async function run(qualifiedReader?: string, recordings?: Recordings) {
     if (free && signal.aborted) return { spentMicrousd: 0 };
     // The direct private binding acknowledges a free job before cold startup.
     const acknowledge = free && !!turn.privateGame && !factory.dispatch;
     const admission = acknowledge ? setTimeout(() => controller.abort(), foregroundMs) : undefined;
     let response: Response;
     try {
-      response = await factory.service.fetch("https://factory/" + verb, {
-        method: "POST",
-        body: qualifiedInput(input, qualifiedReader),
-        ...(free && { signal }),
-        ...(acknowledge && { headers: { Prefer: "respond-async" } }),
-      });
+      response = await sendWithSounds(qualifiedInput(input, qualifiedReader), recordings, (body) =>
+        factory.service.fetch("https://factory/" + verb, {
+          method: "POST",
+          body,
+          ...(free && { signal }),
+          ...(acknowledge && { headers: { Prefer: "respond-async" } }),
+        }),
+      );
     } finally {
       clearTimeout(admission);
     }
@@ -448,7 +457,7 @@ async function render(
   } else {
     if (!paid) return missing("This world has paid media off.");
     const view = form === "painting" ? pictureAnswer(answer) : undefined;
-    const scene = view && paintingScene(view, factory.settings.thingIds);
+    const scene = view && paintingScene(view, factory.settings);
     if (form === "painting" && (!scene || automatic)) return missing();
     const privacy = turn.shelfPrivacy ?? { personal: false, personas: [], things: [] };
     const things = [...sources];
@@ -476,8 +485,10 @@ async function render(
             ),
           ),
         ).toString("hex"));
+    const soundModel = audio && (paid.making as { sound?: { model: string } }).sound?.model;
     const request: PaidJob["request"] = {
       holder,
+      ...(soundModel && { soundModel }),
       ...(scene ? { shelf: { ...privacy, things, personal, scene, readerModel } } : { things }),
       ...(sourceEvents && { sourceEvents }),
       // A radio collection id must never collect a hearing under the voice grant.
@@ -497,10 +508,13 @@ async function render(
       ({ result, failure } = await factory.dispatch({ scope, request, input }));
       if ("frame" in result && !(await allowed())) return missing();
     } else {
-      result = await factory.store(scope)({ ...request, allowed }, async (_, qualifiedReader) => {
-        pending();
-        return run(qualifiedReader);
-      });
+      result = await factory.store(scope)(
+        { ...request, allowed },
+        async (_, qualifiedReader, recordings) => {
+          pending();
+          return run(qualifiedReader, recordings);
+        },
+      );
     }
     if (result.status === "busy") return busy();
     if (result.status === "paused") {

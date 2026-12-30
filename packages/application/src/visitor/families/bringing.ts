@@ -21,7 +21,7 @@ import { perceivingActs, type RecordedActs, recoverActs } from "../deeds.js";
 import type { VisitorFamily } from "../family.js";
 import { display } from "../handling.js";
 import { actorHolding } from "../mobility.js";
-import { offer } from "../offers.js";
+import { offer, offersFrom } from "../offers.js";
 import { holdsOnly, joined, MEDIA_ITEM_ID } from "../reading.js";
 
 export {
@@ -187,7 +187,7 @@ export const bringingFamily: VisitorFamily<"bringing"> = {
     return (anchor) => ({ ok: true, spaceId: anchor ?? entry, transition: null, withdraw });
   },
   // Taking a deleted thing out follows its deletion in the world, never a player's words here.
-  offers: ({ passed, policy, state }) =>
+  offers: offersFrom(({ passed, policy, state }) =>
     passed.flatMap(({ item, kind }) =>
       policy.bringing && !state.entities.some((entity) => entity.objectId === broughtObjectId(item))
         ? [
@@ -200,6 +200,7 @@ export const bringingFamily: VisitorFamily<"bringing"> = {
           ]
         : [],
     ),
+  ),
   run(act, decided) {
     const { locked, state } = act;
     if ("withdraw" in decided) {

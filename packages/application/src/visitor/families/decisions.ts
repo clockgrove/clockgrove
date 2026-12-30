@@ -3,7 +3,7 @@ import { refused, type VisitorAct } from "../act.js";
 import { VISITOR_COMMONS, VISITOR_DECISION, VISITOR_SPEECH } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { dialogue } from "../handling.js";
-import { offer } from "../offers.js";
+import { offer, offersFrom } from "../offers.js";
 import { holdsOnly, isRecord, joined } from "../reading.js";
 import { perceivedSpeech } from "../speaking.js";
 
@@ -32,9 +32,9 @@ export const decisionsFamily: VisitorFamily<"decisions"> = {
       return joined({ encounter: action.label });
     return undefined;
   },
-  offers({ act }) {
+  offers: offersFrom(({ act }) => {
     return available(act).map((action) => offer(action, action.label, VISITOR_COMMONS, { action }));
-  },
+  }),
   run(act, { encounter }) {
     if (!available(act).some((one) => one.label === encounter))
       return refused({ code: "unavailable", reason: "That act is not available here." });

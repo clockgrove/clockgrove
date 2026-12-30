@@ -131,15 +131,18 @@ export async function png(media: { readonly bytes: Uint8Array; readonly type: st
 
 /** The look file's pieces this record draws with: the moment's own, never another painting. */
 function piecesFor(scene: PaintingScene, look: Look): string[] {
-  const keys = new Set<string>([`place.${scene.light}`]);
+  const keys = new Set<string>([scene.placePiece ?? `place.${scene.light}`]);
   if (scene.ways.length > 0) keys.add("place.near");
-  for (const person of scene.people) keys.add(`person.${person.kind}`);
+  for (const person of scene.people) keys.add(person.piece ?? `person.${person.kind}`);
   for (const thing of scene.things) keys.add(thing.piece);
   for (const place of [scene.place, ...scene.ways]) {
     const sign = look.places.get(place)?.sign;
     if (sign !== undefined) keys.add(sign);
   }
-  return [...keys].filter((key) => look.pieces.has(key)).sort();
+  const sorted = [...keys].filter((key) => look.pieces.has(key)).sort();
+  // Keep individual tiles and portraits ahead of common pieces at the reference cap.
+  const selected = new Set([scene.placePiece, ...scene.people.map((person) => person.piece)]);
+  return sorted.sort((a, b) => Number(selected.has(b)) - Number(selected.has(a)));
 }
 
 /**
@@ -159,18 +162,34 @@ export async function paintRequest(
       type: "image/svg+xml",
     }),
   };
+  // A visitor's portrait is filed under their id, which never reaches a model.
+  const portraits = new Map(
+    scene.people.flatMap(({ name, kind, piece }) =>
+      piece && kind === "visitor" ? [[piece, `portrait:${name}`] as const] : [],
+    ),
+  );
   const pieces: MakeReference[] = [];
   for (const key of look === undefined ? [] : piecesFor(scene, look).slice(0, MAX_PIECES)) {
     const piece = look?.pieces.get(key);
     if (piece !== undefined)
-      pieces.push({ role: "piece", label: key, mediaType: "image/png", bytes: await png(piece) });
+      pieces.push({
+        role: "piece",
+        label: portraits.get(key) ?? key,
+        mediaType: "image/png",
+        bytes: await png(piece),
+      });
   }
   return {
     kind: "image",
     prompt: [
       factsPrompt(factsOf(scene)),
+      ...(scene.placePiece ? [`Draw "${scene.place}" with ${scene.placePiece}.`] : []),
       ...scene.things.map(({ name, piece }) => `Draw "${name}" with ${piece}.`),
-      ...scene.people.map(({ name, kind }) => `Draw "${name}" as a ${kind}.`),
+      ...scene.people.map(({ name, kind, piece }) =>
+        piece
+          ? `Draw "${name}" as a ${kind} with ${portraits.get(piece) ?? piece}.`
+          : `Draw "${name}" as a ${kind}.`,
+      ),
     ].join("\n"),
     ...(look === undefined ? {} : { style: look.style }),
     references: [layout, ...pieces],

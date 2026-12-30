@@ -19,6 +19,7 @@ interface PaintingAnswer {
     | {
         readonly ok: true;
         readonly name: string;
+        readonly spaceId?: string;
         readonly selfId?: string;
         readonly exits: readonly { name: string; destination?: string }[];
         readonly entities: readonly (Named & { lit?: boolean; container?: Named })[];
@@ -36,11 +37,12 @@ interface SceneThing {
 
 export interface PaintingScene {
   readonly place: string;
+  readonly placePiece?: string;
   readonly light: "daylight" | "lantern";
   readonly ways: readonly string[];
   readonly things: readonly SceneThing[];
   /** A visitor is named by a neutral label: a player's name never reaches a model. */
-  readonly people: readonly { name: string; kind: "visitor" | "inhabitant" }[];
+  readonly people: readonly { name: string; kind: "visitor" | "inhabitant"; piece?: string }[];
 }
 
 const clean = (name: string) => name.normalize("NFC").trim();
@@ -63,11 +65,15 @@ export function visitorLabels(count: number, taken: Iterable<string>): string[] 
 /** Only what is visible and lettered, independent of handles except for selecting artwork. */
 export function paintingScene(
   { look, light, guestId, people }: PaintingAnswer,
-  thingIds: readonly string[] = [],
+  art: readonly string[] | { thingIds?: readonly string[]; namedPieces?: readonly string[] } = [],
   edition: "turn" | "shipped" = "turn",
 ): PaintingScene | undefined {
   if (!look.ok || light === "dark") return;
+  const { thingIds, namedPieces } =
+    "length" in art ? { thingIds: art, namedPieces: undefined } : art;
   const own = new Set(thingIds);
+  const named = new Set(namedPieces);
+  const tile = look.spaceId && `place:${look.spaceId}`;
   const groups = new Map<string, SceneThing>();
   for (const { id, name, lit, container } of look.entities) {
     const thing = {
@@ -87,21 +93,33 @@ export function paintingScene(
     .sort();
   const things = [...groups.values()].sort(compare);
   const others = people.filter((p) => p.id !== guestId && p.id !== look.selfId);
-  const residents = others.filter((p) => p.kind === "inhabitant").map((p) => clean(p.name));
-  const labels = visitorLabels(others.length - residents.length, [
+  const pieceOf = ({ id }: Named) => {
+    const piece = `person:${id}`;
+    return named.has(piece) ? { piece } : {};
+  };
+  const residents = others
+    .filter((p) => p.kind === "inhabitant")
+    .map((p) => ({ name: clean(p.name), kind: p.kind, ...pieceOf(p) }));
+  // In piece order, so that the same portraits get the same labels whoever is listed first.
+  const visitors = others
+    .filter((p) => p.kind === "visitor")
+    .map(pieceOf)
+    .sort(compare);
+  const labels = visitorLabels(visitors.length, [
     place,
     ...ways,
     ...things.flatMap(({ name, holder }) => [name, holder ?? name]),
-    ...residents,
+    ...residents.map(({ name }) => name),
   ]);
   return {
     place,
+    ...(tile && named.has(tile) && { placePiece: tile }),
     light,
     ways,
     things,
     people: [
-      ...residents.map((name) => ({ name, kind: "inhabitant" as const })),
-      ...labels.map((name) => ({ name, kind: "visitor" as const })),
+      ...residents,
+      ...visitors.map((piece, n) => ({ name: labels[n]!, kind: "visitor" as const, ...piece })),
     ].sort(compare),
   };
 }

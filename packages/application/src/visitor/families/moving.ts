@@ -48,7 +48,7 @@ import {
 } from "../mobility.js";
 import { exitDestinations, exitMatches } from "../names.js";
 
-import { offer } from "../offers.js";
+import { offer, offersFrom } from "../offers.js";
 import { actionOf, holdsOnly } from "../reading.js";
 import { decodeVisitorTransition, witnessedVisit } from "../transitions.js";
 
@@ -263,9 +263,9 @@ export const movingFamily: VisitorFamily<"moving"> = {
       );
     };
   },
-  offers: ({ exits, policy, state, things, spaceId }) => {
+  offers: offersFrom(({ exits, policy, state, perceived, spaceId }) => {
     const ways = policy.spaces.find((room) => room.id === spaceId)?.exits;
-    const blocked = burnedExitRequirements(state, ways ?? [], things);
+    const blocked = burnedExitRequirements(state, ways ?? [], perceived);
     return [
       ...exits
         .filter(({ name }) => !blocked.has(name))
@@ -286,7 +286,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
         {},
       ),
     ];
-  },
+  }),
   reads({ type, payload }, place) {
     const { anchor, world, behavior } = place;
     if (type !== VISITOR_MOVE || anchor === undefined) return {};

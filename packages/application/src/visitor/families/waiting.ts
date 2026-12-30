@@ -10,7 +10,7 @@ import { proposeSkip } from "../../skip.js";
 import { CLOCK_POLICY_CHANGED, clockChange, playedClockPolicy } from "../../timeline-clock.js";
 import { refused, type VisitorAct } from "../act.js";
 import type { VisitorFamily } from "../family.js";
-import { offer } from "../offers.js";
+import { offer, offersFrom } from "../offers.js";
 import { joined } from "../reading.js";
 import { afterRest } from "../working.js";
 
@@ -69,7 +69,7 @@ export const waitingFamily: VisitorFamily<"waiting"> = {
       },
     });
   },
-  offers({ act: { locked }, behavior: { environment }, policy, state }) {
+  offers: offersFrom(({ act: { locked }, behavior: { environment }, policy, state }) => {
     if (locked.clockPolicy?.time !== "play") return [];
     const open = (wait: VisitorWait, says: string) =>
       decideVisitorWait(policy, environment, state.simulationTime, wait).ok
@@ -96,7 +96,7 @@ export const waitingFamily: VisitorFamily<"waiting"> = {
         open({ until: name }, `wait or sleep until ${name}`),
       ),
     ];
-  },
+  }),
   reads: () => ({}),
   run(act, { wait, rest }) {
     const { behavior, commandId, locked, policy, spaceId, state } = act;

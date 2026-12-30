@@ -5,6 +5,7 @@
 
 import { AnswerHistory, describeBand, LIGHT, type PrivateGameAnswer } from "@clockgrove/client";
 import { type PaintingScene, paintingKey, paintingScene } from "@clockgrove/contracts";
+import { picturePieces } from "../../../../infra/media-factory.js";
 import type { MakingJobs, PassHolder } from "../making.js";
 import type { MadeMedia, PaintingShelf } from "../ports.js";
 import { altText, changesIn } from "./alt.js";
@@ -108,9 +109,7 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
   const { factory, look, shelf } = deps;
   // A painting for another style is another painting: the style and every piece name the look.
   const lookDigest = digestOf(look);
-  const thingIds = [...(look?.pieces.keys() ?? [])]
-    .filter((k) => k.startsWith("thing:"))
-    .map((k) => k.slice(6));
+  const art = picturePieces(look?.pieces.keys() ?? []);
   const check = createCheck<Form>({
     ...(deps.qualification && { qualification: deps.qualification }),
     factory,
@@ -145,7 +144,7 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
     signal: AbortSignal,
   ): Promise<Shown> {
     if (view.light === "dark") return dark;
-    const scene = paintingScene(answer, thingIds);
+    const scene = paintingScene(answer, art);
     if (!scene) return dark;
     let facts: Facts;
     try {

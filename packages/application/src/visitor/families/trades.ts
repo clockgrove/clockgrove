@@ -26,7 +26,7 @@ import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { keptDenial } from "../holding-for.js";
 import { handsMap } from "../mobility.js";
-import { carriedFinds, offer } from "../offers.js";
+import { carriedFinds, offer, offersFrom } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, joined } from "../reading.js";
 
 declare module "../family.js" {
@@ -101,7 +101,7 @@ export const tradesFamily: VisitorFamily<"trades"> = {
     const commons = decodeAction<VisitorTradeAction>(fields, action, tradeField);
     return commons && joined({ commons });
   },
-  offers({ act, behavior, state, things, people, personaId }) {
+  offers: offersFrom(({ act, behavior, state, things, people, personaId }) => {
     if (!behavior.trading || !state.trades) return [];
     const exposed = carriedFinds(act);
     const names = new Map([
@@ -292,7 +292,7 @@ export const tradesFamily: VisitorFamily<"trades"> = {
         ];
       }),
     ];
-  },
+  }),
   reads({ payload }, { behavior, world, personaId }) {
     const action = payload.action as VisitorTradeAction;
     // A carried item may be named by a handle that only the full scene can resolve.
