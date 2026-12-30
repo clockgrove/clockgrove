@@ -2,6 +2,9 @@
 // test-seconds: 40
 // test-claim: Living guests choose personal and away risks, perceive only their own health costs and confirm death. A struck resident remembers the attacker.
 // test-reason: Private and shared entry, guest cursors and resident memory cross the Worker and PostgreSQL.
+import { decodeCanonicalNode } from "@clockgrove/application";
+import type { WorldEvent } from "@clockgrove/domain";
+import { canonicalSerialize } from "@clockgrove/kernel";
 import { expect, it, type OnTestFinishedHandler } from "vitest";
 import { guestWorlds, pair } from "./guest-shared-world.js";
 import { decodeStored, storedState } from "./stored-state.js";
@@ -290,9 +293,26 @@ it("entry 7 keeps ordinary play and records free of external harm", async ({ onT
   const body = (await state()).visitors![0]!;
   expect(body.needs?.health).toBe(10000);
   expect(body).not.toHaveProperty("harmAgreement");
-  expect(
+  // Only numeric resident thresholds may share the external damage field's name.
+  const records: { kernelEvent?: unknown }[] = JSON.parse(
     await sql(
-      "SELECT count(*) FROM clockgrove.events WHERE payload::text LIKE '%harmAgreement%' OR payload::text LIKE '%\"harm\"%'",
+      `SELECT coalesce(json_agg(payload), '[]') FROM clockgrove.events
+       WHERE payload::text LIKE '%harmAgreement%' OR payload::text LIKE '%"harm"%'`,
     ),
-  ).toBe("0");
+  );
+  for (const { kernelEvent, ...outer } of records) {
+    const event =
+      kernelEvent === undefined ? undefined : (decodeCanonicalNode(kernelEvent) as WorldEvent);
+    if (event?.type !== "needs.changed") throw new Error("Unexpected external harm record");
+    const { meters, ...payload } = event.payload;
+    expect(meters.map(({ name, harm }) => [name, harm])).toEqual([
+      ["hunger", 7000],
+      ["thirst", 7000],
+      ["wetness", 6000],
+    ]);
+    const rest = meters.map(({ harm: _, ...meter }) => meter);
+    expect(canonicalSerialize([outer, { ...event, payload }, rest])).not.toMatch(
+      /harmAgreement|"harm"/,
+    );
+  }
 });

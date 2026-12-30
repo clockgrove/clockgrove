@@ -38,6 +38,13 @@ async function burningSource() {
     entities: policy.entities.map((e: Json) =>
       /hammer|master/.test(e.id) ? { ...e, light: true } : e,
     ),
+    // Light shines through the shared fixture's open chest. Here the lid must cover the lamp.
+    mobility: {
+      ...policy.mobility,
+      archetypes: policy.mobility.archetypes.map((kind: Json) =>
+        kind.id === "beacon.chest-kind" ? { ...kind, container: { open: false } } : kind,
+      ),
+    },
     standingSounds: [{ ...hum, ...words, silentWhenBurningIn: ["beacon.hall"] }],
   }));
   // Time moves in a world of births and deaths only with a stream to draw them from.
@@ -107,8 +114,8 @@ it("consumes the message of an act that changes a standing sound a guest hears",
         "containment.put,visitor.hearing,visitor.hearing,visitor.standing",
         { eventId: "cover:event:0", eventCount: 2 },
       ]);
-      const uncover = { kind: "removeFromContainer", objectId: lamp, containerId: "beacon.chest" };
-      await act("uncover", "visitor.mobility", { action: uncover });
+      await act("uncover", "containment.remove", { objectId: lamp, containerId: "beacon.chest" });
+      await act("carry", "visitor.mobility", { action: { kind: "pickup", objectId: lamp } });
       await act("go", "visitor.move", { exit: "north" });
       await act("greet", "visitor.say", { text: "How is the lamp?", actorId: "beacon.pilot" });
       await act("back", "visitor.move", { exit: "south" });
