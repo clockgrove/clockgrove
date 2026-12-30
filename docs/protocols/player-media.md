@@ -4,6 +4,10 @@ The world makes pictures and sound from a turn. It also accepts photos and recor
 
 The media owner can read the latest making refusal in `providerRefusal` on the existing `POST /v1/runtime/media/owner` report (`{"version":1,"op":"report"}`). Only fixed guidance appears there. A credit or key refusal pauses new paid submissions across the governing world for five minutes, the lost-job window. The next request tries once. A successful result clears the notice. Saved work and free drawings remain available.
 
+The same owner report covers the town and its private worlds. Both `paintings` and `sounds` count `shipped`, `shelf` and `joined` asks, plus `made` and `failed` jobs with `madeMicrousd` and `failedMicrousd`. Each reuse adds the original bill to `savedMicrousd`. Joined asks earn savings when the job succeeds. Place clips use shipped sounds at zero cost. Collecting a radio clip adds no ask.
+
+`paintings.missing` counts absent image objects. An explicit painting request then uses normal shelf and budget rules. `paintings.reasons` counts successful paintings kept for one player (`private`), a shared scene under another style, model or recipe (`look-changed`), another scene for the same place and light (`differs`) or the first for that place and light (`first`). For shipping, `scenes` groups shared paintings by place, light and scene across looks, highest `asks` first.
+
 ## Turning it on
 
 Follow [Enable player files](../runbooks/player-media.md). The pack’s [bringing rules](../../packages/world-pack-sdk/docs/visitor-policy/bringing.md) choose the kinds and counts. Under `words` the world keeps only the description or transcript. Under `full` it can also keep a clean file. The world checks these rules again before attaching a result.

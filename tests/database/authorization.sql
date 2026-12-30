@@ -16,6 +16,11 @@ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
   BEGIN
+    PERFORM clockgrove.shipped_media('tenant-a','world-a','painting',1);
+    RAISE EXCEPTION 'player wrote media evidence';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
     PERFORM clockgrove.player_media_report('tenant-a','world-a');
     RAISE EXCEPTION 'player read owner media evidence';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
@@ -235,6 +240,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'media_gone', 'none'),
   ('clockgrove', 'media_forgettings', 'none'),
   ('clockgrove', 'media_search_items', 'none'),
+  ('clockgrove', 'media_counters', 'none'),
   ('clockgrove', 'media_shelf', 'none'),
   ('clockgrove', 'media_shelf_withdrawals', 'none'),
   ('clockgrove', 'media_writings', 'none'),

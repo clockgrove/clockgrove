@@ -158,7 +158,7 @@ export async function sceneAssets({ folder, paintings, picture, painter }, scene
     const bytes = await readFile(join(folder, imageName(key, meta)));
     if (hash(bytes) !== sha256) throw new Error("Scene " + key + ": image digest mismatch");
     images.set(sha256, { key: "scenes/" + sha256, bytes, type });
-    entries.push([key, { sha256, type, alt }]);
+    entries.push([key, { sha256, type, alt, spentMicrousd: meta.spentMicrousd }]);
   }
   if (!entries.length) return;
   const bytes = Buffer.from(JSON.stringify(Object.fromEntries(entries)));

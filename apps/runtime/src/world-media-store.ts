@@ -212,6 +212,9 @@ export function worldMediaStore(
   }
 
   return Object.assign(requestMedia, {
+    async shipped(kind: "painting" | "sound", cost: number | null) {
+      await transaction("SELECT clockgrove.shipped_media($1,$2,$3,$4)", [kind, cost]);
+    },
     async tellFailure(job: string, holder: string) {
       const result = (await transaction(
         "SELECT clockgrove.tell_media_failure($1,$2,$3,$4) AS told",
