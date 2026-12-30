@@ -7,7 +7,8 @@ Set these fields directly on the visitor policy.
 Omit `knowHow` for no declared lessons or uses gated by them. Otherwise list
 1 to 16 lessons. Each has a distinct `id`, a `name` of at most 120
 characters, and `opens`: one or more `{ "use", "targetId" }` pairs naming a
-use of a thing that only someone with this know-how can perform. The pack's
+use that only someone with this know-how can perform. For a [named use](uses.md),
+give its declared thing or space as the target. For built-in uses the pack's
 `toolUses`, `targetUses` and `visitorUses` still decide whether the use exists
 at all. A use two kinds open takes both, and a referee's mark takes what a
 strike on its target takes. Optional `readIn` lists the things a visitor can read it in, here or held, and

@@ -60,19 +60,22 @@ const fills = (act: Fields) => (choice: Fields) =>
   Object.entries(act).every(([key, value]) => choice[key] === value);
 
 /** Resolve only a unique offer in this visitor's scene. The command judges it again. */
-export async function holdWords(shared: SharedPlay, token: string, words: string) {
+export async function offeredAct(
+  shared: SharedPlay,
+  token: string,
+  words: string,
+  confirm?: string,
+) {
   const phrase = words.trim().toLowerCase();
-  if (
-    !/^(ask .+ to hold |agree to hold |decline to hold |end holding |withdraw the request to hold )/u.test(
-      phrase,
-    )
-  )
-    return;
   const world = await shared.observe(WORLD_ROUTE, token, await shared.authorizedScope(token));
+  const fallback = withoutSentenceMark(phrase, true);
+  const use = offeredWords(world.useChoices, phrase, fallback, () => false);
+  if (use) return { ...use, ...(confirm !== undefined && { confirm }) };
+  if (confirm !== undefined) return;
   return offeredWords(
     world.holdChoices,
     phrase,
-    withoutSentenceMark(phrase, true),
+    fallback,
     (input, label) => input === label.replace(/ for you$/u, " for me"),
   );
 }
@@ -148,7 +151,11 @@ export async function tell(
       ...told,
       ...(world.assists === false && { assists: false }),
       ...(seen && {
-        look: { ...look, ...(world.holdChoices ? { holdChoices: world.holdChoices } : {}) },
+        look: {
+          ...look,
+          ...(Array.isArray(world.useChoices) && { useChoices: world.useChoices }),
+          ...(world.holdChoices ? { holdChoices: world.holdChoices } : {}),
+        },
       }),
       ...(world.gameScore !== undefined && { gameScore: world.gameScore }),
       time: world.time,

@@ -1,3 +1,4 @@
+import type { NamedUse } from "@clockgrove/domain";
 import {
   checkGroup,
   fail,
@@ -16,7 +17,7 @@ import { exact, text } from "./validation/shape.js";
 const CODE = "INVALID_POLICY";
 
 interface KnownUse {
-  readonly use: (typeof uses)[number];
+  readonly use: string;
   readonly targetId: string;
 }
 
@@ -78,6 +79,7 @@ export function parseKnowHow(
   entities: ReadonlySet<string>,
   sounds: KnownIds,
   tell: Report = fail,
+  named: readonly NamedUse[] = [],
 ): readonly KnowHow[] {
   const thing = (id: unknown, at: string) => {
     const name = text(id, at, CODE);
@@ -92,6 +94,12 @@ export function parseKnowHow(
   const usedOn = (value: unknown, keys: readonly string[], at: string) =>
     readTogether<KnownUse>((attempt, report) => {
       const { use, targetId } = exact(value, keys, [], at, CODE, report);
+      const declared = named.find((one) => one.name === use);
+      if (declared) {
+        if (targetId !== (declared.targetId ?? declared.spaceId))
+          report(CODE, at + ".targetId", "expected the declared target of " + declared.name);
+        return { use: declared.name, targetId: declared.targetId ?? declared.spaceId };
+      }
       const known = uses.find((one) => one === use);
       if (!known) report(CODE, `${at}.use`, `expected ${uses.join(", ")}`);
       return { use: known, targetId: attempt(() => thing(targetId, `${at}.targetId`)) };

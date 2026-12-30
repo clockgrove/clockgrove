@@ -14,9 +14,9 @@ export type LivingAction =
   | {
       kind: "use";
       confirm?: string;
-      toolId: string;
+      toolId?: string;
       targetId: string;
-      use: "strike" | "pry" | "open" | "consume" | "show" | "feed" | "lead" | "unlead" | "bind";
+      use: string;
     }
   | {
       kind: "ask";

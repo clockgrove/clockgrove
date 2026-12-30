@@ -2494,7 +2494,7 @@ function visitorReceipt(result: WorldCommandResult, command: WorldCommandInput["
           work: _work,
           ...used
         } = event.payload as VisitorUsePayload;
-        const payload = withoutLead({ ...used, toolId, targetId });
+        const payload = withoutLead({ ...used, ...(toolId && { toolId }), targetId });
         return { ...event, payload, payloadHash: computePayloadHash(payload) };
       }
       const { effect, outcome } = event.payload as VisitorRefereePayload;

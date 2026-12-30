@@ -22,7 +22,8 @@ must still exist and whose sound must be unsilenced.
 
 For `picked-up`, omit `actions`. The condition applies when taking a loose object.
 For other states, `actions` accepts any one of a nonempty list of distinct actions
-from `listen`, `touch`, `smell`, `taste`, `strike`, `pry`, `open`, `consume` and `referee`. A referee
+from `listen`, `touch`, `smell`, `taste`, `strike`, `pry`, `open`, `consume` and `referee`. For opening or consuming,
+include the [named uses](uses.md) allowed to cause that change. A referee
 blow counts as `strike`. Conditions preserve existing object permissions.
 The `found` state belongs to the individual visitor and requires `discoverBy`.
 Omitting `actions` uses that sense for discovery. An explicit list can allow

@@ -41,7 +41,7 @@ const actions = ["listen", "touch", "smell", "taste", "referee", ...uses] as con
 interface StateCondition {
   readonly entityId: string;
   readonly state: (typeof states)[number];
-  readonly actions?: readonly (typeof actions)[number][];
+  readonly actions?: readonly string[];
   readonly dark?: boolean;
   readonly soundId?: string;
   readonly reason: string;
@@ -60,6 +60,7 @@ function stateConditions(
   entities: readonly VisitorEntity[],
   soundIds: KnownIds,
   report: Report,
+  named: readonly string[],
 ): StateCondition[] {
   const targets = new Map(entities.map((entity) => [entity.id, entity]));
   const seen = new Set<string>();
@@ -91,7 +92,9 @@ function stateConditions(
       const soundId = field("soundId", words);
       if (soundId && !soundIds.has(soundId))
         tell("INVALID_POLICY", `${at}.soundId`, "expected a listed standing sound");
-      const acts = field("actions", (value, where) => actionList(value, where, actions));
+      const acts = field("actions", (value, where) =>
+        actionList(value, where, [...actions, ...named]),
+      );
       const dark = field("dark", flag);
       return {
         entityId,
@@ -149,6 +152,7 @@ export const conditionsDeclaration: VisitorDeclaration<"conditions"> = {
           policy.entities,
           knownIds(policy, "standingSounds", policy.standingSounds),
           report,
+          policy.uses?.map((use) => use.name) ?? [],
         ),
     },
   },

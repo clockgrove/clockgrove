@@ -226,7 +226,7 @@ export function deedOfUse(
     return recorded(act, { kind: "shoved", ownerId: targetId });
   const before = target?.useCondition;
   const kind = lost
-    ? use === "consume"
+    ? use !== "strike" && use !== "pry"
       ? "took"
       : "broke"
     : condition?.broken && !before?.broken

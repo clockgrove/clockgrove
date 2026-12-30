@@ -37,7 +37,12 @@ function played({ act, type, payload }: Candidate) {
       thingId: payload.action.giftId,
     };
   if (type === "visitor.use" && payload.use)
-    return { kind: "use", toolId: act.toolId, targetId: act.targetId, use: payload.use };
+    return {
+      kind: "use",
+      ...(act.toolId && { toolId: act.toolId }),
+      targetId: act.targetId,
+      use: payload.use,
+    };
 
   return act;
 }
@@ -204,7 +209,15 @@ export async function choices(
     "own",
   );
   const { ready = [], refused = [] } = judged ?? {};
+  // The first allowed tool supplies the phrase. Every alternative remains in may.act.
+  const unbound = new Set<string>(sight.policy.uses?.map(({ name }) => name));
+  const useChoices = ready.flatMap(({ act, says }) =>
+    act.kind === "use" && says && typeof act.use === "string" && unbound.delete(act.use)
+      ? [{ act, says }]
+      : [],
+  );
   return {
+    useChoices,
     ready: ready.map(played),
     needs:
       judged?.needs.map(({ candidate, reason }) => ({ action: played(candidate), reason })) ?? [],

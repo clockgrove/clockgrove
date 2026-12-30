@@ -238,17 +238,7 @@
                 },
                 "use": {
                   "type": "string",
-                  "enum": [
-                    "strike",
-                    "pry",
-                    "open",
-                    "consume",
-                    "show",
-                    "feed",
-                    "lead",
-                    "unlead",
-                    "bind"
-                  ]
+                  "minLength": 1
                 },
                 "ticket": {
                   "type": "string",
@@ -263,7 +253,6 @@
               },
               "required": [
                 "tool",
-                "toolId",
                 "targetId",
                 "use"
               ],

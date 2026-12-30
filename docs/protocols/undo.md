@@ -20,7 +20,7 @@ since. Answer as for undo. The question shows `undo.saved: true`. Returning keep
 the undo history leading up to it. Going further back removes any point you pass.
 
 A save holds the undo window and subsequent changes in PostgreSQL until replaced, passed,
-erased with the world or ended by an irreversible change. Saving takes no turn.
+erased with the world or ended by an irreversible change. Saving takes no turn. Confirming a pack use marked `irreversible` ends the undo window and saved points on that timeline.
 
 ## What goes back
 

@@ -1184,6 +1184,7 @@ export class PostgreSqlCommandOwner {
       ...(judged?.needs.length && { needs: judged.needs }),
       ...(judged && { refused: judged.refused, withheld: judged.withheld }),
       ...(judged?.refusedSenses.length && { refusedSenses: judged.refusedSenses }),
+      ...(judged?.useChoices.length && { useChoices: judged.useChoices }),
       ...(judged?.holdChoices.length && { holdChoices: judged.holdChoices }),
       time: timeOf(policy),
       undo: undo && !watching && present,
