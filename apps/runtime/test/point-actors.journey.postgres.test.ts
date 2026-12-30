@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 45
-// test-claim: Points identify the perceived performer of rounds, rules, standing responses and sealed orders.
+// test-claim: The journal records the awarding condition and point. Players see the perceived performer of rounds, rules, standing responses and sealed orders.
 // test-reason: Uses the live alarm, standing instructions, guest score view and recorded scene.
 import { expect, it } from "vitest";
 import { guestWorlds, journalOf } from "./guest-shared-world.js";
@@ -16,7 +16,7 @@ function race(when: object) {
     about: "Race",
     players: { min: 1, max: 2 },
     start: { on: "world" },
-    score: { name: "Steps", shared: true, points: [{ id: "step", worth: 3, when }] },
+    score: { name: "Steps", shared: true, points: [{ id: "private-step", worth: 3, when }] },
     endings: [
       {
         id: "done",
@@ -67,17 +67,23 @@ it("names the resident on rounds", async (ctx) => {
   });
   await act({ kind: "rest", minutes: 1 });
   const history = await events();
-  const source = history.find((e) => e.payload.fact?.action === "game-points")?.payload.fact.credit
-    .source;
-  expect(source).toMatchObject({
+  const award = history.find((e) => e.payload.fact?.action === "game-points")?.payload.fact;
+  expect(award).toMatchObject({
+    points: "private-step",
+    worth: 3,
+    when: { is: "thing-in", thing: keeper, space: gallery },
+  });
+  expect(award.credit.source).toMatchObject({
     personaId: keeper,
     act: "move",
     departure: { eventId: expect.any(String) },
   });
   const { score } = await run("play_why", { token: ada.token, gameId: "game-1" });
   expect(score.changes).toMatchObject([
-    { worth: 3, actor: { id: keeper, name: "Keeper" }, act: "move" },
+    { worth: 3, says: "Steps", actor: { id: keeper, name: "Keeper" }, act: "move" },
   ]);
+  expect(JSON.stringify(score)).not.toContain("private-step");
+  expect(score.changes[0]).not.toHaveProperty("when");
 });
 it("credits the follower with their own standing move", async ({ onTestFinished }) => {
   const { call } = await (await guestWorlds(onTestFinished))("following", true, undefined, {

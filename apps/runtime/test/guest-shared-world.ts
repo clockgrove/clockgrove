@@ -14,6 +14,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
 import { build } from "esbuild";
 import { expect, type OnTestFinishedHandler } from "vitest";
+import { livingRefusalCodes } from "../../../packages/client/src/living-refusals.js";
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import {
   buildBellWorldSource,
@@ -291,11 +292,14 @@ export async function startWorld(
   const call = async (name: string, args: Record<string, unknown> = {}) => {
     const result = await callTool(name, args);
     const { text } = (result.content as { text: string }[])[0]!;
+    const value = JSON.parse(text);
+    if (value?.outcome?.status === "refused")
+      expect(livingRefusalCodes, name).toContain(value.outcome.code);
     return {
       error: result.isError === true,
       content: (result.content as { text: string }[]).slice(1).map(({ text }) => text),
       text,
-      value: JSON.parse(text),
+      value,
       structured: result.structuredContent,
     };
   };

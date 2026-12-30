@@ -26,7 +26,7 @@ An optional `games` list declares up to 16 [games](../../../domain/docs/games.md
   in that container to score. The pair stays locked even outside play. Neither option combines with
   `repeat` or `undo: "kept"`.
   The recent score breakdown stays bounded while the total includes every award. Repeated points are undoable. For other points, `"undo": "kept"` keeps it with a player who [takes back](../../../../docs/protocols/undo.md) the act that earned it. `carry` is `{points}` or `{games}`: when a score kept across games is complete.
-  Give a nonzero integer `worth` (default 1, negative for a loss) and the words to tell that player in `says` (default `id`).
+  Give a nonzero integer `worth` (default 1, negative for a loss) and the words to tell that player in `says` (default `score.name`).
   The personal `maximum` defaults to all positive points plus the largest ending bonus.
   Declare it for mutually exclusive objectives or positive repeat awards, which otherwise have no finite maximum.
   Set `shared: true` to also show the sum across players.

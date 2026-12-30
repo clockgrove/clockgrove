@@ -227,6 +227,17 @@ it("binds the warning for a visible load to the pickup, player and current scene
       value: { refusal: { code: "confirmation-required", reason: "This will bring down Hammer." } },
     };
     expect(await lift("warn", 0n)).toMatchObject(warning);
+    expect(
+      JSON.parse(
+        await world.sql(
+          "SELECT result#>'{projectionDelta,refusal}' FROM clockgrove.command_receipts WHERE command_id='warn'",
+        ),
+      ),
+    ).toEqual({
+      act: "pickup",
+      code: "confirmation-required",
+      rule: "Confirmation before a consequential act",
+    });
     expect(await lift("other", 0n, "warn", alice)).toMatchObject(warning);
     expect(
       await submit(
@@ -564,6 +575,9 @@ it("settles private hearings with the act and replays each listener at the reque
     const dropped = { inventory: ["visitor-object-9"] };
     const drop = { kind: "drop", objectId: lamp };
     expect((await submit("pick", pickup(lamp), 1n)).value).toMatchObject(holding);
+    expect((await submit("lost-with-lamp", "north")).value).toMatchObject({
+      refusal: { code: "too-dark", reason: "It is too dark to find that way. Light Hammer." },
+    });
     expect((await submit("drop", drop, 2n)).value).toMatchObject(dropped);
     expect((await submit("reclaim-dark", pickup(lamp), 3n)).value).toMatchObject(holding);
     expect((await submit("set-down", drop, 4n)).value).toMatchObject(dropped);
@@ -914,8 +928,16 @@ it("journals pickup, carrying and drop under the installed policies and replays 
     ).toMatchObject({
       refusal: {
         code: "policy-denied",
-        reason: "Visitors cannot drop carried objects here under private-lantern-room@3.",
+        reason: "Visitors cannot drop carried objects here.",
       },
+    });
+    expect(
+      await sql(
+        "SELECT result->'projectionDelta' FROM clockgrove.command_receipts WHERE command_id='private'",
+      ).then(JSON.parse),
+    ).toMatchObject({
+      diagnostic: "Visitors cannot drop carried objects here under private-lantern-room@3.",
+      refusal: { act: "drop", code: "policy-denied", rule: "Visitor action policy" },
     });
     expect(
       await sql(

@@ -100,7 +100,7 @@ it("offers, answers and hands over only a still permitted gift", async ({ onTest
   expect(await carry(a, "pickup", hammer)).toMatchObject(ok);
   const forbidden = {
     status: "refused",
-    reason: "Visitors cannot give objects here under no-hammers@1.",
+    reason: "Visitors cannot give objects here.",
   };
   expect(await carry(a, "give", hammer, b.personaId)).toMatchObject(forbidden);
   const put = async (kind: string, objectId: string) =>

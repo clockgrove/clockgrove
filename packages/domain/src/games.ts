@@ -12,6 +12,7 @@ import {
   type GamePerson,
   id,
   ids,
+  MAX_GAME_CONDITIONS,
   MAX_GAME_INVITED,
   MAX_GAME_PLAYERS,
   MAX_GAME_POINTS,
@@ -24,7 +25,7 @@ import {
   samePerson,
 } from "./game-option.js";
 import { GAME_HINT_LEVELS } from "./game-options/hints.js";
-import type { GameEnding, GameResult } from "./game-options/lifecycle.js";
+import type { GameCondition, GameEnding, GameResult } from "./game-options/lifecycle.js";
 import { validSeats } from "./game-options/sides.js";
 import { placement, type StartPlacement } from "./game-options/starts.js";
 import { TRY_RESULTS } from "./game-options/tests.js";
@@ -259,6 +260,7 @@ export type GameFact =
       readonly ending?: true;
       readonly gameId: string;
       readonly points: string;
+      readonly when?: GameCondition;
       readonly hint?: z.infer<typeof hintPayment> | undefined;
       readonly credit?: z.infer<typeof credit> | undefined;
       readonly worth: number;
@@ -270,6 +272,51 @@ export type GameFact =
       readonly spaces: readonly string[];
       readonly stops?: true;
     });
+
+const awardCondition: z.ZodType = z.lazy(() =>
+  z.union([
+    z.strictObject({ is: z.literal("account-held") }),
+    z.strictObject({ is: z.literal("thing-in"), thing: id, space: id }),
+    z.strictObject({ is: z.literal("thing-inside"), thing: id, container: id }),
+    z.strictObject({
+      is: z.literal("thing-state"),
+      thing: id,
+      state: z.enum(["broken", "opened", "consumed", "burning", "gone"]),
+    }),
+    z
+      .strictObject({
+        is: z.literal("amount"),
+        thing: id,
+        atLeast: count.optional(),
+        atMost: count.optional(),
+      })
+      .refine(({ atLeast, atMost }) => atLeast !== undefined || atMost !== undefined),
+    z.strictObject({ is: z.literal("player-in"), space: id }),
+    z.strictObject({ is: z.literal("player-holds"), thing: id }),
+    z.strictObject({ is: z.literal("player-holds-piece"), piece: id }),
+    z.strictObject({ is: z.literal("player-laid"), piece: id, pile: id }),
+    z.strictObject({ is: z.literal("move-is"), pieces: ids(MAX_GAME_CONDITIONS) }),
+    z.strictObject({ is: z.literal("sensed"), thing: id }),
+    z.strictObject({ is: z.enum(["sensed", "sound-stopped", "sound-returned"]), sound: id }),
+    z.strictObject({ is: z.literal("dropped"), thing: id, space: id.optional() }),
+    z.strictObject({ is: z.literal("acted"), act: id, thing: id.optional() }),
+    z.strictObject({ is: z.literal("earned"), point: id }),
+    z.strictObject({ is: z.literal("score"), atLeast: count }),
+    z.strictObject({ is: z.literal("elapsed"), ms: count.min(1) }),
+    z.strictObject({ is: z.literal("tried"), test: id, result: z.enum(TRY_RESULTS) }),
+    z.strictObject({
+      is: z.literal("chosen"),
+      phase: id,
+      option: id.optional(),
+      who: z.literal("another").optional(),
+    }),
+    z.strictObject({
+      is: z.enum(["all", "any"]),
+      of: z.array(awardCondition).max(MAX_GAME_CONDITIONS),
+    }),
+    z.strictObject({ is: z.literal("not"), of: awardCondition }),
+  ]),
+);
 
 const points = z.number().int().min(-Number.MAX_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER);
 const results = z.enum(["win", "loss", "neither"]);
@@ -416,6 +463,7 @@ const factSchema = z.discriminatedUnion("action", [
     ending: z.literal(true).optional(),
     ...person,
     points: id,
+    when: awardCondition.optional(),
     worth: points,
     hint: hintPayment.optional(),
     credit: credit.optional(),

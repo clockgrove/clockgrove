@@ -129,11 +129,24 @@ const ANSWERS: ReadonlySet<string> = new Set([
 export function refused({
   code,
   reason,
+  ruleId,
 }: {
   readonly code: string;
   readonly reason: string;
+  readonly ruleId?: string;
 }): WorldCommandAppend {
-  return refusedAt("payload", code, reason);
+  // The mobility kernel includes the deciding binding in its diagnostic. Only the
+  // journal receives that suffix, including when a helper passes the refusal on.
+  const player = reason.replace(/ here under .*/su, " here.");
+  const answer = refusedAt("payload", code, player);
+  if (player === reason && !ruleId) return answer;
+  return {
+    ...answer,
+    projectionDelta: {
+      ...(ruleId && { ruleId }),
+      ...(player !== reason && { diagnostic: reason }),
+    },
+  };
 }
 
 /** Codes of a refusal that is the character's own no, said to whoever asked. */

@@ -733,7 +733,7 @@ it("keeps a settled order to its own game's named rules, and agreeing to stop as
   await world.alarm(clock, NOW);
   expect(holder(HAMMER)).toBeUndefined();
   expect(view("ada").lastRound!.outcomes).toMatchObject([
-    { result: "refused", why: "Move refused by rule axe-take." },
+    { result: "refused", why: "That move does not meet the conditions of this game." },
     { result: "done" },
   ]);
 });
@@ -749,7 +749,11 @@ it("names an order as its phase does, whatever else the game's acts could call i
   await world.alarm(clock, NOW);
   expect(holder(HAMMER)).toBeUndefined();
   expect(view("ada").lastRound!.outcomes).toMatchObject([
-    { kind: "take", result: "refused", why: "Move refused by rule axe-first." },
+    {
+      kind: "take",
+      result: "refused",
+      why: "That move does not meet the conditions of this game.",
+    },
   ]);
 });
 
