@@ -79,7 +79,7 @@ it("previews the Chart gallery and reports player refusals and spending from the
   });
   for (const [action, subject, limit] of [
     ["paint", place, "360000"],
-    ["line", "Welcome home.", "10000"],
+    ["line", "Welcome home.", "140000"],
   ] as const) {
     const args = [action, subject];
     await expect(run([...args, "--limit-microusd", limit])).rejects.toMatchObject({

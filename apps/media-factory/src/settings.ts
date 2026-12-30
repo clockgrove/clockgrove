@@ -128,7 +128,7 @@ export function readMaking(text: string, setting = "making"): MakingConfig {
       );
     if (part === "check" && (maxMicrousd as number) < MIN_CHECK_MICROUSD)
       throw new ConfigError(
-        `${setting} check states maxMicrousd of at least ${MIN_CHECK_MICROUSD}: to cover Assetgrove's check of a 30-second line`,
+        `${setting} check states maxMicrousd of at least ${MIN_CHECK_MICROUSD} to cover Assetgrove's check of a 30-second line`,
       );
     return { maxCostMicrousd: maxMicrousd as number };
   };

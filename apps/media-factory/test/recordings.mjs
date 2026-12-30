@@ -81,7 +81,7 @@ export function assetgroveMaker(config) {
       : scenario === "skip"
         ? ["cave"]
         : ["board", scenario === "wrong" ? "caveMisread" : "cave", "cave"];
-  const comparisons = JSON.parse(process.env.COMPARISONS ?? "[]");
+  const comparisons = JSON.parse(process.env.COMPARISONS ?? "{}");
   const durations = JSON.parse(process.env.DURATIONS ?? "[]");
   const readings = process.env.READINGS && JSON.parse(process.env.READINGS);
   return real({
@@ -98,7 +98,9 @@ export function assetgroveMaker(config) {
         };
       if (call.kind === "transcribe") {
         const script = JSON.parse(call.prompt.match(/<script>(.*)<\/script>/u)[1]);
-        const comparison = comparisons[script]?.shift();
+        const comparison = Object.hasOwn(comparisons, script)
+          ? comparisons[script].shift()
+          : undefined;
         if (process.env.COMPARISONS)
           console.error(
             "CHECK " +
