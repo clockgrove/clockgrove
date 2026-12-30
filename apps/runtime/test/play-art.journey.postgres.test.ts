@@ -10,7 +10,8 @@ it("paints the visitor's look and only their recent perceptions through the budg
   const person = (words: string) => ({ kind: "person", words });
   const thing = (words: string) => ({ kind: "thing", words });
   const panel = (caption: string, ...pieces: object[]) => ({ caption, mystery: false, pieces });
-  const captions = ["One.", "Two.", "Three.", "Four.", "Five.", "Six."];
+  const captions = ["One.", "Two.", "Three.", "Four.", "Five.", "Six" + " tide".repeat(60)];
+  const six = "Six" + " tide".repeat(39) + "…";
   const artReadings = [
     art.readings.board,
     JSON.stringify({
@@ -38,7 +39,7 @@ it("paints the visitor's look and only their recent perceptions through the budg
     }),
     JSON.stringify({
       panels: [
-        ...captions.slice(1).map((caption) => panel(caption, person("Bo"))),
+        ...[...captions.slice(1, 5), six].map((caption) => panel(caption, person("Bo"))),
         panel("Bo whispers to Cy."),
       ],
     }),
@@ -97,7 +98,7 @@ it("paints the visitor's look and only their recent perceptions through the budg
       const strip = { ...painting, turnMedia: "strip" };
       await madeArt(strip);
       expect(content()[0].text).toEqual(
-        "Picture description: Made by AI. A comic strip of 6 panels. 1. Two. 2. Three. 3. Four. 4. Five. 5. Six. 6. Bo whispers to Cy.",
+        `Picture description: Made by AI. A comic strip of 6 panels. 1. Two. 2. Three. 3. Four. 4. Five. 5. ${six} 6. Bo whispers to Cy.`,
       );
       expect(last.carried).toEqual(image);
       expect(Buffer.from(last.carried!.data, "base64").includes("trainedAlgorithmicMedia")).toBe(

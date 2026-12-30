@@ -13,6 +13,7 @@ import {
 } from "@clockgrove/contracts";
 import { broughtObjectId } from "@clockgrove/kernel";
 import { readCapped } from "./player-media.js";
+import { lettered } from "./turn-art.js";
 import type { RuntimeScope } from "./types.js";
 import type { MediaRequest, Outcome, ShelfPrivacy, worldMediaStore } from "./world-media-store.js";
 
@@ -75,6 +76,8 @@ type Turn = {
   memory?: object;
   clip?: string;
   pending?(id: string): void;
+  /** The answer holds a picture, or its description, made from `before`. */
+  pictured?(): void;
   story(): Promise<
     readonly object[] | { moments: readonly object[]; sourceEvents: readonly string[] } | undefined
   >;
@@ -321,7 +324,12 @@ async function render(
                 : { chain: { world: scope.worldId, visitor: holder, moments } }
               : form === "radio" && turn.radio
                 ? turn.radio
-                : { answer, ...(!audio && { before: turn.before }) })),
+                : {
+                    answer,
+                    ...(!audio && { before: turn.before }),
+                    // Others share a painting, so what is new to this player stays out of it.
+                    ...(form === "pictures" && { seen: turn.seen }),
+                  })),
         ...(audio && turn.door && { door: true }),
         ...(!turn.privateGame &&
           (form === "painting" || form === "pictures") &&
@@ -485,7 +493,16 @@ export async function paintWhy(
 ) {
   const work = render(
     factory,
-    { ...visitor, answer: {}, presents: "pictures", automatic: false, story: async () => moments },
+    {
+      ...visitor,
+      answer: {},
+      presents: "pictures",
+      automatic: false,
+      story: async () =>
+        moments.map((moment) =>
+          "caption" in moment ? { ...moment, caption: lettered(String(moment.caption)) } : moment,
+        ),
+    },
     "strip",
     new AbortController(),
   );
@@ -541,6 +558,9 @@ async function turnBand(factory: WorldMedia, turn: Turn) {
   if (!gate("painting", await turn.grant()).allowed) return;
   return image ? [description, image] : [description];
 }
+
+const drawn = (content: Awaited<ReturnType<typeof render>>) =>
+  content.some((part) => part.type === "text" && part.text.startsWith("Picture description: "));
 
 /** One local slot, so related jobs run in order. A stalled command cannot strand play. */
 export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "both") {
@@ -617,12 +637,19 @@ export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "
           ),
         ]);
         content.push(...result);
-        if (fallback.some((block) => block.type === "image")) content.push(...fallback);
+        if (fallback.some((block) => block.type === "image")) {
+          turn.pictured?.();
+          content.push(...fallback);
+        }
       } else if (painted && !controller.signal.aborted) {
         const band = await turnBand(factory, turn);
         if (!band) return { content: [text("Painting unavailable.")] };
+        turn.pictured?.();
         content.push(...result, ...band);
-      } else content.push(...result);
+      } else {
+        if ((form === "pictures" || form === "painting") && drawn(result)) turn.pictured?.();
+        content.push(...result);
+      }
     }
     return { content };
   } finally {

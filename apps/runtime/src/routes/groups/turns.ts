@@ -1,3 +1,4 @@
+import { idsShown, type PrivateGameAnswer } from "@clockgrove/client";
 import {
   CLIENT_PRESENTS,
   ContractDecodeError,
@@ -138,6 +139,12 @@ export const turnsRoutes: RouteGroup<"turns"> = {
             let audio: TurnAudio;
             if (!textOnly && (asked === "sound" || asked === "both")) audio = "clip";
             if (asked === "radio" && (shows === "both" || shows === "sound")) audio = "radio";
+            const look = {
+              answer,
+              partitionId: turn.partitionId,
+              doorSequence: turn.doorSequence,
+              ids: idsShown(answer as unknown as PrivateGameAnswer),
+            };
             const prior =
               !clip &&
               !saved?.replay &&
@@ -147,7 +154,14 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                 ? await server.bindings.rememberLook(
                     scope,
                     context,
-                    { answer, partitionId: turn.partitionId, doorSequence: turn.doorSequence },
+                    {
+                      ...look,
+                      picture:
+                        !textOnly &&
+                        (asked === "pictures" ||
+                          asked === "both" ||
+                          (asked === "painting" && (shows === "both" || shows === "pictures"))),
+                    },
                     audio,
                   )
                 : undefined;
@@ -161,6 +175,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                 ok: true,
               };
             if (textOnly) return { answer: { content: [] }, ok: true };
+            let pictured = false;
             const media = factory
               ? await worldTurn(
                   factory,
@@ -172,6 +187,10 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                     presents: shows,
                     answer,
                     ...(prior?.before && { before: prior.before }),
+                    ...(prior?.seen && { seen: prior.seen }),
+                    pictured: () => {
+                      pictured = true;
+                    },
                     ...(turn.hearing &&
                       (asked === "radio" ? prior?.radioDoor : prior?.door) && { door: true }),
                     radio: saved?.radio ?? turn.radio,
@@ -187,6 +206,13 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                     { type: "text", text: "Pictures and sound unavailable. Media is off." },
                   ],
                 };
+            if (pictured && prior?.before)
+              await server.bindings.rememberLook!(
+                scope,
+                context,
+                { ...look, picture: { shownSince: prior.before } },
+                undefined,
+              );
             return { answer: { version: 1, ...(!clip && { answer }), ...media }, ok: true };
           },
         });

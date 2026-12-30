@@ -126,8 +126,13 @@ async function picture(
       const { image, ...header } = result;
       return { ...header, ...meta, bytes: Buffer.from(image, "base64") };
     }
-    const fallback = drawStrip(body.chain, look);
-    return { ...result, ...meta, ...(fallback ? await render([fallback], body.format) : {}) };
+    try {
+      const fallback = drawStrip(body.chain, look);
+      if (fallback) return { ...result, ...meta, ...(await render([fallback], body.format)) };
+    } catch {
+      // Words no picture can letter still get the refusal and its bill.
+    }
+    return { ...result, ...meta };
   }
   const paintings = createPaintings({
     factory,
