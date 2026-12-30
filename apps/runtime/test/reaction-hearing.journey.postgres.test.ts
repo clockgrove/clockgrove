@@ -36,7 +36,7 @@ async function burningSource() {
   await rewrite("policies/visitors.json", (policy) => ({
     ...policy,
     entities: policy.entities.map((e: Json) =>
-      /hammer|master/.test(e.id) ? { ...e, light: true } : e,
+      /hammer|master/.test(e.id) ? { ...e, light: { flame: true, heat: true } } : e,
     ),
     standingSounds: [{ ...hum, ...words, silentWhenBurningIn: ["beacon.hall"] }],
   }));

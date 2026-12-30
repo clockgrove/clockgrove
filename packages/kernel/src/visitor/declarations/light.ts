@@ -5,6 +5,14 @@ declare module "../map.js" {
   interface VisitorSpace {
     readonly lightWords?: string;
     readonly dark?: boolean;
+    readonly darkWhen?: readonly (
+      | { readonly phase: string }
+      | {
+          readonly thing: string;
+          readonly state: "broken" | "opened" | "burning" | "gone";
+          readonly value?: boolean;
+        }
+    )[];
     readonly lights?: readonly string[];
   }
   interface VisitorExit {
@@ -13,7 +21,11 @@ declare module "../map.js" {
     readonly destinationLesson?: string;
   }
   interface VisitorEntity {
-    readonly light?: boolean;
+    readonly light?: {
+      readonly flame: boolean;
+      readonly heat: boolean;
+      readonly waterSensitive?: boolean;
+    };
   }
 }
 

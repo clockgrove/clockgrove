@@ -16,7 +16,9 @@ it("recalls fastening, force, breakage, bars and light for the actor and witness
     policy: ({ entities }) => ({
       livingOnly: true,
       entities: entities.map((item) =>
-        item.id === hammer ? { ...item, light: true, toolUses: ["pry"] } : item,
+        item.id === hammer
+          ? { ...item, light: { flame: true, heat: true }, toolUses: ["pry"] }
+          : item,
       ),
       fastenings: [
         { id: "catch", kind: "latch", on: { entityId: chest }, withstands: 60, fastened: false },

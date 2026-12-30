@@ -16,7 +16,7 @@ it("weighs known ways against the guest's actual moves", async ({ onTestFinished
     policy: ({ spaces, entities }) => ({
       carrying: true,
       entities: entities.map((item) =>
-        item.id === hammer ? { ...item, name: "Hammer", light: true } : item,
+        item.id === hammer ? { ...item, name: "Hammer", light: { flame: true, heat: true } } : item,
       ),
       spaces: spaces.map((room) => {
         if (room.id === hall)

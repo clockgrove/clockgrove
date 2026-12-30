@@ -34,7 +34,7 @@ it("protects the delivery, route light and named prop unless opted out", async (
         spaces: policy.spaces.map((s) => (s.id === "beacon.gallery" ? { ...s, dark: true } : s)),
         entities: policy.entities.map((e) => ({
           ...e,
-          ...(e.id === lamp && { light: true }),
+          ...(e.id === lamp && { light: { flame: true, heat: true } }),
           ...(e.id === prop && { protected: true }),
           ...(optOut && (e.id === lamp || e.id === prize) && { protected: false }),
         })),

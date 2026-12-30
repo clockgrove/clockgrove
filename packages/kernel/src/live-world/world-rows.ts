@@ -519,7 +519,7 @@ export interface WorldVersion {
 }
 
 /** A thing by id, with the same version's passage placements when reading a world. */
-export type ThingLookup = Pick<WorldState, "fastenings" | "elements"> &
+export type ThingLookup = Pick<WorldState, "fastenings" | "elements" | "environment"> &
   ((objectId: string) => WorldState["entities"][number] | undefined);
 
 export function thingsOf(
@@ -527,8 +527,9 @@ export function thingsOf(
 ): ThingLookup {
   const lookup = (objectId: string) => version.item("thing", objectId) as ReturnType<ThingLookup>;
   // Fastenings live in the header. Reading them needs no entity scan or state assembly.
-  const { fastenings, elements } = version.current?.() ?? {};
+  const { fastenings, elements, environment } = version.current?.() ?? {};
   return Object.assign(lookup, {
+    ...(environment && { environment }),
     ...(fastenings && { fastenings }),
     ...(elements && { elements }),
   });
@@ -996,7 +997,7 @@ function replaySeeds(event: WorldEvent): PlaceSeeds {
   if (event.type === "elements.changed")
     return {
       named: event.payload.changes.flatMap((change) =>
-        change.kind === "burned" ? [change.objectId] : [],
+        change.kind === "burned" || change.kind === "put-out" ? [change.objectId] : [],
       ),
     };
   const payload = event.payload as Readonly<Record<string, unknown>>;
@@ -1683,8 +1684,8 @@ export class LiveWorld implements LiveRows<WorldState> {
           want(tie.objectId);
           want(tie.to);
         }
-      // A lamp can reveal floodwater even when no actor is due to decide there.
-      if (seeds.flames || elements?.waters || elements?.water.length)
+      // A lamp may be exposed to water even when it has no tracked material.
+      if (seeds.flames || elements)
         for (const id of this.#indexes.keys("burning", "burning")) want(id);
       const walked = new Set<string>();
       for (const { movement, spaceId } of things.values())

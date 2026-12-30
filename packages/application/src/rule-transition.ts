@@ -67,9 +67,14 @@ function thingsAsIn(state: WorldState, earlier: WorldState): WorldState {
   return {
     ...state,
     entities: state.entities.map((entity) => {
-      const { heldBy: _held, burning: _lit, ...thing } = entity;
-      const { heldBy, burning } = were.get(entity.objectId) ?? entity;
-      return { ...thing, ...(heldBy && { heldBy }), ...(burning && { burning }) };
+      const { heldBy: _held, burning: _lit, light: _light, ...thing } = entity;
+      const { heldBy, burning, light } = were.get(entity.objectId) ?? entity;
+      return {
+        ...thing,
+        ...(heldBy && { heldBy }),
+        ...(burning && { burning }),
+        ...(light && { light }),
+      };
     }),
   };
 }

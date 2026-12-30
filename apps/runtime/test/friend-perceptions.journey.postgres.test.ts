@@ -21,7 +21,9 @@ it("keeps each friend's view of the hall through darkness and undo", { timeout: 
             ? { ...room, lights: ["beacon.hall"] }
             : room,
       ),
-      entities: entities.map((item) => (item.id === hammer ? { ...item, light: true } : item)),
+      entities: entities.map((item) =>
+        item.id === hammer ? { ...item, light: { flame: true, heat: true } } : item,
+      ),
     }),
     facts: [{ subject: hammer, fact: "mass", value: 15_000 }],
   });

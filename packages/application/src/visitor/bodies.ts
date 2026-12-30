@@ -134,7 +134,7 @@ export const senseFacts = (state: WorldState, event: VisitorFactEvent) =>
       return recordFelt(state, visitorOf(event.attribution), fact.objectId);
     return fact.kind === "discovered"
       ? recordDiscovery(state, visitorOf(event.attribution), fact.objectId, fact.touch)
-      : recordFlame(state, fact.objectId, fact.burning);
+      : recordFlame(state, fact.objectId, fact.burning, fact.light);
   });
 
 /** `visitor.holding`: a private change to a quote, start, hand or piece. */

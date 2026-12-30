@@ -78,7 +78,7 @@ async function lighthouse({
     ),
     entities: policy.entities.map((item) => ({
       ...item,
-      ...(lit.includes(item.id) && { light: true as const }),
+      ...(lit.includes(item.id) && { light: { flame: true, heat: true } as const }),
       ...(tools && ["beacon.hammer", "beacon.axe-01"].includes(item.id) && { group: "tools" }),
     })),
     mobility: {

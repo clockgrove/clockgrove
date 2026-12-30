@@ -18,7 +18,10 @@ const policy: InstalledMap = {
   entrySpaceId: spaceId,
   spaceDefinitions: [{ id: spaceId, parent: null, version: 1 }],
   spaces: [{ ...label(spaceId), exits: [] }],
-  entities: ids.map((id) => ({ ...label(id), light: id === lamp || id === "torch" })),
+  entities: ids.map((id) => ({
+    ...label(id),
+    ...((id === lamp || id === "torch") && { light: { flame: true, heat: true } }),
+  })),
   mobility: {
     acceptsGifts: [],
     archetypes: [{ id: "reference.weather", mobility: "world", container: { open: true } }],

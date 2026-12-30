@@ -30,7 +30,9 @@ it("warns of danger through play and undoes the confirmed fall alone and with fr
         actLengths: { care: 1 },
         carrying: true,
         harm: true,
-        entities: entities.map((item) => (item.id === hammer ? { ...item, light: true } : item)),
+        entities: entities.map((item) =>
+          item.id === hammer ? { ...item, light: { flame: true, heat: true } } : item,
+        ),
         playerNeeds: {
           dangers: [
             {

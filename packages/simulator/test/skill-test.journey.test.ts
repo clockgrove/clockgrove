@@ -61,7 +61,7 @@ async function lighthouse(
     ...(hum && {
       // The hammer burns as a light, and the hall's hum falls silent while it burns nearby.
       entities: policy.entities.map((item) =>
-        item.id === hammer ? { ...item, light: true } : item,
+        item.id === hammer ? { ...item, light: { flame: true, heat: true } } : item,
       ),
       standingSounds: [
         {

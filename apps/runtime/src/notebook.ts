@@ -30,6 +30,7 @@ import {
   usesVisitorSenses,
   type VisitorMap,
   visitorBodySenses,
+  visitorDark,
   visitorItem,
   visitorNames,
   visitorsOf,
@@ -160,7 +161,7 @@ class Known {
   readonly #items = new Map<string, NotebookSubject>();
   /** The places they have seen, by what each was called then: in the dark none has its name. */
   readonly #seen = new Map<string, string>();
-  readonly #nameOf: (id: string) => { readonly name: string; readonly dark?: boolean } | undefined;
+  readonly #nameOf: (id: string) => { readonly name: string } | undefined;
   readonly place: (id: string) => NotebookSubject | undefined;
 
   constructor(
@@ -199,7 +200,7 @@ class Known {
       if (!space) return undefined;
       const name = sightless
         ? "Somewhere"
-        : (this.#seen.get(id) ?? (space.dark ? DARK : space.name));
+        : (this.#seen.get(id) ?? (visitorDark(policy, id, state, senses) ? DARK : space.name));
       return { kind: "place", id, name };
     };
   }

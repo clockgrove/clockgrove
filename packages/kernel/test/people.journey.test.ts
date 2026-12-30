@@ -14,6 +14,7 @@ import {
   openLifts,
   type PersonEventData,
   personaHolder,
+  playerWarmth,
   replayWorldEvents,
   type WorldState,
 } from "@clockgrove/domain";
@@ -26,16 +27,23 @@ import {
   decideTeaching,
   decideVisitorMobility,
   decideVisitorOwning,
+  examineThing,
   executeWorldKernel,
   knowHowDenial,
   placeBody,
   recordDiscovery,
+  recordFlame,
   sensesOf,
   tiredDenial,
   type VisitorRoles,
   visitorsOf,
   workDone,
 } from "../src/index.js";
+import { applyVisitorElementFact, decideVisitorElement } from "../src/visitor/families/elements.js";
+import { decideLivingSense } from "../src/visitor/families/sensing.js";
+import { emptyVisitorSenses } from "../src/visitor/knowledge.js";
+import { initialWorldElements } from "../src/world/elements.js";
+import { environmentWorld, GOLDEN_SPEC, runChain } from "./environment.scenario.js";
 import { GROUND, movementInput, mover, spatialFixture } from "./spatial.scenario.js";
 
 const HOUR = 3_600_000;
@@ -148,6 +156,7 @@ async function workshop(more: object = {}, lamp = false) {
         }),
   });
   return {
+    body: state.visitors![0]!,
     ties: (who: Holder) => knowHowDenial(policy, state, who, "tie", "ferry")?.code,
     teach: (by: Holder, to: Holder, spaceId = zone) =>
       commit(decideTeaching(policy, state, at(by, spaceId), "ferry-knot", to)),
@@ -261,10 +270,102 @@ async function workshop(more: object = {}, lamp = false) {
   };
 }
 
+it("uses a light’s flame for ignition, heat for warmth and water sensitivity for rain and pours", async () => {
+  const lamp = "lamp" as ObjectId;
+  const cup = "cup" as ObjectId;
+  const base = await environmentWorld({
+    ...GOLDEN_SPEC,
+    actors: [
+      [lamp, null],
+      [cup, null],
+      [loom, null],
+    ],
+    phases: [["day", 0, "dim"]],
+    segments: [[24000, 10000, "mild"]],
+  });
+  const behavior = base.template.pack.pack.policy;
+  const elements = initialWorldElements(
+    {
+      entities: [lamp, cup, loom].map(thing),
+      fire: true,
+      facts: [
+        { subject: loom, fact: "material", value: "wood", status: "confirmed" },
+        ...Object.entries({ capacity: 1, holds: "water", amount: 1 }).map(([fact, value]) => ({
+          subject: cup,
+          fact,
+          value,
+          status: "confirmed",
+        })),
+      ],
+    },
+    0n,
+    behavior.decisionIntervalMs,
+  )!;
+  const start = createWorldState({
+    ...base.state,
+    elements,
+    entities: base.state.entities.map(({ needs, ...entity }) => ({
+      ...entity,
+      containment: { kind: "object" as const, capacity: 1 },
+      ...(entity.objectId !== loom && { heldBy: ada }),
+    })),
+  });
+  const possessions = [lamp, cup].map((objectId) => ({ objectId, holder: ada }));
+  const visitor = { personaId: "ada" as WorldPersonaId, spaceId: zone, senses: emptyVisitorSenses };
+  const { body } = await workshop();
+  for (const [light, ignites, warms, survives] of [
+    [{ flame: false, heat: false }, false, false, true],
+    [{ flame: true, heat: true }, true, true, false],
+    [{ flame: false, heat: true, waterSensitive: true }, false, true, false],
+    [{ flame: true, heat: false, waterSensitive: false }, true, false, true],
+  ] as const) {
+    const policy = {
+      entrySpaceId: zone,
+      spaces: [{ ...thing(zone), exits: [] }],
+      entities: [{ ...thing(lamp), light }, thing(cup), thing(loom)],
+    };
+    const sensed = decideLivingSense(policy, { state: start, possessions }, visitor, {
+      kind: "light",
+      target: lamp,
+    });
+    if (!sensed.ok) throw new Error(sensed.reason);
+    const fact = sensed.facts[0]!;
+    if (fact.kind !== "light-changed") throw new Error(fact.kind);
+    const state = recordFlame(start, fact.objectId, fact.burning, fact.light);
+    expect(playerWarmth(state)(body)).toBe(warms);
+    const here = { ...visitor, senses: sensesOf(visitorsOf(state), undefined) };
+    const look = examineThing(policy, { state, possessions }, here, lamp);
+    expect(look.ok && look.examined.text).toBe(ignites ? "lamp It is burning." : "lamp It is lit.");
+    const held = decideVisitorElement(behavior, policy, { state, possessions }, here, {
+      kind: "hold",
+      objectId: lamp,
+      targetId: loom,
+    });
+    expect(held.ok ? held.state.elements!.things[loom]?.heat : held.code).toBe(
+      ignites ? "burning" : "no-effect",
+    );
+    const poured = decideVisitorElement(behavior, policy, { state, possessions }, here, {
+      kind: "pour",
+      objectId: cup,
+      into: lamp,
+    });
+    if (!poured.ok) throw new Error(poured.reason);
+    expect(applyVisitorElementFact(state, poured.fact)).toEqual(poured.state);
+    const on = (state: WorldState) => !!state.entities.find((e) => e.objectId === lamp)?.burning;
+    expect(on(poured.state)).toBe(survives);
+    expect(poured.state.entities.find((e) => e.objectId === lamp)?.light).toEqual(
+      survives ? light : undefined,
+    );
+    const rain = runChain({ ...base, state, schedules: [] }, "rain", 1000n);
+    expect(on(rain.world.state)).toBe(survives);
+    expect(replayWorldEvents(state, rain.events)).toEqual(rain.world.state);
+  }
+});
+
 it("shared light from Ada’s lamp lets Jo show Bo the ferry knot", async () => {
   const lesson = {
     spaces: [{ ...thing("zone"), exits: [], dark: true }],
-    entities: [...RULES.entities, { ...thing("lamp"), light: true }],
+    entities: [...RULES.entities, { ...thing("lamp"), light: { flame: true, heat: true } }],
     knowHow: RULES.knowHow.map((skill) => ({ ...skill, teaching: "shown" })),
   };
   const teach = { knowHow: "ferry-knot", toId: "bo" };

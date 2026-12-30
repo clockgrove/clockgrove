@@ -55,7 +55,9 @@ it("traces damage only as far as the player knows it", async ({ onTestFinished }
             ? { ...room, dark: true, exits: room.exits.map((exit) => ({ ...exit, lit: true })) }
             : room,
         ),
-        entities: entities.map((item) => (item.id === toolId ? { ...item, light: true } : item)),
+        entities: entities.map((item) =>
+          item.id === toolId ? { ...item, light: { flame: true, heat: true } } : item,
+        ),
         livingOnly: true,
         fire: true,
         maximumPlayers: 4,

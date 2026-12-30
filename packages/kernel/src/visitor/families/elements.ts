@@ -1,8 +1,10 @@
 import {
   DomainValidationError,
+  findEntity,
   type VisitorElementFact,
   type WorldBehaviorPolicy,
   type WorldState,
+  waterSensitiveLight,
 } from "@clockgrove/domain";
 import type { ElementRefusal } from "../../elements.js";
 import { endangered } from "../../world/element-damage.js";
@@ -12,7 +14,8 @@ import {
   materialScene,
   worldElementRules,
 } from "../../world/elements.js";
-import { burnedReason, isAsh } from "../ash.js";
+import { burnedReason, isAsh, usableProperty } from "../ash.js";
+import { recordFlame } from "../bodies.js";
 import type { DamageChange } from "../damage.js";
 import type { VisitorFamily } from "../family.js";
 import { knownByFeel } from "../knowledge.js";
@@ -129,7 +132,9 @@ export function decideVisitorElement(
             kind: "hold",
             objectId,
             targetId: target!.objectId,
-            lit: visitor.senses.burning.includes(objectId),
+            lit:
+              usableProperty(state, visitorItemById(policy, objectId), "light")?.flame === true &&
+              visitor.senses.burning.includes(objectId),
           }
         : {
             kind: "pour",
@@ -168,7 +173,7 @@ export function decideVisitorElement(
     fact,
     forecast,
     caught: step.changes.some((change) => change.kind === "caught"),
-    state: { ...state, elements: { ...elements, ...step.elements } },
+    state: contacted(state, step),
   } as const;
 }
 
@@ -183,7 +188,17 @@ export function applyVisitorElementFact(state: WorldState, fact: VisitorElementF
       fact.act,
     );
   if (!before || !step?.ok) throw new DomainValidationError("fact.act", "invalid material action");
-  return { ...state, elements: { ...before, ...step.elements } };
+  return contacted(state, step);
+}
+
+function contacted(
+  state: WorldState,
+  step: Extract<ReturnType<typeof actOnElements>, { ok: true }>,
+) {
+  const next = { ...state, elements: { ...state.elements!, ...step.elements } };
+  const out = step.changes.find((change) => change.kind === "put-out");
+  const lamp = out && findEntity(state.entities, out.objectId);
+  return lamp && waterSensitiveLight(lamp) ? recordFlame(next, lamp.objectId, false) : next;
 }
 
 declare module "../map.js" {

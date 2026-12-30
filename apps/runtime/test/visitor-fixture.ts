@@ -330,7 +330,7 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
       ...(variant === "falling-light" && {
         spaces: visitors.spaces.map((s) => (s.id === "beacon.gallery" ? { ...s, dark: true } : s)),
         entities: visitors.entities.map((e) =>
-          e.id === "beacon.hammer" ? { ...e, light: true } : e,
+          e.id === "beacon.hammer" ? { ...e, light: { flame: true, heat: true } } : e,
         ),
         structure: [
           { id: "beacon.chair", part: "post", bears: 30000 },
@@ -349,7 +349,7 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
           room.id === "beacon.tower" ? { ...room, dark: true } : room,
         ),
         entities: visitors.entities.map((item) =>
-          item.id === "beacon.hammer" ? { ...item, light: true } : item,
+          item.id === "beacon.hammer" ? { ...item, light: { flame: true, heat: true } } : item,
         ),
       }),
       bringing: {
@@ -473,8 +473,11 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
             : item;
         }
         if (variant === "carried-hum")
-          return item.id === "beacon.hammer" ? { ...item, light: true } : item;
-        if (dark && item.id === "beacon.hammer") return { ...item, light: true };
+          return item.id === "beacon.hammer"
+            ? { ...item, light: { flame: true, heat: true } }
+            : item;
+        if (dark && item.id === "beacon.hammer")
+          return { ...item, light: { flame: true, heat: true } };
         // The asset is deliberately absent from the manifest: the engine never reads the file.
         if (variant === "media" && item.id === "beacon.chest") {
           return {

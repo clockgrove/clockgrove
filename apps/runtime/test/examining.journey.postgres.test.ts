@@ -443,7 +443,7 @@ it.concurrent("keeps counting a pile found by touch under its own handle in the 
     return {
       spaces: spaces.map((room) => (room.id === "beacon.hall" ? { ...room, dark: true } : room)),
       entities: entities.map((item) => {
-        if (item.id === "beacon.hammer") return { ...item, light: true };
+        if (item.id === "beacon.hammer") return { ...item, light: { flame: true, heat: true } };
         return item.id === "beacon.axe-01"
           ? { ...item, discoverBy: "touch", group: "driftwood" }
           : item;

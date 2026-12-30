@@ -472,9 +472,14 @@ function withThing(
 
 /** The state once a thing was lit or put out. */
 // package-export
-export function recordFlame(state: WorldState, objectId: ObjectId, burning: boolean): WorldState {
-  return withThing(state, objectId, ({ burning: _, ...thing }) =>
-    burning ? { ...thing, burning } : thing,
+export function recordFlame(
+  state: WorldState,
+  objectId: ObjectId,
+  burning: boolean,
+  light?: WorldEntity["light"],
+): WorldState {
+  return withThing(state, objectId, ({ burning: _, light: _light, ...thing }) =>
+    burning ? { ...thing, burning, ...(light && { light }) } : thing,
   );
 }
 
@@ -594,7 +599,7 @@ export function withoutVisitorFacts({ visitors: _, ...state }: WorldState): Worl
   return {
     ...state,
     entities: state.entities.map(
-      ({ heldBy: _held, heldFor: _for, burning: _lit, ...thing }) => thing,
+      ({ heldBy: _held, heldFor: _for, burning: _lit, light: _light, ...thing }) => thing,
     ),
   };
 }

@@ -7,10 +7,12 @@ import {
   hasCharacter,
   hasMaterial,
   holderKey,
+  observerCandidates,
   pourRules,
   type WorldBehaviorPolicy,
   type WorldElements,
   type WorldState,
+  waterSensitiveLight,
   withheldFrom,
   withWaterBodies,
 } from "@clockgrove/domain";
@@ -224,7 +226,10 @@ export function materialScene(
   const where = new Map<string, Where>();
   const placements = new Map<string, string>();
   const broken = new Set<string>();
-  for (const { id, placedBy } of state.elements?.fuels ?? []) {
+  const fuels = new Map(state.elements?.fuels.map(({ id, placedBy }) => [id, placedBy]));
+  for (const id of [...observerCandidates(state.entities, { burning: true })].sort())
+    if (!fuels.has(id)) fuels.set(id, undefined);
+  for (const [id, placedBy] of fuels) {
     const entity = entities.get(id);
     if (!entity || !active(entity) || hasCharacter(entity)) continue;
     if (entity.useCondition?.broken || entity.useCondition?.consumed) broken.add(id);
@@ -234,6 +239,7 @@ export function materialScene(
     const container = entity.containment?.containerId;
     const outer = entities.get(containmentPath(entities, id).at(-1)!) ?? entity;
     where.set(id, {
+      ...(waterSensitiveLight(entity) && { waterSensitiveLight: true }),
       spaceId: outer.spaceId,
       ...(floating?.has(outer.objectId) && { floatingAt: floating.get(outer.objectId)! }),
       ...(container && { container }),

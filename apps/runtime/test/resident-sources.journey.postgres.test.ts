@@ -97,7 +97,9 @@ async function soundingWorld() {
       ...policy.mobility,
       archetypes: [...policy.mobility!.archetypes, { id: "beacon.glass-kind", mobility: "world" }],
     },
-    entities: policy.entities.map((e) => (e.id === lantern ? { ...e, light: true } : e)),
+    entities: policy.entities.map((e) =>
+      e.id === lantern ? { ...e, light: { flame: true, heat: true } } : e,
+    ),
     fastenings: [
       { id: "lid", kind: "latch", on: { entityId: crate }, withstands: 1, fastened: false },
     ],

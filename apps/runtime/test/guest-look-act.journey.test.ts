@@ -41,7 +41,7 @@ beforeAll(async () => {
       ...policy.entities.filter(({ id }) => id === "beacon.chair" || id === "beacon.glass"),
       ...policy.entities.filter(({ id }) => id !== "beacon.chair" && id !== "beacon.glass"),
     ].map((item) => {
-      if (item.id === "beacon.hammer") return { ...item, light: true };
+      if (item.id === "beacon.hammer") return { ...item, light: { flame: true, heat: true } };
       if (item.id === "beacon.larder") return { ...item, discoverBy: "listen" };
       if (item.id === "beacon.chair" || item.id === "beacon.glass")
         return { ...item, group: "stones" };

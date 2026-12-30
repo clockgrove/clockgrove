@@ -51,7 +51,9 @@ it("remembers the hum breaking off and returning from above", async ({ onTestFin
     });
     const source = await editVisitorPolicy(fixture, (policy) => ({
       ...policy,
-      entities: policy.entities.map((e) => (e.id === "beacon.hammer" ? { ...e, light: true } : e)),
+      entities: policy.entities.map((e) =>
+        e.id === "beacon.hammer" ? { ...e, light: { flame: true, heat: true } } : e,
+      ),
       standingSounds: [
         {
           id: "hum",

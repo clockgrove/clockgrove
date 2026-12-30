@@ -4,6 +4,7 @@ import {
   relocated,
   type VisitorBody,
   type WorldState,
+  waterSensitiveLight,
   withContents,
 } from "@clockgrove/domain";
 import { extinguishCarried } from "../elements.js";
@@ -54,16 +55,20 @@ export function recoverPlayer(
   const split = state.entities.map((item) => {
     if (!carried.has(item.objectId)) return item;
     const drop = dropped.has(item.objectId);
-    const out = rule.extinguish && item.burning;
+    const out = rule.extinguish && waterSensitiveLight(item);
     if (!drop && !out) return item;
-    const { heldBy, burning, ...rest } = item;
+    const { heldBy, burning, light, ...rest } = item;
     const { containment } = item;
     if (drop && containment?.containerId && !dropped.has(containment.containerId)) {
       const { containerId: _, ...loose } = containment;
       rest.containment = loose;
     }
     changed = true;
-    return { ...rest, ...(!drop && heldBy && { heldBy }), ...(!out && burning && { burning }) };
+    return {
+      ...rest,
+      ...(!drop && heldBy && { heldBy }),
+      ...(!out && burning && { burning, ...(light && { light }) }),
+    };
   });
   const entities =
     keep.length && spaceId !== body.spaceId

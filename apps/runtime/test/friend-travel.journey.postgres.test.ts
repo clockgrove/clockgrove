@@ -19,7 +19,9 @@ it("Identifies both bearers and hears the load as the light moves", { timeout: 6
         dark: true,
         exits: room.exits.map((exit) => ({ ...exit, lit: true })),
       })),
-      entities: entities.map((item) => (item.id === chest ? { ...item, light: true } : item)),
+      entities: entities.map((item) =>
+        item.id === chest ? { ...item, light: { flame: true, heat: true } } : item,
+      ),
       mobility: {
         ...mobility,
         archetypes: mobility!.archetypes.map((k) =>

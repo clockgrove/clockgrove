@@ -529,7 +529,7 @@ export function afterPour(
   resource: NonNullable<WorldEntity["resource"]>,
 ): WorldEntity {
   if (entity.burning && resource.quantity === 0) {
-    const { burning: _, ...empty } = entity;
+    const { burning: _, light: _light, ...empty } = entity;
     return { ...empty, resource };
   }
   return { ...entity, resource };
@@ -732,7 +732,7 @@ function changedThings(
         change === "use" ? "use" : undefined,
       );
       if (!payload.extinguish) return { entities: next, spent: [payload.objectId] };
-      const { burning, ...empty } = findEntity(next, payload.objectId)!;
+      const { burning, light: _light, ...empty } = findEntity(next, payload.objectId)!;
       if (!burning || change !== "use" || empty.resource?.quantity !== 0)
         bad("extinguish", "expected the last fuel of a burning thing");
       return {

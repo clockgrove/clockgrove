@@ -18,7 +18,7 @@ it("reveals a drop to everyone in light but gives no sight with a dark gift", as
         t.id === "beacon.axe-01"
           ? { ...t, discoverBy: "touch", description: "A blue blade." }
           : t.id === lamp
-            ? { ...t, light: true }
+            ? { ...t, light: { flame: true, heat: true } }
             : t,
       ),
     }),

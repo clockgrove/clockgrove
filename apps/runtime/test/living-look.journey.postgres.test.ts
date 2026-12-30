@@ -106,7 +106,9 @@ it("points to an offered examination and shows the carried light's actual readin
       livingOnly: true,
       spaces: spaces.map((room) => (room.id === "beacon.gallery" ? { ...room, dark: true } : room)),
       entities: entities.map((item) =>
-        item.id === hammer ? { ...item, name: "Lantern", proper: true, light: true } : item,
+        item.id === hammer
+          ? { ...item, name: "Lantern", proper: true, light: { flame: true, heat: true } }
+          : item,
       ),
     }),
   });

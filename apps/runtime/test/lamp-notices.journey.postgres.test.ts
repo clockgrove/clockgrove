@@ -37,7 +37,9 @@ function start(ctx: TestContext, soundOnly?: true) {
             : room,
       ),
       entities: entities.map((item) =>
-        item.id === lamp ? { ...item, name: "Brass lamp", light: true } : item,
+        item.id === lamp
+          ? { ...item, name: "Brass lamp", light: { flame: true, heat: true } }
+          : item,
       ),
     }),
     behavior: {

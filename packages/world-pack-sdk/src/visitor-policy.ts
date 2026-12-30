@@ -386,7 +386,7 @@ export function readVisitorPolicy(
   );
   const needed = deliveryThings(policy as VisitorPolicy);
   if (needed.size) {
-    const dark = spaces.some((space) => space.dark);
+    const dark = spaces.some((space) => space.dark || space.darkWhen);
     // Preserve the source indices associated with the parsed entities.
     for (const item of policy.entities)
       if (item.protected === undefined && (needed.has(item.id) || (dark && item.light)))

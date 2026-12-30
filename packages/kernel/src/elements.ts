@@ -68,6 +68,7 @@ export interface ElementRules {
 
 /** Where a thing is now: its place, its container and the person carrying it. */
 export interface Where {
+  readonly waterSensitiveLight?: true;
   readonly floatingAt?: number;
   readonly spaceId: string;
   readonly container?: string;
@@ -551,6 +552,8 @@ export function stepElements(
       spill(spilled, spaceId, substance, left);
       if (onto !== "ground") {
         if (pour.wets) wetter(rules, draft, onto, "soak");
+        if (pour.extinguishes && world.was.get(onto)?.waterSensitiveLight && !burning(draft[onto]))
+          changes.push({ kind: "put-out", objectId: onto, by: substance });
         if (burning(draft[onto])) {
           if (pour.extinguishes) putOut(rules, draft, onto, substance, changes);
           else if (pour.burns && !rules.sealed.heat.has(onto)) {
@@ -586,6 +589,12 @@ export function stepElements(
       water,
     };
   };
+  for (const [id, at] of where) {
+    if (!at.waterSensitiveLight || burning(draft[id])) continue;
+    const { rain, immersed } = weatherAt(at);
+    if (rain || immersed)
+      changes.push({ kind: "put-out", objectId: id, by: rain ? "rain" : "water" });
+  }
   // At a world boundary water quenches before any heat travels, in either tracking order.
   // The turn game takes its source list before the weather acts.
   const survives = (id: string) => {

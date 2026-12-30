@@ -20,8 +20,8 @@ Hint costs still reduce that score.
 
 Every `PrivateGameAnswer` reports `light`. Use `decodePrivateGameLight` for a lone value.
 Never infer light from names or descriptions. The closed set requires an owner
-decision to extend. A place is `daylight` unless marked dark. Expeditions always give
-`daylight`. A dark place gives `lantern` when a burning `light: true` entity reaches
+decision to extend. A place is `daylight` unless it is currently dark. Expeditions always give
+`daylight`. A dark place gives `lantern` when an active light source reaches
 it, whether carried or stationary, and `dark` otherwise.
 
 The current answer's

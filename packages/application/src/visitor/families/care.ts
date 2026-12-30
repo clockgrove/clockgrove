@@ -5,6 +5,7 @@ import {
   type VisitorIdentity,
   visitorKey,
   type WorldState,
+  waterSensitiveLight,
 } from "@clockgrove/domain";
 import {
   actingHolder,
@@ -172,7 +173,7 @@ function consequence(act: VisitorAct, setback?: Setback) {
   const wake = visitorRoomSight(policy, setback.wakeSpaceId, state, act.senses).visible
     ? " in " + policy.spaces.find(({ id }) => id === setback.wakeSpaceId)!.name
     : "";
-  const { dropped } = fallPossessions(state, visitorsOf(state).body(act)!, setback.drop);
+  const { dropped, carried } = fallPossessions(state, visitorsOf(state).body(act)!, setback.drop);
   const visible = visitorInView(policy, act.current, act, spaceId);
   const names = [...dropped].sort().flatMap((id) => {
     const seen = visible?.get(id);
@@ -193,7 +194,13 @@ function consequence(act: VisitorAct, setback?: Setback) {
           here +
           " and keep the rest."
         : "You keep everything you carry.",
-    setback.extinguish && "Your lights will go out.",
+    setback.extinguish &&
+      ([...carried].some((id) => {
+        const thing = findEntity(state.entities, id);
+        return thing?.burning && !waterSensitiveLight(thing);
+      })
+        ? "Carried fires and water-sensitive lights will go out."
+        : "Your lights will go out."),
     history,
     ask,
   ]

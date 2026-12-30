@@ -18,7 +18,9 @@ it("cites only the hearing across answers, reasons, notebook and recap after sea
     policy: ({ entities }) => ({
       notebook: true,
       games: [{ ...game, players: { min: 2, max: 2 }, turns: { ...game.turns, acts: ["light"] } }],
-      entities: entities.map((item) => (item.id === target ? { ...item, light: true } : item)),
+      entities: entities.map((item) =>
+        item.id === target ? { ...item, light: { flame: true, heat: true } } : item,
+      ),
       standingSounds: [
         {
           id: "hum",

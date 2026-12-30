@@ -73,7 +73,7 @@ and, for a source in another room with a route, the first `exit` towards it. Rem
 
 Compare sets of `burningSpaces` immediately before and after each act with
 `standingSoundChanges`, supplying the corresponding states as `{ before, after }`.
-A sound with `silentWhenLit` falls silent in daylight or when an exposed flame
+A sound with `silentWhenLit` falls silent in ambient light or when an exposed source
 lights its current room, including via a neighbour's `lights`.
 Any flame in a room listed in
 `silentWhenBurningIn` silences the sound. Supply post-act listener locations and the

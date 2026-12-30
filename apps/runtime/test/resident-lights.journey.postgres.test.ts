@@ -39,7 +39,7 @@ async function litWorld() {
     ),
     entities: policy.entities.map((item) =>
       item.id === "beacon.hammer" || item.id === "beacon.chest"
-        ? { ...item, light: true }
+        ? { ...item, light: { flame: true, heat: true } }
         : item.id === "beacon.pilot"
           ? { ...item, manner: { heeds: ["light", "extinguish"] } }
           : item,

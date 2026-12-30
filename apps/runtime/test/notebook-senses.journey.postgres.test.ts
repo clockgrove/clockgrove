@@ -34,7 +34,7 @@ it("keeps what a player finds, hears and brings about, and nothing from another 
       notebook: true,
       spaces: spaces.map((room) => (room.id === "beacon.hall" ? { ...room, dark: true } : room)),
       entities: entities.map((item) => {
-        if (item.id === "beacon.hammer") return { ...item, light: true };
+        if (item.id === "beacon.hammer") return { ...item, light: { flame: true, heat: true } };
         return item.id === "beacon.axe-01"
           ? { ...item, discoverBy: "touch", group: "driftwood" }
           : item;
@@ -85,7 +85,7 @@ it("lets a watcher see an emote by a player's held lamp", async ({ onTestFinishe
     policy: ({ spaces, entities }) => ({
       spaces: spaces.map((room) => (room.id === "beacon.hall" ? { ...room, dark: true } : room)),
       entities: entities.map((item) =>
-        item.id === "beacon.hammer" ? { ...item, light: true } : item,
+        item.id === "beacon.hammer" ? { ...item, light: { flame: true, heat: true } } : item,
       ),
     }),
     refereeScript: {

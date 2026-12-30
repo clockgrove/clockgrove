@@ -99,11 +99,7 @@ const KIND_WORDS: Record<PieceKind, string> = {
 
 function line(piece: PaintPiece): string {
   const state =
-    piece.lit === undefined
-      ? ""
-      : piece.lit
-        ? ", a light, burning"
-        : ", a light, not burning, with no flame and no glow";
+    piece.lit === undefined ? "" : piece.lit ? ", a light, lit" : ", an unlit light with no glow";
   const number =
     piece.number === undefined ? "" : `, painted once with the number ${piece.number} beside it`;
   const holder = piece.holder === undefined ? "" : `, in or on the piece "${piece.holder}"`;

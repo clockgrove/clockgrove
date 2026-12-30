@@ -60,7 +60,7 @@ function configure(
           room.id === "beacon.hall" ? { ...room, dark: true } : room,
         ),
         entities: visitors.entities.map((item) =>
-          item.id === hammer ? { ...item, light: true } : item,
+          item.id === hammer ? { ...item, light: { flame: true, heat: true } } : item,
         ),
       });
     }

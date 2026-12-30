@@ -359,6 +359,13 @@ export function registerMovementChecks(
                 new Set([...(released.get(objectId) ?? []), ...Object.keys(fields)]),
               );
           }
+          if (event.type === "elements.changed")
+            for (const change of event.payload.changes)
+              if (change.kind === "put-out" || change.kind === "burned")
+                released.set(
+                  change.objectId,
+                  new Set([...(released.get(change.objectId) ?? []), "burning", "light"]),
+                );
           // What a resident's work pours, by itself or within a trade it settled.
           for (const poured of pouredBy(event)) {
             for (const id of [poured.fromObjectId, poured.toObjectId]) {
@@ -430,7 +437,7 @@ export function registerMovementChecks(
           }
           let free = released.get(entity.objectId);
           if (before.burning && !entity.burning && emptiedByPour.has(entity.objectId))
-            free?.add("burning");
+            free?.add("burning").add("light");
           // withoutThing reparents children. withoutChoicesOf also runs for cross-space falls.
           if (gone.size) {
             free ??= new Set<string>();
