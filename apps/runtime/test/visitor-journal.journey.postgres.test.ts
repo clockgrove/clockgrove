@@ -36,6 +36,7 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { editVisitorPolicy } from "../../../packages/simulator/test/fixtures/winnability.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import startServer from "../../../packages/testkit/src/postgres.mjs";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
@@ -786,7 +787,19 @@ it("a sound change keeps the exit it was heard through after its silent source i
 
 it("journals the return of a sound when a physical command covers a loose flame", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
-    const { submit, identity, sql } = await visitorFixture(fixture, "dark");
+    // The shared lighthouse chest stands open, which lets the flame keep shining.
+    const { submit, identity, sql } = await visitorFixture(
+      fixture,
+      "dark",
+      undefined,
+      false,
+      async (source) => {
+        await editVisitorPolicy(source, (policy) => ({
+          ...policy,
+          mobility: { ...policy.mobility, lids: [{ objectId: "beacon.chest", open: false }] },
+        }));
+      },
+    );
     await submit("join");
     const objectId = "beacon.hammer";
     await submit(

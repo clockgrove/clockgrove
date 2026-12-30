@@ -29,7 +29,9 @@ For submitted acts, the owner can read `projectionDelta.refusal` on the command
 receipt for the act, code and rule name, including confirmation warnings.
 The delta keeps the deciding game rule ID or mobility diagnostic alongside it.
 The authority decision records the mobility bindings and versions. Sealed
-orders keep their refusals in the settling receipt's `projectionDelta.refusals`.
+orders and standing instructions keep each refused act in the settling receipt's
+`projectionDelta.refusals` with the actor and game or instruction cause.
+Conflict probes do not count as acts.
 Only the player explanation goes into the refusal reason.
 
 ## Request

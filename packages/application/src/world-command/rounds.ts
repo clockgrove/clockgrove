@@ -264,15 +264,7 @@ export function withRounds(acting: Acting, step: WorldCommandAppend): WorldComma
         settling: { gameId: open.gameId, kind, open: turns },
       });
       if (done.outcome === "committed" && done.after) return { done, after: done.after };
-      const refusal = refusalRecord(done, kind);
-      if (refusal)
-        refusals.push({
-          ...personOf(who),
-          gameId: open.gameId,
-          ...refusal,
-          ...(done.projectionDelta as object),
-        });
-      return { why: clippedReason(done) };
+      return { why: clippedReason(done), rejected: done };
     };
 
     /** The games' turns once every order settled so far has counted in them. */
@@ -341,6 +333,16 @@ export function withRounds(acting: Acting, step: WorldCommandAppend): WorldComma
           }
           const tried = attempt(claim.who, claim.order, kind);
           if (!tried.done) {
+            if (tried.rejected) {
+              const refusal = refusalRecord(tried.rejected, kind);
+              if (refusal)
+                refusals.push({
+                  ...personOf(claim.who),
+                  gameId: open.gameId,
+                  ...refusal,
+                  ...(tried.rejected.projectionDelta as object),
+                });
+            }
             report("refused", tried.why);
             continue;
           }
