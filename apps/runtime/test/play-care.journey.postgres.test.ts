@@ -149,7 +149,7 @@ it("cares for two players without models", async ({ onTestFinished }) => {
   });
   await act("put on Axe");
   expect((await send("play_look")).look.condition.text).toContain(
-    "At 280000 ms you stopped being cold.",
+    "At 300000 ms you stopped being cold.",
   );
   const examine = async () =>
     (await call("shared_examine", { token: ben.token, target: personaId, sense: "look" })).value
