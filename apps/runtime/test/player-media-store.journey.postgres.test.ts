@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 5
 // test-claim: A world charges checks alongside pictures, scopes appeals and retries abandoned and retired files until storage confirms deletion.
-
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

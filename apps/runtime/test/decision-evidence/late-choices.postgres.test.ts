@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 10
 // test-claim: Where time moves with play a step commits while a character's model is still answering, the next step records the late answer as its input even after a restart and a failed try, a crash after that step never uses the answer twice, the step replays exactly with no model, and nobody outside can take a step.
 import {

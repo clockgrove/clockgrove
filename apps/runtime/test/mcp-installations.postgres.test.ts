@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 0.8
 // test-claim: Journals scoped operator MCP review, schema and protocol drift, and irreversible
 //   revocation
-
 import {
   type McpDiscoverySnapshot,
   type McpInstallationChange,

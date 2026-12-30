@@ -1,11 +1,11 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 25
 // test-claim: In a hosted world a player sends two characters off with an order each, another visitor
 //   stops one of them on the way, and the player's account shows one report and one silence, as does
 //   Why to them; an inspector's Why shows where the other stopped, before it was ever carried out; the player's
 //   notebook has the no, the word and the lesson each by whoever gave it, a preview's starts at its fork, and
 //   replaying the journal changes nothing
-
 import { decodeNotebookPage, decodeRecordedWhy } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { decodeVisitorReceipt } from "../../../packages/client/src/index.js";

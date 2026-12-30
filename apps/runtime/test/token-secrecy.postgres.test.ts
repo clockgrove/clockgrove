@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 1.6
 // test-claim: No token or ticket is stored, journaled or logged
 

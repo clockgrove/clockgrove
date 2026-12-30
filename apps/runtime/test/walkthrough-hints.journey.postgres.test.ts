@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 7
 // test-claim: Living hints follow the shortest win from here, screen each level and distinguish a dead end from a cutoff.
 import { expect, it } from "vitest";

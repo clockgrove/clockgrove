@@ -1,9 +1,9 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 10
 // test-claim: A private game's owner reports how far it is from the database and moves to a new
 //   object with every game, token and ID counter it had: an act during the move is played once, the
 //   old object keeps nothing, and a copy whose move never ended is no owner
-
 import { createHash, randomBytes } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";

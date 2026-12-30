@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 11.1
 // test-claim: Native rule firings survive redelivery and owner replacement, drain pending pages,
 //   stop at their depth limit, and apply one fan-out limit to a same-time group split across chunks
-
 import { expect, it } from "vitest";
 
 import { advanceCommand } from "./world-fixture.js";

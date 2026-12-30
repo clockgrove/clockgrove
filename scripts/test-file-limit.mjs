@@ -41,7 +41,7 @@ afterAll(({}, suite) => {
       `${file} has no tier: give it test-tier, test-seconds and test-claim header lines (docs/runbooks/testing.md)`,
     );
   if (LONG_RUN_FILE.test(file)) return;
-  const budget = fileBudgetSeconds(file, entry?.tier, budgets);
+  const budget = fileBudgetSeconds(file, entry, budgets);
   // A file past half its budget prints its measured time, so a run's log shows how close it runs.
   if (seconds <= budget) {
     if (seconds > budget / 2)

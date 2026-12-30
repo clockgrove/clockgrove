@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 1
 // test-claim: A game's pack deals each visitor hidden pieces from the world's recorded random stream,
 //   tells others only how many, refuses an act for want of a piece to the one refused alone,

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 1
 // test-claim: A local world opens the private games file while another process is writing it, by waiting for that write
 import { mkdtemp, rm } from "node:fs/promises";

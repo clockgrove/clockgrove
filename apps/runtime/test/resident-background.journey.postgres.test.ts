@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 20
 // test-claim: Residents answer from their past and seek trusted help over a forced door.
 import { mkdtemp, rm } from "node:fs/promises";

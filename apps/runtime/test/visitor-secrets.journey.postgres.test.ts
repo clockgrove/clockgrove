@@ -1,9 +1,9 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 4
 // test-claim: What a visitor holds in a closed hand and what they alone found, now rows of the
 //   world's state, are in no answer another visitor is given and in no author's prompt, which
 //   names no visitor either
-
 import { VISITOR_SENSE } from "@clockgrove/application";
 import { decodeOpaqueId, NO_SCENE_INTEREST } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";

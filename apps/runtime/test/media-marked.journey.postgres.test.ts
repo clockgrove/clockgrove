@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 25
 // test-claim: Whoever holds a brought photo or recording writes on it, tears it up for good or answers it with their
 //  own, over /mcp and HTTP, in the shared world and a private one, and the world tells each finder so.

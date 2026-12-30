@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 4
 // test-claim: The referee attempt set (63 made-up attempts in English, Spanish and German on
 //  Bellwater) runs through the runtime's referee on scripted answers and reports its hit rate per

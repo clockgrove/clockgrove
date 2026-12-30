@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 3
 // test-claim: A guest agrees over /mcp to be told of news; the engine's delivery policy keeps their
 //   kinds, quiet hours and limit, and their zone and handle stay out of the journal and others' answers.

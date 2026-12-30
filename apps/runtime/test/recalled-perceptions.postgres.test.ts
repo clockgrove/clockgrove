@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 3
 // test-claim: Talk recalls only the recording words, visitor acts and visitor speech a character
 //   itself perceived, and the words a carrier was sent to tell it, budgeted by the recalled text, and finds words among its newest 512 heard lines
-
 import { assembleContext, estimateTokens, memoryKey } from "@clockgrove/application";
 import {
   type ActorDisclosure,

@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 1.5
 // test-claim: MCP credentials stay authorized across static and OAuth discovery, refresh failures
 //   and revocation
-
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import {

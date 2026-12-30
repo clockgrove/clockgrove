@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts an installed package
 // test-seconds: 8
 // test-claim: A pack checks and replays living games with play time, multiple players and explicit limits.
 import { spawnSync } from "node:child_process";

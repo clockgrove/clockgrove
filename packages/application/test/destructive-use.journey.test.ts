@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 2
 // test-claim: Destructive blows and ignition of unmarked objects wait for confirmation of the same act.
 import { expect, it } from "vitest";

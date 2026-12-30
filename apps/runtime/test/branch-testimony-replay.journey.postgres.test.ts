@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 24.7
 // test-claim: Exact listener replay uses testimony confidence at the fork and retains the
 //   listener’s evidence audience
-
 import {
   beliefPolicyOf,
   perceptionPolicyOf,

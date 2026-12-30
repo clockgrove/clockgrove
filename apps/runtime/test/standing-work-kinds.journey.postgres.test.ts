@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 5
 // test-claim: Packs refuse impossible work and a standing read teaches its player at the declared time on a running clock.
 import { advanceDueWork, decodeCanonicalNode } from "@clockgrove/application";

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 2.1
 // test-claim: A private-game act others will hear waits for the personal-details door and goes
 //   ahead with its confirmation or correction ticket, over HTTP and MCP, while words only its
@@ -6,7 +7,6 @@
 
 // Issue 1939: in a private game, words others will hear wait for the personal-details door; words
 // only their sender hears are judged in the background. In-process, with a scripted judge.
-
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

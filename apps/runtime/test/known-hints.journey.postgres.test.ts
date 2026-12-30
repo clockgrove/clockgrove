@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 12
 // test-claim: With models off a guest can get help about visible and personally discovered things without revealing hidden names or ids.
 import { expect, it } from "vitest";

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 2
 // test-claim: Living help requests replace one another by pair, explain stale replies and check capacity before asking.
 import { expect, it } from "vitest";

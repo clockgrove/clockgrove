@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 30
 // test-claim: Private HTTP and MCP share the player's world command and paid results.
 import { mkdtemp, rm } from "node:fs/promises";
@@ -38,20 +39,9 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
           .map((words) => ({ kind: "thing", words })),
       ],
     });
-  const { factory, inputs, results } = recordedFactory({
-    clips: true,
-    readings: [
-      art.readings.board,
-      room(false),
-      // The reader has qualified, so the first of this painting's two readings is the painting's.
-      room(true),
-      art.readings.board,
-      art.readings.board,
-      room(true),
-      room(false),
-      room(true),
-    ],
-  });
+  // The second painting reuses the reader that passed the board on the first.
+  const readings = [art.readings.board, room(false), room(true)];
+  const { factory, inputs, results } = recordedFactory({ clips: true, readings });
   // Reserve room for three paintings in a single strip.
   factory.mediaFactory.paid.limitMicrousd *= 3;
   await serve(
@@ -139,6 +129,8 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
       expect(inputs.at(-1)?.before.turn).toBe(0);
       for (const kind of ["drop", "pickup"])
         await call(origin, "/" + gameId + "/act", token, { kind, objectId: "beacon.hammer" });
+      // The strip starts its own board check outside the scene shelf.
+      readings.push(art.readings.board, room(true), room(false), room(true));
       const panels = await collect("strip");
       expect(panels.content[1]?.type, JSON.stringify(results.at(-1))).toBe("image");
       const strip = await collect("strip", true);

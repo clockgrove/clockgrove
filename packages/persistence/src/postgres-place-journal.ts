@@ -84,9 +84,13 @@ import {
   writesVisitorEvidence,
 } from "./postgres-place-visitors.js";
 import { encodeSchedules, readContinuation, readPendingSchedules } from "./postgres-schedules.js";
-import { statementInParts } from "./postgres-statement-parts.js";
+import { queryInParts, statementInParts } from "./postgres-statement-parts.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
-import { joinsWorldCommandGroup, withClientTransaction } from "./postgres-transaction.js";
+import {
+  installAuthorization,
+  joinsWorldCommandGroup,
+  withClientTransaction,
+} from "./postgres-transaction.js";
 import { talkTakenBack } from "./postgres-undo.js";
 import { namedMediaItem, placeBrought, readBringingItem } from "./postgres-visitors.js";
 import {
@@ -1556,7 +1560,16 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     const act = memory?.takesBack
       ? this.#queue.findIndex(({ request }) => isVisitorCommand(request.command.type)) + 1
       : 0;
-    const batch = this.#queue.splice(0, Math.min(this.#writable(), act || Infinity));
+    // A refused join can restore a watcher's narrower grants. Check later acts after that commits.
+    const refusal =
+      this.#queue.findIndex(
+        ({ request, append }) =>
+          request.command.type === "visitor.join" && append.outcome === "rejected",
+      ) + 1;
+    const batch = this.#queue.splice(
+      0,
+      Math.min(this.#writable(), act || Infinity, refusal || Infinity),
+    );
     const live = batch.filter((act) => memory && act.incarnation === memory.incarnation);
     for (const act of batch) if (!live.includes(act)) act.reject(new PlaceBatchStaleError());
     if (live.length === 0 || memory === undefined) return () => Promise.resolve();
@@ -1572,14 +1585,14 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     let results: JournalExecuteResult[];
     try {
       await this.options.testHooks?.beforeWrite?.(live.map((act) => act.request.command.commandId));
-      // One statement, sent alone: its own transaction, holding every act of the batch. A batch too
-      // long for one statement sends its parts first, in the one transaction.
+      // A batch and any provisional entries it settles commit together.
       // Counted on the act that leads it: every act's entry settles only after its answer.
       const { meter } = live[0]!.act;
       const [acts, writes, captures, committed] = encodeBatch(memory.scope, live, this.#captures);
       const { rows } = await connect((client) =>
-        statementInParts(
+        writePlaceBatch(
           meter?.(client) ?? client,
+          live,
           `SELECT clockgrove.commit_place_batch($1::jsonb, $2::jsonb, $3::jsonb, $4::json, $5::text) AS written`,
           [
             JSON.stringify({
@@ -1834,6 +1847,32 @@ function learnedFence(acts: readonly QueuedAct[]) {
     for (const [actorId, { version }] of fences.learned ?? [])
       learned.set(`${version}:${actorId}`, { actor_id: actorId, version: version.toString() });
   return learned.size === 0 ? {} : { learned: [...learned.values()] };
+}
+
+async function writePlaceBatch(
+  client: PostgreSqlClient,
+  batch: readonly QueuedAct[],
+  statement: string,
+  values: readonly unknown[],
+) {
+  const joins = batch.filter(({ request }) => request.command.type === "visitor.join");
+  if (!joins.length) return statementInParts(client, statement, values);
+
+  return withClientTransaction(client, {}, async () => {
+    const result = await queryInParts(client, statement, values);
+    // The batch can end under a different caller. Settle each join as its own principal,
+    // just as the single-command journal does before releasing the membership locks.
+    for (const { request, append } of joins) {
+      await installAuthorization(client, request.authorization);
+      await client.query("SELECT clockgrove.settle_entry($1,$2,$3,$4)", [
+        request.authorization.tenantId,
+        request.command.target.worldId,
+        request.command.target.timelineId,
+        append.outcome === "committed",
+      ]);
+    }
+    return result;
+  });
 }
 
 /**

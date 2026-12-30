@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 1.4
 // test-claim: Artifacts store identical bytes idempotently in PostgreSQL, and a foreign scope reads
 //   like a missing ID
-
 import { createHash } from "node:crypto";
 
 import {

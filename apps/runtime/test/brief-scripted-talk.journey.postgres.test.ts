@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 10
 // test-claim: A generated brief pack answers committed authored lines through native Talk without
 //   attempting a configured model route.
-
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ConversationParticipant } from "@clockgrove/application";
