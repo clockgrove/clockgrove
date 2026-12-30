@@ -1,4 +1,4 @@
-// test-tier: 1
+// test-tier: 1 (30s)
 // test-seconds: 4
 // test-claim: The lead holder supplies the key, and independent walkers still answer for their cargo.
 // test-reason: Starts a world.

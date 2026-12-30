@@ -1,4 +1,4 @@
-// test-tier: 1
+// test-tier: 1 (30s)
 // test-seconds: 1
 // test-claim: A living act requires projected rooms, sees what was built and can send a resident by its known name.
 // test-reason: Starts a world.
