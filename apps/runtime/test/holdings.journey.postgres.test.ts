@@ -162,7 +162,8 @@ it("shows a hand and a role to their holder alone, and to the owner on record", 
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(fixture, workerScript, pack, path.join(directory, "g"), model.origin);
     const sql = truthOf(fixture);
-    await serve("provision", async (world, call, cite) => {
+    await serve("provision", async (world, call) => {
+      const cite = world.expectedCitation;
       const post = poster(world.origin);
       /** Everything each guest was ever answered, by their token. */
       const answers = new Map<string, unknown[]>();

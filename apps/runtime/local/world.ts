@@ -116,7 +116,7 @@ export interface LocalDatabaseFixture {
   ): Promise<T>;
 }
 
-// A restarted Worker must be able to read the conversation artifacts of the same test database.
+// A restarted Worker must be able to read the same conversation artifacts and resolve the same guest citations.
 const fixtureKeys = new WeakMap<LocalDatabaseFixture, { artifact: string; signing: string }>();
 
 export interface LocalWorldOptions {
@@ -1081,7 +1081,7 @@ export async function runLocalWorld(
                 ...(files && { PLAYER_MEDIA: JSON.stringify(files.settings) }),
                 RESEARCH_DATABASE_URL: connection(fixture.environment, port, "clockgrove_admin"),
                 // Per-run secrets: nothing they protect outlives the run. RUNTIME_SIGNING_SECRET
-                // signs scene joins and connection tickets.
+                // signs scene joins, connection tickets and guest citations.
                 MCP_CREDENTIAL_KEY: save?.mcp ?? randomBytes(32).toString("base64url"),
                 RUNTIME_SIGNING_SECRET: signing,
                 USAGE_WEBHOOK_SECRET: save?.webhook ?? randomBytes(32).toString("hex"),

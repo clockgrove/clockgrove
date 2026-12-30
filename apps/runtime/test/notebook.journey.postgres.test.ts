@@ -119,7 +119,8 @@ it("keeps what a player perceived and was told, and by whom", {
       about: [person(corwin), person(bettany), place],
     };
 
-    const kept = await serve("provision", async (world, call, cite) => {
+    const kept = await serve("provision", async (world, call) => {
+      const cite = world.expectedCitation;
       const act = async (tool: string, args: Record<string, unknown>) => {
         const { value } = await call(tool, args);
         expect(value.outcome).toMatchObject({ status: "committed" });

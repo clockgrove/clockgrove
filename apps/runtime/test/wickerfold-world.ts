@@ -111,7 +111,10 @@ export function serving(
 ) {
   return async <T>(
     mode: "provision" | "resume",
-    play: (world: LocalWorldReady, call: Call, citation: (id: string) => string) => Promise<T>,
+    play: (
+      world: LocalWorldReady & { expectedCitation(id: string): string },
+      call: Call,
+    ) => Promise<T>,
   ) => {
     const stop = Promise.withResolvers<void>();
     const ready = Promise.withResolvers<LocalWorldReady>();
@@ -152,7 +155,7 @@ export function serving(
         const content = (result.content as { text: string }[]).slice(1).map(({ text }) => text);
         return { error: result.isError === true, value: JSON.parse(text), content };
       };
-      return await play(world, call, citation);
+      return await play({ ...world, expectedCitation: citation }, call);
     } finally {
       await client.close();
       stop.resolve();
