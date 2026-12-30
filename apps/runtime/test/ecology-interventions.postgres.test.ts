@@ -270,8 +270,8 @@ it.skipIf(parent)(
             (
               decodeCanonicalNode(
                 (row as { payload: { kernelEvent: unknown } }).payload.kernelEvent,
-              ) as { payload: { hunger: number } }
-            ).payload.hunger,
+              ) as { payload: { meters: { name: string; value: number }[] } }
+            ).payload.meters.find((m) => m.name === "hunger")!.value,
         );
       });
       expect([

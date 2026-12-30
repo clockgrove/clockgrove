@@ -13,14 +13,18 @@ accepted.
 | Field | Value |
 | --- | --- |
 | `schemaVersion` | `1` |
-| `dayLengthMs` | positive bigint, at most 2^53 |
-| `phases` | 1 to 64 `{name, startMs, lightBand}`; first starts at 0; starts strictly increase and stay below the day length; names unique |
-| `weatherSegments` | 1 to 64 `{durationMs, rainIntensity, temperatureBand}`; duration a positive bigint at most 2^53; rain an integer 0 to 10000 |
-| `wetThreshold`, `discomfortThreshold` | integer basis points, 1 to 10000 |
+| `dayLengthMs` | optional positive bigint, at most 2^53, paired with `phases` |
+| `phases` | 1 to 64 `{name, startMs, lightBand, drying?, morning?}`; first starts at 0; starts strictly increase and stay below the day length; names unique |
+| `weatherSegments` | optional, 1 to 64 `{durationMs, rainIntensity?, temperatureBand, chills?}`; duration a positive bigint at most 2^53; rain an integer 0 to 10000, default 0 |
+| `wetThreshold`, `discomfortThreshold` | optional pair in integer basis points, 1 to 10000, defaults 3000 and 6000 |
 | `shelterReflexThreshold` | optional, 1 to 10000; wetness at which a routine actor seeks shelter first ([utility decisions](utility-decisions.md)); 9000 when absent |
 
 Phase, light band and temperature band names are pack data (non-empty, at most 512 characters, no
-outer whitespace). Both cycles start at simulation time 0.
+outer whitespace). Each declared cycle starts at simulation time 0. Omit either or both.
+Only explicit `drying: true` and `chills: "cold"` or `"freezing"` affect the heat and drying of
+[elements](elements.md). At most one phase may mark `morning: true` for visitor waits.
+Missing cycles have no transitions or deadlines in simulation time. Without a weather cycle
+an override holds until another weather command.
 
 ## State and boundaries
 

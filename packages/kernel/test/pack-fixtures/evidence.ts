@@ -190,7 +190,7 @@ export const refusalMutations: readonly (readonly [string, Mutation])[] = [
   [
     "undeclared-component",
     edited((source) => {
-      source.manifest.components = [{ type: "clockgrove.needs", version: 1 }];
+      source.manifest.components = [{ type: "clockgrove.actor", version: 1 }];
     }),
   ],
   [
@@ -321,7 +321,7 @@ export const hashChangeMutations: readonly (readonly [string, Mutation])[] = [
     "trait-state",
     resource("traits/needs.json", (document) => {
       const components = document.components as Record<string, { state: Json }>;
-      components["clockgrove.needs"]!.state.hunger = 3001;
+      (components["clockgrove.actor"]!.state.meters as Json[])[0]!.value = 3001;
     }),
   ],
   [

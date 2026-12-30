@@ -71,7 +71,7 @@ const refuse = (code: string, reason: string) => ({ ok: false, code, reason }) a
 const ruled = ({ reason }: AmountRefusal) => refuse("not-possible", reason);
 
 const leads = (entity: WorldEntity) =>
-  entity.needs !== undefined || entity.conversationMode !== undefined;
+  entity.actor !== undefined || entity.conversationMode !== undefined;
 
 /** What a visitor makes a recipe from, what of it must not be used up, and what takes what is made. */
 function makings(

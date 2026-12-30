@@ -98,12 +98,29 @@ export async function buildFixtureSource(
       version: 1,
       traits: [],
       components: {
-        "clockgrove.needs": snapshot("clockgrove.needs", {
-          hunger: 3000,
-          wetness: 0,
+        "clockgrove.actor": snapshot("clockgrove.actor", {
           integratedAt: 0n,
-          hungerRemainder: 0n,
-          wetnessRemainder: 0n,
+          meters: [
+            {
+              name: "hunger",
+              value: 3000,
+              remainder: 0n,
+              perInterval: 400,
+              weight: 1000,
+              relief: "food",
+              reliefPerUnit: 1,
+            },
+            {
+              name: "wetness",
+              value: 0,
+              remainder: 0n,
+              perInterval: 1200,
+              weight: 2500,
+              relief: "shelter",
+              rain: true,
+              dryingPerInterval: 600,
+            },
+          ],
         }),
       },
     },
@@ -153,7 +170,7 @@ export async function buildFixtureSource(
     engineCompatibility: ">=1.0.0 <2.0.0",
     dependencies: [...(options.dependencies ?? [])],
     components: [
-      { type: "clockgrove.needs", version: 1 },
+      { type: "clockgrove.actor", version: 1 },
       { type: "clockgrove.shelter", version: 1 },
     ],
     archetypes: [

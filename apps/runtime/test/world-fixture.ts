@@ -22,7 +22,7 @@ import {
   decodeOpaqueId,
   decodePrivacyCeiling,
 } from "@clockgrove/contracts";
-import type { LearnedCognition, WorldState } from "@clockgrove/domain";
+import type { LearnedCognition, ResidentNeed, WorldState } from "@clockgrove/domain";
 import {
   canonicalBytes,
   createDeterministicIdSource,
@@ -357,7 +357,7 @@ export const DONOR_CHOICE_CONCEPTION_INTERVAL_MS = 86_400_000n;
 
 const fundedDonorPack = {
   ...fundedPondPack,
-  expectedSeedProjectionHash: "f704e42af4914f9b8c77dc9c52f24d8b7cb02b9bf64c84de8425fedcedcc570a",
+  expectedSeedProjectionHash: "00a53d93c9a9a12109a9c3b5dc42f7c7e6b1c57a2d9e8694410923671b454f7b",
   rewrites: {
     ...fundedPondPack.rewrites,
     "actors/household-water.json": (actor) => ({
@@ -407,7 +407,7 @@ const soakArrivalNooks = SOAK_ARRIVAL_DAYS.map((day, index) => ({
 const soakPack = {
   base: "fixture/reference",
   extraActors: soakArrivalNooks,
-  expectedSeedProjectionHash: "8510f62f3ca05e82b243f378b2bc3cb2e9b3da9a4ab642dbed5dc4bc0bc25851",
+  expectedSeedProjectionHash: "41da3cd0748941d6cbd4b030e18a0912ecb9fedbcc483e5d90d64743f2c00ef1",
   rewrites: {},
 } satisfies PackVariant;
 
@@ -440,6 +440,25 @@ const wantsRewrites: PackVariant["rewrites"] = {
   }),
 };
 
+function tuneMeters(resource: unknown, tune: (meter: ResidentNeed) => ResidentNeed) {
+  const trait = resource as { components: Record<string, { state: { meters: ResidentNeed[] } }> };
+  const actor = trait.components["clockgrove.actor"]!;
+  return {
+    ...trait,
+    components: {
+      ...trait.components,
+      "clockgrove.actor": {
+        ...actor,
+        state: { ...actor.state, meters: actor.state.meters.map(tune) },
+      },
+    },
+  };
+}
+
+function earlyThirst(meter: ResidentNeed) {
+  return meter.name === "thirst" ? { ...meter, urgent: 100, harm: 100 } : meter;
+}
+
 function localGift(kind: "water" | "ore"): PackVariant {
   const holder = (value: unknown) => {
     const actor = value as { components: { "clockgrove.resource": { state: object } } };
@@ -455,8 +474,8 @@ function localGift(kind: "water" | "ore"): PackVariant {
   return {
     expectedSeedProjectionHash:
       kind === "ore"
-        ? "52f3dcc70cc0c51868add93f7b0ede34f1591e0b0c3ada2a4568e2a38a223d67"
-        : "b6080b9e551fb12543c237b0543115f2d7a860af95dc2ec64229fc696d5c4cac",
+        ? "c192d696d375d0bb353e721f76c32bf7c302a77e2e8ffdb2e826777021a2c146"
+        : "321feff6d39fd5a824344131cb8b1d9c64d8718f3f7921083820c635d787784f",
     base: "fixture/reference",
     rewrites: {
       "archetypes/household-water.json": holder,
@@ -521,7 +540,7 @@ function localGift(kind: "water" | "ore"): PackVariant {
 const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
   // Its memories are named like minted IDs, one like the genesis command's own.
   "mirror-room+lookalikes": {
-    expectedSeedProjectionHash: "a864fc17f2707e573e8318b58baa8cacccb93572d7bafe9a97b024a95737341d",
+    expectedSeedProjectionHash: "3e72997ee606f1c64f7d376daceb64cafb636a563f1e20e5b791b62569016e37",
     base: "mirror-room",
     rewrites: {
       "cognition/witness.json": (resource) => {
@@ -532,7 +551,7 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
     },
   },
   "fixture+short-day": {
-    expectedSeedProjectionHash: "5439b01dedc9103e21ec84985aea4b34dcc3f7800add1c6cccd1992b0efa8263",
+    expectedSeedProjectionHash: "8f8716e6cb50c7a601f694c14fe400c8a8157e2b7fa26b8b75ebd684ce482e18",
     base: "fixture",
     rewrites: {
       "policies/behavior.json": (resource) => {
@@ -561,13 +580,13 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
   // The keeper wants to see for itself where the snack dish is said to be, and trusts the companion,
   // who is near enough to say so.
   "fixture/reference+wants": {
-    expectedSeedProjectionHash: "461d89257f4fd2b4dd45a99cd042c5ebc68a3afd2c8610caaf86fa80b2147288",
+    expectedSeedProjectionHash: "65b0664436c0176aba99832568a1f06430af7f2d4c3a617b847b7aa73e8904d2",
     base: "fixture/reference",
     rewrites: wantsRewrites,
   },
   // The keeper also supposes that a dish that feeds is kept wherever it is dry, and says all it holds.
   "fixture/reference+guesses": {
-    expectedSeedProjectionHash: "461d89257f4fd2b4dd45a99cd042c5ebc68a3afd2c8610caaf86fa80b2147288",
+    expectedSeedProjectionHash: "65b0664436c0176aba99832568a1f06430af7f2d4c3a617b847b7aa73e8904d2",
     base: "fixture/reference",
     rewrites: {
       ...wantsRewrites,
@@ -618,7 +637,7 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
   "fixture/reference+north-star-learning": { ...showcaseVariant, northStarStormRules: true },
   "fixture/reference+personality": {
     base: "fixture/reference",
-    expectedSeedProjectionHash: "d3045a221d255b5140b146e3ca0c2a3a52bedabf7029c2261272029bbf0a8348",
+    expectedSeedProjectionHash: "19c5c55e1fd8ce48a0b51d43ae4859d7700b9c65fe0a036fdb5090dbc2c0df8b",
     rewrites: Object.fromEntries(
       [
         ["keeper", "warm"],
@@ -643,7 +662,7 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
   // entity of the keeper's 33 the 24-entity scene digest omits.
   "fixture/reference+crowded": {
     base: "fixture/reference",
-    expectedSeedProjectionHash: "bc1c23b288256f5e30e663b460d8c12d7dfd350ec3791c4b0758738ecf1c4636",
+    expectedSeedProjectionHash: "5c64d7777d8274c4f2d697a277c843850850f387ae5c6f4b5aa0877c0975b436",
     extraActors: Array.from({ length: 18 }, (_, index) => ({
       archetype: { id: "fixture.hollow-kind", version: 1 },
       capabilities: [],
@@ -674,7 +693,7 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
   },
   "fixture/reference+structural": {
     base: "fixture/reference",
-    expectedSeedProjectionHash: "ebd88e4316971e023277bd0a1deca90c18b6b8f17926609cb217b009fa2d6023",
+    expectedSeedProjectionHash: "4b345f224d4459e8c64ccd530266b6dcc2a6059dd6432a88ce46c01a9a36759c",
     rewrites: {},
     structuralRelationships: {
       type: "clockgrove.structural-relationships",
@@ -754,7 +773,7 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
   },
   "fixture/reference+pond-donor-cognition": {
     ...fundedDonorPack,
-    expectedSeedProjectionHash: "27bbb3c529b4a30ed41d94552364e2387197056904f7266e186f46ce7b10ba0b",
+    expectedSeedProjectionHash: "263178170bf1898f7ca9458cd3443bb3ad4c795c65542d4d6da22a434a17c07e",
     rewrites: {
       ...fundedDonorPack.rewrites,
       "cognition/learning.json": (resource) => ({
@@ -811,7 +830,7 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
   },
   "fixture/reference+elder-and-kit": {
     base: "fixture/reference",
-    expectedSeedProjectionHash: "f1fb5e271ac119917dd89f4152c3105bd781f6da698673a9de292a88a3b18df9",
+    expectedSeedProjectionHash: "328414a60de6d31480e76c5f9e77d76a5f63e9dbe4b866464c627ac9ce99edc5",
     rewrites: teachingRewrites(),
   },
   "fixture/reference+initial-goals": {
@@ -884,13 +903,8 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
       },
     },
   },
-  /**
-   * Issue 630: the activations journey's needs-crossing claim on tens of events rather than a
-   * 70-day world. One simulated day past the epoch carries the companion's hunger crossing (it
-   * starts 500 under `urgentHunger`) and the companion's, dependent's and keeper's thirst
-   * crossings (`urgentThirst` is one daily interval), and no dependent hunger crossing.
-   */
   "fixture/reference+ecology-interventions": {
+    expectedSeedProjectionHash: "dced2bbe17be297e000727a4da6f560a134c789bc12fdff1f54d0a311a440b5b",
     base: "fixture/reference",
     ecologyPolicy: {
       type: "clockgrove.ecology-envelope-policy",
@@ -913,38 +927,33 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
       },
     },
     rewrites: {
-      "policies/behavior.json": (resource) => {
-        const behavior = resource as { policy: Record<string, unknown> };
-        return { ...behavior, policy: { ...behavior.policy, hungerPerInterval: 10000 } };
-      },
+      "traits/needs.json": (resource) =>
+        tuneMeters(resource, (meter) =>
+          meter.name === "hunger" ? { ...meter, perInterval: 10000 } : meter,
+        ),
     },
   },
+  // The companion starts 500 below urgent hunger. Every resident reaches urgent thirst in one day.
   "fixture/reference+near-needs": {
     base: "fixture/reference",
     rewrites: {
-      "actors/companion.json": (actor) => ({
-        ...(actor as Record<string, unknown>),
-        overrides: [
-          {
-            type: "clockgrove.needs",
-            version: 1,
-            state: {
-              hunger: 6500,
-              hungerRemainder: 0n,
-              integratedAt: 8_640_000_000n,
-              wetness: 0,
-              wetnessRemainder: 0n,
-            },
-          },
-        ],
-      }),
-      "policies/behavior.json": (resource) => {
-        const { policy, ...rest } = resource as { policy: Record<string, unknown> };
-        const wellbeing = policy.wellbeing as Record<string, unknown>;
-        return { ...rest, policy: { ...policy, wellbeing: { ...wellbeing, urgentThirst: 100 } } };
+      "traits/needs.json": (resource) => tuneMeters(resource, earlyThirst),
+      "actors/companion.json": (actor) => {
+        const path = "traits/needs.json";
+        const resource = decodeResource(
+          readFileSync(resolve(REPO_ROOT, "worlds/fixture/reference/resources", path)),
+          path,
+        );
+        const trait = tuneMeters(resource, (meter) =>
+          meter.name === "hunger" ? { ...meter, value: 6500 } : earlyThirst(meter),
+        );
+        return {
+          ...(actor as Record<string, unknown>),
+          overrides: [trait.components["clockgrove.actor"]],
+        };
       },
     },
-    expectedSeedProjectionHash: "d6d2c92ad488e1ba6ff2b273a653f936f8d7fdc5b67508b53b565645864f9a3c",
+    expectedSeedProjectionHash: "3ed57d61a254db8c5ec0cb24c48f12ec4a625c361f9acbd05517a1ad1630f87e",
   },
 };
 

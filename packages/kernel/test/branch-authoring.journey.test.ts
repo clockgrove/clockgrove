@@ -125,7 +125,7 @@ it("replays attributed space and rain operations in order under branch authoring
 });
 
 it("enters a newly authored needs actor into the ordinary decision queue at creation time", async () => {
-  const fixture = composeComponentFixture("weather");
+  const fixture = composeComponentFixture("weather", false, false, undefined, 3000);
   const life = await lifeWorld(COINCIDE_SPEC);
   const policy = {
     ...fixture.scenario.pack.policy,
@@ -147,13 +147,10 @@ it("enters a newly authored needs actor into the ordinary decision queue at crea
             ...life.state.wellbeing!.entries[0]!,
             objectId: decodeOpaqueId("subject", "ObjectId"),
             integratedAt: simulationTimeMs(0n),
-            thirst: 0,
             health: 10000,
-            comfort: deriveComfort(policy.environment, policy.wellbeing, {
-              hunger: 3000,
-              thirst: 0,
-              wetness: 0,
-            }).comfort,
+            comfort: deriveComfort(
+              fixture.scenario.initialState.entities.find((e) => e.objectId === "subject")!.actor!,
+            ).comfort,
           },
         ],
       },
@@ -209,16 +206,20 @@ it("enters a newly authored needs actor into the ordinary decision queue at crea
     }),
     expect.objectContaining({
       type: "comfort.changed",
-      payload: { objectId: "new-resident", comfort: "uncomfortable", causes: ["hungry"] },
+      payload: { objectId: "new-resident", comfort: "uncomfortable", causes: ["hunger"] },
     }),
   ]);
   expect(created.result.events.reduce(reduceWorldEvent, template.partition.state)).toEqual(state);
   expect(state.wellbeing?.entries.find((e) => e.objectId === "new-resident")).toMatchObject({
-    thirst: 0,
     health: 10000,
     comfort: "uncomfortable",
     integratedAt: time,
   });
+  expect(
+    state.entities
+      .find((e) => e.objectId === "new-resident")!
+      .actor!.meters.find((m) => m.name === "thirst")!.value,
+  ).toBe(0);
   expect(state.lifecycle?.entries.find((e) => e.objectId === "new-resident")).toEqual({
     objectId: "new-resident",
     householdId: "new-resident",
@@ -231,7 +232,7 @@ it("enters a newly authored needs actor into the ordinary decision queue at crea
     gestation: null,
     death: null,
   });
-  expect(state.entities.find((e) => e.objectId === "new-resident")?.needs?.integratedAt).toBe(
+  expect(state.entities.find((e) => e.objectId === "new-resident")?.actor?.integratedAt).toBe(
     scenario.initialState.simulationTime,
   );
   if (!item) throw new Error("authored resident needs its first scheduled decision");
@@ -433,9 +434,9 @@ it("reduces wetness through an authored coat and preserves its identity through 
   } as const;
   const coated = op(original, coatOperation);
   const via = (state: typeof original, schedules = template.schedules) =>
-    runChain({ template, state, schedules }, "ordinary-rain", 60000n).world.state.entities.find(
-      (e) => e.objectId === "subject",
-    )!.needs!.wetness;
+    runChain({ template, state, schedules }, "ordinary-rain", 60000n)
+      .world.state.entities.find((e) => e.objectId === "subject")!
+      .actor!.meters.find((m) => m.name === "wetness")!.value;
   expect(via(original)).toBeGreaterThan(via(coated));
   const retyped = op(coated, {
     schemaVersion: 1,
@@ -569,7 +570,7 @@ it("exposes the registered rule intent versions and their possible settlement ef
   expect(weather).toMatchObject({
     version: 2,
     moves: false,
-    quantities: expect.arrayContaining(["needs.hunger", "needs.wetness", "resource.quantity"]),
+    quantities: expect.arrayContaining(["needs.*", "resource.quantity"]),
   });
   expect(weather?.emits).toEqual(
     expect.arrayContaining(

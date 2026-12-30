@@ -176,7 +176,7 @@ it("lets a visitor clear a spent open plot and plant it from its seed, and keeps
   // Nor is an actor itself a can, even one holding water in the bed's space.
   const can = fresh.entities.find((entry) => entry.objectId === "wick.can-green-1")!;
   const bettany = fresh.entities.find((entry) => entry.objectId === "wick.bettany")!;
-  expect(bettany.needs).toBeDefined();
+  expect(bettany.actor).toBeDefined();
   const watery = {
     ...fresh,
     entities: fresh.entities.map((entry) =>

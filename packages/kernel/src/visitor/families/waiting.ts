@@ -26,11 +26,15 @@ function next(now: bigint, offset: bigint, dayLengthMs: bigint): bigint {
 }
 
 /** The time of day `until` names, or `undefined` when the pack's day has none such. */
-function timeOfDay({ phases, dayLengthMs }: EnvironmentPolicy, until: string): bigint | undefined {
+function timeOfDay(
+  phases: NonNullable<EnvironmentPolicy["phases"]>,
+  dayLengthMs: bigint,
+  until: string,
+): bigint | undefined {
   const name = until.trim().toLowerCase();
   const named = phases.find((phase) => phase.name.toLowerCase() === name);
   if (named) return named.startMs;
-  if (name === "morning") return phases.find(({ lightBand }) => lightBand === "bright")?.startMs;
+  if (name === "morning") return phases.find(({ morning }) => morning)?.startMs;
   const [, hours, minutes] = /^(\d{1,2}):([0-5]\d)$/u.exec(name) ?? [];
   if (hours === undefined) return undefined;
   const at = BigInt(Number(hours) * HOUR_MS + Number(minutes) * MINUTE_MS);
@@ -50,11 +54,13 @@ export function decideVisitorWait(
     return rousing?.length
       ? ({ ok: true, until: latest } as const)
       : refusal("nothing-rouses", "Nothing here would rouse you. Say how long to wait.");
-  if (!environment) return refusal("no-day", "This world keeps no hours. Say how long to wait.");
-  const offset = timeOfDay(environment, until);
+  if (!environment?.phases || !environment.dayLengthMs)
+    return refusal("no-day", "This world keeps no hours. Say how long to wait.");
+  const offset = timeOfDay(environment.phases, environment.dayLengthMs, until);
   if (offset === undefined) {
     const names = environment.phases.map(({ name }) => name).join(", ");
-    return refusal("unknown-time", `Name a time as HH:MM, morning, or one of: ${names}.`);
+    const alias = environment.phases.some(({ morning }) => morning) ? " morning," : "";
+    return refusal("unknown-time", `Name a time as HH:MM,${alias} or one of: ${names}.`);
   }
   const at = next(now, offset, environment.dayLengthMs);
   return at <= latest

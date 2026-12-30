@@ -98,7 +98,7 @@ export function movable(state: WorldState, thing: WorldEntity): boolean {
   return (
     !thing.leftOnDeparture &&
     thing.containment !== undefined &&
-    thing.needs === undefined &&
+    thing.actor === undefined &&
     (thing.resource === undefined || !isBuiltInKind(thing.resource.kind)) &&
     thing.shelter === undefined &&
     thing.portal === undefined &&

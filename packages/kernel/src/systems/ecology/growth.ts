@@ -3,15 +3,16 @@ import {
   deriveEnvironmentState,
   type EcologyPlant,
   type EnvironmentPolicy,
+  type PhysicalNeeds,
   plantStageIndex,
-  type WorldNeeds,
+  wetThreshold,
 } from "@clockgrove/domain";
 import type {
   ContinuousState,
   ContinuousSystem,
   ContinuousThreshold,
 } from "../../scheduler/catch-up.js";
-import { EXPOSURE_HORIZON, type NeedsIntegrator } from "../environment/systems.js";
+import { EXPOSURE_HORIZON, type PhysicalIntegrator } from "../environment/systems.js";
 import { ECOLOGY_SYSTEM_VERSION, GROWTH_SYSTEM_KIND_PREFIX } from "./holder.js";
 
 const MAX_TIME = (1n << 63n) - 1n;
@@ -26,7 +27,7 @@ export interface GrowthConfig {
   readonly plant: EcologyPlant;
   readonly environment: EnvironmentPolicy;
   /** The world's single wetness arithmetic (`integrateNeedsWith`); never re-stated here. */
-  readonly integrate: NeedsIntegrator;
+  readonly integrate: PhysicalIntegrator;
 }
 
 /** The quantities one plant carries between engine calls and integrations. */
@@ -77,7 +78,7 @@ export function growthSnapshotOf(state: ContinuousState): {
   };
 }
 
-function needsAt(state: ContinuousState, at: SimTimeMs): WorldNeeds {
+function needsAt(state: ContinuousState, at: SimTimeMs): PhysicalNeeds {
   return Object.freeze({
     hunger: 0,
     wetness: numberOf(state, "wetness"),
@@ -102,7 +103,7 @@ export function createGrowthSystem(config: GrowthConfig): ContinuousSystem {
     if (at < until) return { rain: numberOf(state, "rain"), until };
     const derived = deriveEnvironmentState(environment, at);
     return {
-      rain: environment.weatherSegments[derived.segmentIndex]!.rainIntensity,
+      rain: environment.weatherSegments?.[derived.segmentIndex]?.rainIntensity ?? 0,
       until: derived.nextWeatherBoundary,
     };
   }
@@ -130,7 +131,7 @@ export function createGrowthSystem(config: GrowthConfig): ContinuousSystem {
     const needs = needsAt(state, at);
     const protection = numberOf(state, "protection");
     const wetAt = (time: bigint): boolean =>
-      integrate(needs, protection, rain, time as SimTimeMs).wetness >= environment.wetThreshold;
+      integrate(needs, protection, rain, time as SimTimeMs).wetness >= wetThreshold(environment);
     const last = end - 1n;
     const startWet = wetAt(at);
     const endWet = wetAt(last);

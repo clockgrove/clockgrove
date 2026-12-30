@@ -127,7 +127,7 @@ export function withAmounts(
 export function useTakes(
   policy: Pick<VisitorMap, "amounts">,
   use: ObjectUse,
-  { resource, individual, needs }: WorldEntity,
+  { resource, individual, actor: needs }: WorldEntity,
 ): AmountLoss | undefined {
   const kind = amountKind(policy, resource?.kind);
   if (use === "open" || kind === undefined) return undefined;
@@ -256,7 +256,7 @@ export function applyVisitorAmountFact(state: WorldState, fact: VisitorAmountFac
         group.individual ||
         group.resource.quantity < quantity ||
         (group.resource.quantity === quantity) !== (outcome === "wipeout") ||
-        (group.needs && outcome === "wipeout")
+        (group.actor && outcome === "wipeout")
       )
         throw new DomainValidationError(
           "fact.clash",

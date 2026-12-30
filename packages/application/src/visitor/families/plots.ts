@@ -206,7 +206,7 @@ export const plotsFamily: VisitorFamily<"plots"> = {
         .filter(({ id }) => id !== personaId)
         .map(({ id, name }) => ({ id, name, helperId: id })),
       ...things
-        .filter(({ entity }) => entity.needs)
+        .filter(({ entity }) => entity.actor)
         .map(({ id, name, objectId }) => ({ id, name, helperId: String(objectId) })),
     ];
     return behavior.plots.entries.flatMap((plot) => {

@@ -3,9 +3,11 @@ import { DomainValidationError } from "../actor-process.js";
 import { decimal, integer, list, object, text, version } from "../decode.js";
 import {
   classifyRainChange,
+  ENVIRONMENT_OPTIONS,
   type EnvironmentEventData,
   type EnvironmentPolicy,
   type EnvironmentState,
+  MAX_ENVIRONMENT_ENTRIES,
   validateEnvironmentPolicy,
   validateEnvironmentState,
 } from "../environment/environment.js";
@@ -97,8 +99,8 @@ const reduce: SectionReducer<"environment"> = (state, event, advanced) => {
     }
     case "exposure.threshold-crossed": {
       const entity = requireEntity(state, event.payload.objectId);
-      if (entity.needs === undefined)
-        throw new DomainValidationError("event.objectId", "entity has no needs component");
+      if (entity.actor === undefined)
+        throw new DomainValidationError("event.objectId", "entity has no actor component");
       if (!["wet", "uncomfortable"].includes(event.payload.threshold))
         throw new DomainValidationError("event.threshold", "unsupported exposure threshold");
       if (!["entered", "left"].includes(event.payload.direction))
@@ -147,50 +149,41 @@ function requireEnvironment(state: WorldState): EnvironmentState {
 }
 
 function environmentPolicy(input: unknown, path: string): EnvironmentPolicy {
-  const raw = object(
-    input,
-    [
-      "schemaVersion",
-      "dayLengthMs",
-      "phases",
-      "weatherSegments",
-      "wetThreshold",
-      "discomfortThreshold",
-    ],
-    path,
-    ["shelterReflexThreshold"],
-  );
+  const raw = object(input, ["schemaVersion"], path, ENVIRONMENT_OPTIONS);
   version(raw, path);
-  return {
-    schemaVersion: 1,
-    dayLengthMs: decimal(raw.dayLengthMs, `${path}.dayLengthMs`),
-    phases: list(raw.phases, `${path}.phases`, (value, at) => {
-      const phase = object(value, ["name", "startMs", "lightBand"], at);
-      return {
-        name: text(phase.name, `${at}.name`),
-        startMs: decimal(phase.startMs, `${at}.startMs`),
-        lightBand: text(phase.lightBand, `${at}.lightBand`),
-      };
+  const policy = {
+    ...raw,
+    ...(raw.dayLengthMs !== undefined && {
+      dayLengthMs: decimal(raw.dayLengthMs, `${path}.dayLengthMs`),
     }),
-    weatherSegments: list(raw.weatherSegments, `${path}.weatherSegments`, (value, at) => {
-      const segment = object(value, ["durationMs", "rainIntensity", "temperatureBand"], at);
-      return {
-        durationMs: decimal(segment.durationMs, `${at}.durationMs`),
-        rainIntensity: integer(segment.rainIntensity, `${at}.rainIntensity`),
-        temperatureBand: text(segment.temperatureBand, `${at}.temperatureBand`),
-      };
+    ...(raw.phases !== undefined && {
+      phases: list(
+        raw.phases,
+        `${path}.phases`,
+        (value, at) => {
+          const phase = object(value, ["name", "startMs", "lightBand"], at, ["drying", "morning"]);
+          return { ...phase, startMs: decimal(phase.startMs, `${at}.startMs`) };
+        },
+        MAX_ENVIRONMENT_ENTRIES,
+      ),
     }),
-    wetThreshold: integer(raw.wetThreshold, `${path}.wetThreshold`),
-    discomfortThreshold: integer(raw.discomfortThreshold, `${path}.discomfortThreshold`),
-    ...(raw.shelterReflexThreshold === undefined
-      ? {}
-      : {
-          shelterReflexThreshold: integer(
-            raw.shelterReflexThreshold,
-            `${path}.shelterReflexThreshold`,
-          ),
-        }),
+    ...(raw.weatherSegments !== undefined && {
+      weatherSegments: list(
+        raw.weatherSegments,
+        `${path}.weatherSegments`,
+        (value, at) => {
+          const segment = object(value, ["durationMs", "temperatureBand"], at, [
+            "rainIntensity",
+            "chills",
+          ]);
+          return { ...segment, durationMs: decimal(segment.durationMs, `${at}.durationMs`) };
+        },
+        MAX_ENVIRONMENT_ENTRIES,
+      ),
+    }),
   };
+  validateEnvironmentPolicy(policy, path);
+  return policy;
 }
 
 function environmentState(input: unknown, path: string): EnvironmentState {

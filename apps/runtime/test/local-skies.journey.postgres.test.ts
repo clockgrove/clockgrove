@@ -17,12 +17,17 @@ it("plays local skies in a town and a private world", async ({ onTestFinished })
         environment: {
           schemaVersion: 1,
           dayLengthMs: 86400000n,
-          phases: [{ name: "day", startMs: 0n, lightBand: "bright" }],
+          phases: [{ name: "day", startMs: 0n, lightBand: "bright", drying: true }],
           wetThreshold: 3000,
           discomfortThreshold: 6000,
           weatherSegments: [
             { durationMs: 180000n, rainIntensity: 0, temperatureBand: "mild" },
-            { durationMs: 240000n, rainIntensity: 5000, temperatureBand: "freezing" },
+            {
+              durationMs: 240000n,
+              rainIntensity: 5000,
+              temperatureBand: "freezing",
+              chills: "freezing",
+            },
           ],
         },
       },

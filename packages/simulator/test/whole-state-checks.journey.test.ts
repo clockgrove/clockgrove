@@ -104,7 +104,7 @@ it("a restart opens its live world only once every state check passed over the w
 
   // A thing of an archetype the pack does not pin: its rows build, and an act on another place,
   // which checks only that place, would not read it; the restart refuses it.
-  const { needs: _needs, ...sample } = state.entities[0]!;
+  const { actor: _actor, ...sample } = state.entities[0]!;
   const stray = { ...sample, objectId: "stray", archetypeId: "stray@1" };
   const strayed = LiveWorld.from({ ...state, entities: [...state.entities, stray] } as WorldState);
   const broken = [...strayed.rows()];
@@ -162,11 +162,11 @@ async function policyFreeHall(needsAt = BORN_AT, childAt = needsAt) {
       const needs = docs["traits/needs.json"] as {
         components: Record<string, { state: Record<string, unknown> }>;
       };
-      const state = needs.components["clockgrove.needs"]!.state;
+      const state = needs.components["clockgrove.actor"]!.state;
       state.integratedAt = needsAt;
       if (childAt !== needsAt)
         (docs["actors/child.json"] as { overrides: unknown[] }).overrides.push({
-          type: "clockgrove.needs",
+          type: "clockgrove.actor",
           version: 1,
           state: { ...state, integratedAt: childAt },
         });
@@ -185,7 +185,7 @@ it("a world with no behaviour policy is born only once the checks that read no p
   const things = state.entities.length;
   expect(things).toBeGreaterThan(0);
   expect(state.simulationTime).toBe(BORN_AT);
-  expect(state.entities.some((entity) => entity.needs !== undefined)).toBe(true);
+  expect(state.entities.some((entity) => entity.actor !== undefined)).toBe(true);
   const checks = worldStateChecks({ policyFree: true });
   // Each registered check says whether it reads the policy; those that read only the state run.
   expect(checks).toEqual(

@@ -49,7 +49,7 @@ const PLACE_INDEXES = Object.freeze({
    * wellbeing and lifecycle checks read all of them, so each place holds them. Their number has a
    * cap of its own.
    */
-  actor: { table: "thing", field: (item) => (item.needs === undefined ? undefined : "actor") },
+  actor: { table: "thing", field: (item) => (item.actor === undefined ? undefined : "actor") },
   /**
    * Every portal, under the one value `"portal"`: which side of a guarded anchor graph a point is
    * on depends on every portal in the partition, so each place holds them.

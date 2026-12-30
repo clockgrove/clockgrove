@@ -171,7 +171,7 @@ export function shelterOccupancyChanges(
   // A walker the world time follows (a needs actor under a utility policy) is placed by the
   // cover rule at this millisecond, so a cover created over it locates it; any walker in a
   // retired shelter leaves it (`walkLocationAt`).
-  const followed = (entity: WorldEntity): boolean => followsWalkers && entity.needs !== undefined;
+  const followed = (entity: WorldEntity): boolean => followsWalkers && entity.actor !== undefined;
   return (placed ? after.entities : state.entities)
     .filter(
       (entity) =>
@@ -206,7 +206,7 @@ export function settleOccupant(
   const at = state.simulationTime;
   const objectId = occupant.objectId;
   const needs = continuous.needs.find((entry) => entry.objectId === objectId)?.needs;
-  if (needs !== undefined && canonicalSerialize(needs) !== canonicalSerialize(occupant.needs))
+  if (needs !== undefined && canonicalSerialize(needs) !== canonicalSerialize(occupant.actor))
     emit({ type: "needs.changed", payload: { objectId, ...needs } });
   const wellbeing = continuous.wellbeing.find((entry) => entry.objectId === objectId);
   const entry = state.wellbeing?.entries.find((item) => item.objectId === objectId);

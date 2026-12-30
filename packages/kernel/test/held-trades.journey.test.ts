@@ -69,7 +69,7 @@ async function roomOf(from: Holder, to: Holder) {
     trades: [],
     entities: [
       ...decoded.initialState.entities,
-      { objectId: "peer", ...near, needs: body.needs! },
+      { objectId: "peer", ...near, actor: body.actor! },
       thing("drum", from),
       thing("hat", to),
       thing("logs", from, { kind: "log", quantity: 20 }),
@@ -365,7 +365,7 @@ const storing = (state: WorldState) =>
     createWorldState({
       ...state,
       entities: state.entities.map((entity) =>
-        entity.needs ? { ...entity, containment: { kind: "object", capacity: 100 } } : entity,
+        entity.actor ? { ...entity, containment: { kind: "object", capacity: 100 } } : entity,
       ),
     } as never),
     stores,

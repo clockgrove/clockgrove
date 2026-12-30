@@ -718,7 +718,7 @@ function settledAt(cargo: PlaceCargo, by: bigint): PlaceCargo {
     }),
     entities: cargo.entities.map((entity) => ({
       ...entity,
-      ...(entity.needs && { needs: integrated(entity.needs) }),
+      ...(entity.actor && { actor: integrated(entity.actor) }),
       ...(entity.tiredUntil !== undefined && { tiredUntil: on(entity.tiredUntil) }),
     })),
     ...each("wellbeing", integrated),

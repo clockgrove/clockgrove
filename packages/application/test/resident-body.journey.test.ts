@@ -84,12 +84,18 @@ it("plays with the keeper's own knowledge, fatigue, hunger and cargo", async () 
         : e.objectId === actorId
           ? {
               ...e,
-              needs: {
-                hunger: 1,
-                wetness: 0,
-                hungerRemainder: 0n,
-                wetnessRemainder: 0n,
+              actor: {
                 integratedAt: state.simulationTime,
+                meters: [
+                  {
+                    name: "appetite",
+                    value: 1,
+                    perInterval: 0,
+                    remainder: 0n,
+                    relief: "food" as const,
+                    reliefPerUnit: 1,
+                  },
+                ],
               },
             }
           : e,
@@ -107,7 +113,7 @@ it("plays with the keeper's own knowledge, fatigue, hunger and cargo", async () 
   expect(world.thing(actorId)?.tiredUntil).toBe(world.now() + 60000n);
   expect(world.thing(food)?.heldBy).toEqual({ kind: "character", objectId: actorId });
   await play();
-  expect(world.thing(actorId)?.needs?.hunger).toBe(0);
+  expect(world.thing(actorId)?.actor?.meters.find((m) => m.name === "appetite")?.value).toBe(0);
   expect(world.thing(food)?.resource?.quantity).toBe(1);
   await play();
   expect(world.thing(actorId)?.spaceId).toBe("beacon.gallery");

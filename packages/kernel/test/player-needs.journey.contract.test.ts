@@ -101,7 +101,15 @@ it("uses resident time and retains fractional needs across replay and weather", 
     (e) => e.objectId === exposed.objectId,
   )!;
   expect(objectId).toBe("exposed-weather");
-  expect(facts(end)).toMatchObject({ ...exposed.needs, ...wellbeing });
+  expect(facts(end)).toMatchObject({
+    ...Object.fromEntries(
+      exposed.needs.meters.flatMap((m) => [
+        [m.name, m.value],
+        [m.name + "Remainder", m.remainder],
+      ]),
+    ),
+    ...wellbeing,
+  });
   expect(playerCondition(end, policy, player)?.tired).toBe(true);
   const rainy = advance(state, 12000n);
   expect(facts(rainy)).toEqual(facts(advance(end, 12000n)));

@@ -155,12 +155,12 @@ it("refuses watering with the plot's burned can for both holder and helper", asy
     thing("can", { resource: { kind: "water", quantity: 2 } }),
     thing("crop"),
     thing(actorId, {
-      needs: {
-        hunger: 0,
-        wetness: 0,
+      actor: {
         integratedAt: 0n as WorldState["simulationTime"],
-        hungerRemainder: 0n,
-        wetnessRemainder: 0n,
+        meters: [
+          { name: "hunger", value: 0, remainder: 0n, perInterval: 0 },
+          { name: "wetness", value: 0, remainder: 0n, perInterval: 0 },
+        ],
       },
     }),
   ]);

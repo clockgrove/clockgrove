@@ -231,7 +231,7 @@ it.each([
       actors: [["jug", null]],
       segments: [[24000, 0, "mild"]],
     });
-    const { needs: _, ...jug } = base.state.entities[0]!;
+    const { actor: _, ...jug } = base.state.entities[0]!;
     const elements = initialWorldElements(
       {
         entities: [{ id: "jug" }],

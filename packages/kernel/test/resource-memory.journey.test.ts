@@ -21,16 +21,16 @@ import {
 import { movementInput, mover, spatialFixture } from "./spatial.scenario.js";
 
 it("remembers a witnessed meal only when the recorded model score clears the table fallback", async () => {
-  const needs = {
-    hunger: 5000,
-    wetness: 0,
+  const actor = {
     integratedAt: 0n as SimTimeMs,
-    hungerRemainder: 0n,
-    wetnessRemainder: 0n,
+    meters: [
+      { name: "hunger", value: 5000, remainder: 0n, perInterval: 0 },
+      { name: "wetness", value: 0, remainder: 0n, perInterval: 0 },
+    ],
   };
   const base = await spatialFixture([
-    mover("watcher", [0n, 0n], { needs }),
-    mover("eater", [4000n, 0n], { needs }),
+    mover("watcher", [0n, 0n], { actor }),
+    mover("eater", [4000n, 0n], { actor }),
     mover("dish", [4000n, 0n], { resource: { kind: "food", quantity: 2 } }),
   ]);
   if (base.input.kind !== "command") throw new Error("command fixture required");

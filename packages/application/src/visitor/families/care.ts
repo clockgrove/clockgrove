@@ -108,7 +108,7 @@ const unavailable = (code: string) => ({
 function isServing(value: unknown): value is Serving {
   const points = (n: unknown) =>
     typeof n === "number" && Number.isInteger(n) && n > 0 && n <= 10000;
-  return isRecord(value) && points(value.relief) && points(value.urgent);
+  return isRecord(value) && points(value.relief) && (!("urgent" in value) || points(value.urgent));
 }
 
 type Setback = NonNullable<NonNullable<VisitorMap["playerNeeds"]>["setback"]>;
@@ -231,6 +231,7 @@ export function careOffers({
   const body = visitorsOf(state).body(act);
   const needs = body?.needs;
   const resident = person.kind === "character";
+  const meters = resident ? findEntity(state.entities, person.objectId)?.actor?.meters : undefined;
   if (!resident && (!needs || needs.diedBy || !body.spaceId || body.steppedOut)) return [];
   const offers: VisitorOffer[] = [];
   for (const { id, objectId, name, held, entity } of things) {
@@ -249,9 +250,11 @@ export function careOffers({
     )
       continue;
     const kind =
-      supply.kind === "food" && (resident || needs?.hunger)
+      supply.kind === "food" &&
+      (resident ? meters?.some((m) => m.relief === "food") : needs?.hunger)
         ? "eat"
-        : supply.kind === "water" && (resident || needs?.thirst)
+        : supply.kind === "water" &&
+            (resident ? meters?.some((m) => m.relief === "water") : needs?.thirst)
           ? "drink"
           : undefined;
     if (kind && !consentDenial(policy, state, { ...act, resident }, [objectId]))
@@ -326,7 +329,7 @@ export const careFamily: VisitorFamily<"care"> = {
       if (!held.includes(requested.objectId) && matches.length === 1)
         care = { ...requested, objectId: matches[0]! };
     }
-    const { utility, wellbeing } = act.behavior.policy;
+    const { wellbeing } = act.behavior.policy;
     const meal = care.kind === "eat" || care.kind === "drink";
     if (
       (care.kind === "eat" || care.kind === "drink") &&
@@ -334,22 +337,12 @@ export const careFamily: VisitorFamily<"care"> = {
       heldForSomeone(state, care.objectId)
     )
       return refused(keptDenial);
-    const serving =
-      meal && wellbeing
-        ? {
-            relief:
-              (care.kind === "eat" ? utility?.hungerReliefPerUnit : utility?.thirstReliefPerUnit) ??
-              PLAIN_FEEDS,
-            urgent: care.kind === "eat" ? wellbeing.urgentHunger : wellbeing.urgentThirst,
-          }
-        : undefined;
     const person = actingHolder(act);
     if (person.kind === "character" && care.kind !== "observe" && care.kind !== "treat") {
       const eater = findEntity(state.entities, person.objectId);
-      if (!policy.playerNeeds || !eater?.needs) return unavailable("unreachable");
+      if (!policy.playerNeeds || !eater?.actor) return unavailable("unreachable");
       if (care.kind === "condition") return act.append(CARE, { action: care });
-      if ((care.kind !== "eat" && care.kind !== "drink") || !serving)
-        return unavailable("unreachable");
+      if (care.kind !== "eat" && care.kind !== "drink") return unavailable("unreachable");
       const food = findEntity(state.entities, care.objectId);
       if (
         food?.heldBy?.kind === "character" &&
@@ -369,6 +362,12 @@ export const careFamily: VisitorFamily<"care"> = {
         consentDenial(policy, state, { ...act, resident: true }, [care.objectId])
       )
         return unavailable("unreachable");
+      const meter = eater.actor.meters.find((m) => m.relief === supply.kind);
+      if (meter?.reliefPerUnit === undefined) return unavailable("unreachable");
+      const serving = {
+        relief: meter.reliefPerUnit,
+        ...(meter.urgent !== undefined && { urgent: meter.urgent }),
+      };
       const events = mealRelief(
         state,
         act.behavior.policy,
@@ -400,6 +399,17 @@ export const careFamily: VisitorFamily<"care"> = {
         },
       );
     }
+    const urgent = care.kind === "eat" ? wellbeing?.urgentHunger : wellbeing?.urgentThirst;
+    const serving =
+      meal && wellbeing
+        ? {
+            relief:
+              (care.kind === "eat"
+                ? wellbeing.hungerReliefPerUnit
+                : wellbeing.thirstReliefPerUnit) ?? PLAIN_FEEDS,
+            ...(urgent !== undefined && { urgent }),
+          }
+        : undefined;
     if (care.kind === "treat" && care.personaId !== act.personaId) {
       const target = localPlayer(state, act, care.personaId);
       if (!target || !observePlayer(state, policy, act, target)) return unavailable("unreachable");

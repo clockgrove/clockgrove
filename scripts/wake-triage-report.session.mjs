@@ -75,7 +75,7 @@ it("measures one simulated day through native actor turns", async () => {
   }
   await withNativeWorldOwner(async (owner) => {
     const actor = owner.world.birth.state.entities.find(
-      (entity) => entity.spaceId === owner.scope.spaceId && entity.needs !== undefined,
+      (entity) => entity.spaceId === owner.scope.spaceId && entity.actor !== undefined,
     );
     if (!actor) throw new Error("The selected pack needs an actor with needs in its first space");
     const actorId = actor.objectId;

@@ -18,13 +18,12 @@ const REVISION_2 =
   "belief-revision:064439074786ea63f83aa1be69e2204b3d3f1e71d203392b409a136eff49d713";
 const MEAL = "episode:c12103a1fd527798488800071ccce2405ef25ad2d31816064e680f657f65a64f";
 const EMPTYING = "episode:e929b1a99890b1e16ebf4e76bc86e26960ebc71ab2577f048441e76b2fa7b49e";
-// rain-shelter-comfort's final state hashes in its golden before #485 (a481772), when no run
-// learned: one per run that golden recorded, `main` and `offline`.
-const PRE_485_FINAL_STATE = "c2ad28179f2d88b67dfe38e4fec801f04680de17b859abd44e332a0e323fc42d";
+// Current actor-state hashes for the learning-off fixture, in main and offline runs.
+const PRE_485_FINAL_STATE = "12ba48b6f9ee866aac7767c55d492b8cd3ffbe886e1be22fa6f0cd092c8790de";
 // The reference pack's seed projection before issue 525 added the rule tally object.
-const PRE_525_SEED_PROJECTION = "aeb375b68506e9f31591fca515228ca51f8ea4dd6e01f0b94d535bc6b6d91751";
+const PRE_525_SEED_PROJECTION = "2f25256774021fe90b3befa0f898d5190423d2d24a26a0cdc28058440ad9cf39";
 const PRE_485_OFFLINE_FINAL_STATE =
-  "05e13f19552f12abdba0102be4e06bad9b5a1b0ad956df67e750e59c156ac916";
+  "55ee5fb8aff010600a193f0c4361954a28d8fb7b8f1915c3400e88970fb295c7";
 
 let pack: LoadedPack;
 let artifact: unknown;
@@ -184,7 +183,7 @@ describe("experience forms a revisable belief that changes a later choice", () =
     ).toEqual([]);
   }, 120_000);
 
-  it("replays a journal recorded before #485 with learning off to its recorded hashes", async () => {
+  it("replays the learning-off fixture with named meters to its recorded hashes", async () => {
     // That journal predates issue 525 too: it replays on the pack it was recorded with (without the
     // rule tally #525 added) and with rule execution off, as every pre-525 journal does.
     const { source, recorded } = await before525();
@@ -211,7 +210,7 @@ describe("experience forms a revisable belief that changes a later choice", () =
       [],
     ]);
     expect([main.finalStateHash, main.replay.matches]).toEqual([PRE_485_FINAL_STATE, true]);
-    // Every run the pre-#485 golden recorded reaches its recorded hash.
+    // Both runs reach their recorded hashes.
     expect(runs.map((entry) => [entry.name, entry.finalStateHash, entry.replay.matches])).toEqual([
       ["main", PRE_485_FINAL_STATE, true],
       ["offline", PRE_485_OFFLINE_FINAL_STATE, true],

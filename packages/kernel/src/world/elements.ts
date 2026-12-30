@@ -53,11 +53,12 @@ export function advanceElements(
   const dueAt = integratedAt + policy.decisionIntervalMs;
   if (state.simulationTime !== dueAt) return;
   const rain = state.weather.rainIntensity > 0;
-  const temperature = state.environment?.temperatureBand;
-  const chill = temperature === "freezing" || temperature === "cold" ? temperature : undefined;
+  const record = state.environment;
+  const chill = record && policy.environment?.weatherSegments?.[record.segmentIndex]?.chills;
+  const phase = policy.environment?.phases?.find(({ name }) => name === record?.phase);
   return stepElements(rules, before, world, undefined, {
     rain,
-    sun: !rain && !chill && state.environment?.lightBand === "bright",
+    sun: !rain && !chill && phase?.drying === true,
     ...(chill && { chill }),
   });
 }

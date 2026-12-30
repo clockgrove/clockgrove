@@ -145,7 +145,7 @@ export function decodeConfrontationPayload(type: string, value: unknown): Confro
 }
 const active = (entity: WorldEntity | undefined) =>
   entity !== undefined &&
-  entity.needs !== undefined &&
+  entity.actor !== undefined &&
   entity.lifecycle?.status !== "dead" &&
   entity.lifecycle?.status !== "retired";
 function place(state: WorldState, id: string): WorldEntity {
@@ -191,11 +191,11 @@ export function confrontationDisagreement(
   if (memories.some((memory) => !policy.confrontations!.some((d) => d.id === memory.id)))
     return "state.confrontationMemories";
   const hasNeeds = (id: ObjectId) =>
-    index ? index.hasNeeds(id) : findEntity(state.entities, id)?.needs !== undefined;
+    index ? index.hasNeeds(id) : findEntity(state.entities, id)?.actor !== undefined;
   const site = (id: ObjectId) => {
     if (index) return index.site(id);
     const entity = findEntity(state.entities, id);
-    return entity?.needs === undefined ? entity : undefined;
+    return entity?.actor === undefined ? entity : undefined;
   };
   for (const declaration of policy.confrontations) {
     const progress = state.confrontations.find((p) => p.id === declaration.id);

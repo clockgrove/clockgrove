@@ -363,7 +363,7 @@ export async function checkContractCoverage(
   for (const actor of value.definitions.actors) {
     const types = componentTypesOf(traits, archetypes, actor as Rec);
     const placed = actor.placement !== null && actor.placement !== undefined;
-    const needs = types.has("clockgrove.needs");
+    const needs = types.has("clockgrove.actor");
     if (needs) need = true;
     if (placed && needs) mobile = true;
     if (types.has("clockgrove.resource")) holder = true;
@@ -377,14 +377,14 @@ export async function checkContractCoverage(
       conversational = true;
   }
   for (const document of [...traits.values(), ...archetypes.values()])
-    if ("clockgrove.needs" in (document.components ?? {})) need = true;
-  if (!mobile) missing.push("a placed mobile subject with needs");
+    if ("clockgrove.actor" in (document.components ?? {})) need = true;
+  if (!mobile) missing.push("a placed mobile resident");
   if (!conversational)
     missing.push(
-      "a stationary conversational object (a placed actor without needs bound to an embodied-dialogue or interpreted-perspective capability)",
+      "a stationary conversational object (a placed object without the actor component bound to an embodied-dialogue or interpreted-perspective capability)",
     );
   if (!holder) missing.push("a resource holder");
-  if (!need) missing.push("a need");
+  if (!need) missing.push("an actor component");
 
   let memory = false;
   for (const entry of value.cognitiveSeeds) {

@@ -28,35 +28,35 @@ export function mealRelief(
   feeds: number,
   need: "hunger" | "thirst" = "hunger",
 ): FedEvent[] | undefined {
-  if (!eater.needs) return [];
+  if (!eater.actor) return [];
   const { objectId } = eater;
   const at = state.simulationTime;
   const now = worldContinuousAt(state, behavior, at, new Set([objectId]));
   const needs = now.needs[0]!.needs;
-  const level = need === "hunger" ? needs.hunger : now.wellbeing[0]?.thirst;
-  if (!level) return undefined;
-  const value = Math.max(0, level - feeds);
+  const relief = need === "hunger" ? "food" : "water";
+  if (!needs.meters.some((m) => m.relief === relief && m.value)) return undefined;
   const events: FedEvent[] = [{ type: "needs.changed", payload: { objectId, ...needs } }];
   const entry = state.wellbeing?.entries.find((each) => each.objectId === objectId);
   const well = now.wellbeing[0];
   if (well) events.push({ type: "wellbeing.integrated", payload: { ...well, integratedAt: at } });
-  events.push({
-    type: "needs.relieved",
-    payload: {
-      objectId,
-      need,
-      sourceObjectId: foodId,
-      quantity: 1,
-      value,
-      planId: `fed:${foodId}`,
-    },
-  });
-  if (well && entry && behavior.environment && behavior.wellbeing) {
-    const { comfort, causes } = deriveComfort(behavior.environment, behavior.wellbeing, {
-      hunger: need === "hunger" ? value : needs.hunger,
-      thirst: need === "thirst" ? value : well.thirst,
-      wetness: needs.wetness,
+  const meters = needs.meters.map((m) => {
+    if (m.relief !== relief || !m.value) return m;
+    const value = Math.max(0, m.value - (m.reliefPerUnit ?? feeds));
+    events.push({
+      type: "needs.relieved",
+      payload: {
+        objectId,
+        need: m.name,
+        sourceObjectId: foodId,
+        quantity: 1,
+        value,
+        planId: "fed:" + foodId,
+      },
     });
+    return { ...m, value };
+  });
+  if (well && entry) {
+    const { comfort, causes } = deriveComfort({ ...needs, meters });
     if (comfort !== entry.comfort)
       events.push({ type: "comfort.changed", payload: { objectId, comfort, causes } });
   }

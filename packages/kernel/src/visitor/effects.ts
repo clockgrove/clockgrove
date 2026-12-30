@@ -429,7 +429,7 @@ export function decideNamedUse(
       !amountKind(policy, resource.kind) ||
       resource.quantity < rule.takes ||
       target.individual !== undefined ||
-      target.needs
+      target.actor
     )
       return refuse("state-condition", "There is not enough of that amount here.");
     lost = { kind: resource.kind, quantity: rule.takes };

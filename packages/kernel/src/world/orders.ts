@@ -39,7 +39,7 @@ const entityOf = ({ entities }: WorldState, id: string) =>
   entities.find(({ objectId }) => objectId === id);
 
 const isSomeone = (entity: WorldEntity) =>
-  entity.needs !== undefined || entity.conversationMode !== undefined;
+  entity.actor !== undefined || entity.conversationMode !== undefined;
 
 /** The order whose carrier goes on next, when one does by `through`; the first in id order of a tie. */
 export function nextOrder(

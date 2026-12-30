@@ -134,7 +134,7 @@ export function tellPresence({ state, input, command }: WorldPrecondition): stri
   );
   const { recipientId, deed, plan } = command.payload as TellPayload;
   const participant = (entity: WorldEntity | undefined): entity is WorldEntity =>
-    isCharacter(entity) && (deed !== undefined || plan !== undefined || entity.needs !== undefined);
+    isCharacter(entity) && (deed !== undefined || plan !== undefined || entity.actor !== undefined);
   if (!participant(speaker)) return "input.attribution";
   const recipient = state.entities.find((entity) => entity.objectId === recipientId);
   if (

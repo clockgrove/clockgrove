@@ -605,7 +605,7 @@ export function surfaceRainHold(
 ): SurfaceRainHold | undefined {
   const record = state.environment;
   if (environment === undefined || record === undefined) return undefined;
-  const scheduled = environment.weatherSegments[record.segmentIndex]?.rainIntensity;
+  const scheduled = environment.weatherSegments?.[record.segmentIndex]?.rainIntensity ?? 0;
   return state.weather.rainIntensity === scheduled
     ? undefined
     : { rainIntensity: state.weather.rainIntensity, until: record.nextWeatherBoundary };
@@ -637,18 +637,18 @@ function recoveryClock(
     throw new DomainValidationError("environment", "surface driver requires an environment");
   if (recovery.driver === "rain") {
     const schedule = cycleClock(
-      environment.weatherSegments.map((s) => ({
+      environment.weatherSegments?.map((s) => ({
         duration: s.durationMs,
-        weight: BigInt(s.rainIntensity),
-      })),
+        weight: BigInt(s.rainIntensity ?? 0),
+      })) ?? [{ duration: 1n, weight: 0n }],
       recovery.periodMs * FULL_RAIN,
     );
     return hold === undefined ? schedule : heldClock(schedule, hold);
   }
-  const phases = environment.phases;
+  const phases = environment.phases!;
   return cycleClock(
     phases.map((phase, i) => ({
-      duration: (phases[i + 1]?.startMs ?? environment.dayLengthMs) - phase.startMs,
+      duration: (phases[i + 1]?.startMs ?? environment.dayLengthMs!) - phase.startMs,
       weight: recovery.lightBands.includes(phase.lightBand) ? 1n : 0n,
     })),
     recovery.periodMs,

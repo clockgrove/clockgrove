@@ -1712,25 +1712,30 @@ export class PostgreSqlEntitySelectionReader {
       (entry) => entry.objectId === input.objectId,
     );
     const canonicalPlant = state.ecology?.plants.find((entry) => entry.objectId === input.objectId);
-    const needs = (value: typeof entity.needs): SelectionNeeds | null =>
-      value === undefined
-        ? null
-        : {
-            hunger: value.hunger,
-            wetness: value.wetness,
-            integratedAt: value.integratedAt.toString(),
-            hungerRemainder: value.hungerRemainder.toString(),
-            wetnessRemainder: value.wetnessRemainder.toString(),
-          };
+    const meter = (value: typeof entity.actor, name: string) =>
+      value?.meters.find((entry) => entry.name === name) ?? { value: 0, remainder: 0n };
+    const needs = (value: typeof entity.actor): SelectionNeeds | null => {
+      if (value === undefined) return null;
+      const hunger = meter(value, "hunger");
+      const wetness = meter(value, "wetness");
+      return {
+        hunger: hunger.value,
+        wetness: wetness.value,
+        integratedAt: value.integratedAt.toString(),
+        hungerRemainder: hunger.remainder.toString(),
+        wetnessRemainder: wetness.remainder.toString(),
+      };
+    };
+    const thirst = meter(entity.actor, "thirst");
     const wellbeing = (value: typeof canonicalWellbeing): SelectionWellbeing | null =>
       value === undefined
         ? null
         : {
-            thirst: value.thirst,
+            thirst: thirst.value,
             health: value.health,
             comfort: value.comfort,
             integratedAt: value.integratedAt.toString(),
-            thirstRemainder: value.thirstRemainder.toString(),
+            thirstRemainder: thirst.remainder.toString(),
             healthRemainder: value.healthRemainder.toString(),
           };
     const plant = (value: typeof canonicalPlant): SelectionPlant | null =>
@@ -1745,7 +1750,8 @@ export class PostgreSqlEntitySelectionReader {
           };
     const earned = stored.earned;
     const currentNeeds =
-      earned.needs.find((entry) => entry.objectId === input.objectId)?.needs ?? entity.needs;
+      earned.needs.find((entry) => entry.objectId === input.objectId)?.needs ?? entity.actor;
+    const currentThirst = meter(currentNeeds, "thirst");
     const currentWellbeing =
       earned.wellbeing.find((entry) => entry.objectId === input.objectId) ?? canonicalWellbeing;
     const currentPlant =
@@ -1819,7 +1825,7 @@ export class PostgreSqlEntitySelectionReader {
       evidence: SELECTION_EVIDENCE,
       grounding: {
         mode:
-          entity.needs !== undefined ||
+          entity.actor !== undefined ||
           entity.resource !== undefined ||
           canonicalPlant !== undefined
             ? "reactive"
@@ -1859,7 +1865,7 @@ export class PostgreSqlEntitySelectionReader {
         presentation: { kind: "placeholder", label: entity.objectId },
       },
       physical: {
-        needs: needs(entity.needs),
+        needs: needs(entity.actor),
         wellbeing: wellbeing(canonicalWellbeing),
         plant: plant(canonicalPlant),
         resource:
@@ -1895,9 +1901,9 @@ export class PostgreSqlEntitySelectionReader {
           currentWellbeing === undefined
             ? null
             : {
-                thirst: currentWellbeing.thirst,
+                thirst: currentThirst.value,
                 health: currentWellbeing.health,
-                thirstRemainder: currentWellbeing.thirstRemainder.toString(),
+                thirstRemainder: currentThirst.remainder.toString(),
                 healthRemainder: currentWellbeing.healthRemainder.toString(),
               },
         plant:

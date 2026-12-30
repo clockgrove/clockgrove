@@ -299,7 +299,7 @@ it("moves only accessible lighthouse objects under inherited limits and characte
     source.manifest.spaces.push({ id, version, path, sha256: await sha256Hex(landing) });
   }
   source.manifest.expectedSeedProjectionHash =
-    "ca59def012d6cc279460de6e04a503dcf537e7d7509899156cbbcbca16d9ecdf";
+    "f368fe8e8da89f67c034b820782398f01d9d362fdd24fc73dc63ab22b7ce0783";
   const restricted = encodeResource({
     ...original,
     mobility: {

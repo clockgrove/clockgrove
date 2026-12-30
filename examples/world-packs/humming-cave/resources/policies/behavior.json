@@ -1,1 +1,1 @@
-{"policy":{"decisionIntervalMs":{"$bigint":"60000"},"dryingPerInterval":100,"hungerPerInterval":100,"hungerWeight":5000,"schemaVersion":1,"shelterWeight":5000,"version":"lamp-1","wetnessPerInterval":100},"type":"clockgrove.world-behavior-policy"}
+{"policy":{"decisionIntervalMs":{"$bigint":"60000"},"schemaVersion":1,"version":"lamp-1"},"type":"clockgrove.world-behavior-policy"}

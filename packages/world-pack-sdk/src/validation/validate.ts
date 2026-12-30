@@ -2519,14 +2519,14 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
     if (!resolved || unsure.has(actorId)) continue;
     const components = resolved.state.components;
     const character = !!(
-      components["clockgrove.needs"] || components["clockgrove.conversation-mode"]
+      components["clockgrove.actor"] || components["clockgrove.conversation-mode"]
     );
     if (!item.placement || !character)
       for (const path of characterPaths.get(actorId) ?? [])
         conflicts.report(
           "INVALID_POLICY",
           path,
-          "expected a placed character with needs or conversation",
+          "expected a placed character with an actor component or conversation",
         );
     const assigned = rounds.get(actorId);
     if (assigned) {
@@ -2535,7 +2535,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
         conflicts.report(
           "INVALID_POLICY",
           at + ".actorId",
-          "expected a character with needs or conversation",
+          "expected a character with an actor component or conversation",
         );
       if (item.placement?.space.id !== assigned.startSpaceId)
         conflicts.report(
@@ -2584,7 +2584,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       );
     if (behaviorPolicy?.shops && item.placement) {
       if (
-        components["clockgrove.needs"] ||
+        components["clockgrove.actor"] ||
         components["clockgrove.conversation-mode"] ||
         resolved.state.containerId
       )

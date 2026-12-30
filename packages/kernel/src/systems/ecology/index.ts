@@ -2,7 +2,7 @@
 
 import type { EcologyPlantState, EcologyPolicy, EnvironmentPolicy } from "@clockgrove/domain";
 import type { ContinuousSystem } from "../../scheduler/catch-up.js";
-import type { NeedsIntegrator } from "../environment/systems.js";
+import type { PhysicalIntegrator } from "../environment/systems.js";
 import { createGrowthSystem } from "./growth.js";
 import { createSpoilageSystem, type HolderConfig } from "./holder.js";
 
@@ -28,6 +28,7 @@ export interface EcologyPlantInit {
 }
 
 export interface EcologyRunOptions {
+  readonly integrate: PhysicalIntegrator;
   readonly policy: EcologyPolicy;
   readonly holders: readonly EcologyHolderInit[];
   readonly plants: readonly EcologyPlantInit[];
@@ -49,7 +50,7 @@ export function holderConfigs(policy: EcologyPolicy): ReadonlyMap<string, Holder
 export function createEcologySystems(options: {
   readonly policy: EcologyPolicy;
   readonly environment: EnvironmentPolicy;
-  readonly integrate: NeedsIntegrator;
+  readonly integrate: PhysicalIntegrator;
 }): readonly ContinuousSystem[] {
   const configs = holderConfigs(options.policy);
   return Object.freeze([

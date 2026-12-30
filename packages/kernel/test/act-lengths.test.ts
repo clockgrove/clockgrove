@@ -18,7 +18,7 @@ const day = {
   dayLengthMs: 24n * HOUR,
   phases: [
     { name: "night", startMs: 0n, lightBand: "dark" },
-    { name: "dawn", startMs: 6n * HOUR, lightBand: "bright" },
+    { name: "dawn", startMs: 6n * HOUR, lightBand: "pale", morning: true },
     { name: "Dusk", startMs: 20n * HOUR, lightBand: "dim" },
   ],
 } as unknown as Parameters<typeof decideVisitorWait>[1];

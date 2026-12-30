@@ -24,7 +24,7 @@ it("admits a seeded town through the last resident and rejects the next record",
   const wellbeing = state.wellbeing!;
   expect(
     state.entities
-      .filter((e) => e.needs && e.lifecycle?.status === "active")
+      .filter((e) => e.actor && e.lifecycle?.status === "active")
       .map((e) => e.objectId),
   ).toEqual(ids);
   expect(lifecycle.entries.map((e) => e.objectId)).toEqual(ids);
@@ -71,7 +71,9 @@ it("admits a seeded town through the last resident and rejects the next record",
 
 it("repeats initial conditions only for the same seed", async () => {
   const sample = async (seed: string) =>
-    (await town(128, seed)).state.wellbeing!.entries.map((e) => e.thirst);
+    (await town(128, seed)).state.entities.flatMap(
+      (e) => e.actor?.meters.filter((m) => m.name === "thirst").map((m) => m.value) ?? [],
+    );
   const original = await sample("market");
   expect(await sample("market")).toEqual(original);
   expect(await sample("harbour")).not.toEqual(original);

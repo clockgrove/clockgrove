@@ -69,7 +69,7 @@ export function beliefActCandidates(input: BeliefActScoring): readonly BeliefAct
       const sameFrame = input.sameFrame(target);
       const usable =
         entityIsActive(target) &&
-        target.needs === undefined &&
+        target.actor === undefined &&
         target.movement?.status !== "active" &&
         !(kind === "take-thing" && handsFull);
       const perceived = input.perceived(target);

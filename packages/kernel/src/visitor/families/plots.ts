@@ -110,7 +110,7 @@ function waterRefusal(
   const actor = state.entities.find((entry) => entry.objectId === p.actorId);
   if (
     actor === undefined ||
-    actor.needs === undefined ||
+    actor.actor === undefined ||
     !stillThere(actor) ||
     actor.movement?.status === "active"
   )
@@ -212,7 +212,7 @@ function plotRefusal(
   const actor = state.entities.find((entry) => entry.objectId === p.actorId);
   if (
     actor === undefined ||
-    actor.needs === undefined ||
+    actor.actor === undefined ||
     !stillThere(actor) ||
     actor.movement?.status === "active"
   )
@@ -237,7 +237,7 @@ function plotRefusal(
   if (type === "plot.grant") {
     if (!holds) return { path: "payload.actorId", check: "plot.owner@1" };
     const grantee = state.entities.find((entry) => entry.objectId === p.granteeActorId);
-    return grantee?.needs === undefined || p.granteeActorId === p.actorId
+    return grantee?.actor === undefined || p.granteeActorId === p.actorId
       ? { path: "payload.granteeActorId", check: "plot.actor@1" }
       : undefined;
   }
@@ -567,7 +567,7 @@ function decide(
       if (helperId === undefined)
         return refuse("invalid-helper", `No such grower lives where ${plot.name} grows.`);
       const asked = entityOf(state, helperId);
-      if (asked?.needs !== undefined) {
+      if (asked?.actor !== undefined) {
         const helps: readonly string[] = workResident(policy, helperId)?.helps ?? [];
         // A grower helps only where it lives and only as it is willing to.
         if (uses.length > 0 && (!active(asked) || asked.spaceId !== crop.spaceId))
@@ -593,7 +593,7 @@ function decide(
         action: "plot-allow",
         personaId,
         plotId: plot.id,
-        ...(asked?.needs === undefined
+        ...(asked?.actor === undefined
           ? { helperPersonaId: helperId }
           : { helperActorId: helperId }),
         uses: uses as PlotUse[],
@@ -946,7 +946,7 @@ function applyAct(state: WorldState, fact: VisitorPlotFact): WorldState {
     case "plot-allow": {
       if (cursor.holderPersonaId !== fact.personaId) fail("personaId", "not the holder");
       if ("helperActorId" in fact) {
-        if (entityOf(state, fact.helperActorId)?.needs === undefined)
+        if (entityOf(state, fact.helperActorId)?.actor === undefined)
           fail("helperActorId", "not a grower");
         const actorId = fact.helperActorId as ObjectId;
         const grants = cursor.grants.filter((entry) => entry.actorId !== actorId);

@@ -48,10 +48,10 @@ it("runs each submitted command once with the simulator's events and pre-extract
   }
   const result = await host.finish();
   expect(result.finalStateHash).toBe(
-    "ab5c0d9c78cac05577e136f235d710538f2b2bd85c181dd78f77c211f639de98",
+    "d411e7c1e12d81cbd4b120b6c83063e3479427c9642e64e4f97e4e947f92f54a",
   );
   expect(await ports.sha256(canonicalBytes(result))).toBe(
-    "801babba3d849a9b0727962618244c08b9eedc70f4f441be61a2392464aa123f",
+    "2967e173087320a2e96fe3f016612f1c4912a20b7380075289187b8ddf6933d7",
   );
   expect(result.replay.matches).toBe(true);
   await expect(host.step(rain("late", 0))).rejects.toThrow("terminal");

@@ -72,6 +72,12 @@ export async function buildVisitorWorldSource(perceptions = false, irreversible 
     resources[entry.path] = bytes;
     entry.sha256 = await sha256Hex(bytes);
   }
+  // Player physiology used by the visitor variants is independent of the keeper's meters.
+  const bodyPath="policies/behavior.json";
+  const body=read(bodyPath);
+  Object.assign(body.policy,{hungerPerInterval:100,wetnessPerInterval:100,dryingPerInterval:100});
+  Object.assign(body.policy.wellbeing,{urgentHunger:7000,urgentThirst:7000,thirstPerInterval:50,hungerReliefPerUnit:1000,thirstReliefPerUnit:1000});
+  manifest.policies.find((item:Json)=>item.path===bodyPath).sha256=(await write(bodyPath,body)).sha256;
   const declared = read("policies/visitors.json");
   // Test variants opt into shared guests independently of the deployed fixture.
   delete declared.privateGuests;
@@ -244,10 +250,10 @@ export async function buildVisitorWorldSource(perceptions = false, irreversible 
   // The variant is its own pack: its version, and so its seed hashes, do not follow the hall's.
   manifest.version = "1.6.0";
   manifest.expectedSeedProjectionHash = perceptions
-    ? "2db3cac43d18a29f726825dfcba389c530aaf366a6cd85fd808d4e4b68681012"
-    : "a365efe60078d2922b3d487a55f0f3c0f03e2bd251d80b6c826e8915355cc244";
-  if (recording) manifest.expectedSeedProjectionHash = "43f99dc5eec554c6e7b6fcda956da1e9c2b2ac886245771fa5a8d10e43af6c67";
-  if (irreversible) manifest.expectedSeedProjectionHash = "6079c346d9948d0b6ed72b48c25b560c0891752006b4695f712da914a4d0deb0";
+    ? "64e9305f38c5500998497c73c60817e0f38da15f632086ee0b8550c7c365d35b"
+    : "5a9dbda8a6db3f585ab1094712a09a300986b0faa79fd56b5d26972cfc806b08";
+  if (recording) manifest.expectedSeedProjectionHash = "55e3068f2455574b7bf9da678049de165cf58b144751efba6c3ea1abfbfcd380";
+  if (irreversible) manifest.expectedSeedProjectionHash = "9760949939e4f02a042f689996b874c401e5aa9bd08349e00af4fa0fa0145b00";
   return source;
 }
 
@@ -330,7 +336,7 @@ export async function buildBellWorldSource(): Promise<FixtureSource> {
     },
   ])
     manifest.rules.push({ id: rule.id, ...(await write(`rules/${rule.id}.json`, rule)) });
-  manifest.expectedSeedProjectionHash = "bc7d798fcac4bb8aab6471afe6351fca9c914c5543102ce77d7a2795d26ec755";
+  manifest.expectedSeedProjectionHash = "cad61e6c404675ebaf9e70169caa1005946a02ec4a335fac0ff808e32d3f14a6";
   return source;
 }
 

@@ -82,12 +82,17 @@ it("witnesses the last light, a burning fragment and the effects of sun and cold
       environment: {
         schemaVersion: 1,
         dayLengthMs: 86400000n,
-        phases: [{ name: "day", startMs: 0n, lightBand: "bright" }],
+        phases: [{ name: "day", startMs: 0n, lightBand: "bright", drying: true }],
         wetThreshold: 3000,
         discomfortThreshold: 6000,
         weatherSegments: [
           { durationMs: 180000n, rainIntensity: 0, temperatureBand: "mild" },
-          { durationMs: 240000n, rainIntensity: 0, temperatureBand: "freezing" },
+          {
+            durationMs: 240000n,
+            rainIntensity: 0,
+            temperatureBand: "freezing",
+            chills: "freezing",
+          },
         ],
       },
     },

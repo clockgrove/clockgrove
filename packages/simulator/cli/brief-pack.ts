@@ -68,7 +68,7 @@ export const briefWellbeing = {
     dayLengthMs: 86400000n,
     discomfortThreshold: 6000,
     wetThreshold: 3000,
-    phases: [{ name: "day", lightBand: "bright", startMs: 0n }],
+    phases: [{ name: "day", lightBand: "bright", startMs: 0n, drying: true, morning: true }],
     weatherSegments: [{ durationMs: 86400000n, rainIntensity: 0, temperatureBand: "mild" }],
   },
   wellbeing: {
@@ -184,15 +184,12 @@ export async function briefPack(brief: NamedBrief) {
     resources[path] = bytes;
     entries.push({ id, version: 1, path, sha256: await ports.sha256(bytes) });
   };
-  const needs = component("clockgrove.needs", {
-    hunger: 0,
-    wetness: 0,
+  const needs = component("clockgrove.actor", {
     integratedAt: 0n,
-    hungerRemainder: 0n,
-    wetnessRemainder: 0n,
+    meters: [],
   });
   const mobile = {
-    "clockgrove.needs": needs,
+    "clockgrove.actor": needs,
     "clockgrove.conversation-mode": component("clockgrove.conversation-mode", {
       mode: "cognitive",
       scriptedLines: ["..."],
@@ -330,8 +327,6 @@ export async function briefPack(brief: NamedBrief) {
       hungerPerInterval: 0,
       wetnessPerInterval: 0,
       dryingPerInterval: 0,
-      hungerWeight: 0,
-      shelterWeight: 0,
       ...briefWellbeing,
       utility: {
         schemaVersion: 1,
@@ -339,10 +334,7 @@ export async function briefPack(brief: NamedBrief) {
         scorerVersion: 1,
         biteQuantity: 1,
         expectationWeight: 0,
-        hungerReliefPerUnit: 1,
         perceptionRange: 0n,
-        thirstReliefPerUnit: 1,
-        thirstWeight: 0,
         travelWeight: 0,
         unitsPerSecond: 1000n,
       },
@@ -409,7 +401,7 @@ export async function briefPack(brief: NamedBrief) {
     engineCompatibility: ">=1.0.0 <2.0.0",
     dependencies: [],
     components: [
-      "clockgrove.needs",
+      "clockgrove.actor",
       "clockgrove.personality",
       "clockgrove.conversation-mode",
       "clockgrove.resource",

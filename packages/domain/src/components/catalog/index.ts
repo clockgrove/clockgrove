@@ -74,10 +74,6 @@ const time = z
   .min(0n)
   .max(MAX_TIME)
   .transform((value) => value as SimTimeMs);
-const hungerRemainder = z
-  .bigint()
-  .min(0n)
-  .max(MAX_TIME - 1n);
 const wetnessRemainder = z
   .bigint()
   .min(0n)
@@ -220,23 +216,38 @@ export const spatialTransformSchema = dataSchema(spatialShape(coordinate));
 // package-export
 export type SpatialTransformState = z.infer<typeof spatialTransformSchema>;
 
-function needsShape<
-  T extends z.ZodType<SimTimeMs>,
-  H extends z.ZodType<bigint>,
-  W extends z.ZodType<bigint>,
->(t: T, h: H, w: W) {
-  return z
+function needsShape<T extends z.ZodType<SimTimeMs>, W extends z.ZodType<bigint>>(t: T, w: W) {
+  const positive = z.number().int().min(1).max(10000);
+  const meter = z
     .strictObject({
-      hunger: quantity,
-      wetness: quantity,
-      integratedAt: t,
-      hungerRemainder: h,
-      wetnessRemainder: w,
+      name,
+      value: quantity,
+      remainder: w,
+      perInterval: quantity,
+      urgent: positive.optional(),
+      harm: positive.optional(),
+      weight: quantity.optional(),
+      relief: z.enum(["food", "water", "rest", "shelter"]).optional(),
+      reliefPerUnit: positive.optional(),
+      rain: z.boolean().optional(),
+      dryingPerInterval: quantity.optional(),
     })
-    .readonly();
+    .refine(
+      (m) => Boolean(m.relief && m.relief !== "shelter") === (m.reliefPerUnit !== undefined),
+      "consumption and rest require reliefPerUnit",
+    );
+  return z.strictObject({
+    integratedAt: t,
+    meters: z
+      .array(meter)
+      // At most half of the advance event budget per actor at the actor limit
+      // (409600 / 12800), leaving room for integration and other crossings.
+      .max(16)
+      .refine((ms) => new Set(ms.map((m) => m.name)).size === ms.length, "duplicate need name"),
+  });
 }
 // package-export
-export const needsSchema = dataSchema(needsShape(time, hungerRemainder, wetnessRemainder));
+export const needsSchema = dataSchema(needsShape(time, wetnessRemainder));
 // package-export
 export type NeedsState = z.infer<typeof needsSchema>;
 // package-export
@@ -559,8 +570,8 @@ function registration<T>(
 
 // Canonical encodings carry bigints as decimal text; these read them back.
 export const spatialTransformWireSchema = dataSchema(spatialShape(decimal.pipe(coordinate)));
-const needsWireSchema = dataSchema(
-  needsShape(decimal.pipe(time), decimal.pipe(hungerRemainder), decimal.pipe(wetnessRemainder)),
+export const needsWireSchema = dataSchema(
+  needsShape(decimal.pipe(time), decimal.pipe(wetnessRemainder)),
 );
 const shelterWireSchema = dataSchema(shelterShape(decimal.pipe(nonnegativeRadius)));
 const obstacleWireSchema = dataSchema(obstacleShape(decimal.pipe(nonnegativeRadius)));
@@ -635,7 +646,7 @@ export function createInitialComponentCatalog() {
       return [];
     },
   );
-  const needs = registration("clockgrove.needs", needsSchema, needsWireSchema, (value, context) => {
+  const needs = registration("clockgrove.actor", needsSchema, needsWireSchema, (value, context) => {
     const needs: WorldNeeds = value;
     if (
       typeof context.simulationTime !== "bigint" ||

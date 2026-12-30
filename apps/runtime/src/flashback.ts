@@ -548,13 +548,20 @@ function contextOf(
           objectId: entity.objectId,
           label: labels.get(entity.objectId) ?? entity.objectId,
           needs:
-            entity.needs === undefined
+            entity.actor === undefined
               ? null
-              : { hunger: entity.needs.hunger, wetness: entity.needs.wetness },
+              : {
+                  hunger: entity.actor.meters.find((m) => m.name === "hunger")?.value ?? 0,
+                  wetness: entity.actor.meters.find((m) => m.name === "wetness")?.value ?? 0,
+                },
           wellbeing:
             wellbeing === undefined
               ? null
-              : { thirst: wellbeing.thirst, health: wellbeing.health, comfort: wellbeing.comfort },
+              : {
+                  thirst: entity.actor?.meters.find((m) => m.name === "thirst")?.value ?? 0,
+                  health: wellbeing.health,
+                  comfort: wellbeing.comfort,
+                },
           selectedAction:
             entity.selectedAction === undefined
               ? null

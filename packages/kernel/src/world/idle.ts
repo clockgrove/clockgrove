@@ -100,11 +100,11 @@ export function enoughEvents(
   const env = pack.policy.environment;
   if (!env) return max >= reserve;
   const duration = target - state.simulationTime;
-  const days = duration / env.dayLengthMs + 1n;
-  const cycles =
-    duration / env.weatherSegments.reduce((sum, segment) => sum + segment.durationMs, 0n) + 1n;
+  const days = env.dayLengthMs ? duration / env.dayLengthMs + 1n : 0n;
+  const weatherLength = env.weatherSegments?.reduce((sum, segment) => sum + segment.durationMs, 0n);
+  const cycles = weatherLength ? duration / weatherLength + 1n : 0n;
   return (
     BigInt(max - reserve) >=
-    days * BigInt(env.phases.length) + cycles * BigInt(env.weatherSegments.length)
+    days * BigInt(env.phases?.length ?? 0) + cycles * BigInt(env.weatherSegments?.length ?? 0)
   );
 }

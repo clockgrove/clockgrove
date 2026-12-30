@@ -58,7 +58,7 @@ export function beliefActDisagreement(
   payload: BeliefActEventData["payload"],
 ): string | undefined {
   const find = (id: string) => findEntity(entities, id);
-  if (find(payload.actorId)?.needs === undefined) return "actorId";
+  if (find(payload.actorId)?.actor === undefined) return "actorId";
   const place = find(payload.placeId);
   if (place === undefined) return "placeId";
   if (!isBeliefAct(payload.act)) return "act";

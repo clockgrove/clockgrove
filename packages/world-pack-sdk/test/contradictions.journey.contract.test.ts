@@ -520,7 +520,7 @@ it("names every fault within a value that the domain or a contract decodes", asy
       { type: "clockgrove.shelter", version: 9, state: {} },
     ];
     const { policy } = docs["policies/behavior.json"];
-    Object.assign(policy, { hungerWieght: 1, hungerWeight: -1 });
+    Object.assign(policy, { hungerWieght: 1, hungerPerInterval: -1 });
     policy.environment.wetThreshold = -1;
     policy.environment.phases[1].name = "";
     policy.wellbeing.criticalHealth = -1;
@@ -652,7 +652,7 @@ it("names every fault within a value that the domain or a contract decodes", asy
     policies[12].previewCapture.report.observedAt policies[12].previewCapture.report.sourceId
     policies[12].previewCapture.spaceId policies[12].principalId policies[12].schemaVersion
     policies[12].timeMapping policies[3]#policy.environment.phases[1].name
-    policies[3]#policy.environment.wetThreshold policies[3]#policy.hungerWeight
+    policies[3]#policy.environment.wetThreshold policies[3]#policy.hungerPerInterval
     policies[3]#policy.hungerWieght policies[3]#policy.ownership.belongings[0].objectId
     policies[3]#policy.stances.characters[0].actorId
     policies[3]#policy.stances.characters[0].believes

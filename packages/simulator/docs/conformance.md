@@ -152,7 +152,7 @@ Failures read `pack "<dir>": check "<check>": <detail>`, one line per problem.
 | `reproducible-build` | Building twice, and from a reordered copy, gives identical artifact references and bytes. |
 | `artifact-immutability` | The built artifact and bytes are frozen; mutating returned bytes does not affect a later build; building leaves the loaded source unchanged. |
 | `seed-genesis` | `expectedSeedProjectionHash` equals the actual projection, `seedGenesis` succeeds and `verifyGenesisBundle` verifies the bundle. |
-| `contract-coverage` | Engine packs under `worlds/` only. The pack has a space; a placed mobile subject with needs; a stationary conversational object (a placed actor without needs bound to an `embodied-dialogue` or `interpreted-perspective` capability); a `clockgrove.resource` holder; a `clockgrove.needs` component; a `kind: "memory"` scripted cognition entry; a rule; a capability. |
+| `contract-coverage` | Engine packs under `worlds/` only. The pack has a space; a placed mobile resident; a stationary conversational object (a placed object without the actor component bound to an `embodied-dialogue` or `interpreted-perspective` capability); a `clockgrove.resource` holder; a `clockgrove.actor` component; a `kind: "memory"` scripted cognition entry; a rule; a capability. |
 | `scenario-golden-layout` | At least one scenario; scenarios and references pair one to one; nothing else in `scenarios/` or `goldens/`. |
 | `node-workers-parity` | Each scenario gives byte-identical bundles in Node and real workerd. |
 | `workers-runtime` | workerd (Miniflare from the pinned root Wrangler, bundled with `wrangler deploy --dry-run`) answers as `Cloudflare-Workers`, and the resolved Wrangler equals the root `package.json` pin. |

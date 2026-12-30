@@ -49,15 +49,10 @@ export function emitAuthoredChange(
     attribution: input.attribution,
     policyVersions: input.policies.policyVersions,
   });
-  if (change.type === "object.created" && change.payload.object.needs) {
+  if (change.type === "object.created" && change.payload.object.actor) {
     const object = change.payload.object;
-    const policy = input.pack.pack.policy;
-    if (state.wellbeing && policy.environment && policy.wellbeing) {
-      const comfort = deriveComfort(policy.environment, policy.wellbeing, {
-        hunger: object.needs!.hunger,
-        wetness: object.needs!.wetness,
-        thirst: 0,
-      });
+    if (state.wellbeing) {
+      const comfort = deriveComfort(object.actor!);
       if (comfort.comfort !== "comfortable")
         physicalEmitter(context)({
           type: "comfort.changed",

@@ -121,10 +121,21 @@ it("walks back to its round after helping a load into another room", async () =>
   expect((await world.act("ada", "visitor.move", { exit: "north" })).refusal).toBeUndefined();
   await act({ kind: "let-go" });
   // A hungry or thirsty keeper would see to that before going on.
-  world.set(({ wellbeing, entities, ...state }) => ({
+  world.set(({ entities, ...state }) => ({
     ...state,
-    entities: entities.map((e) => (e.needs ? { ...e, needs: { ...e.needs, hunger: 0 } } : e)),
-    wellbeing: { ...wellbeing!, entries: wellbeing!.entries.map((e) => ({ ...e, thirst: 0 })) },
+    entities: entities.map((e) =>
+      e.actor
+        ? {
+            ...e,
+            actor: {
+              ...e.actor,
+              meters: e.actor.meters.map((m) =>
+                m.relief === "food" || m.relief === "water" ? { ...m, value: 0 } : m,
+              ),
+            },
+          }
+        : e,
+    ),
   }));
   const walked = [];
   for (const wait of [1n, 1000n]) {

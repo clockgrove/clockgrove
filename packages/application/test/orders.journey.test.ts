@@ -134,8 +134,6 @@ const behavior = {
   hungerPerInterval: 0,
   wetnessPerInterval: 0,
   dryingPerInterval: 0,
-  hungerWeight: 0,
-  shelterWeight: 0,
 };
 const pack = {
   schemaVersion: 1,

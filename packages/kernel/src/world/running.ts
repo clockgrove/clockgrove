@@ -14,6 +14,7 @@ import {
   type DecisionTrace,
   deriveComfort,
   deriveEnvironmentState,
+  discomfortThreshold,
   dueSurfaceCrossings,
   exchangesBrokenOff,
   expectedCrossings,
@@ -52,6 +53,7 @@ import {
   type WorldNeeds,
   type WorldState,
   waitingToReturn,
+  wetThreshold,
   withContents,
   workResident,
   worldEventVersion,
@@ -131,6 +133,7 @@ import {
   ecologyWaters,
   integrateNeeds,
   integrateNeedsWith,
+  integratePhysical,
   plantAt,
   waterAt,
   wellbeingAt,
@@ -824,24 +827,25 @@ export function runWorld(
   }
   function integrate(actor: WorldEntity, through: SimTimeMs): void {
     const needs = integrateNeeds(current(), actor, through, policy);
-    if (needs !== undefined && canonicalSerialize(needs) !== canonicalSerialize(actor.needs))
+    if (needs !== undefined && canonicalSerialize(needs) !== canonicalSerialize(actor.actor))
       emit(event("needs.changed", through, { objectId: actor.objectId, ...needs }));
   }
   /**
-   * Wellbeing (RW-0108a) is integrated wherever needs are: one wellbeing system per needs actor,
+   * Wellbeing (RW-0108a) is integrated wherever needs are: one wellbeing system per resident,
    * the same arithmetic the engine integrates, journaled as `wellbeing.integrated`.
    */
   const wellbeingPolicy = policy.wellbeing;
   const perActor = wellbeingPolicy === undefined ? 1 : 2;
   const wellbeingSystems = new Map<string, ContinuousSystem>();
   function wellbeingSystemFor(objectId: ObjectId): ContinuousSystem | undefined {
-    if (policy.environment === undefined || wellbeingPolicy === undefined) return undefined;
+    if (wellbeingPolicy === undefined) return undefined;
     let system = wellbeingSystems.get(objectId);
     if (system === undefined) {
       system = createWellbeingSystem({
         objectId,
         environment: policy.environment,
         wellbeing: wellbeingPolicy,
+        meters: currentActorOf(objectId).actor!.meters,
         decisionIntervalMs: policy.decisionIntervalMs,
         integrate: (needs, protection, rain, through) =>
           integrateNeedsWith(needs, protection, rain, through, policy),
@@ -850,8 +854,9 @@ export function runWorld(
     }
     return system;
   }
-  /** An actor's thirst and health integrated through `through`; no events. */
+  /** An actor's health integrated through `through`; no events. */
   function wellbeingThrough(actor: WorldEntity, through: SimTimeMs) {
+    if (!actor.actor) return undefined;
     return wellbeingAt(current(), actor, through, wellbeingSystemFor(actor.objectId));
   }
   /** Needs, then wellbeing, integrated through `through` (each only when it changes). */
@@ -876,14 +881,14 @@ export function runWorld(
   function integrationEvents(actor: WorldEntity, through: SimTimeMs): number {
     const needs = integrateNeeds(current(), actor, through, policy);
     const needsEvent =
-      needs !== undefined && canonicalSerialize(needs) !== canonicalSerialize(actor.needs) ? 1 : 0;
+      needs !== undefined && canonicalSerialize(needs) !== canonicalSerialize(actor.actor) ? 1 : 0;
     const entry = current().wellbeing?.entries.find(
       (candidate) => candidate.objectId === actor.objectId,
     );
     return needsEvent + (entry !== undefined && entry.integratedAt !== through ? 1 : 0);
   }
   /**
-   * Plants (RW-0107b) are integrated wherever the needs actors are. Their growth system calls the
+   * Plants (RW-0107b) are integrated wherever the residents are. Their growth system calls the
    * same `integrateNeedsWith` through the injected integrator; there is no second wetness formula.
    */
   const ecologyPolicy = policy.ecology;
@@ -898,7 +903,7 @@ export function runWorld(
           plant,
           environment: policy.environment,
           integrate: (needs, protection, rain, through) =>
-            integrateNeedsWith(needs, protection, rain, through, policy),
+            integratePhysical(needs, protection, rain, through, policy),
         }),
       );
   /** The plants that a journaled integration through `through` would change. */
@@ -976,13 +981,23 @@ export function runWorld(
   const objectsOf = (state: WorldState, objectId: string): WorldEntity | undefined =>
     state.entities.find((candidate) => candidate.objectId === objectId);
   type Derived = ReturnType<typeof deriveComfort>;
+  function relieved(needs: WorldNeeds, kind: string, quantity: number) {
+    const relieve: { need: string; value: number }[] = [];
+    const meters = needs.meters.map((m) => {
+      if (m.relief !== kind || !m.reliefPerUnit) return m;
+      const value = Math.max(0, m.value - quantity * m.reliefPerUnit);
+      relieve.push({ need: m.name, value });
+      return { ...m, value };
+    });
+    return { relieve, derived: deriveComfort({ ...needs, meters }) };
+  }
   interface ArrivalPlan {
     readonly consume?: {
       readonly holder: string;
       readonly kind: "food" | "water";
       readonly quantity: number;
     };
-    readonly relieve?: { readonly need: "hunger" | "thirst"; readonly value: number };
+    readonly relieve?: readonly { readonly need: string; readonly value: number }[];
     readonly location?: string | null;
     readonly comfort?: Derived;
     /** The act on a belief the actor came to do (`beliefActAt`): one event, whatever comes of it. */
@@ -991,7 +1006,7 @@ export function runWorld(
   const arrivalEventCount = (plan: ArrivalPlan): number =>
     (plan.location === undefined ? 0 : 1) +
     (plan.acts === undefined ? 0 : 1) +
-    (plan.consume === undefined ? 0 : 2) +
+    (plan.consume === undefined ? 0 : 1 + (plan.relieve?.length ?? 0)) +
     (plan.comfort === undefined ? 0 : 1);
   /**
    * The arrival effects at a target for an actor whose needs are integrated in `state`. A move
@@ -1012,15 +1027,14 @@ export function runWorld(
     const entry = state.wellbeing?.entries.find(
       (candidate) => candidate.objectId === actor.objectId,
     );
-    const needs = actor.needs;
-    const environmentPolicy = policy.environment;
+    const needs = actor.actor;
+
     if (
       utilityPolicy === undefined ||
       target === undefined ||
       !active(target) ||
       needs === undefined ||
       entry === undefined ||
-      environmentPolicy === undefined ||
       wellbeingPolicy === undefined
     )
       return {};
@@ -1048,21 +1062,13 @@ export function runWorld(
       if (quantity <= 0) return located;
       // It may have become another's while the actor walked to it.
       if (withheldFromCharacter(state, policy, target.objectId, actor.objectId)) return located;
-      const food = resource.kind === "food";
-      const current = food ? needs.hunger : entry.thirst;
-      const drop =
-        BigInt(quantity) *
-        BigInt(food ? utilityPolicy.hungerReliefPerUnit : utilityPolicy.thirstReliefPerUnit);
-      const value = drop >= BigInt(current) ? 0 : current - Number(drop);
-      const derived = deriveComfort(environmentPolicy, wellbeingPolicy, {
-        hunger: food ? value : needs.hunger,
-        thirst: food ? entry.thirst : value,
-        wetness: needs.wetness,
-      });
+      const relief = relieved(needs, resource.kind, quantity);
+      if (!relief.relieve.length) return located;
+      const { derived, relieve } = relief;
       return {
         ...located,
         consume: { holder: target.objectId, kind: resource.kind, quantity },
-        relieve: { need: food ? "hunger" : "thirst", value },
+        relieve,
         ...(derived.comfort === (baseline ?? entry.comfort) ? {} : { comfort: derived }),
       };
     }
@@ -1073,12 +1079,12 @@ export function runWorld(
     const state = current();
     const actor = objectsOf(state, objectId);
     if (actor === undefined) throw new RangeError("view of an unknown actor");
-    const needs = integrateNeeds(state, actor, through, policy) ?? actor.needs;
+    const needs = integrateNeeds(state, actor, through, policy) ?? actor.actor;
     const extra = wellbeingThrough(actor, through);
     return {
       ...state,
       entities: state.entities.map((entity) =>
-        entity.objectId === objectId ? { ...entity, needs } : entity,
+        entity.objectId === objectId ? { ...entity, actor: needs } : entity,
       ),
       ...(state.wellbeing === undefined || extra === undefined
         ? {}
@@ -1094,10 +1100,10 @@ export function runWorld(
   }
   /**
    * Whether the world time follows an object's walk past its command's events (its cover changes,
-   * arrival and crossings): a needs actor under a utility policy.
+   * arrival and crossings): a resident under a utility policy.
    */
   const follows = (actor: WorldEntity): boolean =>
-    utilityPolicy !== undefined && actor.needs !== undefined;
+    utilityPolicy !== undefined && actor.actor !== undefined;
   /** Where a walking actor's location changes under declared covers at exactly `at`, if it does. */
   function coverChangeAt(
     state: WorldState,
@@ -1258,16 +1264,17 @@ export function runWorld(
           consumerId: objectId as ObjectId,
         } as never),
       );
-      emit(
-        event("needs.relieved", at, {
-          objectId: objectId as ObjectId,
-          need: plan.relieve.need,
-          sourceObjectId: plan.consume.holder as ObjectId,
-          quantity: plan.consume.quantity,
-          value: plan.relieve.value,
-          planId,
-        }),
-      );
+      for (const relief of plan.relieve)
+        emit(
+          event("needs.relieved", at, {
+            objectId: objectId as ObjectId,
+            need: relief.need,
+            sourceObjectId: plan.consume.holder as ObjectId,
+            quantity: plan.consume.quantity,
+            value: relief.value,
+            planId,
+          }),
+        );
     }
     if (plan.comfort !== undefined)
       emit(
@@ -1565,7 +1572,7 @@ export function runWorld(
       state.entities
         .filter(
           (entity) =>
-            entity.needs !== undefined &&
+            entity.actor !== undefined &&
             entity.movement?.status === "active" &&
             entity.objectId !== mover,
         )
@@ -1632,12 +1639,12 @@ export function runWorld(
             },
           }),
       actors:
-        environment === undefined
+        environment === undefined && wellbeingPolicy === undefined
           ? []
           : livingActorsOf(begin).map((actor) => {
               const protection = rainProtectionOf(begin, actor, locations);
               const needs = integrateNeedsWith(
-                actor.needs!,
+                actor.actor!,
                 protection,
                 begin.weather.rainIntensity,
                 position,
@@ -1663,7 +1670,9 @@ export function runWorld(
       nextWeatherBoundary: record?.nextWeatherBoundary ?? (MAX_TIME as SimTimeMs),
       integrate: (needs, protection, rain, through) =>
         integrateNeedsWith(needs, protection, rain, through, policy),
-      ...(ecologyPolicy === undefined ? {} : { ecology: ecologyRunOptions(begin, ecologyPolicy) }),
+      ...(ecologyPolicy === undefined
+        ? {}
+        : { ecology: ecologyRunOptions(begin, ecologyPolicy, policy) }),
     });
     if (utilityPolicy !== undefined) refreshRun(built, []);
     return built;
@@ -1727,7 +1736,6 @@ export function runWorld(
     lifeTime: bigint | undefined,
     exposure: readonly ExposureChange[],
   ): boolean {
-    if (environment === undefined) return true;
     const at = group.time;
     // The fatal instant belongs to this same atomic group, including lifecycle deaths.
     const fatal = exposure.filter((change) => change.danger?.next === null);
@@ -1748,7 +1756,7 @@ export function runWorld(
         deaths: [...deaths].sort(),
       };
     }
-    const derived = deriveEnvironmentState(environment, at);
+    const derived = environment && deriveEnvironmentState(environment, at);
     // Lifecycle (RW-0109): everything due at exactly this time, planned before anything is emitted.
     const lifecycleNow = current().lifecycle;
     const plan: LifecyclePlan | undefined =
@@ -1778,9 +1786,9 @@ export function runWorld(
       ...dying,
     ]);
     // Only a change of rain ends the interval over which lazy needs can be projected.
-    const segment = environment.weatherSegments[derived.segmentIndex]!;
+    const intensity = environment?.weatherSegments?.[derived!.segmentIndex]?.rainIntensity ?? 0;
     const settleActors =
-      group.weather && (!payload.lazy || current().weather.rainIntensity !== segment.rainIntensity);
+      group.weather && (!payload.lazy || current().weather.rainIntensity !== intensity);
     const pending =
       !settleActors && involved.size === 0
         ? 0
@@ -2005,9 +2013,9 @@ export function runWorld(
     if (group.phase)
       emit(
         event("environment.phase-changed", at, {
-          phase: derived.phase,
-          lightBand: derived.lightBand,
-          nextPhaseBoundary: derived.nextPhaseBoundary,
+          phase: derived!.phase,
+          lightBand: derived!.lightBand,
+          nextPhaseBoundary: derived!.nextPhaseBoundary,
         }),
       );
     if (group.weather) {
@@ -2028,11 +2036,11 @@ export function runWorld(
       for (const crossing of planned) emit(event("surface.band-crossed", at, crossing));
       emit(
         event("weather.transitioned", at, {
-          segmentIndex: derived.segmentIndex,
-          rainIntensity: segment.rainIntensity,
-          temperatureBand: derived.temperatureBand,
-          nextWeatherBoundary: derived.nextWeatherBoundary,
-          rainChange: classifyRainChange(current().weather.rainIntensity, segment.rainIntensity),
+          segmentIndex: derived!.segmentIndex,
+          rainIntensity: intensity,
+          temperatureBand: derived!.temperatureBand,
+          nextWeatherBoundary: derived!.nextWeatherBoundary,
+          rainChange: classifyRainChange(current().weather.rainIntensity, intensity),
           ...rainSettlement(at, hold() !== undefined),
         }),
       );
@@ -2040,9 +2048,13 @@ export function runWorld(
     for (const crossing of group.crossings) {
       const actor = current().entities.find((entity) => entity.objectId === crossing.objectId);
       const wetness =
-        actor === undefined ? undefined : integrateNeeds(current(), actor, at, policy)?.wetness;
+        actor === undefined
+          ? undefined
+          : integrateNeeds(current(), actor, at, policy)?.meters.find((m) => m.rain)?.value;
       const level =
-        crossing.threshold === "wet" ? environment.wetThreshold : environment.discomfortThreshold;
+        crossing.threshold === "wet"
+          ? wetThreshold(environment!)
+          : discomfortThreshold(environment!);
       if (wetness === undefined || (crossing.direction === "entered") !== wetness >= level)
         throw new RangeError("exposure crossing disagrees with the needs integrator");
       emit(
@@ -2128,9 +2140,9 @@ export function runWorld(
           (candidate) => candidate.objectId === objectId,
         );
         const actor = current().entities.find((candidate) => candidate.objectId === objectId);
-        if (entry === undefined || actor?.needs === undefined)
+        if (entry === undefined || actor?.actor === undefined)
           throw new RangeError("wellbeing crossing for an unknown actor");
-        return { entry, needs: actor.needs };
+        return { entry, needs: actor.actor };
       };
       for (const change of exposure) {
         const { entry } = entryOf(change.objectId);
@@ -2139,8 +2151,6 @@ export function runWorld(
           event("wellbeing.integrated", at, {
             ...change,
             integratedAt: at,
-            thirst: entry.thirst,
-            thirstRemainder: entry.thirstRemainder,
             health: fatal ? 0 : entry.health,
             healthRemainder: fatal ? 0n : entry.healthRemainder,
           }),
@@ -2149,10 +2159,8 @@ export function runWorld(
         if (fatal) shelterChanged = true;
       }
       for (const crossing of group.needs) {
-        const { entry, needs } = entryOf(crossing.objectId);
-        const value = crossing.need === "hunger" ? needs.hunger : entry.thirst;
-        const urgent =
-          crossing.need === "hunger" ? wellbeingPolicy.urgentHunger : wellbeingPolicy.urgentThirst;
+        const { needs } = entryOf(crossing.objectId);
+        const { value, urgent = Infinity } = needs.meters.find((m) => m.name === crossing.need)!;
         if (value < urgent) throw new RangeError("need crossing disagrees with the integrator");
         emit(
           event("needs.threshold-crossed", at, {
@@ -2164,11 +2172,7 @@ export function runWorld(
       }
       for (const change of group.comforts) {
         const { entry, needs } = entryOf(change.objectId);
-        const derived = deriveComfort(environment, wellbeingPolicy, {
-          hunger: needs.hunger,
-          thirst: entry.thirst,
-          wetness: needs.wetness,
-        });
+        const derived = deriveComfort(needs);
         if (derived.comfort !== change.comfort || entry.comfort === derived.comfort)
           throw new RangeError("comfort change disagrees with the integrator");
         emit(
@@ -2805,9 +2809,17 @@ export function runWorld(
       let routineRandom: NamedRandomState | undefined;
       let nextDecisionDelay = policy.decisionIntervalMs;
       let decisionSize: number;
+      const rest = viewActor.actor!.meters.some((m) => m.relief === "rest" && m.value > 0)
+        ? relieved(viewActor.actor!, "rest", 1)
+        : undefined;
+      const changedComfort =
+        wellbeingPolicy && rest && deriveComfort(viewActor.actor!).comfort !== rest.derived.comfort;
+      let resting = false;
       if (utilityPolicy === undefined) {
         const trial = chooseRoutine(view, viewActor, item.dueAt, policy);
-        if (sameAction(trial.selectedAction, viewActor.selectedAction)) unchanged = trial;
+        resting = !!rest && trial.selectedAction.kind === "rest";
+        if (!resting && sameAction(trial.selectedAction, viewActor.selectedAction))
+          unchanged = trial;
         decisionSize = 2 + (wellbeingPolicy === undefined ? 0 : 1) + plantTotal;
       } else {
         // The decision is indivisible: its integrations, selection and plan fit whole or not at all.
@@ -2837,7 +2849,9 @@ export function runWorld(
           item.dueAt,
           commandId,
         );
+        resting = !!rest && trial.trace.selectedAction.kind === "rest";
         if (
+          !resting &&
           trial.work?.inPlace !== true &&
           stepEvents(trialPlan.steps) === 0 &&
           sameAction(trial.trace.selectedAction, viewActor.selectedAction)
@@ -2871,6 +2885,7 @@ export function runWorld(
             );
         }
       }
+      if (resting && rest) decisionSize += rest.relieve.length + (changedComfort ? 1 : 0);
       const commitDecisionTime =
         unchanged !== undefined &&
         spec.move === undefined &&
@@ -2975,6 +2990,22 @@ export function runWorld(
           shelterChanged = false;
         } else refreshRun(engine, [actor.objectId]);
       }
+      if (resting && rest) {
+        const objectId = actor.objectId;
+        for (const relief of rest.relieve)
+          emit(
+            event("needs.relieved", item.dueAt, {
+              objectId,
+              ...relief,
+              sourceObjectId: objectId,
+              quantity: 1,
+              planId: item.id,
+            }),
+          );
+        if (changedComfort)
+          emit(event("comfort.changed", item.dueAt, { objectId, ...rest.derived }));
+        refreshRun(engine, [objectId]);
+      }
       if (selection?.live) utilityDecisions.push(selection.live);
       if (input.retainUtilityInputs && utilityPolicy !== undefined) {
         utilityInputs.push({
@@ -3029,7 +3060,7 @@ export function runWorld(
   if (spec.policyProposal !== undefined) {
     if (input.policyProposalAuthorized !== true) invalid("payload.evaluationId");
     const actor = currentActorOf(attribution.effectiveActorId as ObjectId);
-    if (actor.needs === undefined || !active(actor) || utilityPolicy === undefined)
+    if (actor.actor === undefined || !active(actor) || utilityPolicy === undefined)
       invalid("input.attribution.effectiveActorId");
     if (busy(actor.objectId) || waitingToReturn(current(), actor.objectId))
       throw new RefusalSignal(refusal("precondition-failed", "input.attribution.effectiveActorId"));
@@ -3116,7 +3147,7 @@ export function runWorld(
     let ended = false;
     /**
      * Journals the mover's location at `at` as a decision's move does. Whatever shelter protects is
-     * integrated first under the shelter it was in (a needs actor's needs and wellbeing, a plant's
+     * integrated first under the shelter it was in (a resident's needs and wellbeing, a plant's
      * growth) and continues under the new one: an actor's exposure is re-seeded, and a plant's
      * growth is rebuilt with the run. `reserve` events must still fit after it.
      */
@@ -3145,7 +3176,7 @@ export function runWorld(
       if (run === undefined) return;
       if (current().ecology?.plants.some((entry) => entry.objectId === actor.objectId))
         run = buildRun();
-      else if (actor.needs !== undefined) refreshRun(run, [actor.objectId]);
+      else if (actor.actor !== undefined) refreshRun(run, [actor.objectId]);
     };
     spec.move({
       state: startState,
@@ -3313,8 +3344,9 @@ export function runWorld(
       if (nextAt !== null && nextAt < at) at = nextAt;
     const steady =
       !environment ||
+      !environment.weatherSegments ||
       environment.weatherSegments.every(
-        (segment) => segment.rainIntensity === declared.weather.rainIntensity,
+        (segment) => (segment.rainIntensity ?? 0) === declared.weather.rainIntensity,
       );
     if (!steady && declared.environment && declared.environment.nextWeatherBoundary < at)
       at = declared.environment.nextWeatherBoundary;
