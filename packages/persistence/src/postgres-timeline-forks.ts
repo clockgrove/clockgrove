@@ -139,8 +139,6 @@ function publicationRefusal(error: unknown): ForkRefusalCode {
       return "fork_player_joined";
     case "CG057":
       return "fork_player_brought";
-    case "CG058":
-      return "fork_point_unavailable";
     default:
       throw error;
   }
@@ -482,6 +480,7 @@ export class PostgreSqlTimelineForks {
       await this.client.query(
         `SELECT timeline.kind = 'live' AND timeline.state = 'active'
                   AND world.lifecycle_status = 'ready' AS live,
+                clockgrove.fork_journal_intact($1,$2,$3) AS intact,
                 (SELECT count(*) FROM clockgrove.timelines AS branch
                   WHERE branch.tenant_id = timeline.tenant_id AND branch.world_id = timeline.world_id
                     AND branch.kind = 'branch' AND branch.state <> 'archived')::integer AS branches,
@@ -497,6 +496,7 @@ export class PostgreSqlTimelineForks {
     const partitions = (live?.partitions ?? []) as readonly string[];
     if (live?.live !== true || partitions.length === 0) return "fork_not_live";
     if (Number(live.branches) + requiredSlots > MAX_BRANCHES_PER_WORLD) return "branch_limit";
+    if (live.intact !== true) return "fork_point_unavailable";
     const policies = [];
     for (const partitionId of partitions) {
       policies.push(

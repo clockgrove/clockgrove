@@ -5,7 +5,7 @@ import { testPlayerCaller } from "./trusted-context.js";
 import type { visitorFixture } from "./visitor-fixture.js";
 import { type DatabaseFixture, withClient } from "./world-fixture.js";
 
-/** Give the fixture's reader owner inspection rights on the source. */
+/** Give the fixture's reader fork rights on the source. */
 export async function visitorFork(
   fixture: DatabaseFixture,
   world: Awaited<ReturnType<typeof visitorFixture>>,
@@ -16,18 +16,13 @@ export async function visitorFork(
     route,
     sql,
   } = world;
-  const roles = ["member", "owner"];
-  const grants = [
-    "runtime:world-command",
-    "runtime:world-observe",
-    "runtime:world-author",
-    "runtime:world-inspect",
-  ];
+  const roles = ["member"];
+  const grants = ["runtime:world-command", "runtime:world-observe", "runtime:world-author"];
   const privacyCeiling = { version: 1, allowedCategories: ["public_scene", "private_cognition"] };
   await sql(`UPDATE clockgrove.world_memberships SET roles=ARRAY['${roles.join("','")}'],
   grants=ARRAY['${grants.join("','")}'], privacy_ceiling='${JSON.stringify(privacyCeiling)}'
   WHERE principal_id='reader' AND timeline_id='${timelineId}'`);
-  return (forkRequestId: string, journalPosition?: string) =>
+  return (forkRequestId: string) =>
     withClient(fixture.environment, (client) =>
       new PostgreSqlTimelineForks(client, { artifacts: new PostgreSqlArtifactStore(client) }).fork(
         constructTrustedExecutionContext({
@@ -52,7 +47,6 @@ export async function visitorFork(
           worldId,
           parentTimelineId: timelineId,
           forkRequestId,
-          ...(journalPosition && { journalPosition }),
         }),
       ),
     );

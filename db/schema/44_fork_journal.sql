@@ -1,15 +1,20 @@
 -- Check the raw journal, including acts taken back. Partition sequences start at one
 -- and are unique, so count and last sequence together catch interior and tail loss.
 -- Keep private envelopes inside the database. Only the refusal crosses the boundary.
-CREATE FUNCTION clockgrove.verify_fork_journal() RETURNS trigger
+CREATE FUNCTION clockgrove.fork_journal_intact(t text,w text,tl text) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
 BEGIN
-  IF EXISTS (
+  IF clockgrove.runtime_can_access(t, 'private_cognition') IS NOT TRUE OR NOT EXISTS (
+    SELECT FROM clockgrove.world_memberships m
+     WHERE (m.tenant_id,m.world_id,m.timeline_id,m.principal_id) = (t,w,tl,clockgrove.runtime_principal_id())
+       AND 'runtime:world-author' = ANY(m.grants) AND clockgrove.membership_in_force(m)
+  ) THEN RETURN false; END IF;
+  RETURN NOT EXISTS (
     -- Visible events have a second immutable copy in the receipt. Private
     -- responses omitted there must still agree with their stored envelope.
     WITH commands AS (
       SELECT DISTINCT e.tenant_id, e.command_id FROM clockgrove.journal_events e
-       WHERE (e.tenant_id,e.world_id,e.timeline_id) = (NEW.tenant_id,NEW.world_id,NEW.parent_timeline_id)
+       WHERE (e.tenant_id,e.world_id,e.timeline_id) = (t,w,tl)
     ), received AS (
       SELECT r.command_id, event->>'eventId' AS event_id, event
         FROM commands JOIN clockgrove.command_receipts r USING (tenant_id,command_id)
@@ -40,19 +45,15 @@ BEGIN
       JOIN clockgrove.command_receipts receipt USING (tenant_id,command_id)
       LEFT JOIN received r USING (command_id,event_id)
       CROSS JOIN LATERAL (SELECT convert_from(e.event_bytes,'UTF8')::jsonb AS body OFFSET 0) b
-      WHERE (e.tenant_id,e.world_id,e.timeline_id) = (NEW.tenant_id,NEW.world_id,NEW.parent_timeline_id)
+      WHERE (e.tenant_id,e.world_id,e.timeline_id) = (t,w,tl)
       GROUP BY e.partition_id, e.space_id
     )
     SELECT FROM clockgrove.timeline_partitions p LEFT JOIN history USING (partition_id,space_id)
-    WHERE (p.tenant_id,p.world_id,p.timeline_id) = (NEW.tenant_id,NEW.world_id,NEW.parent_timeline_id)
+    WHERE (p.tenant_id,p.world_id,p.timeline_id) = (t,w,tl)
       AND (coalesce(history.entries,0) <> p.head_sequence OR history.last_entry <> p.head_sequence OR NOT history.intact)
-  ) THEN
-    RAISE EXCEPTION 'fork journal incomplete' USING ERRCODE = 'CG058';
-  END IF;
-  RETURN NEW;
+  );
 EXCEPTION WHEN data_exception THEN
-  RAISE EXCEPTION 'fork journal unreadable' USING ERRCODE = 'CG058';
+  RETURN false;
 END $$;
-REVOKE ALL ON FUNCTION clockgrove.verify_fork_journal() FROM PUBLIC;
-CREATE TRIGGER fork_manifest_verify_journal BEFORE INSERT ON clockgrove.fork_manifests
-  FOR EACH ROW EXECUTE FUNCTION clockgrove.verify_fork_journal();
+REVOKE ALL ON FUNCTION clockgrove.fork_journal_intact(text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.fork_journal_intact(text,text,text) TO clockgrove_runtime;
