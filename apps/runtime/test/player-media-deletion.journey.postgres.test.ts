@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 12
 // test-claim: Only the sender learns the deletion reason and the distant holder learns the loss.
 import { expect, it } from "vitest";

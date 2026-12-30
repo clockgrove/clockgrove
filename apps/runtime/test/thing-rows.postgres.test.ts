@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 20
 // test-claim: a place owner's act writes the same bytes at 128, 1,280, 12,800 and 50,000 things, and puts no whole state together
 import {

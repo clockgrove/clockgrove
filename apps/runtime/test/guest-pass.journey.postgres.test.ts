@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 17
 // test-claim: A guest asks for a pass through one MCP client and presents its words once through another,
 //  to a private game and to the shared space: both read the same account, the first token works

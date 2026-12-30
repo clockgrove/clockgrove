@@ -23,6 +23,7 @@ import {
   runtimeFiles,
   shareCommands,
   TEST_SHARES,
+  unitPackages,
   unrunNotice,
 } from "../../scripts/ci/change-checks.mjs";
 import { checklist, validateExitChecklist } from "../../scripts/ci/checklist.mjs";
@@ -736,27 +737,27 @@ it("a change runs the runtime, database and replay suites only when it affects t
   );
   expect(shares(files.slice(0, 2))[2]).toEqual([]);
   expect(shares([])).toEqual([[], [], []]);
-  expect(shareCommands("database", changeScope([]), runtime, [])[0]).toEqual([
-    "test-db",
-    ["pnpm", "run", "test:db", "--database-only"],
-  ]);
-  expect(names("database", runtime)).toEqual(["test-db", "db-verify"]);
+  expect(
+    shareCommands("database", changeScope(["tests/database/seed.sql"]), runtime, [])[0],
+  ).toEqual(["test-db", ["pnpm", "run", "test:db", "--database-only"]]);
+  expect(names("database", runtime)).toEqual(["db-verify"]);
   expect(names("database", { ...none, replay: true })).toEqual(["test-replay"]);
 });
 it("each package's tests run in exactly one share, and only those a change can affect", () => {
   const all = testPackages();
   const filters = (packages) =>
-    Object.keys(TEST_SHARES).flatMap((share) =>
+    TEST_SHARES.flatMap((share) =>
       packageTests(share, packages).flatMap(([, argv]) =>
         argv.flatMap((argument) => argument.split("--filter=")[1] ?? []),
       ),
     );
-  expect(filters(all).sort()).toEqual([...all].sort());
-  // With no known base, the tests share runs every package the others do not name.
-  const [named, others] = [false, true].map((not) =>
-    filters(undefined).filter((name) => name.startsWith("!") === not),
-  );
-  expect(others.map((name) => name.slice(1)).sort()).toEqual(named.sort());
+  const units = unitPackages()
+    .map((pkg) => pkg.name)
+    .sort();
+  expect(filters(all).sort()).toEqual(units);
+  expect(filters(undefined).sort()).toEqual(units);
+  expect(filters(["clockgrove", "create-clockgrove", "@clockgrove/game-target"])).toEqual([]);
+  expect(filters(["@clockgrove/kernel"])).toEqual(["@clockgrove/kernel"]);
   // testkit's tests read the whole checkout; a scripts change can reach every package's tests.
   expect(affectedTests([], ["docs/README.md"])).toEqual(["@clockgrove/testkit"]);
   expect(affectedTests([], ["scripts/test-tiers.mjs"])).toEqual(all);
@@ -823,7 +824,7 @@ it("a change runs the tier 1 files it edits before the merge and names the tier 
 
     // A package's tier 1 file is named to that package's test script, in the tests share.
     const scenario = edited("packages/simulator/test/cli/scenario.test.ts");
-    expect(commands("tests", scenario.tier1).slice(1)).toEqual([
+    expect(commands("tests-toolchain", scenario.tier1).slice(1)).toEqual([
       [
         "test-tier1-packages/simulator",
         ["pnpm", "--filter", "./packages/simulator", "run", "test", "test/cli/scenario.test.ts"],
@@ -851,7 +852,7 @@ it("a change runs the tier 1 files it edits before the merge and names the tier 
     expect(unrunNotice([])).toBe("");
 
     const files = ["tests/infra/configuration.test.ts", "tests/ci/control.test.mjs"];
-    expect(commands("tests", edited(...files).tier1).at(-1)).toEqual([
+    expect(commands("tests-toolchain", edited(...files).tier1).at(-1)).toEqual([
       "test-tier1-tests",
       ["pnpm", "--filter", "./packages/testkit", "run", "test", ...files],
     ]);

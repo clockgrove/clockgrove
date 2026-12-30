@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 1.7
 // test-claim: Authenticates human HTTP controls and records exact decisions and operator
 //   resolutions in PostgreSQL
-
 import { type ConversationParticipant, mcpReadArgumentsHash } from "@clockgrove/application";
 import {
   decodeBrowserScope,

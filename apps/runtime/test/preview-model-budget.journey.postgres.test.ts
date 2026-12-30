@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 24.2
 // test-claim: An author-funded preview charges only its own model calls and exhausted turns return
 //   model_unavailable
-
 import { decodeBrowserScope, decodeConversationSession } from "@clockgrove/contracts";
 import {
   PostgreSqlArtifactStore,

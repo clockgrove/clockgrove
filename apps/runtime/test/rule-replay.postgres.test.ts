@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 10
 // test-claim: Rule replay crosses private journal positions without their content and refuses real
 //   gaps and foreign principals
-
 import { WORLD_KERNEL_EVENT_TYPES } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { PostgreSqlRuleReplayReader, withClientTransaction } from "@clockgrove/persistence";

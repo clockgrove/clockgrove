@@ -1,9 +1,9 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 25
 // test-claim: In a live Wickerfold guests who hold no plot trade what they picked up with each other
 //   and with a grower, each trade as one journaled event, both are told when an offer lapses, one who
 //   claims a plot may still trade from what they carry, and a restart rebuilds who holds what
-
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";

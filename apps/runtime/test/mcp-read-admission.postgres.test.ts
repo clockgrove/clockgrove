@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 1.9
 // test-claim: Reserves canonical read admission once, bounds concurrent turns and rechecks grants
 //   and emergency fences
-
 import { expect, it } from "vitest";
 import { mcpCapabilityName } from "../../../packages/application/src/mcp-capability-registry.js";
 import { PostgreSqlEffects } from "../../../packages/persistence/src/postgres-effects.js";

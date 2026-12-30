@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 25
 // test-claim: In a live Wickerfold a guest's untended plot warns them, lapses in sight of the guest
 //  beside it who then claims it, a grower's lapses alike, and a restart rebuilds the same plot

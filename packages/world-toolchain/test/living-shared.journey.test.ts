@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts an installed package
 // test-seconds: 6
 // test-claim: Living commands check survivors, distinct starters, shared handling and forced play against resident replies.
 import { mkdtemp, rm } from "node:fs/promises";

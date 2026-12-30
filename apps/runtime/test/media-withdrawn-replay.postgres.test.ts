@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 7
 // test-claim: Taking a deleted photo or recording out of the world replays: from birth and from a
 //  snapshot, to a state without the thing wherever it lay (in a hand, a chest or on the floor),

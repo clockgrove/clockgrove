@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 2
 // test-claim: A reaction message is consumed, and a death ends its character's talk and work,
 //   wherever private events lie in the act; a message that differs from its receipt is refused.
-
 import { computePayloadHash } from "@clockgrove/application";
 import { PostgreSqlDispatchStore, PostgreSqlJournal } from "@clockgrove/persistence";
 import { afterAll, beforeAll, expect, it } from "vitest";

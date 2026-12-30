@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 9
 // test-claim: db:verify refuses an upgrade that drops an earlier one's change, both on main as it
 //   stands and on a database deployed before either

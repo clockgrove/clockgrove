@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 9
 // test-claim: Recorded gateway refusals release the world's hold, guide only the owner and pause paid work until a successful probe.
 import { execFile } from "node:child_process";

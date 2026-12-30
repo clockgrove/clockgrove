@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 6.5
 // test-claim: Measures fixed vector recall, SQL latency and projection size, with an explicit
 //   temporary HNSW comparison flag
-
 import { readFileSync, writeFileSync } from "node:fs";
 import { ScriptedEmbeddingAdapter } from "@clockgrove/model-gateway";
 import { expect, it } from "vitest";

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 4
 // test-claim: A cave, played alone or together, plays by the element rules by default: rain, sun, fire,
 //   pours and a held light act on its things, what its own rules name never burns, a burned thing

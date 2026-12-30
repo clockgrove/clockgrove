@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 1
 // test-claim: Two visitors lift a load from an open chest only on agreement and exclude a third claimant until set-down.
 import { decodeOpaqueId } from "@clockgrove/contracts";

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 12
 // test-claim: Without models, Talk asks for a gift, its handover speaks the promised word and opens the way, and Talk remembers.
 import { mkdtemp, rm } from "node:fs/promises";

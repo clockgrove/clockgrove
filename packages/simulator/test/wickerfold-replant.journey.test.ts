@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 12
 // test-claim: Wickerfold growers clear, replant from seed their harvests yield and refill cans at
 //  the well and barrels, under the owner's grants, reported while away, and the month replays

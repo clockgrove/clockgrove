@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 5.1
 // test-claim: A model-off native fixture soak preserves its midpoint physical hash across owner
 //   restart and records complete daily measurements with continued routines
-
 import { decodeCanonicalNode, type RuntimeMetricPoint } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import type { PostgreSqlClient } from "@clockgrove/persistence";

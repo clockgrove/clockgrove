@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 10
 // test-claim: A visitor spends the offered quote without a listed till and the seller receives the coins.
 import { mkdtemp, rm } from "node:fs/promises";

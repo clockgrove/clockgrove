@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 2
 // test-claim: Agreed help pauses the keeper's walk through missed deadlines and release resumes it immediately.
 import { expect, it } from "vitest";

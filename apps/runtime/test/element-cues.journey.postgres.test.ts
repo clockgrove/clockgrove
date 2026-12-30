@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 10
 // test-claim: A living visitor sees and hears the fire in a flooded hall, but cannot smell without that sense.
 import { mkdtemp, rm } from "node:fs/promises";
