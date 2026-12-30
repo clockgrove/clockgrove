@@ -13,7 +13,21 @@ it("cares for two players without models", async ({ onTestFinished }) => {
   const { call, world } = await (await guestWorlds(onTestFinished))("care", true, undefined, {
     modelsOff: true,
     time: "play",
+    steadyWeather: true,
     behavior: {
+      wetnessPerInterval: 10000,
+      environment: {
+        schemaVersion: 1,
+        dayLengthMs: 86_400_000n,
+        phases: [{ name: "day", startMs: 0n, lightBand: "bright" }],
+        wetThreshold: 3000,
+        discomfortThreshold: 6000,
+        // Full rain reaches discomfort after 60% of the lighthouse's one-minute interval.
+        weatherSegments: [
+          { durationMs: 220_000n, rainIntensity: 0, temperatureBand: "mild" },
+          { durationMs: 600_000n, rainIntensity: 10000, temperatureBand: "cool" },
+        ],
+      },
       wellbeing: {
         schemaVersion: 1,
         urgentHunger: 100,
@@ -111,6 +125,7 @@ it("cares for two players without models", async ({ onTestFinished }) => {
       { kind: "fatal" },
     ]),
   );
+  expect((await send("play_look")).look.condition.text).toContain("At 256000 ms you became cold.");
   const fed = (await act("eat Hammer")).look.condition;
   expect(fed.hunger).toBe(0);
   expect(fed.thresholds).toContainEqual({ need: "hungry", entered: false, at: expect.any(String) });
@@ -133,6 +148,9 @@ it("cares for two players without models", async ({ onTestFinished }) => {
     worn: [],
   });
   await act("put on Axe");
+  expect((await send("play_look")).look.condition.text).toContain(
+    "At 280000 ms you stopped being cold.",
+  );
   const examine = async () =>
     (await call("shared_examine", { token: ben.token, target: personaId, sense: "look" })).value
       .outcome.examined.text;
