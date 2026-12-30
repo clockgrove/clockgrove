@@ -146,11 +146,13 @@ In a deed policy, `encounters` enables any subset of these independent choices.
 - **Forgive** sets aside wrongs preceding a known kindness by the same person
   (positive trust weight without added fear). Compare deed times, then known
   revisions on a tie. Its bonus fades normally. Forgiven deeds remain tellable.
-- **Fetch** at `avoidAtFear` calls for help over a wrong. Respondents with authored or learned trust
-  toward the caller rank by their own current trust in the caller (at least 5000),
-  then smaller actor ID. Only a free resident who recognizes the voice and can walk
-  the exit can answer. Agreed help and open conversations take priority. One arrival
-  suffices. If the caller still fears a pre-arrival wrong at command start,
+- **Fetch** at `avoidAtFear` calls for help over a wrong. The caller chooses the
+  resident they trust most, breaking ties by smaller actor ID. Only the caller’s
+  current trust counts. It must be authored or learned and reach at least 5000,
+  the same threshold as Tell. Default stranger trust alone does not qualify.
+  Only a free resident who recognizes the voice and can walk the exit can answer.
+  Agreed help and open conversations take priority. One arrival suffices.
+  If the caller still fears a pre-arrival wrong at command start,
   the respondent pauses rounds, searches and routines and declines competing
   summons, orders and requests to go. Death or separation ends attendance
   even within a single advance.
