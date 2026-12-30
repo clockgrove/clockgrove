@@ -1,3 +1,4 @@
+import { MAX_ID_OCTETS } from "./bounded-id.js";
 import {
   type BrowserScope,
   decodeObservationRequest,
@@ -180,7 +181,7 @@ export function decodeFlashbackRequest(value: unknown): FlashbackRequest {
   const followed = command && v.objectId !== undefined ? { objectId: objectId(v.objectId) } : {};
   // The followed object retains its bound; scope uses the observation contract.
   for (const id of Object.values(followed))
-    if (new TextEncoder().encode(id).length > 1024)
+    if (new TextEncoder().encode(id).length > MAX_ID_OCTETS)
       throw new ContractDecodeError("flashback", "inspector ID length out of range");
   return { ...scope, ...entry, ...followed };
 }

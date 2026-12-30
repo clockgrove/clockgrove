@@ -1,7 +1,7 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
 // test-seconds: 8
-// test-claim: Town players answer help from looks, see local exchanges and causes, and hear when commitments end.
+// test-claim: Town players answer help from looks, see local exchanges and causes, and see committed hands until release.
 import { expect, it } from "vitest";
 import { guestWorlds, journalOf, type World } from "./guest-shared-world.js";
 
@@ -130,6 +130,48 @@ it("shows both sides, visible requests and answers, and ends help on release, mo
   expect(agreed.outcome.status).toBe("committed");
   expect(agreed.look.wayHelp[0]).toMatchObject({ exit: "rope", actions: [release] });
   await journalOf(world).replays();
+});
+
+it("counts hands on ways in the helper’s look when an armful is refused", async ({
+  onTestFinished,
+}) => {
+  const hammer = "beacon.hammer";
+  const world = await (await guestWorlds(onTestFinished))("hands", true, undefined, {
+    policy: (policy) => ({
+      carrying: true,
+      spaces: policy.spaces.map((room) =>
+        room.id === "beacon.hall"
+          ? {
+              ...room,
+              exits: [...room.exits, { name: "rope", to: "beacon.gallery", way: { steady: true } }],
+            }
+          : room,
+      ),
+    }),
+    facts: [{ subject: hammer, fact: "size", value: "armful" }],
+  });
+  const ada = await player(world, "Ada");
+  const bo = await player(world, "Bo");
+  const pickup = { kind: "carry", act: "pickup", thingId: hammer };
+  for (const kind of ["steady", "hold-open"]) {
+    await ada.act({ kind, exit: "rope", personId: bo.id });
+    const invitation = await bo.look();
+    expect(invitation.load).toBeUndefined();
+    await bo.act(invitation.wayHelp[0].actions[0]);
+    const load = { band: "easy", words: "You have one hand on a way." };
+    expect((await bo.look()).load).toEqual(load);
+    expect((await ada.look()).load).toBeUndefined();
+    expect(await bo.play(pickup)).toMatchObject({
+      outcome: {
+        status: "refused",
+        code: "too-much",
+        reason: expect.stringContaining("needs more hands"),
+      },
+      look: { load, loadGrams: 0 },
+    });
+    expect((await bo.act(release)).look.load).toBeUndefined();
+  }
+  expect((await bo.play(pickup)).outcome.status).toBe("committed");
 });
 
 it("answers a remembered way in darkness without teaching its name to the helper", async ({

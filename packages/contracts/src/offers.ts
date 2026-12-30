@@ -1,3 +1,4 @@
+import { MAX_ID_OCTETS } from "./bounded-id.js";
 import { type BrowserScope, decodeBrowserScope } from "./browser-protocol.js";
 import { decodeOpaqueId } from "./ids.js";
 import { decodeOutsideUrl } from "./usage-webhooks.js";
@@ -102,7 +103,7 @@ function scoped(value: unknown, path: string, keys: readonly string[]) {
 
 function sessionId(value: unknown, path: string): string {
   const id = string(value, path);
-  if (id === "" || id.trim() !== id || new TextEncoder().encode(id).length > 1024)
+  if (id === "" || id.trim() !== id || new TextEncoder().encode(id).length > MAX_ID_OCTETS)
     throw new ContractDecodeError(path, "ID length out of range");
   return id;
 }

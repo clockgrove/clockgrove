@@ -1,3 +1,4 @@
+import { MAX_ID_OCTETS } from "./bounded-id.js";
 import { type BrowserScope, decodeBrowserScope } from "./browser-protocol.js";
 import type { RelationshipRevisedPayload } from "./cognitive-events.js";
 import type { GraphEvidenceStep } from "./graph/index.js";
@@ -431,7 +432,8 @@ export function decodeActorMuteRequest(value: unknown): ActorMuteRequest {
   return freeze({
     scope,
     actorId: decodeOpaqueId(v.actorId, "ObjectId", `${path}.actorId`),
-    sessionId: v.sessionId === null ? null : boundedId(v.sessionId, `${path}.sessionId`, 1024),
+    sessionId:
+      v.sessionId === null ? null : boundedId(v.sessionId, `${path}.sessionId`, MAX_ID_OCTETS),
     muted: v.muted,
   });
 }
@@ -442,13 +444,19 @@ export function decodeContextInspectRequest(value: unknown): ContextInspectReque
   const { v, scope } = scoped(value, path, [], ["runId", "sessionId", "turn"]);
   const shape = ["runId", "sessionId", "turn"].filter((key) => v[key] !== undefined).join(",");
   if (shape === "runId")
-    return freeze({ scope, entry: freeze({ runId: boundedId(v.runId, `${path}.runId`, 1024) }) });
+    return freeze({
+      scope,
+      entry: freeze({ runId: boundedId(v.runId, `${path}.runId`, MAX_ID_OCTETS) }),
+    });
   if (shape === "sessionId,turn") {
     const turn = nonNegativeInteger(v.turn, `${path}.turn`);
     if (turn < 1 || turn > 500) throw new ContractDecodeError(`${path}.turn`, "turn out of range");
     return freeze({
       scope,
-      entry: freeze({ sessionId: boundedId(v.sessionId, `${path}.sessionId`, 1024), turn }),
+      entry: freeze({
+        sessionId: boundedId(v.sessionId, `${path}.sessionId`, MAX_ID_OCTETS),
+        turn,
+      }),
     });
   }
   throw new ContractDecodeError(path, "exactly one entry required");
