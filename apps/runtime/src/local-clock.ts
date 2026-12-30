@@ -14,7 +14,7 @@ import {
 import type { RuntimeScope } from "./types.js";
 import { type ClockAdvanceTarget, WorldCatchingUpError } from "./world-commands.js";
 
-/** The local-only clock advance route (issue 679). */
+/** Local-only wall and simulation clock controls. */
 export const LOCAL_WALL_ADVANCE_ROUTE = "/v1/runtime/clock/advance-wall";
 export const LOCAL_CLOCK_ADVANCE_ROUTE = "/v1/runtime/clock/advance";
 
@@ -48,7 +48,7 @@ function milliseconds(value: unknown): bigint | undefined {
 }
 
 /**
- * Moves one space of a local world forward for its owner (issue 679): by the body's `spanMs`, or to
+ * Both controls accept a positive spanMs. Only a simulation advance can also target
  * its absolute simulation time `throughMs`, which a retry after a 503 can repeat safely, since an
  * entry that timed out may still have committed.
  */

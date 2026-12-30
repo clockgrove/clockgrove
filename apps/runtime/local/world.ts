@@ -463,6 +463,9 @@ export async function runLocalWorld(
   let privateMedia: WorldMedia | undefined;
   const settling = new Set<Promise<unknown>>();
   let games: ReturnType<typeof openPrivateGames> | undefined;
+  // The private-game store lives in this launcher, outside the Worker.
+  let wallOffsetMs = 0;
+  const platformNow = options.privateGameNow ?? Date.now;
   const owner = await mkdtemp(path.join(tmpdir(), "clockgrove-world-"));
   const script =
     options.workerScript ??
@@ -581,7 +584,7 @@ export async function runLocalWorld(
           },
         },
         directory: path.join(root, scopeKey),
-        now: options.privateGameNow ?? Date.now,
+        now: () => platformNow() + wallOffsetMs,
         issuers,
         keys,
       };
@@ -890,11 +893,13 @@ export async function runLocalWorld(
               },
               serviceBindings: {
                 LOCAL_ORIGIN: () => new Response(origin),
-                LOCAL_ALARM_OWNERS: async (): Promise<Response> => {
+                LOCAL_WALL_CLOCK: async (request: Request): Promise<Response> => {
                   const [spaces, actors] = await Promise.all([
                     runtime.listDurableObjectIds("SpaceDO"),
                     runtime.listDurableObjectIds("ActorAgentDO"),
                   ]);
+                  wallOffsetMs = Number(await request.text());
+                  await games?.sweep();
                   return Response.json({ spaces, actors });
                 },
                 ...(media ? { MEDIA_FACTORY: media } : {}),

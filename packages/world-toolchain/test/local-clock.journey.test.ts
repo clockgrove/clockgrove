@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 18
+// test-seconds: 23
 // test-claim: The installed world tells an away player who owes sealed orders after quiet hours in under ten real seconds.
 // test-reason: The CLI, workerd alarms, PostgreSQL and the signed storyteller webhook must share a clock.
 import { spawn } from "node:child_process";
@@ -133,7 +133,7 @@ it("delivers an away reminder to the player who still owes orders", async () => 
       kinds: ["turn"],
       timeZone: "UTC",
       quietHours: {
-        startMinute: (current + 10) % 1440,
+        startMinute: (current + 13) % 1440,
         endMinute: (current + 30) % 1440,
       },
     };
@@ -158,11 +158,16 @@ it("delivers an away reminder to the player who still owes orders", async () => 
       return ((await response.json()) as { nowMs: number }).nowMs;
     };
     const before = Date.now();
-    const night = await advance(20);
+    // Already away but still before quiet hours. The opening alone is old news.
+    const away = await advance(11);
+    expect(away).toBeGreaterThanOrEqual(before + 11 * minute);
+    expect(posts).toEqual([]);
+    const night = await advance(9);
     expect(night).toBeGreaterThanOrEqual(before + 20 * minute);
     expect(posts).toEqual([]);
     const morning = await advance(15);
     expect(morning).toBeGreaterThanOrEqual(night + 15 * minute);
+    expect(morning).toBeLessThanOrEqual(Date.now() + 35 * minute);
     expect(posts, errors).toMatchObject([
       {
         name: "visitor.news",

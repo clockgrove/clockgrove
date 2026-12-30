@@ -233,7 +233,7 @@ if (workerEnv.LOCAL_REFEREE_SCRIPT) {
 type LocalEnvironment = RuntimeEnvironment & {
   readonly LOCAL_PLACE_RECOVERY?: string;
   readonly LOCAL_TOWN_WORLD_ID: string;
-  readonly LOCAL_ALARM_OWNERS: { fetch(url: string): Promise<Response> };
+  readonly LOCAL_WALL_CLOCK: { fetch(request: Request): Promise<Response> };
   readonly LOCAL_ORIGIN: { fetch(url: string): Promise<Response> };
   readonly PRIVATE_LEDGER_ACCESS?: { fetch(request: Request): Promise<Response> };
   readonly LOCAL_SPEND?: SpendBinding;
@@ -335,7 +335,7 @@ let offsetMs = 0;
 installRuntimeClock(offsetClock(() => offsetMs));
 
 export class SpaceDO extends ProductionSpaceDO {
-  async advanceWallClock() {
+  async advanceWallClock(_spanMs: number) {
     const storage = this.state.storage;
     if ((await storage.getAlarm()) === null) return;
     const mark = await storage.get<{ at: number }>("clock-alarm-at");
@@ -406,7 +406,10 @@ let advancing: Promise<unknown> = Promise.resolve();
 function advanceWall(env: LocalEnvironment, spanMs: number) {
   const jump = async () => {
     if (!Number.isFinite(new Date(now() + spanMs).getTime())) throw new InvalidClockAdvanceError();
-    const response = await env.LOCAL_ALARM_OWNERS.fetch("https://local/alarms");
+    const response = await env.LOCAL_WALL_CLOCK.fetch(
+      new Request("https://local/advance", { method: "POST", body: String(offsetMs + spanMs) }),
+    );
+    if (!response.ok) throw new Error("local wall clock unavailable");
     const { spaces, actors } = (await response.json()) as { spaces: string[]; actors: string[] };
     offsetMs += spanMs;
     const wake = (binding: unknown, ids: string[]) => {
