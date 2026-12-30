@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 12
 // test-claim: Residents recall bringing and hidden exchanges across recovery without learning private contents.
 import { mkdtemp, rm } from "node:fs/promises";

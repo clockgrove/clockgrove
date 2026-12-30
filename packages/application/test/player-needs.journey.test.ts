@@ -15,6 +15,7 @@ import {
   initialWorldElements,
   placeBody,
   recordHolder,
+  sensesOf,
   serializeNamedRandomState,
   visitorsOf,
   type WorldKernelInput,
@@ -1348,6 +1349,7 @@ it("compensates denied arrivals and charges imported health only on first entry 
       state,
       {
         ...body,
+        senses: sensesOf(visitorsOf(state), body),
         policy: map,
         perception: { policy: { ...PERCEPTION, actors: ["exposed-weather"] } },
       },

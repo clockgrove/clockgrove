@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 4
 // test-claim: Two players lay, extend, score and retrieve a rummy meld, with private ordered draws,
 //   atomic named refusals, player-only piles and replay after every act.

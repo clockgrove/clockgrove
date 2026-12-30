@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 2
 // test-claim: Living visitors need local consent and free hands for marked ways. Their acts replay,
 //   residents give authored answers and an ordinary crossing records just its transition.

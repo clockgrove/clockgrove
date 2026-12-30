@@ -1,9 +1,9 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 6
 // test-claim: In a town, guests ask, agree and lift what takes two, and carry it through an exit; those
 //   in the room it is lifted in, left from and carried into each perceive one act by both who did it,
 //   and nobody perceives one of them walk alone
-
 import { expect, it } from "vitest";
 import { guestScope, guestWorlds, journalOf } from "./guest-shared-world.js";
 

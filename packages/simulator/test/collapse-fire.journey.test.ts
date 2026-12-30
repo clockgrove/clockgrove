@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 3
 // test-claim: A part that burns away brings down what it held, on record after the fire; no fire of
 //   one player's takes a part that holds up another's claimed one without their yes; and a test of

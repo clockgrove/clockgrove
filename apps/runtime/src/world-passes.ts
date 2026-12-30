@@ -1,6 +1,10 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { sha256Hex } from "@clockgrove/kernel";
-import { type PostgreSqlClient, withClientTransaction } from "@clockgrove/persistence";
+import {
+  type PostgreSqlClient,
+  PostgreSqlKeptWorldStore,
+  withClientTransaction,
+} from "@clockgrove/persistence";
 
 type PassConnection = <T>(run: (client: PostgreSqlClient) => Promise<T>) => Promise<T>;
 
@@ -34,6 +38,10 @@ export async function playerStay(
   if (!current) return undefined;
   return {
     stay: current.stay,
+    markPlayed: () =>
+      connect((client) =>
+        new PostgreSqlKeptWorldStore(client).markPlayed(authorization, worldId, null),
+      ),
     record: () =>
       query(
         `INSERT INTO clockgrove.living_reports

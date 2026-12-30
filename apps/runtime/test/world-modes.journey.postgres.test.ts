@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 6.2
 // test-claim: A world's mode set by the developer's server is shown and holds at command, Talk and
 //   model admission
-
 import {
   decodeConversationSession,
   decodeTalkReceipt,

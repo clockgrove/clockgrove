@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 8
 // test-claim: The native owner limits inherited rule depth to the held time group at both narrow
 //   and wide event budgets
-
 import { expect, it } from "vitest";
 import { advanceCommand } from "./world-fixture.js";
 import {

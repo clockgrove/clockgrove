@@ -14,7 +14,14 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { TEST_FILE, tierEntry, tierListDirectory } from "../test-tiers.mjs";
+import {
+  readTierList,
+  shareOfFiles,
+  TEST_FILE,
+  tierEntry,
+  tierListDirectories,
+  tierListDirectory,
+} from "../test-tiers.mjs";
 import { affectedPackages, affectedSuites, affectedTests, SUITES } from "./affected.mjs";
 import { canonicalCommands } from "./canonical-commands.mjs";
 
@@ -63,6 +70,9 @@ export function changeScope(changed, directory = root) {
   if (!changed) return { supplyChain: true, infrastructure: true };
   const closure = importClosure(directory, infrastructureScripts);
   return {
+    databaseTests: changed.some(
+      (file) => file.startsWith("tests/database/") || file === "scripts/database/test.mjs",
+    ),
     supplyChain: changed.some((file) => dependencyPaths.test(file)),
     infrastructure: changed.some((file) => infrastructurePaths.test(file) || closure.has(file)),
   };
@@ -73,26 +83,59 @@ export function changeScope(changed, directory = root) {
 // matches no file.
 const TIER1_COMMAND = "test-tier1-";
 
-/**
- * The jobs package tests run in side by side, by the packages each names; `tests` runs every other
- * one. Each runs one package at a time on CI's 4 CPUs, so the split keeps their times close.
- */
-export const TEST_SHARES = {
-  tests: undefined,
-  "tests-simulator": ["@clockgrove/simulator", "@clockgrove/runtime"],
-  "tests-toolchain": ["clockgrove", "create-clockgrove", "@clockgrove/game-target"],
-};
-const namedPackages = Object.values(TEST_SHARES).flatMap((packages) => packages ?? []);
+// Keep the package as Turbo's cache unit. Include testkit's root suites in its weight.
+export const TEST_SHARES = ["tests", "tests-simulator", "tests-toolchain"];
+// Uncached Vitest wall seconds on four CPUs (#3170, 2026-12-29). Transform,
+// import and global setup dominate several suites. Use file estimates for
+// packages without a measurement until the next rebalance.
+const unitSeconds = new Map([
+  ["@clockgrove/application", 65.81],
+  ["@clockgrove/client", 6.33],
+  ["@clockgrove/contracts", 4.87],
+  ["@clockgrove/domain", 3.54],
+  ["@clockgrove/kernel", 91.32],
+  ["@clockgrove/media-factory", 2.64],
+  ["@clockgrove/model-gateway", 2.86],
+  ["@clockgrove/persistence", 9.13],
+  ["@clockgrove/runtime", 66.85],
+  ["@clockgrove/simulator", 108.43],
+  ["@clockgrove/testkit", 96.51],
+  ["@clockgrove/world-pack-sdk", 17.08],
+]);
 
-/** A share's package tests: those in `packages`, or all of the share's when it is undefined. */
+export function unitPackages() {
+  const packages = [];
+  const units = (directory) =>
+    Object.entries(readTierList(directory)).filter(([, entry]) => entry.tier === 0);
+  for (const directory of tierListDirectories()) {
+    if (directory === path.join(root, "tests")) continue;
+    const manifest = JSON.parse(readFileSync(path.join(directory, "package.json"), "utf8"));
+    if (!manifest.scripts?.test) continue;
+    const files = units(directory);
+    if (manifest.name === "@clockgrove/testkit")
+      files.push(
+        ...units(path.join(root, "tests")).filter(([file]) => /^(ci|infra|soak)\//u.test(file)),
+      );
+    if (files.length)
+      packages.push({
+        name: manifest.name,
+        seconds:
+          unitSeconds.get(manifest.name) ??
+          files.reduce((sum, [, entry]) => sum + entry.seconds, 0),
+      });
+  }
+  return packages;
+}
+
 export function packageTests(share, packages) {
-  const named = TEST_SHARES[share];
-  const chosen = packages?.filter((name) => (named ?? namedPackages).includes(name) === !!named);
-  const filters = chosen ?? named ?? namedPackages.map((name) => `!${name}`);
-  if (filters.length === 0) return [];
-  // `--only`: the checks share already runs each package's `check`, which `test` depends on.
+  const files = unitPackages().filter((file) => !packages || packages.includes(file.name));
+  const chosen = shareOfFiles(files, {
+    index: TEST_SHARES.indexOf(share) + 1,
+    count: TEST_SHARES.length,
+  });
+  if (!chosen.length) return [];
   const turbo = ["pnpm", "exec", "turbo", "run", "test", "--only", "--concurrency=25%"];
-  return [["test", [...turbo, ...filters.map((name) => `--filter=${name}`)]]];
+  return [["test", [...turbo, ...chosen.map(({ name }) => `--filter=${name}`)]]];
 }
 
 /** The jobs the runtime suite's files are spread over: one took 15 to 19 minutes (2026-12-23). */
@@ -100,9 +143,9 @@ export const RUNTIME_SHARES = ["runtime", "runtime-2", "runtime-3"];
 
 /** The environment a share's command runs in: tier 0 unless the command runs every tier. */
 export function commandEnvironment(name, environment = process.env) {
-  const { CLOCKGROVE_TEST_TIER: tier = "0", ...rest } = environment;
+  const { CLOCKGROVE_TEST_TIER: _tier, ...rest } = environment;
   if (name.startsWith(TIER1_COMMAND)) return rest;
-  return { ...rest, CLOCKGROVE_TEST_TIER: tier || "0" };
+  return { ...rest, CLOCKGROVE_TEST_TIER: "0" };
 }
 
 // Every uncached suite runs when the change is unknown (no usable base).
@@ -117,24 +160,27 @@ export function runtimeCommand(files, shard = []) {
   return files ? [name + "-edited", [...argv, ...files]] : [name, [...argv, ...shard]];
 }
 
+export function isRuntimePostgres(file) {
+  return /^apps\/runtime\/test\/.*\.postgres\.test\.ts$/u.test(file);
+}
+
 // Non-Postgres contracts run in the runtime package's test share.
 export function runtimeFiles(changed, directory = root) {
   return changed?.filter(
     (file) =>
-      file.startsWith("apps/runtime/test/") &&
-      file.endsWith(".postgres.test.ts") &&
+      isRuntimePostgres(file) &&
       existsSync(path.join(directory, file)) &&
       tierEntry(path.join(directory, file))?.tier === 0,
   );
 }
 
-// The suite test:runtime's config runs (apps/runtime/vitest.runtime.config.ts): test:tier1 runs
-// every tier 1 file of apps/runtime through that config, the files test:db names included.
+// The suite test:runtime's config runs (apps/runtime/vitest.runtime.config.ts): test:tier1 uses
+// that config for PostgreSQL files, including those named by test:db.
 const RUNTIME = "apps/runtime";
 /**
  * The test files above tier 0 that a change edits (deleted files excepted), by their tier entries.
  * `tier1`: the tier 1 files a share runs by name before the merge, by the directory of their tier
- * entries: apps/runtime's through test:runtime, a package's through its own `test` script, as
+ * entries: PostgreSQL through test:runtime, a package's through its own `test` script, as
  * test:tier1 runs them. `unrun`: what no pull request check runs, as `[file, tier]`: every tier 2
  * file (nightly Qualification) and a tier 1 file no package script runs. Root tests run through testkit.
  */
@@ -161,33 +207,38 @@ export function editedTierFiles(changed, directory = root) {
 
 /**
  * A share's commands for the tier 1 files a change edits (editedTierFiles): the runtime share
- * names apps/runtime's files to test:runtime, the tests share names each package's files to that
+ * names PostgreSQL files to test:runtime, tests-toolchain names each package's files to that
  * package's `test` script. Each file keeps its own tier's per-file budget:
  * scripts/test-file-limit.mjs reads the file's tier, not the run's.
  */
 export function tier1Commands(share, tier1) {
-  return Object.entries(tier1).flatMap(([list, files]) => {
-    if (list === RUNTIME)
-      return share === "runtime"
-        ? [[`${TIER1_COMMAND}runtime`, ["pnpm", "run", "test:runtime", ...files]]]
-        : [];
-    const named = list === "tests" ? files : files.map((file) => file.slice(list.length + 1));
-    return share === "tests"
-      ? [
-          [
-            `${TIER1_COMMAND}${list}`,
-            [
-              "pnpm",
-              "--filter",
-              list === "tests" ? "./packages/testkit" : `./${list}`,
-              "run",
-              "test",
-              ...named,
-            ],
-          ],
-        ]
-      : [];
-  });
+  const commands = [];
+  const add = (name, argv) => commands.push([TIER1_COMMAND + name, ["pnpm", ...argv]]);
+  for (const [list, files] of Object.entries(tier1)) {
+    if (list === RUNTIME && RUNTIME_SHARES.includes(share)) {
+      const selected = files
+        .filter(isRuntimePostgres)
+        .filter((_, i) => i % RUNTIME_SHARES.length === RUNTIME_SHARES.indexOf(share));
+      if (selected.length) add("runtime", ["run", "test:runtime", ...selected]);
+    }
+    if (share !== "tests-toolchain") continue;
+    if (list === "tests") {
+      const cloud = files.filter((file) => file.startsWith("tests/cloud/"));
+      if (cloud.length)
+        add("cloud", ["run", "test:cloud", "ci", "--world", "worlds/fixture", "--", ...cloud]);
+      const replay = files.filter((file) => file.startsWith("tests/replay/"));
+      if (replay.length) add("replay", ["exec", "vitest", "run", ...replay]);
+      const rootFiles = files.filter((file) => !cloud.includes(file) && !replay.includes(file));
+      if (rootFiles.length)
+        add(list, ["--filter", "./packages/testkit", "run", "test", ...rootFiles]);
+      continue;
+    }
+    const named = files
+      .filter((file) => !isRuntimePostgres(file))
+      .map((file) => file.slice(list.length + 1));
+    if (named.length) add(list, ["--filter", "./" + list, "run", "test", ...named]);
+  }
+  return commands;
 }
 
 /** The Qualification job that runs a tier 2 file, for a dispatch of that one job (`only`). */
@@ -235,26 +286,24 @@ export function shareCommands(
         : []),
     ],
     ...Object.fromEntries(
-      Object.keys(TEST_SHARES).map((name) => [
+      TEST_SHARES.map((name) => [
         name,
         [...packageTests(name, packages), ...tier1Commands(name, tier1)],
       ]),
     ),
     ...Object.fromEntries(
-      RUNTIME_SHARES.map((name, index) => [
+      RUNTIME_SHARES.map((name) => [
         name,
         [
           ...((selected ? selected.length : suites.runtime)
             ? [runtimeCommand(selected, shard)]
             : []),
-          ...(index === 0 ? tier1Commands(name, tier1) : []),
+          ...tier1Commands(name, tier1),
         ],
       ]),
     ),
     database: [
-      ...(suites.database
-        ? [files ? ["test-db", [...command("test-db")[1], "--database-only"]] : command("test-db")]
-        : []),
+      ...(scope.databaseTests ? [["test-db", [...command("test-db")[1], "--database-only"]]] : []),
       ...(suites.replay ? [command("test-replay")] : []),
       ...(suites.database ? [command("db-verify")] : []),
     ],
@@ -295,15 +344,19 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       appendFileSync(process.env.GITHUB_OUTPUT, `infrastructure=${scope.infrastructure}\n`);
   } else if (mode === "run") {
     const share = rest[0];
+    if (!changed && ["pull_request", "merge_group"].includes(process.env.GITHUB_EVENT_NAME))
+      throw new Error("Cannot determine edited integrations without a usable base");
     const suites = share === "checks" ? everySuite : changeSuites(base, changed);
     const namesEdited = process.env.GITHUB_EVENT_NAME !== "push";
     const commands = shareCommands(
       share,
       scope,
       suites,
-      runtimeFiles(changed),
+      runtimeFiles(changed) ?? [],
       namesEdited ? edited.tier1 : {},
-      changed && share in TEST_SHARES ? affectedTests(affectedPackages(base), changed) : undefined,
+      changed && TEST_SHARES.includes(share)
+        ? affectedTests(affectedPackages(base), changed)
+        : undefined,
     );
     const tier = process.env.CLOCKGROVE_TEST_TIER || "0";
     console.log(

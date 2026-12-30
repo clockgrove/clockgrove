@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 2.1
 // test-claim: Checkpoints encrypted research, fences old owners and reserves all model retries
 //   against bounded cost
-
 import type { ConversationParticipant } from "@clockgrove/application";
 import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
 import {

@@ -1,9 +1,9 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 8
 // test-claim: A repeated act from a signed-in caller opens one database connection and makes one
 //   round trip on it before its place writes it, a refund with its grant too, and is refused
 //   without the function that asks
-
 import { expect, it } from "vitest";
 import { advanceCommand } from "./world-fixture.js";
 import {

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 15
 // test-claim: Preview judges a visitor's act and skill attempt without advancing time, writing a receipt or revealing outcomes.
 import { expect, it } from "vitest";

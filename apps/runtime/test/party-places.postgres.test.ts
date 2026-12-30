@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 10
 // test-claim: One party crosses or returns intact with a joint load, eligible followers and private instructions.
 import { randomUUID } from "node:crypto";

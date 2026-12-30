@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 4.1
 // test-claim: Original decision evidence is served after replacement, and privacy, missing history
 //   and corruption are audited distinctly
-
 import { decodeCanonicalNode, encodeCanonicalNode } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { record } from "@clockgrove/persistence";

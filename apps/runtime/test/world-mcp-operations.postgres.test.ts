@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 4.2
 // test-claim: MCP operator authority stays canonical and changesets stay unavailable
-
 import { decodeCanonicalNode } from "@clockgrove/application";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";

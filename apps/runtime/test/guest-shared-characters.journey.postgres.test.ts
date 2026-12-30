@@ -1,9 +1,9 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 18
 // test-claim: A shared guest picks a thing up, sees it held, shows it to a character and gives it to
 //   them through the shared tools, and is told in words when a character declines what it is asked,
 //   or an errand
-
 import { expect, it } from "vitest";
 import { guestWorlds } from "./guest-shared-world.js";
 

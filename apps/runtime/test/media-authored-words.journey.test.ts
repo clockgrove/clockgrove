@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 5
 // test-claim: A pack that carries its author's files plays as one with none where no file can be shown: with no uploads, with
 //  media off, or in an app that shows only text, a player gets all the words, and the asset id where they may play it.

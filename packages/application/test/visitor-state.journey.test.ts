@@ -768,7 +768,7 @@ it("shows a find in an open bag and by hand, then lets its recipient use it", as
   };
   const see = (visible: boolean, as = map) => {
     const view = visitorView(place.state, bob, []);
-    for (const observer of [undefined, { ...bob, senses: view.senses }]) {
+    for (const observer of ["public" as const, { ...bob, senses: view.senses }]) {
       const look = lookAsVisitor(as, den.spaceId, place.state, view.possessions, observer);
       const holders = new Map(view.possessions.map((p) => [p.objectId, p.holder]));
       expect(

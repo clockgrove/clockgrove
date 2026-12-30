@@ -139,7 +139,14 @@ export function namedAct(act: VisitorAct, decision: Decision) {
         { policy, world: state, personaId: act.personaId, anchor: spaceId },
         word,
       );
-      if (matches.length > 1) question = visitorQuestion(matches);
+      if (matches.length > 1)
+        question = visitorQuestion(
+          matches.map((room) =>
+            visitorRoomSight(policy, room.id, state, act.senses).visible
+              ? room
+              : { id: room.id, name: "Somewhere" },
+          ),
+        );
       return matches[0]?.id ?? word;
     }
     if (family === "commons" && part.kind === "name" && field === "objectId") {

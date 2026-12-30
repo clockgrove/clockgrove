@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 29
 // test-claim: A chunk of a long advance sends each decision's captured input as what changed since
 //   the last one, in statements of a bounded size, and every decision replays exactly from the record
-
 import {
   continueWorldCommand,
   type DueWorkPorts,

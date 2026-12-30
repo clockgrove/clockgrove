@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 12
 // test-claim: one stored pack is born many times, each world with today's first state and events, its own identity and a fixed number of round trips
 import {

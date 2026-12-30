@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 6.1
 // test-claim: Schedules are written with their events, and exactly the due work advances in bounded
 //   chunks
-
 import type {
   DueWorkPorts,
   DueWorkReader,

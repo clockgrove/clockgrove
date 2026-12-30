@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 3
 // test-claim: the recorded inputs of a lift playtest and of a know-how playtest, sent as visitors' own
 //   acts to a living world, give what the private game gave: two lift, carry and set down a chest as one
@@ -6,7 +7,6 @@
 //   visitor until world time rests them; each act's journal replays to the same state; and residents
 //   perceive a lift once, naming bearers only in sight. Silent gestures need sight too.
 //   Pack rules govern bodies while players step out.
-
 import { decodePerceptionRecorded, describePerception } from "@clockgrove/contracts";
 import { personaHolder } from "@clockgrove/domain";
 import { decideVisitorAction, knownTo } from "@clockgrove/kernel";
@@ -130,7 +130,7 @@ it("keeps a body live, removes it from play or follows a named friend under the 
       });
       expect((await world.play(LIFT_PLAYTEST.ask)).code).toBe("not-present");
       expect(
-        decideVisitorAction(world.policy, bo.spaceId, { kind: "move", exit: "north" }),
+        decideVisitorAction(world.policy, bo.spaceId, { kind: "move", exit: "north" }, "map-only"),
       ).toMatchObject({ ok: false, code: "not-joined" });
     }
     await world.play(LIFT_PLAYTEST.north);

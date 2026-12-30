@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 2
 // test-claim: A resident passes over a departure drop until a player moves it, and a lone player's claim until allowed.
 import { expect, it } from "vitest";
