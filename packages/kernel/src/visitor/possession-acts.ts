@@ -35,7 +35,7 @@ import {
   type Visitor,
   visitorInventory,
 } from "./possessions.js";
-import { closedAround, holdView, visitorTargetDenial } from "./reach.js";
+import { closedAround, holdView, restsInRoom, visitorTargetDenial } from "./reach.js";
 import { visitorItemById } from "./things.js";
 
 /** Whoever does an act: the visitor, or the character that acts as a persona of its own. */
@@ -197,13 +197,10 @@ function begin(
       if (reason) return refuse("inaccessible", reason);
     }
     if (tie) {
-      const root = container && entities.get(rootOf(container.objectId));
       if (
         action.kind !== "placeInContainer" ||
-        !root ||
-        held.has(root.objectId) ||
-        root.heldBy ||
-        root.movement?.status === "active"
+        !container ||
+        !restsInRoom(state, entities, held, container.objectId)
       )
         return refuse(
           "fastened",
