@@ -333,6 +333,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove_birth', 'owner_events', 'none'),
   ('clockgrove_birth', 'world_invitations', 'none'),
   ('clockgrove_birth', 'expired_objects', 'none'),
+  ('clockgrove_birth', 'expired_owners', 'none'),
   ('clockgrove_birth', 'expired_play', 'none');
 
 -- Completeness: every RLS-enabled table of the suite's schemas must be in the exercised set above.
@@ -1095,7 +1096,9 @@ BEGIN
           JOIN pg_class AS class ON class.oid = attribute.attrelid
           JOIN pg_namespace AS namespace ON namespace.oid = class.relnamespace
          WHERE namespace.nspname = surface.schema_name AND class.relname = surface.table_name
-           AND attribute.attnum = 1
+           -- An identity column refuses any update before the privilege check.
+           AND attribute.attnum > 0 AND attribute.attidentity = '' AND NOT attribute.attisdropped
+         ORDER BY attribute.attnum LIMIT 1
       );
       FOREACH statement IN ARRAY ARRAY[
         format('SELECT count(*) FROM %s', target),
@@ -1493,7 +1496,7 @@ BEGIN
          WHEN 'another tenant''s world' THEN '{"tenant_member":true,"ready":false,"mode":"active","invited_players":false}'::jsonb
          WHEN 'another''s identity' THEN own - 'standing'
          WHEN 'a judged act' THEN undecided || jsonb_build_object('invited_players', true, 'watched_entry', true, 'admission',
-           jsonb_build_object('decision', 'admitted', 'principal_id', 'principal-a', 'persona_id', 'persona-a'))
+           jsonb_build_object('decision', 'admitted', 'principal_id', 'principal-a', 'persona_id', 'persona-a', 'calls', 1))
          WHEN 'a needed command' THEN undecided || jsonb_build_object('needed_status', 'committed', 'needed_command_bytes', bytes)
          ELSE '{"tenant_member":false,"ready":false}'::jsonb END) THEN
       RAISE EXCEPTION 'prepare_world_act told % more than row security does: %', seen.asked, seen.answer;

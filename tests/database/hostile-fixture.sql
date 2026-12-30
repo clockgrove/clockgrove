@@ -136,6 +136,8 @@ BEGIN
       hostile, 'principal-a', 'workspace-membership-' || hostile, ARRAY['member'], ARRAY['read']
     );
     INSERT INTO clockgrove_birth.expired_play (digest) VALUES (clockgrove.media_world_digest(hostile, 'gone'));
+    INSERT INTO clockgrove_birth.expired_owners (tenant_id, digest, kind, route_ids) VALUES
+      (hostile, clockgrove.media_world_digest(hostile, 'gone'), 'world', ARRAY['gone']);
 
     -- World birth rows: the seeded tenant-a row of each birth table, re-keyed to this tenant.
     -- Parents come first so foreign keys hold. Requires seed.sql to have run.
