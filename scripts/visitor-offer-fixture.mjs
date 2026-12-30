@@ -3,9 +3,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export function assertOfferGuard(files, problems) {
-  const file = "packages/application/src/visitor/families/tending.ts";
+  const file = "packages/application/src/visitor/families/using.ts";
   // Leave the import in place but hand the family the unfiltered scene.
   const bypass = files.get(file).replace("offers: offersFrom(", "offers: (");
+  assert.notEqual(bypass, files.get(file));
   const planted = new Map(files).set(file, bypass);
   assert(
     problems(planted).includes(`${file}: build offers through offersFrom`),

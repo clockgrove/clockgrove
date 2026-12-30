@@ -115,9 +115,12 @@ export function offersFrom(build: (scene: OfferScene) => readonly VisitorOffer[]
     let view = offerScenes.get(scene);
     if (!view) {
       const { things: perceived = [], act } = scene;
-      const facts = act.installed?.facts;
-      const map = { ...act.policy, ...(facts && { facts }) };
-      const things = perceived.filter(({ entity }) => canOfferMatter(map, entity));
+      let things = perceived;
+      if (perceived.length) {
+        const { policy, facts } = act.installed;
+        const map = { ...policy, ...(facts && { facts }) };
+        things = perceived.filter(({ entity }) => canOfferMatter(map, entity));
+      }
       view = { ...scene, perceived, things };
       offerScenes.set(scene, view);
     }
