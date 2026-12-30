@@ -88,6 +88,8 @@ it("names every missing binding and migration for a guest pack in configuration 
     wrangler.r2_buckets = wrangler.r2_buckets.filter(({ binding }) => binding !== "ASSETS_BUCKET");
     wrangler.migrations[0].new_sqlite_classes.shift();
     wrangler.migrations.pop();
+    wrangler.triggers.crons.shift();
+    wrangler.queues.consumers.pop();
   });
   for (const file of ["manifest.json", "resources"])
     await cp(path.join(fixture.directory, file), path.join(directory, file), { recursive: true });
@@ -95,13 +97,14 @@ it("names every missing binding and migration for a guest pack in configuration 
   const wrangler = JSON.parse(await readFile(development, "utf8"));
   unbound({ wrangler });
   wrangler.migrations.pop();
+  delete wrangler.triggers;
   await writeFile(development, JSON.stringify(wrangler));
 
   const staging =
-    "deploy/wrangler/staging.json: missing binding WORLD_DO (WorldDO), binding PRIVATE_GAME_DO (PrivateGameDO), binding WORLD_PROVISIONING_WORKFLOW (WorldProvisioningWorkflow), binding ASSETS_BUCKET, Durable Object migrations v1 new_sqlite_classes [WorldDO], Durable Object migrations v3 new_sqlite_classes [PrivateGameDO]";
+    'deploy/wrangler/staging.json: missing binding WORLD_DO (WorldDO), binding PRIVATE_GAME_DO (PrivateGameDO), binding WORLD_PROVISIONING_WORKFLOW (WorldProvisioningWorkflow), binding ASSETS_BUCKET, Durable Object migrations v1 new_sqlite_classes [WorldDO], Durable Object migrations v3 new_sqlite_classes [PrivateGameDO], cron trigger "*/5 * * * *", queue consumer clockgrove-clockgrove-test-world--staging--effects';
   const failure = await checkInfrastructure(root, directory).catch((error) => error);
   expect(failure.message).toContain(
-    "deploy/wrangler/development.json: missing binding PRIVATE_GAME_DO (PrivateGameDO), Durable Object migrations v2 new_sqlite_classes [PrivateGameDO]",
+    'deploy/wrangler/development.json: missing binding PRIVATE_GAME_DO (PrivateGameDO), Durable Object migrations v2 new_sqlite_classes [PrivateGameDO], cron trigger "*/5 * * * *", cron trigger "2,7,12,17,22,27,32,37,42,47,52,57 * * * *"',
   );
   expect(failure.message).toContain(staging);
   const plan = spawnSync(
