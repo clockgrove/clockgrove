@@ -105,6 +105,7 @@ export function visitorChoices(
       }
     }
   });
+  const needs: { candidate: Candidate; reason: string }[] = [];
   const accepted = (candidate: Candidate) => {
     const { type, payload } = candidate;
     try {
@@ -115,6 +116,8 @@ export function visitorChoices(
         found?: readonly unknown[];
         sounds?: readonly string[];
       };
+      if (answer.refusal?.code === "needs-piece" && answer.refusal.reason)
+        needs.push({ candidate, reason: answer.refusal.reason });
       if (type === "visitor.sense" && !("target" in candidate.act)) {
         if (result.outcome === "committed")
           return !!(answer.found?.length || answer.sounds?.length);
@@ -141,5 +144,5 @@ export function visitorChoices(
     const answer = accepted(candidate);
     if (answer !== undefined) (answer ? ready : refused).push(candidate);
   }
-  return { ready, refused };
+  return { ready, refused, needs };
 }

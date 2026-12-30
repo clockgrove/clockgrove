@@ -65,3 +65,55 @@ it("offers a crossing to the player who meets its conditions", async ({ onTestFi
   expect(await ways(other)).toEqual([path]);
   await play(offered[1]);
 });
+
+it("explains living requirements only to the player offered the crossing", async ({
+  onTestFinished,
+}) => {
+  const hammer = "beacon.hammer";
+  const { call } = await (await guestWorlds(onTestFinished))("needs", true, undefined, {
+    policy: () => ({
+      games: [
+        {
+          id: "climb",
+          name: "Climb",
+          about: "Go up.",
+          players: { min: 1, max: 1 },
+          start: { on: "players" },
+          needs: [
+            {
+              when: { kind: "moved", spaceId: "beacon.gallery" },
+              tool: hammer,
+              refusal: "Carry the hammer.",
+            },
+            {
+              when: { kind: "moved", spaceId: "beacon.tower" },
+              tool: hammer,
+              refusal: "Secret upstairs.",
+            },
+          ],
+          endings: [
+            {
+              id: "top",
+              name: "Top",
+              how: "Climb.",
+              says: "Up.",
+              when: { is: "player-in", space: "beacon.tower" },
+              result: "win",
+            },
+          ],
+        },
+      ],
+    }),
+  });
+  const { token } = (await call("play_join")).value;
+  const other = (await call("play_join")).value.token;
+  const go = { kind: "go", exit: "north" };
+  const play = async (action: object) => (await call("play_act", { token, action })).value.may;
+  const missing = await play({ kind: "game-start", game: "climb" });
+  expect(missing.needs).toEqual([{ action: go, reason: "Carry the hammer." }]);
+  expect(missing.act).not.toContainEqual(go);
+  expect((await call("play_look", { token: other })).value.may.needs).toBeUndefined();
+  const ready = await play({ kind: "carry", act: "pickup", thingId: hammer });
+  expect(ready.needs).toBeUndefined();
+  expect(ready.act).toContainEqual(go);
+});

@@ -150,6 +150,7 @@ export async function tell(
       may: {
         act,
         ...(refused.length && { refused }),
+        ...(offered.length && Array.isArray(world.needs) && { needs: world.needs }),
         ...(inputs.length && { inputs }),
         undo: world.undo === true,
       },

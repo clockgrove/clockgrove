@@ -184,6 +184,7 @@ const state = {
       act: list(action),
       inputs: maybe(list(action)),
       refused: maybe(list(action)),
+      needs: maybe(list(fields({ action, reason: string }))),
       undo: flag,
     }),
   ),
