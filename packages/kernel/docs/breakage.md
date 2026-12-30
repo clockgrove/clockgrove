@@ -102,11 +102,14 @@ is elsewhere. Check authority and confirmation under lock. A preview commits not
 
 A break returns the unit where it broke. Surviving fragments go, even in other hands. Material
 already spent stays spent. Use the original container only if still there, loose and able to
-take it. Ash returns whole, cold, dry and empty. A fallen part returns to its standing site only
+take it. Ash returns in its last condition (a cracked or worn chair still so, a mended one mended,
+a piece still that piece) but cold, dry and empty. A prop a use broke in place has no loss:
+`useCondition.was` keeps its earlier condition, and it gets that back where it now is, with its
+claim. A fallen part returns to its standing site only
 if the resulting structure settles without a fall. Journal the accepted effect and apply
 `replayRestore` without another decision. No clock or exposure step runs during replay.
 
-[word-budget]: # (159)
+[word-budget]: # (196)
 
 ## Restoration in play
 
@@ -114,7 +117,7 @@ In a living world the starter, or the owner in a town, can use
 `play_act` with `{kind: "restore", targetId}` in the room of the loss.
 Use the known handle of the original or a visible piece. A visitor who saw the
 break can still name the thing after the pieces are spent. Ash and fallen parts
-must be in view. Repeat with the returned `confirm` only after agreement.
+must be in view, as must a prop broken in place. Torn media stay torn. Repeat with the returned `confirm` only after agreement.
 A changed scene needs a new preview. Witnesses can read the return with
 `play_why` by thing or perceived event.
 
@@ -122,7 +125,7 @@ The visitor policy can set `allowRestore: false`. A game in `games` can set
 `restoreCountsAsHelp: true` to mark the restoring player's seat `assisted`
 in their own game record, without changing the score.
 
-[word-budget]: # (129)
+[word-budget]: # (134)
 
 ## Authored harm
 
@@ -130,4 +133,4 @@ A sealed condition refuses marks and breaks from uses and referee rulings.
 When a use or ruling breaks an object, pass its id to `settleSupports` even in a
 room without supports. Objects with mass and material facts and those made or
 damaged physically in play break as in a blow. Props with strike physics alone
-stay in place, broken. The first break or fall records the cascade for replay.
+stay in place, broken, until they are restored. The first break or fall records the cascade for replay.

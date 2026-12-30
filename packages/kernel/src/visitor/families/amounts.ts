@@ -23,6 +23,7 @@ import {
   loosens,
   mostApart,
   partFor,
+  usesUp,
   type VisitorAmountDecision,
 } from "../amounts.js";
 import { usableResource } from "../ash.js";
@@ -38,6 +39,7 @@ import {
   visitorInventory,
 } from "../possessions.js";
 import { visitorTargetDenial } from "../reach.js";
+import { visitorItemById } from "../things.js";
 
 /** What a visitor asks of an amount ([amounts](../../../../domain/docs/amounts.md)). */
 export { prepareClash } from "../clash.js";
@@ -198,21 +200,29 @@ export function decideVisitorAmount(
       const { sources, into } = makings(current, visitor, recipe);
       const theirs = ({ objectId }: WorldEntity) =>
         consentDenial(policy, state, visitor, [objectId]);
+      const kept = ({ objectId }: { readonly objectId: ObjectId }) =>
+        visitorItemById(policy, objectId)?.protected === true;
       const making = (from: readonly WorldEntity[]) =>
         makeAmount(world, state, {
           actorId: personaId,
           recipeId: action.recipeId,
           times: action.times,
-          sources: from,
+          // What is protected goes last, and never wholly.
+          sources: [...from.filter((source) => !kept(source)), ...from.filter(kept)],
           into,
         });
       const made = making(sources.filter((source) => !theirs(source)));
       if (!made.ok) {
         // It could be made with what is another's: say so, rather than that there is too little.
-        const kept = sources.find(theirs);
-        return kept && making(sources).ok ? theirs(kept)! : ruled(made);
+        const owned = sources.find(theirs);
+        return owned && making(sources).ok ? theirs(owned)! : ruled(made);
       }
       const { change } = made;
+      if (
+        change.type === "amount.made" &&
+        change.payload.used.some((part) => kept(part) && usesUp(state, part))
+      )
+        return refuse("sealed", "That condition is final.");
       const decision = amountDecision(current, { personaId, changes: [change] });
       const id = change.type === "amount.made" ? change.payload.made.objectId : undefined;
       if (id === undefined || state.entities.some(({ objectId }) => objectId === id))

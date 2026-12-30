@@ -251,18 +251,23 @@ export async function* sceneHistory(
   onComplete?.(state);
 }
 
-/** The sources of a burn or pour, including those nested in a visitor act. */
+/** The sources of a burn, pour or recipe, including those nested in a visitor act. */
 function spentFuel(event: StoredEvent, physical?: WorldEvent): readonly string[] {
   if (physical?.type === "amount.settled" && physical.payload.change === "use")
     return [physical.payload.objectId];
   if (physical?.type === "amount.joined" || physical?.type === "resource.transferred")
     return [physical.payload.fromObjectId];
+  if (physical?.type === "amount.made") return physical.payload.used.map((each) => each.objectId);
   if (event.type !== VISITOR_COMMONS) return [];
   const { fact } = event.payload as { fact?: { action?: string } };
   if (fact?.action !== "amounts") return [];
   return (
     parseVisitorAmountFact(fact)?.changes.flatMap(({ type, payload }) =>
-      type === "amount.joined" || type === "resource.transferred" ? [payload.fromObjectId] : [],
+      type === "amount.joined" || type === "resource.transferred"
+        ? [payload.fromObjectId]
+        : type === "amount.made"
+          ? payload.used.map((each) => each.objectId)
+          : [],
     ) ?? []
   );
 }

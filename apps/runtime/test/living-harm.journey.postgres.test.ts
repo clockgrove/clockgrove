@@ -3,6 +3,7 @@
 // test-claim: Living guests choose personal and away risks, perceive only their own health costs and confirm death. A struck resident remembers the attacker.
 // test-reason: Private and shared entry, guest cursors and resident memory cross the Worker and PostgreSQL.
 import { expect, it, type OnTestFinishedHandler } from "vitest";
+import { guestCitation } from "../src/guest-why.js";
 import { guestWorlds, pair } from "./guest-shared-world.js";
 import { decodeStored, storedState } from "./stored-state.js";
 import { truthOf } from "./world-fixture.js";
@@ -224,7 +225,7 @@ it("entry 2 perceives the keeper's scheduled blow", async ({ onTestFinished }) =
     "SELECT event_id FROM clockgrove.events WHERE event_type='resident.stepped' ORDER BY partition_sequence DESC LIMIT 1",
   );
   expect(rest.items).toContainEqual(
-    expect.objectContaining({ category: "danger", eventIds: [eventId] }),
+    expect.objectContaining({ category: "danger", eventIds: [guestCitation(eventId)] }),
   );
   felt(rest, "A blow", 10000, 8500);
 });
@@ -271,9 +272,12 @@ it("entry 3 withdrawal, entry 5 away permission and entry 4 fatal confirmation",
 it("entry 6 records the injured keeper's memory of the visible attacker", async ({
   onTestFinished,
 }) => {
-  const { ada, play, state, sql } = await game(onTestFinished, "resident");
+  const { ada, act, play, state, sql } = await game(onTestFinished, "resident");
   await play(ada.token, pickup);
-  await play(ada.token, { kind: "hit", toolId, targetId: keeper });
+  const hit = { kind: "hit", toolId, targetId: keeper };
+  expect((await act(ada.token, hit)).outcome.code).toBe("no-harm");
+  await play(ada.token, present);
+  await play(ada.token, hit);
   expect((await state()).wellbeing?.entries.find((e) => e.objectId === keeper)?.health).toBe(8500);
   expect(
     await sql(

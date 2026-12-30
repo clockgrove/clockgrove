@@ -461,10 +461,12 @@ it("rejects unused needs at the offending field", async () => {
     );
 });
 
-it("checks additional uses on an amount with only unit mass", async () => {
+it("checks blows, recipes and meals on amounts, and warns before the last is gone", async () => {
   const source = await chairSource({});
   const { manifest, resources } = source;
   const targetId = containerId;
+  const [glass, axe] = ["beacon.glass", "beacon.axe-01"];
+  const uses = { targetUses: ["consume"], visitorUses: ["consume"] };
   manifest.facts = manifest.facts.filter(
     (row: PlainFactRecord) => row.subject !== targetId || row.fact !== "mass",
   );
@@ -492,6 +494,16 @@ it("checks additional uses on an amount with only unit mass", async () => {
         splits: true,
         archetypeId: "beacon.chest-kind@1",
       },
+      ...["herb", "tea"].map((kind) => ({
+        ...{ kind, one: kind, many: kind, mass: 1, splits: true },
+        archetypeId: "beacon.glass-kind@1",
+      })),
+    ],
+    recipes: [
+      {
+        ...{ id: "tea", name: "Tea", uses: [{ kind: "herb", quantity: 1 }] },
+        makes: { kind: "tea", quantity: 1 },
+      },
     ],
   };
   resources[path] = encodeResource(behavior);
@@ -499,18 +511,95 @@ it("checks additional uses on an amount with only unit mass", async () => {
     resources[path],
   );
   const world = await living(
-    await editVisitorPolicy(source, (policy) =>
-      declare(policy, false, [need({ kind: "use", use: "hit", targetId }, "Bring the key.")]),
-    ),
+    await editVisitorPolicy(source, (policy) => ({
+      ...declare(policy, false, [
+        need({ kind: "use", use: "hit", targetId }, "Bring the key."),
+        need({ kind: "use", use: "consume", targetId: glass }, "Taste."),
+      ]),
+      playerNeeds: {},
+      entities: policy.entities.map((item) => {
+        if (item.id === glass) return { ...item, ...uses, irreversible: true };
+        if (item.id === objectId) return { ...item, toolUses: ["strike", "consume"] };
+        return item.id === axe ? { ...item, ...uses, protected: true } : item;
+      }),
+    })),
   );
   await start(world);
+  const fill = (id: string, kind: string, quantity: number) =>
+    world.set((state) => ({
+      ...state,
+      visitors: state.visitors!.map((v) => ({ ...v, needs: { ...v.needs!, hunger: 9000 } })),
+      entities: state.entities.map((e) =>
+        e.objectId === id ? { ...e, resource: { kind, quantity } } : e,
+      ),
+    }));
+  const make = { action: { kind: "amount-make", recipeId: "tea", times: 2 } };
+  const eat = { action: { kind: "eat", objectId: glass } };
+  const used = { code: "confirmation-required", reason: "This will use up Glass for good." };
+  fill(axe, "herb", 2);
+  for (const id of [axe, glass])
+    await world.act("ada", "visitor.mobility", { action: { kind: "pickup", objectId: id } });
+  expect((await world.act("ada", "visitor.commons", make)).code).toBe("sealed");
+  fill(glass, "herb", 2);
+  expect((await world.act("ada", "visitor.commons", make)).refusal).toMatchObject(used);
+  fill(glass, "food", 2);
+  expect((await world.act("ada", "visitor.care", eat)).code).toBeUndefined();
+  const last = await world.act("ada", "visitor.care", eat);
+  expect(last.refusal).toMatchObject(used);
+  const confirm = { ...eat, confirmCommandId: last.commandId };
+  expect((await world.act("ada", "visitor.care", confirm)).code).toBeUndefined();
   expect(
     (await world.act("ada", "visitor.mobility", { action: { kind: "pickup", objectId } })).code,
   ).toBeUndefined();
   await passKey(world);
+  fill(glass, "food", 2);
+  await blocked(world, "Taste.", "visitor.care", eat);
+  fill(glass, "herb", 3);
+  await blocked(world, "Taste.", "visitor.commons", make);
   await blocked(world, "Bring the key.", "visitor.use", {
     action: { kind: "hit", toolId: objectId, targetId },
   });
+});
+
+it("asks the asker and everyone who lifts together for what the act needs", async () => {
+  const chair = "beacon.chair",
+    axe = "beacon.axe-01";
+  const facts = [objectId, axe].map((subject) => ({ subject, fact: "people", value: 2 }));
+  const world = await living(
+    (policy) => ({
+      ...declare(policy, false, [
+        { when: { kind: "pickup", objectId }, friend: true, refusal: "Ask for help." },
+        need({ kind: "drop", objectId }, "Keep hold."),
+        need({ kind: "pickup", objectId: axe }, "Carry."),
+        need({ kind: "pickup", objectId: chair }, "Take."),
+      ]),
+      carrying: true,
+      entities: policy.entities.map((item) =>
+        item.id === "beacon.master" ? { ...item, manner: { heeds: ["take"] } } : item,
+      ),
+    }),
+    facts.map((fact) => ({ ...fact, status: "confirmed" })),
+  );
+  await start(world);
+  const commons = (who: "ada" | "bo", action: object) =>
+    world.act(who, "visitor.commons", { action });
+  await commons("ada", { kind: "game-invite", gameId: "game-1", personaId: PLAYERS.bo });
+  await commons("bo", { kind: "game-join", gameId: "game-1" });
+  await passKey(world);
+  const take = { characterId: "beacon.master", action: { kind: "take", objectId: chair } };
+  await blocked(world, "Take.", "visitor.ask", take);
+  const yes = (id: string) => ({
+    action: { kind: "accept", help: "lift", objectId: id, personId: PLAYERS.bo },
+  });
+  const lift = (id: string) => commons("bo", { kind: "lift", objectId: id, personId: PLAYERS.ada });
+  await lift(axe);
+  await blocked(world, "Carry.", "visitor.commons", yes(axe));
+  await commons("bo", { kind: "let-go" });
+  await lift(objectId);
+  const raised = await world.act("ada", "visitor.commons", yes(objectId));
+  expect(raised.types).toContain("lift.raised");
+  await blocked(world, "Keep hold.", "visitor.commons", { action: { kind: "let-go" } });
+  expect((await commons("bo", { kind: "let-go" })).types).toEqual(["lift.set-down"]);
 });
 
 it("requires living tools, lessons, empty hands and accepted help on resolved acts", async () => {

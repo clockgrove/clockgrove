@@ -42,7 +42,7 @@ export const amountsGuestFamily: GuestFamily<"amounts"> = {
       "amount-join": { fields: ["objectId", "withObjectId"] },
       "amount-single": { fields: ["objectId"] },
       "amount-give": { fields: ["objectId", "quantity", "to"] },
-      "amount-make": { fields: ["recipeId", "times"] },
+      "amount-make": { fields: ["recipeId", "times"], optional: ["confirm"] },
     },
     schemas: {
       quantity: { type: "integer", minimum: 1 },

@@ -29,6 +29,7 @@ import {
   type VisitorMap,
   visitorBodySenses,
   visitorItem,
+  visitorNames,
   visitorsOf,
   withAmounts,
 } from "@clockgrove/kernel";
@@ -400,11 +401,29 @@ export async function readNotebook(
   const { state } = stored.document;
   const map = withBrought(policy, await visitorBrought(client, caller, place, head));
   let account: Pick<NotebookPage, "changes" | "shows"> = {};
+  const word = thing ?? about;
+  const facts =
+    word !== undefined || damage
+      ? await reader.installedFacts(authorization, scope, installed)
+      : [];
+  /** The one thing here a look now calls by the word asked for, also by a handle issued for a clash. */
+  const chosen =
+    word === undefined
+      ? undefined
+      : visitorNames(
+          withAmounts({ ...map, facts }, behavior?.amounts, state),
+          { state, possessions: visitorsOf(state).held() },
+          {
+            personaId,
+            senses: sensesOf(visitorsOf(state), { principalId, worldMembershipId, personaId }),
+          },
+          spaceId,
+        ).choices.find(({ id }) => id === word);
+  let handle: string | undefined = chosen?.original;
   if (thing !== undefined || damage) {
     const starter =
       !firsthand &&
       (await withClientTransaction(client, { authorization }, () => mayRestore(client, scope, [])));
-    const facts = await reader.installedFacts(authorization, scope, installed);
     const history = new DamageHistory(
       { ...map, facts, ...(behavior?.amounts && { amounts: behavior.amounts }) },
       { principalId, worldMembershipId, personaId },
@@ -413,7 +432,13 @@ export async function readNotebook(
       visitorBodySenses({ facts }).includes("sight"),
       installedPerceptionPolicy(installed),
       firsthand,
+      chosen?.entity.objectId,
     );
+    // The feed passes over what nobody would be told of, such as a count that changed.
+    const unshown: Parameters<DamageHistory["visit"]>[0][] = [];
+    const settle = (shown?: StoredEvent) => {
+      for (const step of unshown.splice(0)) if (step.event !== shown) history.visit(step, thing);
+    };
     for await (const step of sceneHistory(
       client,
       { ...authorization, privacyCeiling: { version: 1, allowedCategories: ["public_scene"] } },
@@ -422,13 +447,20 @@ export async function readNotebook(
       "origin",
       head,
       { describe: false, cues: [], ...(artifacts && { artifacts }) },
+      () => settle(),
+      (event, before, state) => {
+        if (before !== state) unshown.push({ event, before, state, kernelEvent: undefined });
+      },
     )) {
       if (!step) return { version: 1, entries: [], partial: true };
+      settle(step.event);
       history.visit(step, thing);
     }
     account = history.answer(thing);
+    if (thing !== undefined) handle = history.handleOf(thing);
     if (damage || firsthand) return { version: 1, entries: [], ...account };
   }
+  const asked = handle ?? about;
   const known = new Known(withAmounts(map, behavior?.amounts, state), stored, {
     principalId,
     worldMembershipId,
@@ -674,7 +706,7 @@ export async function readNotebook(
     );
     const heard = await wholeSources(shown, after);
     const written = await placesSeen([...heard, ...answers], after);
-    const seen = written.flatMap(({ entry }) => entry.about).find(({ id }) => id === about);
+    const seen = written.flatMap(({ entry }) => entry.about).find(({ id }) => id === asked);
     // A thing history cannot use the broader notebook's text search or secondhand reports.
     const concerns =
       thing !== undefined
@@ -683,11 +715,11 @@ export async function readNotebook(
             entry.about.some(
               (subject) =>
                 (subject.kind === "thing" || subject.id === handledId) &&
-                (subject.id === thing || subject.name === thing),
+                (handle ? subject.id === handle : subject.id === thing || subject.name === thing),
             )
-        : about === undefined
+        : asked === undefined
           ? () => true
-          : known.concerns(about, seen);
+          : known.concerns(asked, seen);
     return {
       gap: shown.gap,
       written: [...written]

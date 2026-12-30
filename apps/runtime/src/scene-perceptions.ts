@@ -1540,7 +1540,7 @@ export async function readScenePerceptions(
         dark: !!visitor && visitorDark(visitor.policy, spaceId, at, visitor.senses),
       }).get(observerId);
       if (impression) {
-        const { modality, detailLevel, reasonCode, cues, waterLevels, fireCues, reducedFire } =
+        const { modality, detailLevel, reasonCode, waterCues, waterLevels, fireCues, reducedFire } =
           impression;
         const words = [
           ...fireCues.map(({ cue, exit }) => {
@@ -1549,8 +1549,8 @@ export async function readScenePerceptions(
             if (cue === "smoke") return `Smoke drifts in through the ${exit} exit.`;
             return `You hear fire crackling through the ${exit} exit.`;
           }),
-          ...cues.flatMap((cue) =>
-            cue === "floodwater" || cue === "splashing" ? [elementDescriptions[cue]] : [],
+          ...waterCues.map(({ cue, exit }) =>
+            exit ? `You hear water splashing through the ${exit} exit.` : elementDescriptions[cue],
           ),
           ...waterLevels.map((reading) => reading.description),
         ].join(" ");

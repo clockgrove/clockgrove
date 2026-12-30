@@ -30,6 +30,7 @@ import {
   moveThing,
   refusedMovement,
 } from "../mobility.js";
+import { missingRequirement } from "../needs.js";
 import { giftTakers, offer, type SceneThing } from "../offers.js";
 import { decodeAction, holdsOnly, joined } from "../reading.js";
 
@@ -83,7 +84,8 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
           ? Number.isSafeInteger(value) && (value as number) > 0
           : typeof value === "string",
     );
-    if (amount?.kind === "amount-clash") return joined({ amount, ...confirmationOf(payload) });
+    if (amount?.kind === "amount-clash" || amount?.kind === "amount-make")
+      return joined({ amount, ...confirmationOf(payload) });
     return amount && holdsOnly(payload, "action") ? joined({ amount }) : undefined;
   },
   offers(scene) {
@@ -271,14 +273,25 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
       const denial = guardedPickup(act, deed.thingId);
       if (denial) return denial;
     }
+    if (decision.ok && amount.kind === "amount-make") {
+      const last = confirming(act, amount, confirmCommandId !== undefined).usingUp(
+        decision.fact.changes.flatMap(({ type, payload }) =>
+          type === "amount.made" ? payload.used : [],
+        ),
+      );
+      if (last) return last;
+    }
     const [given] = decision.ok ? decision.hands : [];
     if (!decision.ok || given?.kind !== "give") return recordAmounts(act, decision, record);
     if (heldForSomeone(act.state, given.objectId)) return recordAmounts(act, keptDenial);
     // All of a thing is given as any other thing is.
-    if (decision.fact.changes.length === 0)
+    if (decision.fact.changes.length === 0) {
+      const denial = missingRequirement(act, { kind: "pickup", objectId: given.objectId });
+      if (denial) return denial;
       return given.recipient.kind === "persona"
         ? offerGift(act, held, given)
         : moveThing(act, held, given);
+    }
     return recordAmounts(act, decision, record, (state) => {
       const holder = { kind: "persona", personaId } as const;
       const own = { objectId: given.objectId, holder };

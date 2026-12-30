@@ -164,7 +164,13 @@ function ruleStrike(
     ...(destructive === "kill" && { killed: true }),
     ...(limit.transition.lost
       ? { lost: limit.transition.lost }
-      : { condition: { ...kept, mark, ...(destructive === "destroy" && { broken: true }) } }),
+      : {
+          condition: {
+            ...kept,
+            mark,
+            ...(destructive === "destroy" && { broken: true, ...(previous && { was: previous }) }),
+          },
+        }),
   };
   const denial = visitorUseDenial(policy, current.state, visitor.senses, previous, {
     ...transition,

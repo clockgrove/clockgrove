@@ -26,6 +26,7 @@ import {
   LivePartition,
   type WorldCommandAppend,
 } from "../src/index.js";
+import { fuelChanges } from "../src/visitor/lights.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
 
 const MINUTE = 60_000n;
@@ -346,8 +347,8 @@ it("sends a character room by room to try a task, and tells the giver when they 
   ]);
 });
 
-it("shared light lets a messenger find the coin only with the lamp box open", async () => {
-  const report = async (fastened: boolean) => {
+it("shared light lets a messenger find the coin only with the lamp box open or on an open shelf", async () => {
+  const report = async (fastened: boolean, shelf = false) => {
     const play = new Play();
     play.pack = {
       ...policy,
@@ -355,10 +356,12 @@ it("shared light lets a messenger find the coin only with the lamp box open", as
       mobility: {
         ...policy.mobility,
         archetypes: policy.mobility.archetypes.map((kind) =>
-          kind.id === "anvil-kind" ? { ...kind, container: { open: false } } : kind,
+          kind.id === "anvil-kind" ? { ...kind, container: { open: shelf } } : kind,
         ),
       },
-      fastenings: [{ id: "lid", kind: "lock", on: { entityId: "box" }, withstands: 5, fastened }],
+      ...(!shelf && {
+        fastenings: [{ id: "lid", kind: "lock", on: { entityId: "box" }, withstands: 5, fastened }],
+      }),
     };
     play.state = createWorldState({
       ...world,
@@ -391,11 +394,33 @@ it("shared light lets a messenger find the coin only with the lamp box open", as
     rooms: [[], []],
     words: ["The keeper says: it was too dark to see in the cellar."],
   });
-  expect(await report(false)).toEqual({
-    dark: false,
-    rooms: [["cellar"], ["cellar"]],
-    words: ["The keeper says: the coin is in the cellar."],
-  });
+  for (const shelf of [false, true])
+    expect(await report(false, shelf)).toEqual({
+      dark: false,
+      rooms: [["cellar"], ["cellar"]],
+      words: ["The keeper says: the coin is in the cellar."],
+    });
+});
+
+it("tells of a lamp running low and going out in one recipe after another", () => {
+  const resource = { kind: "oil", quantity: 2, lightNotices: { lowAt: 1, low: "Low", out: "Out" } };
+  const lit = { burning: true, resource, containment: { kind: "object", capacity: 1 } };
+  const state = createWorldState({ ...world, entities: [thing("lamp", "hall", lit)] } as never);
+  const { attribution } = fixtureRequest(FIXTURE_SCOPE as never, "amount.make", []).command;
+  const used = [{ objectId: "lamp", kind: "oil", quantity: 1 }];
+  const recipe = { actorId: "keeper", recipeId: "soap", times: 1, used };
+  const made = { kind: "soap", quantity: 1, archetypeId: "axe-kind@1" };
+  const events = ["one", "two"].map((objectId) => ({
+    ...{ ...state, type: "amount.made", schemaVersion: 1, policyVersions: {} },
+    attribution: { ...attribution, authorityDecisionId: "decision" },
+    payload: { ...recipe, made: { ...made, objectId } },
+  }));
+  const told = fuelChanges(
+    events as never,
+    () => state.entities[0],
+    () => state,
+  );
+  expect(told.map(({ action }) => action)).toEqual(["run low", "go out"]);
 });
 
 it("judges the task by how things are there, not by what the giver believed", async () => {

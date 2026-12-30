@@ -1,5 +1,5 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import { amountKind, isBuiltInKind, isCharacter } from "@clockgrove/domain";
+import { amountKind, isBuiltInKind, isCharacter, visitorNameKey } from "@clockgrove/domain";
 import {
   commonsLotNames,
   commonsVisitorMap,
@@ -50,6 +50,9 @@ const people = new Set([
   "to",
 ]);
 const hands = new Set(["drop", "give", "wear", "remove", "eat", "drink"]);
+
+/** No thing has a control character in its name or ID, so an ID behind one finds nothing. */
+const NOWHERE = "\u0000";
 
 export function exitMatches(
   exits: readonly { name: string; destination?: string }[],
@@ -127,12 +130,16 @@ export function namedAct(act: VisitorAct, decision: Decision) {
     family: string,
   ) => {
     if (question) return word;
-    if (field === "exit" && part.kind !== "build") {
+    const fastened = family === "fastening" && field === "target";
+    if (fastened || (field === "exit" && part.kind !== "build")) {
       const room = lookAsVisitor(policy, spaceId, state, current.possessions, act);
-      if (!room.ok) return word;
-      const ways = exitMatches(room.exits, word);
+      const key = visitorNameKey(word);
+      const ways = (room.ok ? exitMatches(room.exits, word) : []).filter(
+        // Things here may also end in the word, so only a whole name is surely the way.
+        ({ id, name }) => !fastened || [id, name].some((each) => visitorNameKey(each) === key),
+      );
       if (ways.length > 1) question = visitorQuestion(ways);
-      return ways[0]?.id ?? word;
+      if (ways[0] || !fastened) return ways[0]?.id ?? word;
     }
     if (family === "commons" && field === "spaceId") {
       const matches = roomMatches(
@@ -180,10 +187,15 @@ export function namedAct(act: VisitorAct, decision: Decision) {
       family === "amount" || (part.kind === "trade-offer" && (field === "give" || field === "want"))
         ? candidates.filter(({ id, original }) => id === word || original === word)
         : [];
-    // An exact heap ID in another hand must reach the ownership check unchanged.
-    if (family === "amount" && !character && !exact.length) {
+    // The exact ID of a thing out of reach is never something here that has it for a name.
+    if (!candidates.some(({ id, original }) => id === word || original === word)) {
       const item = visitorItemById(policy, word);
-      if (item && !item.discoverBy && !item.group) return word;
+      if (item && !item.discoverBy && !item.group) {
+        // An exact heap ID in another hand must reach the ownership check unchanged.
+        const itself =
+          family === "amount" || view.choices.some(({ original }) => original === word);
+        return itself || !visitorMatches(candidates, word).length ? word : NOWHERE + word;
+      }
     }
     const found = exact.length ? exact : visitorMatches(candidates, word);
     let matches: Choice[] = found;

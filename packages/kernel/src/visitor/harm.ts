@@ -193,10 +193,14 @@ export function settleHarm(
     : [];
   if (!players.length && !residents.length)
     return incident.kind === "blow" ? deny("That body cannot be hurt.") : unchanged;
+  const agreed = terms(map, steps);
+  if (present.some((b) => b.harmAgreement?.terms !== agreed)) {
+    if (players.length) return deny("Everyone present must agree before a player can be hurt.");
+    // Water that nobody chose still rises, and a resident still walks, without the injury.
+    if (incident.kind === "deepWater") return unchanged;
+    return deny("Everyone present must agree before anyone can be hurt.");
+  }
   if (players.length) {
-    const agreed = terms(map, steps);
-    if (present.some((b) => b.harmAgreement?.terms !== agreed))
-      return deny("Everyone present must agree before a player can be hurt.");
     if (players.some((b) => b.steppedOut && !b.harmAgreement?.away))
       return deny("A player in the way has not agreed to harm while away.");
     if (players.some((b) => !b.needs)) return deny("A player in the way has no health.");

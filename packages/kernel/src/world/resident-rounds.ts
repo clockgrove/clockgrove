@@ -246,11 +246,7 @@ function attempt(
             ),
           },
         }),
-        changes: changes.map(({ objectId, made, pieces }) => ({
-          objectId,
-          ...(made && { made }),
-          ...(pieces && { pieces }),
-        })),
+        changes: changes.map(({ cause: _, personaId: _persona, ...change }) => change),
       },
     };
   }

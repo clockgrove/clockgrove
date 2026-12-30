@@ -24,6 +24,7 @@ import {
   residentSenses,
   staysInRoom,
 } from "../characters.js";
+import { moveWithDamage } from "../damage.js";
 import { replayVisitorUse, visitorUseDenial, visitorUseLimit } from "../effects.js";
 import type { VisitorFamily } from "../family.js";
 import { passageHeld } from "../fastenings.js";
@@ -33,7 +34,7 @@ import { visitorDark } from "../light.js";
 import { bodyKind, thingName } from "../loads.js";
 import type { AskedActKind, ObjectUse } from "../map.js";
 import { decideVisitorMobility } from "../mobility.js";
-import type { InstalledMap, MobilityAction, MobilityState, Visitor } from "../possessions.js";
+import type { InstalledMap, MobilityAction, MobilityState } from "../possessions.js";
 import { visitorItemById } from "../things.js";
 import { exitDenial, heldWords } from "../ways.js";
 
@@ -73,7 +74,7 @@ const CANNOT: Readonly<Record<string, string>> = {
 export function decideAskedAct(
   policy: InstalledMap,
   current: MobilityState,
-  visitor: Visitor,
+  visitor: Parameters<typeof moveWithDamage>[2],
   characterId: ObjectId,
   asked: AskedAct,
   /** The act's own event, which a mark it leaves names as its cause. */
@@ -129,7 +130,7 @@ export function decideAskedAct(
 
   // The character acts as a persona of its own that holds what it holds, under the asker's rules.
   const { self, theirs } = actingAs(current, characterId);
-  const mover: Visitor = {
+  const mover: typeof visitor = {
     ...visitor,
     personaId: self,
     presentPersonas: [...visitor.presentPersonas, personaId],
@@ -274,13 +275,21 @@ export function decideAskedAct(
   } else if (manner.keeps && namesThing(manner.keeps, thing))
     return declined(`${who} will not part with ${thingName(policy, asked.objectId)}.`);
   const { objectId } = asked;
-  const moved = decideVisitorMobility(
-    policy,
-    theirs,
-    mover,
-    asked.kind === "take" ? { kind: "pickup", objectId } : (asked as MobilityAction),
-  );
+  const { movement: moved, damage } =
+    asked.kind === "drop"
+      ? moveWithDamage(policy, theirs, mover, { kind: "drop", objectId }, eventId)
+      : {
+          movement: decideVisitorMobility(
+            policy,
+            theirs,
+            mover,
+            asked.kind === "take" ? { kind: "pickup", objectId } : (asked as MobilityAction),
+          ),
+          damage: undefined,
+        };
   if (!moved.ok) return moved.code === "gift-refused" ? declined(moved.reason) : cannot(moved);
+  if (damage && !damage.ok) return damage;
+  const after = damage ?? moved;
   return {
     ok: true,
     outcome: "moved",
@@ -295,8 +304,9 @@ export function decideAskedAct(
         : (asked as Extract<MobilityAction, { kind: "drop" | "give" }>),
     objectIds: moved.objectIds,
     versions: moved.versions,
-    state: moved.state,
-    possessions: back(moved.possessions),
+    state: after.state,
+    possessions: back(after.possessions),
+    effects: damage?.effects,
   } as const;
 }
 

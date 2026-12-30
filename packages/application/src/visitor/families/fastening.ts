@@ -18,6 +18,7 @@ import {
   thingFasteningHold,
   usableFact,
   VISITOR_SOUNDS,
+  validSpeechText,
   visitorActHidden,
   visitorDark,
   visitorSoundReach,
@@ -85,6 +86,8 @@ export const fasteningFamily: VisitorFamily<"fastening"> = {
     )
       return joined({ fastening: { kind, objectId, exit } });
     if (typeof target !== "string") return;
+    if (kind === "fasten" && validSpeechText(payload.word) && holdsOnly(payload, "target", "word"))
+      return joined({ fastening: { kind, target, word: payload.word } });
     if (kind === "force" && typeof toolId === "string" && holdsOnly(payload, "target", "toolId"))
       return joined({ fastening: { kind, target, toolId } });
     if (

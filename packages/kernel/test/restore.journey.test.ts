@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 2
-// test-claim: A restore reverses just one loss, respects later mends, placement and bearing loads, and replays without the pack.
+// test-claim: A restore reverses just one loss, respects later mends, placement and bearing loads, gives back the condition before a fire or a bare prop's break, and replays without the pack.
 
 import {
   decodeCanonicalNode,
@@ -14,12 +14,15 @@ import { createWorldState, findEntity, withEntities, withoutThing } from "@clock
 import { expect, it } from "vitest";
 import { type DamageAct, decideDamage } from "../src/visitor/damage.js";
 import { withDamage } from "../src/visitor/damage-matter.js";
+import { decideVisitorUse } from "../src/visitor/families/using.js";
+import { emptyVisitorSenses } from "../src/visitor/knowledge.js";
 import type { InstalledMap, MobilityState } from "../src/visitor/possessions.js";
 import {
   type BreakLoss,
   decideRestore,
   type RestoreEffect,
   replayRestore,
+  restoreTargets,
 } from "../src/visitor/restore.js";
 import { initialWorldElements } from "../src/world/elements.js";
 import { environmentWorld, GOLDEN_SPEC, runChain } from "./environment.scenario.js";
@@ -178,38 +181,83 @@ it("stands the fallen floor at its old site only on a present post with enough c
   expect(stand(back)).toMatchObject({ ok: false, code: "not-lost" });
 });
 
-it("restores a burned vessel whole and dry without its liquid", async () => {
-  const base = await environmentWorld({
-    ...GOLDEN_SPEC,
-    actors: [["jug", null]],
-    segments: [[24000, 0, "mild"]],
-  });
-  const { needs: _, ...jug } = base.state.entities[0]!;
-  const elements = initialWorldElements(
-    {
-      entities: [{ id: "jug" }],
-      game: { fire: true },
-      elementClasses: [{ material: "linen", class: "cloth" }],
-      facts: Object.entries({
-        material: "linen",
-        heat: "burning",
-        capacity: 3,
-        holds: "oil",
-        amount: 2,
-      }).map(([fact, value]) => ({ subject: "jug", fact, value, status: "confirmed" })),
-    },
-    0n,
-    base.template.pack.pack.policy.decisionIntervalMs,
-  )!;
-  const state = createWorldState({ ...base.state, entities: [jug], elements });
-  expect(elements.things.jug?.amount).toBe(2);
-  const burned = runChain({ ...base, state, schedules: [] }, "burn", 3000n).world.state;
-  expect(burned.elements?.things.jug?.ash).toBe(true);
-  const back = restore({ state: burned, possessions: [] }, id("jug"));
-  expect(back.state.elements?.things.jug).toEqual({ wetness: "dry", heat: "cold" });
-  expect(back.effect.thing.damage).toEqual({ step: "whole", cause: "return" });
-  expect(back.state.elements?.spilled).toEqual(burned.elements?.spilled);
+it("puts a bare prop back as it was before a use broke it", async () => {
+  const uses = { toolUses: ["strike"], targetUses: ["strike"], visitorUses: ["strike"] } as const;
+  const map = {
+    ...policy,
+    entities: policy.entities.map((e) => ({ ...e, ...uses })),
+    facts: [],
+  };
+  const world = await start();
+  const physics = { shape: "box", movable: true, breakable: true, mass: 3000, material: "steel" };
+  const entities = world.state.entities.map((t) => ({
+    ...t,
+    physics,
+    ...(t.objectId === post && { useCondition: { opened: true } }),
+  }));
+  const before = { ...world, state: createWorldState({ ...world.state, entities } as never) };
+  const strike = { toolId: hammer, targetId: post, use: "strike" } as const;
+  const broke = decideVisitorUse(map, before, visitor, strike, "smash" as EventId);
+  if (!broke.ok) throw new Error(broke.reason);
+  const current = { ...before, state: createWorldState(broke.state) };
+  expect(findEntity(current.state.entities, post)?.useCondition?.broken).toBe(true);
+  const who = { ...visitor, principalId: "ann", worldMembershipId: "ann" };
+  const senses = emptyVisitorSenses;
+  expect([...restoreTargets(map, current, { ...who, senses } as never, "zone").values()]).toEqual([
+    { id: post, name: "post" },
+  ]);
+  const back = restore(current, post);
+  expect(back.effect).toMatchObject({ from: "broken", lostAt: "smash", removed: [] });
+  expect(findEntity(back.state.entities, post)).toEqual(findEntity(before.state.entities, post));
 });
+
+const worn = { mark: 2, damageEventId: "first" } as const;
+it.each([
+  [undefined, { step: "whole" }],
+  [
+    { cause: "first", step: "cracked", mended: true, mass: 700 },
+    { step: "cracked", mended: true, mass: 700 },
+  ],
+] as const)(
+  "restores a burned vessel dry, empty and in its last condition",
+  async (damage, kept) => {
+    const base = await environmentWorld({
+      ...GOLDEN_SPEC,
+      actors: [["jug", null]],
+      segments: [[24000, 0, "mild"]],
+    });
+    const { needs: _, ...jug } = base.state.entities[0]!;
+    const elements = initialWorldElements(
+      {
+        entities: [{ id: "jug" }],
+        game: { fire: true },
+        elementClasses: [{ material: "linen", class: "cloth" }],
+        facts: Object.entries({
+          material: "linen",
+          heat: "burning",
+          capacity: 3,
+          holds: "oil",
+          amount: 2,
+        }).map(([fact, value]) => ({ subject: "jug", fact, value, status: "confirmed" })),
+      },
+      0n,
+      base.template.pack.pack.policy.decisionIntervalMs,
+    )!;
+    const state = createWorldState({
+      ...base.state,
+      entities: [{ ...jug, ...(damage && { damage, useCondition: worn }) }],
+      elements,
+    });
+    expect(elements.things.jug?.amount).toBe(2);
+    const burned = runChain({ ...base, state, schedules: [] }, "burn", 3000n).world.state;
+    expect(burned.elements?.things.jug?.ash).toBe(true);
+    const back = restore({ state: burned, possessions: [] }, id("jug"));
+    expect(back.state.elements?.things.jug).toEqual({ wetness: "dry", heat: "cold" });
+    expect(back.effect.thing.damage).toEqual({ ...kept, cause: "return" });
+    expect(back.effect.thing.useCondition).toEqual(damage && worn);
+    expect(back.state.elements?.spilled).toEqual(burned.elements?.spilled);
+  },
+);
 
 async function stockedChair(made: boolean) {
   const before = await start();

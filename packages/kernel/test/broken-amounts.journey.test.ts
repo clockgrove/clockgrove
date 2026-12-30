@@ -346,26 +346,34 @@ it("breaks one cup of ten at a blow and cracks one at a lighter one", async () =
   expect(sum(fell!.pieces!.map(dropped.weight))).toBe(5000);
 });
 
-it("keeps each part of a burned pile ash when divided and used for a recipe", async () => {
+it("keeps each part of a soaked pile wet and of a burned pile ash when divided and used for a recipe", async () => {
   const ash = { wetness: "dry", heat: "charred", ash: true } as const;
-  const world = await yard(
-    [
-      thing("cups", 500, "wood", { resource: { kind: "cup", quantity: 2 } }),
-      made("whole", "cup", 1),
-    ],
-    {
-      elements: {
-        fire: true,
-        intervalMs: 1000n,
-        integratedAt: 0n,
-        covered: [],
-        water: [],
-        spilled: [],
-        fuels: [{ id: "cups", material: "wood", sealed: [], declared: true, unburnable: false }],
-        things: { cups: ash },
+  const wet = { wetness: "soaked", heat: "cold" } as const;
+  const pile = (cups: typeof ash | typeof wet) =>
+    yard(
+      [
+        thing("cups", 500, "wood", { resource: { kind: "cup", quantity: 2 } }),
+        made("whole", "cup", 1),
+      ],
+      {
+        elements: {
+          fire: true,
+          intervalMs: 1000n,
+          integratedAt: 0n,
+          covered: [],
+          water: [],
+          spilled: [],
+          fuels: [{ id: "cups", material: "wood", sealed: [], declared: true, unburnable: false }],
+          things: { cups },
+        },
       },
-    },
-  );
+    );
+  const parted = (await pile(wet)).divide("cups");
+  if (!parted.ok) throw new Error(parted.reason);
+  const { fuels, things } = parted.state.elements!;
+  expect(fuels.map((fuel) => fuel.material)).toEqual(["wood", "wood"]);
+  expect(Object.values(things)).toEqual([wet, wet]);
+  const world = await pile(ash);
   const split = world.divide("cups");
   if (!split.ok) throw new Error(split.reason);
   const part = split.state.entities.find((t) => t.partOf === "cups")!;

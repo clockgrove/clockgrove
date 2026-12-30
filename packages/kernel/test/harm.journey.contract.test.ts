@@ -66,6 +66,9 @@ it("requires every membership, binds the terms and clears agreement on withdrawa
     ok: false,
     reason: "Everyone present must agree before a player can be hurt.",
   });
+  expect(incident(one, { ...blow, target: resident })).toMatchObject({
+    reason: "Everyone present must agree before anyone can be hurt.",
+  });
   const both = agree(one, a);
   expect(
     settleHarm(both, { playerNeeds: { harmSteps: { blow: 2000 } } }, blow, cause, 5000).ok,
@@ -133,6 +136,13 @@ it("charges new exposure and loss only, then requires the victim's fatal warning
     incident(createWorldState({ ...before, elements }), { kind: "deepWater", before }),
   ).state;
   expect(needs(wet).health).toBe(8000);
+  // A resident is spared too while a player elsewhere has not agreed, and the water still rises.
+  const visitors = before.visitors!.map((body) => ({ ...body, spaceId: "hall" as SpaceId }));
+  const away = agree(createWorldState({ ...before, visitors }), b, "withdraw");
+  const risen = createWorldState({ ...away, elements });
+  const rise = { kind: "deepWater", before: away } as const;
+  expect(success(incident(risen, rise)).state).toBe(risen);
+  expect(success(incident(agree(risen, b), rise)).changes[0]).toMatchObject({ to: 8000 });
   expect(success(incident(wet, { kind: "deepWater", before: wet })).state).toBe(wet);
   const battle = success(
     incident(wet, {

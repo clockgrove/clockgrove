@@ -206,6 +206,7 @@ it("walks, swaps, drops and gives in play time with only local witnesses", async
   }
   expect(current.partition.state.entities).toEqual(state.entities);
   expect(current.partition.state.residentRounds).toEqual(state.residentRounds);
+  const fell = { objectId: "bell", how: "fall", from: "whole", to: "cracked" };
   expect(
     events
       .filter((e) => e.type.startsWith("resident.") && e.type !== "resident.stepped")
@@ -214,7 +215,7 @@ it("walks, swaps, drops and gives in play time with only local witnesses", async
     [2000n, "resident.took", { objectId: "pin", spaceId: "zone" }],
     [4000n, "resident.dropped", { objectId: "pin", spaceId: "yard" }],
     [4000n, "resident.took", { objectId: "bell", spaceId: "yard" }],
-    [6000n, "resident.dropped", { objectId: "bell", spaceId: "zone" }],
+    [6000n, "resident.dropped", { objectId: "bell", spaceId: "zone", damage: { changes: [fell] } }],
     [7000n, "resident.took", { objectId: "letter", spaceId: "zone" }],
     [8000n, "resident.gave", { objectId: "letter", recipientId: "keeper" }],
   ]);
