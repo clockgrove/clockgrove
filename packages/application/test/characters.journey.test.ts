@@ -484,14 +484,19 @@ it("offers tending only with public matter", () => {
   );
 });
 
-it("refuses an offered meal when tried", async () => {
-  const meal = tendingFamily
-    .offers(characterScene())
-    .find(({ says }) => says === "feed bread to dog")!;
+it("refuses a declined meal and a stale bandage offer when tried", async () => {
+  const offers = tendingFamily.offers(characterScene());
+  const meal = offers.find(({ says }) => says === "feed bread to dog")!;
   expect(meal.payload).toMatchObject({ use: "feed", toolId: "bread", targetId: "dog" });
   expect((await live(meal.type, meal.payload)).refusal).toEqual([
     "declined",
     "The dog does not eat bread.",
+  ]);
+  const bandage = offers.find(({ says }) => says === "bind the wound of dog with rag")!;
+  const healed = with_("dog", { useCondition: {} });
+  expect((await live(bandage.type, bandage.payload, healed)).refusal).toEqual([
+    "no-wound",
+    "The dog has no wound to bind.",
   ]);
 });
 
