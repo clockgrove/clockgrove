@@ -259,6 +259,7 @@ function examinedValue(value: unknown, path: string) {
 
 // A settled entry in look.acts carries the same guest answer as the original call.
 const committedFields = {
+  changeNumber: maybe(string),
   revision: maybe(string),
   placeId: maybe(string),
   nextFreeAt: maybe(string),

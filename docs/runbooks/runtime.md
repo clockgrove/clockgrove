@@ -26,7 +26,9 @@ after a CORS preflight is answered and before any route, passes `request-admissi
 
 To give one program a higher budget, set `budgets.relay` in the world's environment file, for example
 `{"issuer":"https://game.example","subject":"storyteller","requestsPerMinute":240}`.
-Name a trusted issuer and the exact subject of the program's token. Choose a limit above
+Name a trusted issuer and the exact subject of the program's token. On guest `/mcp`, send it as
+`Clockgrove-Program: <token>` without `Authorization`. The same verified relay shares its budget
+across guest and bearer requests. Choose a limit above
 `budgets.requestsPerMinute` and at most 10,000. Deploy to publish the separate
 `RELAY_REQUEST_LIMIT` binding. Only that verified identity spends this budget. Other callers at the
 same address keep the usual limit. The setting grants no access to the world.

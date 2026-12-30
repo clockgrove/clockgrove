@@ -32,33 +32,38 @@ it("raises only the verified relay's budget across private games and runtime rou
     { world: "harbour", environment: "development" },
   );
   const origin = "https://world.example";
-  const options = convertV4MiniflareOptions({
-    name: "relay-limit",
-    host: "127.0.0.1",
-    rootPath,
-    modulesRoot: path.dirname(scriptPath),
-    modules: true,
-    scriptPath,
-    compatibilityDate: "2026-10-01",
-    compatibilityFlags: ["nodejs_compat"],
-    cf: false,
-    ratelimits: Object.fromEntries(
-      ratelimits.map(({ name, ...limit }: { name: string }) => [name, limit]),
-    ),
-    bindings: {
-      ...vars,
-      RUNTIME_ORIGIN: origin,
-      PROVIDER_ENVIRONMENT: "development",
-      TRUSTED_ISSUERS: JSON.stringify(
-        Object.keys(keys).map((issuer) => ({ kind: "shared-key", issuer, audience: origin })),
+  const options = (guest: boolean) =>
+    convertV4MiniflareOptions({
+      name: "relay-limit",
+      host: "127.0.0.1",
+      rootPath,
+      modulesRoot: path.dirname(scriptPath),
+      modules: true,
+      scriptPath,
+      compatibilityDate: "2026-10-01",
+      compatibilityFlags: ["nodejs_compat"],
+      cf: false,
+      ...(guest && {
+        durableObjects: { PRIVATE_GAME_DO: { className: "PrivateGameDO", useSQLite: true } },
+      }),
+      ratelimits: Object.fromEntries(
+        ratelimits.map(({ name, ...limit }: { name: string }) => [name, limit]),
       ),
-      TRUSTED_ISSUER_KEYS: JSON.stringify(
-        Object.fromEntries(
-          Object.entries(keys).map(([issuer, key]) => [issuer, key.toString("base64url")]),
+      bindings: {
+        ...vars,
+        ...(guest && { PRIVATE_GAME_DEFINITION: "a".repeat(64) }),
+        RUNTIME_ORIGIN: origin,
+        PROVIDER_ENVIRONMENT: "development",
+        TRUSTED_ISSUERS: JSON.stringify(
+          Object.keys(keys).map((issuer) => ({ kind: "shared-key", issuer, audience: origin })),
         ),
-      ),
-    },
-  });
+        TRUSTED_ISSUER_KEYS: JSON.stringify(
+          Object.fromEntries(
+            Object.entries(keys).map(([issuer, key]) => [issuer, key.toString("base64url")]),
+          ),
+        ),
+      },
+    });
   const sign = (iss: keyof typeof keys, sub: string, key = keys[iss]) =>
     new SignJWT({})
       .setProtectedHeader({ alg: "HS256" })
@@ -73,49 +78,88 @@ it("raises only the verified relay's budget across private games and runtime rou
   const player = await sign(issuer, "player");
   const forged = await sign(issuer, relay.subject, Buffer.alloc(32, 3));
   // Miniflare resets at the wall-clock minute. Repeat with fresh counters only across a reset.
-  for (let attempt = 0; ; attempt++) {
-    const worker = new Miniflare(options);
-    try {
-      await worker.ready;
-      const call = async (token?: string, route = "/v1/private-games") => {
-        const response = await worker.dispatchFetch(origin + route, {
-          method: "POST",
-          headers: {
-            "cf-connecting-ip": "203.0.113.9",
-            ...(token && { authorization: `Bearer ${token}` }),
-          },
-        });
-        return (await response.json()).error;
-      };
-      const minute = () => Math.floor(Date.now() / 60_000);
-      const start = minute();
-      const answers = [
-        await call(token),
-        await call(sameSubject),
-        await call(sameSubject),
-        await call(player),
-        await call(player),
-        await call(),
-        await call(forged),
-        await call(token, "/v1/runtime/clock/advance"),
-        await call(token),
-      ];
-      if (attempt === 0 && minute() !== start) continue;
-      const admitted = "private-games-not-served";
-      expect(answers).toEqual([
-        admitted,
-        admitted,
-        "rate_limited",
-        admitted,
-        "rate_limited",
-        admitted,
-        "rate_limited",
-        "local_clock_unavailable",
-        "rate_limited",
-      ]);
-      return;
-    } finally {
-      await worker.dispose();
+  for (const guest of [false, true]) {
+    for (let attempt = 0; ; attempt++) {
+      const worker = new Miniflare(options(guest));
+      try {
+        await worker.ready;
+        const call = async (token?: string, route = "/v1/private-games") => {
+          const response = await worker.dispatchFetch(origin + route, {
+            method: "POST",
+            headers: {
+              "cf-connecting-ip": "203.0.113.9",
+              ...(token && { authorization: `Bearer ${token}` }),
+            },
+          });
+          return (await response.json()).error;
+        };
+        const minute = () => Math.floor(Date.now() / 60_000);
+        const start = minute();
+        if (guest) {
+          const list = async (program: string) => {
+            const response = await worker.dispatchFetch(origin + "/mcp", {
+              method: "POST",
+              headers: {
+                "cf-connecting-ip": "203.0.113.9",
+                "Clockgrove-Program": program,
+                "content-type": "application/json",
+                accept: "application/json, text/event-stream",
+              },
+              body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+            });
+            const body = await response.json();
+            return (
+              body.error ??
+              body.result.tools.some(({ name }: { name: string }) => name === "resume_game")
+            );
+          };
+          const answers = [
+            await list(player),
+            await list(forged),
+            await list(sameSubject),
+            await list(token),
+            await list(token),
+            await list(token),
+          ];
+          if (attempt === 0 && minute() !== start) continue;
+          expect(answers).toEqual([
+            true,
+            "rate_limited",
+            "rate_limited",
+            true,
+            true,
+            "rate_limited",
+          ]);
+          break;
+        }
+        const answers = [
+          await call(token),
+          await call(sameSubject),
+          await call(sameSubject),
+          await call(player),
+          await call(player),
+          await call(),
+          await call(forged),
+          await call(token, "/v1/runtime/clock/advance"),
+          await call(token),
+        ];
+        if (attempt === 0 && minute() !== start) continue;
+        const admitted = "private-games-not-served";
+        expect(answers).toEqual([
+          admitted,
+          admitted,
+          "rate_limited",
+          admitted,
+          "rate_limited",
+          admitted,
+          "rate_limited",
+          "local_clock_unavailable",
+          "rate_limited",
+        ]);
+        break;
+      } finally {
+        await worker.dispose();
+      }
     }
   }
 });

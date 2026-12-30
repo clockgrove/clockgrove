@@ -203,7 +203,7 @@ import {
 import { PostgreSqlGraphInspector } from "./graph-inspector.js";
 import type { GuestActions, VisitorSql } from "./guest-actions.js";
 import { withGuestCitations } from "./guest-citations.js";
-import { handleGuestMcpRequest } from "./guest-mcp.js";
+import { handleGuestMcpRequest, PROGRAM_HEADER } from "./guest-mcp.js";
 import { readGuestPerceptions, readVisitorPage } from "./guest-perceptions.js";
 import { type GuestEnvironment, guestIssuerPort, isGuestRoute } from "./guest-shared.js";
 import { readPlainLine } from "./guest-talk.js";
@@ -5353,6 +5353,7 @@ export default {
             );
           }
           if (!guestMcp) return today(request);
+          const program = request.headers.get(PROGRAM_HEADER);
           if (!guestGames || games === undefined) {
             // Admitted first, as every request is, and charged once: only a shared_* call is
             // answered here, with the world's refusal; anything else is handed back unchanged to
@@ -5362,6 +5363,7 @@ export default {
               env,
               verifyCaller(env),
               verifyTicketCaller(env),
+              program,
             );
             if (refused !== undefined) return refused;
             const guest = await handleGuestMcpRequest(request, {
@@ -5371,7 +5373,7 @@ export default {
             return guest instanceof Response ? guest : runtimeFetch(guest, env);
           }
           // Charged here once for the whole exchange, an owner tool's fallback included.
-          const admitted = await admitPrivateGameRequest(request, env, verifyCaller(env));
+          const admitted = await admitPrivateGameRequest(request, env, verifyCaller(env), program);
           if (admitted instanceof Response) return admitted;
           const guest = await handleGuestMcpRequest(admitted, {
             games: (inner) => {

@@ -25,6 +25,7 @@ import {
   returnBody,
   roomAcoustics,
   sensesOf,
+  sha256Hex,
   type VisitorSenses,
   visitorsOf,
 } from "@clockgrove/kernel";
@@ -574,6 +575,17 @@ export function visitorAnswer(
             ? answer.referee.modelStatus
             : modelStatus,
         refusal,
+      },
+    };
+  }
+  if (answer.outcome === "committed") {
+    // Journal sequence gaps would reveal private activity. Speech can share a physical revision.
+    const digest = sha256Hex(new TextEncoder().encode(request.command.commandId));
+    answer = {
+      ...answer,
+      stableResult: {
+        ...(answer.stableResult as object),
+        changeNumber: BigInt(`0x${digest}`).toString(),
       },
     };
   }

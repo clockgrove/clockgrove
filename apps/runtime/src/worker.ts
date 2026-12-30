@@ -1715,7 +1715,10 @@ export class RuntimeWorker {
         jsonResponse({
           version: 1,
           said: said === undefined ? null : { commandId: said.commandId },
-          ...(said?.value.status === "committed" && { revision: said.value.revision }),
+          ...(said?.value.status === "committed" && {
+            changeNumber: said.value.changeNumber,
+            revision: said.value.revision,
+          }),
           ...body,
         });
       if (said !== undefined) {

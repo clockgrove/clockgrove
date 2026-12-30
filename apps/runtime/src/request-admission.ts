@@ -59,15 +59,26 @@ const callerOf = (credential: string | undefined, verify: CallerVerifier | undef
     ? Promise.resolve(undefined)
     : verify(credential).catch(() => undefined);
 
-async function charge(
-  request: Request,
+type Caller = Awaited<ReturnType<typeof callerOf>>;
+
+const isRelay = (caller: Caller, env: RequestAdmissionEnvironment) =>
+  caller !== undefined &&
+  caller.issuer === env.RELAY_ISSUER &&
+  caller.subject === env.RELAY_SUBJECT;
+
+// Guest MCP keeps its address budget unless the operator selected this verified program.
+async function relayCaller(
+  program: string | null,
   env: RequestAdmissionEnvironment,
-  caller: Awaited<ReturnType<typeof callerOf>>,
+  verify?: CallerVerifier,
 ) {
-  const relay =
-    caller !== undefined &&
-    caller.issuer === env.RELAY_ISSUER &&
-    caller.subject === env.RELAY_SUBJECT;
+  if (!program || !env.RELAY_REQUEST_LIMIT) return undefined;
+  const caller = await callerOf(program, verify);
+  return isRelay(caller, env) ? caller : undefined;
+}
+
+async function charge(request: Request, env: RequestAdmissionEnvironment, caller: Caller) {
+  const relay = isRelay(caller, env);
   const binding = relay ? (env.RELAY_REQUEST_LIMIT ?? env.REQUEST_LIMIT) : env.REQUEST_LIMIT;
   // Cloudflare shares a namespace across Workers in an account. Scope every counter to this world.
   const scope = env.RUNTIME_ORIGIN ?? "";
@@ -87,8 +98,10 @@ export async function admitRequest(
   env: RequestAdmissionEnvironment,
   verify?: CallerVerifier,
   verifyTicket?: CallerVerifier,
+  program: string | null = null,
 ): Promise<Response | undefined> {
   if (env.REQUEST_LIMIT === undefined) return undefined;
+  if (program) return charge(request, env, await relayCaller(program, env, verify));
   const bearer = bearerOf(request);
   const caller =
     bearer !== undefined ? callerOf(bearer, verify) : callerOf(ticketOf(request), verifyTicket);
@@ -111,12 +124,15 @@ export async function admitPrivateGameRequest(
   request: Request,
   env: RequestAdmissionEnvironment,
   verify: CallerVerifier,
+  program: string | null = null,
 ): Promise<Request | Response> {
   const headers = new Headers(request.headers);
   headers.delete(ADMITTED_HEADER);
   if (env.REQUEST_LIMIT !== undefined) {
     const credential = bearerOf(request);
-    const caller = await callerOf(credential, verify);
+    const caller = program
+      ? await relayCaller(program, env, verify)
+      : await callerOf(credential, verify);
     if (credential !== undefined && caller === undefined) return new Request(request, { headers });
     const refused = await charge(request, env, caller);
     if (refused !== undefined) return refused;
