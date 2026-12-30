@@ -1,5 +1,5 @@
 // Turbo includes passthrough arguments in its task hash. A repository run has
-// already compiled these roots together. Standalone and test tasks still need them.
+// already compiled these roots together. Standalone checks still need them.
 import { spawnSync } from "node:child_process";
 
 const args = process.argv.slice(2);

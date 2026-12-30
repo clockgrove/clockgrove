@@ -341,16 +341,17 @@ export async function taskInputProblems(root, given, surveyed) {
       problems.push(`Not every check reads global input ${file}`);
   const definition = (directory, task) =>
     config.tasks[`${packages.get(directory).name}#${task}`] ?? config.tasks[task];
-  // A task's hash covers the files of every package reached through a `transit` it depends on,
-  // and `test` inherits its `check`'s.
+  // The closure below assumes each task hashes its own workspace dependencies.
+  for (const [id, task] of Object.entries(config.tasks)) {
+    if (!/(^|#)test(:long-run)?$/u.test(id)) continue;
+    if (!task.dependsOn?.includes("transit")) problems.push(`${id} needs transit`);
+  }
   const reached = (directory, task) => {
     const covered = new Set(closure(directory));
     for (const dependency of definition(directory, task)?.dependsOn ?? []) {
       const transit = dependency.match(/^(.+)#transit$/u)?.[1];
       if (transit && byName.has(transit))
         for (const each of closure(byName.get(transit))) covered.add(each);
-      if (dependency === "check" && task !== "check")
-        for (const each of reached(directory, "check")) covered.add(each);
     }
     return covered;
   };
@@ -398,10 +399,7 @@ export async function taskInputProblems(root, given, surveyed) {
   for (const { directory, task, files: own } of tasks.values()) {
     if (definition(directory, task)?.cache === false) continue;
     const covered = reached(directory, task);
-    const globs = [
-      ...inputs(directory, task),
-      ...(task === "test" ? inputs(directory, "check") : []),
-    ];
+    const globs = inputs(directory, task);
     const hashed = [...globals, ...globs];
     const isInput = remembered(
       (candidate) => matches(candidate, globs) || matches(`${candidate}/x`, globs),
@@ -444,7 +442,7 @@ function taskHashes(root) {
   const turbo = createRequire(import.meta.url).resolve("turbo/bin/turbo");
   const result = spawnSync(
     process.execPath,
-    [turbo, "run", "test", "--dry=json", "--cache-dir=.turbo/cache"],
+    [turbo, "run", "check", "test", "test:long-run", "--dry=json", "--cache-dir=.turbo/cache"],
     {
       cwd: root,
       encoding: "utf8",
@@ -454,6 +452,13 @@ function taskHashes(root) {
   );
   assert.equal(result.status, 0, result.stderr);
   const summary = JSON.parse(result.stdout.slice(result.stdout.indexOf("{")));
+  for (const task of summary.tasks) {
+    if (task.task === "test" || task.task === "test:long-run")
+      assert(
+        !task.dependencies.some((id) => id.endsWith("#check")),
+        `${task.taskId} must run without check`,
+      );
+  }
   return new Map(summary.tasks.map((task) => [task.taskId, task.hash]));
 }
 
