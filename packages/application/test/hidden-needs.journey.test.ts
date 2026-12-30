@@ -1,6 +1,6 @@
 // test-tier: 0
 // test-seconds: 3
-// test-claim: Living games gate resolved acts and claims on the player's current private hand without observable effects.
+// test-claim: Living games gate resolved acts and claims on the player's private pieces, tools, skills, free hands and agreed help without observable effects.
 import { expect, it } from "vitest";
 import { createSimulatorPackPorts } from "../../simulator/src/index.js";
 import { chairSource } from "../../simulator/test/damage-inputs.js";
@@ -525,7 +525,12 @@ it("requires living tools, lessons, empty hands and accepted help on resolved ac
       ]),
       carrying: true,
       knowHow: [
-        { id: "balance", name: "Balance", opens: [{ use: "strike", targetId: "beacon.glass" }], workedOutBy: { kind: "act", act: "pickup" } },
+        {
+          id: "balance",
+          name: "Balance",
+          opens: [{ use: "strike", targetId: "beacon.glass" }],
+          workedOutBy: { kind: "act", act: "pickup" },
+        },
       ],
     }),
     [],
@@ -562,8 +567,9 @@ it("requires living tools, lessons, empty hands and accepted help on resolved ac
   );
   await blocked(world, "Learn balance.", "visitor.mobility", { action: pickup });
   expect(
-    (await world.act("ada", "visitor.mobility", { action: { kind: "pickup", objectId } })).learned,
-  ).toEqual(["balance"]);
+    (await world.act("ada", "visitor.mobility", { action: { kind: "pickup", objectId } })).refusal,
+  ).toBeUndefined();
+  expect(world.body("ada")?.knowHow).toEqual(["balance"]);
   await blocked(world, "Travel light.", "visitor.move", { exit: "north" });
   expect(
     (await world.act("ada", "visitor.use", { use: "strike", toolId: objectId, targetId })).refusal,

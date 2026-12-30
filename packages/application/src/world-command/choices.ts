@@ -66,7 +66,12 @@ export function visitorChoices(
   const presentPersonas =
     state.visitors?.flatMap((b) => (nearby.has(b.personaId) ? [b.personaId] : [])) ?? [];
   const candidates: Candidate[] = [...view.extra];
-  const judge = (type: string, payload: object, inspect?: Visit["inspect"]) => {
+  const judge = (
+    type: string,
+    payload: object,
+    inspect?: Visit["inspect"],
+    warningActHash?: string,
+  ) => {
     const asked = {
       ...request,
       command: {
@@ -83,7 +88,9 @@ export function visitorChoices(
         asked,
         snapshot.holdings && (payload as { action?: { kind?: string } }).action?.kind === "ask-hold"
           ? { ...snapshot, holdings: { ...snapshot.holdings, presentPersonas } }
-          : snapshot,
+          : warningActHash
+            ? { ...snapshot, warningActHash }
+            : snapshot,
         attribution,
         behavior,
         state,
@@ -112,12 +119,30 @@ export function visitorChoices(
       const result = judge(type, payload);
       if (!result) return false;
       const answer = result.stableResult as {
-        refusal?: { code?: string; reason?: string };
+        refusal?: { code?: string; reason?: string; actHash?: string };
         found?: readonly unknown[];
         sounds?: readonly string[];
       };
-      if (answer.refusal?.code === "needs-piece" && answer.refusal.reason)
-        needs.push({ candidate, reason: answer.refusal.reason });
+      // As with stakes, look past a warning on the detached snapshot only.
+      let denial = answer.refusal;
+      if (
+        denial?.code === "confirmation-required" &&
+        denial.actHash &&
+        state.games?.open.length &&
+        installed.policy.games?.some((game) => game.needs?.length)
+      ) {
+        const confirmed = judge(
+          type,
+          { ...payload, confirmCommandId: request.command.commandId },
+          undefined,
+          denial.actHash,
+        );
+        denial = (confirmed?.stableResult as typeof answer | undefined)?.refusal;
+      }
+      if (denial?.code === "needs-piece" && denial.reason) {
+        needs.push({ candidate, reason: denial.reason });
+        return false;
+      }
       if (type === "visitor.sense" && !("target" in candidate.act)) {
         if (result.outcome === "committed")
           return !!(answer.found?.length || answer.sounds?.length);

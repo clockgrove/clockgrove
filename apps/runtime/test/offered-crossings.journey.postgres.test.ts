@@ -71,7 +71,10 @@ it("explains living requirements only to the player offered the crossing", async
 }) => {
   const hammer = "beacon.hammer";
   const { call } = await (await guestWorlds(onTestFinished))("needs", true, undefined, {
-    policy: () => ({
+    policy: ({ entities }) => ({
+      entities: entities.map((item) =>
+        item.id === "beacon.desk" ? { ...item, irreversibleUses: ["strike"] } : item,
+      ),
       games: [
         {
           id: "climb",
@@ -80,6 +83,11 @@ it("explains living requirements only to the player offered the crossing", async
           players: { min: 1, max: 1 },
           start: { on: "players" },
           needs: [
+            {
+              when: { kind: "use", use: "strike", targetId: "beacon.desk" },
+              tool: hammer,
+              refusal: "Grip the hammer.",
+            },
             {
               when: { kind: "moved", spaceId: "beacon.gallery" },
               tool: hammer,
@@ -110,10 +118,15 @@ it("explains living requirements only to the player offered the crossing", async
   const go = { kind: "go", exit: "north" };
   const play = async (action: object) => (await call("play_act", { token, action })).value.may;
   const missing = await play({ kind: "game-start", game: "climb" });
-  expect(missing.needs).toEqual([{ action: go, reason: "Carry the hammer." }]);
+  const use = { kind: "use", toolId: hammer, targetId: "beacon.desk", use: "strike" };
+  expect(missing.needs).toContainEqual({ action: go, reason: "Carry the hammer." });
+  expect(missing.needs).toContainEqual({ action: use, reason: "Grip the hammer." });
+  expect(JSON.stringify(missing)).not.toContain("Secret upstairs.");
+  expect(missing.act).not.toContainEqual(use);
   expect(missing.act).not.toContainEqual(go);
   expect((await call("play_look", { token: other })).value.may.needs).toBeUndefined();
   const ready = await play({ kind: "carry", act: "pickup", thingId: hammer });
   expect(ready.needs).toBeUndefined();
   expect(ready.act).toContainEqual(go);
+  expect(ready.act).toContainEqual(use);
 });

@@ -8,6 +8,7 @@ import {
   sameTestedAct,
   type TestedAct,
   type TryResult,
+  type VisitorIdentity,
 } from "@clockgrove/domain";
 import { actingHolder, knownTo, piecesAsked } from "@clockgrove/kernel";
 import { refused, type VisitorAct } from "./act.js";
@@ -55,20 +56,23 @@ type Claim = { kind: "skill"; gameId: string; test: string; result: TryResult };
 function helped(act: VisitorAct, open: OpenGame, person: Holder) {
   const { state, personaId } = act;
   const here = act.locked.visitorAnchor ?? act.spaceId;
-  const friend = (helper: Holder) => {
+  const friend = (helper: Holder, player?: VisitorIdentity) => {
     if (helper.kind !== "persona" || sameHolder(helper, person)) return false;
     const body = state.visitors?.find((one) => one.personaId === helper.personaId);
-    return !!body && open.players.some((one) => one.status === "playing" && samePerson(one, body));
+    return (
+      body?.spaceId === here &&
+      (!player || samePerson(body, player)) &&
+      open.players.some((one) => one.status === "playing" && samePerson(one, body))
+    );
   };
   return (
     state.holdsFor?.some(
-      (one) =>
-        one.agreed && one.spaceId === here && samePerson(one.asker, act) && friend(one.helper),
+      (one) => one.agreed && samePerson(one.asker, act) && friend(one.helper, one.player),
     ) ||
     state.waySupport?.some(
       (one) => one.agreed && one.spaceId === here && one.by === personaId && friend(one.helper),
     ) ||
-    borneBy(state, person, here)?.bearers.some(friend)
+    borneBy(state, person, here)?.bearers.some((one) => friend(one))
   );
 }
 
