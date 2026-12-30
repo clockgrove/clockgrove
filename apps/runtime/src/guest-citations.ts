@@ -1,0 +1,41 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { createHmac } from "node:crypto";
+
+const signingKey = new AsyncLocalStorage<string | undefined>();
+
+export function withGuestCitations<E extends { readonly RUNTIME_SIGNING_SECRET?: string }>(
+  fetch: (request: Request, env: E) => Promise<Response>,
+) {
+  return (request: Request, env: E) =>
+    signingKey.run(env.RUNTIME_SIGNING_SECRET, () => fetch(request, env));
+}
+
+// Journal keys can encode rooms, actions and private hearing positions.
+export function guestCitation(id: string) {
+  const key = signingKey.getStore();
+  if (!key) throw new Error("Guest citations require a runtime signing key");
+  const mac = createHmac("sha256", key).update("clockgrove/guest-citation/v1:").update(id);
+  return "perceived:" + mac.digest("hex");
+}
+
+// Players can also cite the original id from their own action receipt.
+export function citationOf(id: string) {
+  return /^perceived:[a-f0-9]{64}$/u.test(id) ? id : guestCitation(id);
+}
+
+// Keep journal keys through internal turn rendering so media withdrawal can find its sources.
+export const turnReads = new WeakSet<Request>();
+
+export function citeItems(items: Record<string, unknown>[]) {
+  return items.map((item) =>
+    Array.isArray(item.eventIds) ? { ...item, eventIds: item.eventIds.map(guestCitation) } : item,
+  );
+}
+
+export function openedEvents<T extends { eventId?: unknown }>(ids: readonly string[], events: T[]) {
+  const known = new Set(events.map((event) => event.eventId));
+  const unknownEventIndexes = ids.flatMap((id, index) =>
+    known.has(citationOf(id)) ? [] : [index],
+  );
+  return { events, ...(unknownEventIndexes.length && { unknown: true, unknownEventIndexes }) };
+}

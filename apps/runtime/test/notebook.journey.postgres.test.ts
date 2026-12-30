@@ -120,6 +120,7 @@ it("keeps what a player perceived and was told, and by whom", {
     };
 
     const kept = await serve("provision", async (world, call) => {
+      const cite = world.expectedCitation;
       const act = async (tool: string, args: Record<string, unknown>) => {
         const { value } = await call(tool, args);
         expect(value.outcome).toMatchObject({ status: "committed" });
@@ -244,10 +245,14 @@ it("keeps what a player perceived and was told, and by whom", {
       await act("shared_talk", { token, personId: corwin.id, text: LONG });
       const [greeting, source] = (await read({ about: corwin.id })).entries.slice(-2);
       expect([greeting.sources, source.sources]).toEqual([undefined, fromCorwin.sources]);
-      expect(
-        await sql(`SELECT payload#>>'{sources,0,saidIn}' FROM clockgrove.events
-          WHERE event_id='${source.eventId}'`),
-      ).toBe(JSON.stringify([greeting.eventId]));
+      const pairs: [string, string][] = JSON.parse(
+        await sql(`SELECT json_agg(json_build_array(event_id, payload#>>'{sources,0,saidIn,0}'))
+          FROM clockgrove.events WHERE jsonb_array_length(payload#>'{sources,0,saidIn}')=1`),
+      );
+      expect(pairs.map(([id, said]) => [cite(id), cite(said)])).toContainEqual([
+        source.eventId,
+        greeting.eventId,
+      ]);
 
       // Her model's words are no answer, so she says her author's line, and how she knows it only when asked.
       const ask = async (text: string) =>
