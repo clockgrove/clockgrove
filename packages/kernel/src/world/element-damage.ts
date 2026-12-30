@@ -9,11 +9,13 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import type { ElementWorld } from "../elements.js";
+import { settlingOrder } from "../structures.js";
 import { withAmounts } from "../visitor/amounts.js";
 import { visitorsOf } from "../visitor/bodies.js";
 import { settleExposure } from "../visitor/damage.js";
 import { visitorDark } from "../visitor/light.js";
 import type { InstalledMap, MobilityState } from "../visitor/possessions.js";
+import { driftingSupports } from "./waters.js";
 
 type RecordOfLoss = Extract<WorldEvent, { type: "structure.damaged" }>["payload"];
 
@@ -59,7 +61,8 @@ export function structuralExposure(
   if (
     !state.structure?.length ||
     !state.elements ||
-    (!state.elements.water.some(([, depth]) => depth === "deep") &&
+    (!state.elements.waters &&
+      !state.elements.water.some(([, depth]) => depth === "deep") &&
       !state.elements.fuels.some(({ id }) => state.elements!.things[id]?.heat === "burning"))
   )
     return { scene };
@@ -127,6 +130,22 @@ export function structuralExposure(
     });
     return true;
   }
+  // Settle flotation before burn-through so a simultaneous fire cannot take
+  // credit for the loss. Shallow water can already lift a loose support.
+  const floating = new Set(
+    driftingSupports(state, policy, (id) => scene.where.get(id)?.floatingAt !== undefined),
+  );
+  if (floating.size) {
+    // A load that is itself afloat cannot fall when its post lifts.
+    const supporting = new Set(
+      state.structure.flatMap((part) => [...part.restsOn, ...part.joinedTo]),
+    );
+    for (const { id } of settlingOrder(state.structure).reverse()) {
+      if (!floating.has(id)) continue;
+      absent.add(id);
+      if (supporting.has(id) && !accept(id, "water")) absent.delete(id);
+    }
+  }
   return {
     scene: {
       ...scene,
@@ -165,6 +184,7 @@ export function structuralExposure(
             at.container ||
             at.holder ||
             isBorne(state, part.id) ||
+            absent.has(part.id) ||
             at.floatingAt !== undefined
           )
             continue;

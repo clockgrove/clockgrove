@@ -53,20 +53,40 @@ An optional `games` list declares up to 16 [games](../../../domain/docs/games.md
   same town from the same pack build. For example, `{kind: "writing", space: "gate", maxLength: 80, keep: 3}`
   designates the listed visitor space `gate` for the three most recent writings from this ending.
   All four fields are required. Only `writing` is supported. Set `maxLength` to 1–280 Unicode code
-  points and `keep` to 1–5, within the [writing limits](../../../../docs/protocols/media-desk.md).
+  points and `keep` to 1–5, within the [writing limits](../../../../docs/protocols/player-media.md).
   The declaration alone publishes nothing. A game can contribute one player's voluntary writing.
 - `needs` lists up to 32 requirements on acts in a begun game. For example,
   `{"when":{"kind":"moved","spaceId":"hall"},"piece":"key","refusal":"You need the brass key."}`
   requires the player to hold the key in their own [hand](holdings.md) from this game or the world.
   Use any act below or `{"kind":"skill","test":"climb","result":"good"}` for a claimed result,
-  even one where the act does not happen. A plain act claims no result. The first missing piece
+  even one where the act does not happen. In living games replace `piece` with one of
+  `"tool":"hammer"` (a directly held object), `"skill":"carving"` (declared know-how),
+  `"emptyHanded":true` (no load, shared lift or hands supporting a way) or `"friend":true`
+  (another player in this game holding something for you, lifting with you or supporting
+  your way). A request alone gives no help. Repeat the rule to require several things.
+  Use words safe for anyone who can see the act. The player's `may.needs` lists blocked
+  choices as `{action, reason}` without naming hidden requirements.
+  The first unmet requirement
   refuses the act privately with `needs-piece` and the author's words. No time or turn passes.
+  In living games, `{"kind":"take","objectId":"coin","containerId":"box"}` covers removing
+  the coin from that box. A `pickup` requirement on the coin also applies. A `use` requirement
+  can name `hit`, `mend`, `tear`, `feed`, `bind` or `lead` with the affected `targetId`, regardless
+  of tool. A `strike` requirement also applies to a hit. A referee's mark counts as a strike
+  and a find checks every sense in the `found` rule's actions, including `smell` and `taste`.
+  If none is listed, the find uses `discoverBy`. A physical hit alone makes a strike need
+  usable. The build checks physical needs again after fact proposals.
+  Declare a matching discovery, standing sound for listening, or light for lighting and
+  extinguishing. The pack checks targets and tools before play.
 - `tests` lists the game's [tests of skill](#tests-of-skill-in-a-game), at most 32.
 - `givingUp` and `agreeing` are optional `{name, says, result?, others?, world?}` for the endings every game has.
 
 A delivery to a room needs a movable thing. Combine `player-holds` and `player-in` with `all`
 to require arrival with it in hand. A standalone possession point may precede a permanent
 deposit. The route report can show an optional point as unattainable.
+
+For an `acted` point, a named load must be movable and permitted for that action.
+`fasten` and `unfasten` need a declared fastening on the named thing or passage.
+A braced way can also be forced, and a tool can pry a thing that permits that use.
 
 A condition, at most 128 in a game, is one of:
 
@@ -79,15 +99,15 @@ A condition, at most 128 in a game, is one of:
 | `player-in` | `space` | the player is there |
 | `player-holds` | `thing` | the player has it in hand |
 | `player-holds-piece` | `piece` | the player holds that [piece](holdings.md) unseen |
-| `sensed` | `thing` or `sound` | this player discovered the thing by touch or listening, or heard the standing sound on listen |
-| `sound-stopped`, `sound-returned` | `sound` | the change reached this listener, whoever caused it |
-| `dropped` | `thing`, optional `space` | the player dropped it here, or anywhere if omitted |
-| `acted` | `act`, optional `thing` | the player performed this verb, even without a state change. Use the target for strike or pry, the carried object for drop or pickup |
+| `sensed` | `thing` or `sound` | the player found, recognized or examined the thing, saw it individually on arrival, or heard the sound on arrival or by listening |
+| `sound-stopped`, `sound-returned` | `sound` | the player stopped the sound at its source, or heard it return, respectively |
+| `dropped` | `thing`, optional `space` | the player dropped it alone or with fellow bearers, here or anywhere if omitted |
+| `acted` | `act`, optional `thing` | the player performed this verb, even without a state change. Name the resolved target or local exit for force or pry, the way for brace, the barred thing for bar, or the load for lift or drop. A pry tool also counts as force when forcing a fastening |
 | `earned` | `point` | the player earned this earlier point in this game. Combine with `all` or `any` for a subset. Points dependent on skill claims cannot gate a win |
 | `score` | `atLeast` | the player has that score in this game |
 | `elapsed` | `ms` | the game, or for one that starts with the world the world, has run that long in world time |
 | `chosen` | `phase`, `option?`, `who?` | that [sealed round](../../../domain/docs/sealed-rounds.md) last chose this option; with `who: "another"`, that another player won it |
-| `tried` | `test`, `result` | the player's client claimed that result for the act just done; only for `points` |
+| `tried` | `test`, `result` | the player got this result, including fair for a plain act by hand, sealed order or standing instruction. Only for `points` |
 | `all`, `any` | `of`, a list | every one, or some one, holds |
 | `not` | `of`, one | it does not hold |
 

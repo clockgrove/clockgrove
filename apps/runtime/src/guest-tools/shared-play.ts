@@ -15,7 +15,7 @@ import { type GuestTurn, guestTurns } from "../turn-radio.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../world-mcp-reads.js";
 import { accepted, ClaimCheckFailed, parsed, requestRefused, SharedRefusal } from "./accepted.js";
 import { broughtWords, erasable, withheldWords, withoutPlayed } from "./erased-words.js";
-import type { GuestLook } from "./family.js";
+import type { GuestCommand, GuestLook } from "./family.js";
 import {
   guestCommands,
   guestFamilies,
@@ -43,6 +43,7 @@ import { namedPersona } from "./recipient.js";
 import { defineGuestTool, type GuestTool, type GuestToolContext } from "./registry.js";
 import {
   appOnly,
+  FILE_WORDS,
   type Fields,
   KEY_REUSED,
   KEYED,
@@ -183,7 +184,11 @@ export interface Claim {
   keep(
     bytes: string,
     listener?: string,
-    as?: { readonly cleared?: boolean; readonly replaces?: string | undefined },
+    as?: {
+      readonly type?: string;
+      readonly cleared?: boolean;
+      readonly replaces?: string | undefined;
+    },
   ): Promise<{ readonly bytes: string; readonly listener?: string | undefined }>;
   /** Called just before observing: throws `Superseded` unless this call still holds the claim. */
   held(): Promise<void>;
@@ -534,7 +539,10 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         payload: { schemaVersion: 1, ...payload },
       }),
     });
-    const claimed = (await claim?.keep(bytes, listener, outran)) ?? { bytes, listener };
+    const claimed = (await claim?.keep(bytes, listener, { ...outran, type })) ?? {
+      bytes,
+      listener,
+    };
     const outcome = await submit(token, claimed.bytes, claimed.listener, ticket);
     if (outcome.code === "world_command_conflict" && outran.attempt < COMMAND_ATTEMPTS)
       return command(token, scope, kind, payload, listener, ticket, claim, {
@@ -551,7 +559,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       withheldBytes(bytes) &&
       !guestCommands.get(type)?.erasable?.(outcome)
     )
-      await claim.keep(bytes, listener, { cleared: true });
+      await claim.keep(bytes, listener, { cleared: true, type });
     return outcome;
   }
 
@@ -709,8 +717,18 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
 
   /** A kept first answer: the tool's result, or the refusal it answered with. */
   async function replay(token: string, answer: string): Promise<Fields> {
-    const { result = {}, refusal } = JSON.parse(answer) as { result?: Fields; refusal?: Fields };
+    const {
+      result: original = {},
+      refusal,
+      refresh,
+    } = JSON.parse(answer) as { result?: Fields; refusal?: Fields; refresh?: string };
+    let result = original;
     if (refusal !== undefined) throw new SharedRefusal(refusal);
+    if (refresh) {
+      const outcome = await submit(token, refresh);
+      if (outcome.status === "committed")
+        result = { ...original, outcome: { ...message(original.outcome), ...outcome } };
+    }
     const eventIds = erasable(result).flatMap((item) =>
       Array.isArray(item.eventIds) ? item.eventIds.map(String) : [],
     );
@@ -764,6 +782,12 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
             scope,
           })
         : required("games", GUEST_ACTIONS, token, { key, request, ...fields });
+    // Refresh only the original receipt without consuming another look or any new messages.
+    let refresh: { bytes: string; needed: NonNullable<GuestCommand["refreshReceipt"]> } | undefined;
+    const remember = (type: unknown, bytes: string) => {
+      const needed = guestCommands.get(String(type))?.refreshReceipt;
+      refresh = needed && bytes ? { bytes, needed } : undefined;
+    };
     const settled = async (state: Fields): Promise<Fields> => {
       if (state.state === "running") state = await step({ step: "wait" });
       if (state.state === "reused") throw new SharedRefusal(KEY_REUSED);
@@ -778,7 +802,11 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       const kept = JSON.stringify(
         result === undefined
           ? { refusal }
-          : { result: broughtWords(result, (item) => String(withheldWords(item))) },
+          : {
+              result: broughtWords(result, (item) => String(withheldWords(item))),
+              ...(refresh &&
+                refresh.needed(message(result.outcome) ?? {}) && { refresh: refresh.bytes }),
+            },
       );
       const state = await step({ step: "answer", answer: kept });
       // This call's own answer is whole; only what is kept of it leaves the words out.
@@ -802,6 +830,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       if (typeof claimed.bytes === "string") {
         const listener = typeof claimed.listener === "string" ? claimed.listener : undefined;
         const sent = message(decodeCanonicalNode(message(JSON.parse(claimed.bytes))?.command));
+        remember(sent?.type, claimed.bytes);
         const scope = await scopeOf(token);
         const outcome = await submit(token, claimed.bytes, listener);
         result = await observed(
@@ -817,7 +846,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       } else
         result = await run({
           operation: String(claimed.operation),
-          async keep(bytes, listener, { cleared = false, replaces } = {}) {
+          async keep(bytes, listener, { type, cleared = false, replaces } = {}) {
             // Text not yet cleared is never kept: an empty marker stands in. Sensitive-looking
             // text is never kept, cleared or not.
             const withheld = cleared ? holdsSensitiveText(bytes) : withheldBytes(bytes);
@@ -829,6 +858,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
               ...(replaces !== undefined && { replaces }),
             });
             if (row.state !== "run") throw new Superseded(row);
+            remember(type, withheld ? "" : typeof row.bytes === "string" ? row.bytes : bytes);
             return {
               bytes: typeof row.bytes === "string" && row.bytes !== "" ? row.bytes : bytes,
               listener: typeof row.listener === "string" ? row.listener : undefined,
@@ -974,8 +1004,9 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
     opens = false,
     turns = false,
   } = spec;
-  const description = keyed ? `${spec.description}${KEYED}` : spec.description;
   const played = spec.act ?? (keyed && name.startsWith("shared_"));
+  const description =
+    spec.description + (keyed ? KEYED : "") + (played && !opens ? FILE_WORDS : "");
   const extra = {
     ...(played && { ticket }),
     ...((opens || turns) && { presents }),
@@ -1134,6 +1165,8 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             // locally or replay a saved answer without otherwise checking it.
             if (
               typeof given.token === "string" &&
+              // This tool always authorizes its read and must not spend its wait in a catch-up retry.
+              name !== "play_view_perceptions" &&
               !((name === "play_join" || name === "enter_world") && given.invitation !== undefined)
             ) {
               try {
@@ -1230,6 +1263,11 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             if (
               typeof token === "string" &&
               (name === "play_join" || name === "enter_world") &&
+              // A valid invitation can reach visitor.join and fail there. Restoring
+              // an earlier removal must not mask the reason this join failed.
+              refusal.error !== "sensitive-text" &&
+              refusal.error !== "world-full" &&
+              refusal.error !== "name-taken" &&
               refusal.error !== "player-removed"
             ) {
               try {

@@ -227,6 +227,92 @@ it.each([
   });
 });
 
+it("rejects meal relief without a possible meal", async () => {
+  const tiredness = { limit: 2, restMs: 10000, easeOnEat: true };
+  const pack = await source(
+    {
+      ...policy,
+      tiredness,
+      playerNeeds: {},
+      entities: [{ id: "beacon.larder", name: "Larder", description: "Food." }],
+      mobility: {
+        archetypes: [{ id: "beacon.larder-kind", mobility: "world" }],
+        acceptsGifts: [],
+        bindings: [
+          {
+            policyId: "public",
+            policyVersion: "1",
+            scopeType: "world",
+            scopeId: "unit.visitors",
+            rules: { pickup: "allow", moveWithinSpace: "allow" },
+          },
+        ],
+      },
+    },
+    true,
+    true,
+  );
+  const bytes = await readFile(
+    new URL("../../../worlds/fixture/resources/archetypes/larder.json", import.meta.url),
+  );
+  pack.resources["larder.json"] = bytes;
+  pack.manifest.archetypes[0]!.sha256 = await ports.sha256(bytes);
+  const components = [{ type: "clockgrove.resource", version: 1 }];
+  expect(
+    await validateWorldPack({ ...pack, manifest: { ...pack.manifest, components } }, ports),
+  ).toMatchObject({ ok: true });
+  const anchored = encodeResource({
+    ...policy,
+    tiredness,
+    playerNeeds: {},
+    entities: [{ id: "beacon.larder", name: "Larder", description: "Food." }],
+  });
+  pack.resources["visitors.json"] = anchored;
+  pack.manifest.policies[0]!.sha256 = await ports.sha256(anchored);
+  expect(
+    await validateWorldPack({ ...pack, manifest: { ...pack.manifest, components } }, ports),
+  ).toMatchObject({
+    ok: false,
+    error: { code: "INVALID_POLICY", path: "manifest.policies[0].tiredness.easeOnEat" },
+  });
+  for (const needs of [{}, { playerNeeds: {} }]) {
+    expect(
+      await validateWorldPack(await source({ ...policy, ...needs, tiredness }, false, true), ports),
+    ).toMatchObject({
+      ok: false,
+      error: { code: "INVALID_POLICY", path: "manifest.policies[0].tiredness.easeOnEat" },
+    });
+  }
+});
+
+it("checks practice against timed acts and concrete actions including wait", async () => {
+  const id = "beacon.larder";
+  const check = async (act: string) =>
+    validateWorldPack(
+      await source(
+        {
+          ...policy,
+          entities: [{ id, name: "Larder", description: "Food." }],
+          knowHow: [
+            {
+              id: "care",
+              name: "first aid",
+              opens: [{ use: "open", targetId: id }],
+              workedOutBy: { kind: "act", act },
+            },
+          ],
+        },
+        true,
+      ),
+      { ...ports, visitorActKinds: ["move", "care"] },
+    );
+  for (const act of ["move", "eat", "wait"]) expect((await check(act)).ok).toBe(true);
+  expect(await check("waait")).toMatchObject({
+    ok: false,
+    error: { code: "INVALID_POLICY", path: "manifest.policies[0].knowHow[0].workedOutBy.act" },
+  });
+});
+
 it("leaves player needs absent even with resident wellbeing", async () => {
   expect(parseVisitorPolicy(policy)).toStrictEqual(policy);
   expect((await validateWorldPack(await source(policy, false, true), ports)).ok).toBe(true);

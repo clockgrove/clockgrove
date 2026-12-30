@@ -414,7 +414,12 @@ export function decideOrder(
   };
   const first = busy ?? (start > now ? "talking with someone" : undefined);
   const when = first === undefined ? "sets out" : `is ${first}, and will set out after that,`;
-  return { ok: true, order, says: `${who} ${when} for ${placeName(policy, placeId)}.` } as const;
+  const purpose = task.kind === "tell" ? " to whisper your message" : "";
+  return {
+    ok: true,
+    order,
+    says: `${who} ${when} for ${placeName(policy, placeId)}${purpose}.`,
+  } as const;
 }
 
 const placeName = ({ spaces }: VisitorMap, id: string) => {
@@ -443,7 +448,7 @@ function taskWords(policy: VisitorMap, order: WorldOrder, asker?: Knower): strin
     case "take":
       return `fetch ${what} from ${at}`;
     case "tell":
-      return `say something to ${what} in ${at}`;
+      return asker ? `say something to ${what} in ${at}` : `whisper a message to ${what} in ${at}`;
   }
 }
 
@@ -457,8 +462,10 @@ export function orderReport(policy: VisitorMap, order: WorldOrder): string {
   const who = personName(policy, order.characterId);
   if (secondHand(order)) {
     const runner = personName(policy, order.carrierId);
+    // The giver knows what was asked. The runner supplies only the outcome.
+    const confirmation = order.task.kind === "tell" ? " Your message was whispered." : "";
     return result === "done"
-      ? `${runner} brings word that ${thingName(policy, order.characterId)} did as you asked.`
+      ? `${runner} brings word that ${thingName(policy, order.characterId)} did as you asked.${confirmation}`
       : `${runner} brings word that ${thingName(policy, order.characterId)} did not do as you asked, and does not know why.`;
   }
   const what = calledIn(policy, order.task);
@@ -470,7 +477,7 @@ export function orderReport(policy: VisitorMap, order: WorldOrder): string {
         if (order.task.kind === "find") return `${what} is in ${at}`;
         return order.task.kind === "take"
           ? `they brought ${what} from ${at}`
-          : `they told ${what} in ${at}`;
+          : `they whispered to ${what} in ${at}`;
       case "missing":
         return `${what} was not to be found in ${at}`;
       case "too-dark":

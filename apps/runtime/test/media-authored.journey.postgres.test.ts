@@ -3,7 +3,7 @@
 // test-claim: A guest who views or plays a thing whose author gave its file gets all its words and the picture or sound
 //  itself over /mcp, in the shared space and a private world; nobody gets the file or a sign of it before, or without
 //  that player's own credential.
-// Issue 2227. Real dev:world (PostgreSQL, workerd, HTTP and /mcp) and the real media desk's server on loopback, its files in memory.
+// Issue 2227. Real dev:world (PostgreSQL, workerd, HTTP and /mcp) and the real world's server on loopback, its files in memory.
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
@@ -153,7 +153,7 @@ it("gives the author's picture or sound with its words to whoever viewed or play
     expect(dis.media).toEqual(shown.media);
     expect(carried).toEqual(photo);
 
-    // With the desk away, all the words, why, and the id a client with the files plays.
+    // With the world away, all the words, why, and the id a client with the files plays.
     open = false;
     expect((await tool("shared_play", { ...view, key: "view-2" })).media).toEqual({
       ...picture,

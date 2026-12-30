@@ -2,20 +2,25 @@ import { Buffer } from "node:buffer";
 import { bandText, decodeAnswer } from "@clockgrove/client";
 import {
   type ClientPresents,
+  DEFAULT_READER,
   MAX_SHOWN_BYTES,
   MEDIA_REFUSAL_SENTENCES,
   type MediaKind,
   mediaEntitlements,
+  mediaProviderRefusal,
   paintingKey,
   paintingScene,
 } from "@clockgrove/contracts";
-import { readCapped } from "./media-desk.js";
+import { broughtObjectId } from "@clockgrove/kernel";
+import { readCapped } from "./player-media.js";
 import type { RuntimeScope } from "./types.js";
-import type { MediaRequest, Outcome, worldMediaStore } from "./world-media-store.js";
+import type { MediaRequest, Outcome, ShelfPrivacy, worldMediaStore } from "./world-media-store.js";
 
 /** Trusted settings only. Files are the relative assets referenced by the author's look and sound set. */
 export interface WorldMediaSettings {
   digest?: string;
+  shipped?: { digest: string; painter: string };
+  shippedOnly?: boolean;
   pictureLookDigest?: string;
   thingIds?: readonly string[];
   look?: object;
@@ -31,6 +36,7 @@ export interface PaidJob {
 }
 
 export interface WorldMedia {
+  assets?: { get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null> };
   dispatch?(job: PaidJob): Promise<{ result: Outcome; failure?: string }>;
   retain(job: Promise<unknown>): void;
   settings: WorldMediaSettings;
@@ -67,12 +73,16 @@ type Turn = {
   bandHistory?(): Pick<Turn, "before" | "seen"> | undefined;
   door?: boolean;
   radio?: object;
+  sourceEvents?: readonly string[];
   board?: object;
   memory?: object;
   clip?: string;
   pending?(id: string): void;
-  story(): Promise<readonly object[] | undefined>;
+  story(): Promise<
+    readonly object[] | { moments: readonly object[]; sourceEvents: readonly string[] } | undefined
+  >;
   privateGame?: boolean;
+  shelfPrivacy?: ShelfPrivacy;
   automatic: boolean;
 };
 
@@ -87,7 +97,7 @@ export function availableMedia(factory: WorldMedia | undefined, grant: Grant) {
     if (!gate(form, grant).allowed) return false;
     if (form === "sound") return look && "sounds" in look;
     if (form === "radio") return paid && look && "radio" in look;
-    return form === "pictures" || !!paid;
+    return form === "pictures" || (form === "painting" && !!factory.settings.shipped) || !!paid;
   });
 }
 
@@ -101,13 +111,14 @@ function unpack(frame: Uint8Array, audio: boolean, clip: boolean, painting = fal
   const bytes = frame.subarray(end + 1);
   const spentMicrousd =
     typeof header.spentMicrousd === "number" ? header.spentMicrousd : ("unknown" as const);
+  const providerRefusal = mediaProviderRefusal(header.providerRefusal);
   const panels = header.panels;
   let content: ReturnType<typeof blocksFor>;
   if (!audio && Array.isArray(panels)) {
     if (panels.length < 3 || panels.length > 6) throw new Error("Invalid strip size");
     // A refused panel has a valid bill but no verified strip to keep.
     const refused = panels.find((panel) => panel.why);
-    if (refused) return { spentMicrousd, why: refused.why, content: undefined };
+    if (refused) return { spentMicrousd, providerRefusal, why: refused.why, content: undefined };
     let offset = 0;
     content = panels.flatMap((panel) => {
       const length = panel.length;
@@ -122,6 +133,10 @@ function unpack(frame: Uint8Array, audio: boolean, clip: boolean, painting = fal
   } else content = blocksFor(header, bytes, audio, clip, painting);
   return {
     spentMicrousd,
+    providerRefusal,
+    reader: header.reader,
+    qualifiedReader: header.qualifiedReader,
+    checkFailure: header.checkFailure ?? header.why,
     painted: header.painted === true,
     why: header.why ?? header.error,
     content,
@@ -186,16 +201,25 @@ function blocksFor(
     : undefined;
 }
 
+export function qualifiedInput(input: string, qualifiedReader?: string) {
+  return qualifiedReader ? JSON.stringify({ ...JSON.parse(input), qualifiedReader }) + "\n" : input;
+}
+
+// Suggest one warm local clip deadline before asking again. No command is queued.
+export const mediaRetrySeconds = 5;
+
 export async function mediaBill(
   response: Response,
   audio: boolean,
   clip: boolean,
   acknowledge: boolean,
   failed: (why: string) => void,
+  painting = false,
 ) {
-  if (response.status === 503 || response.status === 402) {
-    failed(response.status === 503 ? "The world is busy." : MEDIA_REFUSAL_SENTENCES.budget_spent);
-    return { spentMicrousd: 0 };
+  if (response.status === 503) return { spentMicrousd: 0, rejection: "busy" as const };
+  if (response.status === 402) {
+    failed(MEDIA_REFUSAL_SENTENCES.budget_spent);
+    return { spentMicrousd: 0, rejection: "budget" as const };
   }
   if (!response.ok) throw new Error("Media command failed");
   // Same maximum frame as the local runner and container.
@@ -205,14 +229,71 @@ export async function mediaBill(
     return { spentMicrousd: 0 };
   }
   if (!frame) throw new Error("Incomplete command");
-  const { content, spentMicrousd, why } = unpack(frame, audio, clip);
+  const {
+    content,
+    spentMicrousd,
+    why,
+    painted,
+    reader,
+    qualifiedReader,
+    checkFailure,
+    providerRefusal,
+  } = unpack(frame, audio, clip);
+  if (why === "busy") return { spentMicrousd, rejection: "busy" as const };
+  const qualification = { reader, qualifiedReader, checkFailure, providerRefusal };
+  if (painting && (!painted || !content || why)) {
+    if (!providerRefusal && why === "budget" && spentMicrousd === 0)
+      return { ...qualification, spentMicrousd, rejection: "budget" as const };
+    failed("The world couldn't verify the result.");
+    return {
+      spentMicrousd,
+      ...qualification,
+      rejection: "verification" as const,
+      ...((!why || providerRefusal) && content && !painted && { drawing: frame }),
+    };
+  }
   if (why === "budget") failed(MEDIA_REFUSAL_SENTENCES.budget_spent);
   else if (why) failed("The world couldn't verify the result.");
-  return { spentMicrousd, ...(content && !why && { frame }) };
+  return { ...qualification, spentMicrousd, ...(content && !why && { frame }) };
 }
+const paintingPending = "The world is still painting this scene. Look again to see it.";
 const foregroundMs = 2000;
+// Cold command bound for a free draw or clip, including a fallback drawing.
+const freeCommandMs = 10_000;
 // Match the factory wire value. In-process answers can include absent fields set to undefined.
 const pictureAnswer = (value: object) => decodeAnswer(JSON.parse(JSON.stringify(value)));
+
+/** Author artwork is independent of shelf privacy. Never accept a link or a holder from the manifest. */
+export async function shippedPainting(factory: WorldMedia, answer: object, grant: Turn["grant"]) {
+  const { shipped, pictureLookDigest, thingIds } = factory.settings;
+  const assets = factory.assets;
+  if (!shipped || !pictureLookDigest || !assets || !gate("painting", await grant()).allowed) return;
+  const view = pictureAnswer(answer);
+  const scene = paintingScene(view, thingIds, "shipped");
+  if (!scene) return;
+  const key = await paintingKey(scene, pictureLookDigest, shipped.painter);
+  async function checked(digest: string, suffix = "") {
+    if (!/^[a-f0-9]{64}$/u.test(digest)) throw new Error("Invalid scene digest");
+    const file = await assets?.get("scenes/" + digest + suffix);
+    if (!file) throw new Error("Missing shipped scene asset");
+    const bytes = await file.arrayBuffer();
+    if (Buffer.from(await crypto.subtle.digest("SHA-256", bytes)).toString("hex") !== digest)
+      throw new Error("Wrong shipped scene digest");
+    return new Uint8Array(bytes);
+  }
+  const manifest = JSON.parse(new TextDecoder().decode(await checked(shipped.digest, ".json")));
+  const entry = manifest[key];
+  if (!entry) return;
+  const blocks = blocksFor(
+    { ...entry, painted: true },
+    await checked(entry.sha256),
+    false,
+    false,
+    true,
+  );
+  if (!blocks || !gate("painting", await grant()).allowed) return [text("Painting unavailable.")];
+  return [...blocks, text("Band description: " + bandText(view))];
+}
 
 async function render(
   factory: WorldMedia,
@@ -220,6 +301,7 @@ async function render(
   form: Form,
   controller: AbortController,
   painted?: () => void,
+  collectedFailure?: () => void,
 ) {
   const { signal } = controller;
   const missing = (why = "It isn't available just now.") => [
@@ -229,46 +311,74 @@ async function render(
   if (!entitlement.allowed) return missing(MEDIA_REFUSAL_SENTENCES[entitlement.reason]);
   const { scope, holder, automatic, presents, answer } = turn;
   const { look, set, files, paid } = factory.settings;
+  if (factory.settings.shippedOnly) return missing();
   if (form === "radio" && (!look || !("radio" in look)))
     return missing("This world has radio off.");
   if (form === "sound" && (!look || !("sounds" in look)))
     return missing("This world has sound clips off.");
   const audio = form === "sound" || form === "radio";
+  const busy = () =>
+    missing(
+      audio
+        ? `The world is busy. Try again in ${mediaRetrySeconds} seconds.`
+        : "The world is busy.",
+    );
   const free = form === "pictures" || form === "sound";
   const show = presents === "both" || presents === (audio ? "sound" : "pictures");
   if (!free && !show && !turn.clip) return missing(MEDIA_REFUSAL_SENTENCES.client_cannot);
   if (form === "painting" && "light" in answer && answer.light === "dark")
     return missing("It is dark.");
-  const moments = form === "strip" ? await turn.story() : undefined;
+  const page = form === "strip" ? await turn.story() : undefined;
+  const moments = page && "moments" in page ? page.moments : page;
+  const sourceEvents =
+    form === "radio"
+      ? turn.sourceEvents
+      : page && "sourceEvents" in page
+        ? page.sourceEvents
+        : undefined;
   if (form === "strip" && (!moments || moments.length < 3))
     return missing("A strip needs at least three moments you perceived.");
   const verb = audio ? "sound" : free ? "draw" : "paint";
+  const sources = new Set(turn.shelfPrivacy?.things);
   const input =
-    JSON.stringify({
-      look,
-      files,
-      ...(form === "radio" && { set }),
-      digest: factory.settings.digest,
-      ...(audio ? { kind: free ? "clip" : "play" } : { format: "png" }),
-      ...(turn.board ??
-        (turn.memory
-          ? { kind: "memory", memory: turn.memory }
-          : moments
-            ? turn.privateGame
-              ? { panels: moments }
-              : { chain: { world: scope.worldId, visitor: holder, moments } }
-            : form === "radio" && turn.radio
-              ? turn.radio
-              : { answer, ...(!audio && { before: turn.before }) })),
-      ...(audio && turn.door && { door: true }),
-      ...(!turn.privateGame &&
-        (form === "painting" || form === "pictures") &&
-        !turn.board && { living: true }),
-      ...(!free && paid && { making: paid.making, limitMicrousd: paid.limitMicrousd }),
-    }) + "\n";
+    JSON.stringify(
+      {
+        look,
+        files,
+        ...(form === "radio" && { set }),
+        digest: factory.settings.digest,
+        ...(audio ? { kind: free ? "clip" : "play" } : { format: "png" }),
+        ...(turn.board ??
+          (turn.memory
+            ? { kind: "memory", memory: turn.memory }
+            : moments
+              ? turn.privateGame
+                ? { panels: moments }
+                : { chain: { world: scope.worldId, visitor: holder, moments } }
+              : form === "radio" && turn.radio
+                ? turn.radio
+                : { answer, ...(!audio && { before: turn.before }) })),
+        ...(audio && turn.door && { door: true }),
+        ...(!turn.privateGame &&
+          (form === "painting" || form === "pictures") &&
+          !turn.board && { living: true }),
+        ...(!free && paid && { making: paid.making, limitMicrousd: paid.limitMicrousd }),
+      },
+      free
+        ? undefined
+        : (key, value: unknown) => {
+            // Replays and strip panels may predate the current view. A game play
+            // names its upload directly, while a view uses the placed object's ID.
+            if (typeof value === "string") {
+              if (key === "mediaId") sources.add(broughtObjectId(value));
+              else if (/^brought\.[a-f0-9]{32}$/u.test(value)) sources.add(value);
+            }
+            return value;
+          },
+    ) + "\n";
   let failure: string | undefined;
-  async function run() {
-    if (signal.aborted) return { spentMicrousd: 0 };
+  async function run(qualifiedReader?: string) {
+    if (free && signal.aborted) return { spentMicrousd: 0 };
     // The direct private binding acknowledges a free job before cold startup.
     const acknowledge = free && !!turn.privateGame && !factory.dispatch;
     const admission = acknowledge ? setTimeout(() => controller.abort(), foregroundMs) : undefined;
@@ -276,7 +386,7 @@ async function render(
     try {
       response = await factory.service.fetch("https://factory/" + verb, {
         method: "POST",
-        body: input,
+        body: qualifiedInput(input, qualifiedReader),
         ...(free && { signal }),
         ...(acknowledge && { headers: { Prefer: "respond-async" } }),
       });
@@ -287,39 +397,60 @@ async function render(
       failure = discarded;
       return { spentMicrousd: 0 };
     }
-    return mediaBill(response, audio, form === "sound", acknowledge, (why) => {
-      failure = why;
-    });
+    return mediaBill(
+      response,
+      audio,
+      form === "sound",
+      acknowledge,
+      (why) => {
+        failure = why;
+      },
+      form === "painting",
+    );
   }
-  let kept = false;
   let frame: Uint8Array | undefined;
   const allowed = async () =>
     !signal.aborted && gate(turn.memory ? "sound" : form, await turn.grant()).allowed;
   if (free) {
-    frame = (await run()).frame;
+    const bill = await run();
+    if ("rejection" in bill && bill.rejection === "busy") return busy();
+    frame = "frame" in bill ? bill.frame : undefined;
     if (frame && !(await allowed())) return missing();
   } else {
     if (!paid) return missing("This world has paid media off.");
-    const scene =
-      form === "painting"
-        ? paintingScene(pictureAnswer(answer), factory.settings.thingIds)
-        : undefined;
+    const view = form === "painting" ? pictureAnswer(answer) : undefined;
+    const scene = view && paintingScene(view, factory.settings.thingIds);
+    if (form === "painting" && (!scene || automatic)) return missing();
+    const privacy = turn.shelfPrivacy ?? { personal: false, personas: [], things: [] };
+    const things = [...sources];
+    const personal =
+      things.length > 0 ||
+      privacy.personal ||
+      !!scene?.people.some((person) => person.kind === "visitor");
     const model = "painter" in paid.making ? (paid.making.painter as { model: string }).model : "";
-    const identity = scene
-      ? await paintingKey(scene, factory.settings.pictureLookDigest ?? "", model)
-      : input;
-    const moment =
-      turn.clip ??
-      Buffer.from(
-        await crypto.subtle.digest(
-          "SHA-256",
-          new TextEncoder().encode(
-            JSON.stringify([scope.timelineId, scope.spaceId, form, identity]),
+    const readerModel =
+      (paid.making as { reader?: { model?: string } }).reader?.model ?? DEFAULT_READER;
+    const moment = scene
+      ? await paintingKey(
+          scene,
+          factory.settings.pictureLookDigest ?? "",
+          model,
+          undefined,
+          personal ? { worldId: scope.worldId, holder } : undefined,
+        )
+      : (turn.clip ??
+        Buffer.from(
+          await crypto.subtle.digest(
+            "SHA-256",
+            new TextEncoder().encode(
+              JSON.stringify([scope.timelineId, scope.spaceId, form, input]),
+            ),
           ),
-        ),
-      ).toString("hex");
+        ).toString("hex"));
     const request: PaidJob["request"] = {
       holder,
+      ...(scene ? { shelf: { ...privacy, things, personal, scene, readerModel } } : { things }),
+      ...(sourceEvents && { sourceEvents }),
       // A radio collection id must never collect a hearing under the voice grant.
       moment: turn.memory ? "memory:" + moment : moment,
       medium: audio ? "sound" : "picture",
@@ -333,30 +464,45 @@ async function render(
     let result: Outcome;
     if (factory.dispatch) {
       if (!(await allowed())) return missing();
-      pending();
+      if (!turn.clip) pending();
       ({ result, failure } = await factory.dispatch({ scope, request, input }));
       if ("frame" in result && !(await allowed())) return missing();
     } else {
-      result = await factory.store(scope)({ ...request, allowed }, async () => {
+      result = await factory.store(scope)({ ...request, allowed }, async (_, qualifiedReader) => {
         pending();
-        return run();
+        return run(qualifiedReader);
       });
     }
-    if (result.status === "failed") return missing(failure ?? "The job failed.");
+    if (result.status === "busy") return busy();
+    if (result.status === "paused") {
+      if (scene) collectedFailure?.();
+      return missing();
+    }
+    if (result.status === "failed") {
+      if (!scene || (!result.attempt && failure)) return missing(failure ?? "The job failed.");
+      if (!(await allowed())) return missing();
+      // The factory can finish long after the caller got the pending response.
+      if (result.attempt && !(await factory.store(scope).tellFailure(result.attempt, holder)))
+        return missing();
+      const notice = missing(
+        failure ?? (result.lost ? "The job failed." : "The world couldn't verify the result."),
+      );
+      if (result.drawing && (await allowed()))
+        return [...notice, ...(unpack(result.drawing, false, false).content ?? [])];
+      if (!result.attempt && !result.lost && !turn.privateGame) collectedFailure?.();
+      return notice;
+    }
     if (result.status === "spent") return missing(MEDIA_REFUSAL_SENTENCES.budget_spent);
     if (result.status === "superseded") return missing("A newer request took its place.");
     if (result.status === "pending") {
+      if (scene) return [text(paintingPending)];
       if (turn.clip) turn.pending?.(moment);
       return missing("The world is still making it.");
     }
     if (result.status === "attempted") return missing("This job was already attempted.");
-    kept = result.status === "kept";
     if ("frame" in result) frame = result.frame;
   }
   const result = frame ? unpack(frame, audio, form === "sound", form === "painting") : undefined;
-  // The paid attempt belongs to the scene. Its fallback drawing belongs to one turn.
-  if (kept && form === "painting" && !turn.privateGame && result && !result.painted)
-    return render(factory, turn, "pictures", controller);
   const content = result?.content;
   if (form === "painting" && result?.painted && content) painted?.();
   if (!content) return missing(failure);
@@ -443,7 +589,11 @@ export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "
     for (const form of forms) {
       const free = form === "pictures" || form === "sound";
       const missing = [
-        text(labels[form] + " unavailable. " + (free ? discarded : "The world took too long.")),
+        text(
+          form === "painting"
+            ? paintingPending
+            : labels[form] + " unavailable. " + (free ? discarded : "The world took too long."),
+        ),
       ];
       if (controller.signal.aborted) {
         content.push(
@@ -455,8 +605,9 @@ export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "
       }
       // Free results have no shelf. Allow cold starts up to the cold command bound
       // (10 s total per form), even if the host never signals readiness. Paid jobs are collectible.
-      timer = setTimeout(() => controller.abort(), free ? 10_000 : foregroundMs);
+      timer = setTimeout(() => controller.abort(), free ? freeCommandMs : foregroundMs);
       let painted = false;
+      let drawFallback = false;
       const running = render(
         factory,
         {
@@ -469,6 +620,9 @@ export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "
         controller,
         () => {
           painted = true;
+        },
+        () => {
+          drawFallback = true;
         },
       ).catch(() => [text(labels[form] + " unavailable. The job failed.")]);
       // Keep the bill and verified frame even when the response has already gone out.
@@ -488,7 +642,19 @@ export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "
         );
         return { content, clip };
       }
-      if (painted && !controller.signal.aborted) {
+      if (drawFallback && !controller.signal.aborted) {
+        // Never store a failed command's turn-specific drawing on a shared row.
+        const freeDraw = new AbortController();
+        timer = setTimeout(() => freeDraw.abort(), freeCommandMs);
+        const fallback = await Promise.race([
+          render(factory, turn, "pictures", freeDraw).catch(() => []),
+          new Promise<[]>((resolve) =>
+            freeDraw.signal.addEventListener("abort", () => resolve([])),
+          ),
+        ]);
+        content.push(...result);
+        if (fallback.some((block) => block.type === "image")) content.push(...fallback);
+      } else if (painted && !controller.signal.aborted) {
         const band = await turnBand(factory, turn);
         if (!band) return { content: [text("Painting unavailable.")] };
         content.push(...result, ...band);

@@ -145,7 +145,7 @@ by a public operand. It checks, in order:
    whose `needsLight` is false, plays in the dark.
 
 Success returns the canonical object ID, the kind, the transcript or description
-as `text`, and the `assetId` when declared. For a brought thing it returns the desk
+as `text`, and the `assetId` when declared. For a brought thing it returns the media
 item as `mediaId` instead, and no words. `mediaModality` gives `sound` for a
 recording and `sight` for a photograph or film. Characters perceive a recorded
 `visitor.media` event through `perceiveVisitorUse` with that `type` and

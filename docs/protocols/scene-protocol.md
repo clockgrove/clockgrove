@@ -717,6 +717,13 @@ Recorded `why` decisions distinguish `selectionTier: "policy"` from `reflex` and
 
 [word-budget]: # (94)
 
+### Resident beliefs
+
+`WorldClient.inspectResidentBeliefs(credential, request, signal)` posts version 1, the four scope
+IDs and `actorId` to `/v1/runtime/residents/beliefs`. This [audited owner read](resident-history.md#owner-inspection)
+requires `runtime:world-inspect` and `private_cognition`. It returns current beliefs, evidence and
+regard for recognized players. These details stay out of scene frames.
+
 ## Refusals and errors
 
 **Ticket exchange:**

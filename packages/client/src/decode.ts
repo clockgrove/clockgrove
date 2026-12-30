@@ -10,12 +10,21 @@ export type Decode<T> = (value: unknown, path: string) => T;
 export type Fields = Record<string, Decode<unknown>>;
 export type Decoded<F extends Fields> = { readonly [K in keyof F]: ReturnType<F[K]> };
 
+/**
+ * Two modules that import each other can run one before the other's decoders exist. A bundler hides
+ * that, and only a value that needs the decoder would fail, so it is refused when the module loads.
+ */
+function defined(decode: unknown) {
+  if (typeof decode !== "function") throw new TypeError("a decoder is used before it is defined");
+}
+
 /** An exact-object decoder factory whose decoders report paths from `root` when called without one. */
 export function fieldsAt(root: string) {
   return function fields<R extends Fields, O extends Fields = Record<never, never>>(
     required: R,
     optional?: O,
   ) {
+    for (const decode of Object.values({ ...required, ...optional })) defined(decode);
     return (input: unknown, path = root): Decoded<R> & Partial<Decoded<O>> => {
       const value = record(input, path);
       exactKeys(value, Object.keys(required), Object.keys(optional ?? {}), path);
@@ -36,6 +45,7 @@ export function choice<T extends string>(...choices: T[]): Decode<T> {
 }
 
 export function list<T>(decode: Decode<T>): Decode<readonly T[]> {
+  defined(decode);
   return (v, p) => array(v, p, decode);
 }
 

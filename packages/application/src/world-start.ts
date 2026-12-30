@@ -3,7 +3,6 @@ import type { ScheduleQueue, WorldScheduledPayload } from "@clockgrove/kernel";
 import {
   canonicalBytes,
   DWELL_SCHEDULE_KIND,
-  jumpNamedRandomStream,
   restoreNamedRandomState,
   serializeNamedRandomState,
   sha256Hex,
@@ -57,6 +56,7 @@ export interface SharedBirth {
 
 /** A seeded pack, ready for any number of births. */
 export interface PackBirth {
+  readonly fixedPrivateSeed?: boolean;
   readonly decks?: readonly HoldingDeclaration[];
   readonly opening?: ReturnType<typeof openingRecord>;
   readonly genesis: GenesisBirth;
@@ -190,15 +190,19 @@ export function preparePackBirth(genesis: GenesisBirth, decode: DecodeResource):
     throw new TypeError("the birth's graph names a minted ID besides its genesis event");
   const policies = genesis.resources.filter(({ kind }) => kind === "policies");
   const places = placesPolicyOf(policies, decode);
-  const decks = policies.flatMap(({ bytes, path }) => {
+  const visitors = policies.flatMap(({ bytes, path }) => {
     const policy = decode(bytes, path) as {
       type?: string;
+      fixedPrivateSeed?: boolean;
       holdings?: readonly HoldingDeclaration[];
     } | null;
-    return policy?.type === "clockgrove.visitor-policy" ? (policy.holdings ?? []) : [];
+    return policy?.type === "clockgrove.visitor-policy" ? [policy] : [];
   });
+  const decks = visitors.flatMap((policy) => policy.holdings ?? []);
+  const fixedPrivateSeed = visitors.some((policy) => policy.fixedPrivateSeed);
   return {
     genesis,
+    ...(fixedPrivateSeed && { fixedPrivateSeed }),
     ...(decks.length && { decks }),
     ...(places && { places }),
     ...(record && { opening: record }),
@@ -382,6 +386,20 @@ export class WorldStartRefusedError extends Error {
   }
 }
 
+export interface WorldInvitationOptions {
+  readonly singleUse?: boolean;
+  readonly personId?: string;
+  readonly starting?: boolean;
+  readonly capacity?: number;
+}
+export type WorldInvitationResult =
+  | { readonly validUntil: string }
+  | "withdrawn"
+  | "refused"
+  | "one"
+  | "world-full"
+  | "world-over";
+
 /** The operator's rule for the worlds people keep. Idle days left out are 14 for a guest, else 365. */
 export interface WorldStartRule {
   readonly worldsPerPerson: number;
@@ -413,13 +431,14 @@ export interface KeptWorldStore {
     authorization: RuntimeAuthorizationContext,
     way: { readonly invitation: string } | { readonly worldId: string },
   ): Promise<EnteredWorld | OverseenWorld | undefined>;
-  /** The leader replaces this kind of invitation, or withdraws it with null. */
+  /** The leader issues an invitation, or withdraws all of this kind with null. */
   invite(
     authorization: RuntimeAuthorizationContext,
     worldId: string,
     kind: EnteredWorld["as"],
     invitation: string | null,
-  ): Promise<"invited" | "withdrawn" | "refused" | "one">;
+    options?: WorldInvitationOptions,
+  ): Promise<WorldInvitationResult>;
   /** A player read or acted. `waiting`: a game there now waits on a player, so it never expires. */
   markPlayed(
     authorization: RuntimeAuthorizationContext,
@@ -515,24 +534,25 @@ export function startWorld(
       live: liveHandoffs(pack.places, birth, partitions),
     };
   };
-  const start = build(initial);
-  const { decks } = pack;
-  if (!asked.from || !decks) return store.start(start);
+  if (!asked.from || pack.fixedPrivateSeed) return store.start(build(initial));
+  // A town cursor would link future hands to another world's random state.
+  const randomState = privateStreams(initial);
   return store.start({
-    ...start,
-    deal(cursor) {
-      const randomState = cursor ?? initial;
-      let next = restoreNamedRandomState(randomState);
-      // A single shuffle would leave the next birth at this world's second game.
-      for (const stream of new Set(decks.map((deck) => deck.stream)))
-        next = jumpNamedRandomStream(next, stream);
-      return {
-        next: serializeNamedRandomState(next),
-        start: {
-          ...(cursor === null ? start : build(randomState)),
-          dealStreams: randomStreamRows(randomState),
-        },
-      };
-    },
+    ...build(randomState),
+    dealStreams: randomStreamRows(randomState),
   });
+}
+
+// Sample full generator states at the application boundary. An opening's past
+// draws still count, but the public pack cannot predict what comes next.
+function privateStreams(initial: string): string {
+  const streams = Object.values(restoreNamedRandomState(initial));
+  return serializeNamedRandomState(
+    Object.fromEntries(
+      streams.map((stream) => {
+        const words = crypto.getRandomValues(new Int32Array(stream.state.length));
+        return [stream.name, { ...stream, state: Array.from(words, BigInt) }];
+      }),
+    ),
+  );
 }

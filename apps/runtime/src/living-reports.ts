@@ -108,8 +108,9 @@ export async function reportedPage(
   return {
     reports: rows.slice(0, limit).map(({ receipt: data, stamp, position, ...entry }) => ({
       ...entry,
-      ...receipt.parse(data),
-      reportedBy: "client",
+      ...(entry.operation === "carried-on"
+        ? { reportedBy: "runtime" }
+        : { ...receipt.parse(data), reportedBy: "client" }),
       recordedAtMs: Number(stamp),
     })),
     nextBefore: rows.length > limit ? rows[limit - 1]!.position : null,

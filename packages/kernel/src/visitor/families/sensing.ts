@@ -53,6 +53,7 @@ export function decideVisitorSense(
   current: MobilityState,
   visitor: Here,
   action: SensoryAction,
+  recognized?: (id: string) => void,
 ) {
   const { personaId, spaceId, senses } = visitor;
   const facts: VisitorSenseFact[] = [];
@@ -72,7 +73,22 @@ export function decideVisitorSense(
     if (senses.burning.includes(objectId) !== burning)
       facts.push({ kind: "light-changed", personaId, objectId, burning });
   } else {
-    const candidates = visitorDiscoveryCandidates(policy, current, visitor);
+    const light = lighting(policy, current.state, senses);
+    // Remembering a thing removes it from the discovery list. It can still be sensed here.
+    const candidates = visitorDiscoveryCandidates(
+      policy,
+      current,
+      visitor,
+      recognized &&
+        ((item, rule) => {
+          if (
+            !(rule?.actions ? rule.actions.includes(action.kind) : item.discoverBy === action.kind)
+          )
+            return;
+          if (!rule || !conditionDenial(policy, current.state, spaceId, light, rule, action.kind))
+            recognized(item.id);
+        }),
+    );
     if (!candidates) return unknown;
     const applicable = candidates.filter(({ item, rule }) =>
       rule?.actions ? rule.actions.includes(action.kind) : item.discoverBy === action.kind,
@@ -89,7 +105,6 @@ export function decideVisitorSense(
       )?.rule;
       if (refusal) return { ok: false, code: "state-condition", reason: refusal.reason } as const;
     }
-    const light = lighting(policy, current.state, senses);
     for (const { item, fact, rule } of applicable) {
       if (rule) {
         const denial = conditionDenial(policy, current.state, spaceId, light, rule, action.kind);
@@ -112,9 +127,10 @@ export function decideLivingSense(
   current: MobilityState,
   visitor: Here,
   action: SensoryAction | { readonly kind: "hide"; readonly target: string },
+  recognized?: (id: string) => void,
 ) {
   if (action.kind !== "hide") {
-    const decision = decideVisitorSense(policy, current, visitor, action);
+    const decision = decideVisitorSense(policy, current, visitor, action, recognized);
     if (decision.ok && "target" in action && !decision.facts.length)
       return {
         ok: false,

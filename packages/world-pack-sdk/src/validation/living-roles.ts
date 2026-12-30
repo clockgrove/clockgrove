@@ -1,5 +1,6 @@
-import type { GameCondition, WorldBehaviorPolicy } from "@clockgrove/domain";
+import { type GameCondition, returnExit, type WorldBehaviorPolicy } from "@clockgrove/domain";
 import { forEachEntry, type PolicyConflicts } from "../errors.js";
+import { uses as objectUses } from "../game/acts.js";
 import { characterEntityMovable } from "../game/subjects/characters.js";
 import type { VisitorPolicy } from "../visitor-policy.js";
 
@@ -8,8 +9,44 @@ const code = "INVALID_POLICY";
 export interface RoleActor {
   kind: string;
   space?: string;
-  resource: boolean;
+  resourceKind?: string;
   character: boolean;
+  material?: string;
+}
+
+export function carryingRules(policy: VisitorPolicy, actors?: ReadonlyMap<string, RoleActor>) {
+  const profiles = new Map(policy.mobility?.archetypes.map((p) => [p.id, p]));
+  function canCarry(
+    id: string,
+    action:
+      | "pickup"
+      | "give"
+      | "crossSpace"
+      | "placeInContainer"
+      | "removeFromContainer"
+      | "drop" = "pickup",
+  ) {
+    const actor = actors?.get(id);
+    const profile = actor && profiles.get(actor.kind);
+    if (
+      actors &&
+      (!actor?.space ||
+        actor.character ||
+        !profile ||
+        profile.mobility === "anchored" ||
+        (action === "crossSpace" && profile.mobility !== "world"))
+    )
+      return false;
+    return !policy.mobility?.bindings.some((b) =>
+      b.scopeType === "world"
+        ? b.rules[action] !== "allow" || b.rules.moveWithinSpace === "deny"
+        : (b.rules[action] === "deny" || b.rules.moveWithinSpace === "deny") &&
+          ((b.scopeType === "object" && b.scopeId === id) ||
+            (b.scopeType === "archetype" && b.scopeId === actor?.kind)),
+    );
+  }
+
+  return { profiles, canCarry };
 }
 
 /** Check author-visible roles as soon as the policy is read. Pack validation adds
@@ -20,9 +57,10 @@ export function checkLivingRoles(
   report: PolicyConflicts["report"],
   actors?: ReadonlyMap<string, RoleActor>,
   behavior?: WorldBehaviorPolicy,
+  actKinds?: readonly string[],
 ) {
   const entities = new Map(policy.entities.map((e) => [e.id, e]));
-  const profiles = new Map(policy.mobility?.archetypes.map((p) => [p.id, p]));
+  const { profiles, canCarry } = carryingRules(policy, actors);
   const residents = new Set<string>();
   const walkers = new Set(policy.residentRounds?.map((round) => round.actorId));
   function resident(id: string, at: string) {
@@ -40,7 +78,7 @@ export function checkLivingRoles(
     if (entity.discoverBy) report(code, at, "a resident cannot be hidden by discoverBy");
     if (entity.group) report(code, at, "a resident cannot be hidden in a group");
     if (entity.targetUses?.includes("consume")) report(code, at, "a resident cannot be consumed");
-    if (actor?.resource) report(code, at, "a resident cannot be a resource");
+    if (actor?.resourceKind) report(code, at, "a resident cannot be a resource");
     if (actors && !actor?.space) report(code, at, "expected a placed resident");
     residents.add(id);
   }
@@ -109,30 +147,6 @@ export function checkLivingRoles(
       if (step.kind === "strike" && step.targetId) resident(step.targetId, at + ".targetId");
     }),
   );
-
-  function canCarry(
-    id: string,
-    action: "pickup" | "give" | "crossSpace" | "placeInContainer" | "drop" = "pickup",
-  ) {
-    const actor = actors?.get(id);
-    const profile = actor && profiles.get(actor.kind);
-    if (
-      actors &&
-      (!actor?.space ||
-        actor.character ||
-        !profile ||
-        profile.mobility === "anchored" ||
-        (action === "crossSpace" && profile.mobility !== "world"))
-    )
-      return false;
-    return !policy.mobility?.bindings.some((b) =>
-      b.scopeType === "world"
-        ? b.rules[action] !== "allow" || b.rules.moveWithinSpace === "deny"
-        : (b.rules[action] === "deny" || b.rules.moveWithinSpace === "deny") &&
-          ((b.scopeType === "object" && b.scopeId === id) ||
-            (b.scopeType === "archetype" && b.scopeId === actor?.kind)),
-    );
-  }
 
   function portable(id: string, at: string, light = false) {
     const entity = entities.get(id);
@@ -203,6 +217,132 @@ export function checkLivingRoles(
     }),
   );
 
+  // The journal identifies uses by what the tool did, even when several share one clock length.
+  const uses = policy.entities.flatMap((item) => item.toolUses ?? []);
+  if (policy.playerNeeds?.harmSteps?.blow) uses.push("strike");
+  const acts = new Set([...(actKinds ?? []), "wait", "hit", "mend", ...uses]);
+  // Some actions share a clock length but teach their own lesson.
+  if (actKinds && policy.knowHow) {
+    const practice = new Set([
+      ...acts,
+      ...objectUses,
+      "condition",
+      "harm-agreement",
+      "eat",
+      "drink",
+      "wear",
+      "remove",
+      "observe",
+      "treat",
+      "injure",
+      "lasting",
+      "fatal",
+      "sing",
+      "hum",
+      "whistle",
+      "call",
+      "knock",
+      "clap",
+      "noise",
+    ]);
+    forEachEntry(policy.knowHow, ({ workedOutBy }, i) => {
+      if (workedOutBy?.kind === "act" && !practice.has(workedOutBy.act))
+        report(
+          code,
+          path + ".knowHow[" + i + "].workedOutBy.act",
+          "expected a visitor act or action kind",
+        );
+    });
+  }
+  const directed = new Set([
+    "pickup",
+    "drop",
+    "give",
+    "placeInContainer",
+    "removeFromContainer",
+    "light",
+    "extinguish",
+    "hide",
+    "shove",
+    "tear",
+    "hit",
+    "mend",
+    "examine",
+    "fasten",
+    "unfasten",
+    "force",
+    "bar",
+    "brace",
+    "lift",
+    "write",
+    "play",
+    ...uses,
+  ]);
+  function canTarget(act: string, thing: string) {
+    const entity = entities.get(thing);
+    const way = () => policy.spaces.some((room) => room.exits.some((exit) => exit.name === thing));
+    switch (act) {
+      case "pickup":
+      case "drop":
+      case "give":
+      case "placeInContainer":
+      case "removeFromContainer":
+        return (
+          entity &&
+          !residents.has(thing) &&
+          canCarry(thing, act) &&
+          (act === "removeFromContainer" || canCarry(thing))
+        );
+      case "fasten":
+      case "unfasten":
+        return policy.fastenings?.some(({ on }) =>
+          "entityId" in on
+            ? on.entityId === thing
+            : on.exit === thing || returnExit(policy.spaces, on.spaceId, on.exit) === thing,
+        );
+      case "force":
+      case "pry":
+        // A brace can hold a passage without a latch. Ordinary tool use also permits prying.
+        return (
+          way() ||
+          policy.fastenings?.some(({ on }) => "entityId" in on && on.entityId === thing) ||
+          (act === "pry" &&
+            entity?.targetUses?.includes("pry") &&
+            entity.visitorUses?.includes("pry"))
+        );
+      case "write":
+        return thing.startsWith("brought.");
+      case "play":
+        return thing.startsWith("brought.") || entity?.media;
+      case "brace":
+        return way();
+      case "light":
+      case "extinguish":
+        return entity?.light;
+      default:
+        return directed.has(act);
+    }
+  }
+  function checkAct(when: GameCondition, at: string) {
+    switch (when.is) {
+      case "not":
+        checkAct(when.of, at + ".of");
+        break;
+      case "all":
+      case "any":
+        when.of.forEach((part, i) => checkAct(part, at + ".of[" + i + "]"));
+        break;
+      case "acted":
+        if (actKinds && (!acts.has(when.act) || when.act === "use"))
+          report(code, at + ".act", "expected a living act or declared tool use");
+        if (when.thing === undefined) {
+          if ((when.act === "fasten" || when.act === "unfasten") && !policy.fastenings?.length)
+            report(code, at + ".act", "expected a declared fastening");
+        } else if (!canTarget(when.act, when.thing))
+          report(code, at + ".thing", "this act cannot target that subject");
+        break;
+    }
+  }
   function goal(when: GameCondition, at: string, ending: boolean, destination?: string) {
     switch (when.is) {
       case "all":
@@ -265,11 +405,19 @@ export function checkLivingRoles(
         break;
     }
   }
-  forEachEntry(policy.games, ({ score, endings }, i) => {
-    score?.points.forEach(({ when }, j) =>
-      goal(when, `${path}.games[${i}].score.points[${j}].when`, false),
-    );
-    endings.forEach(({ when }, j) => goal(when, `${path}.games[${i}].endings[${j}].when`, true));
+  forEachEntry(policy.games, ({ score, endings, actRules }, i) => {
+    const game = `${path}.games[${i}]`;
+    actRules?.forEach(({ when }, j) => checkAct(when, `${game}.actRules[${j}].when`));
+    score?.points.forEach(({ when }, j) => {
+      const at = `${game}.score.points[${j}].when`;
+      checkAct(when, at);
+      goal(when, at, false);
+    });
+    endings.forEach(({ when }, j) => {
+      const at = `${game}.endings[${j}].when`;
+      checkAct(when, at);
+      goal(when, at, true);
+    });
   });
   if (actors && policy.playerNeeds?.dangers)
     checkFuelSources(policy, path, report, actors, behavior?.processes ?? []);

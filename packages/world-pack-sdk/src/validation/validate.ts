@@ -26,6 +26,7 @@ import {
   FIXED_ACT_LENGTHS,
   GAME_ACT_ALIASES,
   isBuiltInKind,
+  ordinaryWorkKind,
   ownershipDisagreement,
   regionContains,
   resolveEffectiveObject,
@@ -101,6 +102,7 @@ import {
   parseSeedCommands,
   parseSpace,
 } from "./collections.js";
+import { checkGameNeeds } from "./game-needs.js";
 import { checkLivingRoles, type RoleActor } from "./living-roles.js";
 import {
   array,
@@ -854,6 +856,7 @@ export async function validateWorldPackSource(
   readonly elementClasses: readonly ElementClassRecord[];
   /** Things then places of the visitor policy with facts the record lacks. */
   readonly factSubjects: readonly FactSubject[];
+  readonly checkProposedFacts?: (facts: readonly PlainFactRecord[]) => void;
   /** The source lacks a file its policy names, or the policy withholds some: `refusal` stands unless it builds `builtAs`. */
   readonly copyOf?: { readonly builtAs: string; readonly refusal: Error };
   /** The SHA-256 of the visitor policy a published copy has; absent when it withholds nothing. */
@@ -1227,8 +1230,10 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       visitor.workActs?.forEach((kind, i) => {
         if (
           ports.visitorActs?.includes(kind) === false ||
-          visitor.actLengths?.[kind] === 0 ||
-          ["stand", "join", "leave", "referee", "bring", "withdraw"].includes(kind)
+          !(
+            ports.canRepeatAct?.(visitor, kind) ??
+            (ordinaryWorkKind(kind) && visitor.actLengths?.[kind] !== 0)
+          )
         )
           conflicts.report(
             "INVALID_POLICY",
@@ -1298,7 +1303,13 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
       };
       forEachEntry(visitor.games, ({ needs }, i) => {
         needs?.forEach(({ when }, j) => {
-          if (when.kind !== "pickup" && when.kind !== "drop" && when.kind !== "put") return;
+          if (
+            when.kind !== "pickup" &&
+            when.kind !== "drop" &&
+            when.kind !== "take" &&
+            when.kind !== "put"
+          )
+            return;
           const at = `${policy.loc}.games[${i}].needs[${j}].when`;
           const profile = mobilityOf(when.objectId);
           if (!profile || profile.mobility === "anchored")
@@ -1308,7 +1319,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
               "expected a movable visitor object",
             );
           if (
-            when.kind === "put" &&
+            (when.kind === "put" || when.kind === "take") &&
             (when.containerId === when.objectId || !mobilityOf(when.containerId)?.container)
           )
             conflicts.report(
@@ -1601,6 +1612,12 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
         "Living worlds read wins from games[].endings with result win and points from games[].score.points. Replace the old game objective.",
       );
   }
+  const actKinds =
+    ports.visitorActKinds ??
+    (ports.visitorActs && [
+      ...ports.visitorActs,
+      ...Object.values(FIXED_ACT_LENGTHS).flatMap(Object.keys),
+    ]);
   forEachEntry(games, (game, i) => {
     game.turns?.characters?.forEach(({ actorId }, j) => {
       if (!actorIds.has(actorId))
@@ -1611,16 +1628,10 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
         );
     });
     game.turns?.phases.forEach((phase, j) => {
-      const catalog =
-        ports.visitorActKinds ??
-        (ports.visitorActs && [
-          ...ports.visitorActs,
-          ...Object.values(FIXED_ACT_LENGTHS).flatMap(Object.keys),
-        ]);
-      if (phase.rule === "sealed" && catalog) {
+      if (phase.rule === "sealed" && actKinds) {
         const uses = visitorPolicy!.entities.flatMap(({ toolUses = [] }) => toolUses);
         // Waiting spends a step and has no entry in the length catalog.
-        const known = new Set(["wait", ...catalog, ...GAME_ACT_ALIASES.values(), ...uses]);
+        const known = new Set(["wait", ...actKinds, ...GAME_ACT_ALIASES.values(), ...uses]);
         phase.orders?.kinds.forEach((kind, k) => {
           if (!known.has(kind))
             conflicts.report(
@@ -2092,17 +2103,19 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
           "expected the resident's initial space",
         );
     }
-    if (
-      inputs.has(item.located.entry.id) &&
-      !resourceSchema.safeParse(components["clockgrove.resource"]?.state).success
-    )
+    const resource = components["clockgrove.resource"];
+    const pile = resource && resourceSchema.safeParse(resource.state).data;
+    if (inputs.has(item.located.entry.id) && !pile)
       conflicts.report("INVALID_POLICY", item.located.loc, "pricing input must be a resource");
+    const physics = components["clockgrove.physics"]?.state;
     if (visitorPolicy)
       roleActors.set(actorId, {
         kind: item.archetypeRef.id,
+        ...(isRecord(physics) &&
+          typeof physics.material === "string" && { material: physics.material }),
         character,
         ...(item.placement && { space: item.placement.space.id }),
-        resource: !!components["clockgrove.resource"],
+        ...(pile && { resourceKind: pile.kind }),
       });
     if (shopResidents.has(actorId) && !character)
       conflicts.report(
@@ -2110,11 +2123,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
         item.located.loc,
         "expected a resident for player payments",
       );
-    if (
-      tills.has(actorId) &&
-      resourceSchema.safeParse(components["clockgrove.resource"]?.state).data?.kind !==
-        behaviorPolicy?.shops?.money
-    )
+    if (tills.has(actorId) && pile?.kind !== behaviorPolicy?.shops?.money)
       conflicts.report(
         "INVALID_POLICY",
         item.located.loc,
@@ -2127,7 +2136,6 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
         resolved.state.containerId
       )
         unavailable.add(actorId);
-      const pile = resourceSchema.safeParse(components["clockgrove.resource"]?.state).data;
       if (pile?.kind === behaviorPolicy.shops.money && !unavailable.has(actorId))
         accounts.set(actorId, {
           placement: item.placement,
@@ -2137,13 +2145,10 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
         unavailable.add(actorId);
     }
     if (behaviorPolicy?.shops && (stock.has(actorId) || receiving.has(actorId))) {
-      const resource = resourceSchema.safeParse(
-        resolved.state.components["clockgrove.resource"]?.state,
-      );
       if (
-        !resource.success ||
-        resource.data.kind === behaviorPolicy.shops.money ||
-        (!isBuiltInKind(resource.data.kind) && !amountKind(behaviorPolicy, resource.data.kind))
+        !pile ||
+        pile.kind === behaviorPolicy.shops.money ||
+        (!isBuiltInKind(pile.kind) && !amountKind(behaviorPolicy, pile.kind))
       )
         conflicts.report(
           "INVALID_POLICY",
@@ -2154,6 +2159,19 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
   }
 
   const castPolicy = visitorPolicy;
+  const checkNeeds = (record: readonly PlainFactRecord[], pending = false) => {
+    if (castPolicy)
+      checkGameNeeds(
+        castPolicy,
+        visitorPolicyLoc,
+        conflicts.report,
+        roleActors,
+        record,
+        behaviorPolicy,
+        pending,
+      );
+  };
+  checkNeeds(facts, !!ports.factProposal?.budget);
   if (castPolicy)
     checkGroup(conflicts.report, () =>
       checkLivingRoles(
@@ -2162,6 +2180,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
         conflicts.report,
         roleActors,
         behaviorPolicy ?? undefined,
+        actKinds,
       ),
     );
 
@@ -2307,6 +2326,14 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
     facts,
     elementClasses,
     factSubjects,
+    ...(ports.factProposal?.budget &&
+      (castPolicy?.tiredness?.easeOnEat ||
+        castPolicy?.games?.some((game) => game.needs?.length)) && {
+        checkProposedFacts(record: readonly PlainFactRecord[]) {
+          checkNeeds(record);
+          conflicts.refuseIfAny();
+        },
+      }),
   };
 }
 

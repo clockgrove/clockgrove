@@ -14,9 +14,26 @@ import {
   string,
 } from "@clockgrove/contracts/client";
 import { choice, coded, type Decode, fieldsAt, list, yes } from "./decode.js";
+import {
+  decodeHeardSound,
+  decodePrivateGameLight,
+  decodePrivateGamePerson,
+  positiveInteger,
+  reading,
+} from "./perceived.js";
 import { type Traced, type TraceOptions, traced } from "./trace.js";
 import { type TurnMediaRequest, turnDecoder, turnRequest } from "./turn-media.js";
 import { refusalFrom } from "./world-client.js";
+
+export {
+  decodeHeardSound,
+  decodeMixDistance,
+  decodePrivateGameLight,
+  decodePrivateGamePerson,
+  type HeardSound,
+  type PrivateGameLight,
+  type PrivateGamePerson,
+} from "./perceived.js";
 
 const fields = fieldsAt("privateGame");
 
@@ -216,7 +233,7 @@ function normalizedAction(value: unknown, path: string) {
       return "objectId" in record(value, path)
         ? fields({ kind: choice(kind), objectId: string })(value, path)
         : fields({ kind: choice(kind), pieceId: text })(value, path);
-    // A photo or recording of the visitor's own that passed the media desk, by its item id.
+    // A photo or recording of the visitor's own that passed the world, by its item id.
     case "bring":
       return fields({ kind: choice(kind), item: text })(value, path);
   }
@@ -455,12 +472,6 @@ export function decodePrivateGameHint(value: unknown, path = "privateGame") {
 }
 export type PrivateGameHint = ReturnType<typeof decodePrivateGameHint>;
 
-function proper(value: unknown, path: string) {
-  if (value !== true) throw new ContractDecodeError(path, "expected true");
-  return value;
-}
-/** How a pack says a name reads in a sentence; absent when the pack declares nothing. */
-const reading = { proper, article: string };
 export type PrivateGameNameReading = { proper?: true; article?: string };
 
 function look(value: unknown, path: string) {
@@ -482,7 +493,7 @@ function look(value: unknown, path: string) {
           {
             to: string,
             destination: string,
-            destinationProper: proper,
+            destinationProper: yes,
             destinationArticle: string,
           },
         ),
@@ -504,24 +515,12 @@ function look(value: unknown, path: string) {
   )(value, path);
 }
 
-const light = choice("daylight", "lantern", "dark");
-export function decodePrivateGameLight(value: unknown, path = "light") {
-  return light(value, path);
-}
-export type PrivateGameLight = ReturnType<typeof decodePrivateGameLight>;
-
-export const decodePrivateGamePerson = fields(
-  { id: string, name: string, kind: choice("visitor", "inhabitant") },
-  reading,
-);
-export type PrivateGamePerson = ReturnType<typeof decodePrivateGamePerson>;
-
 export const decodePrivateGameSpeech = fields({ speaker: decodePrivateGamePerson, text: string });
 export type PrivateGameSpeech = ReturnType<typeof decodePrivateGameSpeech>;
 
 const medium = choice("photograph", "recording", "film");
 /**
- * A brought photo's or recording's random id at the desk, and its words while the world keeps them;
+ * A brought photo's or recording's random id in the world, and its words while the world keeps them;
  * or the words and asset the pack's author gave their own.
  */
 const shownMedia = { mediaId: string, words: string, assetId: string };
@@ -561,7 +560,10 @@ export function decodePrivateGamePerception(value: unknown, path = "perception")
       })(value, path);
     // The light in the visitor's place changed.
     case "light":
-      return fields({ kind: choice(kind), light, text: string })(value, path);
+      return fields({ kind: choice(kind), light: decodePrivateGameLight, text: string })(
+        value,
+        path,
+      );
     case "arrived":
     case "left":
       return fields({ kind: choice(kind), person: decodePrivateGamePerson })(value, path);
@@ -618,15 +620,6 @@ function knowHowCause(value: unknown, path: string) {
       return fields({ kind: choice(kind) }, { by: fact })(value, path);
   }
 }
-
-export const decodeMixDistance = positiveInteger;
-
-/** A standing sound as heard from a place: by its description, with the exit it comes through. */
-export const decodeHeardSound = fields(
-  { sound: string, text: string },
-  { exit: string, distanceM: positiveInteger },
-);
-export type HeardSound = ReturnType<typeof decodeHeardSound>;
 
 /** A plain fact the visitor's senses reach, as data and in words. */
 const knownFact = fields({
@@ -825,12 +818,6 @@ function amount(value: unknown, path: string) {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0)
     throw new ContractDecodeError(path, "expected a non-negative finite number");
   return value;
-}
-
-function positiveInteger(value: unknown, path: string) {
-  const n = nonNegativeInteger(value, path);
-  if (!n) throw new ContractDecodeError(path, "expected a positive integer");
-  return n;
 }
 
 function words(value: unknown, path: string) {
@@ -1106,10 +1093,10 @@ function entry(value: unknown, path: string) {
     case "recalled":
       return fields({ kind: choice(kind), cause: nonNegativeInteger, text: string })(value, path);
     // A brought photo or recording was deleted, by whoever brought it, the world's owner or the
-    // media desk that kept its file.
+    // world that kept its file.
     case "withdrawn":
       return fields(
-        { kind: choice(kind), objectId: string, by: choice("bringer", "owner", "desk") },
+        { kind: choice(kind), objectId: string, by: choice("bringer", "owner", "world") },
         visit,
       )(value, path);
     // A visitor left, or the leading visitor `by` removed them.

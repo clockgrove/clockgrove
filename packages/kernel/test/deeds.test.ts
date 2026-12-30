@@ -182,6 +182,7 @@ describe("perceiving", () => {
       following = 0,
       away = [] as string[],
       more = {},
+      property = {},
       owner = { kind: "character", objectId: "keeper" } as object | undefined,
     } = {},
   ) {
@@ -230,6 +231,7 @@ describe("perceiving", () => {
             objectId: objectId as ObjectId,
             owner: owner as Owner,
           })),
+          ...property,
         },
       },
       { following: events.slice(events.length - following) },
@@ -275,6 +277,22 @@ describe("perceiving", () => {
       await saw("resource.transferred", giving, "ada"),
       await saw("resource.transferred", giving, "crate"),
     ]).toEqual(["broke jar ", "broke jar ada", "", "gave purse ada", "gave purse ", ""]);
+  });
+
+  it("recognizes a resident returning a jar to the keeper's household", async () => {
+    const { believed } = await watching(
+      [["containment.put", { objectId: "jar", containerId: "shelf" }]],
+      {
+        property: {
+          households: [{ id: "keepers", members: ["keeper"] }],
+          belongings: [
+            { objectId: "jar", owner: { kind: "character", objectId: "keeper" } },
+            { objectId: "shelf", owner: { kind: "household", householdId: "keepers" } },
+          ],
+        },
+      },
+    );
+    expect(believed).toEqual(["returned jar"]);
   });
 
   it("tells a taking from setting down, and a trade from helping oneself to what was offered", async () => {

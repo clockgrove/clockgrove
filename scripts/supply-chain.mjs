@@ -26,7 +26,7 @@ const allowedLicenses = new Set([
   "Unlicense",
   "LGPL-3.0-or-later",
   // For @audio/encode-mp3's LAME, taken under LGPL-3.0 terms.
-  // The owner approved LGPL components for the media desk (2026-12-23, #2064).
+  // The owner approved LGPL components for the media factory (2026-12-23, #2064).
   // For published packages, each approved dependency must remain unmodified and separately
   // replaceable with its licence text. Approval applies only to the packages listed here.
   // create-clockgrove (2026-12-24, #2110): @audio/encode-mp3, libheif-js and mpg123-decoder.

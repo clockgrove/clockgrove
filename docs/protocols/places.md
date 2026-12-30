@@ -77,7 +77,7 @@ A player goes by a way out of a room that leads into another place, with what th
 then on (`crossing.spaceId`), and a guest is given a token for it. The events above hold their body, known in the other place by the membership they have of its first
 room; a `VisitorTransition` beside each says they went, came in or came back. They keep their needs, tiredness and
 know-how and standing acts. A bound act follows the same player and thing, or ends with a reason in its holder's private look.
-Direct followers can follow through a way. Bearers cross together with their load.
+Followers go in line until someone cannot cross. Bearers cross together with their load.
 A confirmed setback across places sends only the recovered player and retained possessions.
 Care precedes departure. The empty exit records no walk, tracks or learned route.
 A missing membership or sealed order bars passage (`other-place`). Arrival locks and rechecks every exact room membership.
@@ -91,8 +91,9 @@ joins again is as they were when they left, which is the cause of their joining.
 both are members of; on the way they cannot be.
 
 No time passes for whoever is on the way: their needs stand still, and their next decision
-is as far off on arrival as it was. A message whose deliveries all fail is kept for an operator to
-[replay](../runbooks/runtime.md), like any dispatch; until then its travellers are on the way.
+is as far off on arrival as it was. After a restart, the local timer and deployed cron retry
+unconsumed departures and refusals when their leases expire, even after publication.
+Dead letters still await [operator replay](../runbooks/runtime.md).
 
 [word-budget]: # (357)
 

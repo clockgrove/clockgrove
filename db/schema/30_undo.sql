@@ -699,7 +699,7 @@ REVOKE ALL ON FUNCTION clockgrove.drop_undo_point() FROM PUBLIC;
 CREATE TRIGGER command_receipts_undo_point AFTER UPDATE ON clockgrove.command_receipts
   FOR EACH ROW WHEN (NEW.status = 'rejected') EXECUTE FUNCTION clockgrove.drop_undo_point();
 
--- Erased words never come back: undo ends at what a deletion of media wrote, from the moment the desk is
+-- Erased words never come back: undo ends at what a deletion of media wrote, from the moment the world is
 -- to erase the file until the thing is out of the world.
 CREATE FUNCTION clockgrove.end_undo() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
@@ -720,9 +720,9 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.end_undo() FROM PUBLIC;
 -- Deferred, so that it follows everything the deletion wrote.
-CREATE CONSTRAINT TRIGGER media_desk_gone_ends_undo AFTER INSERT ON clockgrove.media_desk_gone
+CREATE CONSTRAINT TRIGGER media_gone_ends_undo AFTER INSERT ON clockgrove.media_gone
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION clockgrove.end_undo();
-CREATE CONSTRAINT TRIGGER media_desk_items_end_undo AFTER UPDATE ON clockgrove.media_desk_items
+CREATE CONSTRAINT TRIGGER media_items_end_undo AFTER UPDATE ON clockgrove.media_items
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.state = 'erased') EXECUTE FUNCTION clockgrove.end_undo();
 CREATE CONSTRAINT TRIGGER media_forgettings_end_undo AFTER INSERT OR UPDATE ON clockgrove.media_forgettings
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION clockgrove.end_undo();

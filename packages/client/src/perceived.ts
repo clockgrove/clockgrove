@@ -1,0 +1,36 @@
+// What a visitor's senses give in a private game and in the shared space alike. It imports neither
+// client, so both can build their decoders from it whichever of them loads first.
+import { ContractDecodeError, nonNegativeInteger, string } from "@clockgrove/contracts/client";
+import { choice, fieldsAt, yes } from "./decode.js";
+
+const fields = fieldsAt("privateGame");
+
+export function positiveInteger(value: unknown, path: string) {
+  const n = nonNegativeInteger(value, path);
+  if (!n) throw new ContractDecodeError(path, "expected a positive integer");
+  return n;
+}
+
+/** How a pack says a name reads in a sentence; absent when the pack declares nothing. */
+export const reading = { proper: yes, article: string };
+
+const light = choice("daylight", "lantern", "dark");
+export function decodePrivateGameLight(value: unknown, path = "light") {
+  return light(value, path);
+}
+export type PrivateGameLight = ReturnType<typeof decodePrivateGameLight>;
+
+export const decodePrivateGamePerson = fields(
+  { id: string, name: string, kind: choice("visitor", "inhabitant") },
+  reading,
+);
+export type PrivateGamePerson = ReturnType<typeof decodePrivateGamePerson>;
+
+export const decodeMixDistance = positiveInteger;
+
+/** A standing sound as heard from a place: by its description, with the exit it comes through. */
+export const decodeHeardSound = fields(
+  { sound: string, text: string },
+  { exit: string, distanceM: positiveInteger },
+);
+export type HeardSound = ReturnType<typeof decodeHeardSound>;

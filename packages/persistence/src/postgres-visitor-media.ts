@@ -9,14 +9,14 @@ import {
   parentCut,
 } from "./postgres-visitors.js";
 
-/** What a visitor viewed or played: its kind and words, and the desk item or the pack's asset it is. */
+/** What a visitor viewed or played: its kind and words, and the media item or the pack's asset it is. */
 export interface OpenedMedia {
   readonly kind: "recording" | "photograph" | "film";
   /** All of its words, however long. */
   readonly words: string;
   /** The play is older than the time its file may be opened in. */
   readonly late: boolean;
-  /** The desk item, when the caller may open its file. */
+  /** The media item, when the caller may open its file. */
   readonly mediaId?: string;
   readonly assetId?: string;
 }
@@ -32,6 +32,7 @@ export async function openedMedia(
   scope: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
   eventId: string,
   withinS: number,
+  currentNotice: string | undefined,
 ): Promise<OpenedMedia | undefined> {
   const { rows } = await withClientTransaction(
     client,
@@ -40,7 +41,7 @@ export async function openedMedia(
       client.query(
         `SELECT payload->>'kind' AS kind,payload->>'mediaId' AS "mediaId",payload->>'assetId' AS "assetId",
             payload->>'text' AS words,recorded_at <= statement_timestamp() - make_interval(secs => $5) AS late,
-            clockgrove.media_file_opens($1,$2,payload->>'mediaId') AS opens
+            clockgrove.media_file_opens($1,$2,payload->>'mediaId',$6) AS opens
            FROM clockgrove.events WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND event_id=$4
             AND event_type='visitor.media' AND privacy_class='public_scene'
             AND principal_id=clockgrove.runtime_principal_id()
@@ -48,7 +49,7 @@ export async function openedMedia(
             AND NOT EXISTS (SELECT 1 FROM clockgrove.events AS torn
               WHERE (torn.tenant_id,torn.world_id,torn.timeline_id)=($1,$2,$3) AND torn.event_type='visitor.use'
                 AND torn.payload->>'use'='tear' AND torn.payload->>'targetId'=events.payload->>'objectId')`,
-        [scope.tenantId, scope.worldId, scope.timelineId, eventId, withinS],
+        [scope.tenantId, scope.worldId, scope.timelineId, eventId, withinS, currentNotice ?? null],
       ),
   );
   const row = rows[0] as

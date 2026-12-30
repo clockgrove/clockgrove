@@ -12,7 +12,7 @@ import { guestTurns } from "../../turn-radio.js";
 import { recollection } from "../../turn-recollections.js";
 import type { RuntimeScope } from "../../types.js";
 import { assertWorldCommandContext, type PostgreSqlCommandOwner } from "../../world-commands.js";
-import { availableMedia, type WorldMedia, worldTurn } from "../../world-media.js";
+import { availableMedia, shippedPainting, type WorldMedia, worldTurn } from "../../world-media.js";
 import { type RouteGroup, route } from "../group.js";
 
 import { visitorRead } from "../visitor-read.js";
@@ -131,7 +131,22 @@ export const turnsRoutes: RouteGroup<"turns"> = {
             const turn = await read(scope, context);
             if (!turn.ok) return { answer: turn, ok: false };
             const saved = guestTurns.get(request);
-            const answer = saved ? { ...turn.answer, ...saved.view } : turn.answer;
+            // A saved act can predate a change in who or what is visible. Keep the
+            // painting and its privacy classification on the same world read.
+            const answer =
+              saved && asked !== "painting" ? { ...turn.answer, ...saved.view } : turn.answer;
+            // A shipped hit requires neither a look-history write nor a paid job.
+            const painting =
+              factory?.settings.shipped &&
+              !textOnly &&
+              (asked === "painting" || asked === "pictures" || asked === "both") &&
+              (shows === "pictures" || shows === "both")
+                ? await shippedPainting(factory, answer, grant).catch(() => [
+                    { type: "text" as const, text: "Painting unavailable." },
+                  ])
+                : undefined;
+            if (painting && asked !== "both")
+              return { answer: { version: 1, answer, content: painting }, ok: true };
             let audio: TurnAudio;
             if (!textOnly && (asked === "sound" || asked === "both")) audio = "clip";
             if (asked === "radio" && (shows === "both" || shows === "sound")) audio = "radio";
@@ -163,6 +178,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                   factory,
                   {
                     scope,
+                    shelfPrivacy: turn.shelfPrivacy,
                     holder: JSON.stringify([context.principalId, context.personaId]),
                     grant,
                     presents: shows,
@@ -171,18 +187,27 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                     ...(turn.hearing &&
                       (asked === "radio" ? prior?.radioDoor : prior?.door) && { door: true }),
                     radio: saved?.radio ?? turn.radio,
+                    ...(saved && { sourceEvents: saved.sourceEvents }),
                     ...(clip && { clip }),
                     story: () => story(server.bindings.worldCommands!, scope, context),
                     automatic: asked === "radio",
                   },
-                  asked,
+                  painting ? "sound" : asked,
                 )
               : {
                   content: [
                     { type: "text", text: "Pictures and sound unavailable. Media is off." },
                   ],
                 };
-            return { answer: { version: 1, ...(!clip && { answer }), ...media }, ok: true };
+            return {
+              answer: {
+                version: 1,
+                ...(!clip && { answer }),
+                ...media,
+                ...(painting && { content: [...painting, ...media.content] }),
+              },
+              ok: true,
+            };
           },
         });
         response.headers.set("cache-control", "private, no-store");

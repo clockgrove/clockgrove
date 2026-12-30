@@ -90,7 +90,7 @@ export const elementsFamily: VisitorFamily<"elements"> = {
     );
     if (!decision.ok) return recordFact(act, decision);
     const warning = confirming(act, element, confirmCommandId !== undefined).falls(
-      [],
+      decision.forecast,
       decision.caught ? "This will set the target on fire. It can burn to ash." : undefined,
     );
     if (warning) return warning;

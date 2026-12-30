@@ -15,12 +15,27 @@ export const TRY_RESULTS = ["good", "fair", "poor"] as const;
 // package-export
 export type TryResult = (typeof TRY_RESULTS)[number];
 
+/** The senses whose requirements cover a find. A referee-only find has no named alternative. */
+// package-export
+export function discoveryNeedSenses(
+  discoverBy: string | undefined,
+  actions?: readonly string[],
+): readonly string[] {
+  if (!discoverBy) return [];
+  if (!actions) return [discoverBy];
+  const named = actions.filter(
+    (action) =>
+      action === "listen" || action === "touch" || action === "smell" || action === "taste",
+  );
+  return named.length || !actions.includes("referee") ? named : [discoverBy];
+}
+
 /** A visitor's own act a test of skill can cover, and one they did, in the same words. */
 // package-export
 export type TestedAct =
   | { readonly kind: "moved"; readonly spaceId: string }
   | { readonly kind: "pickup" | "drop"; readonly objectId: string }
-  | { readonly kind: "put"; readonly objectId: string; readonly containerId: string }
+  | { readonly kind: "put" | "take"; readonly objectId: string; readonly containerId: string }
   | { readonly kind: "use"; readonly use: string; readonly targetId: string }
   | { readonly kind: "sensed"; readonly sense: string };
 
@@ -43,13 +58,18 @@ export type GameTest = Readonly<Record<TryResult, TryOutcome>> & {
 declare module "../games.js" {
   interface GameDeclaration {
     /** Requirements on the resolved act or on an explicit result of this game's test. */
-    readonly needs?: readonly {
+    readonly needs?: readonly ({
       readonly when:
         | TestedAct
         | { readonly kind: "skill"; readonly test: string; readonly result: TryResult };
-      readonly piece: string;
       readonly refusal: string;
-    }[];
+    } & (
+      | { readonly piece: string }
+      | { readonly tool: string }
+      | { readonly skill: string }
+      | { readonly emptyHanded: true }
+      | { readonly friend: true }
+    ))[];
     /** What its players' clients may settle; only in a game that players start and invite others to. */
     readonly tests?: readonly GameTest[];
   }
@@ -68,7 +88,7 @@ const CODE = "INVALID_POLICY";
 export const option: GameOption = {
   keys: ["needs", "tests"],
   reader({ isRecord, record, space, thing, oneOf, fail, told, text, each, distinct }) {
-    function testedAct(input: unknown, at: string): TestedAct {
+    function testedAct(input: unknown, at: string, need = false): TestedAct {
       const kind = isRecord(input) ? input.kind : undefined;
       const fields = (...needed: string[]) => record(input, at, ["kind", ...needed]);
       switch (kind) {
@@ -77,7 +97,9 @@ export const option: GameOption = {
         case "pickup":
         case "drop":
           return { kind, objectId: thing(fields("objectId").objectId, `${at}.objectId`) };
+        case "take":
         case "put": {
+          if (kind === "take" && !need) return fail(CODE, `${at}.kind`, "expected a testable act");
           const raw = fields("objectId", "containerId");
           return {
             kind,
@@ -89,12 +111,24 @@ export const option: GameOption = {
           const raw = fields("use", "targetId");
           return {
             kind,
-            use: oneOf(raw.use, `${at}.use`, ["strike", "open", "pry", "consume"]),
+            use: oneOf(raw.use, `${at}.use`, [
+              "strike",
+              "open",
+              "pry",
+              "consume",
+              ...(need ? ["hit", "mend", "tear", "feed", "bind", "lead"] : []),
+            ]),
             targetId: thing(raw.targetId, `${at}.targetId`),
           };
         }
         case "sensed": {
-          const senses = ["listen", "touch", "light", "extinguish"] as const;
+          const senses = [
+            "listen",
+            "touch",
+            "light",
+            "extinguish",
+            ...(need ? ["smell", "taste"] : []),
+          ] as const;
           return { kind, sense: oneOf(fields("sense").sense, `${at}.sense`, senses) };
         }
         default:
@@ -126,7 +160,7 @@ export const option: GameOption = {
       };
     }
 
-    return ({ raw, at, pieces }, { start }) => {
+    return ({ raw, at, pieces, players }, { start }) => {
       const tests =
         raw.tests === undefined ? undefined : each(raw.tests, `${at}.tests`, MAX_GAME_TESTS, test);
       if (tests) {
@@ -147,20 +181,44 @@ export const option: GameOption = {
       if (raw.needs === undefined) return options;
       const available = pieces(text(raw.id, `${at}.id`, CODE));
       const needs = each(raw.needs, `${at}.needs`, MAX_GAME_TESTS, (entry, path) => {
-        const need = record(entry, path, ["when", "piece", "refusal"]);
-        const piece = text(need.piece, `${path}.piece`, CODE);
-        if (!available.has(piece))
-          fail(CODE, `${path}.piece`, "expected a piece available to this game");
+        const fields = ["piece", "tool", "skill", "emptyHanded", "friend"] as const;
+        const need = record(entry, path, ["when", "refusal"], [...fields]);
+        const present = fields.filter((key) => need[key] !== undefined);
+        if (present.length !== 1)
+          fail(CODE, `${path}.${present[1] ?? "piece"}`, "expected exactly one requirement");
+        function requirement(key: (typeof fields)[number]) {
+          const where = `${path}.${key}`;
+          switch (key) {
+            case "piece": {
+              const piece = text(need.piece, where, CODE);
+              if (!available.has(piece))
+                fail(CODE, where, "expected a piece available to this game");
+              return { piece };
+            }
+            case "tool":
+              return { tool: thing(need.tool, where) };
+            case "skill":
+              return { skill: text(need.skill, where, CODE) };
+            case "friend":
+              if (players.max < 2) fail(CODE, where, "expected a multiplayer game");
+              if (need.friend !== true) fail(CODE, where, "expected true");
+              return { friend: true } as const;
+            case "emptyHanded":
+              if (need.emptyHanded !== true) fail(CODE, where, "expected true");
+              return { emptyHanded: true } as const;
+          }
+        }
+        const required = requirement(present[0]!);
         const refusal = told(need.refusal, `${path}.refusal`);
         const where = `${path}.when`;
         if (!isRecord(need.when) || need.when.kind !== "skill")
-          return { piece, refusal, when: testedAct(need.when, where) };
+          return { ...required, refusal, when: testedAct(need.when, where, true) };
         const skill = record(need.when, where, ["kind", "test", "result"]);
         const test = text(skill.test, `${where}.test`, CODE);
         if (!tests?.some((one) => one.id === test))
           fail(CODE, `${where}.test`, "expected a test of this game");
         const result = oneOf(skill.result, `${where}.result`, TRY_RESULTS);
-        return { piece, refusal, when: { kind: "skill", test, result } as const };
+        return { ...required, refusal, when: { kind: "skill", test, result } as const };
       });
       return { ...options, needs };
     };

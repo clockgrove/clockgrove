@@ -18,9 +18,11 @@ import {
   decodeEpisodeRecorded,
   decodeOpaqueId,
   decodePerceptionRecorded,
+  decodeRelationshipRevised,
   type EventId,
 } from "@clockgrove/contracts";
 
+import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
 
@@ -161,6 +163,44 @@ export class PostgreSqlDecisionCognitionReader {
     private readonly client: PostgreSqlClient,
     private readonly artifacts?: ArtifactStore | (() => Promise<ArtifactStore>),
   ) {}
+
+  /** Current projections on the main timeline, pinned parent plus local revisions on forks. */
+  resident(authorization: RuntimeAuthorizationContext, scope: BrowserScope, actorId: string) {
+    return withClientTransaction(
+      this.client,
+      { authorization, begin: "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY" },
+      async () => {
+        const rows = await this.client.query(
+          `WITH ${COGNITIVE_OVERLAY_CTE}, inherited AS (
+        SELECT DISTINCT ON (event_type,coalesce(payload->>'beliefId',payload->>'relationshipId'))
+          event_type,payload FROM cognitive_overlay
+        WHERE EXISTS (SELECT 1 FROM cognitive_cut) AND actor_id=$4
+          AND ((event_type='BeliefRevised' AND schema_version=2) OR event_type='RelationshipRevised')
+        ORDER BY event_type,coalesce(payload->>'beliefId',payload->>'relationshipId'),read_sequence DESC
+      )
+      SELECT * FROM inherited
+      UNION ALL SELECT 'BeliefRevised',payload FROM clockgrove.actor_beliefs
+      WHERE NOT EXISTS (SELECT 1 FROM cognitive_cut) AND tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4
+      UNION ALL SELECT 'RelationshipRevised',payload FROM clockgrove.actor_relationships
+      WHERE NOT EXISTS (SELECT 1 FROM cognitive_cut) AND tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND actor_id=$4`,
+          [scope.tenantId, scope.worldId, scope.timelineId, actorId],
+        );
+        const beliefs = [];
+        const relationships = [];
+        for (const row of rows.rows as Row[]) {
+          if (row.event_type === "BeliefRevised") beliefs.push(decodeBeliefRevised(row.payload));
+          else relationships.push(decodeRelationshipRevised(row.payload));
+        }
+        const visible = await this.visible(scope, actorId);
+        const episodes = await this.episodes(
+          visible,
+          scope,
+          beliefs.map((b) => b.episodeId),
+        );
+        return { beliefs, relationships, episodes };
+      },
+    );
+  }
 
   page(
     authorization: RuntimeAuthorizationContext,

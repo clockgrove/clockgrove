@@ -46,9 +46,9 @@ const configuration = [
   /^infra\/opentofu\/.*(?:\.tf(?:\.json)?|\.terraform\.lock\.hcl)$/u,
   /^infra\/environments\/.*\.json$/u,
   /^worlds\/fixture\/(?:deploy|resources)\/.*\.json$/u,
-  // The media desk's image, which a world's deploy builds (docs/runbooks/media-desk-deploy.md).
+  // The media factory image built during deployment.
   /^\.dockerignore$/u,
-  /^apps\/media-(?:desk|factory)\/(?:Dockerfile|clockgrove-media|container\.mjs|runner\.mjs|package\.json|NOTICE\.md|cloudflare\/.+|licenses\/.+|src\/.+)$/u,
+  /^apps\/media-factory\/(?:Dockerfile|clockgrove-media|container\.mjs|runner\.mjs|package\.json|NOTICE\.md|cloudflare\/.+|licenses\/.+|src\/.+)$/u,
 ];
 
 // Vitest resolves one config per packages/* project before filtering to cloud.

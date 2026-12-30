@@ -46,7 +46,7 @@ import { keptDenial, spendsHeld } from "../visitor/holding-for.js";
 import { lostOffers } from "../visitor/lapsing.js";
 import { frameOf } from "../visitor/mobility.js";
 import { namedAct } from "../visitor/names.js";
-import { doneBy, missingPiece } from "../visitor/needs.js";
+import { doneBy, missingRequirement } from "../visitor/needs.js";
 import type { ListedInvitations } from "../visitor/offers.js";
 import { keepPromise } from "../visitor/promises.js";
 import { pursuedBy } from "../visitor/pursuit.js";
@@ -430,7 +430,7 @@ export function runVisit(
       append: (type, payload, record = {}) => {
         if (record.changed && spendsHeld(state, record.changed)) return refused(keptDenial);
         if (state.games?.open.length && policy.games?.some((game) => game.needs)) {
-          const denial = missingPiece(act, doneBy({ type, payload, record }));
+          const denial = missingRequirement(act, doneBy({ type, payload, record }));
           if (denial) return denial;
         }
         const promised = keepPromise(act, record);

@@ -26,12 +26,7 @@ import {
 import { deployScope } from "./ci/deployment-authority.mjs";
 import { root } from "./ci/evidence.mjs";
 import { mcpAppsReport, readMcpApps } from "./ci/mcp-apps-deploy.mjs";
-import {
-  assertMediaDeskReady,
-  mediaDeskPlan,
-  mediaDeskWorldFiles,
-} from "./ci/media-desk-deploy.mjs";
-import { factoryDeployment } from "./ci/media-factory-deploy.mjs";
+import { planFactory, playerDeployment } from "./ci/media-factory-deploy.mjs";
 import { planWorldOffline, summarizePlan } from "./infra-plan.mjs";
 import { readWorld, readWorldEnvironment } from "./world/repository.mjs";
 
@@ -106,13 +101,10 @@ export async function planWorldDeploy({ world: directory, environment }) {
       throw environmentRefusal(error) ?? error;
     },
   );
-  // The deploy would refuse this pack, a named model gateway without its key, or a media desk
-  // missing a secret or with a look file it can't read, before touching an account; the plan says so too.
   modelGatewaySecrets(config, secrets, process.env);
-  const factory = factoryDeployment(config, secrets, process.env, root);
-  assertMediaDeskReady(config, secrets, process.env);
-  const deskFiles = await mediaDeskWorldFiles(config, world.directory);
+  const factory = await planFactory(config, secrets, process.env, root, world.directory);
   const pack = await assertProvisionableWorld(world.directory);
+  const player = playerDeployment(config, secrets, process.env, root, pack.world);
   mediaSearchBindings(config, secrets, process.env, pack.world);
   const apps = await readMcpApps(config, world.directory, wrangler);
   // Neither reads the other's output: build the candidate and plan the environment together. Both
@@ -136,9 +128,10 @@ export async function planWorldDeploy({ world: directory, environment }) {
     plan: summarizePlan(environment, proposed),
     // Published by the deploy with Wrangler, after OpenTofu's stages: not in the plan above.
     ...(factory && { mediaFactory: factory.plan }),
-    ...(config.mediaDesk
-      ? { mediaDesk: mediaDeskPlan(config, world, environment, deskFiles) }
-      : {}),
+    ...(player && { playerMedia: player.plan }),
+    ...(pack.media.length && {
+      authoredMedia: pack.media.map(({ assetId }) => `media/${assetId}`),
+    }),
     ...(apps.length > 0 ? { mcpApps: mcpAppsReport(apps) } : {}),
     zone: {
       id: config.safeIds.cloudflareZoneId,

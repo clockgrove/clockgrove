@@ -170,38 +170,28 @@ export function resourceAddresses(config) {
     "cloudflare_workers_route.runtime[0]",
     "cloudflare_ruleset.rate_limit[0]",
     "cloudflare_ruleset.waf[0]",
-    // Always owned, so a desk turned off is still recognised and removed (mediaDeskRemovals).
-    ...mediaDeskAddresses,
+    ...retiredMediaResources,
   ]);
 }
 
-// What the media desk owns in OpenTofu: its and the world's key seeds and its route. Its bucket is
-// one of the buckets, and never removed.
-export const mediaDeskAddresses = [
+// Only these identifiers survive from the former service. Its state stays untouched
+// until the replacement Worker is live. R2 refuses to delete a non-empty bucket.
+export const retiredMediaService = [
   'random_bytes.media_desk["world"]',
   'random_bytes.media_desk["desk"]',
   "cloudflare_workers_route.media_desk[0]",
 ];
+const retiredMediaResources = [
+  ...retiredMediaService,
+  'cloudflare_r2_bucket_lifecycle.retention["mediaDesk"]',
+  'cloudflare_r2_bucket.artifacts["mediaDesk"]',
+];
 
-// The deletions a plan may hold when the desk is off: its keys and its route, in the routing plan
-// only, once the world's Worker no longer names the desk and its own Worker is gone.
-function mediaDeskRemoval(change, config, stage) {
-  return (
-    config.mediaDesk === undefined &&
-    stage === "routing" &&
-    change.change.actions.join() === "delete" &&
-    mediaDeskAddresses.includes(change.address)
-  );
-}
-
-// The OpenTofu variables that keep the desk's keys and route through the provision and bindings
-// plans, from the addresses the state holds.
-export function mediaDeskVars(inventory) {
-  const held = (address) => inventory.some((resource) => resource.address === address);
-  return [
-    `-var=media_desk_keys=${held(mediaDeskAddresses[0]) && held(mediaDeskAddresses[1])}`,
-    `-var=preserve_media_desk_route=${held(mediaDeskAddresses[2])}`,
-  ];
+export function retainMediaResources(inventory, stage) {
+  if (stage === "routing") return [];
+  return inventory
+    .filter(({ address }) => retiredMediaResources.includes(address))
+    .map(({ address }) => `-exclude=${address}`);
 }
 
 // Whether restoring `backup` (a raw OpenTofu state file) would bring a Neon API role back to an
@@ -271,7 +261,12 @@ export function verifyPlan(plan, config, stage, preservePublic) {
     const rulesetDeletion =
       ruleset && stage === "routing" && change.change.actions.join() === "delete";
     if (rulesetDeletion) assertOwnZoneRules(change, config);
-    const deletable = rulesetDeletion || mediaDeskRemoval(change, config, stage);
+    const retired = retiredMediaResources.includes(change.address);
+    const deletable =
+      rulesetDeletion ||
+      (retired && stage === "routing" && change.change.actions.join() === "delete");
+    if (retired && !change.change.actions.includes("delete"))
+      assert(change.change.actions.join() === "no-op", "retired resource mutation refused");
     assert(
       deletable || !change.change.actions.includes("delete"),
       "destructive infrastructure plan refused",
@@ -298,7 +293,7 @@ export function verifyPlan(plan, config, stage, preservePublic) {
       stage !== "routing" &&
       /^(?:cloudflare_dns_record|cloudflare_workers_route)\./u.test(change.address)
     ) {
-      const kept = change.address === "cloudflare_workers_route.media_desk[0]" || preservePublic;
+      const kept = retired || preservePublic;
       assert(
         kept && change.change.actions.every((action) => action === "no-op"),
         "public activation before qualified Worker publication refused",

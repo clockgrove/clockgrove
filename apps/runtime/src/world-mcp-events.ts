@@ -6,6 +6,7 @@ import {
   EventsExtension,
 } from "@modelcontextprotocol/server/ext/events";
 import type { JournalPage } from "./journal-inspector.js";
+import { registerOwnerEvents } from "./owner-events.js";
 import { readVisitorEvents } from "./visitor-event-read.js";
 import { registerVisitorEvents } from "./visitor-events.js";
 import { newsWebhooks, registerNewsEvent } from "./visitor-news.js";
@@ -174,6 +175,7 @@ export function worldMcpEvents(
     },
   });
   registerModelEvents(extension, application, bearer);
+  registerOwnerEvents(extension, application, bearer);
   registerRuntimeEvents(extension, application, bearer);
   return extension;
 }

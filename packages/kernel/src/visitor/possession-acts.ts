@@ -26,6 +26,8 @@ import {
   ceilingOf,
   containerOpen,
   type InstalledMap,
+  inventoryMove,
+  inventoryRoot,
   type MobilityAction,
   type MobilityState,
   type Possession,
@@ -33,7 +35,7 @@ import {
   type Visitor,
   visitorInventory,
 } from "./possessions.js";
-import { closedAround, holdView, outermostOf, restsInRoom, visitorTargetDenial } from "./reach.js";
+import { closedAround, holdView, restsInRoom, visitorTargetDenial } from "./reach.js";
 import { visitorItemById } from "./things.js";
 
 /** Whoever does an act: the visitor, or the character that acts as a persona of its own. */
@@ -80,6 +82,8 @@ function begin(
     }
   }
   const entities = new Map(state.entities.map((entity) => [entity.objectId, entity]));
+  const rootOf = (id: ObjectId) =>
+    inventoryRoot(id, (at) => entities.get(at)?.containment?.containerId);
   const held = new Map(possessions.map(({ objectId, holder }) => [objectId, holder]));
   const inventory = visitorInventory(possessions, personaId);
   const moving = new Set(action.kind === "crossSpace" ? inventory : [action.objectId]);
@@ -113,10 +117,10 @@ function begin(
     } as const;
   // What several bear is in no one's hands to move, nor is what is inside it.
   if (action.kind !== "crossSpace" && state.lifts !== undefined) {
-    const operands: string[] = [action.objectId];
+    const operands: ObjectId[] = [action.objectId];
     if ("containerId" in action) operands.push(action.containerId);
     for (const id of operands)
-      if (isBorne(state, outermostOf(entities, id)))
+      if (isBorne(state, rootOf(id)))
         return {
           ok: false,
           code: "unavailable",
@@ -178,16 +182,8 @@ function begin(
 
   /** Who holds the inventory root that `id` is in, if a visitor does. */
   function carriedBy(id: ObjectId): WorldPersonaId | undefined {
-    let at: WorldEntity | undefined = entities.get(id);
-    const seen = new Set<ObjectId>();
-    while (at && !seen.has(at.objectId)) {
-      seen.add(at.objectId);
-      const holder = held.get(at.objectId);
-      if (holder) return holder.kind === "persona" ? holder.personaId : undefined;
-      const parent = at.containment?.containerId;
-      at = parent ? entities.get(parent) : undefined;
-    }
-    return;
+    const holder = held.get(rootOf(id));
+    return holder?.kind === "persona" ? holder.personaId : undefined;
   }
   const tie =
     action.kind !== "crossSpace" &&
@@ -220,20 +216,15 @@ function begin(
   /** What the act takes or locks away, and whoever or whatever it goes to: not what is on them already. */
   function harmed(): readonly [ids: readonly ObjectId[], to?: Holder | string] {
     const mine = (id: ObjectId) => carriedBy(id) === personaId;
-    switch (action.kind) {
-      case "pickup":
-      case "removeFromContainer":
-        return [[...moving].filter((id) => !mine(id))];
-      case "placeInContainer":
-        return mine(action.objectId) && mine(action.containerId)
-          ? [[]]
-          : [[...moving], action.containerId];
-      case "give":
-        // What they only hold for the giver stays the giver's to answer for.
-        return action.hold ? [[]] : [[...moving], action.recipient];
-      default:
-        return [[]];
+    if (action.kind === "give") {
+      // What they only hold for the giver stays the giver's to answer for.
+      return action.hold ? [[]] : [[...moving], action.recipient];
     }
+    const move = inventoryMove(action, mine);
+    if (move === "take") return [[...moving]];
+    if (move === "put" && action.kind === "placeInContainer")
+      return [[...moving], action.containerId];
+    return [[]];
   }
   /** The entities after the acting thing moves into `containerId`, or out of any container. */
   function placed(containerId: ObjectId | undefined) {

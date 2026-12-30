@@ -143,6 +143,9 @@ it("cares for two players without models", async ({ onTestFinished }) => {
   });
   expect((await friend("treat Ada")).status).toBe("committed");
   expect((await send("play_look")).look.condition.ill).toBe(false);
+  expect((await act({ kind: "injure", agree: ["harm"] })).look.condition.injured).toBe(true);
+  expect((await act({ kind: "condition" })).look.condition.injured).toBe(true);
+  expect((await act({ kind: "treat", personaId })).look.condition.injured).toBe(false);
   await act({ kind: "rest", minutes: 4 });
   expect((await friend("treat myself")).status).toBe("committed");
   const warning = await send("play_act", { words: "take the fatal step" });

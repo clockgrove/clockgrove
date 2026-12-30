@@ -27,8 +27,10 @@ artifact alongside the declarations. The town still seeds at genesis. The town b
 The world system principal also reads it for cognitive rebuild. The authoring catalog excludes it.
 
 For a private start, verify the stored seed projection first. With an opening, use its
-final physical state, remaining schedule queue and random streams for both the live
-partition and the shared replay baseline. Birth events and the initial graph describe
+final physical state, remaining schedule queue and draw counts. A private start
+from a town independently samples and records its random streams for live play and replay, unless
+the visitor policy sets `fixedPrivateSeed` for tests. Then it uses the shared
+streams at genesis or arrival. Birth events and the initial graph describe
 arrival time. The pack clock keeps its original epoch. Only generated identities are
 renamed. Scripted cognition still comes from the original seed resources. The opening's
 events stay in the shared record, outside the visitor's partition journal.
@@ -78,7 +80,4 @@ needs a line there; `pnpm run db:verify` names a missing one. The guards on appe
 (`clockgrove.expiring_worlds`). The pack's shared rows stay. PostgreSQL reuses the freed space; the
 files shrink when it is vacuumed.
 
-Expiry and surrender move desk item and upload identifiers to `clockgrove_birth.expired_media`
-in the deletion statement. The cron claims up to 20 at a time, resolves uncollected uploads by
-their ticket even after the answer expires, and drops each record only after the desk confirms
-erasure. Unconfirmed claims become due again after five minutes, including after a crash.
+Expiry and surrender queue the world's player files for [deletion](player-media.md#deleting-it). The world retries even after the world record is gone.

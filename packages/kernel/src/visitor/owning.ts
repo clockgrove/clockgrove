@@ -5,12 +5,11 @@ import {
   type Holder,
   type OwnershipPolicy,
   ownerOf,
-  owns,
-  sameOwner,
   type WorldState,
   withheldFrom,
   withheldFromDoers,
 } from "@clockgrove/domain";
+import { goesBack } from "../returns.js";
 import { screenedByCover } from "../world/pursuit.js";
 import type { VisitorSenses } from "./knowledge.js";
 import { visitorRoomSight } from "./light.js";
@@ -122,7 +121,7 @@ const unseenProperty = {
     "Not all of that is yours to do as you like with, and whoever it belongs to has not said you may.",
 } as const;
 
-function visible(policy: VisitorMap, state: WorldState, taker: Taker, id: string) {
+export function visible(policy: VisitorMap, state: WorldState, taker: Taker, id: string) {
   return (
     !!visitorItemById(policy, id) &&
     visitorRoomSight(policy, taker.spaceId, state, taker.senses).visible &&
@@ -152,6 +151,22 @@ export function damageDenial(
   return { ...denied, reason: `That would bring down ${names.join(", ")}. ${denied.reason}` };
 }
 
+export function burningSupports(state: WorldState) {
+  if (!state.structure?.length || !state.elements) return [];
+  const parts = new Set(state.structure.map((p) => p.id));
+  const { fuels, things } = state.elements;
+  return fuels
+    .filter(
+      ({ id, sealed, unburnable }) =>
+        parts.has(id) &&
+        things[id]?.heat === "burning" &&
+        !things[id]?.ash &&
+        !unburnable &&
+        !sealed.includes("heat"),
+    )
+    .map(({ id }) => id);
+}
+
 /** Check every fire, but explain only losses predictable from visible flames.
  * An unseen second support must not disclose the fate of a visible load. */
 export function fireDenial(
@@ -162,18 +177,7 @@ export function fireDenial(
   igniting = false,
 ) {
   if (!policy.consent || !state.structure?.length || !state.elements) return;
-  const parts = new Set(state.structure.map((p) => p.id));
-  const { fuels, things } = state.elements;
-  const burning = fuels
-    .filter(
-      ({ id, sealed, unburnable }) =>
-        parts.has(id) &&
-        things[id]?.heat === "burning" &&
-        !things[id]?.ash &&
-        !unburnable &&
-        !sealed.includes("heat"),
-    )
-    .map(({ id }) => id);
+  const burning = burningSupports(state);
   if (!igniting && !burning.length) return;
   const { affected, falling } = project(burning);
   const check = (ids: readonly string[], falls: readonly string[] | undefined) =>
@@ -221,11 +225,7 @@ export function consentDenial(
     const theirs = withheldFromDoers(state, ownership, id, acting, policy.gameActor);
     if (theirs === undefined) continue;
     const { owner } = theirs;
-    if (receiver !== undefined) {
-      if (receiver.kind === "household" || receiver.kind === "side") {
-        if (sameOwner(owner, receiver)) continue;
-      } else if (owns(state, ownership, owner, receiver)) continue;
-    }
+    if (goesBack(state, ownership, owner, receiver)) continue;
     if (nameVisiblePlayer ? !visible(policy, state, taker, id) : hidden(policy, state, taker, id)) {
       if (!nameVisiblePlayer) return unseenProperty;
       withheld = true;
@@ -258,7 +258,7 @@ export function keptFromTrade(
 ): boolean {
   if (policy?.consent === undefined) return false;
   const owner = ownerOf(state, policy.ownership, id)?.owner;
-  if (owner?.kind === "side") return !owns(state, policy.ownership, owner, to);
+  if (owner?.kind === "side") return !goesBack(state, policy.ownership, owner, to);
   const theirs = withheldFrom(state, policy.ownership, id, from, policy.gameActor);
-  return theirs !== undefined && !owns(state, policy.ownership, theirs.owner, to);
+  return theirs !== undefined && !goesBack(state, policy.ownership, theirs.owner, to);
 }

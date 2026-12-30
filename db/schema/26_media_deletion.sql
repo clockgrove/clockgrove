@@ -3,7 +3,7 @@
 CREATE INDEX events_withdrawn_idx ON clockgrove.journal_events (tenant_id, world_id, (payload ->> 'objectId'))
   WHERE event_type = 'visitor.withdrawn';
 
--- Whether a brought thing's desk item is still kept: until it is erased the thing stays.
+-- Whether a brought thing's media item is still kept: until it is erased the thing stays.
 CREATE FUNCTION clockgrove.brought_media_held(t text, w text, thing text) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
   SELECT NOT clockgrove.has_runtime_context(t)
@@ -27,8 +27,8 @@ ALTER TABLE clockgrove.media_forgettings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.media_forgettings FORCE ROW LEVEL SECURITY;
 CREATE INDEX media_forgettings_unswept_idx ON clockgrove.media_forgettings (forgotten_at) WHERE swept_at IS NULL;
 
--- A deletion its caller was allowed, recorded before the desk is asked to erase the file: once the desk
--- has, its caller completes it, whatever they have since become. One row per item and caller.
+-- A deletion its caller was allowed, recorded before file erasure. Once the file is gone,
+-- its caller completes it, whatever they have since become. One row per item and caller.
 CREATE TABLE clockgrove.media_deletions (
   tenant_id text NOT NULL,
   world_id text NOT NULL,
@@ -58,6 +58,9 @@ ALTER TABLE clockgrove.media_forgotten_runs FORCE ROW LEVEL SECURITY;
 CREATE INDEX media_forgotten_runs_thing_idx ON clockgrove.media_forgotten_runs (tenant_id, world_id, object_id);
 
 -- Erased artifacts whose stored object is still to be deleted.
+ALTER TABLE clockgrove.artifact_references ADD COLUMN removal_attempted_at timestamptz;
+CREATE INDEX artifact_removal_order_idx ON clockgrove.artifact_references
+  (coalesce(removal_attempted_at, erased_at)) WHERE erased_at IS NOT NULL AND storage_key IS NOT NULL;
 CREATE INDEX artifact_references_erased_idx ON clockgrove.artifact_references (tenant_id, storage_key)
   WHERE erased_at IS NOT NULL AND storage_key IS NOT NULL;
 
@@ -152,7 +155,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
 $$;
 REVOKE ALL ON FUNCTION clockgrove.begun_deletion_as(text,text,text,text) FROM PUBLIC;
 
--- The brought thing `key` names, by its own id or its desk item's, for whoever may delete it, with
+-- The brought thing `key` names, by its own id or its media item's, for whoever may delete it, with
 -- whether they do as its bringer or as the owner. NULL there: they brought it, and may no longer
 -- delete it, so nothing of it is erased. `here`: it stands in this place, not withdrawn;
 -- `elsewhere`: it still stands where it was brought, in another place or timeline. Nobody else learns
@@ -192,7 +195,7 @@ $$;
 REVOKE ALL ON FUNCTION clockgrove.deletable_brought_media(text,text,text,text,text,boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.deletable_brought_media(text,text,text,text,text,boolean) TO clockgrove_runtime;
 
--- Begins the deletion of an item, before the desk is asked: true when the caller may delete the thing it
+-- Begins the deletion of an item, before file erasure: true when the caller may delete the thing it
 -- became, by the one rule, or it became none yet. Records older than an item's erased marker go.
 CREATE FUNCTION clockgrove.begin_media_deletion(t text, w text, tl text, s text, item text, claimed boolean)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
@@ -579,7 +582,7 @@ BEGIN
   -- a turn's claim shares: its run is either recorded already, or sees the new epoch.
   PERFORM pg_advisory_xact_lock(hashtextextended(t || ':' || w, 740)),
           pg_advisory_xact_lock(hashtextextended('brought-media/' || t || '/' || w, 1930));
-  UPDATE clockgrove.media_desk_items AS kept SET state = 'erased', words = NULL, recorded_at = statement_timestamp()
+  UPDATE clockgrove.media_items AS kept SET state = 'erased', words = NULL, recorded_at = statement_timestamp()
    WHERE (kept.tenant_id, kept.world_id, kept.item_id) = (t, w, item) AND kept.state <> 'erased';
   -- What players wrote on it goes with it (issue 1932).
   DELETE FROM clockgrove.media_writings AS mark WHERE mark.tenant_id = t AND mark.world_id = w AND mark.object_id = gone;
@@ -713,8 +716,14 @@ BEGIN
     UPDATE clockgrove.media_forgettings AS f SET swept_at = statement_timestamp()
      WHERE (f.tenant_id, f.world_id, f.object_id) = (due.t, due.w, due.thing);
   END LOOP;
-  RETURN QUERY SELECT kept.storage_key FROM clockgrove.artifact_references AS kept
-    WHERE kept.erased_at IS NOT NULL AND kept.storage_key IS NOT NULL LIMIT 100;
+  RETURN QUERY WITH due_objects AS (
+    SELECT kept.tenant_id, kept.artifact_id FROM clockgrove.artifact_references AS kept
+     WHERE kept.erased_at IS NOT NULL AND kept.storage_key IS NOT NULL
+     ORDER BY coalesce(kept.removal_attempted_at, kept.erased_at) LIMIT 100 FOR UPDATE SKIP LOCKED
+  )
+  UPDATE clockgrove.artifact_references AS kept SET removal_attempted_at = statement_timestamp()
+    FROM due_objects AS d WHERE (kept.tenant_id, kept.artifact_id) = (d.tenant_id, d.artifact_id)
+    RETURNING kept.storage_key;
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.sweep_forgotten_media() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.sweep_forgotten_media() TO clockgrove_runtime;

@@ -1,13 +1,14 @@
 import { GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
 import { guestCitation } from "../guest-why.js";
 import { citations, paperDay, readPaper } from "./paper.js";
-import { list, text } from "./schema.js";
+import { FILE_WORDS, list, text } from "./schema.js";
 import { defineSharedTool, SharedRefusal } from "./shared-play.js";
 
 defineSharedTool<{ token: string; eventIds: string[]; day?: number }>({
   name: "shared_open",
   description:
-    "Pass an item's eventIds to read the events you perceived and their recorded causes without consuming new items. With a gazette item's day, the ids you did not perceive are read from that day's public feed.",
+    "Pass an item's eventIds to read the events you perceived and their recorded causes without consuming new items. With a gazette item's day, the ids you did not perceive are read from that day's public feed." +
+    FILE_WORDS,
   properties: { token: text, eventIds: citations, day: paperDay },
   optional: ["day"],
   run: async ({ scopeOf, observe }, { token, eventIds, day }, { cited }) => {

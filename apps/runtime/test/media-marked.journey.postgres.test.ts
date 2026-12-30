@@ -17,7 +17,7 @@ const CARD = "my card is 4111 1111 1111 1111";
 
 it("lets a holder write on, tear up and answer what was left, for every finder to know", async () => {
   await lighthouseWorld(WORDS, async (world) => {
-    const { live, desk, sql, catchUp, stored, tool, post, send, move } = world;
+    const { live, uploads, sql, catchUp, stored, tool, post, send, move } = world;
     const [ada, bo] = [await tool("shared_join", {}), await tool("shared_join", {})];
     const { notice } = await tool("shared_media", { token: ada.token });
     expect(notice.seenBy).toContain("write on it, tear it up or answer it");
@@ -136,20 +136,20 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
       return (await (await post("/v1/runtime/media/collect", asked, ada.token)).json()) as Body;
     };
     expect((await collect()).words).toBe(WORDS);
-    desk.state.down = true;
+    uploads.state.down = true;
     expect(await tear(ada, photo.thing)).toBe(200);
     const event = { version: 1, ...live.scope, event: seen.outcome.eventId };
     expect((await post("/v1/runtime/media/open", event, ada.token)).status).toBe(404);
     expect((await play(ada, photo.thing)).outcome.code).toBe("unplayable");
-    desk.state.down = false;
-    expect(desk.files.has(photo.item)).toBe(true);
+    uploads.state.down = false;
+    expect(uploads.files.has(photo.item)).toBe(true);
     // Not even its sender gets the words by its upload, or the file the bucket still has by its item.
     expect(Object.keys(await collect())).toEqual(["upload"]);
     const own = { version: 1, ...live.scope, item: photo.item };
     expect((await post("/v1/runtime/media/file", own, ada.token)).status).toBe(404);
     await catchUp();
-    expect(desk.files.has(photo.item)).toBe(false);
-    const kept = `SELECT state||coalesce(words,'') FROM clockgrove.media_desk_items WHERE item_id='${photo.item}'`;
+    expect(uploads.files.has(photo.item)).toBe(false);
+    const kept = `SELECT state||coalesce(words,'') FROM clockgrove.media_items WHERE item_id='${photo.item}'`;
     expect([await sql(kept), await sql(writings)]).toEqual(["erased", "0"]);
     expect(await sql("SELECT count(*) FROM clockgrove.player_media_removals")).toBe("0");
     const { causes } = await tool("shared_who_left", { token: ada.token, target: photo.thing });
@@ -162,7 +162,7 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
     const { outcome } = await tool("shared_tear", once);
     const torn = await tool("shared_tear", { ...once, confirm: outcome.confirm });
     await catchUp();
-    expect([torn.outcome.status, desk.files.has(other.item)]).toEqual(["committed", false]);
+    expect([torn.outcome.status, uploads.files.has(other.item)]).toEqual(["committed", false]);
 
     // Deleting the photo leaves its answer whole, which names it no more.
     await tool("shared_media_delete", { token: ada.token, thingId: photo.thing });
@@ -200,7 +200,7 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
     expect(await tear(di, door.thing, mine)).toBe(200);
     expect((await play(di, door.thing)).outcome.code).toBe("unplayable");
     await catchUp();
-    expect(desk.files.has(door.item)).toBe(false);
+    expect(uploads.files.has(door.item)).toBe(false);
     const linked = ["answered", reel.thing];
     expect(await marks(di, door.thing)).toEqual(["brought", "left", "written", linked, "torn"]);
     expect(await marks(di, reel.thing)).toEqual(["brought", ["answers", door.thing]]);

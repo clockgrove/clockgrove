@@ -10,6 +10,8 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import {
+  type BringingItem,
+  type BroughtThing,
   canonicalSerialize,
   createDeterministicIdSource,
   createScheduleQueue,
@@ -51,7 +53,7 @@ import {
   visitorsJudged,
   type WorldCommandAppend,
 } from "../src/index.js";
-import type { CharacterAnswers, CharacterModel } from "../src/world-command.js";
+import type { CharacterAnswers, CharacterModel, WorldCommandPorts } from "../src/world-command.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
 
 export type Policy = ReturnType<typeof parseVisitorPolicy>;
@@ -154,6 +156,7 @@ export async function living(
   const { scriptedCognition: _private, ...born } = seeded.value.bundle.state;
   let state: WorldState = { ...born, ...(trading && { trades: [] }) };
   let acts = 0;
+  let brought: readonly BroughtThing[] = [];
   /** The remain-in-region schedules of whatever `dwell` named. */
   let dwelling: ReturnType<typeof createWorldSchedules> = [];
 
@@ -164,6 +167,10 @@ export async function living(
     payload: object,
     clockPolicy?: TimelineClockPolicy,
     wallTime = 1000n,
+    bringing?: BringingItem,
+    choose?: (
+      request: Parameters<NonNullable<WorldCommandPorts["referee"]>["dispatch"]>[0]["request"],
+    ) => unknown,
   ) {
     const byCharacter = who === "beacon.pilot" || who === "beacon.master";
     const persona = byCharacter ? "nobody" : PLAYERS[who];
@@ -229,7 +236,39 @@ export async function living(
       ...(byCharacter && { ruleFiringId: "firing", perceivedEventId: "seen" }),
     } as never;
     let characterAnswers: CharacterAnswers | undefined;
+    let ruling: unknown;
+    const referee: WorldCommandPorts["referee"] = choose && {
+      alias: "judge",
+      words: { alias: "words", around: { people: [], residents: [], passed: [] } },
+      async dispatch(prepared) {
+        const { request } = prepared;
+        const { alias, callId, tenantId, worldId, principalId, personaId, spaceId } = request;
+        const answer = {
+          ok: true,
+          reply: {
+            status: "completed",
+            value: { proposal: choose(request) },
+            record: {
+              alias,
+              callId,
+              costMicrousd: null,
+              attribution: {
+                tenantId,
+                worldId,
+                principalId,
+                personaId,
+                actorId: null,
+                audience: { kind: "space", id: spaceId },
+              },
+            },
+          },
+        } as const;
+        ruling = { prepared, answer };
+        return answer;
+      },
+    };
     const ports = {
+      referee,
       characterModel,
       ...(!settling && {
         visitors: { policy, contentHash: pack.contentHash, spaceDefinitions: spaces, facts },
@@ -245,9 +284,9 @@ export async function living(
         visitorPolicyFor: async () => policy,
       },
       journal: {
-        ...(characterModel && {
+        ...((characterModel || referee) && {
           async recordRefereeAnswer(_: unknown, answers: CharacterAnswers) {
-            characterAnswers = answers;
+            if (!referee) characterAnswers = answers;
           },
         }),
         async executeWorldCommand(_: unknown, step: (locked: never) => WorldCommandAppend) {
@@ -282,6 +321,7 @@ export async function living(
                 players: 0,
               },
             }),
+            refereeDecision: ruling,
             characterAnswers,
             warningActHash,
             clockPolicy,
@@ -297,6 +337,8 @@ export async function living(
               bodies.find(({ personaId }) => personaId === persona),
             ),
             visitorListeners: bodies,
+            bringing,
+            brought,
             players: (state.visitors ?? []).filter(({ needs }) => !needs?.diedBy),
             visitorRoles: Object.fromEntries(
               [...led, ...standing, ...roundPlayers(command, state)].map((body) => [
@@ -334,6 +376,7 @@ export async function living(
     // The journal alone gives the state the act left.
     const told: WorldEvent[] = [];
     const replayed = append.events.reduce((at, event) => {
+      if (event.type === "visitor.brought") brought = [...brought, event.payload as BroughtThing];
       if (changesWorld(event.type)) return replayVisitorEvent(at, event);
       const { kernelEvent } = (event.payload ?? {}) as { kernelEvent?: never };
       if (!kernelEvent) return at;

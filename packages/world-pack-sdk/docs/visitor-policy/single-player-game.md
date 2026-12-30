@@ -297,7 +297,9 @@ strike on its target takes. Optional `readIn` lists the things a visitor can rea
 optional `workedOutBy` is an event, written like a point's `when`, that teaches
 it to whoever does it. Living worlds accept the targeted use below or
 `"workedOutBy": { "kind": "act", "act": "pickup" }` for a successful act by
-its length key or action kind, such as `move`, `pickup` or `eat`. A request
+its length key or action kind, such as `move`, `pickup` or `eat`. The engine rejects
+unknown names. Requesting a group wait counts as `wait` when accepted, even
+while others decide. Giving permission alone teaches nothing about waiting. A request
 to a character counts as `ask` for the visitor. The requested act belongs to the character.
 
 Set `oneLessonPerRead: true` on a living entity to teach each reader only the first
@@ -359,7 +361,10 @@ A living world takes `"tiredness": { "limit": 3, "restMs": 3600000 }`. Each act 
 none may bring anyone past `limit` acts ([people](../../../domain/docs/people.md#tiredness)).
 Add `"warm": ["beacon.hall"]` to clear outstanding work on an approved
 play-clock wait there. Add `"easeOnEat": true` to subtract one `restMs` per
-food serving. Drinking gives no such relief.
+food serving. The eater gets relief through care, consuming food with a tool,
+or being fed. A consume target counts as food by resource kind, food fact or
+edible amount kind. Drinking gives no such relief. A pack enabling this rule
+must provide a way to eat.
 
 On a play clock, explicit `rest` reports “Nothing here tires you.” without
 `tiredness` or “You are not tired.” at zero. Neither advances time unless

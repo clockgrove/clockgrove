@@ -1,3 +1,9 @@
+/**
+ * The reader unless the owner sets another. From Assetgrove's 25-board test: it read lettering
+ * exactly, misspelt signs included, where `openai/gpt-4.1-mini` misread 2 of 25.
+ */
+export const DEFAULT_READER = "google/gemini-3-flash";
+
 // Bump whenever the painting request or its acceptance rules change.
 export const PAINTING_RECIPE = 1;
 
@@ -47,6 +53,7 @@ function compare(a: unknown, b: unknown) {
 export function paintingScene(
   { look, light, guestId, people }: PaintingAnswer,
   thingIds: readonly string[] = [],
+  edition: "turn" | "shipped" = "turn",
 ): PaintingScene | undefined {
   if (!look.ok || light === "dark") return;
   const own = new Set(thingIds);
@@ -65,7 +72,10 @@ export function paintingScene(
   return {
     place: clean(look.name),
     light,
-    ways: look.exits.map((exit) => clean(exit.destination ?? exit.name)).sort(),
+    // A shipped scene is shared across visitors who remember different destinations.
+    ways: look.exits
+      .map((exit) => clean(edition === "shipped" ? exit.name : (exit.destination ?? exit.name)))
+      .sort(),
     things: [...groups.values()].sort(compare),
     people: people
       .filter((p) => p.id !== guestId && p.id !== look.selfId)
@@ -79,9 +89,17 @@ export async function paintingKey(
   pictureLookDigest: string,
   painterModel: string,
   recipe: number = PAINTING_RECIPE,
+  owner?: { worldId: string; holder: string },
 ) {
   const bytes = new TextEncoder().encode(
-    JSON.stringify(["painting", recipe, pictureLookDigest, painterModel, scene]),
+    JSON.stringify([
+      "painting",
+      recipe,
+      pictureLookDigest,
+      painterModel,
+      scene,
+      ...(owner ? [owner.worldId, owner.holder] : []),
+    ]),
   );
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");

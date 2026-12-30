@@ -244,9 +244,11 @@ unknown served model or first text time. Omit credentials, prompts and replies.
 
 Add `clientReports: {}` to model call search with optional time bounds and limit.
 Alongside engine calls, `clientReports.reports` lists the space's reports newest first,
-with `reportedBy: "client"`, operation, persona and recording time. For older reports
+with operation, persona and recording time. App reports say `reportedBy: "client"`.
+Successful [pass transfers](private-games/carry-on.md) say `reportedBy: "runtime"` and
+`operation: "carried-on"`. For older reports
 pass non-null `nextBefore` as `clientReports.before`. Words require conversation access
-or appear as `redacted`. These unverified reports expire with the timeline and never
+or appear as `redacted`. These reports expire with the timeline and never
 enter engine costs, reservations or usage.
 
 [word-budget]: # (270)

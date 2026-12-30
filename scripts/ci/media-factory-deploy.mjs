@@ -2,14 +2,66 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
+import { playerMediaSecrets } from "../../infra/environment-schema.ts";
 import { pictureSettings } from "../../infra/media-factory.ts";
+
+function factoryContainer(root, class_name, max_instances) {
+  return {
+    class_name,
+    image: path.join(root, "apps/media-factory/Dockerfile"),
+    image_build_context: root,
+    max_instances,
+    // A phone photograph can need the full 4 GiB during decoding.
+    instance_type: "standard-1",
+  };
+}
+
+export function playerDeployment(config, declarations, env, root, { tenantId, worldId }) {
+  if (!config.playerMedia) return;
+  const { rekognitionRegion, ...settings } = config.playerMedia;
+  const secrets = {};
+  for (const name of [...playerMediaSecrets, "VERCEL_AI_GATEWAY_API_KEY"]) {
+    const consumer =
+      name === "VERCEL_AI_GATEWAY_API_KEY" ? "runtime/model-gateway" : "runtime/player-media";
+    assert(
+      declarations.secrets.some((s) => s.name === name && s.consumer === consumer) &&
+        env[name]?.trim(),
+      `playerMedia needs ${name} declared for ${consumer} and supplied at deploy`,
+    );
+    secrets[name] = env[name];
+  }
+  // Preserve the existing owner credential minimum.
+  const token = secrets.PLAYER_MEDIA_OWNER;
+  assert(
+    token.length >= 16 && token.trim() === token,
+    "PLAYER_MEDIA_OWNER needs at least 16 characters without surrounding whitespace",
+  );
+  secrets.PLAYER_MEDIA_OWNER = JSON.stringify({ tenantId, worldId, token });
+  // The runtime addresses one check slot by name and starts it on first upload.
+  const container = factoryContainer(root, "MediaCheckDO", 1);
+  return {
+    plan: {
+      className: container.class_name,
+      maxInstances: container.max_instances,
+      instanceType: container.instance_type,
+    },
+    container,
+    vars: { PLAYER_MEDIA: JSON.stringify(settings), AWS_REGION: rekognitionRegion },
+    secrets,
+  };
+}
+
+export function bindPlayerMedia(wrangler, player) {
+  const class_name = "MediaCheckDO";
+  wrangler.migrations.push({ tag: "player-media", new_sqlite_classes: [class_name] });
+  wrangler.durable_objects.bindings.push({ name: "MEDIA_CHECK_CONTAINERS", class_name });
+  // Wrangler retains omitted secrets. Clear the scoped credential on disable.
+  Object.assign(wrangler.vars, player?.vars ?? { PLAYER_MEDIA: "", PLAYER_MEDIA_OWNER: "" });
+  if (player) wrangler.containers = [...(wrangler.containers ?? []), player.container];
+}
 
 // The plan and publication consume the same container declaration. No second Worker or route.
 export function factoryDeployment(config, declarations, env, root) {
-  assert(
-    !config.mediaDesk?.parts.some((part) => part !== "uploads"),
-    "Use mediaFactory for pictures and sound. mediaDesk only handles uploads.",
-  );
   const factory = config.mediaFactory;
   if (!factory) return;
   const { maxInstances, paid, look, set, files } = factory;
@@ -33,13 +85,7 @@ export function factoryDeployment(config, declarations, env, root) {
       ...(look.radio && { radio: true }),
     },
   };
-  const container = {
-    class_name: "MediaFactoryDO",
-    image: path.join(root, "apps/media-factory/Dockerfile"),
-    image_build_context: root,
-    max_instances: maxInstances,
-    instance_type: "standard-1",
-  };
+  const container = factoryContainer(root, "MediaFactoryDO", maxInstances);
   return {
     plan: {
       className: container.class_name,
@@ -55,28 +101,75 @@ export function factoryDeployment(config, declarations, env, root) {
   };
 }
 
+// Use the same catalog for the offline plan and the deployment that follows it.
+export async function planFactory(config, declarations, env, root, directory) {
+  const factory = factoryDeployment(config, declarations, env, root);
+  const { sceneInputs, sceneAssets, reportPaintings } = await import(
+    "../../packages/world-toolchain/src/shipped-scenes.mjs"
+  );
+  const inputs = await sceneInputs(directory, config.mediaFactory);
+  if (!inputs) return factory;
+  await import("../../packages/simulator/cli/typescript-hooks.mjs");
+  const { collectScenes } = await import("../../packages/world-toolchain/src/scenes.mjs");
+  const { picture, painter, paintings } = inputs;
+  const scenes = await collectScenes(
+    directory,
+    picture,
+    painter,
+    undefined,
+    path.join(root, "scripts/dev-world.mjs"),
+    () => {},
+  );
+  const reports = [];
+  reportPaintings(paintings, scenes, picture.pictureLookDigest, painter, (...words) =>
+    reports.push(words.join(" ")),
+  );
+  const assets = await sceneAssets(inputs, scenes);
+  return {
+    ...factory,
+    plan: { ...factory?.plan, sceneManifest: assets?.settings.shipped.digest, reports },
+    settings: assets
+      ? { ...(factory?.settings ?? { shippedOnly: true }), ...assets.settings }
+      : factory?.settings,
+    objects: assets?.objects,
+  };
+}
+
 export function bindFactory(wrangler, deployment) {
   // Keep the class history across disable and re-enable, including keep_vars redeployments.
   const class_name = "MediaFactoryDO";
   wrangler.migrations.push({ tag: "world-media", new_sqlite_classes: [class_name] });
   wrangler.durable_objects.bindings.push({ name: "MEDIA_CONTAINERS", class_name });
-  wrangler.vars.WORLD_MEDIA = deployment ? JSON.stringify(deployment.settings) : "";
-  if (deployment) wrangler.containers = [...(wrangler.containers ?? []), deployment.container];
+  wrangler.vars.WORLD_MEDIA = deployment?.settings ? JSON.stringify(deployment.settings) : "";
+  if (deployment?.container)
+    wrangler.containers = [...(wrangler.containers ?? []), deployment.container];
 }
 
-export async function publishFactoryAssets(deployment, phase, executable, bucket, work) {
-  if (!deployment?.assets) return;
-  const file = path.join(work, "factory.json");
-  await writeFile(file, deployment.assets);
-  await phase("Wrangler world media assets", executable, [
-    "r2",
-    "object",
-    "put",
-    `${bucket}/factory/${deployment.settings.digest}.json`,
-    "--file",
-    file,
-    "--content-type",
-    "application/json",
-    "--remote",
-  ]);
+export async function publishFactoryAssets(
+  deployment,
+  phase,
+  executable,
+  bucket,
+  work,
+  media = [],
+) {
+  const file = path.join(work, "media-asset");
+  async function put(key, bytes, type) {
+    await writeFile(file, bytes);
+    await phase("Wrangler world media assets", executable, [
+      "r2",
+      "object",
+      "put",
+      `${bucket}/${key}`,
+      "--file",
+      file,
+      "--content-type",
+      type,
+      "--remote",
+    ]);
+  }
+  for (const { key, bytes, type } of deployment?.objects ?? []) await put(key, bytes, type);
+  if (deployment?.assets)
+    await put(`factory/${deployment.settings.digest}.json`, deployment.assets, "application/json");
+  for (const asset of media) await put(`media/${asset.assetId}`, asset.bytes, asset.mediaType);
 }

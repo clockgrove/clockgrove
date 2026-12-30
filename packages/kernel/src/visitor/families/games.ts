@@ -5,6 +5,7 @@ import {
   currentHint,
   type EndedGame,
   entityIsActive,
+  GAME_ENDINGS_KEPT,
   type GameCondition,
   type GameDeclaration,
   type GameEnding,
@@ -82,6 +83,9 @@ const isOptionAction = (action: GameAction): action is GameOptionAction =>
 
 /** The world as a game's conditions read it. */
 export interface GameWorld {
+  /** Physical causes only. A scheduled act does not count as a player move. */
+  readonly residentActs?: GameWorld["evidence"];
+  readonly agreement?: EndedGame["source"];
   readonly eventSequence?: (eventId: string) => string | undefined;
   readonly evidence?: readonly (GamePerson &
     (
@@ -91,6 +95,8 @@ export interface GameWorld {
           is: "acted";
           act: string;
           eventId?: string;
+          sequence?: string;
+          departure?: { eventId: string; sequence: string };
           thing?: string;
           container?: string;
           space?: string;
@@ -114,6 +120,8 @@ export interface GameWorld {
   readonly restored?: boolean;
   /** What the player's client claimed of the act that left the world so, when it claimed anything. */
   readonly tried?: GameTry;
+  /** Tests taken in the acts done for players during this step. */
+  readonly responseTries?: readonly GameTry[];
   /** Deals what these games call for, once every start is settled, and finds what each player holds. */
   readonly dealt?: (games: GamesState | undefined) => PiecesOf;
 }
@@ -210,7 +218,7 @@ function matchingActs(
         samePerson(player, fact) &&
         fact.act === condition.act &&
         (condition.thing === undefined || condition.thing === fact.thing),
-    ).length ?? 0
+    ) ?? []
   );
 }
 
@@ -273,7 +281,7 @@ function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing):
     case "player-holds-piece":
       return pieces?.(player, game)?.has(condition.piece) === true;
     case "acted":
-      return matchingActs(condition, world, player) > 0;
+      return matchingActs(condition, world, player).length > 0;
     case "earned":
       return player.awarded.includes(condition.point);
     case "sensed":
@@ -305,13 +313,14 @@ function holdsFor(condition: GameCondition, world: GameWorld, playing: Playing):
       return from !== undefined && world.time - from >= BigInt(condition.ms);
     }
     case "tried": {
-      const { tried } = world;
-      return (
-        tried !== undefined &&
+      const matches = (tried: GameTry) =>
         tried.gameId === game.gameId &&
         samePerson(tried, player) &&
         tried.test === condition.test &&
-        tried.result === condition.result
+        tried.result === condition.result;
+      return (
+        (world.tried !== undefined && matches(world.tried)) ||
+        world.responseTries?.some(matches) === true
       );
     }
     case "chosen":
@@ -481,16 +490,17 @@ export function decideGame(
   return { ok: true, fact: { action: "game-invite", ...person, gameId, invited } };
 }
 
-// The alarm closes a sealed round, but each executed order has its own performer and audience.
-function orderSource(
+// A single settlement can include several acts with different performers and audiences.
+function contributionSource(
   world: GameWorld,
-  ending: GameEnding,
+  ending: Pick<GameEnding, "when" | "who">,
   named: readonly GamePlayer[],
   game: OpenGame,
   pieces: PiecesOf | undefined,
 ): EndedGame["source"] {
-  if (!world.inOrder || !world.evidence?.length) return undefined;
-  const evidence = world.evidence;
+  if (ending.when.is === "elapsed") return world.agreement;
+  const evidence = [...(world.evidence ?? []), ...(world.residentActs ?? [])];
+  if (!evidence.length) return undefined;
   // An alternative needs the first successful contribution, a conjunction needs the last.
   const completing = (all: boolean, indices: number[]) => {
     const found = indices.filter((index) => index >= 0);
@@ -520,6 +530,9 @@ function orderSource(
                   inside(world, fact.container, condition.container))
             : fact.act === "removeFromContainer";
         case "thing-in":
+          return fact.act === "move"
+            ? (fact.space === condition.space) === positive
+            : fact.act === "drop" || fact.act === "resident.dropped";
         case "thing-state":
         case "amount":
           return true;
@@ -546,11 +559,23 @@ function orderSource(
     ending.who === "all",
     named.map((player) => contribution(ending.when, { game, player, pieces })),
   );
-  const fact = evidence[index];
+  return actSource(world, evidence[index]);
+}
+
+function actSource(
+  world: GameWorld,
+  fact: NonNullable<GameWorld["evidence"]>[number] | undefined,
+): EndedGame["source"] {
   if (fact?.is !== "acted" || !fact.eventId) return undefined;
-  const sequence = world.eventSequence?.(fact.eventId);
+  const sequence = fact.sequence ?? world.eventSequence?.(fact.eventId);
   return sequence
-    ? { ...personOf(fact), act: fact.act, eventId: fact.eventId, sequence }
+    ? {
+        ...personOf(fact),
+        act: fact.act,
+        eventId: fact.eventId,
+        sequence,
+        ...(fact.departure && { departure: fact.departure }),
+      }
     : undefined;
 }
 
@@ -590,7 +615,8 @@ export function settleGames(
     facts.push(fact);
   };
   if (games?.over !== undefined) return { games, facts };
-  if (world.tried) record(world.tried);
+  const tries = [...(world.tried ? [world.tried] : []), ...(world.responseTries ?? [])];
+  for (const tried of tries) record(tried);
   const source = actor &&
     cause?.event && {
       eventId: cause.event.id,
@@ -598,18 +624,33 @@ export function settleGames(
       ...personOf(actor),
       act: cause.act,
     };
-  const credit = (gameId: string, player: GamePerson, says: string, shared?: boolean) => ({
-    says,
-    at: world.time.toString(),
-    ...(actor && samePerson(player, actor) && cause
-      ? { act: cause.act, commandId: cause.commandId }
-      : { act: "world" }),
-    ...(world.tried?.gameId === gameId &&
-      samePerson(world.tried, player) && {
-        skill: { test: world.tried.test, result: world.tried.result },
-      }),
-    ...(source && (shared || !samePerson(player, source)) && { source }),
-  });
+  const credit = (
+    gameId: string,
+    player: GamePerson,
+    says: string,
+    shared?: boolean,
+    by = source,
+    when?: GameCondition,
+  ) => {
+    const tried = tries.find(
+      (one) =>
+        one.gameId === gameId &&
+        samePerson(one, player) &&
+        (when?.is !== "tried" || (one.test === when.test && one.result === when.result)),
+    );
+    // The turn names the public move (e.g. take) that the physical act implements.
+    const performer =
+      source && by && by.eventId === source.eventId && samePerson(source, by) ? source : by;
+    const direct =
+      actor && samePerson(player, actor) && cause && (!performer || samePerson(performer, actor));
+    return {
+      says,
+      at: world.time.toString(),
+      ...(direct && cause ? { act: cause.act, commandId: cause.commandId } : { act: "world" }),
+      ...(tried && { skill: { test: tried.test, result: tried.result } }),
+      ...(performer && (shared || !direct) && { source: performer }),
+    };
+  };
   const end = (
     game: GameDeclaration,
     open: OpenGame,
@@ -637,7 +678,7 @@ export function settleGames(
             points: ending,
             ending: true,
             worth: points,
-            credit: credit(open.gameId, player, says, game.score?.shared),
+            credit: credit(open.gameId, player, says, game.score?.shared, endingSource),
           });
     const final = points ? games!.open.find((one) => one.gameId === open.gameId)! : open;
     const players = final.players.map((player) => ({
@@ -747,9 +788,9 @@ export function settleGames(
 
   const dealtPieces = world.dealt?.(games);
   const pieces = withStartPiece(dealtPieces);
+  const claimed = new Set(tries.map((one) => one.gameId));
   const claimedFirst = (games?.open ?? []).toSorted(
-    (one, two) =>
-      Number(two.gameId === world.tried?.gameId) - Number(one.gameId === world.tried?.gameId),
+    (one, two) => Number(claimed.has(two.gameId)) - Number(claimed.has(one.gameId)),
   );
   for (const { gameId } of claimedFirst) {
     const current = () => games!.open.find((open) => open.gameId === gameId)!;
@@ -865,16 +906,21 @@ export function settleGames(
       }
       for (const player of eligible) {
         if (group && (!earner || !samePerson(player, earner))) continue;
-        if (repeat || !player.awarded.includes(id))
+        if (!repeat && player.awarded.includes(id)) continue;
+        // Two orders may be seen by different people, even for the same point.
+        const sources =
+          repeat && when.is === "acted"
+            ? matchingActs(when, world, player).map((fact) => actSource(world, fact))
+            : [contributionSource(world, { when, who: "any" }, [player], current(), pieces)];
+        for (const by of sources)
           record({
             ...(group && { group }),
             action: "game-points",
             ...personOf(player),
             gameId,
             points: id,
-            worth:
-              repeat && when.is === "acted" ? worth * matchingActs(when, world, player) : worth,
-            credit: credit(gameId, player, says ?? id, game.score?.shared),
+            worth,
+            credit: credit(gameId, player, says ?? id, game.score?.shared, by, when),
           });
       }
     }
@@ -891,7 +937,15 @@ export function settleGames(
             player.sideId ? one.sideId === player.sideId : samePerson(one, player),
           ),
         ending.points,
-        orderSource(world, ending, named, current(), pieces),
+        ending.when.is === "score" || ending.when.is === "earned"
+          ? facts.findLast(
+              (fact): fact is Extract<GameFact, { action: "game-points" }> =>
+                fact.action === "game-points" &&
+                fact.gameId === gameId &&
+                named.some((player) => samePerson(fact, player)) &&
+                (ending.when.is !== "earned" || fact.points === ending.when.point),
+            )?.credit?.source
+          : contributionSource(world, ending, named, current(), pieces),
       );
       break;
     }
@@ -912,10 +966,16 @@ function tableAfter(
   if (!carry || open.since === undefined) return undefined;
   const key = gameTableKey(game.id, players);
   const before = runningTable(games, key, tableOf);
-  const scores = players.map((player) => ({
-    ...personOf(player),
-    score: player.score + (before?.scores.find((one) => samePerson(one, player))?.score ?? 0),
-  }));
+  const scores = players.map((player) => {
+    const prior = before?.scores.find((one) => samePerson(one, player));
+    return {
+      ...personOf(player),
+      score: player.score + (prior?.score ?? 0),
+      parts: [...(prior?.parts ?? []), { fromGameId: open.gameId, worth: player.score }].slice(
+        -GAME_ENDINGS_KEPT,
+      ),
+    };
+  });
   const count = (before?.games ?? 0) + 1;
   return {
     key,
@@ -1093,7 +1153,10 @@ export function gamesView(
   const witness = (source: EndedGame["source"]) => {
     if (source && samePerson(source, person))
       return { act: source.act, actor: { id: source.personaId, name: nameOf(source.personaId) } };
-    const seen = source && witnessed.get(source.eventId);
+    const seen =
+      source &&
+      (witnessed.get(source.eventId) ??
+        (source.departure && witnessed.get(source.departure.eventId)));
     if (seen && source && seen.id === source.personaId)
       return { act: source.act, actor: { id: seen.id, name: seen.name }, description: seen.text };
     return undefined;
@@ -1105,7 +1168,7 @@ export function gamesView(
   const progress = (
     endings: GameDeclaration["endings"],
     score: NonNullable<GameDeclaration["score"]>,
-    players: readonly (GamePerson & Pick<GamePlayer, "changes" | "score">)[],
+    players: readonly (GamePerson & Pick<GamePlayer, "changes" | "score" | "truncated">)[],
   ) => {
     const mine = players.find(is)!;
     const changes = (mine.changes ?? []).map(({ source, ...change }) =>
@@ -1124,14 +1187,19 @@ export function gamesView(
       .sort((a, b) => (a.sequence < b.sequence ? -1 : a.sequence > b.sequence ? 1 : 0))
       .map(({ sequence: _sequence, ...change }) => change);
     const otherScore = others.reduce((sum, p) => sum + p.score, 0);
-    const unseenWorth = otherScore - known.reduce((sum, c) => sum + c.worth, 0);
+    const unseenWorth =
+      mine.score + otherScore - [...changes, ...sharedChanges].reduce((sum, c) => sum + c.worth, 0);
+    const sharedHistory = others.some((p) => p.changes?.length);
+    const truncated = mine.truncated || others.some((p) => p.truncated);
     const maximum = score.maximum ?? scoreCeiling(score.points, endings);
     const rank = score.ranks?.find((row) => row.score <= mine.score)?.title;
     return {
       name: score.name,
       yours: mine.score,
       changes,
-      ...(others.some((p) => p.changes?.length) && { sharedChanges, unseenWorth }),
+      ...(sharedHistory && { sharedChanges }),
+      ...((sharedHistory || truncated || unseenWorth !== 0) && { unseenWorth }),
+      ...(truncated && { truncated: true }),
       ...(score.shared && { shared: players.reduce((sum, p) => sum + p.score, 0) }),
       ...(maximum !== undefined && { maximum }),
       ...(rank && { rank }),
@@ -1140,7 +1208,14 @@ export function gamesView(
   const tabled = ({ games: played, scores, complete, fromGameId }: GameTable) => ({
     ...(fromGameId && { fromGameId }),
     games: played,
-    scores: scores.map(named),
+    scores: scores.map((one) => ({
+      ...named(one),
+      ...(one.parts &&
+        one.parts.length < played && {
+          truncated: true,
+          unseenWorth: one.score - one.parts.reduce((sum, part) => sum + part.worth, 0),
+        }),
+    })),
     complete,
   });
   // An account entry has room for so much: what a round came to is told whole here, after the end too.
@@ -1189,6 +1264,7 @@ export function gamesView(
               paidHints: _paidHints,
               hintCharges: _hintCharges,
               awarded: _awarded,
+              truncated: _truncated,
               changes: _changes,
               activeAt: _activeAt,
               ...player
@@ -1256,9 +1332,14 @@ export function gamesView(
         name,
         says,
         at: at.toString(),
-        players: players.map(({ changes: _changes, ...player }) => named(player)),
+        players: players.map(({ truncated: _truncated, changes: _changes, ...player }) =>
+          named(player),
+        ),
         ...(known(game)?.score && {
-          score: progress(known(game)!.endings, known(game)!.score!, players),
+          score: {
+            ...progress(known(game)!.endings, known(game)!.score!, players),
+            ...(table && { table: tabled(table) }),
+          },
         }),
         ...rounds(kept),
         ...(table && { table: tabled(table) }),

@@ -58,12 +58,12 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
         const pending = (await slow.json()) as Body;
         expect(pending.answer.guestId).toBe(personaId);
         expect(pending.content).toEqual([
-          { type: "text", text: "Painting unavailable. The world took too long." },
+          { type: "text", text: "The world is still painting this scene. Look again to see it." },
         ]);
         expect(await charge()).toBe("100000");
         await tool("play_look", { token, ...paint });
         expect(content()).toEqual([
-          { type: "text", text: "Painting unavailable. The world is still making it." },
+          { type: "text", text: "The world is still painting this scene. Look again to see it." },
         ]);
         expect(await charge()).toBe("100000");
         expect(jobs).toEqual(["draw", "draw", "paint"]);
@@ -89,7 +89,13 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
       expect(bands).toBe(3);
       const friend = await tool("play_join", { name: "Bo" });
       const forged = { ...request, answer: body.answer };
-      expect((await post(route, { scope, ...forged }, friend.token)).status).toBe(400);
+      const foreign = { ...scope, worldId: scope.worldId + "-other" };
+      for (const turnMedia of ["pictures", "painting", "strip", "sound", "radio"]) {
+        const ask = { scope, turnMedia, presents: "both" };
+        expect((await post(route, { ...ask, answer: body.answer }, friend.token)).status).toBe(400);
+        expect((await post(route, { ...ask, scope: foreign }, token)).status).toBe(403);
+      }
+      expect(await charge()).toBe("44000");
       const refused = await client.callTool({
         name: "play_look",
         arguments: { token: friend.token, ...forged },
@@ -159,7 +165,7 @@ it("draws and paints the authenticated lighthouse turn and keeps play open on ov
 });
 
 it("plays in words with generation off even when file uploads are enabled", async () => {
-  await lighthouseWorld("", async ({ tool, answers, desk, live, post }) => {
+  await lighthouseWorld("", async ({ tool, answers, uploads, live, post }) => {
     const { token } = await tool("play_join", {});
     const plain = await tool("play_look", { token });
     const { available } = await tool("play_look", { token, turnMedia: "available" });
@@ -183,6 +189,6 @@ it("plays in words with generation off even when file uploads are enabled", asyn
       token,
     );
     expect(await http.json()).toEqual({ version: 1, available: [], content: [] });
-    expect(desk.intakes).toEqual([]);
+    expect(uploads.intakes).toEqual([]);
   });
 });

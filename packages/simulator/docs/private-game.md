@@ -901,7 +901,7 @@ hold at most 1000 characters, the same limit as `say`.
 ### Brought photos and recordings
 
 Under the pack's [bringing rules](../../world-pack-sdk/docs/visitor-policy/bringing.md),
-`{ kind: "bring", item, media }` puts a photo or recording that passed the media desk in the
+`{ kind: "bring", item, media }` puts a photo or recording that passed checks in the
 visitor's hands. The host fills `media`, `{ kind, wordsSha256 }`, from its own record of the
 caller's item; a player never sends it. The event is `{ kind: "brought", objectId, mediaId,
 mediaKind, wordsSha256, personaId, spaceId }`. `{ kind: "play", objectId }` shows or plays it:
@@ -1094,7 +1094,7 @@ The pack guide records the differences on both winning walks.
 ## Humming Cave
 
 The [two-seat cave](../test/fixtures/humming-cave.ts) plays in a private world.
-The [radio walk](../../../apps/media-desk/test/radio-cues.journey.test.ts) still wins.
+The [radio checks](../../../apps/media-factory/test/radio-check.journey.test.mjs) exercise the command.
 Pick up the lantern, enter the mouth, light it twice, enter the seep, extinguish it and
 touch the stone. Take the found stone through the mouth to the hut and put it on the shelf.
 

@@ -316,10 +316,10 @@ BEGIN
   d75 AS (DELETE FROM clockgrove.mcp_read_switches WHERE tenant_id = t AND world_id = ANY (doomed)),
   d76 AS (DELETE FROM clockgrove.mcp_read_turn_budgets WHERE tenant_id = t AND world_id = ANY (doomed)),
   d77 AS (DELETE FROM clockgrove.media_deletions WHERE tenant_id = t AND world_id = ANY (doomed)),
-  d78 AS (DELETE FROM clockgrove.media_desk_consents WHERE tenant_id = t AND world_id = ANY (doomed)),
-  d79_gone AS (DELETE FROM clockgrove.media_desk_gone WHERE tenant_id = t AND world_id = ANY (doomed)),
-  d79 AS (DELETE FROM clockgrove.media_desk_items WHERE tenant_id = t AND world_id = ANY (doomed)),
-  d80 AS (DELETE FROM clockgrove.media_desk_tickets WHERE tenant_id = t AND world_id = ANY (doomed)),
+  d78 AS (DELETE FROM clockgrove.media_consents WHERE tenant_id = t AND world_id = ANY (doomed)),
+  d79_gone AS (DELETE FROM clockgrove.media_gone WHERE tenant_id = t AND world_id = ANY (doomed)),
+  d79 AS (DELETE FROM clockgrove.media_items WHERE tenant_id = t AND world_id = ANY (doomed)),
+  d80 AS (DELETE FROM clockgrove.media_uploads WHERE tenant_id = t AND world_id = ANY (doomed)),
   d80_addresses AS (DELETE FROM clockgrove.member_news_addresses WHERE tenant_id = t AND world_id = ANY (doomed)),
   d80_news AS (DELETE FROM clockgrove.member_news WHERE tenant_id = t AND world_id = ANY (doomed)),
   d80_places AS (DELETE FROM clockgrove.member_news_places WHERE tenant_id = t AND world_id = ANY (doomed)),
@@ -387,6 +387,8 @@ BEGIN
   d135_checks AS (DELETE FROM clockgrove.player_media_checks WHERE tenant_id = t AND world_id = ANY (doomed)),
   d135_counts AS (DELETE FROM clockgrove.player_media_counts WHERE tenant_id = t AND world_id = ANY (doomed)),
   d135_media AS (DELETE FROM clockgrove.world_media WHERE tenant_id = t AND world_id = ANY (doomed)),
+  d135_shelf_withdrawals AS (DELETE FROM clockgrove.media_shelf_withdrawals WHERE tenant_id = t AND world_id = ANY (doomed)),
+  d135_shelf AS (DELETE FROM clockgrove.media_shelf WHERE tenant_id = t AND world_id = ANY (doomed)),
   d136 AS (DELETE FROM clockgrove.world_memberships WHERE tenant_id = t AND world_id = ANY (doomed)),
   d137 AS (DELETE FROM clockgrove.world_modes WHERE tenant_id = t AND world_id = ANY (doomed)),
   d138 AS (DELETE FROM clockgrove.world_offers WHERE tenant_id = t AND world_id = ANY (doomed)),
@@ -395,6 +397,7 @@ BEGIN
   d141 AS (DELETE FROM clockgrove_birth.birth_schedules WHERE tenant_id = t AND world_id = ANY (doomed)),
   d142 AS (DELETE FROM clockgrove_birth.birth_space_state WHERE tenant_id = t AND world_id = ANY (doomed)),
   d143 AS (DELETE FROM clockgrove_birth.birth_state_sections WHERE tenant_id = t AND world_id = ANY (doomed)),
+  owner_history AS (DELETE FROM clockgrove_birth.owner_events WHERE tenant_id = t AND world_id = ANY (doomed)),
   d144 AS (DELETE FROM clockgrove_birth.pack_installations WHERE tenant_id = t AND world_id = ANY (doomed)),
   d145 AS (DELETE FROM clockgrove_birth.provisioning_cases WHERE tenant_id = t AND world_id = ANY (doomed)),
   d146 AS (DELETE FROM clockgrove_birth.world_birth_states WHERE tenant_id = t AND world_id = ANY (doomed)),
@@ -495,22 +498,35 @@ CREATE TRIGGER artifact_references_hold_object BEFORE INSERT ON clockgrove.artif
   FOR EACH ROW WHEN (NEW.storage_key IS NOT NULL AND NEW.encryption = 'none')
   EXECUTE FUNCTION clockgrove.hold_stored_object();
 
--- Takes one object of an expired world off the list, and says whether no artifact names it any more.
--- The caller deletes an unused one from the bucket before it commits: until then no new reference to
--- it commits, and a failure puts it back on the list.
-CREATE FUNCTION clockgrove.take_expired_object() RETURNS TABLE(storage_key text, unused boolean)
+-- Move an attempt behind waiting objects and outside this pass, even when its deletion fails.
+-- Hold the key until the caller confirms deletion or commits the failed attempt.
+CREATE FUNCTION clockgrove.take_expired_object(cutoff timestamptz)
+RETURNS TABLE(storage_key text, tenant_id text, removal_id uuid)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE
   taken clockgrove_birth.expired_objects;
 BEGIN
   SELECT * INTO taken FROM clockgrove_birth.expired_objects o
-   ORDER BY o.expired_at LIMIT 1 FOR UPDATE SKIP LOCKED;
+   WHERE o.expired_at < cutoff ORDER BY o.expired_at LIMIT 1 FOR UPDATE SKIP LOCKED;
   IF NOT FOUND THEN RETURN; END IF;
-  -- The lock comes before the look, which then sees every reference made under it.
   PERFORM pg_advisory_xact_lock(hashtextextended('stored-object/' || taken.storage_key, 2164));
-  DELETE FROM clockgrove_birth.expired_objects o WHERE (o.tenant_id, o.removal_id) = (taken.tenant_id, taken.removal_id);
-  RETURN QUERY SELECT taken.storage_key, NOT EXISTS (SELECT FROM clockgrove.artifact_references a
-    WHERE a.tenant_id = taken.tenant_id AND a.storage_key = taken.storage_key AND a.erased_at IS NULL);
+  IF EXISTS (SELECT FROM clockgrove.artifact_references a
+    WHERE a.tenant_id = taken.tenant_id AND a.storage_key = taken.storage_key AND a.erased_at IS NULL)
+  THEN
+    DELETE FROM clockgrove_birth.expired_objects o WHERE (o.tenant_id, o.removal_id) = (taken.tenant_id, taken.removal_id);
+    RETURN QUERY SELECT NULL::text, taken.tenant_id, taken.removal_id;
+  ELSE
+    UPDATE clockgrove_birth.expired_objects o SET expired_at = statement_timestamp()
+     WHERE (o.tenant_id, o.removal_id) = (taken.tenant_id, taken.removal_id);
+    RETURN QUERY SELECT taken.storage_key, taken.tenant_id, taken.removal_id;
+  END IF;
 END $$;
-REVOKE ALL ON FUNCTION clockgrove.take_expired_object() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.take_expired_object() TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.take_expired_object(timestamptz) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.take_expired_object(timestamptz) TO clockgrove_runtime;
+
+CREATE FUNCTION clockgrove.expired_object_deleted(t text, id uuid) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  DELETE FROM clockgrove_birth.expired_objects o WHERE (o.tenant_id, o.removal_id) = (t, id)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.expired_object_deleted(text, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.expired_object_deleted(text, uuid) TO clockgrove_runtime;

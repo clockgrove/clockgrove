@@ -443,7 +443,7 @@ it("judges the task by how things are there, not by what the giver believed", as
     "“unicorn” was not to be found in the mill.",
     "the anvil could not be brought from the mill.",
     "the millstone could not be brought from the mill.",
-    "they told the miller in the mill.",
+    "they whispered to the miller in the mill.",
     "the axe was not to be found in the mill.",
     "the axe was not to be found in the mill.",
   ]);
@@ -709,10 +709,33 @@ it("sends word by a runner, who knows only whether it was done, or by a letter",
   expect(alone.words()).toEqual(["The cook says: the axe is in the mill."]);
 });
 
+it("confirms a whisper by letter or runner without repeating the message", async () => {
+  for (const [word, report] of [
+    ["letter", "The keeper writes: they whispered to the miller in the mill."],
+    ["runner", "The boy brings word that the keeper did as you asked. Your message was whispered."],
+  ] as const) {
+    const play = new Play();
+    await play.send(
+      "keeper",
+      "mill",
+      { kind: "tell", objectId: "miller", text: "High water." },
+      word,
+    );
+    await play.until(130);
+    expect(play.words()).toEqual([report]);
+  }
+});
+
 it("lets others meet, question and delay a carrier, and lose the order with them", async () => {
   const play = new Play();
   const text = "The river is rising.";
-  await play.send("keeper", "mill", { kind: "tell", objectId: "miller", text });
+  expect(await play.send("keeper", "mill", { kind: "tell", objectId: "miller", text })).toEqual([
+    "sent",
+    "The keeper sets out for the mill to whisper your message.",
+  ]);
+  expect(knownOrders(play.pack as never, play.state, "ada", "hall")).toMatchObject([
+    { asked: "The keeper is to whisper a message to the miller in the mill.", word: null },
+  ]);
   await play.until(5);
   // Ben is on the road as the keeper passes. What they are to say they keep back.
   const [outcome, answer] = await play.command(
@@ -735,7 +758,7 @@ it("lets others meet, question and delay a carrier, and lose the order with them
   // Let go, they are on their way again, late.
   play.at.ben = "cellar";
   await play.until(500);
-  expect(play.words()).toEqual(["The keeper says: they told the miller in the mill."]);
+  expect(play.words()).toEqual(["The keeper says: they whispered to the miller in the mill."]);
   // The miller is given the words themselves, before it counts as done.
   const said = play.steps.findIndex(({ type }) => type === "order.told");
   expect(play.steps[said]?.payload).toMatchObject({

@@ -11,12 +11,10 @@ import {
   isVisitorSoundKind,
   perceiveVisitorSpeech,
   type SpeechSource,
-  screenedByCover,
   VISITOR_SOUNDS,
   type VisitorSoundKind,
-  visitorDark,
+  visitorActHidden,
   visitorSoundReach,
-  visitorsOf,
 } from "@clockgrove/kernel";
 import type { StoredEvent } from "../../journal-reader.js";
 import { computePayloadHash } from "../../journal-verification.js";
@@ -278,9 +276,7 @@ export const soundingFamily: VisitorFamily<"sounding"> = {
         state,
         spaceId,
         personaId,
-        dark:
-          visitorDark(policy, spaceId, state, act.senses) ||
-          screenedByCover(state, spaceId, visitorsOf(state).body(act)?.coverId),
+        dark: visitorActHidden(state, spaceId, act, policy, act.senses),
         map: policy,
         perceivers: act.perception?.policy,
       }),

@@ -43,8 +43,9 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
     readings: [
       art.readings.board,
       room(false),
-      art.readings.board,
+      // The reader has qualified, so the first of this painting's two readings is the painting's.
       room(true),
+      art.readings.board,
       art.readings.board,
       room(true),
       room(false),
@@ -86,9 +87,11 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
       const look = (await tool("look", { turnMedia: "available" })).structuredContent;
       expect(look.available).toEqual(available);
       const other = await call(origin, "", undefined, {});
-      await turn("pictures", {}, 403, other.token);
-      for (const extra of [{ answer }, { scene: {} }, { lines: ["mine"] }])
-        await turn("pictures", extra, 400);
+      for (const form of available) {
+        await turn(form, {}, 403, other.token);
+        for (const extra of [{ answer }, { scene: {} }, { lines: ["mine"] }])
+          await turn(form, extra, 400);
+      }
       expect(inputs).toHaveLength(0);
       const picture = await turn("pictures");
       expect(picture.content[1].mimeType).toBe("image/png");
@@ -107,14 +110,15 @@ it("renders only this private player's answer across HTTP and MCP", async () => 
           return { content: reply.content.slice(1), clip: reply.structuredContent.clip };
         };
         const first = await read();
-        if (!first.clip && !first.content[0].text.includes("took too long")) return first;
+        if (!first.clip && !/took too long|still painting/.test(first.content[0].text))
+          return first;
         let result = first;
         await expect
           .poll(async () => {
             result = await read(first.clip);
             return result.content[0].text;
           })
-          .not.toMatch(/still making|pending|took too long/);
+          .not.toMatch(/still making|pending|took too long|still painting/);
         return result;
       };
       const painting = await collect("painting");

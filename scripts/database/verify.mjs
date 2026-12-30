@@ -25,7 +25,7 @@ const birthTables = [
   "world_start_rules",
   "guest_limits",
   "kept_worlds",
-  "expired_media",
+  "owner_events",
   "expired_objects",
   "world_invitations",
 ];

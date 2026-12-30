@@ -109,6 +109,10 @@ for (const name of ["cards", "fight"])
       expect(first.value.outcome.status).toBe("committed");
       expect((await games()).playing[0].turn).toMatchObject({ acts: 1, player: { you: true } });
     }
+    // Each private world is dealt its own hand: the Keeper holds the card the player doesn't.
+    const mine = fight
+      ? undefined
+      : (await call("shared_look", { token })).value.holding.pieces[0].id;
     const {
       value: { outcome, perceived, items },
     } = fight
@@ -119,13 +123,13 @@ for (const name of ["cards", "fight"])
           kind: "lay",
           holdingId: "deck",
           pileId: "defend",
-          pieceIds: [(await call("shared_look", { token })).value.holding.pieces[0].id],
+          pieceIds: [mine],
         });
     expect(outcome).toMatchObject({ status: "committed" });
     expect(perceived).toEqual(
       fight
         ? ["Keeper takes Hammer.", "Keeper strikes Glass with Hammer. It breaks."]
-        : ["Keeper laid the red."],
+        : [`Keeper laid the ${cards.find((card) => card !== mine)}.`],
     );
     // A player's own ending is their private notice, with their result.
     expect(items.at(-1)).toMatchObject({

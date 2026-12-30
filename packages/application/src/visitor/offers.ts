@@ -7,7 +7,9 @@ import {
   hidesVisitorItems,
   identifiableItem,
   lookAsVisitor,
+  UNSEEN,
   type VisitorMap,
+  type VisitorObserver,
   visitorInView,
   visitorItem,
   visitorItemById,
@@ -69,7 +71,7 @@ export interface VisitorSurroundings {
   readonly people: readonly Named[];
   /** The residents who talk with this visitor. */
   readonly residents: readonly Named[];
-  /** The photos and recordings this visitor passed at the media desk and may bring. */
+  /** The photos and recordings this visitor passed at the world and may bring. */
   readonly passed: readonly { readonly item: string; readonly kind: "photo" | "sound" }[];
 }
 
@@ -129,15 +131,26 @@ export function namedApart(
   };
 }
 
+/** Naming a thing by touch or sound does not reveal its visual description. */
+export function visitorSight(
+  policy: VisitorMap,
+  state: WorldState,
+  { spaceId, senses }: VisitorObserver & { readonly spaceId: SpaceId | null },
+) {
+  const lit = spaceId !== null && visitorRoomSight(policy, spaceId, state, senses).visible;
+  const describe = (thing: Pick<SceneThing, "description">) => (lit ? thing.description : UNSEEN);
+  return {
+    lit,
+    describe,
+    named: (thing: Pick<SceneThing, "name" | "description">) => `${thing.name}: ${describe(thing)}`,
+  };
+}
+
 /** A visible find can be named in its carrier's hands, but is never a loose target. */
 export function carriedFinds(act: VisitorAct) {
-  const { policy, current, spaceId, senses } = act;
+  const { policy, current, spaceId } = act;
   const finds = new Map<string, Named & { item: VisitorMap["entities"][number] }>();
-  if (
-    !hidesVisitorItems(policy) ||
-    !visitorRoomSight(policy, spaceId, current.state, senses).visible
-  )
-    return finds;
+  if (!hidesVisitorItems(policy) || !visitorSight(policy, current.state, act).lit) return finds;
   for (const [id, seen] of visitorInView(policy, current, act, spaceId, undefined, true) ?? []) {
     if (!seen.carriedOpenly) continue;
     const item = visitorItemById(policy, id);
@@ -158,7 +171,7 @@ export function visitorScene(
   words: string,
   surroundings: VisitorSurroundings,
 ): VisitorScene | undefined {
-  const { state, current, spaceId, personaId, senses } = act;
+  const { state, current, spaceId, personaId } = act;
   // The rooms visitors build, and the town's hours, are part of where one can go.
   const policy = commonsVisitorMap(
     act.policy,
@@ -169,14 +182,23 @@ export function visitorScene(
   );
   const look = lookAsVisitor(policy, spaceId, state, current.possessions, act);
   if (!look.ok) return undefined;
-  const { visible: lit } = visitorRoomSight(policy, spaceId, state, senses);
+  const { lit, describe } = visitorSight(policy, state, act);
   const things = [...(visitorInView(policy, current, act, spaceId) ?? [])].flatMap(
     ([id, { entity, held, loose }]): SceneThing[] => {
       const view = namedApart(policy, act, id, lit, held, entity);
       if (!view) return [];
-      const { name, description, item } = view;
+      const { name, item } = view;
       return [
-        { id: view.id, name, description, objectId: entity.objectId, item, entity, held, loose },
+        {
+          id: view.id,
+          name,
+          description: describe(view),
+          objectId: entity.objectId,
+          item,
+          entity,
+          held,
+          loose,
+        },
       ];
     },
   );

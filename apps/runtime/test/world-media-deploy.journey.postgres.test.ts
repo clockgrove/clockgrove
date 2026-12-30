@@ -1,7 +1,9 @@
 // test-tier: 0
 // test-seconds: 10
 // test-claim: Deployment caps private containers and a detached Worker job settles in the world before collection.
+
 import { randomUUID } from "node:crypto";
+import { paintingScene } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 // @ts-expect-error -- the deployment catalog is a Node module.
 import { declaredSecrets } from "../../../infra/check-configuration.mjs";
@@ -16,14 +18,15 @@ import { withClient } from "./world-fixture.js";
 import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
 
 it("plans private slots and settles a painting after the caller disconnects", async () => {
-  const { factory } = recordedFactory({ readings: [art.readings.board, art.readings.cave] });
+  const { factory, inputs } = recordedFactory({
+    readings: [art.readings.board, art.readings.cave, art.readings.cave],
+  });
   const { paid } = factory.mediaFactory;
   const key = randomUUID();
   const files = { "ink.png": "YWJj" };
   const config = { mediaFactory: deployedFactory.parse({ maxInstances: 3, paid, files }) };
-  expect(() => factoryDeployment({ mediaDesk: { parts: ["making"] } }, {}, {}, "/repo")).toThrow(
-    /mediaFactory/,
-  );
+  // Making is configured only through mediaFactory. Uploads cannot provision making slots.
+  expect(factoryDeployment({ playerMedia: {} }, { secrets: [] }, {}, "/repo")).toBeUndefined();
   expect(() => deployedFactory.parse({ maxInstances: 0 })).toThrow();
   const noLook = {
     pictureLookDigest: "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
@@ -130,7 +133,14 @@ it("plans private slots and settles a painting after the caller disconnects", as
         medium: "picture",
         moment: "cave",
         limitMicrousd: paid.limitMicrousd,
-        automatic: true,
+        automatic: false,
+        shelf: {
+          readerModel: "google/gemini-3-flash",
+          scene: paintingScene(answer)!,
+          personal: false,
+          things: [] as string[],
+          personas: [] as string[],
+        },
       },
       input:
         JSON.stringify({ answer, digest, making: paid.making, limitMicrousd: paid.limitMicrousd }) +
@@ -173,5 +183,12 @@ it("plans private slots and settles a painting after the caller disconnects", as
       "http://factory/ready",
       "http://factory/paint",
     ]);
+    const next = await containerFactory(() => ({ fetch })).dispatch({
+      ...job,
+      request: { ...job.request, moment: "next" },
+    });
+    expect(next.result.status).toBe("made");
+    expect(inputs.at(-1)?.qualifiedReader).toBe("google/gemini-3-flash");
+    expect(await charge()).toBe("86000");
   });
 });

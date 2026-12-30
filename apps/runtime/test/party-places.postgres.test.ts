@@ -67,7 +67,7 @@ it("returns or admits a party with its load and private instructions", async () 
  SELECT tenant_id,world_id,timeline_id,'beacon.store',principal_id,membership_id||'-above',persona_id||'-above',roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships WHERE principal_id IN ('reader','bo','cal','eve')`);
     for (const by of [ada, bo, cal, dee, eve]) await act(`${by.principalId}-here`, by);
     const item = randomUUID();
-    await sql(`INSERT INTO clockgrove.media_desk_items (tenant_id,world_id,item_id,principal_id,kind,state,words)
+    await sql(`INSERT INTO clockgrove.media_items (tenant_id,world_id,item_id,principal_id,kind,state,words)
       SELECT tenant_id,world_id,'${item}','eve','photo','words','A boat' FROM clockgrove.worlds`);
     await act("photo", eve, { item }, "visitor.bring");
     const follow = { kind: "follow", personaId: bo.personaId };

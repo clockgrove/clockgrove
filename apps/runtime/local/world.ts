@@ -48,6 +48,7 @@ import {
 import type { IssuedToken, TrustedIssuerSetting } from "../src/trusted-issuers.js";
 import type { WorldMedia } from "../src/world-media.js";
 import { worldMediaStore } from "../src/world-media-store.js";
+import { playerStay } from "../src/world-passes.js";
 import { caveDecisions } from "./cave-decisions.js";
 import { characterTalk } from "./character-talk.js";
 import {
@@ -200,6 +201,14 @@ export interface LocalWorldOptions {
   readonly qualificationTenants?: readonly string[];
   /** Receives each line the Worker logs, instead of the console. */
   readonly onRuntimeLog?: ((message: string) => void) | undefined;
+  /** Verified folder snapshot for the local Worker’s assets binding. */
+  readonly paintings?: {
+    settings: Pick<
+      import("../src/world-media.js").WorldMediaSettings,
+      "shipped" | "pictureLookDigest" | "thingIds"
+    >;
+    objects: readonly { key: string; bytes: Uint8Array }[];
+  };
   /** Enable the private factory binding. Paid commands also require capped gateway access. */
   readonly mediaFactory?: true | import("../src/world-media.js").WorldMediaSettings;
   readonly mediaCommand?: Parameters<typeof localMedia>[1];
@@ -572,7 +581,7 @@ export async function runLocalWorld(
         keys,
       };
       const { openPrivateGames } = await import("./private-games.js");
-      const { privateGameDesk } = await import("../src/private-game-media.js");
+      const { privateGameMedia } = await import("../src/private-game-media.js");
       // A standalone private game has no living play tools for the local player.
       const visitors = settings.definition.policy;
       memberPlay =
@@ -584,6 +593,8 @@ export async function runLocalWorld(
           visitors.games
         );
       games = openPrivateGames({
+        playerStay: (guest, scope) =>
+          playerStay((run) => withHyperdrivePostgreSqlClient(playerConnection, run), guest, scope),
         worldMedia: () => privateMedia,
         cleanup: () =>
           playerConnection
@@ -599,7 +610,7 @@ export async function runLocalWorld(
         worldId: scope.worldId,
         ...(files &&
           check && {
-            mediaDesk: privateGameDesk(
+            playerMedia: privateGameMedia(
               {},
               {
                 asset,
@@ -698,6 +709,7 @@ export async function runLocalWorld(
                       spaces,
                       OWNER_GRANTS,
                       OWNER_CEILING,
+                      ["world-member", "owner"],
                     ),
                   ]),
             ].join("\n"),
@@ -731,10 +743,16 @@ export async function runLocalWorld(
             )
           : undefined;
         const rawMedia = options.mediaFactory === true ? {} : options.mediaFactory;
-        const mediaSettings = rawMedia && {
-          ...rawMedia,
-          ...pictureSettings(rawMedia.look as Record<string, unknown> | undefined, rawMedia.files),
-        };
+        const mediaSettings: WorldMedia["settings"] | undefined = rawMedia
+          ? {
+              ...rawMedia,
+              ...pictureSettings(
+                rawMedia.look as Record<string, unknown> | undefined,
+                rawMedia.files,
+              ),
+              ...options.paintings?.settings,
+            }
+          : options.paintings && { ...options.paintings.settings, shippedOnly: true };
         const serve = async (port: number) => {
           if (media && options.mediaFactory) {
             const settings = mediaSettings!;
@@ -959,7 +977,10 @@ export async function runLocalWorld(
               hyperdrives: {
                 HYPERDRIVE: connection(fixture.environment, port, "clockgrove_runtime"),
               },
-              r2Buckets: { ARTIFACTS_BUCKET: "local-artifacts" },
+              r2Buckets: {
+                ARTIFACTS_BUCKET: "local-artifacts",
+                ...(options.paintings && { ASSETS_BUCKET: "local-scenes" }),
+              },
               // Governed research publishes each tool call here (./world-entry.ts). The world
               // consumes it unless its scenario holds external effects, so a call stays queued.
               queueProducers: {
@@ -1013,7 +1034,7 @@ export async function runLocalWorld(
                   : {}),
                 CLIENT_ORIGINS: JSON.stringify(options.clientOrigins ?? []),
                 SAFETY_RULES: JSON.stringify(options.safetyRules ?? []),
-                ...(media && {
+                ...(mediaSettings && {
                   WORLD_MEDIA: JSON.stringify(mediaSettings),
                 }),
                 ...(options.mediaSearch && {
@@ -1034,6 +1055,7 @@ export async function runLocalWorld(
                 ARTIFACT_KEYRING: keyring,
                 PROVIDER_ENVIRONMENT: "local",
                 DURABLE_OBJECT_LOCATION_HINT: "wnam",
+                ...(divided && !provided?.manualReactions && { LOCAL_PLACE_RECOVERY: "on" }),
                 WORLD_REACTIONS_QUEUE_NAME: REACTIONS_QUEUE,
                 COGNITIVE_INDEXING_QUEUE_NAME: INDEXING_QUEUE,
                 EXTERNAL_EFFECTS_QUEUE_NAME: EXTERNAL_EFFECTS_QUEUE,
@@ -1042,6 +1064,10 @@ export async function runLocalWorld(
           );
           const clients: HyperdrivePostgreSqlClient[] = [];
           try {
+            if (options.paintings) {
+              const assets = await runtime.getR2Bucket("ASSETS_BUCKET");
+              for (const { key, bytes } of options.paintings.objects) await assets.put(key, bytes);
+            }
             let bucket: (R2BucketLike & R2ObjectEraser) | undefined;
             openPlayerBucket = async () =>
               (bucket ??= await runtime.getR2Bucket("ARTIFACTS_BUCKET"));
@@ -1140,13 +1166,21 @@ export async function runLocalWorld(
             const recover = async () => {
               await (await runtime.getWorker()).scheduled({ cron: "* * * * *" });
             };
-            const catchUp = setInterval(() => {
+            const tick = () => {
               syncing ??= recover()
                 .catch(() => undefined)
                 .finally(() => {
                   syncing = undefined;
                 });
-            }, 60_000);
+            };
+            // A short session may end before the first minute, including in play-only time.
+            if (
+              divided &&
+              !provided?.manualReactions &&
+              (save?.resume || provided?.mode === "resume")
+            )
+              tick();
+            const catchUp = setInterval(tick, 60_000);
             let bound: NodeJS.Timeout | undefined;
             await Promise.race([
               stop,

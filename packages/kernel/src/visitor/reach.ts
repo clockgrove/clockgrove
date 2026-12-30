@@ -16,7 +16,7 @@ import {
 } from "./knowledge.js";
 import { lighting, visitorDark, visitorRoomSight } from "./light.js";
 import type { VisitorMap } from "./map.js";
-import { containerOpen, type MobilityState } from "./possessions.js";
+import { containerOpen, inventoryRoot, type MobilityState } from "./possessions.js";
 import { enterable } from "./rooms.js";
 import { op, visit } from "./steps.js";
 import {
@@ -301,17 +301,6 @@ export function holdView(
   return { name, shut, openFirst, tie, barWords };
 }
 
-/** The outermost thing `id` is in, or itself. */
-export function outermostOf(entities: ReadonlyMap<string, WorldEntity>, id: string): string {
-  const seen = new Set<string>();
-  let at = id;
-  while (!seen.has(at)) {
-    seen.add(at);
-    at = entities.get(at)?.containment?.containerId ?? at;
-  }
-  return at;
-}
-
 /** A tie can reach into a container only while the whole load rests in the room. */
 export function restsInRoom(
   state: WorldState,
@@ -319,7 +308,7 @@ export function restsInRoom(
   held: HolderLookup,
   id: string,
 ) {
-  const root = entities.get(outermostOf(entities, id));
+  const root = entities.get(inventoryRoot(id, (at) => entities.get(at)?.containment?.containerId));
   return (
     !!root &&
     !held.has(root.objectId) &&
@@ -636,6 +625,7 @@ export function visitorDiscoveryCandidates(
   policy: VisitorMap,
   current: MobilityState,
   visitor: Here,
+  known?: (item: Item, rule: Condition | undefined) => void,
 ) {
   const local = reachable(policy, current, visitor);
   if (!local) return;
@@ -643,7 +633,11 @@ export function visitorDiscoveryCandidates(
   const candidates: { item: Item; fact: Discovery; rule: Condition | undefined; thing: string }[] =
     [];
   for (const item of visitorItemsOf(policy, local.keys())) {
-    if (!item.discoverBy || (visible && item.group) || discovered(visitor, item.id)) continue;
+    if (!item.discoverBy || (visible && item.group)) continue;
+    if (discovered(visitor, item.id)) {
+      known?.(item, foundCondition(policy, item.id));
+      continue;
+    }
     const entity = local.get(item.id)!;
     const rule = foundCondition(policy, item.id);
     const fact: Discovery = {

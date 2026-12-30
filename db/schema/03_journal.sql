@@ -838,7 +838,7 @@ $$;
 -- the last act left them. `p_acts` holds what is each act's own; `p_writes` holds the callers, named by
 -- index, and what the batch writes together. What an act read that can change without the place is
 -- checked again here: a visitor's right to act and whom it reached, a policy proposal's evidence, a
--- brought desk item (or that an item or a Lead's perception is still not there), and the version of
+-- brought media item (or that an item or a Lead's perception is still not there), and the version of
 -- the learned cognition the batch's decisions read.
 CREATE FUNCTION clockgrove.commit_place_batch(p_place jsonb, p_acts jsonb, p_writes jsonb, p_captures json, p_failure_stage text DEFAULT NULL::text) RETURNS jsonb
     LANGUAGE plpgsql
@@ -1410,26 +1410,30 @@ BEGIN
       RAISE EXCEPTION 'place_stale' USING ERRCODE = 'CG040',
         DETAIL = jsonb_build_object('revision', v_act->>'basisRevision')::text;
     END IF;
+    -- Settle provisional entry under this visitor's identity, atomically with the join receipt.
+    IF v_act->>'commandType' = 'visitor.join' THEN
+      PERFORM clockgrove.settle_entry(v_tenant, v_world, v_timeline, v_act->>'outcome' = 'committed');
+    END IF;
     -- An item is erased under this lock (`PostgreSqlMediaItems`), so it is brought first or not at all.
     IF v_act ? 'bringing' THEN
       PERFORM pg_advisory_xact_lock_shared(hashtextextended(
-        'media_desk_items/' || v_tenant || '/' || v_world || '/' || (v_act#>>'{bringing,item}'), 1926));
+        'media_items/' || v_tenant || '/' || v_world || '/' || (v_act#>>'{bringing,item}'), 1926));
     END IF;
     IF v_act ? 'bringing' AND NOT EXISTS (
-         SELECT 1 FROM clockgrove.media_desk_items AS desk
-          WHERE desk.tenant_id = v_tenant AND desk.world_id = v_world
-            AND desk.item_id = v_act#>>'{bringing,item}' AND desk.kind = v_act#>>'{bringing,kind}'
-            AND desk.state IN ('kept', 'words') AND desk.principal_id = clockgrove.runtime_principal_id()
-            AND encode(sha256(convert_to(desk.words, 'UTF8')), 'hex') = v_act#>>'{bringing,wordsSha256}') THEN
+         SELECT 1 FROM clockgrove.media_items AS media
+          WHERE media.tenant_id = v_tenant AND media.world_id = v_world
+            AND media.item_id = v_act#>>'{bringing,item}' AND media.kind = v_act#>>'{bringing,kind}'
+            AND media.state IN ('kept', 'words') AND media.principal_id = clockgrove.runtime_principal_id()
+            AND encode(sha256(convert_to(media.words, 'UTF8')), 'hex') = v_act#>>'{bringing,wordsSha256}') THEN
       RAISE EXCEPTION 'place act must run alone' USING ERRCODE = 'CG041',
         DETAIL = v_act->>'commandId';
     END IF;
     -- What an act named and its owner did not find is refused; one that has come since runs alone.
     IF v_act#>'{absent,item}' IS NOT NULL AND EXISTS (
-         SELECT 1 FROM clockgrove.media_desk_items AS desk
-          WHERE desk.tenant_id = v_tenant AND desk.world_id = v_world
-            AND desk.item_id = v_act#>>'{absent,item}' AND desk.state IN ('kept', 'words')
-            AND desk.principal_id = clockgrove.runtime_principal_id()) THEN
+         SELECT 1 FROM clockgrove.media_items AS media
+          WHERE media.tenant_id = v_tenant AND media.world_id = v_world
+            AND media.item_id = v_act#>>'{absent,item}' AND media.state IN ('kept', 'words')
+            AND media.principal_id = clockgrove.runtime_principal_id()) THEN
       RAISE EXCEPTION 'place act must run alone' USING ERRCODE = 'CG041',
         DETAIL = v_act->>'commandId';
     END IF;
@@ -1536,11 +1540,26 @@ BEGIN
 END;
 $$;
 
+-- A dispatch may be anchored on another event of the same command. Read the
+-- current line, so undo also retires a crossing from publication recovery.
+CREATE FUNCTION clockgrove.is_crossing_batch(t text, anchor_id text) RETURNS boolean
+    LANGUAGE sql STABLE
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  SELECT EXISTS (
+    SELECT FROM clockgrove.events AS anchor
+      JOIN clockgrove.events AS step USING (tenant_id, command_id)
+     WHERE anchor.tenant_id = t AND anchor.event_id = anchor_id
+       AND step.event_type IN ('place.departed', 'place.refused')
+  )
+$$;
+REVOKE ALL ON FUNCTION clockgrove.is_crossing_batch(text, text) FROM PUBLIC;
+
 CREATE FUNCTION clockgrove.claim_dispatches(claim_channel text, claim_limit integer, claim_owner text, lease_ms integer) RETURNS TABLE(tenant_id text, world_id text, timeline_id text, dispatch_id text, event_id text, channel text, attempt integer, privacy_class text, payload jsonb, correlation_id text, backlog_age_ms bigint)
     LANGUAGE sql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
-  WITH due AS (
+  WITH unpublished AS (
     SELECT candidate.tenant_id, candidate.dispatch_id, candidate.next_attempt_at
     FROM clockgrove.event_dispatches AS candidate
     JOIN clockgrove.timelines tl USING (tenant_id,world_id,timeline_id)
@@ -1560,9 +1579,36 @@ CREATE FUNCTION clockgrove.claim_dispatches(claim_channel text, claim_limit inte
     LIMIT greatest(claim_limit, 0)
     FOR UPDATE OF candidate SKIP LOCKED
   ),
+  lost AS (
+    SELECT candidate.tenant_id, candidate.dispatch_id, candidate.next_attempt_at
+    FROM clockgrove.event_dispatches AS candidate
+    JOIN clockgrove.timelines tl USING (tenant_id,world_id,timeline_id)
+    WHERE tl.retired_at IS NULL AND candidate.tenant_id = clockgrove.runtime_tenant_id()
+      AND candidate.channel = claim_channel
+      AND candidate.channel = 'world-reactions' AND candidate.privacy_class = 'public_scene'
+      AND candidate.status = 'delivered' AND candidate.consumed_at IS NULL AND candidate.dead_lettered_at IS NULL
+      AND clockgrove.is_crossing_batch(candidate.tenant_id, candidate.event_id)
+      AND candidate.next_attempt_at <= statement_timestamp()
+      AND clockgrove.runtime_can_access(candidate.tenant_id, candidate.privacy_class)
+      AND NOT EXISTS (
+        SELECT 1 FROM clockgrove.tenant_principals AS principal
+         WHERE principal.tenant_id = candidate.tenant_id
+           AND principal.principal_id = clockgrove.runtime_principal_id()
+           AND principal.system_world_id IS NOT NULL
+           AND principal.system_world_id <> candidate.world_id
+      )
+    ORDER BY candidate.next_attempt_at, candidate.dispatch_id
+    LIMIT greatest(claim_limit, 0)
+    FOR UPDATE OF candidate SKIP LOCKED
+  ),
+  due AS (
+    SELECT * FROM unpublished UNION ALL SELECT * FROM lost
+    ORDER BY next_attempt_at, dispatch_id
+    LIMIT greatest(claim_limit, 0)
+  ),
   claimed AS (
     UPDATE clockgrove.event_dispatches AS dispatch
-       SET status = 'leased',
+       SET status = 'leased', settled_at = NULL,
            attempts = dispatch.attempts + 1,
            lease_owner = claim_owner,
            next_attempt_at = statement_timestamp()

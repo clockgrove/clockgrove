@@ -1,7 +1,7 @@
 import { decodeCanonicalNode } from "@clockgrove/contracts";
 import { jwtVerify } from "jose";
 import { nowDate } from "../clock.js";
-import { type Fields, message, text } from "./schema.js";
+import { FILE_WORDS, type Fields, message, text } from "./schema.js";
 import {
   defineSharedTool,
   encoder,
@@ -81,7 +81,8 @@ defineSharedTool({
   name: "shared_retry",
   opens: true,
   description:
-    "Ask again about an action whose outcome was pending (the world had not answered), passing the retry it returned. The world applies it at most once.",
+    "Ask again about an action whose outcome was pending (the world had not answered), passing the retry it returned. The world applies it at most once." +
+    FILE_WORDS,
   properties: { token: text, retry: text },
   run: (shared, { token, retry: signed }) => sharedRetry(shared, token!, signed!),
 });

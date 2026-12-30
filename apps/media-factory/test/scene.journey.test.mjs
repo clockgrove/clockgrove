@@ -3,9 +3,11 @@
 // test-claim: The checked painting and its key depend on exactly the visible scene across recorded plays.
 import { createHash } from "node:crypto";
 import { PAINTING_RECIPE, paintingKey, paintingScene } from "@clockgrove/contracts";
+import sharp from "sharp";
 import { expect, test } from "vitest";
 import { pictureSettings } from "../../../infra/media-factory.ts";
 import { digestOf } from "../src/picture/check.ts";
+import { sceneLayout } from "../src/picture/draw.ts";
 import { parseLook } from "../src/picture/look.ts";
 import {
   BOARD_FACTS,
@@ -42,6 +44,24 @@ test("only the scene reaches the painter, reader and board", async () => {
     "place.near",
     "thing",
   ]);
+  const hall = await paintRequest(paintingScene(art.cave[2]), look);
+  expect(hall.prompt).not.toMatch(/"Coin"|"Lantern"|gauge|carried|band/u);
+  const rope = { name: "Rope", piece: "thing" };
+  for (const [job, room] of [
+    [
+      request,
+      {
+        place: "Long cave",
+        ways: ["Bat hall"],
+        things: [{ name: "Coin", piece: "thing", count: 2 }, rope],
+      },
+    ],
+    [hall, { place: "Bat hall", ways: ["Long cave"], things: [rope] }],
+  ]) {
+    const svg = sceneLayout({ ...room, light: "lantern", people: [] }, look);
+    const layout = await sharp(Buffer.from(svg)).png().toBuffer();
+    expect(job.references[0].bytes).toEqual(new Uint8Array(layout));
+  }
   expect(compare(facts, decodeForm(facts))).toBe("match");
   for (const kind of ["carried", "gauge"]) {
     const extra = { ...facts, pieces: [...facts.pieces, { kind, words: "Lantern" }] };

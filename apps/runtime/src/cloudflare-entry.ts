@@ -234,14 +234,7 @@ import { handleLocalClockAdvance, LOCAL_CLOCK_ADVANCE_ROUTE } from "./local-cloc
 import { mcpApps } from "./mcp-apps.js";
 import { composeMcpOperator } from "./mcp-composition.js";
 import { checkSlot, containerFactory, type FactoryState, mediaSlot } from "./media-container.js";
-import {
-  carriesAsset,
-  type MediaDeskPort,
-  OPEN_WITHIN_S,
-  PostgreSqlMediaItems,
-  PostgreSqlMediaUploads,
-} from "./media-desk.js";
-import { catchUpWithDesk, finishDue, type MediaGonePorts } from "./media-gone.js";
+import { finishDue, type MediaGonePorts, resumeWithdrawals } from "./media-gone.js";
 import { mediaSearchIndex } from "./media-search-index.js";
 import { hasMemberPlay } from "./member-play-bindings.js";
 import { type MemorySelectionAdmission, memorySelector } from "./memory-selection.js";
@@ -282,6 +275,14 @@ import {
 import type { PersonalDetailsPort } from "./personal-details.js";
 import { personalDetailsDecider } from "./personal-details-decider.js";
 import { deliverPlaceMessages, readPlaceMessages } from "./place-messages.js";
+import {
+  carriesAsset,
+  findersNotice,
+  OPEN_WITHIN_S,
+  type PlayerMediaPort,
+  PostgreSqlMediaItems,
+  PostgreSqlMediaUploads,
+} from "./player-media.js";
 import {
   type PlayerMediaEnvironment,
   playerBucket,
@@ -348,6 +349,7 @@ import {
   researchArtifactStore,
   worldApprover,
 } from "./research.js";
+import { PostgreSqlResidentBeliefsInspector } from "./resident-beliefs.js";
 import { PostgreSqlResidentHistoryReader } from "./resident-history.js";
 import {
   ingestionWorkflowInstanceId,
@@ -418,6 +420,7 @@ import { answerStatelessMcp, boundedWorldMcpBody, worldWebhookSender } from "./w
 import { webhookCredential, webhookCredentials } from "./world-mcp-subscriptions.js";
 import { worldMediaStore } from "./world-media-store.js";
 import { worldNews } from "./world-news.js";
+import { playerStay } from "./world-passes.js";
 
 installEngineTelemetry(workerEnv, waitUntil);
 
@@ -626,7 +629,7 @@ export class MediaFactoryDO extends DurableObject<RuntimeEnvironment> {
     env: RuntimeEnvironment,
   ) {
     super(state, env);
-    const settings = JSON.parse(env.WORLD_MEDIA ?? "{}");
+    const settings = JSON.parse(env.WORLD_MEDIA || "{}");
     this.handle = mediaSlot(
       { container: state.container, retain: (work) => state.waitUntil(work) },
       settings.paid ? env.VERCEL_AI_GATEWAY_API_KEY : undefined,
@@ -645,13 +648,19 @@ function worldFactory(env: RuntimeEnvironment): import("./world-media.js").World
     maxInstances: number;
   };
   const store = mediaStore(env.HYPERDRIVE?.connectionString ?? "", settings);
-  if (env.MEDIA_FACTORY) return { service: env.MEDIA_FACTORY, settings, store, retain: waitUntil };
-  const slots = env.MEDIA_CONTAINERS;
-  if (!slots) return;
-  return {
+  const common = {
     settings,
     store,
     retain: waitUntil,
+    ...(env.ASSETS_BUCKET && { assets: env.ASSETS_BUCKET }),
+  };
+  if (settings.shippedOnly)
+    return { ...common, service: { fetch: async () => new Response(null, { status: 404 }) } };
+  if (env.MEDIA_FACTORY) return { service: env.MEDIA_FACTORY, ...common };
+  const slots = env.MEDIA_CONTAINERS;
+  if (!slots) return;
+  return {
+    ...common,
     ...containerFactory(() =>
       durableObject(env, slots, String(Math.floor(Math.random() * settings.maxInstances))),
     ),
@@ -663,11 +672,11 @@ function playerCheckSlot(env: RuntimeEnvironment) {
   return slots && (() => durableObject(env, slots, "check"));
 }
 
-function mediaDeskPort(
+function playerMediaPort(
   env: RuntimeEnvironment,
   connection: string,
-  bringing: MediaDeskPort["bringing"],
-): MediaDeskPort | "invalid" | undefined {
+  bringing: PlayerMediaPort["bringing"],
+): PlayerMediaPort | "invalid" | undefined {
   const access = playerMediaAccess(env, runtimeConnection(env), playerCheckSlot(env));
   if (!access) return;
   return {
@@ -742,7 +751,9 @@ function mediaGonePorts(env: RuntimeEnvironment): MediaGonePorts | undefined {
     attached: (gone) => playerMediaStore(sql, gone, 0).attached(gone.item),
     sql,
     forget: (gone) =>
-      sql(async (client) => deleteErasedObjects(env, client, await forgetGoneMedia(client, gone))),
+      sql(async (client) => {
+        await deleteErasedObjects(env, client, await forgetGoneMedia(client, gone));
+      }),
     async withdraw({ tenantId, worldId }, { thing, timelineId, spaceId }) {
       const scope = decodeBrowserScope({ tenantId, worldId, timelineId, spaceId });
       const owner = ownerObject(env, env.SPACE_DO, await runtimeRouteName("space", scope));
@@ -758,10 +769,10 @@ async function syncMediaSearch(env: RuntimeEnvironment) {
   if (ports) await mediaSearchIndex(env)?.reconcile(ports.sql);
 }
 
-/** Compares the world's kept items with the media desk's, and deletes what the desk no longer has. */
-export async function syncMediaDesk(env: RuntimeEnvironment) {
+/** Finish queued withdrawals even when uploads are disabled. */
+export async function syncWithdrawals(env: RuntimeEnvironment) {
   const ports = mediaGonePorts(env);
-  return ports && catchUpWithDesk(ports);
+  return ports && resumeWithdrawals(ports);
 }
 
 /** Deletes erased artifacts too large for a row from the bucket, then records that they are gone. */
@@ -770,14 +781,29 @@ async function deleteErasedObjects(
   client: PostgreSqlClient,
   keys: readonly string[],
   authorization?: RuntimeAuthorizationContext,
-): Promise<void> {
-  if (keys.length === 0) return;
-  const bucket = env.ARTIFACTS_BUCKET;
-  if (bucket === undefined) throw new Error("artifact bucket unavailable");
-  for (const key of keys) await workersR2Eraser(bucket).delete(key);
-  await withClientTransaction(client, authorization ? { authorization } : {}, () =>
-    erasedObjectsDeleted(client, keys),
-  );
+): Promise<number> {
+  const bucket = env.ARTIFACTS_BUCKET && workersR2Eraser(env.ARTIFACTS_BUCKET);
+  const deleted: string[] = [];
+  if (bucket) {
+    for (const key of keys) {
+      try {
+        await bucket.delete(key);
+        deleted.push(key);
+      } catch {
+        // Keep this key on the erased row for the next sweep.
+      }
+    }
+  }
+  reportObjectFailures("forgotten-media", keys.length - deleted.length);
+  if (deleted.length)
+    await withClientTransaction(client, authorization ? { authorization } : {}, () =>
+      erasedObjectsDeleted(client, deleted),
+    );
+  return deleted.length;
+}
+
+function reportObjectFailures(source: "forgotten-media" | "expired-world", failed: number) {
+  if (failed) console.error(JSON.stringify({ event: "artifact-deletion-failed", source, failed }));
 }
 
 /** Recovery continues even after uploads are disabled or the originating world is gone. */
@@ -798,8 +824,7 @@ export async function sweepDeletedMedia(env: RuntimeEnvironment) {
   if (!env.HYPERDRIVE?.connectionString) return undefined;
   return withHyperdrivePostgreSqlClient(env.HYPERDRIVE.connectionString, async (client) => {
     const stored = await sweepForgottenMedia(client);
-    await deleteErasedObjects(env, client, stored);
-    return { objects: stored.length };
+    return { objects: await deleteErasedObjects(env, client, stored) };
   });
 }
 
@@ -816,7 +841,10 @@ export async function expireKeptWorlds(env: RuntimeEnvironment) {
     async (client) => {
       const worlds = await expireIdleWorlds(client, 20);
       const bucket = env.ARTIFACTS_BUCKET && workersR2Eraser(env.ARTIFACTS_BUCKET);
-      return { worlds, objects: await deleteExpiredObjects(client, bucket, 100) };
+      const objects = await deleteExpiredObjects(client, bucket, 100, (failed) =>
+        reportObjectFailures("expired-world", failed),
+      );
+      return { worlds, objects };
     },
   );
 
@@ -3302,6 +3330,12 @@ class PrivateGameDO extends DurableObject<RuntimeEnvironment> implements Replace
       worldFactory(environment),
       environment.HYPERDRIVE ? runtimeConnection(environment) : undefined,
       playerCheckSlot(environment),
+      (guest, scope) =>
+        playerStay(
+          environment.HYPERDRIVE ? runtimeConnection(environment) : undefined,
+          guest,
+          scope,
+        ),
     );
   }
 
@@ -4176,6 +4210,12 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
     }
     return read;
   };
+  const playerMedia = playerMediaPort(env, connection, async (scope, context) => {
+    const bringing = bringingOf(await installedPolicies(scope, context));
+    // An unreadable cap lowers the level to off, as the Settings read reports it.
+    const cap = bringCap === "invalid" ? { level: "off" as const } : bringCap;
+    return bringing && capBringing(bringing, cap);
+  });
   const conversations = composeConversations(env);
   const { privateRun } = dependencies;
   const runs = composeRunInspector(env, privateRun && ((input) => privateRun(request, input)));
@@ -4266,6 +4306,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
         ),
       );
     },
+    analyticsEngineMetrics(env.METRICS),
   );
   /**
    * Before a visitor's read: a private world that may have rested lives through that time first. With
@@ -4323,8 +4364,17 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       bringing: async (scope, context) => bringingOf(await installedPolicies(scope, context)),
       bringingCap: bringCap,
       openedMedia: async (scope, context, event) => {
+        const notice =
+          playerMedia && playerMedia !== "invalid"
+            ? await findersNotice(
+                await playerMedia.bringing(scope, context),
+                playerMedia.expires,
+                playerMedia.searchable?.(scope),
+                await playerMedia.expiresWithWorld?.(scope, context),
+              )
+            : undefined;
         const opened = await withHyperdrivePostgreSqlClient(connection, (client) =>
-          openedMedia(client, worldAuthorization(context), scope, event, OPEN_WITHIN_S),
+          openedMedia(client, worldAuthorization(context), scope, event, OPEN_WITHIN_S, notice),
         );
         if (opened?.assetId === undefined) return opened;
         const { entities = [] } = visitorPolicyOf(await installedPolicies(scope, context)) ?? {};
@@ -4353,12 +4403,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           sender,
           submit,
         ),
-      mediaDesk: mediaDeskPort(env, connection, async (scope, context) => {
-        const bringing = bringingOf(await installedPolicies(scope, context));
-        // An unreadable cap lowers the level to off, as the Settings read reports it.
-        const cap = bringCap === "invalid" ? { level: "off" as const } : bringCap;
-        return bringing && capBringing(bringing, cap);
-      }),
+      playerMedia,
       sceneConnection: async (scope, context, interest) => {
         // The scene shows each change as it comes, so a world still catching up is no reason to wait.
         await privateWorlds.arrive(scope, context).catch((error: unknown) => {
@@ -4687,6 +4732,24 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             new PostgreSqlPreviewComparison(client).deny(input, principalId, denial, correlationId),
           ),
       },
+      residentBeliefs: {
+        inspect: (input, context) =>
+          withHyperdrivePostgreSqlClient(connection, (client) =>
+            new PostgreSqlResidentBeliefsInspector(
+              client,
+              composeWorldOwnerReader(env, client),
+            ).inspect(input, context),
+          ),
+        deny: (input, principalId, denial, correlationId) =>
+          withHyperdrivePostgreSqlClient(connection, (client) =>
+            new PostgreSqlResidentBeliefsInspector(client).deny(
+              input,
+              principalId,
+              denial,
+              correlationId,
+            ),
+          ),
+      },
       actorHousehold: {
         inspect: (input, context) =>
           withHyperdrivePostgreSqlClient(connection, (client) =>
@@ -4851,6 +4914,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               context,
               query,
               env.RUNTIME_SIGNING_SECRET,
+              env.WORLD_MEDIA,
             ),
           );
         },
@@ -5327,7 +5391,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     deletedMedia,
     playerMedia,
     expiredWorlds,
-    mediaDesk,
+    withdrawals,
     searchSweep,
     newsSignals,
   ] = await Promise.allSettled([
@@ -5342,7 +5406,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     sweepDeletedMedia(env),
     recoverPlayerMedia(env),
     expireKeptWorlds(env),
-    syncMediaDesk(env),
+    syncWithdrawals(env),
     syncMediaSearch(env),
     signalNews(env),
   ]);
@@ -5357,7 +5421,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
   if (deletedMedia.status === "rejected") throw deletedMedia.reason;
   if (playerMedia.status === "rejected") throw playerMedia.reason;
   if (expiredWorlds.status === "rejected") throw expiredWorlds.reason;
-  if (mediaDesk.status === "rejected") throw mediaDesk.reason;
+  if (withdrawals.status === "rejected") throw withdrawals.reason;
   if (newsSignals.status === "rejected") throw newsSignals.reason;
   return {
     reactions: reactions.value,
@@ -5370,7 +5434,7 @@ async function scheduledWork(controller: { readonly cron: string }, env: Runtime
     moderationRetention: moderationRetention.value,
     deletedMedia: deletedMedia.value,
     expiredWorlds: expiredWorlds.value,
-    mediaDesk: mediaDesk.value,
+    withdrawals: withdrawals.value,
     searchSweep: searchSweep.status,
     newsSignals: newsSignals.value,
   };
