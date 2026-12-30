@@ -19,7 +19,7 @@ const FIRST_MARK = 0xe000;
 const FILL = "\uf8ff";
 
 /**
- * `authored` are the names the world's author gave: no label is one of them, and where a visitor
+ * `authored` are the names the world's author gave. No label is anyone's name, and where a visitor
  * shares one the word stays in sentences, since it may mean the author's.
  */
 export function castOf(visitors: Iterable<string>, authored: Iterable<string>): Cast {
@@ -28,7 +28,7 @@ export function castOf(visitors: Iterable<string>, authored: Iterable<string>): 
   const names = [...new Set([...visitors].map(tidy))]
     .filter((name) => name !== "" && name !== "Someone")
     .sort();
-  const labels = visitorLabels(names.length, own);
+  const labels = visitorLabels(names.length, [...own, ...names]);
   const longest = names
     .filter((name) => !own.has(name))
     .sort((a, b) => b.length - a.length)

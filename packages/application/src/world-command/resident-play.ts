@@ -220,12 +220,13 @@ function choicesFor(
     add(move);
   }
   const visitors = state.visitors ?? [];
-  const { label: visitorLabel, mask } = visitorLabels(visitors);
+  // The menu keeps players' ids until it is sent or recorded, so that each text is masked once.
+  const { mask } = visitorLabels(visitors);
   let people: ReturnType<typeof peopleHere> = [];
   let seen: unknown;
   const phrases = new Set([game.name, game.about]);
   const passed = attempt(pass, (act) => {
-    people = peopleHere(act, visitorLabel);
+    people = peopleHere(act);
     const scene = visitorScene(act, "", { people, residents: [], passed: [] });
     if (!scene) return;
     seen = scene.things.map(({ name, description }) => ({ name, description }));
@@ -366,7 +367,7 @@ function choicesFor(
       legal.set(label, {
         move,
         kind,
-        says: mask("warning" in done ? `${says} ${done.warning}` : says),
+        says: "warning" in done ? `${says} ${done.warning}` : says,
       });
     }
   }
@@ -557,10 +558,10 @@ function* residentTurns(
             game: game.id,
             gameId: now.gameId,
             phase: phase.id,
-            offered: reply
-              ? Object.values(menu.options)
-              : [...menu.legal.values()].map((one) => one.says),
-            choice: says,
+            offered: menu.mask(
+              reply ? Object.values(menu.options) : [...menu.legal.values()].map((one) => one.says),
+            ),
+            choice: menu.mask(says),
             modelStatus: !reply
               ? "rule"
               : reply.modelStatus === "picked" && picked !== label

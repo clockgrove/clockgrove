@@ -51,21 +51,28 @@ export interface TurnBody {
   readonly world?: unknown;
   readonly door?: unknown;
   readonly before?: unknown;
+  /** Players the turn's words may name, there or not. */
+  readonly visitors?: unknown;
 }
 
 /** The turn a request holds; `nothing` when it shows no place. */
 export function readTurn(body: TurnBody): HeardTurn | "invalid" | "nothing" {
   if ((body.answer === undefined) === (body.world === undefined)) return "invalid";
+  const { visitors = [] } = body;
+  if (!Array.isArray(visitors) || !visitors.every((name) => typeof name === "string"))
+    return "invalid";
   try {
     if (body.world !== undefined)
       return worldTurn(
         decodeWorldTurnRecord(body.world),
         body.before === undefined ? undefined : decodeWorldTurnRecord(body.before),
         body.door === true,
+        visitors,
       );
     return gameTurn(
       decodeAnswer(body.answer),
       body.before === undefined ? undefined : decodeAnswer(body.before),
+      visitors,
     );
   } catch {
     return "invalid";
@@ -123,7 +130,7 @@ function heardSince(answer: PrivateGameAnswer, before: PrivateGameAnswer | undef
   return (answer.heardSince ?? []).filter(({ position }) => position > last && !own.has(position));
 }
 
-function gameCast(answers: readonly PrivateGameAnswer[]) {
+function gameCast(answers: readonly PrivateGameAnswer[], visitors: readonly string[]) {
   const people = answers.flatMap((answer) => [
     ...answer.people,
     ...(answer.speech ?? []).map(({ speaker }) => speaker),
@@ -134,15 +141,15 @@ function gameCast(answers: readonly PrivateGameAnswer[]) {
     ...inventory.map(({ name }) => name),
     ...(look.ok ? [look.name, ...look.entities.map(({ name }) => name)] : []),
   ]);
-  return castOf(named("visitor"), [...named("inhabitant"), ...authored]);
+  return castOf([...visitors, ...named("visitor")], [...named("inhabitant"), ...authored]);
 }
 
-function worldCast(turns: readonly WorldTurnRecord[]) {
+function worldCast(turns: readonly WorldTurnRecord[], visitors: readonly string[]) {
   const speakers = turns.flatMap(({ lines }) => lines.flatMap(({ speaker }) => speaker ?? []));
   const named = (kind: "visitor" | "inhabitant") =>
     speakers.filter((speaker) => speaker.kind === kind).map(({ name }) => name);
   return castOf(
-    [...turns.flatMap(({ people }) => people ?? []), ...named("visitor")],
+    [...visitors, ...turns.flatMap(({ people }) => people ?? []), ...named("visitor")],
     [
       ...named("inhabitant"),
       ...turns.flatMap(({ place, things }) => [place.name, ...things.map(({ name }) => name)]),
@@ -159,6 +166,7 @@ function worldCast(turns: readonly WorldTurnRecord[]) {
 function gameTurn(
   answer: PrivateGameAnswer,
   before: PrivateGameAnswer | undefined,
+  visitors: readonly string[],
 ): HeardTurn | "nothing" {
   const view = buildView(answer, before);
   if (view === undefined) return "nothing";
@@ -190,7 +198,7 @@ function gameTurn(
     place: view.place,
     dark: answer.light === DARK,
     lines,
-    cast: gameCast(before ? [answer, before] : [answer]),
+    cast: gameCast(before ? [answer, before] : [answer], visitors),
     heard: answer.heard ?? [],
     earlier: before?.heard ?? [],
     // A light lit or put out changes the name a dark place is given, not where the visitor is.
@@ -241,6 +249,7 @@ function worldTurn(
   turn: WorldTurnRecord,
   before: WorldTurnRecord | undefined,
   witnessedDoor: boolean,
+  visitors: readonly string[],
 ): HeardTurn | "nothing" {
   const { place } = turn;
   const loose = turn.things.filter(({ contained }) => !contained);
@@ -275,7 +284,7 @@ function worldTurn(
       ...(before === undefined || moved || before.place.name !== place.name ? arrival(turn) : []),
       ...turn.lines,
     ],
-    cast: worldCast(before ? [turn, before] : [turn]),
+    cast: worldCast(before ? [turn, before] : [turn], visitors),
     heard: turn.heard,
     earlier: before?.heard ?? [],
     moved: walked ? turn.performed?.kind === "move" : moved,

@@ -119,6 +119,20 @@ it("offers a legal pickup and hands the hammer to a local player", async () => {
   expect(world.thing(hammer)?.heldBy).toEqual({ kind: "persona", personaId: "visitor-person-1" });
 });
 
+it("tells a player from one who took the other's label for a name", async () => {
+  const { world, menus, play } = await table(
+    ["take", "give"],
+    [hammer],
+    [/pick up .*hammer/i, /give .*hammer to visitor 2/i],
+  );
+  const joined = await world.act("bo", "visitor.join", { name: "visitor 1" });
+  expect(joined.refusal).toBeUndefined();
+  await play();
+  await play();
+  expect(menus[1]).toEqual(["give Hammer to visitor 2", "give Hammer to visitor 3"]);
+  expect(world.state().gifts).toMatchObject([{ to: { personaId: "visitor-person-1" } }]);
+});
+
 it("plays a missed pickup, succeeds, then can only pass", async () => {
   const { world, menus, play } = await table(
     ["take"],

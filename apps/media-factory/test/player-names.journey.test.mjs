@@ -11,7 +11,7 @@ import { createWhyStrips } from "../src/picture/why-strip.ts";
 import { createRadio } from "../src/radio/play.ts";
 import { readySet, soundSource } from "../src/radio/set.ts";
 import { readMaking } from "../src/settings.ts";
-import { ambience, art, files } from "./fixture.mjs";
+import { ambience, answer, art, files } from "./fixture.mjs";
 
 const look = await parseLook(ambience.look, async (path) => Buffer.from(files[path], "base64"));
 const holder = { world: "w", holder: "v" };
@@ -77,19 +77,20 @@ function recordedMakers(readings = []) {
   return { calls, factory };
 }
 
+const person = (words) => ({ kind: "person", words });
+const thing = (words) => ({ kind: "thing", words });
+const seen = (caption, ...pieces) => ({
+  caption,
+  mystery: false,
+  pieces: pieces.length ? pieces : "nothing",
+});
+const board = [
+  seen("Ann hit the Jar with the Spoon.", person("Ann"), thing("Jar"), thing("Spoon")),
+  { caption: "Something happened that you didn't see.", mystery: true, pieces: "nothing" },
+  seen("The Lid is here. It is marked.", thing("Lid")),
+];
+
 test("labels a living world's visitors in its strip and keeps its residents' names", async () => {
-  const person = (words) => ({ kind: "person", words });
-  const thing = (words) => ({ kind: "thing", words });
-  const seen = (caption, ...pieces) => ({
-    caption,
-    mystery: false,
-    pieces: pieces.length ? pieces : "nothing",
-  });
-  const board = [
-    seen("Ann hit the Jar with the Spoon.", person("Ann"), thing("Jar"), thing("Spoon")),
-    { caption: "Something happened that you didn't see.", mystery: true, pieces: "nothing" },
-    seen("The Lid is here. It is marked.", thing("Lid")),
-  ];
   const moments = [
     { caption: "Hello, Mara.", speaker: "Ada", kind: "visitor" },
     { caption: "Mind the step, Ada.", speaker: "Mara", kind: "inhabitant" },
@@ -116,17 +117,53 @@ test("labels a living world's visitors in its strip and keeps its residents' nam
   expect(JSON.stringify(calls)).not.toMatch(/\b(?:Ada|Bo)\b/u);
 });
 
-test("gives no voice a player's name and keeps it in the transcript", async () => {
-  const { calls, factory } = recordedMakers();
-  const speaker = { name: "Ada", kind: "visitor" };
-  const world = {
-    place: { id: "hall", name: "Dry hall", description: "A dry hall." },
-    things: [{ id: "key", name: "Key" }],
-    carried: [],
-    people: ["Ada"],
-    heard: [],
-    lines: [{ text: "Ada opens Gate." }, { text: "Take Key, Ada's friend.", speaker }],
+test("letters a private game's chain with a visitor and keeps the name in its captions", async () => {
+  const [Chair, Hammer, Ada] = ["Chair", "Hammer", "Ada"];
+  const hit = (outcome) => ({
+    kind: "change",
+    thing: Chair,
+    act: "Ada hit the Chair with the Hammer.",
+    before: "The Chair was whole.",
+    outcome,
+    things: [Hammer, Chair],
+    people: [Ada],
+  });
+  const now = "The board is here. It is whole.";
+  const chain = {
+    gameId: "g",
+    guestId: "v",
+    thing: "board",
+    steps: [
+      hit("The Chair cracked."),
+      hit("The Chair broke."),
+      { kind: "now", thing: "board", text: now },
+    ],
   };
+  const captions = [
+    "Ada hit the Chair with the Hammer. The Chair cracked.",
+    "Ada hit the Chair with the Hammer. The Chair broke.",
+    now,
+  ];
+  const blow = [
+    { kind: "person", words: "visitor" },
+    { kind: "thing", words: Hammer },
+    { kind: "thing", words: Chair },
+  ];
+  const panels = captions.map((caption, index) => ({
+    caption: caption.replace(Ada, "visitor"),
+    mystery: false,
+    pieces: index < 2 ? blow : [{ kind: "thing", words: "board" }],
+  }));
+  const { calls, factory } = recordedMakers([{ panels: board }, { panels }]);
+  const strips = createWhyStrips({ factory, look, shelf });
+  expect(await strips.strip(holder, chain, signal)).toMatchObject({ painted: true, captions });
+  expect(calls[1].prompt).toContain('caption "visitor hit the Chair with the Hammer.');
+  expect(JSON.stringify(calls)).not.toMatch(/\bAda\b/u);
+});
+
+/** The words a turn's transcript tells, and what its voices were asked to say. */
+async function spoken(body) {
+  const { calls, factory } = recordedMakers();
   const mixes = [];
   const mixer = localMixer();
   const radio = createRadio({
@@ -142,19 +179,53 @@ test("gives no voice a player's name and keeps it in the transcript", async () =
     sounds: soundSource(readySet(), factory, shelf),
     shelf,
   });
-  const played = await radio.play(holder, { world }, signal);
-  expect(played).toMatchObject({ sent: true });
-  expect(mixes.flatMap(({ words }) => words ?? [])).toEqual([
+  expect(await radio.play(holder, body, signal)).toMatchObject({ sent: true });
+  return {
+    calls,
+    told: mixes.flatMap(({ words }) => words ?? []),
+    asked: calls.map(({ prompt }) => prompt),
+  };
+}
+
+test("gives no voice a player's name, there or not, and keeps it in the transcript", async () => {
+  const speaker = { name: "Ada", kind: "visitor" };
+  const world = {
+    place: { id: "hall", name: "Dry hall", description: "A dry hall." },
+    things: [{ id: "key", name: "Key" }],
+    carried: [],
+    people: ["Ada"],
+    heard: [],
+    lines: [{ text: "Ada opens Gate." }, { text: "Take Key, Ada's friend.", speaker }],
+  };
+  const { calls, told, asked } = await spoken({ world });
+  expect(told).toEqual([
     "A dry hall.",
     "Here: Ada, Key.",
     "Ada opens Gate.",
     "Take Key, Ada's friend.",
   ]);
-  expect(calls.map(({ prompt }) => prompt)).toEqual([
+  expect(asked).toEqual([
     "A dry hall.",
     "Here: visitor, Key.",
     "visitor opens Gate.",
     "Take Key, visitor's friend.",
   ]);
   expect(JSON.stringify(calls)).not.toMatch(/\bAda\b/u);
+  // Ada has left the hall, and a resident there still names her.
+  const warning = "Keeper calls out. “Ada took the hammer. Watch them.”";
+  const left = { world: { ...world, people: [], lines: [{ text: warning }] }, visitors: ["Ada"] };
+  const warned = await spoken(left);
+  expect(warned.told.at(-1)).toBe(warning);
+  expect(warned.asked.at(-1)).toBe(warning.replace("Ada", "visitor"));
+});
+
+test("gives no voice a player's name from a private game's answer", async () => {
+  const ada = { id: "ada", name: "Ada", kind: "visitor" };
+  const { told, asked } = await spoken({
+    answer: { ...answer, people: [ada], observation: "Ada points at Key. Bo is away." },
+    visitors: ["Bo"],
+  });
+  expect(told).toContain("Ada points at Key. Bo is away.");
+  expect(asked).toContain("visitor 1 points at Key. visitor 2 is away.");
+  expect(asked.join()).not.toMatch(/\b(?:Ada|Bo)\b/u);
 });

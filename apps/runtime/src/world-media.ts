@@ -11,6 +11,7 @@ import {
   paintingKey,
   paintingScene,
 } from "@clockgrove/contracts";
+import { turnNarrator } from "@clockgrove/contracts/client";
 import { broughtObjectId } from "@clockgrove/kernel";
 import { readCapped } from "./player-media.js";
 import type { RuntimeScope } from "./types.js";
@@ -61,6 +62,19 @@ const kinds = {
   radio: "voice",
 } as const;
 const text = (text: string) => ({ type: "text" as const, text });
+/** The players a turn's words name, wherever they are, as a recording spells them. */
+function namedIn(turn: object, players: readonly string[]) {
+  const plain = (words: string) => words.normalize("NFC").replace(/\s+/gu, " ");
+  const words: string[] = [];
+  JSON.stringify(turn, (_, value: unknown) => {
+    if (typeof value === "string") words.push(value);
+    return value;
+  });
+  const said = plain(words.join("\n"));
+  const { display } = turnNarrator([]);
+  const names = new Set(players.flatMap((name) => [name, display(name, "")]).map(plain));
+  return [...names].filter((name) => name !== "" && said.includes(name)).sort();
+}
 type Grant = { allowed: readonly MediaKind[]; granted: readonly MediaKind[] | undefined };
 type Turn = {
   scope: RuntimeScope;
@@ -340,6 +354,11 @@ async function render(
         : undefined;
   if (form === "strip" && (!moments || moments.length < 3))
     return missing("A strip needs at least three moments you perceived.");
+  const spoken =
+    form === "radio" && !turn.memory && !turn.board
+      ? (turn.radio ?? { answer, before: turn.before })
+      : undefined;
+  const named = spoken ? namedIn(spoken, (await turn.players?.()) ?? []) : [];
   const verb = audio ? "sound" : free ? "draw" : "paint";
   const sources = new Set(turn.shelfPrivacy?.things);
   const input =
@@ -367,6 +386,7 @@ async function render(
               : form === "radio" && turn.radio
                 ? turn.radio
                 : { answer, ...(!audio && { before: turn.before }) })),
+        ...(named.length > 0 && { visitors: named }),
         ...(audio && turn.door && { door: true }),
         ...(!turn.privateGame &&
           (form === "painting" || form === "pictures") &&

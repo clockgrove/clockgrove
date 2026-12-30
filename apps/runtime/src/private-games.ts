@@ -1749,6 +1749,10 @@ export function openPrivateGames(options: {
                 }),
                 bandHistory: () => saved && paintingHistory(saved.journal, viewer, answer),
                 story: async () => saved && privatePanels(saved.journal, viewer, answer),
+                players: async () =>
+                  (store.observe(id, viewer, null)?.journal ?? []).flatMap((entry) =>
+                    entry.kind === "started" || entry.kind === "joined" ? (entry.name ?? []) : [],
+                  ),
               },
               asked,
             )
