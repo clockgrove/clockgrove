@@ -340,6 +340,7 @@ interface ScriptedSeeds {
 interface SourceFacts {
   readonly commons?: NonNullable<WorldState["commons"]>;
   readonly fire: boolean;
+  readonly firstRounds: ReadonlyMap<string, number>;
   readonly protectedThings: ReadonlySet<string>;
   readonly covers: NonNullable<WorldState["fastenings"]>["braces"];
   readonly ties: Parameters<typeof initialWorldElements>[4];
@@ -360,6 +361,7 @@ function readVisitorFacts(
 ): Pick<
   SourceFacts,
   | "commons"
+  | "firstRounds"
   | "protectedThings"
   | "known"
   | "fire"
@@ -371,6 +373,7 @@ function readVisitorFacts(
 > {
   let commons: WorldState["commons"];
   let structure: WorldState["structure"];
+  const firstRounds = new Map<string, number>();
   const protectedThings = new Set<string>();
   let fire = false;
   let covers: SourceFacts["covers"] = [];
@@ -390,6 +393,8 @@ function readVisitorFacts(
           .map(({ id, initial }) => ({ settingId: id, optionId: initial }))
           .sort((a, b) => compareUtf16(a.settingId, b.settingId)),
       };
+    for (const round of visitor.residentRounds ?? [])
+      if (!round.learnFromDrops) firstRounds.set(round.actorId, round.intervalMs);
     structure = visitor.structure ?? structure;
     fire = visitor.fire === true;
     for (const item of visitor.entities) if (item.protected) protectedThings.add(item.id);
@@ -441,6 +446,7 @@ function readVisitorFacts(
   });
   return {
     known,
+    firstRounds,
     protectedThings,
     fire,
     waters,
@@ -766,12 +772,31 @@ function initialState(pack: ValidatedWorldPack, ids: WorldIds, facts: SourceFact
     const knowledge = facts.known.get(entity.objectId);
     return knowledge ? { ...entity, ...knowledge } : entity;
   });
+  // An unattended clock needs a stored deadline before any command has taken the first step.
+  const residentRounds =
+    pack.clockPolicy.time !== "play" && facts.firstRounds.size
+      ? entities
+          .flatMap(({ objectId }) => {
+            const interval = facts.firstRounds.get(objectId);
+            if (interval === undefined) return [];
+            const first = simulationTimeMs(BigInt(interval));
+            return [
+              {
+                actorId: objectId,
+                index: 0,
+                nextAt: first < state.simulationTime ? state.simulationTime : first,
+              },
+            ];
+          })
+          .sort((a, b) => compareUtf16(a.actorId, b.actorId))
+      : undefined;
   return withSections(
     pack,
     locateSupports(state, {
       ...state,
       entities,
       ...(facts.commons && { commons: facts.commons }),
+      ...(residentRounds && { residentRounds }),
       ...(facts.structure && { structure: facts.structure }),
     }),
     facts,
