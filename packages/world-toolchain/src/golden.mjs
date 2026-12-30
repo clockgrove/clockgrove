@@ -516,23 +516,30 @@ export async function play(client, steps, route, capture) {
       // A visitor who left has no place to inspect until they re-enter.
       acted = await tool(client, "play_join", { token });
     } else {
-      const inspect = () =>
-        tool(client, "play_look", { token, ...(step.action.tradeId && { plot: {} }) });
-      let look = visitor.away ? { value: { look: visitor.look } } : await inspect();
-      // Passage is a queued delivery. Use local/scenario.ts's polling cadence and step deadline.
-      if (visitor.crossing) {
-        const deadline = Date.now() + 30000;
-        while (!look.value?.look?.place && Date.now() < deadline) {
-          await delay(250);
-          look = await inspect();
+      // A temporary departure preserves the last perception, but prevents a new look.
+      if (!visitor.away) {
+        const inspect = () =>
+          tool(client, "play_look", {
+            token,
+            ...(step.roster && { roster: true }),
+            ...(step.action.tradeId && { plot: {} }),
+          });
+        let look = await inspect();
+        // Passage is a queued delivery. Use local/scenario.ts's polling cadence and step deadline.
+        if (visitor.crossing) {
+          const deadline = Date.now() + 30000;
+          while (!look.value?.look?.place && Date.now() < deadline) {
+            await delay(250);
+            look = await inspect();
+          }
+          if (!look.value?.look?.place) return fail(index, "did not arrive in the next place");
+          visitor.crossing = false;
         }
-        if (!look.value?.look?.place) return fail(index, "did not arrive in the next place");
-        visitor.crossing = false;
+        if (look.error) return fail(index, look.error);
+        await capture?.(look.value);
+        remember(visitor, look.value, 0);
       }
-      if (look.error) return fail(index, look.error);
-      if (!visitor.away) await capture?.(look.value);
-      const here = livingLook(look.value.look, known);
-      if (!visitor.away) remember(visitor, look.value, 0);
+      const here = livingLook(visitor.look, known);
       let action;
       if (step.player) {
         /** @type {any[]} */
@@ -542,9 +549,10 @@ export async function play(client, steps, route, capture) {
           (route && !step.state && gameOperand(step.action.kind)
             ? { game: route.game }
             : undefined);
-        if (instance) {
+        if (instance && !instance.offered) {
           const read = await tool(client, "play_games", { token });
           if (read.error) return fail(index, read.error);
+          remember(visitor, read.value, 0);
           games = [...read.value.playing, ...read.value.invitations];
         }
         try {
@@ -639,6 +647,7 @@ export async function play(client, steps, route, capture) {
       if (!observer) return fail(index, `expected player ${step.observer}, got no observer`);
       const read = await tool(client, "play_games", { token: observer.token });
       if (read.error) return fail(index, read.error);
+      remember(observer, read.value, 0);
       const { playing = [], ended = [] } = read.value ?? {};
       const selected = route?.game ?? step.game;
       const games = [...ended, ...playing].filter((g) => !selected || g.game?.id === selected);

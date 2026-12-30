@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 20
+// test-seconds: 28
 // test-claim: Selling split oak and buying a barrel with a salted quote replay as a win in another private world.
 // test-reason: Runs the recorded and replayed games through guest MCP with PostgreSQL.
 import { mkdtemp, rm } from "node:fs/promises";

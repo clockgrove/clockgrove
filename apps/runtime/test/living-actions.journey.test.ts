@@ -206,6 +206,15 @@ it("saves ids from arbitrary answers and offered acts only for their observer", 
     expect(save("a")[0].action).toEqual({ kind: "pickup", objectId: "oak" });
     expect(() => save("b")).toThrow(/thingId/u);
   }
+  const offered = (gameId: string) => visitorOf({ may: { act: [{ kind: "game-join", gameId }] } });
+  const old = offered("old"),
+    fresh = offered("fresh");
+  const action = project({ action: { kind: "game-join", gameId: "old" } }, old, [old], 1);
+  expect(action).toEqual({ kind: "game-join", gameId: { offered: true } });
+  expect(bind(action, fresh, [fresh], [], new Map())).toEqual({
+    kind: "game-join",
+    gameId: "fresh",
+  });
 });
 
 it("supplies wording for building, describing and naming and follows the new labels", async ({
