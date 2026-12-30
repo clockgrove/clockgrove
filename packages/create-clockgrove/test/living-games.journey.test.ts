@@ -1,9 +1,9 @@
 // test-tier: 1 (30s)
 // test-reason: Starts an installed package
-// test-seconds: 10
-// test-claim: The installed text guide and the assistant's five task answers build and win through living play.
+// test-seconds: 20
+// test-claim: The installed text guide builds, wins, replays and stages games privately, including the assistant's five task answers.
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
@@ -26,7 +26,7 @@ const routes = [
   rescue,
 ];
 
-it("builds every installed living declaration, wins each puzzle and checks the assistant's task responses", async () => {
+async function install() {
   const cwd = await mkdtemp(join(process.env.TMPDIR ?? tmpdir(), "living-games-"));
   onTestFinished(() => rm(cwd, { recursive: true, force: true }));
   const { commands } = JSON.parse(
@@ -50,6 +50,11 @@ it("builds every installed living declaration, wins each puzzle and checks the a
       },
     ),
   );
+  return { cwd, commands };
+}
+
+it("builds every installed living declaration, wins each puzzle and checks the assistant's task responses", async () => {
+  const { cwd, commands } = await install();
   function run(...args: string[]) {
     const result = spawnSync(commands.clockgrove[0], ["pack", ...args], { cwd, encoding: "utf8" });
     expect(result.status, result.stdout + result.stderr).toBe(0);
@@ -133,4 +138,75 @@ it("builds every installed living declaration, wins each puzzle and checks the a
     expect(stdout).toMatch(win);
     expect(stdout.replace('"status":"ok"', '"status":"failed"')).not.toMatch(win);
   }
+});
+
+it("wins the theatre round and Bellwater duet and prepares a private release locally", async () => {
+  const { cwd, commands } = await install();
+  const guide = await readFile(
+    join(cwd, ".agents/skills/make-a-world/references/curtain.md"),
+    "utf8",
+  );
+  const draft = JSON.parse(guide.match(/```json\n([\s\S]*?)\n```/u)![1]!);
+  const [game] = draft.policy.games;
+  expect(game.hints).toMatchObject([{ point: "bow" }]);
+  expect(game.turns.phases).toMatchObject([{ rule: "together", waitFor: "everyone" }]);
+  expect(game.players.roles).toEqual(["world-guest"]);
+  await writeFile(join(cwd, "curtain.json"), JSON.stringify(draft));
+  await symlink(commands.clockgrove[0], join(cwd, "clockgrove"));
+  const checkout = join(import.meta.dirname, "../../..");
+  await symlink(join(checkout, "node_modules/wrangler"), join(cwd, "wrangler"), "dir");
+  const options = {
+    cwd,
+    encoding: "utf8",
+    env: {
+      PATH: cwd + ":" + process.env.PATH,
+      checkout,
+      HOME: cwd,
+      NODE_PATH: cwd,
+      TMPDIR: cwd,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_AUTHOR_NAME: "Author",
+      GIT_AUTHOR_EMAIL: "author@example.invalid",
+      GIT_COMMITTER_NAME: "Author",
+      GIT_COMMITTER_EMAIL: "author@example.invalid",
+    },
+  } as const;
+  execFileSync("git", ["init", "-q", "-b", "main", "world"], options);
+  const [solo, duet, stage, prepare] = [...guide.matchAll(/```sh\n([\s\S]*?)\n```/gu)].map(
+    (m) => m[1]!,
+  );
+  function play(script: string) {
+    const result = spawnSync("sh", ["-ec", script], options);
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    return result.stdout;
+  }
+  expect(JSON.parse(play(solo!)).result).toMatchObject({
+    ending: "encore",
+    steps: 3,
+    guests: true,
+  });
+  expect(JSON.parse(await readFile(join(cwd, "win.json"), "utf8"))).toEqual([
+    move("left"),
+    offer({ kind: "say", text: "Gossamer" }),
+    move("onstage"),
+  ]);
+  expect(JSON.parse(play(duet!).trim().split("\n").at(-1)!)).toMatchObject({
+    status: "ok",
+    result: { ending: "home", steps: 27 },
+  });
+  play(stage!);
+  play(prepare!);
+  expect(play("git -C world status --porcelain; git -C world remote")).toBe("");
+  expect(play("git -C world ls-files")).toContain("curtain/win.json");
+  expect(await readdir(join(cwd, "invitation"))).toEqual(["README.txt"]);
+  expect(await readFile(join(cwd, "invitation/README.txt"), "utf8")).toBe(
+    "The last cue — Can you raise the curtain before your entrance?\n",
+  );
+  expect(
+    JSON.parse(
+      play(
+        'cd world/curtain && clockgrove pack walkthrough --pack curtain-pack --game cue --steps "$(cat win.json)"',
+      ),
+    ).result.ending,
+  ).toBe("encore");
 });

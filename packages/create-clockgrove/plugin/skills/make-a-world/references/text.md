@@ -642,3 +642,6 @@ puts it out at the seep. Player one feels for the stone and uses the handle
 they learned by touch to take it home. Carrying the light gives player two
 no knowledge of that handle. See the [living examples](https://github.com/clockgrove/clockgrove/blob/main/packages/world-toolchain/docs/distribution.md#play-the-living-examples)
 for Bellwater and Expedition, including their two-player solutions.
+
+Next, run [The last cue and Bellwater](curtain.md) to write hints, admit players
+by role, time a round, fasten a door, save a win and prepare a private release.
