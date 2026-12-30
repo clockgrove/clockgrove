@@ -92,7 +92,8 @@ it("lets a watcher see an emote by a player's held lamp", async ({ onTestFinishe
       Kindle: { kind: "act", act: { kind: "light", target: "beacon.hammer" } },
     } as never,
   });
-  const { token } = (await call("start_world", { key: "lamp" })).value;
+  const guest = (await call("start_world", { key: "lamp" })).value.token;
+  const { token } = (await call("start_world", { token: guest, key: "lamp" })).value;
   const { invitation } = (await call("invite_to_world", { token, kind: "watch" })).value;
   const watcher = (await call("enter_world", { invitation })).value;
   expect(watcher.as).toBe("watch");

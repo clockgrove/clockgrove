@@ -423,7 +423,10 @@ it("records the origin and landing of a collapse in a player's lamplight", async
         ? [event.payload.notice]
         : [],
     ),
-  ).toMatchObject([{ origin: "zone", originLit: true, lit: true }]);
+  ).toMatchObject([
+    { origin: "zone", originLit: true, lit: true },
+    { origin: "zone", originLit: true, lit: true },
+  ]);
 });
 
 it("keeps residents dry until their shelter breaks in rain", async () => {

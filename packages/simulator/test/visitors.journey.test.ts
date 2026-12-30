@@ -522,7 +522,8 @@ it("settles reachable and carried tools from physics and replays the recorded co
   ).toEqual({ mark: 2 });
   const hit = use("strike");
   expect(hit.transition).toEqual({
-    ...visitor,
+    personaId,
+    spaceId,
     toolId,
     targetId,
     use: "strike",
