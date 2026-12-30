@@ -16,7 +16,7 @@ import { openWorld, WorldStartError } from "./playtest.mjs";
  */
 
 const SAVE_USAGE =
-  "Usage: clockgrove world playtest save --pack <directory> --record <file> [--name <name>] [--wording STEP=TEXT ...]";
+  "Usage: clockgrove world playtest save --pack <directory> --record <file> [--name <name>] [--wording STEP[.FIELD]=TEXT ...]";
 const REPLAY_USAGE =
   "Usage: clockgrove world playtest replay --pack <directory> [--live --repeats N [--spend-cap DOLLARS] [--referee-script FILE]]";
 // Action fields that carry an object or character id, which differ from game to game.
@@ -126,16 +126,16 @@ const gameOf = (call) => call?.input?.gameId ?? call?.answer?.gameId;
  * The steps of the game that set the record's result: each `act` with its operands as references
  * and the agent's own words left out. Like the recorder, the result is the last call whose answer
  * is `playing` or `won`; a record whose last such answer did not win has no golden (null).
- * @param {any} record @returns {Step[]|null}
+ * @param {any} record @param {Map<string,string>} [wording] @returns {Step[]|null}
  */
-export function goldenSteps(record) {
+export function goldenSteps(record, wording) {
   const calls = Array.isArray(record.calls) ? record.calls : [];
   if (
     calls.some(
       (/** @type {any} */ call) => call?.name === "play_start" || call?.name === "play_join",
     )
   )
-    return livingSteps(calls, livingLook, observe);
+    return livingSteps(calls, livingLook, observe, wording);
   const last = calls.findLast((/** @type {any} */ call) =>
     ["playing", "won"].includes(played(call?.answer)?.outcome),
   );
@@ -237,9 +237,17 @@ export async function saveGolden(args) {
     console.error(`${file} is not a won playtest; only a win can be saved as a golden.`);
     return 1;
   }
+  // Apply labels during projection so subsequent exits, references and checks follow them.
+  const labels = new Map();
+  const speech = [];
+  for (const arg of values.wording ?? []) {
+    const match = /^([1-9]\d*)\.(name|description|exit|returnExit)=([\s\S]+)$/u.exec(arg);
+    if (match) labels.set(match[1] + "." + match[2], match[3]);
+    else speech.push(arg);
+  }
   let steps;
   try {
-    steps = goldenSteps(record);
+    steps = goldenSteps(record, labels);
   } catch (error) {
     console.error(error.message);
     return 1;
@@ -248,7 +256,24 @@ export async function saveGolden(args) {
     console.error(`${file} did not end in a win; only a win can be saved as a golden.`);
     return 1;
   }
-  const wrong = word(steps, values.wording ?? []);
+  const missing = [];
+  for (const [index, step] of steps.entries()) {
+    if (!("player" in step) || !["build", "describe", "name"].includes(step.action.kind)) continue;
+    for (const field of ["name", "description", "exit", "returnExit"]) {
+      if (!Object.hasOwn(step.action, field)) continue;
+      const key = index + 1 + "." + field;
+      if (!labels.delete(key))
+        missing.push(
+          `Step ${index + 1} (${step.action.kind}) uses substitute wording. Supply --wording ${key}=TEXT to replace it.`,
+        );
+    }
+  }
+  if (labels.size) {
+    console.error(`--wording ${labels.keys().next().value} does not name a field with wording.`);
+    return 1;
+  }
+  for (const warning of missing) console.warn(warning);
+  const wrong = word(steps, speech);
   if (wrong) {
     console.error(wrong);
     return 1;
@@ -491,23 +516,30 @@ export async function play(client, steps, route, capture) {
       // A visitor who left has no place to inspect until they re-enter.
       acted = await tool(client, "play_join", { token });
     } else {
-      const inspect = () =>
-        tool(client, "play_look", { token, ...(step.action.tradeId && { plot: {} }) });
-      let look = await inspect();
-      // Passage is a queued delivery. Use local/scenario.ts's polling cadence and step deadline.
-      if (visitor.crossing) {
-        const deadline = Date.now() + 30000;
-        while (!look.value?.look?.place && Date.now() < deadline) {
-          await delay(250);
-          look = await inspect();
+      // A temporary departure preserves the last perception, but prevents a new look.
+      if (!visitor.away) {
+        const inspect = () =>
+          tool(client, "play_look", {
+            token,
+            ...(step.roster && { roster: true }),
+            ...(step.action.tradeId && { plot: {} }),
+          });
+        let look = await inspect();
+        // Passage is a queued delivery. Use local/scenario.ts's polling cadence and step deadline.
+        if (visitor.crossing) {
+          const deadline = Date.now() + 30000;
+          while (!look.value?.look?.place && Date.now() < deadline) {
+            await delay(250);
+            look = await inspect();
+          }
+          if (!look.value?.look?.place) return fail(index, "did not arrive in the next place");
+          visitor.crossing = false;
         }
-        if (!look.value?.look?.place) return fail(index, "did not arrive in the next place");
-        visitor.crossing = false;
+        if (look.error) return fail(index, look.error);
+        await capture?.(look.value);
+        remember(visitor, look.value, 0);
       }
-      if (look.error) return fail(index, look.error);
-      await capture?.(look.value);
-      const here = livingLook(look.value.look, known);
-      remember(visitor, look.value, 0);
+      const here = livingLook(visitor.look, known);
       let action;
       if (step.player) {
         /** @type {any[]} */
@@ -517,9 +549,10 @@ export async function play(client, steps, route, capture) {
           (route && !step.state && gameOperand(step.action.kind)
             ? { game: route.game }
             : undefined);
-        if (instance) {
+        if (instance && !instance.offered) {
           const read = await tool(client, "play_games", { token });
           if (read.error) return fail(index, read.error);
+          remember(visitor, read.value, 0);
           games = [...read.value.playing, ...read.value.invitations];
         }
         try {
@@ -579,6 +612,14 @@ export async function play(client, steps, route, capture) {
         index,
         `ruling.changed expected ${step.changed}, got ${outcome?.ruling?.changed ?? "no ruling"}`,
       );
+    if (returning || after) visitor.away = false;
+    if (step.action.kind === "play_leave" && outcome?.status === "committed") {
+      const { peer, stepOut, follow } = step.action;
+      if (peer || stepOut || follow) {
+        const away = peer?.player ? visitors[peer.player - 1] : visitor;
+        away.away = true;
+      }
+    }
     remember(visitor, acted.value, index + 1);
     visitor.crossing = !!outcome?.crossing;
     const inventory = after && livingLook(after, known).answer.inventory;
@@ -606,6 +647,7 @@ export async function play(client, steps, route, capture) {
       if (!observer) return fail(index, `expected player ${step.observer}, got no observer`);
       const read = await tool(client, "play_games", { token: observer.token });
       if (read.error) return fail(index, read.error);
+      remember(observer, read.value, 0);
       const { playing = [], ended = [] } = read.value ?? {};
       const selected = route?.game ?? step.game;
       const games = [...ended, ...playing].filter((g) => !selected || g.game?.id === selected);

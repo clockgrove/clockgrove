@@ -1,11 +1,14 @@
 // test-tier: 0
 // test-seconds: 2
 // test-claim: The golden saver accounts for each declared act field and refuses unsafe steps.
-import { expect, it } from "vitest";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it, vi } from "vitest";
 import "../src/guest-tools/index.js";
 import { playedActs } from "../src/guest-tools/played-acts.js";
 
-const { goldenSteps } = await import(
+const { goldenSteps, saveGolden } = await import(
   new URL("../../../packages/world-toolchain/src/golden.mjs", import.meta.url).href
 );
 const { project, visitorOf, bind } = await import(
@@ -170,4 +173,137 @@ it("finds the same offer, vote and sealed order with fresh ids", () => {
       [field]: "fresh",
     });
   }
+});
+
+it("saves ids from arbitrary answers and offered acts only for their observer", () => {
+  const look = { place: { id: "hall", name: "Hall" } };
+  const entered = { name: "play_start", answer: { token: "a", look } };
+  const friend = { name: "play_join", answer: { token: "b", look } };
+  const win = {
+    name: "play_games",
+    input: { token: "a" },
+    answer: { ended: [{ players: [{ you: true, result: "win" }] }] },
+  };
+  for (const answer of [
+    { report: { objects: [{ id: "oak" }] } },
+    { may: { act: [{ kind: "carry", thingId: "oak" }] } },
+    { may: { act: [{ kind: "trade-offer", want: "oak" }] } },
+  ]) {
+    const save = (token: string) =>
+      goldenSteps({
+        calls: [
+          entered,
+          friend,
+          { name: "play_look", input: { token }, answer },
+          {
+            name: "play_act",
+            input: { token: "a", action: { kind: "carry", act: "pickup", thingId: "oak" } },
+            answer: { look, outcome: { status: "committed" } },
+          },
+          win,
+        ],
+      });
+    expect(save("a")[0].action).toEqual({ kind: "pickup", objectId: "oak" });
+    expect(() => save("b")).toThrow(/thingId/u);
+  }
+  const offered = (gameId: string) => visitorOf({ may: { act: [{ kind: "game-join", gameId }] } });
+  const old = offered("old"),
+    fresh = offered("fresh");
+  const action = project({ action: { kind: "game-join", gameId: "old" } }, old, [old], 1);
+  expect(action).toEqual({ kind: "game-join", gameId: { offered: true } });
+  expect(bind(action, fresh, [fresh], [], new Map())).toEqual({
+    kind: "game-join",
+    gameId: "fresh",
+  });
+});
+
+it("supplies wording for building, describing and naming and follows the new labels", async ({
+  onTestFinished,
+}) => {
+  const pack = await mkdtemp(join(tmpdir(), "wording-"));
+  onTestFinished(() => rm(pack, { recursive: true, force: true }));
+  const record = join(pack, "won.json");
+  const place = { id: "hall", name: "Hall" };
+  const made = [{ id: "lamp", name: "Lamp" }];
+  const calls: object[] = [{ name: "play_start", answer: { token: "a", look: { place, made } } }];
+  function act(action: object, room = place, things = made) {
+    calls.push({
+      name: "play_act",
+      input: { token: "a", action },
+      answer: { outcome: { status: "committed" }, look: { place: room, made: things } },
+    });
+  }
+  const room = { id: "lot", name: "Private den" };
+  act({
+    kind: "build",
+    name: room.name,
+    description: "Private room",
+    exit: "secret",
+    returnExit: "hidden",
+  });
+  act({ kind: "go", exit: "secret" }, room);
+  const renamed = { id: "lot", name: "Private cave" };
+  act(
+    { kind: "describe", spaceId: "lot", name: renamed.name, description: "Private description" },
+    renamed,
+  );
+  const lamp = [{ id: "lamp", name: "Private lamp" }];
+  act(
+    { kind: "name", objectId: "lamp", name: lamp[0]!.name, description: "Private light" },
+    renamed,
+    lamp,
+  );
+  act({ kind: "examine", target: "lamp" }, renamed, lamp);
+  act({ kind: "go", exit: "hidden" });
+  calls.push({
+    name: "play_games",
+    input: { token: "a" },
+    answer: { ended: [{ players: [{ you: true, result: "win" }] }] },
+  });
+  await writeFile(record, JSON.stringify({ won: true, calls }));
+  const args = ["--pack", pack, "--record", record];
+  const fields = [
+    "1.name=Den",
+    "1.description=Warm",
+    "1.exit=in",
+    "1.returnExit=out",
+    "3.name=Cave",
+    "3.description=Cold",
+    "4.name=Wick",
+    "4.description=Bright",
+  ];
+  const warn = vi.spyOn(console, "warn");
+  try {
+    expect(await saveGolden(args)).toBe(0);
+    for (const field of fields)
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining("--wording " + field.split("=")[0] + "=TEXT"),
+      );
+    warn.mockClear();
+    expect(
+      await saveGolden([...args, "--name", "public", ...fields.flatMap((x) => ["--wording", x])]),
+    ).toBe(0);
+    expect(warn).not.toHaveBeenCalled();
+  } finally {
+    warn.mockRestore();
+  }
+  const saved = await readFile(join(pack, "playtest-goldens/public.json"), "utf8");
+  expect(saved).not.toMatch(/Private|secret|hidden|Landmark/u);
+  const { steps } = JSON.parse(saved);
+  expect(steps.map((s: { action: object }) => s.action)).toEqual([
+    { kind: "build", name: "Den", description: "Warm", exit: "in", returnExit: "out" },
+    { kind: "move", exit: "in" },
+    { kind: "describe", spaceId: "lot", name: "Cave", description: "Cold" },
+    { kind: "name", objectId: { name: "Lamp" }, name: "Wick", description: "Bright" },
+    { kind: "examine", target: { name: "Wick" } },
+    { kind: "move", exit: "out" },
+  ]);
+  expect(steps.map((s: { state: { place: string } }) => s.state.place)).toEqual([
+    "Hall",
+    "Den",
+    "Cave",
+    "Cave",
+    "Cave",
+    "Hall",
+  ]);
 });
