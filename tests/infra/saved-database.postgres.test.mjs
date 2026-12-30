@@ -5,7 +5,7 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -35,15 +35,7 @@ async function savedCluster(onTestFinished) {
 
 it("leaves a harmless process alone on resume and discard", async ({ onTestFinished }) => {
   const { cluster, file, original, resume } = await savedCluster(onTestFinished);
-  try {
-    const other = join(cluster.temporaryRoot, "unpublished");
-    await mkdir(join(other, "data"), { recursive: true });
-    await writeFile(join(other, "data", "postmaster.pid"), original);
-    await discardUnpublishedWorld(other);
-    expect(await psqlQuery(cluster.tools, cluster.environment, "SELECT 1")).toBe("1\n");
-  } finally {
-    await cluster.stop();
-  }
+  await cluster.stop();
   const child = spawn(process.execPath, ["-e", "process.stdin.resume()"]);
   const exited = once(child, "exit");
   await once(child, "spawn");
@@ -52,6 +44,11 @@ it("leaves a harmless process alone on resume and discard", async ({ onTestFinis
     await writeFile(file, stale);
     const reopened = await resume();
     try {
+      // Even another postmaster running the same binary belongs to a different world.
+      const other = join(cluster.temporaryRoot, "unpublished");
+      await mkdir(join(other, "data"), { recursive: true });
+      await writeFile(join(other, "data", "postmaster.pid"), await readFile(file));
+      await discardUnpublishedWorld(other);
       expect(await psqlQuery(reopened.tools, reopened.environment, "SELECT 1")).toBe("1\n");
     } finally {
       await reopened.stop();
@@ -68,8 +65,12 @@ it("leaves a harmless process alone on resume and discard", async ({ onTestFinis
 it("stops a surviving server only for its own world before resume", async ({ onTestFinished }) => {
   const { cluster, file, original, resume } = await savedCluster(onTestFinished);
   try {
+    // Keep the original server's open log across the launcher's log replacement.
+    const previous = join(cluster.temporaryRoot, "previous.log");
+    await rename(cluster.logPath, previous);
     const reopened = await resume();
     try {
+      expect(await readFile(previous, "utf8")).toContain("database system is shut down");
       expect((await readFile(file, "utf8")).split("\n")[0]).not.toBe(original.split("\n")[0]);
       expect(await psqlQuery(reopened.tools, reopened.environment, "SELECT 1")).toBe("1\n");
     } finally {

@@ -256,7 +256,12 @@ async function isSavedPostmaster(pid, dataDirectory) {
       ]);
       return cwd.dev === data.dev && cwd.ino === data.ino && command.split("\0")[1] === "-D";
     } catch (error) {
-      if (error.code === "ENOENT" || error.code === "ESRCH") return false;
+      if (error.code === "ESRCH") return false;
+      if (error.code === "ENOENT") {
+        // A missing procfs gives no evidence that the server has exited.
+        await access("/proc/self/exe");
+        return false;
+      }
       throw error;
     }
   }
@@ -271,7 +276,13 @@ async function isSavedPostmaster(pid, dataDirectory) {
   };
   const executable = await inspect("comm=");
   if (path.basename(executable) !== "postgres") return false;
-  return (await inspect("command=")).startsWith(`${executable} -D ${dataDirectory} -c `);
+  const command = await inspect("command=");
+  const launch = command.indexOf(" -D ");
+  return (
+    launch > 0 &&
+    path.basename(command.slice(0, launch)) === "postgres" &&
+    command.startsWith(` -D ${dataDirectory} -c `, launch)
+  );
 }
 
 // Only the save lock holder may stop a previous launcher's detached server.
