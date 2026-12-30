@@ -201,3 +201,17 @@ it("reports a reserved use and a tool that would have to act on itself", async (
     /a tool must differ from the target/,
   );
 });
+
+it("perceives a passenger scan without recording a shove", async () => {
+  const targetId = "beacon.master";
+  const world = await living((policy) => ({
+    ...policy,
+    uses: [{ name: "scan", targetId, before: "Scan the passenger", after: "Identity verified." }],
+  }));
+  await world.join("ada");
+  const scan = await world.act("ada", "visitor.use", { use: "scan", targetId });
+  const payload = scan.events.find((event) => event.type === "visitor.use")?.payload;
+  expect(payload).toMatchObject({ use: "scan", targetId, after: "Identity verified." });
+  expect(payload).not.toHaveProperty("deed");
+  expect(scan.perceived.map(([, type]) => type)).toContain("visitor.use");
+});
