@@ -55,7 +55,6 @@ export function installedChangesetCatalog(
   const componentTypes = new Set((retained?.components ?? []).map((c) => `${c.type}@${c.version}`));
   let relationshipKinds: readonly string[] = [];
   let relationships: readonly string[] = [];
-  let amounts: AmountsPolicy | undefined;
   const policySlots = new Set<string>();
   const policyRefs: string[] = [];
   for (const resource of installed.resources) {
@@ -64,12 +63,10 @@ export function installedChangesetCatalog(
       types?: Record<string, unknown>;
       components?: Record<string, { type: string; version: number }>;
       policy?: {
-        amounts?: AmountsPolicy;
         lifecycle?: { kinds?: readonly { successorRule: string | null }[] };
       };
     };
     if (resource.kind === "policies") {
-      if (document.type === "clockgrove.world-behavior-policy") amounts = document.policy?.amounts;
       if (document.type === SUCCESSOR_POLICY_TYPE)
         policyRefs.push(`${resource.id}@${resource.version}`);
       if (document.type === STRUCTURAL_RELATIONSHIPS_TYPE) {
@@ -124,7 +121,19 @@ export function installedAuthoringDefinitions(
     installed.resources
       .filter((r) => r.kind === kind)
       .map((r) => decodeResource(r.content, r.path));
-  // The build's recorded material classes fill the physics surface the resource bytes leave free text.
+  let amounts: AmountsPolicy | undefined;
+  const successorPolicies = installed.resources
+    .filter((r) => r.kind === "policies")
+    .flatMap((r) => {
+      const document = decodeResource(r.content, r.path) as {
+        type?: string;
+        policy?: { amounts?: AmountsPolicy };
+      };
+      if (document.type === "clockgrove.world-behavior-policy") amounts = document.policy?.amounts;
+      return document.type === SUCCESSOR_POLICY_TYPE
+        ? [{ policyRef: `${r.id}@${r.version}`, rule: decodeSuccessorPolicy(document) }]
+        : [];
+    });
   const materialClasses = (installed.authoringDeclarations?.materialClasses ??
     []) as readonly MaterialClassRecord[];
   const archetypes = applyMaterialClasses(
@@ -171,19 +180,7 @@ export function installedAuthoringDefinitions(
     portalArchetypes: [...portalArchetypes],
     spaceRegions,
     traits,
-    successorPolicies: installed.resources
-      .filter((r) => r.kind === "policies")
-      .flatMap((r) => {
-        const document = decodeResource(r.content, r.path);
-        if (
-          typeof document !== "object" ||
-          document === null ||
-          !("type" in document) ||
-          document.type !== SUCCESSOR_POLICY_TYPE
-        )
-          return [];
-        return [{ policyRef: `${r.id}@${r.version}`, rule: decodeSuccessorPolicy(document) }];
-      }),
+    successorPolicies,
     assets: catalog.assets,
     componentTypes: catalog.componentTypes,
     relationshipKinds: catalog.relationshipKinds,
