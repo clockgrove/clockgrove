@@ -75,6 +75,7 @@ const schema = z.strictObject({
   integratedAt: z.bigint().nonnegative(),
   intervalMs: z.bigint().positive(),
   fire: z.boolean(),
+  fixedSkies: z.array(z.tuple([id, z.enum(["rain", "sun"])])).optional(),
   covered: z.array(id),
   water: z.array(z.tuple([id, id])),
   fuels: z.array(
@@ -177,7 +178,7 @@ export const elementsSection: WorldSection<"elements"> = {
           input,
           ["integratedAt", "intervalMs", "fire", "covered", "water", "fuels", "things", "spilled"],
           path,
-          ["waters", "masses", "ties"],
+          ["waters", "masses", "ties", "fixedSkies"],
         );
         return {
           ...record,

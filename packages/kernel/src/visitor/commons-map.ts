@@ -1,6 +1,17 @@
 import type { CommonsPolicy, CommonsState } from "@clockgrove/domain";
 import type { VisitorMap } from "./map.js";
 
+// Reprojecting for a companion or another anchor must start with the authored
+// exits and entry rules, never another person's permissions.
+const sources = new WeakMap<VisitorMap["spaces"], VisitorMap["spaces"]>();
+
+/** Commons actions may still refer to a built-on plot by its lot name. */
+// package-export
+export function commonsLotNames(policy: VisitorMap, eligible: ReadonlySet<string>) {
+  const lots = sources.get(policy.spaces) ?? policy.spaces;
+  return lots.filter(({ id }) => eligible.has(id)).map(({ id, name }) => ({ id, name }));
+}
+
 type Setting = CommonsPolicy["settings"][number];
 
 export const empty: CommonsState = {
@@ -60,7 +71,8 @@ export function commonsVisitorMap<P extends VisitorMap>(
     if (option && !(at >= option.opensAtMs && at < option.closesAtMs))
       closed.set(setting.spaceId, setting.closedReason);
   }
-  const spaces = policy.spaces.map((space) => {
+  const source = sources.get(policy.spaces) ?? policy.spaces;
+  const spaces = source.map((space) => {
     const room = state.rooms.find((entry) => entry.spaceId === space.id);
     const added = state.rooms
       .filter((entry) => entry.fromSpaceId === space.id)
@@ -97,19 +109,19 @@ export function commonsVisitorMap<P extends VisitorMap>(
   const back = state.rooms.find(
     (entry) => entry.spaceId === anchor && state.cleared?.includes(entry.spaceId),
   );
-  if (!back || spaces.find(({ id }) => id === back.fromSpaceId)?.denyEntry === undefined)
-    return { ...policy, spaces } as P;
-  return {
-    ...policy,
-    spaces: spaces.map((space) =>
-      space.id === anchor
-        ? {
-            ...space,
-            exits: space.exits.map((exit) =>
-              exit.name === back.returnExit ? { ...exit, to: policy.entrySpaceId } : exit,
-            ),
-          }
-        : space,
-    ),
-  } as P;
+  const projected =
+    back && spaces.find(({ id }) => id === back.fromSpaceId)?.denyEntry !== undefined
+      ? spaces.map((space) =>
+          space.id === anchor
+            ? {
+                ...space,
+                exits: space.exits.map((exit) =>
+                  exit.name === back.returnExit ? { ...exit, to: policy.entrySpaceId } : exit,
+                ),
+              }
+            : space,
+        )
+      : spaces;
+  sources.set(projected, source);
+  return { ...policy, spaces: projected } as P;
 }

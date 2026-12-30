@@ -530,9 +530,10 @@ export function stepElements(
     const exposed = at.container === undefined;
     const authored = rules.sky.get(at.spaceId);
     const outside = exposed && authored !== "covered";
-    const rain = outside && (exposure === "turn" ? authored === "rain" : exposure.rain);
-    const sun = outside && (exposure === "turn" ? authored === "sun" : exposure.sun);
-    const chill = outside && exposure !== "turn" ? exposure.chill : undefined;
+    const weather = exposure === "turn" ? undefined : exposure;
+    const rain = outside && (authored === "rain" || (authored !== "sun" && !!weather?.rain));
+    const sun = outside && (authored === "sun" || (authored !== "rain" && !!weather?.sun));
+    const chill = outside && authored !== "sun" ? weather?.chill : undefined;
     const water = rules.water.get(at.spaceId);
     const immersed =
       at.floatingAt === undefined &&
@@ -578,6 +579,7 @@ export function stepElements(
     const at = where.get(id);
     const thing = draft[id];
     if (!at || !thing || thing.ash) continue;
+    if (exposure !== "turn" && !rules.materials.has(id)) continue;
     const placer = world.placedBy(id);
     const kept = spared(id, placer);
     const { rain, sun, chill, immersed, water } = weatherAt(at);

@@ -137,6 +137,7 @@ export interface WorldElements extends Elements {
     readonly unburnable: boolean;
     readonly declared: boolean;
   }[];
+  readonly fixedSkies?: readonly (readonly [string, "rain" | "sun"])[];
   readonly covered: readonly string[];
   readonly water: readonly (readonly [string, string])[];
 }

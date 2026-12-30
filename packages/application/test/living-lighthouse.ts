@@ -219,6 +219,7 @@ export async function living(
           ...request.authorityDecision.inputs,
           ...caller,
           ...identity,
+          ...(roles[persona] && { roles: roles[persona] }),
           grants: ["runtime:world-command"],
         },
       },

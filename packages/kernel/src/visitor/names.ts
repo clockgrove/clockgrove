@@ -5,6 +5,7 @@ import { visitorRoomSight } from "./light.js";
 import type { VisitorMap } from "./map.js";
 import type { MobilityState } from "./possessions.js";
 import { visitorInView } from "./reach.js";
+import { visitorSpace } from "./rooms.js";
 import { issuedVisitorHandle, visitorHandle, visitorItem, visitorItemsOf } from "./things.js";
 
 type Named = { readonly id: unknown; readonly name: unknown; readonly original?: string };
@@ -41,8 +42,8 @@ export function visitorQuestion(choices: readonly Named[]) {
  * inputs, but project a distinct handle through every reader of this map.
  */
 // package-export
-export function visitorNames(
-  policy: VisitorMap,
+export function visitorNames<P extends VisitorMap>(
+  policy: P,
   current: MobilityState,
   visitor: VisitorObserver,
   spaceId: SpaceId,
@@ -59,6 +60,10 @@ export function visitorNames(
     ids.add(id);
     names.set(word, ids);
   };
+  // A visible room also participates in examination. Its name can coincide
+  // with a thing's handle even when the pack gave every thing a distinct id.
+  const room = lit && visitorSpace(policy, spaceId);
+  if (room && typeof room.name === "string") remember(visitorNameKey(room.name), spaceId);
   const items = visitorItemsOf(policy, local?.keys() ?? []).flatMap((item) => {
     const { entity, held, loose } = local!.get(item.id)!;
     const parent = entity.containment?.containerId;

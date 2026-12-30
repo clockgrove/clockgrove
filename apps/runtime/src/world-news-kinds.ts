@@ -128,11 +128,16 @@ export const LONGEST_FRESH_HOURS = Math.max(
   ...Object.values(WORLD_NEWS_KINDS).map(({ staleAfterHours }) => staleAfterHours),
 );
 
-/** The latest news of each kind: the event it is of, and when that happened. */
-export type NewsByKind = Partial<
+/** One flat entry per kind or personal wait so undo can remove each event independently. */
+export type NewsByKind = Readonly<
   Record<
-    WorldNewsKind,
-    { readonly eventId: string; readonly happenedAt: string; readonly wait?: string }
+    string,
+    {
+      readonly eventId: string;
+      readonly happenedAt: string;
+      readonly kind?: WorldNewsKind;
+      readonly wait?: string;
+    }
   >
 >;
 
