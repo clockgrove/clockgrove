@@ -11,7 +11,7 @@ import { atOnce } from "./at-once.js";
 import { readMemory } from "./memory.js";
 import { placedSound, type ScriptLine, scriptOf } from "./script.js";
 import type { NoSound, SetSound, SoundSource } from "./set.js";
-import { silence } from "./set.js";
+import { type SoundSet, silence, soundName } from "./set.js";
 import { type HeardTurn, readTurn, type TurnBody } from "./turn.js";
 
 /** The first words of every AI-made clip's answer and transcript. */
@@ -80,6 +80,30 @@ export interface RadioDeps {
 }
 
 const sha256 = (data: string) => createHash("sha256").update(data).digest("hex");
+/** A free lookup for a shelf too large to send. Speech splitting changes timing only. */
+export function wantedRecordings(
+  body: TurnBody & { kind?: unknown; memory?: unknown },
+  radio: LookRadio,
+  set: SoundSet,
+) {
+  function requested() {
+    if (body.kind === "memory") return readMemory(body.memory)?.wants ?? [];
+    const turn = readTurn(body);
+    if (typeof turn === "string") return [];
+    if (body.kind === "ambience")
+      return wantsOf(turn, radio, []).filter(({ role }) => role === "bed");
+    const script = scriptOf(turn, radio, undefined);
+    return script === "budget" ? [] : wantsOf(turn, radio, script);
+  }
+  return [
+    ...new Set(
+      requested()
+        .filter(({ key }) => !set.has(key) && key !== "footsteps.dark")
+        .map(({ key, kind }) => soundName(key, kind)),
+    ),
+  ];
+}
+
 const keyWords = (key: string) => key.replaceAll(/[._:-]+/g, " ").trim();
 
 /** One sound the scene wants, and where it plays, by the script's lines. `until` absent: to the end. */

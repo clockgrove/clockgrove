@@ -30,6 +30,7 @@ export const SCENARIOS = [
   ["fixture/reference", "favorite-snack-house"],
   ["fixture/reference", "fence-gap-portal"],
   ["fixture/reference", "food-decay-and-conservation"],
+  ["fixture/reference", "food-testimony"],
   ["fixture/reference", "learned-snack-dish"],
   ["fixture/reference", "memory-answers"],
   ["fixture/reference", "months-fast-forward"],

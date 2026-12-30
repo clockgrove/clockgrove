@@ -232,6 +232,15 @@ export class PrivateGameHost {
         : {},
       environment: env.PROVIDER_ENVIRONMENT ?? "",
       playerMedia: this.uploads,
+      registerPlay: async (destination) => {
+        await this.mediaConnect?.((client) =>
+          client.query("SELECT clockgrove.register_world_play($1,$2,$3)", [
+            tenantId,
+            destination,
+            digest,
+          ]),
+        );
+      },
       ...(this.playerStay && { playerStay: this.playerStay }),
       worldMedia: () => this.factory,
       ...(this.personalDetails ? { personalDetails: this.personalDetails(definition) } : {}),

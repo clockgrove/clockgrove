@@ -141,6 +141,7 @@ export interface LocalWorldOptions {
   readonly workerScript?: string | Promise<string>;
   /** In-process fixture for sequential guest traffic in a paused local world. */
   readonly onGuestFixture?: (fixture: {
+    scheduled(): Promise<void>;
     environment: LocalDatabaseFixture["environment"];
     runtime: HyperdrivePostgreSqlClient;
     management: PostgreSqlManagementReaders;
@@ -205,7 +206,7 @@ export interface LocalWorldOptions {
   readonly paintings?: {
     settings: Pick<
       import("../src/world-media.js").WorldMediaSettings,
-      "shipped" | "pictureLookDigest" | "thingIds"
+      "shipped" | "pictureLookDigest" | "thingIds" | "namedPieces"
     >;
     objects: readonly { key: string; bytes: Uint8Array }[];
   };
@@ -216,6 +217,7 @@ export interface LocalWorldOptions {
   readonly playerMedia?:
     | {
         settings: import("../src/player-media-intake.js").PlayerMediaSettings;
+        executable?: string;
         slot?: { fetch(request: Request): Promise<Response> };
         bucket?: R2BucketLike & R2ObjectEraser;
         asset?: (id: string) => Promise<Response>;
@@ -480,6 +482,7 @@ export async function runLocalWorld(
                 reserve: () => spend?.reserveMedia(files.settings.limitMicrousd),
               }
             : undefined,
+          files.executable,
         ),
       });
     const assets = files && !files.asset ? await packMediaFiles(pack) : [];
@@ -758,6 +761,7 @@ export async function runLocalWorld(
             const settings = mediaSettings!;
             // Node can use the runtime login directly, without the Worker loopback bridge.
             const url = adminConnection(fixture.environment);
+            const soundCache: import("../src/sound-shelf.js").SoundCache = new Map();
             privateMedia = {
               settings,
               service: { fetch: (input, init) => media(new Request(input, init)) },
@@ -766,6 +770,7 @@ export async function runLocalWorld(
                   (run) => withHyperdrivePostgreSqlClient(url, run),
                   target,
                   settings.paid?.allowanceMicrousd ?? 0,
+                  soundCache,
                 ),
               retain(job) {
                 settling.add(job);
@@ -1073,6 +1078,9 @@ export async function runLocalWorld(
               (bucket ??= await runtime.getR2Bucket("ARTIFACTS_BUCKET"));
             playerConnection = adminConnection(fixture.environment);
             provided?.onArtifactBucket?.(await runtime.getR2Bucket("ARTIFACTS_BUCKET"));
+            const recover = async () => {
+              await (await runtime.getWorker()).scheduled({ cron: "* * * * *" });
+            };
             if (options.onGuestFixture) {
               const open = (url: string) => {
                 const client = new HyperdrivePostgreSqlClient(url);
@@ -1080,6 +1088,7 @@ export async function runLocalWorld(
                 return client;
               };
               options.onGuestFixture({
+                scheduled: recover,
                 environment: fixture.environment,
                 runtime: open(adminConnection(fixture.environment)),
                 management: new PostgreSqlManagementReaders(open(managementUrl)),
@@ -1163,9 +1172,6 @@ export async function runLocalWorld(
             // Keep draining earlier uploads even when this session takes no files.
             // Skip a tick if the previous pass is still using the Worker.
             let syncing: Promise<void> | undefined;
-            const recover = async () => {
-              await (await runtime.getWorker()).scheduled({ cron: "* * * * *" });
-            };
             const tick = () => {
               syncing ??= recover()
                 .catch(() => undefined)

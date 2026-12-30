@@ -17,7 +17,7 @@ import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { type Work, witnessedWork, work } from "../handling.js";
-import { offer, type VisitorOffer } from "../offers.js";
+import { offer, offersFrom, type VisitorOffer } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, joined } from "../reading.js";
 import { atRecordedTime } from "../recorded.js";
 
@@ -46,19 +46,14 @@ export const elementsFamily: VisitorFamily<"elements"> = {
     return element && joined({ element, ...confirmationOf(payload) });
   },
   reads: (_, { world }) => (world.structure ? undefined : { localVisitors: true }),
-  offers({ state, things, act }) {
+  offers: offersFrom(({ state, things, act }) => {
     const { elements } = state;
     if (!elements) return [];
     const offers: VisitorOffer[] = [];
     const add = (action: VisitorElementAction, says: string) =>
       offers.push(offer(action, says, VISITOR_COMMONS, { action }));
     for (const source of things) {
-      if (
-        !source.held ||
-        isAsh(act.state, source.objectId) ||
-        act.policy.secretElements?.has(source.objectId)
-      )
-        continue;
+      if (!source.held || isAsh(act.state, source.objectId)) continue;
       const reading = elements.things[source.objectId];
       const objectId = source.id;
       const pour = reading?.amount;
@@ -72,12 +67,7 @@ export const elementsFamily: VisitorFamily<"elements"> = {
             { kind: "pour", objectId, into: target.id },
             `pour the ${source.name} onto the ${target.name}`,
           );
-        if (
-          hot &&
-          elements.things[target.objectId] &&
-          !isAsh(act.state, target.objectId) &&
-          !act.policy.secretElements?.has(target.objectId)
-        )
+        if (hot && elements.things[target.objectId] && !isAsh(act.state, target.objectId))
           add(
             { kind: "hold", objectId, targetId: target.id },
             `hold the ${source.name} to the ${target.name}`,
@@ -85,7 +75,7 @@ export const elementsFamily: VisitorFamily<"elements"> = {
       }
     }
     return offers;
-  },
+  }),
   run(act, { element, confirmCommandId }) {
     const decision = decideVisitorElement(
       act.behavior.policy,

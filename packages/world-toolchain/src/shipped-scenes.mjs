@@ -12,6 +12,7 @@ const sidecar = z.strictObject({
   scene: z
     .strictObject({
       place: name,
+      placePiece: name.optional(),
       light: z.enum(["daylight", "lantern"]),
       ways: z.array(name),
       things: z.array(
@@ -23,7 +24,9 @@ const sidecar = z.strictObject({
           count: z.number().int().positive().optional(),
         }),
       ),
-      people: z.array(z.strictObject({ name, kind: z.enum(["visitor", "inhabitant"]) })),
+      people: z.array(
+        z.strictObject({ name, kind: z.enum(["visitor", "inhabitant"]), piece: name.optional() }),
+      ),
     })
     .transform(
       (scene) => /** @type {import("../../contracts/src/painting.ts").PaintingScene} */ (scene),

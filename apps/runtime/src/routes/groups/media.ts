@@ -138,10 +138,13 @@ async function media(
       if (!opened) return jsonResponse(NOT_OPENED, 404);
       const { allowed, granted } = await server.mediaGrant(scope, context);
       const gates = mediaEntitlements(allowed, granted, { presents, budgetSpent: false });
-      if (uploads === undefined || route === "open")
+      if (uploads === undefined || route === "open") {
+        await server.bindings.privateWorlds?.read?.(context);
         return jsonResponse(mediaOpening(opened, gates, uploads), 200);
+      }
       const file = await mediaFile(opened, gates, uploads, scope, context.principalId);
       if (!file.ok) note.outcome = "refused";
+      else await server.bindings.privateWorlds?.read?.(context);
       return file;
     }
     const file = { body: request.body, length: headers.get("content-length") };
@@ -159,6 +162,8 @@ async function media(
       privateWorld,
     );
     note.outcome = answer.status < 400 ? "read" : "refused";
+    if (answer.status < 400 && (route === "status" || route === "collect"))
+      await server.bindings.privateWorlds?.read?.(context);
     if (answer.withdraw !== undefined) {
       const gone = await withdrawMedia(server, original, input.scope, context, answer.withdraw);
       const body = gone ? answer.body : { ...answer.body, thing: "standing" };

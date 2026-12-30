@@ -31,7 +31,7 @@ import {
 } from "../hold-for.js";
 import { type HoldAction, holdingFor, holdOffers, readHold, replayHold } from "../holding-for.js";
 import { guardedPickup, installedMap } from "../mobility.js";
-import { movable, namedApart, offer } from "../offers.js";
+import { movable, namedApart, offer, offersFrom } from "../offers.js";
 import { decodeAction, holdsOnly, isRecord, joined, textsIn } from "../reading.js";
 import {
   helpAtWay,
@@ -106,7 +106,7 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
           : lifting,
     });
   },
-  offers(scene) {
+  offers: offersFrom((scene) => {
     const { act, policy, state, things } = scene;
     const ways = wayOffers(scene);
     if (!policy.mobility || !act.installed.spaceDefinitions) return ways;
@@ -182,7 +182,7 @@ export const liftingFamily: VisitorFamily<"lifting"> = {
           ]
         : []),
     ];
-  },
+  }),
   reads({ payload }, { world }) {
     if (world.structure) return;
     const named = [...textsIn(payload)];

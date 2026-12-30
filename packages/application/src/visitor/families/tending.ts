@@ -15,7 +15,7 @@ import { VISITOR_USE } from "../events.js";
 import type { VisitorFamily } from "../family.js";
 import { findOperands } from "../finding.js";
 import { work } from "../handling.js";
-import { offer } from "../offers.js";
+import { offer, offersFrom } from "../offers.js";
 import { holdsOnly, joined, textsIn } from "../reading.js";
 
 declare module "../family.js" {
@@ -67,9 +67,10 @@ export const tendingFamily: VisitorFamily<"tending"> = {
       },
     });
   },
-  offers({ act, things }) {
-    const characters = things.filter(({ entity }) => isCharacter(entity));
-    return things.flatMap((tool) =>
+  offers: offersFrom(({ act, things, perceived }) => {
+    const matter = new Set(things);
+    const characters = perceived.filter(({ entity }) => isCharacter(entity));
+    return perceived.flatMap((tool) =>
       characters.flatMap((target) =>
         TENDING_USES.flatMap((use) => {
           if (
@@ -77,6 +78,8 @@ export const tendingFamily: VisitorFamily<"tending"> = {
               ? usableCondition(act.state, target.entity)?.lead !== tool.objectId
               : !tool.held
           )
+            return [];
+          if (use !== "show" && use !== "unlead" && (!matter.has(tool) || !matter.has(target)))
             return [];
           const judged = judge(act, { toolId: tool.objectId, targetId: target.objectId, use });
           // Whether to eat or to come is theirs to say, so it may be tried.
@@ -91,7 +94,7 @@ export const tendingFamily: VisitorFamily<"tending"> = {
         }),
       ),
     );
-  },
+  }),
   reads: ({ payload }) => ({ named: textsIn(payload) }),
   run(act, { tending, confirmCommandId }) {
     const { state } = act;

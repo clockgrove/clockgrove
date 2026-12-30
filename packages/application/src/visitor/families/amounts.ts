@@ -30,7 +30,7 @@ import {
   moveThing,
   refusedMovement,
 } from "../mobility.js";
-import { giftTakers, offer, type SceneThing } from "../offers.js";
+import { giftTakers, offer, offersFrom, type SceneThing } from "../offers.js";
 import { decodeAction, holdsOnly, joined } from "../reading.js";
 
 declare module "../family.js" {
@@ -86,7 +86,7 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
     if (amount?.kind === "amount-clash") return joined({ amount, ...confirmationOf(payload) });
     return amount && holdsOnly(payload, "action") ? joined({ amount }) : undefined;
   },
-  offers(scene) {
+  offers: offersFrom((scene) => {
     const { act, behavior, things } = scene;
     if (!behavior.amounts) return [];
     const judged = judging(act);
@@ -231,7 +231,7 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
         ];
       }),
     ];
-  },
+  }),
   run(act, { amount, confirmCommandId }) {
     const { holdings, visitorAnchor: anchor } = act.locked;
     if (!holdings || !anchor) throw new TypeError("visitor inventory unavailable");
