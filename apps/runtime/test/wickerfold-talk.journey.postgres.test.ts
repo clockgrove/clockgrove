@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 35
 // test-claim: A Wickerfold guest greets a grower through /mcp and HTTP and asks about the well: she
 //  answers from what another guest whispered to her and says so, in words and as data, and again when

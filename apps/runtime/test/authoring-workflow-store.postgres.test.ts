@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 5
 // test-claim: Durable authoring store serializes revision-fenced exact retries and refuses illegal
 //   transitions under native PostgreSQL authority.
-
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { PostgreSqlAuthoringWorkflowStore } from "@clockgrove/persistence";
 import { afterAll, beforeAll, expect, it } from "vitest";

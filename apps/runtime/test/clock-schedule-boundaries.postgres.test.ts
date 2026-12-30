@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 4.8
 // test-claim: Uses durable schedule boundaries independently of caps, admission grouping and
 //   delivery lateness
-
 import {
   canonicalBytes,
   DUE_WORK_ADVANCE_BUDGET,

@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 0.7
 // test-claim: Records the manifest of a turn assembled at every configured limit and refuses one
 //   entry more
-
 import {
   assembleContext,
   CONTEXT_HISTORY_WINDOW_RANGE,

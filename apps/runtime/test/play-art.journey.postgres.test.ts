@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 20
 // test-claim: Only the requesting player gets checked living art from their own perceptions within the world budget.
-
 import { expect, it } from "vitest";
 import { type Body, lighthouseWorld } from "./lighthouse-world.js";
 import { art, recordedFactory } from "./recorded-factory.js";

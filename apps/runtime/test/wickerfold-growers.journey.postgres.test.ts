@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 20
 // test-claim: In a live world Wickerfold's AI growers, each through its own Talk, let a neighbour plant,
 //  clear and replant a spoiled plot, water, and refill a can from the barrel that goes down as much

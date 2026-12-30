@@ -987,7 +987,10 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
             if (state.place && request.command.type === VISITOR_MOVE)
               companions = led.filter((body) => body.spaceId).map((body) => body.principalId);
             // A choice preview judges replies as well as movement. Askers are not travel companions.
-            if (
+            // A game preview lets anyone here ask and answer in turn, each by their own roles.
+            if (request.previewReplies === "everyone")
+              led.push(...(state.visitors ?? []).filter((b) => b.spaceId && !led.includes(b)));
+            else if (
               request.previewReplies &&
               caller &&
               state.holdsFor &&

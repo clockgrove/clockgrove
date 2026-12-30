@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 1
 // test-claim: A timed-out PostgreSQL statement logs its request correlation ID in application_name.
-
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";

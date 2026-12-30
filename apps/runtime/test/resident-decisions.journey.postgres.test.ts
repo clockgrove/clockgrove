@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 2
 // test-claim: A witnessed encounter keeps a bounded private choice, made from the resident's own memories without player names, and replays its effect once.
 

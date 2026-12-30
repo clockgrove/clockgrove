@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a server
 // test-seconds: 0.2
 // test-claim: A visitor's Settings read reports each media kind as allowed only when the installed
 //   pack allows it and their trusted token grants it, with the reason when not
@@ -8,7 +9,6 @@
 // allowed or refused with its reason, from an app that presents both pictures and sound. A real
 // `RuntimeWorker` over the production trusted-issuer provider reads the installed fixture pack's
 // policies through the production `allowedMediaOf`.
-
 import { decodeOpaqueId, decodeSettingsView } from "@clockgrove/contracts";
 import { createSimulatorPackPorts } from "@clockgrove/simulator";
 import { decodeResource, encodeResource, validateWorldPack } from "@clockgrove/world-pack-sdk";

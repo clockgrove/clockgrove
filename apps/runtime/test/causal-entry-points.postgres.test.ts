@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 2.5
 // test-claim: Traverses from an event, a scheduled action and the viewer's own view, labelled and
 //   audited
-
 import {
   type CausalEventView,
   type CausalScheduleView,

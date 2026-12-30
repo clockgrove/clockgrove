@@ -400,7 +400,7 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
   async markPlayed(
     authorization: RuntimeAuthorizationContext,
     worldId: string,
-    waiting: boolean,
+    waiting: boolean | null,
   ): Promise<boolean> {
     const { rows } = await withClientTransaction(this.client, { authorization }, () =>
       this.client.query("SELECT clockgrove.mark_world_played($1, $2, $3) AS marked", [

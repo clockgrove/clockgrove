@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 12
 // test-claim: Orders given in secret stay secret, can be changed until their round closes, and settle together by declared rules whoever sent first; votes, bids and picks settle the same way.
-
 import { withoutSealed } from "@clockgrove/domain";
 import { gamesView } from "@clockgrove/kernel";
 import { expect, it } from "vitest";

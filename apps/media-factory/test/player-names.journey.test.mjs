@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Makes a whole comic and radio play
 // test-seconds: 4
 // test-claim: No image or speech model is sent a player's name: comics and radio plays call players visitors, while captions and transcripts keep their names.
 import { expect, test } from "vitest";

@@ -28,6 +28,7 @@ import {
 import { WebCryptoKeyring } from "@clockgrove/persistence";
 import worker, {
   composeRuntime,
+  drainExpiredPlay,
   guestCitations,
   guestGazette,
   guestMcpCharge,
@@ -352,11 +353,12 @@ function snapshotsDue(env: LocalEnvironment) {
 
 export default {
   ...worker,
-  /** Nothing fires a cron here: `world.ts` runs this for crossings, media recovery and news. */
+  /** Nothing fires a cron here: `world.ts` runs this for crossings, expiry, media recovery and news. */
   async scheduled(_controller: unknown, env: LocalEnvironment) {
     await compose(env);
     const results = await Promise.allSettled([
       env.LOCAL_PLACE_RECOVERY && processWorldReactionDispatches(env),
+      drainExpiredPlay(env),
       recoverPlayerMedia(env),
       syncWithdrawals(env),
       signalNews(env),

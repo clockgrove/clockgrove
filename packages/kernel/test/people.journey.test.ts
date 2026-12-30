@@ -138,12 +138,14 @@ async function workshop(more: object = {}, lamp = false) {
   /** Whoever acts, knowing what they found and no more. */
   const at = (person: Holder, spaceId = zone) => ({
     ...{ person, spaceId, roles: [] },
-    ...(person.kind === "persona" && {
-      senses: sensesOf(
-        visitorsOf(state),
-        state.visitors!.find(({ personaId }) => personaId === person.personaId),
-      ),
-    }),
+    ...(person.kind !== "persona"
+      ? { senses: sensesOf(visitorsOf(state), undefined) }
+      : {
+          senses: sensesOf(
+            visitorsOf(state),
+            state.visitors!.find(({ personaId }) => personaId === person.personaId),
+          ),
+        }),
   });
   return {
     ties: (who: Holder) => knowHowDenial(policy, state, who, "tie", "ferry")?.code,
@@ -236,7 +238,15 @@ async function workshop(more: object = {}, lamp = false) {
         undefined,
         policy,
         { state, possessions: [] },
-        { personaId, spaceId: zone, presentPersonas: [] },
+        {
+          personaId,
+          spaceId: zone,
+          senses: sensesOf(
+            visitorsOf(state),
+            state.visitors?.find((b) => b.personaId === personaId),
+          ),
+          presentPersonas: [],
+        },
         { kind: "own-claim", objectId },
       );
       if (!claim.ok) throw new Error(claim.reason);

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 2
 // test-claim: A thing put in an open chest shows in the look with its holder over HTTP through
 //  the client SDK and over the guest /mcp, for the player who put it and another who joined

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 3
 // test-claim: A resident chooses among legal targets, tries a feat and confirms destructive work before passing.
 import { expect, it } from "vitest";

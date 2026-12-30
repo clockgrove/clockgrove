@@ -1,5 +1,5 @@
 import { commonsClaimsOf } from "@clockgrove/domain";
-import { commonsVisitorMap } from "@clockgrove/kernel";
+import { commonsVisitorMap, visitorRoomSight } from "@clockgrove/kernel";
 import { lapseNotice } from "@clockgrove/simulator";
 import { livingLook } from "../../visitor-look.js";
 import { actsOf, type LookFamily } from "../family.js";
@@ -52,9 +52,12 @@ export const commonsLookFamily: LookFamily<"commons"> = {
   looks: [
     {
       order: 5,
-      show({ state, visitor: { personaId }, sight: { policy } }) {
+      show({ state, visitor: { personaId }, sight: { policy, observer } }) {
         const claims = commonsClaimsOf(state, personaId).map((claim) => {
-          const name = policy.spaces.find(({ id }) => id === claim.id)?.name ?? "your place";
+          const sight = visitorRoomSight(policy, claim.id, state, observer.senses);
+          const name = sight.visible
+            ? (policy.spaces.find(({ id }) => id === claim.id)?.name ?? "your place")
+            : sight.unseenName;
           const notice = lapseNotice(claim, name, state.simulationTime);
           return {
             spaceId: claim.id,

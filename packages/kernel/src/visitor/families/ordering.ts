@@ -28,6 +28,7 @@ import {
   withContents,
 } from "@clockgrove/domain";
 import { usableCondition } from "../ash.js";
+import { isSightless } from "../body-senses.js";
 import {
   busyWith,
   characterHere,
@@ -338,7 +339,13 @@ export function decideOrder(
       (wayBetween(policy, state, character, carried, spaceId, place.id) &&
         wayBetween(policy, state, character, carried, place.id, spaceId)),
   );
-  if (places.length > 1) return { ok: false as const, ...visitorQuestion(places) };
+  if (places.length > 1)
+    return {
+      ok: false as const,
+      ...visitorQuestion(
+        isSightless(policy) ? places.map(({ id }) => ({ id, name: "Somewhere" })) : places,
+      ),
+    };
   const [place] = places;
   if (place?.id === spaceId) return refuse("same-space", "That is here.");
   const out = place && wayBetween(policy, state, character, carried, spaceId, place.id);
@@ -447,8 +454,9 @@ export function decideOrder(
   } as const;
 }
 
-const placeName = ({ spaces }: VisitorMap, id: string) => {
-  const place = spaces.find((space) => space.id === id);
+const placeName = (policy: VisitorMap, id: string) => {
+  if (isSightless(policy)) return "another place";
+  const place = policy.spaces.find((space) => space.id === id);
   if (!place) return "a place that is gone";
   return place.proper ? place.name : `${place.article ?? "the"} ${place.name.toLowerCase()}`;
 };

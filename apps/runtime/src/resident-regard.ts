@@ -4,6 +4,7 @@ import {
   type DeedAnswer,
   deedAnswer,
   regardFor,
+  sensesOf,
   VISITOR_BODY_KIND,
   visitorAudience,
   visitorFactRecord,
@@ -50,14 +51,15 @@ export async function readTalkRegard(
   if (held === "malformed-row" || held.beliefs.length === 0) return;
   const { state } = (await reader.hydrate(authorization, scope)).document;
   const visitor = { principalId, worldMembershipId, personaId };
-  const body = visitorsOf(state).body(visitor);
+  const visitors = visitorsOf(state);
+  const body = visitors.body(visitor);
   const resident = state.entities.find(({ objectId }) => objectId === residentId);
   if (!body?.spaceId || !resident) return;
   const facts = await behavior.visitorFactsFor();
   const { seen, reduced } = visitorAudience(
     state,
     body.spaceId,
-    { ...visitor, policy: { ...map, facts } },
+    { ...visitor, policy: { ...map, facts }, senses: sensesOf(visitors, visitor) },
     senses,
   );
   const recognized = seen.includes(resident.objectId);

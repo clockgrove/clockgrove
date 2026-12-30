@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 10
 // test-claim: Characters perceive and remember a visitor looking closely at a thing alike live and
 //   when the journal is read again after cognition failed
-
 import type { TalkReceipt } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { advanceCommand } from "./world-fixture.js";

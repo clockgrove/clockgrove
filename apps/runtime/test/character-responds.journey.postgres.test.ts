@@ -1,11 +1,11 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 20
 // test-claim: A knock is answered by whoever it is made at; a bell rung in one room brings the character who heard it and not another out of
 //   earshot; the record names the perception that caused the act and why follows it back; a
 //   character a player talks with stays off its routine until they are done, unless its own rule
 //   breaks it off and the player is told why; there a rule on what burns fires when a visitor lights a
 //   thing, and what a visitor finds stays a position to the rules; with no model, and the history replays exactly
-
 import { decodeCanonicalNode, VISITOR_SENSE } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";

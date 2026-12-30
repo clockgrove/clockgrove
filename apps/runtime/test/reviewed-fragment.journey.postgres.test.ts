@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 10
 // test-claim: Explicit reviewed export binds a native world-local edit to its normalized hash,
 //   preserves published input and reuses the fragment on another preview.
-
 import { validateWorldChangeset } from "@clockgrove/domain";
 import {
   decodeResource,

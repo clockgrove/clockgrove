@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 7.5
 // test-claim: Answered creator changes enable, update or disable the preview successor reference
 //   without changing the live world
-
 import { expect, it } from "vitest";
 import { applyBranchChangeset } from "../src/branch-changesets.js";
 import { withClient } from "./world-fixture.js";

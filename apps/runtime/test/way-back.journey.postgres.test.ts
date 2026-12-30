@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 7
 // test-claim: A guest gets the fewest exits back through their own visited places, without moving.
 import { expect, it } from "vitest";

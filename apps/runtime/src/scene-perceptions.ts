@@ -83,13 +83,13 @@ import {
 import {
   burningSpaces,
   CANDIDATE_SOURCES,
+  type CarryingFact,
   characterSeat,
   comesIn,
   commonsVisitorMap,
   declaredActors,
   elementImpressions,
   elementOutcomes,
-  emptyVisitorSenses,
   FACT_SENSES,
   feltByBearer,
   hasFullDetail,
@@ -246,7 +246,7 @@ export function describeRoom(
     spaceId,
     state,
     possessions,
-    visitor,
+    visitor ?? "public",
   );
   if (!room.ok) return;
   const surfaces = sceneSurfaces(behavior, state, [], new Set(room.entities.map((e) => e.id)));
@@ -815,7 +815,7 @@ function senseCue(
         modalities: { ...policy.modalities, [source.kernelEvent.type]: modality },
       },
       anchor,
-      visitor,
+      visitor ?? "no-visitor-map",
     );
   if (anchor.ceiling === "none") return;
   const subject = state.entities.find((entity) =>
@@ -864,6 +864,7 @@ export async function readScenePerceptions(
      */
     readonly notebook?: {
       readonly through: bigint;
+      readonly facts: readonly CarryingFact[];
       readonly replay: ReplayBudget;
       handled?(
         event: StoredEvent,
@@ -995,6 +996,21 @@ export async function readScenePerceptions(
       if (error instanceof AuthorizationRefusedError) return undefined;
       throw error;
     });
+  const readFacts = () =>
+    request.notebook
+      ? Promise.resolve(request.notebook.facts)
+      : reader.installedFacts(authorization, audience, installed);
+  let facts: ReturnType<typeof readFacts> | undefined;
+  const factsOf = () => (facts ??= readFacts());
+  let bodySenses: Promise<ReturnType<typeof visitorBodySenses>> | undefined;
+  /** The senses the pack gives its visitors' bodies: asked only once there is something to sense. */
+  const bodySensesOf = () => {
+    bodySenses ??= visitors
+      ? factsOf().then((facts) => visitorBodySenses({ facts }))
+      : Promise.resolve(FACT_SENSES);
+    return bodySenses;
+  };
+  const sees = async () => (await bodySensesOf()).includes("sight");
   const sensing = visitors && usesVisitorSenses(visitors) ? visitors : undefined;
   const mayVisit = async () =>
     visitors !== undefined &&
@@ -1007,7 +1023,7 @@ export async function readScenePerceptions(
     sensing && {
       policy: sensing,
       personaId,
-      senses: admitted ? sensesOf(visitorsOf(state), identity) : emptyVisitorSenses,
+      senses: sensesOf(visitorsOf(state), admitted ? identity : undefined),
     };
   // Where an observer stands who has no place of their own in the world.
   const unjoined = visitors && watching ? watcherPlace(visitors) : audience.spaceId;
@@ -1066,7 +1082,7 @@ export async function readScenePerceptions(
     const room = map.spaces.find((entry) => entry.id === spaceId);
     if (!room || room.denyEntry !== undefined) return { frames: [] };
     const visitor = observerIn(state, !!sensing && (await mayVisit()));
-    if (visitorDark(map, spaceId, state, visitor?.senses))
+    if ((visitor && visitorDark(map, spaceId, state, visitor.senses)) || !(await sees()))
       return { frames: [], room: { spaceId, canSeeVisitors: false, inhabitants: [] } };
     const anchor = { observerId: `scene:${personaId}`, spaceId, ceiling: "full" } as const;
     const visible = (subject?: WorldState["entities"][number]) => {
@@ -1085,7 +1101,7 @@ export async function readScenePerceptions(
     if (!request.presence)
       return { frames: [], room: { spaceId, canSeeVisitors, inhabitants: [] } };
     const possessions = visitors ? await holdingsIn(state) : [];
-    const look = lookAsVisitor(map, spaceId, state, possessions, visitor);
+    const look = lookAsVisitor(map, spaceId, state, possessions, visitor ?? "public");
     if (!look.ok) return { frames: [] };
     const actors = new Map(
       state.entities
@@ -1133,7 +1149,11 @@ export async function readScenePerceptions(
           authorization,
           scope,
           commonsVisitorMap(
-            visitor && state.games ? { ...visitors, gameActor: identity } : visitors,
+            {
+              ...visitors,
+              bodySenses: await bodySensesOf(),
+              ...(visitor && state.games && { gameActor: identity }),
+            },
             state.commons,
             personaId,
             state.simulationTime,
@@ -1182,9 +1202,6 @@ export async function readScenePerceptions(
   const position = (n: bigint) => token(positions?.visible(n) ?? n);
   const cursor = token(feedHead);
   const frames: (ScenePerception | ScenePerceptionGap)[] = [];
-  const readFacts = () => reader.installedFacts(authorization, audience, installed);
-  let facts: ReturnType<typeof readFacts> | undefined;
-  const factsOf = () => (facts ??= readFacts());
   // Only the selected sound can cross the sight boundary. Read the trusted style
   // lazily so a normal scene read never parses the world's media assets.
   let acts: Record<string, Record<string, unknown>> | undefined;
@@ -1203,15 +1220,6 @@ export async function readScenePerceptions(
     );
   }
   let secretElements: ReadonlySet<string> | undefined;
-  let bodySenses: Promise<ReturnType<typeof visitorBodySenses>> | undefined;
-  /** The senses the pack gives its visitors' bodies: asked only once there is something to sense. */
-  const bodySensesOf = () => {
-    bodySenses ??= visitors
-      ? factsOf().then((facts) => visitorBodySenses({ facts }))
-      : Promise.resolve(FACT_SENSES);
-    return bodySenses;
-  };
-  const sees = async () => (await bodySensesOf()).includes("sight");
   // Only the guest read needs journal references. Keep them out of the scene wire format.
   async function emit(
     sequence: bigint,
@@ -1857,7 +1865,7 @@ export async function readScenePerceptions(
       }
     }
     const dark = visitor && visitorDark(visitor.policy, spaceId, at, visitor.senses);
-    if (!dark) request.notebook?.stoodIn(spaceId);
+    if (request.notebook && !dark && (await sees())) request.notebook.stoodIn(spaceId);
     const saw = request.guestEvidence?.introduced;
     if (
       saw &&
@@ -2246,7 +2254,7 @@ export async function readScenePerceptions(
       if (where !== spaceId || dark || !visitors || !(await sees())) continue;
       if (policy && !perceivesVisitor(at, policy, anchor, event.eventId, "sight")) continue;
       const current = { state: at, possessions: await holdingsIn(at) };
-      if (!visitorInView(visitors, current, visitor, spaceId)?.has(targetId)) continue;
+      if (!visitorInView(visitors, current, visitor ?? "public", spaceId)?.has(targetId)) continue;
       const shown = await shownThing(at, visitor, targetId);
       if (shown)
         await emit(event.partitionSequence, event, "restore", {
@@ -2804,10 +2812,7 @@ export async function readScenePerceptions(
           : undefined;
       const item = map?.entities.find(({ id }) => id === objectId);
       // Name the object only as this listener's senses show it; the words reach them regardless.
-      const shown =
-        map && item
-          ? visitorItem(map, visitor, item, !visitorDark(map, spaceId, at, visitor?.senses))?.id
-          : objectId;
+      const shown = map && item ? visitorItem(map, visitor, item, !dark)?.id : objectId;
       const presenter =
         actingPersona && actingPersona !== personaId && (await seesChange(undefined))
           ? person(actingPersona).name
@@ -3357,7 +3362,7 @@ export async function readScenePerceptions(
             policy,
             anchor,
             // Damage sight uses the recorded light, not the room after the fall.
-            modality === "sight" ? undefined : visitor,
+            modality === "sight" ? "recorded-light" : (visitor ?? "no-visitor-map"),
           );
           return result ? [{ ...result, room }] : [];
         }),
@@ -3411,7 +3416,7 @@ export async function readScenePerceptions(
     }
     if (!policy) continue;
     const source = { eventId: event.eventId, commandId: event.commandId, kernelEvent };
-    let sensed = resolveAnchoredPerception(at, source, policy, anchor, visitor);
+    let sensed = resolveAnchoredPerception(at, source, policy, anchor, visitor ?? "no-visitor-map");
     const effects: string[] = [];
     for (const cue of request.cues) {
       if (cue.sourceEventId !== event.eventId || Date.parse(cue.expiresAt) <= now()) continue;
@@ -3436,8 +3441,20 @@ export async function readScenePerceptions(
       resolverVersion,
       reasonCode: inclusion,
     } as const;
+    const labels = visitor ? publicLabels(visitor, !dark) : visitors;
+    const descriptionLabels =
+      labels?.eventPhrasing?.length && !(await sees())
+        ? {
+            ...labels,
+            spaces: labels.spaces.map((space) => ({
+              ...space,
+              name: "Somewhere",
+              description: "You cannot see.",
+            })),
+          }
+        : labels;
     let description = describePerception(
-      visitor ? publicLabels(visitor, !dark) : visitors,
+      descriptionLabels,
       { ...sensed, type: kernelEvent.type },
       visitor !== undefined,
     );

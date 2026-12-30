@@ -2671,6 +2671,7 @@ export class PostgreSqlCommandOwner {
               referee: {
                 alias: this.model.alias.alias,
                 ...(words && { words }),
+                ...(input.held && !words && { held: input.held.words }),
                 dispatch: (prepared, anchor) =>
                   dispatchVisitorReferee(
                     this.client,

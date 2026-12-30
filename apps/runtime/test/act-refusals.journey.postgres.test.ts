@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 8
 // test-claim: What an act asks before its place refuses it with the same status, reason and
 //   precedence whatever way it is asked, and an exact retry gets its first answer through all of it
-
 import { expect, it } from "vitest";
 import { advanceCommand } from "./world-fixture.js";
 import {

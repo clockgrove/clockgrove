@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 3
 // test-claim: Pry up a floor, hear and see through it, lay a load-limited ramp, lead a dog and block the span with a cart.
 import { decodeOpaqueId } from "@clockgrove/contracts";

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 1
 // test-claim: Reduced sight tells height. Marks and tracks seen on arrival, or when a dark room is lit, can explain
 //   an earlier sound.

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 2
 // test-claim: A hosted private game's referee plays the act it picks within the world's usage
 //  admission (private_referee), and refuses referee-budget or referee-off in plain words while

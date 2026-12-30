@@ -7,8 +7,6 @@ import path from "node:path";
 
 const code = /\.(ts|tsx|mjs|js|sql)$/u;
 const isTest = (file) => /(^|\/)tests?\//u.test(file) || /\.test\.[a-z]+$/u.test(file);
-const isIntegrationTest = (file) =>
-  /\.(postgres|long-run|journey)\.[a-z.]*test\.[a-z]+$/u.test(file);
 const isTestFile = (file) => /\.test\.(ts|tsx|mjs|js)$/u.test(file);
 
 export function git(root, args) {
@@ -90,10 +88,12 @@ export async function checkTestBudget(root) {
     failures.push(
       `net test lines (${test}, ${excused} excused) exceed half the added production lines (${production}) by more than ${policy.testLineAllowance}`,
     );
+  // Release tooling copies this module for baseCommit without the test runner.
+  const { tierEntry } = await import("./test-tiers.mjs");
   const unit = [...created].filter(
     (file) =>
       isTestFile(file) &&
-      !isIntegrationTest(file) &&
+      ![1, 2].includes(tierEntry(path.join(root, file))?.tier) &&
       !policy.unitTestAreas.some((area) => file.startsWith(area)),
   );
   if (unit.length > 0)

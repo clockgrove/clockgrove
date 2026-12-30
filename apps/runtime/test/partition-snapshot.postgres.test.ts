@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 1
 // test-claim: One snapshot per committed head is created idempotently and restores to a state equal
 //   to the live one
-
 import type {
   PartitionSnapshotPorts,
   RuntimeAuthorizationContext,

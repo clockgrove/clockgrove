@@ -151,6 +151,7 @@ async function settings(
       )
     )
       throw new AuthorizationRefusedError("settings access changed");
+    await server.bindings.privateWorlds?.read?.(context);
     note.outcome = "read";
     return jsonResponse(result);
   } catch (error) {

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 20
 // test-claim: A robbed resident warns another player of the thief once, aloud and by rule, unless it promised
 //   silence or never saw who did it.
