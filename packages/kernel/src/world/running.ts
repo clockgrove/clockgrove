@@ -856,6 +856,7 @@ export function runWorld(
   }
   /** An actor's health integrated through `through`; no events. */
   function wellbeingThrough(actor: WorldEntity, through: SimTimeMs) {
+    if (!actor.actor) return undefined;
     return wellbeingAt(current(), actor, through, wellbeingSystemFor(actor.objectId));
   }
   /** Needs, then wellbeing, integrated through `through` (each only when it changes). */

@@ -71,7 +71,11 @@ it.each([
         schemaVersion: 1,
         scorer: "clockgrove.routine-utility",
         scorerVersion: 1,
-        ...DEFAULT_UTILITY,
+        travelWeight: DEFAULT_UTILITY.travelWeight,
+        expectationWeight: DEFAULT_UTILITY.expectationWeight,
+        unitsPerSecond: DEFAULT_UTILITY.unitsPerSecond,
+        perceptionRange: DEFAULT_UTILITY.perceptionRange,
+        biteQuantity: DEFAULT_UTILITY.biteQuantity,
       },
       confrontations: [
         {

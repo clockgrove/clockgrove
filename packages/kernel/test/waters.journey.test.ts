@@ -26,7 +26,7 @@ it("opens the mill sluice and crosses three marks", async () => {
       ["sack", null],
       ["miller", null],
     ],
-    phases: [["day", 0, "bright"]],
+    phases: [["day", 0, "bright", true]],
     segments: [
       [4000, 0, "mild"],
       [20000, 10000, "mild"],

@@ -247,6 +247,7 @@ export function utilitySample(spec: UtilitySpec): Loose {
   actors.forEach((actor, index) => {
     const start = spec.starts?.[index] ?? [0, 0];
     actor.pose = POSE(start[0], start[1]);
+    if (!actor.actor) return;
     const [food, water] = actor.actor.meters;
     food.reliefPerUnit = u.hungerReliefPerUnit;
     water.reliefPerUnit = u.thirstReliefPerUnit;

@@ -207,12 +207,11 @@ describe("foldWorldCognition", () => {
             return {
               ...entity,
               selectedAction,
-              needs: {
-                hunger: 0,
-                wetness: 5000,
+              actor: {
                 integratedAt: 0n,
-                hungerRemainder: 0n,
-                wetnessRemainder: 0n,
+                meters: [
+                  { name: "wetness", value: 5000, remainder: 0n, perInterval: 0, rain: true },
+                ],
               },
             };
           return entity;
