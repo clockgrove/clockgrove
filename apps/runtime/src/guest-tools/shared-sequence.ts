@@ -25,6 +25,7 @@ type Sequence = { token: string; acts: (Fields & { tool: string })[] };
 
 defineSharedTool<Sequence>({
   name: "shared_sequence",
+  destructive: true,
   description:
     "For several acts in one message, send them in order with each tool's own fields and a fresh key per act. Use shared_attempt for the player's exact words. Report each numbered result, including skipped acts after a refusal or pending answer. An act that waits for an earlier one keeps its place. Never repeat completed acts with new keys." +
     FILE_WORDS,

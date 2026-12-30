@@ -999,6 +999,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
   readonly run: (shared: SharedPlay, args: Args, context: GuestToolContext) => Promise<Fields>;
   readonly optional?: readonly string[];
   readonly readOnly?: boolean;
+  readonly destructive?: boolean;
   /** Plain-language supplements to the standard structured answer and JSON text. */
   readonly words?: (result: Fields) => string[];
   /** Each `visitor.*` command type the tool submits; a pending one of these `shared_retry` resends. */
@@ -1185,7 +1186,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             }) as object),
             required: Object.keys(properties).filter((key) => !optional.includes(key)),
           } as JsonSchemaType),
-          annotations: { readOnlyHint: readOnly },
+          annotations: { readOnlyHint: readOnly, destructiveHint: spec.destructive ?? false },
           ...(spec.appOnly && { _meta: appOnly }),
         },
         async (args, { mcpReq }) => {

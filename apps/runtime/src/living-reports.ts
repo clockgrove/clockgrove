@@ -27,6 +27,7 @@ const receipt = z.strictObject({
       outputTokens: count,
       costUsd: z.number().nonnegative().nullable(),
       latencyMs: count,
+      failed: z.boolean().optional(),
       firstTextMs: count.nullable(),
       input: z
         .strictObject({ privacyClass: z.enum(["conversation", "private_cognition"]), text })

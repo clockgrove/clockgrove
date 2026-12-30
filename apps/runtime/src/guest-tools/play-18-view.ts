@@ -28,6 +28,7 @@ defineSharedTool<{ token: string }>({
 
 defineSharedTool<{ token: string; action: Fields }>({
   name: "play_view_act",
+  destructive: true,
   appOnly: true,
   description:
     "Take one complete action exactly as offered in play_view_state's may.act." + FILE_WORDS,

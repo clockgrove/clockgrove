@@ -135,6 +135,7 @@ export const actSchemas = [...playedActs].map(([name, { description, properties,
 actSchemas.push(object({ kind: kind("shove"), objectId: text }));
 definePlayTool({
   name: "play_act",
+  destructive: true,
   commands: [
     "visitor.care",
     "visitor.sense",
