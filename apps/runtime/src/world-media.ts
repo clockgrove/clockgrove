@@ -271,7 +271,12 @@ const freeCommandMs = 10_000;
 const pictureAnswer = (value: object) => decodeAnswer(JSON.parse(JSON.stringify(value)));
 
 /** Author artwork is independent of shelf privacy. Never accept a link or a holder from the manifest. */
-export async function shippedPainting(factory: WorldMedia, answer: object, grant: Turn["grant"]) {
+export async function shippedPainting(
+  factory: WorldMedia,
+  scope: RuntimeScope,
+  answer: object,
+  grant: Turn["grant"],
+) {
   const { shipped, pictureLookDigest } = factory.settings;
   const assets = factory.assets;
   if (!shipped || !pictureLookDigest || !assets || !gate("painting", await grant()).allowed) return;
@@ -282,23 +287,25 @@ export async function shippedPainting(factory: WorldMedia, answer: object, grant
   async function checked(digest: string, suffix = "") {
     if (!/^[a-f0-9]{64}$/u.test(digest)) throw new Error("Invalid scene digest");
     const file = await assets?.get("scenes/" + digest + suffix);
-    if (!file) throw new Error("Missing shipped scene asset");
+    if (!file) return;
     const bytes = await file.arrayBuffer();
     if (Buffer.from(await crypto.subtle.digest("SHA-256", bytes)).toString("hex") !== digest)
       throw new Error("Wrong shipped scene digest");
     return new Uint8Array(bytes);
   }
-  const manifest = JSON.parse(new TextDecoder().decode(await checked(shipped.digest, ".json")));
+  const manifestBytes = await checked(shipped.digest, ".json");
+  if (!manifestBytes) return;
+  const manifest = JSON.parse(new TextDecoder().decode(manifestBytes));
   const entry = manifest[key];
   if (!entry) return;
-  const blocks = blocksFor(
-    { ...entry, painted: true },
-    await checked(entry.sha256),
-    false,
-    false,
-    true,
-  );
+  const bytes = await checked(entry.sha256);
+  if (!bytes) {
+    await factory.store(scope).shipped("painting", null);
+    return;
+  }
+  const blocks = blocksFor({ ...entry, painted: true }, bytes, false, false, true);
   if (!blocks || !gate("painting", await grant()).allowed) return [text("Painting unavailable.")];
+  await factory.store(scope).shipped("painting", entry.spentMicrousd);
   return [...blocks, text("Band description: " + bandText(view))];
 }
 
@@ -520,6 +527,7 @@ async function render(
   const content = result?.content;
   if (form === "painting" && result?.painted && content) painted?.();
   if (!content) return missing(failure);
+  if (form === "sound") await factory.store(scope).shipped("sound", 0);
   if (turn.privateGame && turn.clip && !show) return content.slice(0, 1);
   return show
     ? content
