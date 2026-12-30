@@ -16,6 +16,7 @@ export {
   connectionTicket,
   TICKET_RENEW_MARGIN_MS,
 } from "./credentials.js";
+export { type LivingRefusalCode, livingRefusalCodes } from "./living-refusals.js";
 export * from "./living-world.js";
 export { type LoopbackSceneSource, loopbackTransport } from "./loopback.js";
 export type { BoardRequest } from "./media-pictures.js";

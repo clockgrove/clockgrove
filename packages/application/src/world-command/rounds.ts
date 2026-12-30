@@ -36,6 +36,7 @@ import { verifyJournalRequest } from "../journal-verification.js";
 import { encodePartitionState } from "../partition-state.js";
 import { VISITOR_COMMONS } from "../visitor/events.js";
 import { isRecord } from "../visitor/reading.js";
+import { refusalRecord } from "../visitor/refusal-record.js";
 import { type Acting, actFor, withActs } from "./acting.js";
 import { followingEvent, holdingEvent } from "./record.js";
 import { residentBody } from "./resident-play.js";
@@ -205,6 +206,7 @@ export function withRounds(acting: Acting, step: WorldCommandAppend): WorldComma
   if (!step.after || !step.state || !wallTime || locked.clockPolicy?.running === false) return step;
   const events: JournalEventDraft[] = [...step.events];
   const acts: WorldCommandAppend[] = [];
+  const refusals: object[] = [];
   const time = step.after.state.simulationTime;
   let { after } = step;
   const note = (fact: GameFact): EventId => {
@@ -261,9 +263,8 @@ export function withRounds(acting: Acting, step: WorldCommandAppend): WorldComma
         cause,
         settling: { gameId: open.gameId, kind, open: turns },
       });
-      return done.outcome === "committed" && done.after
-        ? { done, after: done.after }
-        : { why: clippedReason(done) };
+      if (done.outcome === "committed" && done.after) return { done, after: done.after };
+      return { why: clippedReason(done), rejected: done };
     };
 
     /** The games' turns once every order settled so far has counted in them. */
@@ -332,6 +333,16 @@ export function withRounds(acting: Acting, step: WorldCommandAppend): WorldComma
           }
           const tried = attempt(claim.who, claim.order, kind);
           if (!tried.done) {
+            if (tried.rejected) {
+              const refusal = refusalRecord(tried.rejected, kind);
+              if (refusal)
+                refusals.push({
+                  ...personOf(claim.who),
+                  gameId: open.gameId,
+                  ...refusal,
+                  ...(tried.rejected.projectionDelta as object),
+                });
+            }
             report("refused", tried.why);
             continue;
           }
@@ -407,10 +418,13 @@ export function withRounds(acting: Acting, step: WorldCommandAppend): WorldComma
   }
   if (events.length === step.events.length) return step;
   verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
-  return withActs(acting, step, acts, {
+  const settled = withActs(acting, step, acts, {
     after,
     state: encodePartitionState(after),
     events,
     privateResponses: step.privateResponses ?? [],
   });
+  return refusals.length
+    ? { ...settled, projectionDelta: { ...(settled.projectionDelta as object), refusals } }
+    : settled;
 }

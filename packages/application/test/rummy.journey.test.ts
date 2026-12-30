@@ -119,7 +119,7 @@ it("plays a hand of rummy with a named refusal and ordered piles", async () => {
   const bad = await act("ada", lay("meld", "7C", "7H", "4C"));
   expect(bad.refusal).toMatchObject({
     code: "game-rule",
-    reason: "Move refused by rule three sevens.",
+    reason: "That move does not meet the conditions of this game.",
   });
   expect(bad.events).toEqual([]);
   expect(world.state()).toEqual(before);

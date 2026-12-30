@@ -345,3 +345,22 @@ it("lets nothing deleted come back, and the list only get shorter", async () => 
   expect(await check(shrunk)).toEqual([`${LIST}: names a file or a kind twice`]);
   reset();
 });
+
+it("names each author tool and its path to the engine through helpers and mixed exports", async () => {
+  reset();
+  const cli = "packages/simulator/cli/check.ts";
+  const media = "packages/world-toolchain/src/media.mjs";
+  const helper = "packages/world-toolchain/src/view.mjs";
+  for (const file of [cli, media])
+    await mkdir(path.dirname(path.join(directory, file)), { recursive: true });
+  await write(cli, 'import "../src/cave.js";');
+  await write(media, 'await import("./view.mjs");');
+  await write(helper, 'import { seedGenesis } from "@clockgrove/simulator";');
+  expect(await check()).toEqual(
+    expect.arrayContaining([
+      cli + " -> " + CAVE,
+      media + " -> " + helper + " -> " + INDEX + " -> " + GAME,
+    ]),
+  );
+  reset();
+});

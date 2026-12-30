@@ -20,7 +20,6 @@ import { type PackFiles, readableSdkSource, readPackDirectory, sdkSource } from 
 import { buildPorts, packPorts, ports as simulatorPorts } from "../ports.js";
 import { readingOption } from "../reading.js";
 import { knowledge } from "./knowledge.js";
-import { winnability, worstCaseWinnability } from "./winnability.js";
 
 const validate: CommandSpec = {
   options: ["--pack"],
@@ -160,7 +159,7 @@ export function packBuildCommand(ports: WorldPackPorts | (() => WorldPackPorts))
         const { files, changed } = recordedFiles(read, built.value);
         // The built pack's seed world passes every state check over the whole of it (#1964), so a
         // pack a world could not be born from is not written.
-        const { seedGenesis } = await import("../../src/index.js");
+        const { seedGenesis } = await import("../../src/genesis.js");
         const source = sdkSource(files);
         const ports = {
           ...simulatorPorts,
@@ -223,8 +222,6 @@ export const PACK_COMMANDS: ReadonlyMap<string, CommandSpec> = new Map([
   ["pack from-brief", fromBrief],
   ["pack knowledge", knowledge],
   ["pack validate", validate],
-  ["pack winnability", winnability],
-  ["pack winnability-worst-case", worstCaseWinnability],
   ["pack build", packBuildCommand(() => buildPorts(process.env))],
   ["pack test", test],
 ]);

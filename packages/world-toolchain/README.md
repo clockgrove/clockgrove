@@ -31,8 +31,9 @@ and choose fresh output paths to build your own world.
 
 - Validate a brief, generate editable source in `pack/` and compile it into a single artifact.
 - Build a browser game with `clockgrove-web`. Add `--test` for the quest and feedback harness.
-- Find the shortest winning route for a private [game](https://github.com/clockgrove/clockgrove/blob/main/docs/world-and-play.md#game) with `npx clockgrove pack winnability --pack pack`.
-  This needs a visitor policy with a `game.win` condition. Read `result.walkthrough` or `refusal.code`.
+- Find a winning route for a living [game](https://github.com/clockgrove/clockgrove/blob/main/docs/world-and-play.md#game) with `npx clockgrove pack winnability --pack pack`.
+  Declare a living game with a winning ending in the visitor policy. If it declares several games, select one with `--game <id>`. Read `result.walkthrough` or `refusal.code`.
+  Run `npx clockgrove pack winnability-worst-case --pack pack` to require a forced win.
 - Compare scenarios across Node and workerd against committed goldens with `npx clockgrove pack check --pack pack`.
 
 ### Run a local world
@@ -91,7 +92,7 @@ npx clockgrove media scenes --limit-microusd 360000
 npx clockgrove media line "Welcome home." --limit-microusd 35000
 ```
 
-![Chart gallery in ink, between the hall and lantern room](https://raw.githubusercontent.com/clockgrove/clockgrove/main/packages/world-toolchain/lighthouse.png)
+![A newcomer in Chart gallery, drawn in ink](https://raw.githubusercontent.com/clockgrove/clockgrove/main/packages/world-toolchain/lighthouse.png)
 
 The lighthouse example prints “You are in Chart gallery, in daylight.” Sound saves `sound.mp3` with a printed transcript. Without a look you get a plain map. Without sounds or radio you hear wind. Pick fresh filenames with `--out`.
 

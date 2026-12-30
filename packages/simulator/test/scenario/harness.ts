@@ -1,5 +1,6 @@
 import { buildWorldPack, NAMED_RANDOM_ALGORITHM } from "@clockgrove/world-pack-sdk";
-import { createSimulatorPackPorts, runScenario } from "../../src/index.js";
+import { createSimulatorPackPorts } from "../../src/genesis.js";
+import { runScenario } from "../../src/scenario/index.js";
 import { type Json, sha256Hex } from "../fixtures/lamp-hall.js";
 import {
   buildSectionHallSource,

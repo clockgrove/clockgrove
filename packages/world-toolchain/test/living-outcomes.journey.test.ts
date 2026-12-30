@@ -22,7 +22,15 @@ it("plays every claimed result under an eligible role and distinguishes forced w
   const run = (command: string, ...args: string[]) => {
     const { status, stdout, stderr } = spawnSync(
       process.execPath,
-      [cli, "pack", command, "--pack", ".", "--game", "race", ...args],
+      [
+        cli,
+        "pack",
+        command,
+        "--pack",
+        ".",
+        ...(command === "walkthrough" || args.length ? ["--game", "race"] : []),
+        ...args,
+      ],
       { cwd, encoding: "utf8" },
     );
     expect(stderr).toBe("");
@@ -104,6 +112,10 @@ it("plays every claimed result under an eligible role and distinguishes forced w
   await pack("risk");
   const north = { player: 1, kind: "move", exit: "north" };
   const win = [{ ...north, result: "good" }];
+  expect(run("winnability-worst-case")).toMatchObject({
+    refusal: { code: "NOT_FORCED" },
+    result: { complete: true, forcedWin: false },
+  });
   const risk = run("winnability");
   expect(risk).toMatchObject({
     refusal: { code: "TRAP" },

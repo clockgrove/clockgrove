@@ -107,6 +107,8 @@ Package tasks in `turbo.json`:
 
 `node scripts/check-task-inputs.mjs --list` prints the problems alone.
 
+For input-rule CPU and peak memory comparisons, use three fresh local clones per revision on one machine. Install frozen dependencies, run `node scripts/feature-lists.mjs`, then run `/usr/bin/time -f '%U %S %M' node scripts/repository-checks.mjs inputs` before and after appending a comment to `packages/kernel/src/canonical.ts`. Compare median user plus system seconds and report every peak RSS (KiB on Linux). The rule opens fresh native compiler projects on each run. It batches overlapping projects to share parsing within the memory limit.
+
 ## Budget, checked by `pnpm check`
 
 `scripts/check-test-budget.mjs` compares the change with its base. The base is `CONTRACT_BASE_COMMIT` in CI (a pull request's merge-commit first parent), else `PENDULUM_BASE_SHA`, else the merge base with `origin/main`. A push to `main` skips it: each change passed it before its merge. It counts code lines in `.ts`, `.tsx`, `.mjs`, `.js` and `.sql` files, uncommitted and untracked included.

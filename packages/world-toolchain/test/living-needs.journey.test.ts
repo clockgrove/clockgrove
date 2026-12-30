@@ -4,7 +4,7 @@
 // test-claim: The living win search respects a hidden hand and explores mixed skill outcomes.
 import { expect, it } from "vitest";
 import { packPorts, ports } from "../../simulator/cli/ports.js";
-import { seedGenesis } from "../../simulator/src/index.js";
+import { seedGenesis } from "../../simulator/src/genesis.js";
 import { privateLighthouseSource } from "../../simulator/test/fixtures/private-lighthouse.js";
 import { swingTest } from "../../simulator/test/fixtures/skill-test.js";
 import { editVisitorPolicy } from "../../simulator/test/fixtures/winnability.js";

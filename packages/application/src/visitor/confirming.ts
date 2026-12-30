@@ -63,12 +63,12 @@ export function confirming(
             : named,
       }),
     );
-  function warn(reason: string, fatalScene?: string): WorldCommandAppend {
+  function warn(reason: string, fatalScene?: string, rule?: string): WorldCommandAppend {
     return {
       outcome: "rejected",
       visitorDenial: "policy-denied",
       events: [],
-      projectionDelta: null,
+      projectionDelta: rule ? { rule } : null,
       stableResult: {
         status: "refused",
         refusal: {
@@ -110,9 +110,13 @@ export function confirming(
       if (confirmed && matches) return;
       const names = foreseeableFalls(act, beforeFall(notices), notices);
       if (names.length)
-        return warn(`${loss ? loss + " " : ""}This will bring down ${names.join(", ")}.`);
+        return warn(
+          `${loss ? loss + " " : ""}This will bring down ${names.join(", ")}.`,
+          undefined,
+          "Warning before bringing a load down",
+        );
       if (!matches) return this.mismatch();
-      return loss ? warn(loss) : undefined;
+      return loss ? warn(loss, undefined, "Confirmation of permanent loss") : undefined;
     },
     /** What a move breaks besides the thing in hand, by the names its visitor can see. */
     breaks(notices: readonly FallNotice[], inHand?: string) {
@@ -135,7 +139,11 @@ export function confirming(
       if (confirmed || !last.length) return;
       const seen = before();
       const names = last.flatMap(({ objectId }) => shownName(act, seen, objectId) ?? []);
-      return warn(`This will use up ${names.join(", ") || "it"} for good.`);
+      return warn(
+        `This will use up ${names.join(", ") || "it"} for good.`,
+        undefined,
+        "Confirmation before using the last supply",
+      );
     },
     /** Whether a confirming act is the one that was warned of. */
     matches: () => !confirmed || act.locked.warningActHash === actHash(),

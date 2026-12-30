@@ -20,7 +20,7 @@ import { seating } from "./play-starters.js";
 import { type Position, person, playWorld, seededPlayWorld } from "./play-world.js";
 
 // Preserve the CLI budget. The pending breadth-first layer still holds complete worlds.
-const DEFAULT_POSITIONS = 1000;
+export const WINNABILITY_POSITION_LIMIT = 1000;
 
 type PlaySteps = (
   pack: string,
@@ -57,7 +57,7 @@ async function check(
       "--search",
       "use win or shortest with --game and without --steps",
     );
-  const limit = Number(options["--max-positions"] ?? DEFAULT_POSITIONS);
+  const limit = Number(options["--max-positions"] ?? WINNABILITY_POSITION_LIMIT);
   if (!Number.isSafeInteger(limit) || limit < 1 || !/^\d+$/.test(options["--max-positions"] ?? "1"))
     return usage("MALFORMED_VALUE", "--max-positions", "expected a positive integer");
   let replay = options["--steps"] === undefined ? undefined : steps(options["--steps"]);
@@ -76,7 +76,7 @@ async function check(
   if (!world.ok) return failed(world.error);
   const { policy, hasWords, menu } = world;
   const game =
-    replay && !options["--game"] && policy.games?.length === 1
+    options["--game"] === undefined && policy.games?.length === 1
       ? policy.games[0]
       : policy.games?.find(({ id }) => id === options["--game"]);
   if (!game) return failure("UNSUPPORTED_GAME", "Select a declared game.");
@@ -679,26 +679,18 @@ async function check(
 
 export function livingCommands(commands: Map<string, CommandSpec>, playSteps: PlaySteps) {
   commands.set("pack make", makeCommand);
-  const legacy = commands.get("pack winnability")!;
   const run = (options: Options) =>
     readingOption("--pack", () => check(options, undefined, playSteps));
   commands.set("pack from-text", fromText(run));
   commands.set("pack winnability", {
-    ...legacy,
-    optional: [...(legacy.optional ?? []), "--game", "--steps", "--search"],
-    run: (options) =>
-      options["--game"] || options["--steps"] !== undefined || options["--search"] !== undefined
-        ? run(options)
-        : legacy.run(options),
+    options: ["--pack"],
+    optional: ["--max-positions", "--game", "--steps", "--search"],
+    run,
   });
-  const worst = commands.get("pack winnability-worst-case")!;
   commands.set("pack winnability-worst-case", {
-    ...worst,
-    optional: [...(worst.optional ?? []), "--game"],
-    run: (options) =>
-      options["--game"]
-        ? readingOption("--pack", () => check(options, undefined, playSteps, true))
-        : worst.run(options),
+    options: ["--pack"],
+    optional: ["--max-positions", "--game"],
+    run: (options) => readingOption("--pack", () => check(options, undefined, playSteps, true)),
   });
   commands.set("pack walkthrough", {
     options: ["--pack", "--game", "--steps"],

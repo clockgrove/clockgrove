@@ -8,8 +8,9 @@ import {
   type WorldPackBuild,
 } from "@clockgrove/world-pack-sdk";
 import { packPorts, ports } from "../../cli/ports.js";
-import { previewSeedProjection, seedGenesis, verifyGenesisBundle } from "../../src/index.js";
+import { previewSeedProjection, seedGenesis } from "../../src/genesis.js";
 import { declaresOpening, OPENING_FILE, recordOpening } from "../../src/opening-run.js";
+import { verifyGenesisBundle } from "../../src/verify.js";
 import { type FixtureSource, reorderSource, sha256Hex } from "../fixtures/lamp-hall.js";
 import { CHECKS, type ConformanceProblem, failCheck, throwIfProblems } from "./failure.js";
 import { bytesEqual } from "./golden.js";

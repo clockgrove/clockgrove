@@ -129,11 +129,35 @@ const ANSWERS: ReadonlySet<string> = new Set([
 export function refused({
   code,
   reason,
+  ruleId,
+  binding,
+  playerReason,
 }: {
   readonly code: string;
   readonly reason: string;
+  readonly ruleId?: string;
+  readonly playerReason?: string;
+  readonly binding?: {
+    readonly policyId: string;
+    readonly policyVersion: string;
+    readonly rule: string;
+  };
 }): WorldCommandAppend {
-  return refusedAt("payload", code, reason);
+  // The mobility kernel includes the deciding binding in its diagnostic. Only the
+  // journal receives that suffix, including when a helper passes the refusal on.
+  const player =
+    playerReason ??
+    (reason.startsWith("Visitors cannot ") ? reason.replace(/ here under .*/su, " here.") : reason);
+  const answer = refusedAt("payload", code, player);
+  if (player === reason && !ruleId) return answer;
+  return {
+    ...answer,
+    projectionDelta: {
+      ...(ruleId && { ruleId }),
+      ...(binding && { binding }),
+      ...(player !== reason && { diagnostic: reason }),
+    },
+  };
 }
 
 /** Codes of a refusal that is the character's own no, said to whoever asked. */

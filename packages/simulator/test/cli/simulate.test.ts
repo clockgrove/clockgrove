@@ -6,7 +6,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { readPackDirectory, sdkSource } from "../../cli/pack-source.js";
 import { packPorts, ports } from "../../cli/ports.js";
 import { decodeCanonicalBytes } from "../../src/canonical-decode.js";
-import { runScenario, seedGenesis } from "../../src/index.js";
+import { seedGenesis } from "../../src/genesis.js";
+import { runScenario } from "../../src/scenario/index.js";
 import {
   type ArtifactDocument,
   invoke,

@@ -21,6 +21,19 @@ Preview and submission append the perceived cause to a refusal reason when the a
 became impossible since the visitor last looked. Checking does not advance the look
 or acknowledge unread events. A new look starts the comparison again.
 
+A refused act in the dark can suggest lighting a recognizable light in the
+visitor's own inventory. The client exports `livingRefusalCodes` and marks an
+unrecognized code with `unknownCode: true`, preserving the code and reason.
+
+For submitted acts, the owner can read `projectionDelta.refusal` on the command
+receipt for the act, code and rule name, including confirmation warnings.
+The delta keeps the deciding game rule ID or mobility diagnostic alongside it.
+The authority decision records the mobility bindings and versions. Sealed
+orders and standing instructions keep each refused act in the settling receipt's
+`projectionDelta.refusals` with the actor and game or instruction cause.
+Conflict probes do not count as acts.
+Only the player explanation goes into the refusal reason.
+
 ## Request
 
 Send a Bearer session credential and a strict JSON envelope:

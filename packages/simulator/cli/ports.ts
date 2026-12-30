@@ -5,7 +5,7 @@ import {
   parseWorldPackLimits,
   type WorldPackPorts,
 } from "@clockgrove/world-pack-sdk";
-import { createSimulatorPackPorts, type SimulatorPorts } from "../src/index.js";
+import { createSimulatorPackPorts, type SimulatorPorts } from "../src/genesis.js";
 
 const HEX = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, "0"));
 /** Below this size the pure hash is quicker than a round trip to the platform's WebCrypto. */

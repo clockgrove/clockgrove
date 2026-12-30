@@ -44,6 +44,7 @@ import type {
 import { isHarmChoice } from "../visitor/harm-choice.js";
 import { keptDenial, spendsHeld } from "../visitor/holding-for.js";
 import { lostOffers } from "../visitor/lapsing.js";
+import { suggestLight } from "../visitor/lights.js";
 import { frameOf } from "../visitor/mobility.js";
 import { namedAct } from "../visitor/names.js";
 import { missingForAct } from "../visitor/needs.js";
@@ -51,6 +52,7 @@ import type { ListedInvitations } from "../visitor/offers.js";
 import { keepPromise } from "../visitor/promises.js";
 import { pursuedBy } from "../visitor/pursuit.js";
 import { actionOf } from "../visitor/reading.js";
+import { refusalRecord } from "../visitor/refusal-record.js";
 import { visitorFamilies } from "../visitor/registered.js";
 import { isResidentEvidence, settleVisitorSenses } from "../visitor/senses.js";
 import { afterPractice, afterRest, soundPractice } from "../visitor/working.js";
@@ -352,13 +354,14 @@ export function runVisit(
     if (denial) return { ...refused(denial), visitorDenial: "policy-denied" };
   }
   const anchor = locked.visitorAnchor ?? null;
-  const decided = admitted.decide(anchor, {
-    state,
-    senses,
-    amounts: behavior.policy.amounts,
-    possessions: locked.holdings?.possessions ?? [],
-  });
-  if (!decided.ok) return declined(family, decided);
+  const current = { state, possessions: locked.holdings?.possessions ?? [] };
+  const decided = admitted.decide(anchor, { ...current, senses, amounts: behavior.policy.amounts });
+  if (!decided.ok) {
+    const answer = declined(family, decided);
+    if (!anchor || standing || decided.code !== "too-dark") return answer;
+    const policy = actMap(installed.policy, state, player.personaId, anchor);
+    return suggestLight(answer, policy, current, { personaId: player.personaId, senses });
+  }
   const carried = admitted.carried;
   const { inputs } = request.authorityDecision;
   const { commandId } = request.command;
@@ -414,7 +417,7 @@ export function runVisit(
       installed: { ...installed, policy, ...(policy.facts && { facts: policy.facts }) },
       policy,
       state,
-      current: { state, possessions: locked.holdings?.possessions ?? [] },
+      current,
       senses,
       spaceId,
       ...actor,
@@ -533,7 +536,7 @@ export function runVisit(
     state.simulationTime,
     // An act that carries another takes as long as that one.
     timed,
-    run(),
+    suggestLight(run(), act.policy, current, act),
     skip,
     workTurn,
     behind,
@@ -546,6 +549,12 @@ export function visitorAnswer(
   locked: LockedPartitionState,
   answer: WorldCommandAppend,
 ): WorldCommandAppend {
+  if (answer.outcome === "rejected") {
+    const { type, payload } = request.command;
+    const refusal = refusalRecord(answer, visitorActKind(type, payload));
+    if (refusal)
+      answer = { ...answer, projectionDelta: { ...(answer.projectionDelta as object), refusal } };
+  }
   if (request.command.type === "visitor.referee" && answer.outcome === "rejected") {
     const { refusal } = answer.stableResult as { refusal: { code: string; reason?: string } };
     const modelStatus =
