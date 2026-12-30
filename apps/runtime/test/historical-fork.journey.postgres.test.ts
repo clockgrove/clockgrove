@@ -41,6 +41,13 @@ it("reopens a recorded choice without changing or notifying live play", async ()
           `UPDATE clockgrove.world_memberships SET roles=ARRAY['${role}'] WHERE principal_id='principal-runtime'`,
         );
       await role("owner");
+      expect(
+        await owner.request("/v1/runtime/previews/fork", {
+          version: 1,
+          ...owner.scope,
+          forkRequestId: "missing-position",
+        }),
+      ).toMatchObject({ status: 400, body: { error: "invalid_world_command" } });
       const context = constructTrustedExecutionContext({
         ...fixtureForkAuthor(owner, "inspect"),
         roles: ["owner"],
