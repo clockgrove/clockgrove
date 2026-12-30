@@ -428,13 +428,13 @@ it("asks a character for an act it does, declines or does later, and is told whi
   );
 });
 
-it("lists for a player's words what a character may be asked or tended with, not what cannot be", () => {
+function characterScene(records: readonly object[] = facts) {
   const installed = {
     policy,
     contentHash: pack.contentHash,
     spaceDefinitions,
     // The glass is wanted, but more than the keeper could lift.
-    facts: [...facts, { subject: "glass", fact: "mass", value: 900_000 }],
+    facts: [...records, { subject: "glass", fact: "mass", value: 900_000 }],
   };
   const holder = { kind: "persona", personaId: "ada" };
   const act = {
@@ -455,7 +455,48 @@ it("lists for a player's words what a character may be asked or tended with, not
     personaId: visitor.personaId,
     eventId: "asked",
   } as never;
-  const scene = visitorScene(act, "", { people: [], residents: [], passed: [] })!;
+  return visitorScene(act, "", { people: [], residents: [], passed: [] })!;
+}
+
+it("offers tending only with public matter", () => {
+  const tools = ["ham", "rope", "rag"];
+  const mealsAndCare = (records: readonly object[]) =>
+    tendingFamily
+      .offers(characterScene(records))
+      .filter(({ act }) => act.targetId === "dog" && act.kind !== "show")
+      .map(({ says }) => says);
+  expect(mealsAndCare(facts)).toEqual([
+    "feed bread to dog",
+    "feed ham to dog",
+    "bind the wound of dog with rag",
+    "put dog on rope and lead them",
+  ]);
+  const hidden = tools.map((subject) => ({ subject, fact: "mass", value: 200, secret: true }));
+  expect(mealsAndCare([...facts, ...hidden])).toEqual(["feed bread to dog"]);
+  expect(
+    mealsAndCare(facts.map((f) => (tools.includes(f.subject) ? { ...f, secret: true } : f))),
+  ).toEqual(["feed bread to dog"]);
+  expect(
+    mealsAndCare([...facts, { subject: "dog", fact: "condition", value: "whole", secret: true }]),
+  ).toEqual([]);
+  expect(tendingFamily.offers(characterScene([...facts, ...hidden])).map((o) => o.says)).toContain(
+    "show ham to dog",
+  );
+});
+
+it("refuses an offered meal when tried", async () => {
+  const meal = tendingFamily
+    .offers(characterScene())
+    .find(({ says }) => says === "feed bread to dog")!;
+  expect(meal.payload).toMatchObject({ use: "feed", toolId: "bread", targetId: "dog" });
+  expect((await live(meal.type, meal.payload)).refusal).toEqual([
+    "declined",
+    "The dog does not eat bread.",
+  ]);
+});
+
+it("lists for a player's words what a character may be asked or tended with, not what cannot be", () => {
+  const scene = characterScene();
   const says = (family: typeof askingFamily | typeof tendingFamily) =>
     family.offers(scene).map((offered) => offered.says);
   expect(says(askingFamily)).toEqual([
