@@ -364,6 +364,9 @@ export function runKernel(
         pack: behavior,
       },
       randomState: restoreNamedRandomState(randomState),
+      ...(locked.encounters?.beliefs.some((b) => b.plan) && {
+        planBeliefs: locked.encounters.beliefs,
+      }),
       ...(resident?.answeredCall && { answeredCall: resident.answeredCall }),
       ...(resident?.warned && { warned: resident.warned }),
       ...(locked.encounters?.beliefs.length &&

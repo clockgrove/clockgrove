@@ -26,6 +26,7 @@ interface Window extends ResidentDeadline {
   readonly pack: WorldKernelInput["pack"]["pack"];
   readonly schedules: WorldKernelInput["schedules"];
   readonly rounds: NonNullable<WorldKernelInput["search"]>["map"]["residentRounds"];
+  readonly planBeliefs: WorldKernelInput["planBeliefs"];
   readonly learned: WorldKernelInput["learnedCognition"];
 }
 
@@ -45,6 +46,7 @@ export function rememberDeadline(
     pack: input.pack.pack,
     schedules,
     rounds: input.search?.map.residentRounds,
+    planBeliefs: input.planBeliefs,
     learned: input.learnedCognition,
   });
 }
@@ -58,6 +60,7 @@ export function idleWindow(owner: object, input: WorldKernelInput): ResidentDead
     input.partition?.state !== window.state ||
     input.search?.map.residentRounds !== window.rounds ||
     input.schedules !== window.schedules ||
+    input.planBeliefs !== window.planBeliefs ||
     input.learnedCognition !== window.learned ||
     input.pack?.pack !== window.pack ||
     input.continuation !== undefined ||

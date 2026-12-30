@@ -1153,3 +1153,13 @@ export function promptCommunicationStyle(prompt: string): string | undefined {
   }
   return undefined;
 }
+
+/** The two questions that ask a resident for a plan or its outcome, optionally by subject. */
+export function planQuestion(input: string) {
+  const text = input.trim().replace(/\?$/u, "").trim().toLowerCase();
+  const next = /^what(?: is|['’]s) coming up(?: for (.+))?$/u.exec(text);
+  if (next) return { upcoming: true, subject: next[1] };
+  const past = /^how did (.+) go$/u.exec(text);
+  if (past) return { upcoming: false, subject: past[1] === "it" ? undefined : past[1] };
+  return undefined;
+}

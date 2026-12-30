@@ -63,7 +63,7 @@ private `game` item even across places or while stepped out. It names no other p
 `POST /v1/runtime/visitors/games`, or the guests' `play_games`, answers one visitor with
 `{playing, ended, invitations, mayStart, over}`. Each game in `playing` has its players (`you` marks the one
 asking), `turn`, `score`, any `tests` of skill and `endsWhen`: each declared ending with its condition `when` (which says that a
-[piece](private-holdings.md) decides it, never which) and `who` it must hold for, giving up with the number of players it needs
+[piece](private-holdings.md) or earned point decides it, never which) and `who` it must hold for, giving up with the number of players it needs
 (`fewerThan`), and agreeing. `turn` shows the [current phase](game-turns.md) or null for play without turns.
 
 In open and ended games the player's own `score.changes` explains `yours`, with a signed value, the
@@ -74,7 +74,7 @@ actor when you perceived them doing it, otherwise it appears as `world`. A share
 perceived contributions in `sharedChanges`. Add both lists and `unseenWorth` (zero if absent) to get the shared or individual score. `truncated` marks discarded changes, even if they cancel.
 A multiplayer ending names the triggering `actor` by id and name only to that actor and those who perceived the act.
 A running table names the previous game in `fromGameId`. Each score lists the last 32 game totals in `parts` by `fromGameId`,
-with `truncated` and `unseenWorth` for earlier games. A change kept through undo into a new game also carries its original `fromGameId`. An ending bonus is a final
+with `truncated` and `unseenWorth` for earlier games. A change kept through undo into a new game also carries its original `fromGameId`. Each declared award records its point id, worth and full `when` condition in the owner journal. Hint charges record the level paid for as `hint-paid`. An ending bonus is a final
 `game-points` fact marked `ending`, separate from the declared points that can survive undo.
 
 Players act with `visitor.commons`: `game-start {game}`, `game-invite {gameId, personaId}`, and `game-join`,

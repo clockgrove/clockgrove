@@ -1,3 +1,8 @@
+import {
+  type ConversationResponse,
+  type planQuestion,
+  promptMemories,
+} from "@clockgrove/application";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import {
   DEFAULT_RELATIONSHIP_POLICY,
@@ -92,4 +97,71 @@ export async function readTalkRegard(
   return recognized && wronged && regardFor(input).wrongs.length === 0
     ? { kind: "clear", promise }
     : undefined;
+}
+
+/** Answer only from the same revisions both admitted for this turn and still held by this resident. */
+export async function readPlanAnswer(
+  client: PostgreSqlClient,
+  context: TrustedExecutionContext,
+  scope: Parameters<PostgreSqlCommandOwner["behaviorPorts"]>[1],
+  residentId: string,
+  { upcoming, subject }: NonNullable<ReturnType<typeof planQuestion>>,
+  prompt: string,
+): Promise<ConversationResponse> {
+  const usage = { inputTokens: 0, outputTokens: 0, costMicrousd: 0, calls: 0 };
+  const unknown = { text: "I don't know.", usage };
+  const admitted = promptMemories(prompt).filter(
+    ({ record, how }) => record.kind === "belief" && how.way === "told",
+  );
+  if (!admitted.length) return unknown;
+  const authorization = worldAuthorization(context);
+  const held = await readResidentDeeds(client, authorization, scope, residentId);
+  if (held === "malformed-row") return unknown;
+  const reader = new PostgreSqlWorldOwnerReader(client);
+  const { behavior } = new PostgreSqlCommandOwner(
+    client,
+    undefined,
+    undefined,
+    reader,
+  ).behaviorPorts(authorization, scope);
+  const map = await behavior.visitorPolicyFor();
+  const now = (await reader.hydrate(authorization, scope)).document.state.simulationTime;
+  const reports = held.beliefs.flatMap(
+    ({ beliefId, revision, plan, simulationTime, provenance }) => {
+      if (!plan || provenance.ownerActorId !== residentId || BigInt(simulationTime) > now)
+        return [];
+      const memory = admitted.find(
+        ({ record }) => record.id === beliefId && record.revision === revision,
+      );
+      const place = map?.spaces.find(({ id }) => id === plan.placeId)?.name;
+      if (!memory || !place) return [];
+      if (subject && ![plan.who, plan.what].some((value) => value.toLowerCase() === subject))
+        return [];
+      const future = BigInt(plan.at) > now;
+      if (upcoming ? !future || plan.status !== "planned" : future && plan.status !== "cancelled")
+        return [];
+      return [{ plan, place, memory }];
+    },
+  );
+  const report = reports.sort((a, b) =>
+    upcoming ? a.plan.at - b.plan.at : b.plan.at - a.plan.at,
+  )[0];
+  if (!report) return unknown;
+  const {
+    plan: { who, what, at, status },
+    place,
+    memory: { how, record },
+  } = report;
+  const when = `at ${place} for ${at} ms`;
+  const claim =
+    status === "planned"
+      ? `${who} planned ${what} ${when}.`
+      : `${who}'s ${what} ${when} ${status === "happened" ? status : `was ${status}`}.`;
+  const words = "Someone told me";
+  const uncertain = status === "planned" && !upcoming ? " I don't know how it went." : "";
+  return {
+    text: `${claim} ${words}.${uncertain}`,
+    sources: [{ claim, words, how, record }],
+    usage,
+  };
 }

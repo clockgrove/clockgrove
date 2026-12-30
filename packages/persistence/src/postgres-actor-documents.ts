@@ -750,7 +750,15 @@ export class PostgreSqlActorDocuments {
       let selection = state?.selection;
       const exact =
         turn && !selection
-          ? await exactMemoryRows(this.client, tenantId, sessionId, query, scopes, disclosure)
+          ? await exactMemoryRows(
+              this.client,
+              tenantId,
+              sessionId,
+              query,
+              scopes,
+              disclosure,
+              turn.request.messageId,
+            )
           : [];
       let vectorUnavailable =
         !!turn && !exact.length && (!this.embedQuery || !state?.available || !!selection);
@@ -1396,7 +1404,7 @@ export class PostgreSqlActorDocuments {
     const { rows } = await this.client.query(
       `SELECT source_id, belief->>'episodeId' AS episode_id
          FROM clockgrove.actor_memory_grounds($1,$2,$3::text[],$4::integer[])
-        WHERE belief#>>'{deed,doer,personId}' = ANY($5::text[])`,
+        WHERE belief#>>'{deed,doer,personId}' = ANY($5::text[]) OR belief#>>'{plan,tellerId}' = ANY($5::text[])`,
       [
         tenantId,
         sessionId,

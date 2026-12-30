@@ -14,6 +14,8 @@ import {
   turnAct,
 } from "@clockgrove/contracts/client";
 
+import { livingCode } from "./living-refusals.js";
+
 export interface VisitorReceipt {
   readonly status: "committed";
   /** Absent while the other players have yet to agree. */
@@ -91,6 +93,8 @@ const ORDER_ANSWERS = ["sent", "answered", "kept", "heard"] as const;
 export interface VisitorRefusal {
   readonly code: string;
   readonly reason: string | null;
+  /** The world sent a code newer than this client. */
+  readonly unknownCode?: true;
 }
 
 /**
@@ -135,15 +139,13 @@ export function decodeVisitorPreview(body: unknown): VisitorPreview {
   if (status !== "confirm" && status !== "refused")
     throw new ContractDecodeError("status", "unexpected visitor preview");
   const { code, reason } = record(refusal, "refusal");
-  if ((code === "confirmation-required") !== (status === "confirm"))
+  const detail = livingCode({
+    code: string(code, "code"),
+    reason: reason === null ? null : string(reason, "reason"),
+  });
+  if (!detail.unknownCode && (code === "confirmation-required") !== (status === "confirm"))
     throw new ContractDecodeError("code", "inconsistent confirmation");
-  return {
-    status,
-    refusal: {
-      code: string(code, "code"),
-      reason: reason === null ? null : string(reason, "reason"),
-    },
-  };
+  return { status, refusal: detail };
 }
 
 export type VisitorCommandResult =
@@ -225,8 +227,10 @@ function decodeExamined(value: unknown): VisitorExamined {
 export function decodeVisitorRefusal(value: unknown): VisitorRefusal {
   const refusal = record(value, "refusal");
   const code = string(refusal.code, "code");
+  const detail = livingCode({ code, reason: refusal.reason });
+  if (detail.unknownCode && refusal.reason == null) return { ...detail, reason: null };
   if (code === "world_mode_refused" && refusal.reason === null) return { code, reason: null };
-  return { code, reason: string(refusal.reason, "reason") };
+  return { ...detail, reason: string(refusal.reason, "reason") };
 }
 
 function decodeWaiting(commandId: CommandId, value: Record<string, unknown>): VisitorWaiting {

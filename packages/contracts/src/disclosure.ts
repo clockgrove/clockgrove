@@ -257,7 +257,7 @@ export function memorySearchText(
 ): string {
   if (kind === "episode")
     return `episode ${payload.sourceEventType}${EPISODE_LABELS[payload.sourceEventType] ?? ""} ${payload.participants.join(" ")} in ${payload.place.spaceId}`;
-  return `belief ${beliefWords(payload)} (${payload.status}, confidence ${payload.confidence})`;
+  return `belief ${beliefWords(payload.plan ? { proposition: payload.proposition, confidence: payload.confidence } : payload)} (${payload.status}, confidence ${payload.confidence})`;
 }
 
 /**
@@ -267,16 +267,20 @@ export function memorySearchText(
 export function beliefWords(
   {
     proposition,
+    plan,
     deed,
     confidence,
   }: {
     readonly proposition: Readonly<Record<"subject" | "relation" | "object", string>>;
     readonly deed?: BelievedDeed;
+    readonly plan?: BeliefRevisedPayload["plan"];
     readonly confidence: number;
   },
   nameOf: (id: string) => string = (id) => id,
 ): string {
   const { subject, relation, object } = proposition;
+  if (plan)
+    return `${nameOf(plan.tellerId)} told me ${plan.who} would ${plan.what} at ${nameOf(plan.placeId)} at ${plan.at} (${plan.status})`;
   return deed !== undefined && isDeedKind(relation)
     ? deedWords(relation, deed, confidence, nameOf)
     : `${nameOf(subject)} ${relation} ${nameOf(object)}`;

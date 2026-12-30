@@ -310,7 +310,12 @@ export const speechFamily: VisitorFamily<"speech"> = {
     return perceivedSpeech(act, witnessed, recorded);
   },
   recover(event) {
-    const source = visitorSpeechSource(decodeVisitorSpeech(event), event.eventId, event.commandId);
+    const source = visitorSpeechSource(
+      decodeVisitorSpeech(event),
+      event.eventId,
+      event.commandId,
+      event.attribution?.personaId,
+    );
     return atRecordedTime(event, (state, policy, options) =>
       perceiveVisitorSpeech(state, source, policy, options),
     );

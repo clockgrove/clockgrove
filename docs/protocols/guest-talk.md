@@ -40,6 +40,12 @@ it knows. A model is told the same, without a name. A crisis referral ignores re
 Words that raise a subject the resident's pack [declares and it knows of](../../packages/kernel/docs/stances.md)
 get its author's line, models on or off.
 
+“What is coming up?” asks for the next plan. “How did it go?” asks for the latest
+past plan or cancellation. “What is coming up for Ada?” and “How did market go?”
+narrow the question to a person or activity. The resident speaks from its own current
+beliefs admitted for this turn and identifies the report as hearsay. Times are simulation
+milliseconds. A passed date leaves the outcome unknown until someone reports what happened.
+
 Speech recall searches the newest 512 heard lines by words and place, including in members' Talk.
 
 A [sound](visitor-anchors.md#sounds) aimed at a resident is answered the same way: the first line is

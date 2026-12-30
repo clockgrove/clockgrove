@@ -2,12 +2,14 @@ import type {
   AttributionEnvelope,
   AuthoringCommandType,
   BeliefRelation,
+  BeliefRevisedPayload,
   CommandEnvelope,
   CommandId,
   CompiledPolicyProposal,
   DeedClaim,
   DeedKind,
   ObjectId,
+  PlanClaim,
   ScheduleId,
   SimTimeMs,
   SpaceId,
@@ -95,6 +97,8 @@ export interface WorldKernelInput
     WorldBehaviorPolicy,
     WorldBehaviorPack
   > {
+  /** Current private beliefs available to speakers and residents on rounds. */
+  readonly planBeliefs?: readonly BeliefRevisedPayload[];
   /** The participant’s authorized space, supplied by the command owner for settlement. */
   readonly authorizedSpaceId?: SpaceId;
   /** Set by the authoring application only for a locked child timeline. */
@@ -340,9 +344,10 @@ export interface TellPayload {
   readonly schemaVersion: 1;
   readonly recipientId: string;
   readonly subjectId: string;
-  readonly relation: BeliefRelation | DeedKind;
+  readonly relation: BeliefRelation | DeedKind | "plan";
   /** What the speaker says of the deed `subjectId`; given exactly for a kind of deed. */
   readonly deed?: DeedClaim;
+  readonly plan?: PlanClaim;
   /** Exactly with `is-at`: where the subject is said to be, a place or whoever holds it. */
   readonly placeId?: string;
 }
@@ -354,7 +359,7 @@ export interface DemonstratePayload {
   readonly kind: "food" | "water";
 }
 
-export interface TeachPayload extends Omit<TellPayload, "relation" | "deed"> {
+export interface TeachPayload extends Omit<TellPayload, "relation" | "deed" | "plan"> {
   readonly relation: BeliefRelation;
   readonly topic: string;
   readonly learningGoal: string;

@@ -1015,10 +1015,10 @@ async function undoAcrossPlaces(alreadyHome: boolean) {
     expect(agreed).toMatchObject({
       status: "committed",
       // They earned both points in the other room: one goes back, and one stays theirs.
-      scoreChanges: [{ act: "undo", commandId: "agree", worth: -2, says: "visited" }],
+      scoreChanges: [{ act: "undo", commandId: "agree", worth: -2, says: "Visits" }],
       undone: {
         players: ["other-0-persona", "me-0-persona"],
-        kept: ["hint: 1 on Visits"],
+        kept: ["Visits: 1 on Visits"],
         ...(alreadyHome ? {} : { spaceId: room(2) }),
       },
     });
