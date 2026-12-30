@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 3
 // test-claim: Mending and watering pay from a resident's till only on completion, including journal replay.
-
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { loadPack, WORLDS_ROOT } from "../../simulator/test/conformance/pack-source.js";

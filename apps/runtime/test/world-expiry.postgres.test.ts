@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 20
 // test-claim: a kept world makes its graph when first asked, starts only within its operator's rule, and is deleted once idle for as long as that rule allows
 import {

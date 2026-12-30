@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 12
 // test-claim: A visitor's look answered from the place its owner keeps is the look of the whole partition read from PostgreSQL, in the dark and the light, after every kind of visitor act and for each visitor and a watcher, who sees who is there, what they hold and the light they made, and reads no partition row; it waits for the write of the acts it shows and of no later one, never shows one whose write failed, and reads the place whole once when another writer moved it
 import { KeptState, LivePartition } from "@clockgrove/application";

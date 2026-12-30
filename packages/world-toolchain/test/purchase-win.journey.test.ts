@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts an installed package
 // test-seconds: 11
 // test-claim: Living search and fresh walkthroughs settle purchases, wages, sales and accepted exchanges.
 import { mkdtemp, rm } from "node:fs/promises";

@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 5
 // test-claim: A shove leaves bodies unchanged and only the resident and a seeing witness know who did it.
-
 import { verifyPartitionReplay } from "@clockgrove/application";
 import { PostgreSqlArtifactStore } from "@clockgrove/persistence";
 import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";

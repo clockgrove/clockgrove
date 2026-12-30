@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 12
 // test-claim: A living resident remembers changes in earshot from carried, broken and dead
 //   sources and from lamps, ignition, spread and water. Recovery preserves the private account.
@@ -23,7 +24,6 @@ import {
   editVisitorPolicy,
   writePack,
 } from "../../../packages/simulator/test/fixtures/winnability.js";
-
 import { advanceCommand } from "./world-fixture.js";
 import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
 import {

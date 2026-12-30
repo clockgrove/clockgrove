@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a server
 // test-seconds: 3
 // test-claim: Local and container hosts run the same command, shedding concurrent work and recovering after failure.
 import assert from "node:assert/strict";

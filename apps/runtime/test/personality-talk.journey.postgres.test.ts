@@ -1,9 +1,9 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 13
 // test-claim: Native cognitive Talk cites the authored component style, reassembles its manifest
 //   and answers in that style, and a re-run under changed disclosure rules hides or readmits
 //   exactly what those rules say.
-
 import { encodeProvisioningSource } from "@clockgrove/application";
 import {
   type ContextInspection,

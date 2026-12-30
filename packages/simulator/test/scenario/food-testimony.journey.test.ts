@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 1.2
 // test-claim: Two simultaneous diners retain trust and only the told listener seeks the den stash.
-
 import { expect, it } from "vitest";
 import { WORLDS_ROOT } from "../../cli/repo.js";
 import { runNamedScenario } from "../../cli/scenario.js";

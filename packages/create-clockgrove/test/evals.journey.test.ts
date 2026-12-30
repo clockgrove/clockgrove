@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts an installed package
 // test-seconds: 1
 // test-claim: The source plugin has balanced, well-formed loading cases and a machine-scored playable task.
 import { readdir, readFile } from "node:fs/promises";

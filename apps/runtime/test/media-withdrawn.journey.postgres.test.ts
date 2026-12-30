@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 20
 // test-claim: Whoever brought a photo or recording, or the world's owner, really deletes it: the
 //  world retires the sender's file, the words are erased, a `visitor.withdrawn`
@@ -10,7 +11,6 @@
 //  one brought only on a branch is deleted too, a demoted owner cannot
 //  delete it, and the notice says what deleting can't undo.
 import { randomUUID } from "node:crypto";
-
 import {
   broughtObjectId,
   createPartitionSnapshot,

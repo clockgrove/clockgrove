@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 8
 // test-claim: Private notices precede travel, refusal restores each hand and a round trip respects all three pack rules.
 import { decodeCanonicalNode } from "@clockgrove/application";

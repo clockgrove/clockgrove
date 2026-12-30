@@ -1,9 +1,9 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 7.4
 // test-claim: A shared guest rejoining after 76 background moves, words and joins gets each as an
 //   item citing its journal event, opens whisper words only for their recipient, and each guest's acts are
 //   attributed to it
-
 import { expect, it } from "vitest";
 import { decodeWorldPerceptions } from "../../../packages/client/src/index.js";
 import { GUEST_JOIN_ROUTE, GUEST_PATH } from "../src/guest-shared.js";

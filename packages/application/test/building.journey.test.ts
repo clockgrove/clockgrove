@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 3
 // test-claim: Three visitors and a resident raise a frame, fit a fallen board and enter.
-
 import { expect, it } from "vitest";
 import { chairSource } from "../../simulator/test/damage-inputs.js";
 import { living } from "./living-lighthouse.js";

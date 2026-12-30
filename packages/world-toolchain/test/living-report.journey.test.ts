@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts an installed package
 // test-seconds: 3
 // test-claim: Living winnability explains alternative walks, seals, fair results, losses, optional scores, setbacks and bounds.
 import { mkdtemp, rm } from "node:fs/promises";

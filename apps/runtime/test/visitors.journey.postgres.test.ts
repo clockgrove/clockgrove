@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 5
 // test-claim: A member joins, looks and moves through the native owner and reconnects at the same
 //   lighthouse room
-
 import { decodeCanonicalNode } from "@clockgrove/application";
 import {
   CONNECTION_TICKET_ROUTE,

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 3
 // test-claim: A guest on /mcp pours a carried holder and holds a lit light to a thing with the act
 //   tool, in an ordinary game, a cave and an expedition, and the client decodes the fire's cues,

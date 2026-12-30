@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 1
 // test-claim: A place without actors wakes for material exposure and schedules the next interval.
-
 import { advanceDueWork, executeWorldCommand } from "@clockgrove/application";
 import {
   PostgreSqlDueWorkReader,

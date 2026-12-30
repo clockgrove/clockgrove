@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 12
 // test-claim: Residents remember questions, answers and requests for silence after restart by their own senses.
 import { mkdtemp, rm } from "node:fs/promises";

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 3
 // test-claim: When someone acts while a player's choices are being read, the read still says that none was judged and
 //   which kinds stay withheld, so the complete acts the look opens are offered.

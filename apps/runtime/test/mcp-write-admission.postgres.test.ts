@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 2.5
 // test-claim: Admits exact approved writes once under current canonical authority and shared turn
 //   fences
-
 import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
 import { mcpCapabilityName } from "../../../packages/application/src/mcp-capability-registry.js";

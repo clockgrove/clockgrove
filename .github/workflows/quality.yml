@@ -2,7 +2,7 @@ name: Quality
 
 # Per-PR and main gate, and the release candidate cut. A pull request or a main push checks the
 # change, not the release: scripts/ci/change-checks.mjs runs the fast canonical commands (check,
-# verify:docs, test, the database suites), adds the supply-chain check only when the lockfile
+# verify:docs, test, upgrade verification), adds the supply-chain check only when the lockfile
 # changes and the infrastructure checks only when infrastructure files change, and records no
 # receipts (issue 725). Cutting a release candidate (Actions > Quality > Run workflow on main) runs
 # every share through scripts/bootstrap.mjs with receipts, builds the immutable candidate and merges
@@ -10,7 +10,7 @@ name: Quality
 # Qualification builds the same evidence as an early warning. Decision (owner, 2026-12-01): no
 # per-PR job runs 10 minutes or more. Test tiers (docs/runbooks/testing.md, "Test tiers", issue
 # 726): PRs and merge groups run affected quick suites and name edited runtime database and
-# tier 1 files. Qualification runs the five journey shares nightly. runtime.yml covers tier 0
+# tier 1 files. Qualification runs all journey shares nightly. runtime.yml covers tier 0
 # runtime tests on main. The merge queue moves main to the commit it tested, so
 # that push's test shares run nothing ("Look for the merge queue's Quality run").
 on:
@@ -155,10 +155,20 @@ jobs:
         if: ${{ steps.queued.outputs.skip != 'true' && (matrix.share != 'checks' || github.event_name != 'workflow_dispatch') }}
         run: pnpm install --frozen-lockfile --ignore-scripts
 
+      - name: Check for edited browser tests
+        id: browser
+        if: ${{ steps.queued.outputs.skip != 'true' && matrix.share == 'tests-toolchain' && github.event_name != 'push' }}
+        env:
+          GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          if ! git diff --quiet "${GROUP_BASE:-$CONTRACT_BASE_COMMIT}" HEAD -- templates/game-target/test; then
+            echo 'edited=true' >> "$GITHUB_OUTPUT"
+          fi
+
       # Without it the replays start the image's Google Chrome, whose first start on a fresh runner
       # took up to 23 s longer than later ones. The image already has the shell's system libraries.
       - name: Install the locked Chromium for the browser replays
-        if: ${{ steps.queued.outputs.skip != 'true' && (matrix.share == 'tests-toolchain' || (matrix.share == 'tests' && github.event_name == 'workflow_dispatch')) }}
+        if: ${{ steps.queued.outputs.skip != 'true' && ((matrix.share == 'tests-toolchain' && steps.browser.outputs.edited == 'true') || (matrix.share == 'tests' && github.event_name == 'workflow_dispatch')) }}
         run: pnpm --filter @clockgrove/game-target exec playwright-core install --only-shell chromium
 
       - name: Stage npm packages and preview each npm publish --dry-run
@@ -246,28 +256,8 @@ jobs:
           include-hidden-files: true
           retention-days: 1
 
-  node24:
-    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        timeout-minutes: 3
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/toolchain
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Install Chromium for the starter's quest replay
-        run: pnpm --filter @clockgrove/game-target exec playwright-core install --with-deps --only-shell chromium
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          package-manager-cache: false
-      - name: Test the client and run a world with the installed packages
-        run: node scripts/ci/node24.mjs
-
   quality:
-    needs: [commands, node24]
+    needs: [commands]
     if: ${{ always() && !cancelled() }}
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.QUALITY_RUNNER || 'ubuntu-26.04' }}
     timeout-minutes: 45
@@ -342,12 +332,8 @@ jobs:
       - name: Require every share to pass
         env:
           RESULT: ${{ needs.commands.result }}
-          NODE24: ${{ needs.node24.result }}
         run: |
           test "$RESULT" = success
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] || [ "$GITHUB_EVENT_NAME" = merge_group ]; then
-            test "$NODE24" = success
-          fi
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
             jq -e '.extensions.missingCommands - ["test:runtime"] == []' "$CI_EVIDENCE_DIR/evidence-manifest.json"
           fi

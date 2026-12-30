@@ -20,9 +20,11 @@
     "claim": "Bounds gaps, retires recovery and preserves discarded revision obligations"
   },
   "test/package.journey.contract.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 2.2,
-    "claim": "Packs a tarball that installs and runs a client outside the workspace"
+    "claim": "Packs a tarball that installs and runs a client outside the workspace",
+    "limit": 30,
+    "reason": "Starts a server"
   },
   "test/perception.journey.contract.test.ts": {
     "tier": 0,
@@ -30,9 +32,11 @@
     "claim": "Decodes perception and space controls and resumes from accepted records"
   },
   "test/recorded-scene.journey.contract.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 0,
-    "claim": "Converges on recorded runtime frames and recovers its state after a reconnect"
+    "claim": "Converges on recorded runtime frames and recovers its state after a reconnect",
+    "limit": 30,
+    "reason": "Starts a server"
   },
   "test/scene-connection-schema.journey.contract.test.ts": {
     "tier": 0,
@@ -55,14 +59,18 @@
     "claim": "Prints the fixture world's recorded scene and round-trips one say command"
   },
   "test/world-client.journey.contract.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 0,
-    "claim": "Reads under the scope with exact bodies and refuses an answer about another scope or target"
+    "claim": "Reads under the scope with exact bodies and refuses an answer about another scope or target",
+    "limit": 30,
+    "reason": "Starts a server"
   },
   "test/loopback.journey.contract.test.ts": {
-    "tier": 0,
+    "tier": 1,
     "seconds": 0.2,
-    "claim": "The unchanged client converges over real WebSocket and loopback with bounded scene lifecycle"
+    "claim": "The unchanged client converges over real WebSocket and loopback with bounded scene lifecycle",
+    "limit": 30,
+    "reason": "Starts a server"
   },
   "test/reruns.journey.contract.test.ts": {
     "tier": 0,

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 12
 // test-claim: A helper feels agreements and endings, and only local witnesses see a rule release its ways.
 import { mkdtemp, rm } from "node:fs/promises";
@@ -20,7 +21,6 @@ import {
 } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { readGuestPerceptions } from "../src/guest-perceptions.js";
 import { testPlayerCaller } from "./trusted-context.js";
-
 import { advanceCommand } from "./world-fixture.js";
 import { expectHistoryReplayInert } from "./world-owner/history-replay.js";
 import {

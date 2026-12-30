@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a server
 // test-seconds: 0.2
 // test-claim: Only a trusted issuer's valid token connects a client, and a bad origin list trusts
 //   no origin
@@ -6,7 +7,6 @@
 // Issue 669: every request and scene connection is authenticated by a token from one of the world's
 // trusted issuers. One test per claim, through the runtime's HTTP surface, with tokens signed by the
 // built-in test issuer (or a game backend's shared key, or an OIDC issuer served by a local fetch).
-
 import {
   AuthorizationRefusedError,
   type PrincipalMappingPort,

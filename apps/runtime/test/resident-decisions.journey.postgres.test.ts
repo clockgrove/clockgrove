@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 2
 // test-claim: A witnessed encounter keeps a bounded private choice and replays its effect once.
-
 import {
   inspectCommand,
   JOURNAL_EVENT_REGISTRY,

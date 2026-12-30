@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a server
 // test-seconds: 0.1
 // test-claim: The deterministic authentication adapter passes the shared authentication conformance
 //   suite
-
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { createTestIssuer } from "../local/test-issuer.js";
 import { TrustedIssuers, testIssuer } from "../src/trusted-issuers.js";

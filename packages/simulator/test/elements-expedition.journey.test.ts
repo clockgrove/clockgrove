@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 2
 // test-claim: An expedition plays by the element rules by default: rain, sun, fire, pours and a
 //   held light act on its things as turns of its own, a fatal one asks first, its light and
