@@ -121,17 +121,19 @@ function openEvents(
     const cause = event ? event.cause : did?.cause;
     const causes: OwnedEvent[] = [];
     const seen = new Set([id]);
+    let missed = event?.origin === "missed";
     let next = cause;
     while (next && !seen.has(next)) {
       seen.add(next);
       const parent = evidence.get(next);
       const mine = own.get(next);
+      missed ||= parent?.origin === "missed";
       if (parent) causes.push({ ...parent.visible, ...(mine && { you: true as const }) });
       else if (mine && !mine.media) causes.push(ownEvent(next, mine.text));
       else break;
       next = parent?.cause ?? mine?.cause;
     }
-    const chain = { causes, ...(next && { missed: true }) };
+    const chain = { causes, ...((missed || next) && { missed: true }) };
     // Nobody perceives their own act as news, but a notebook cites it.
     if (!event) {
       events.push({ ...ownEvent(id, did!.text), why: { reasonCode: "own-act", ...chain } });

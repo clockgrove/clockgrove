@@ -31,7 +31,7 @@ defineSharedTool<{ token: string; eventIds: string[]; day?: number }>({
       ...event,
       why: { ...event.why, reasonCode: "gazette" },
     }));
-    return openedEvents(eventIds, [...(events as { eventId: string }[]), ...published]);
+    return openedEvents(eventIds, [...list(events), ...published]);
   },
   readOnly: true,
 });

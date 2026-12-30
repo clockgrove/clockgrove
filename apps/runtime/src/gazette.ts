@@ -107,28 +107,27 @@ export async function readCitations(
   const cited = new Map(
     feed.flatMap((item) => item.sourceEventIds.map((id) => [guestCitation(id), id] as const)),
   );
-  const published = (eventId: string | undefined) => {
-    const event =
-      eventId !== undefined && cited.has(guestCitation(eventId)) ? events.get(eventId) : undefined;
-    return (
-      event && { eventId: guestCitation(eventId!), category: event.category, text: event.text }
-    );
-  };
+  const published = new Map<string, PublishedEvent>();
+  for (const [citation, id] of cited) {
+    const event = events.get(id);
+    if (event) published.set(id, { eventId: citation, category: event.category, text: event.text });
+  }
   return {
     day: Number(day),
     events: [...new Set(eventIds)].flatMap((citation) => {
-      const eventId = cited.get(citation);
-      if (!eventId) return [];
-      const event = published(eventId);
+      const id = cited.get(citation);
+      if (!id) return [];
+      const event = published.get(id);
       if (!event) return [];
       const causes: PublishedEvent[] = [];
-      const seen = new Set([citation]);
-      let cause = events.get(eventId)?.cause;
-      for (let parent = published(cause); parent && !seen.has(parent.eventId); ) {
-        seen.add(parent.eventId);
+      const seen = new Set([id]);
+      let cause = events.get(id)?.cause;
+      while (cause && !seen.has(cause)) {
+        const parent = published.get(cause);
+        if (!parent) break;
+        seen.add(cause);
         causes.push(parent);
-        cause = events.get(cause!)?.cause;
-        parent = published(cause);
+        cause = events.get(cause)?.cause;
       }
       return [{ ...event, why: { causes, ...(cause && { missed: true as const }) } }];
     }),

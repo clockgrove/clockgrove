@@ -14,11 +14,13 @@ export function citationOf(id: string) {
 // Keep journal keys through internal turn rendering so media withdrawal can find its sources.
 export const turnReads = new WeakSet<Request>();
 
-export function citeItems<T extends { eventIds: string[] }>(items: T[]) {
-  return items.map((item) => ({ ...item, eventIds: item.eventIds.map(guestCitation) }));
+export function citeItems(items: Record<string, unknown>[]) {
+  return items.map((item) =>
+    Array.isArray(item.eventIds) ? { ...item, eventIds: item.eventIds.map(guestCitation) } : item,
+  );
 }
 
-export function openedEvents<T extends { eventId: string }>(ids: readonly string[], events: T[]) {
+export function openedEvents<T extends { eventId?: unknown }>(ids: readonly string[], events: T[]) {
   const known = new Set(events.map((event) => event.eventId));
   const unknownEventIndexes = ids.flatMap((id, index) =>
     known.has(citationOf(id)) ? [] : [index],

@@ -79,7 +79,7 @@ export const isNotice = (category: string) => notices.has(category);
 /** `asker`: who asked for the act, only when this player asked or heard it asked. */
 export function residentOrigin(event: StoredEvent, onRound?: boolean, asker?: string) {
   if (onRound) return "round";
-  if (askedResident(event)) return asker === undefined ? undefined : { asker };
+  if (askedResident(event)) return asker === undefined ? "missed" : { asker };
   if (event.type === VISITOR_SPEECH && decodeVisitorSpeech(event).speakerActorId)
     return event.ruleFiringId ? "rule" : "choice";
   if (event.type === "routine.selected" || seatedAct(event)) return "choice";
@@ -97,7 +97,7 @@ export function residentOrigin(event: StoredEvent, onRound?: boolean, asker?: st
 }
 
 export function explanation(origin: ReturnType<typeof residentOrigin>, addressed: boolean) {
-  if (!origin) return {};
+  if (!origin || origin === "missed") return {};
   if (typeof origin === "object") return { explanation: `${origin.asker} asked them to.` };
   if (origin === "round") return { explanation: "They were making their rounds." };
   if (origin === "rule") return { explanation: "They were following a rule they keep." };
