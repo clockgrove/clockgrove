@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 20
 // test-claim: the rows release splits a stored world into the rows the application writes, and refuses a document its hash does not match
 import {

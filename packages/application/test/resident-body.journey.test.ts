@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 1
 // test-claim: A game character tastes, learns, works, eats and crosses with its own hands and needs. Each turn replays.
 import { actingHolder, characterSeat, emptyVisitorSenses, examineThing } from "@clockgrove/kernel";

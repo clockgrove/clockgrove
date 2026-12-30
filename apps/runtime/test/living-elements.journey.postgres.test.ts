@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 17
 // test-claim: The same water, oil and grain inputs pour, spill and refuse identically in a town and its private world, including through journal replay.
 import { mkdtemp, rm } from "node:fs/promises";

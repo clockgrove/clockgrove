@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 10
 // test-claim: The world owner confirms a fatal step only against the affected player's stored warning.
 import { mkdtemp, rm } from "node:fs/promises";

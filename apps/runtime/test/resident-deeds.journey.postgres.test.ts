@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 13
 // test-claim: Residents answer recognized calls and share attributed testimony unless they promised discretion.
-
 import { advanceDueWork, decodeCanonicalNode, decodeForkRequest } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";

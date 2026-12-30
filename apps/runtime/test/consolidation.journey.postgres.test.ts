@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 6
 // test-claim: Runs due consolidation through the native workflow without blocking physical commands
 //   or changing source cognition when the model route fails
-
 import { openConsolidation, runConsolidation } from "@clockgrove/application";
 import {
   beliefIdOf,

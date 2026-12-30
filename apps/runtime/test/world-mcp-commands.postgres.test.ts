@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 3.9
 // test-claim: MCP commands carry trusted provenance, retry exactly and need current inspector
 //   authority
-
 import {
   decodeCanonicalNode,
   encodeCanonicalNode,

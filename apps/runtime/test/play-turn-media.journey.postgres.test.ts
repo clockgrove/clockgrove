@@ -1,9 +1,9 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 20
 // test-claim: A player of a living world gets the pictures and sound they asked for with play_look and play_act, made
 //  by the media factory from their own turn alone, and no media for a refused act.
 // Issue 2187. Real dev:world: PostgreSQL, workerd and /mcp; real command with recorded providers.
-
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, it } from "vitest";
 import { type Body, lighthouseWorld } from "./lighthouse-world.js";

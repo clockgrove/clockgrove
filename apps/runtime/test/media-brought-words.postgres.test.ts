@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 45
 // test-claim: A brought photo's or recording's words reach only those who perceive it, quoted as
 //  someone else's with no authority: a character asked in Talk recalls them after the no-authority

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 14
 // test-claim: Turn preferences persist independently across looks and acts for one player.
 import { expect, it } from "vitest";

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 15
 // test-claim: Whoever holds a hidden photograph of the author's tears it up only as the pack's conditions allow;
 //  the tear is recorded as what broke it, its answer never names the pack's id, and no earlier view is told again.

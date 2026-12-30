@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 2
 // test-claim: Over the runtime's HTTP routes, through the client, a visitor who could tell is
 //   warned before bringing parts down, and the history read tells what fell, in what order and

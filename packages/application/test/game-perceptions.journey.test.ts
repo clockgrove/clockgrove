@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 4
 // test-claim: Living game points follow the listener and the doer, including repeated uses and drops. Packs reject absent subjects.
-
 import { expect, it } from "vitest";
 import { hummingCaveSource } from "../../simulator/test/fixtures/humming-cave.js";
 import { type Json, sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";

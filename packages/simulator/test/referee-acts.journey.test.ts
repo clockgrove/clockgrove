@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 2
 // test-claim: In Bellwater, free text ruled to the gate's and the wax latch's acts does what the
 //  guards allow, a refused act, no act or an unlisted act spends no turn, and the journal keeps

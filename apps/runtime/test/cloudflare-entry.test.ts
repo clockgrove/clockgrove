@@ -1,9 +1,9 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a server
 // test-seconds: 0
 // test-claim: Trusts no issuer unless every trusted issuer setting is valid, and the staging Worker
 //   configuration the deploy builds accepts the test issuer's token and refuses it once expired;
 //   the Worker itself creates a place's owner before another owner asks for it
-
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { InMemoryRuntimeLogger, TokenRefusedError } from "@clockgrove/application";

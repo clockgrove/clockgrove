@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 11
 // test-claim: db:verify refuses two upgrades that set different deadlines, and accepts times that
 //   differ only by when each deploy ran

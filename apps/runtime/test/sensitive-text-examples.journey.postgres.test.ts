@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 3.6
 // test-claim: A made-up corpus of cards, IBANs, keys, API keys, near misses and ordinary speech
 //   said in a private world is caught, missed or wrongly refused exactly as hand-labelled
-
 import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { visitorRequest } from "../../../packages/client/src/index.js";

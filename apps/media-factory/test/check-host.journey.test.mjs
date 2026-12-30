@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a server
 // test-seconds: 3
 // test-claim: A separate checking host streams to the real command before EOF and recovers from bad frames.
 import assert from "node:assert/strict";

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 10
 // test-claim: Standing work uses its player's grant, object and elapsed time on either clock, recording private stops and replayable effects.
 import { advanceDueWork, verifyPartitionReplay } from "@clockgrove/application";

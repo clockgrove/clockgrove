@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 4
 // test-claim: Sealed edits leave scene and visitor delivery positions unchanged across resumption.
 import { decodeOpaqueId, NO_SCENE_INTEREST } from "@clockgrove/contracts";
@@ -21,7 +22,6 @@ import {
   PostgreSqlSceneStreamReader,
 } from "../src/observation.js";
 import { readScenePerceptions } from "../src/scene-perceptions.js";
-
 import { testPlayerCaller } from "./trusted-context.js";
 import { visitorFixture } from "./visitor-fixture.js";
 import { type DatabaseFixture, withClient } from "./world-fixture.js";

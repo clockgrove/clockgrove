@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 28
 // test-claim: Town and private looks offer actual discoveries and audible sounds, and distinguish authored refusals.
 import { expect, it } from "vitest";

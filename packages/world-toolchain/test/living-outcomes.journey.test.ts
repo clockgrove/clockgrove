@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts an installed package
 // test-seconds: 3
 // test-claim: The installed living checker distinguishes a lucky skill result from a forced win and replays the claim.
 import { spawnSync } from "node:child_process";

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 20
 // test-claim: Visitor acts among standing sounds, and acts whose actors learned something, step on a place's memory and batch with the answers and rows today's journal writes, and whatever changed beside the place (a revoked visitor, a new belief, a desk item or perception that arrived) refuses the batch that relied on it, its retries included
 import {

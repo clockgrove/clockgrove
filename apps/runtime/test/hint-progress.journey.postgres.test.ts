@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 14
 // test-claim: Players preview and advance independently, restarting on discovery or a suggested act by handle.
 import { expect, it } from "vitest";
