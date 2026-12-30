@@ -76,7 +76,7 @@ declare module "../family.js" {
 
 interface Context {
   readonly lifecycle?: LifecyclePolicy | undefined;
-  readonly policy: VisitorAct["policy"];
+  readonly policy: VisitorMap;
   readonly current: MobilityState;
   readonly visitor: VisitorObserver & {
     readonly principalId: PrincipalId;

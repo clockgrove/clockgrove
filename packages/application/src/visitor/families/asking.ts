@@ -203,7 +203,7 @@ export const askingFamily: VisitorFamily<"asking"> = {
     const gifted = policy.mobility?.acceptsGifts ?? [];
     const { personaId, spaceId, current } = act;
     const lit = !visitorDark(policy, spaceId, current.state, act.senses);
-    const map = { ...installedMap(act.installed), spaces: policy.spaces };
+    const map = installedMap(act.installed);
     const present = people.map(({ id }) => decodeOpaqueId(id, "WorldPersonaId"));
     const loose = things.filter((thing) => thing.loose && !thing.held);
     const lying = loose.filter(({ entity }) => movable(policy, entity) && !isCharacter(entity));

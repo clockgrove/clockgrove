@@ -1,12 +1,19 @@
 import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import { characterHolder, isCharacter, personaHolder } from "@clockgrove/domain";
-import { personNamed, resolveVisitorTarget, usesVisitorHandles } from "@clockgrove/kernel";
+import {
+  personNamed,
+  resolveVisitorTarget,
+  usesVisitorHandles,
+  type VisitorMap,
+} from "@clockgrove/kernel";
 import type { VisitorAct } from "./act.js";
 import type { VisitorScene } from "./offers.js";
 
 /** Resolve both public operands before ownership checks, giving a lit group precedence. */
 export function findOperands(
-  act: Pick<VisitorAct, "policy" | "current" | "spaceId" | "personaId" | "senses">,
+  act: Pick<VisitorAct, "current" | "spaceId" | "personaId" | "senses"> & {
+    readonly policy: VisitorMap;
+  },
   first: ObjectId,
   other?: ObjectId,
 ) {
