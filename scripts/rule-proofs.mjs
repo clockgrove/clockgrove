@@ -19,11 +19,15 @@ export function contents(files) {
   return files.map((file) => [file, readFileSync(path.join(root, file), "utf8")]);
 }
 
-const toolKey = createHash("sha256")
-  .update(JSON.stringify([process.version, contents(common)]))
-  .digest("hex");
+let toolKey;
 
 export async function prove(module, group, fixtures, check) {
+  // Partial source trees can still exercise the rules, but have no
+  // lockfile to identify the tools whose results would be reused.
+  if (!existsSync(path.join(root, "pnpm-lock.yaml"))) return check();
+  toolKey ??= createHash("sha256")
+    .update(JSON.stringify([process.version, contents(common)]))
+    .digest("hex");
   const rule = path.relative(root, fileURLToPath(module));
   const record = path.join(cache, path.basename(rule) + "-" + group);
   const digest = createHash("sha256")
