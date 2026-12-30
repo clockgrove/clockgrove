@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 3.9
 // test-claim: Replays and installs independently hashed branch addresses while preserving physical
 //   state and schedule origins
-
 import {
   decodeCanonicalNode,
   decodeForkRequest,

@@ -1,9 +1,9 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 7
 // test-claim: Reading relationships for a chunk and writing the chunk's cognitive events read no more
 //   stored rows after a long history than after a short one, on a branch left idle too. What was perceived of an act since
 //   taken back is not recorded. A quiet decay pass reads no current edges at either population.
-
 import { executeWorldCommand } from "@clockgrove/application";
 import { type CognitiveEventDraft, decodeOpaqueId } from "@clockgrove/contracts";
 import {

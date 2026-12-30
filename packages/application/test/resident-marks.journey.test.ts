@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 1
 // test-claim: Reduced sight tells height. Visible marks and tracks on arrival can explain an earlier sound.
 import { DEFAULT_DEED_POLICY, type ObjectId } from "@clockgrove/contracts";

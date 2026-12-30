@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 2
 // test-claim: Authored damage spills contents, leaves pieces and agrees with examination and repair.
 import { expect, it } from "vitest";

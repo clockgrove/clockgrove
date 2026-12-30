@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 2.3
 // test-claim: The deploy provisions the fixture world and links its test owner with the owner
 //   grants and privacy ceiling once, and leaves them as they are on a redeploy

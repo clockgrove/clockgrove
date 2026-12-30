@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a world
 // test-seconds: 2
 // test-claim: A pack author can distinguish independent clues from a giveaway, a lie and a missing route, even under a search limit.
 import { cp, readFile, writeFile } from "node:fs/promises";

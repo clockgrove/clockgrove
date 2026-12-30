@@ -4,6 +4,7 @@ export interface TierEntry {
   seconds: number;
   claim: string;
   reason?: string;
+  limit?: 30;
 }
 export const root: string;
 export const TIER_LIST: string;

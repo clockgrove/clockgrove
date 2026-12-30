@@ -1,7 +1,7 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 10
 // test-claim: Canonical death dispatch atomically locks actor sessions once
-
 import {
   computePayloadHash,
   encodePartitionState,

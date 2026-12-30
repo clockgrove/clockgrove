@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 40
 // test-claim: A Wickerfold grower a guest asks waters her plot, accepts its trade and declines what her
 //  world refuses her, and answers for no claim that went unheard, with it or past what is said aloud; a muted guest is refused; past the owner's budget or with models off she says

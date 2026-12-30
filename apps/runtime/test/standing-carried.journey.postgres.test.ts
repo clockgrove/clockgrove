@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 10
 // test-claim: A carried heap is divided or offered to a follower on schedule across places and only its worker learns why a job without its heap ended.
 import { advanceDueWork } from "@clockgrove/application";

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 4
 // test-claim: Carrying the only light away leaves the hall as last seen on the visitor's map.
 import { VISITOR_SENSE } from "@clockgrove/application";

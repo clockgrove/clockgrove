@@ -1,11 +1,11 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 10
 // test-claim: Each post-commit rule pass starts from the state the owner's last pass reached, so a
 //   day's passes read that day's events, not the history, and replays when another writer moved the
 //   cursor past that state. A pass over a world without rules keeps following the world, and one goes on
 //   past whatever an undo took back. An undo while a pass works leaves it nothing to record or to run, and
 //   a firing that waited since before the act runs again.
-
 import {
   JOURNAL_EVENT_REGISTRY,
   JournalRangeReader,

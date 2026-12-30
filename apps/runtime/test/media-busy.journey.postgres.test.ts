@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 6
 // test-claim: A full command slot gives ambience and radio callers a retry time and leaves radio collectible as busy and free to retry.
 import { expect, it } from "vitest";

@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 12
 // test-claim: In the fixture world, free-text chat needs a trusted issuer's adult-assurance claim
 //   only while the safety rule is on, watching needs none, and conversations carry the world's AI

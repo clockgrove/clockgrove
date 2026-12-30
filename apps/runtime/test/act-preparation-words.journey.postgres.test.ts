@@ -1,9 +1,9 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 12
 // test-claim: What a visitor says to a judge of personal details, and an act on a branch already
 //   written, make the same one round trip before their place writes them, and a refused one leaves
 //   no judge's call admitted
-
 import { expect, it } from "vitest";
 import { advanceCommand } from "./world-fixture.js";
 import { forkFixtureWorld } from "./world-owner/fork.js";

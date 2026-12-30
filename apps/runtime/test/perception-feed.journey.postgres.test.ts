@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 4
 // test-claim: Visitors see a local drop, hear it through an exit, inspect their room, hear a strike
 //   however late it is delivered and recover missed perceptions over authenticated scene sockets.
-
 import { decodeCanonicalNode } from "@clockgrove/application";
 import {
   CONNECTION_TICKET_ROUTE,

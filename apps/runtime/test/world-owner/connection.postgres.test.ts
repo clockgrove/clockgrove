@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 5.6
 // test-claim: Gives each production owner invocation one connection across canonical reads and
 //   releases it on every exit
-
 import { JournalRouteNotFoundError } from "@clockgrove/application";
 import { decodeOpaqueId, decodePrivacyCeiling } from "@clockgrove/contracts";
 import { withClientTransaction } from "@clockgrove/persistence";

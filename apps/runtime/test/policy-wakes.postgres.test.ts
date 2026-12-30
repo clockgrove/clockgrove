@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 32
 // test-claim: Public policy wakes prove durable Tell and retry effects, three reproduced binding
 //   outcomes, bounded noncommitting shadows and unavailable-model behavior across two native worlds
-
 import { createHash } from "node:crypto";
 import { decodeCanonicalNode } from "@clockgrove/application";
 import {

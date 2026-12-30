@@ -1,4 +1,5 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts an installed package
 // test-seconds: 4
 // test-claim: Living packs validate guest access before build and play under the reported membership.
 import { spawnSync } from "node:child_process";

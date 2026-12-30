@@ -1,9 +1,9 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 12
 // test-claim: On a live world a character's rules answer a visitor's giving, taking, returning, picking
 //   up, putting down and putting away each by its own rule and no other, one who could not see it
 //   answers nothing, and what is remembered is the deeds alone; with no model, and the history replays exactly
-
 import { decodeCanonicalNode } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
 import { advanceCommand } from "./world-fixture.js";

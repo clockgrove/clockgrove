@@ -1,8 +1,8 @@
-// test-tier: 0
+// test-tier: 1 (30s)
+// test-reason: Starts a database
 // test-seconds: 0.3
 // test-claim: Concurrent dispatch claims return disjoint rows, and an expired lease is reclaimed
 //   with the stale attempt unable to settle
-
 import type { DispatchSettlement } from "@clockgrove/application";
 import {
   installAuthorization,
