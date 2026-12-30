@@ -1825,12 +1825,8 @@ async function readCharacterMemory(
            UNION ALL SELECT unnest(actor.subjects), 1
            UNION ALL SELECT 'recent', 2
          ) focus
-         CROSS JOIN LATERAL (
-           SELECT r.event_id, r.actor_sequence
-           FROM clockgrove.resident_recall r
-           WHERE r.tenant_id=$1 AND r.world_id=$2 AND r.timeline_id=$3
-             AND r.actor_id=actor."actorId" AND r.subject=focus.subject
-           ORDER BY r.actor_sequence DESC LIMIT $5
+         CROSS JOIN LATERAL clockgrove.resident_page(
+           $1,$2,$3,actor."actorId",focus.subject,9223372036854775807,$5
          ) candidate
          GROUP BY candidate.event_id, candidate.actor_sequence
        ) recent

@@ -17,6 +17,20 @@ CREATE POLICY resident_recall_reader ON clockgrove.resident_recall FOR SELECT US
     OR (world_id,timeline_id,actor_id) IN (SELECT r.world_id,r.timeline_id,r.actor_id FROM clockgrove.runtime_private_actors() r)));
 GRANT SELECT ON clockgrove.resident_recall TO clockgrove_runtime;
 
+-- Keep this ordered LIMIT separate from join cardinality estimates. A lateral
+-- join directly to the postings can bitmap-scan and sort the whole 'recent' key.
+CREATE FUNCTION clockgrove.resident_page(t text,w text,tl text,who text,topic text,through bigint,n integer)
+RETURNS TABLE(event_id text,actor_sequence bigint)
+LANGUAGE sql STABLE STRICT
+SET search_path TO pg_catalog,clockgrove AS $$
+    SELECT r.event_id,r.actor_sequence FROM clockgrove.resident_recall r
+    WHERE r.tenant_id=t AND r.world_id=w AND r.timeline_id=tl AND r.actor_id=who
+      AND r.subject=topic AND r.actor_sequence<=through
+    ORDER BY r.actor_sequence DESC LIMIT n
+$$;
+REVOKE ALL ON FUNCTION clockgrove.resident_page(text,text,text,text,text,bigint,integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.resident_page(text,text,text,text,text,bigint,integer) TO clockgrove_runtime;
+
 CREATE INDEX cognitive_events_inaccessible ON clockgrove.cognitive_events
   (tenant_id,world_id,timeline_id,actor_id,(payload->>'episodeId'),actor_sequence)
   WHERE event_type='EpisodeAccessibilityChanged' AND payload->>'accessibility'='inaccessible';
@@ -97,12 +111,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog, clockgrove A
       ('space:'||coalesce(v.room,v.space_id),1),
       ('recent',2),('passage',2),('handling',2),('speech',2),('quiet',2)
     ) k(subject,priority)
-    CROSS JOIN LATERAL (
-      SELECT a.event_id FROM clockgrove.resident_recall a
-      WHERE a.tenant_id=t AND a.world_id=s.world_id AND a.timeline_id=s.timeline_id
-        AND a.actor_id=s.actor_id AND a.subject=k.subject AND a.actor_sequence<=s.through_sequence
-      ORDER BY a.actor_sequence DESC LIMIT 512
-    ) r
+    CROSS JOIN LATERAL clockgrove.resident_page(t,s.world_id,s.timeline_id,s.actor_id,
+      k.subject,s.through_sequence,512) r
     GROUP BY r.event_id
   )
   SELECT c.event_id,c.priority,i.actor_sequence, i.search_vector @@ clockgrove.actor_memory_query(q),
