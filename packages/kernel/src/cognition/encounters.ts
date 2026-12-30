@@ -26,6 +26,7 @@ export interface DeedEncounterInput extends Omit<RegardInput, "personId"> {
 
 export interface DeedChoices {
   readonly guard: boolean;
+  readonly canTell?: boolean;
   readonly fetchId?: string;
   readonly words: readonly { readonly kind: "tell" | "warn"; readonly payload: TellPayload }[];
 }
@@ -58,12 +59,12 @@ export function guardingOwners(
  * The caller routes words through ordinary Tell and applies physical checks to guard and fetch.
  */
 export function deedChoices(input: DeedEncounterInput): DeedChoices {
-  const { guard, words, respondents } = encounterResponses(input);
+  const { guard, words, respondents, canTell } = encounterResponses(input);
   const fetchId = respondents?.[0];
-  return { guard, words, ...(fetchId && { fetchId }) };
+  return { guard, words, ...(canTell && { canTell }), ...(fetchId && { fetchId }) };
 }
 
-type Responses = Pick<DeedChoices, "guard" | "words"> & {
+type Responses = Pick<DeedChoices, "guard" | "words" | "canTell"> & {
   /** Absent when no help is needed. An empty list means nobody can answer. */
   readonly respondents?: readonly string[];
 };
@@ -110,7 +111,9 @@ export function encounterResponses(input: DeedEncounterInput, answeredAt?: bigin
   const beliefs: BeliefRevisedPayload[] = [];
   const accounts: BeliefRevisedPayload[] = [];
   let guard = false;
+  let hasPlan = false;
   for (const belief of input.beliefs) {
+    if (belief.plan && belief.provenance.ownerActorId === holderId) hasPlan = true;
     if (!holdsDeed(belief, holderId)) {
       const owner = belief.provenance.ownerActorId;
       if (input.away.has(owner) && holdsDeed(belief, owner)) accounts.push(belief);
@@ -182,6 +185,10 @@ export function encounterResponses(input: DeedEncounterInput, answeredAt?: bigin
     }
   }
   return {
+    ...(hasPlan &&
+      tell &&
+      listenerId !== undefined &&
+      listenerId !== holderId && { canTell: true }),
     guard: choices.includes("guard") && guard,
     ...(fetch && { respondents: willing(input, incoming, accounts) }),
     words,

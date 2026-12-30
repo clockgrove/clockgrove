@@ -61,6 +61,7 @@ import {
   type ProvisionWorldRequest,
   placeMessageCommandId,
   placeSpeedPercent,
+  planQuestion,
   promptCommunicationStyle,
   promptDisclosure,
   type RuleFiringCommand,
@@ -328,7 +329,7 @@ import {
 } from "./qualification-services.js";
 import { REPLY_JUDGE } from "./reply-claims.js";
 import { runningTalkStep, storeTalkSource } from "./rerun-source.js";
-import { readTalkRegard } from "./resident-regard.js";
+import { readPlanAnswer, readTalkRegard } from "./resident-regard.js";
 import { ownerObjectName, runtimeRouteName } from "./routing.js";
 import type { RulePassState, RulePassTarget } from "./rule-firings.js";
 import { type SceneAuthorityFacts, sceneAuthorityFacts } from "./scene-audience.js";
@@ -6389,7 +6390,9 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
       authoredResponse: async (participant, fiber, input) => {
         const heard = stancesInPrompt(input.prompt);
         const scripted = this.scriptedAnswer(input.prompt);
-        if (heard === undefined && scripted === undefined) return undefined;
+        const question =
+          spokenTurn(fiber) && input.referral === undefined ? planQuestion(input.input) : undefined;
+        if (heard === undefined && scripted === undefined && !question) return undefined;
         const regard =
           input.referral === undefined
             ? await this.talkRegard(participant, spokenTurn(fiber), fiber.scope, fiber.actorId)
@@ -6404,6 +6407,20 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
             : undefined;
         if (heard !== undefined && held === undefined)
           return this.stanceResponse(participant, fiber, heard, input.referral);
+        if (question && held === undefined && scripted === undefined) {
+          const context = this.#talkContexts.get(participant);
+          if (!context) return undefined;
+          return withActorCapabilityClient(this.environment, (client) =>
+            readPlanAnswer(
+              client,
+              context,
+              fiber.scope as RuntimeScope,
+              actorId,
+              question,
+              input.prompt,
+            ),
+          );
+        }
         const text = held ?? scripted;
         if (text === undefined) return undefined;
         return {

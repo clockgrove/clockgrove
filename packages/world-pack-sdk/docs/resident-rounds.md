@@ -45,6 +45,18 @@ A gift the recipient keeps or a permanently banked deposit cannot also supply a
 round or a required light. A way requiring a burning thing needs a portable light.
 Keep fuel replenishment outside the danger spaces in `playerNeeds.dangers`.
 
+## Attending a plan
+
+Set `attendAtConfidence` to an integer from 1 to 10000 in basis points. For
+example, `7500` lets a free resident interrupt the round for a plan they
+believe with at least 75% confidence. Without this field the round ignores plans.
+The resident follows the earliest qualifying plan, breaking ties by belief id.
+Each interval they take one exit along the shortest open way or wait if
+blocked or already there. They keep their place in the round through the
+planned instant. After that, or when the plan is cancelled or confidence
+falls below the threshold, they walk back and resume the pending step.
+Existing commitments take priority.
+
 ## Striking someone
 
 With `playerNeeds.harmSteps.blow`, a step such as

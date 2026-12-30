@@ -21,6 +21,7 @@ import {
   type GuessRule,
   type GuessTerm,
   type ObjectId,
+  type PlanClaim,
   type SimTimeMs,
 } from "@clockgrove/contracts";
 import {
@@ -316,7 +317,7 @@ export function beliefRevisionDraft(
   ownerActorId: string,
   held: Pick<
     BeliefRevisedPayload,
-    "proposition" | "deed" | "confidence" | "status" | "evidence"
+    "proposition" | "deed" | "plan" | "confidence" | "status" | "evidence"
   > & {
     /** Whether its holder was told it, or what it guessed it from; otherwise it saw it. */
     readonly testimony?: boolean;
@@ -346,6 +347,7 @@ export function beliefRevisionDraft(
     },
     proposition: held.proposition,
     ...(held.deed === undefined ? {} : { deed: held.deed }),
+    ...(held.plan === undefined ? {} : { plan: held.plan }),
     ...(held.guess === undefined ? {} : { guess: held.guess }),
     confidence: held.confidence,
     status: held.status,
@@ -380,10 +382,63 @@ export interface BeliefEvidenceInput {
   readonly testimonyConfidence?: number;
 }
 
+/** All reports of an appointment revise the same belief, even when its status changes. */
+export function planIdOf({ who, what, placeId, at }: PlanClaim): string {
+  return `plan:${sha256Hex(canonicalBytes([who, what, placeId, at]))}`;
+}
+
+/** An invitation concerns the future. A cancellation may still be news after the date. */
+export function planReportTimely(plan: PlanClaim, now: bigint): boolean {
+  return plan.status === "planned"
+    ? BigInt(plan.at) > now
+    : plan.status === "cancelled" || BigInt(plan.at) <= now;
+}
+
+/** Encounter previews and the belief fold must agree about which reports add evidence. */
+export function learnPlan(
+  previous: { status: PlanClaim["status"]; confidence: number } | undefined,
+  status: PlanClaim["status"],
+  testimony: number,
+  trust: number,
+  speakerConfidence?: number,
+) {
+  const confidence = Math.floor(
+    (Math.min(testimony, speakerConfidence ?? testimony) * trust) / 10000,
+  );
+  if (!confidence) return;
+  if (!previous) return { status, confidence };
+  // A later invitation cannot reopen a closed appointment.
+  if (previous.status === status ? previous.confidence < confidence : previous.status === "planned")
+    return { status, confidence };
+  return undefined;
+}
+
+/** Whether the speaker still holds this report and can pass it on now. */
+export function holdsPlan(
+  belief: BeliefRevisedPayload,
+  speakerId: string,
+  plan: PlanClaim,
+  now: bigint,
+): boolean {
+  return (
+    belief.provenance.ownerActorId === speakerId &&
+    belief.proposition.object === speakerId &&
+    belief.proposition.relation === "plan" &&
+    belief.plan?.status === plan.status &&
+    belief.proposition.subject === planIdOf(plan) &&
+    planIdOf(belief.plan) === belief.proposition.subject &&
+    belief.confidence > 0 &&
+    !isContradicted(belief) &&
+    belief.status !== "superseded" &&
+    BigInt(belief.simulationTime) <= now &&
+    planReportTimely(plan, now)
+  );
+}
+
 /** The belief of `ownerActorId` a claim or evidence bears on. */
 export function propositionOf(
   claim: Pick<BeliefEvidenceInput, "subject" | "placeId"> & {
-    readonly relation: BeliefRelation | DeedKind;
+    readonly relation: BeliefRelation | DeedKind | "plan";
   },
   ownerActorId: string,
 ): BeliefProposition {
@@ -653,7 +708,7 @@ export function learnedCognition(
       );
     }
     for (const belief of latest.values()) {
-      if (belief.deed !== undefined) continue;
+      if (belief.deed !== undefined || belief.plan !== undefined) continue;
       const lost = taken.get(belief.proposition.subject);
       const placed = belief.proposition.relation === "is-at";
       if (lost !== undefined && !(placed ? learnedSince(belief, lost.belief) : lost.met)) continue;

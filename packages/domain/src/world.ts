@@ -7,6 +7,7 @@ import type {
   DeedKind,
   ObjectId,
   PartitionId,
+  PlanClaim,
   PolicyVersionSet,
   SimTimeMs,
   SpaceId,
@@ -329,9 +330,10 @@ export type CoreWorldEvent = WorldEventScope &
               payload: Readonly<{
                 recipientId: string;
                 subjectId: string;
-                relation: BeliefRelation | DeedKind;
+                relation: BeliefRelation | DeedKind | "plan";
                 /** What the speaker says of the deed `subjectId`, for a kind of deed. */
                 deed?: DeedClaim;
+                plan?: PlanClaim;
                 /** Exactly with `is-at`: where the subject is said to be. */
                 placeId?: string;
               }>;
