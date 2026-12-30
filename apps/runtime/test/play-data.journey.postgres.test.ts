@@ -10,19 +10,13 @@ const cart = "beacon.chest";
 const load = "beacon.glass";
 const left = {
   objectId: "beacon.axe-01",
-  ground: 3,
-  cover: 1,
-  tiredness: 2,
-  supplies: 4,
-  orders: "hold",
+  orders: [{ id: "hold", force: 5, protection: 2, ground: 0, cover: 0, tiredness: 0, supplies: 0 }],
 };
 const right = {
   objectId: "beacon.hammer",
-  ground: 0,
-  cover: 0,
-  tiredness: 1,
-  supplies: 2,
-  orders: "charge",
+  orders: [
+    { id: "charge", force: 6, protection: 0, ground: 0, cover: 0, tiredness: 0, supplies: 0 },
+  ],
 };
 const gameId = "game-1";
 it("lists and commits plain acts in an app and a text program with models off", {
