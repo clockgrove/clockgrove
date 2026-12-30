@@ -261,9 +261,9 @@ export const movingFamily: VisitorFamily<"moving"> = {
       );
     };
   },
-  offers: offersFrom(({ exits, policy, state, things, spaceId }) => {
+  offers: offersFrom(({ exits, policy, state, perceived, spaceId }) => {
     const ways = policy.spaces.find((room) => room.id === spaceId)?.exits;
-    const blocked = burnedExitRequirements(state, ways ?? [], things);
+    const blocked = burnedExitRequirements(state, ways ?? [], perceived);
     return [
       ...exits
         .filter(({ name }) => !blocked.has(name))
