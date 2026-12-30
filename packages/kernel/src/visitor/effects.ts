@@ -85,7 +85,7 @@ function settle(
     condition: {
       ...condition,
       mark,
-      ...(broken ? { broken: true } : {}),
+      ...(broken ? { broken: true, ...(previous && { was: previous }) } : {}),
       ...(eventId && { damageEventId: eventId }),
     },
   };

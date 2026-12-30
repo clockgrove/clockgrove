@@ -148,7 +148,7 @@ function burnAway(state: WorldState, changes: readonly ElementChange[]) {
     const id = change.objectId;
     const fuel = findEntity(entities, id);
     if (!fuel) continue;
-    const { burning: _, useCondition, ...ash } = updates.get(id) ?? fuel;
+    const { burning: _, ...ash } = updates.get(id) ?? fuel;
     updates.set(id, ash);
     let root = fuel;
     while (root.containment?.containerId)

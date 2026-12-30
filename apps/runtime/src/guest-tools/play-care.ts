@@ -33,10 +33,16 @@ export function defineCare() {
   });
   for (const kind of targeted) {
     definePlayedAct(kind, {
-      properties: kind === "observe" || kind === "treat" ? { personaId: text } : { objectId: text },
-      optional: [],
-      run: (shared, { token, ...fields }) =>
-        shared.act(String(token), "care", { action: { kind, ...fields } }),
+      properties: {
+        ...(kind === "observe" || kind === "treat" ? { personaId: text } : { objectId: text }),
+        ...((kind === "eat" || kind === "drink") && { confirm: text }),
+      },
+      optional: kind === "eat" || kind === "drink" ? ["confirm"] : [],
+      run: (shared, { token, confirm, ...fields }) =>
+        shared.act(String(token), "care", {
+          action: { kind, ...fields },
+          ...(confirm !== undefined && { confirmCommandId: confirm }),
+        }),
     });
   }
   definePlayedAct("rest", {

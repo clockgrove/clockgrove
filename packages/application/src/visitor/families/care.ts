@@ -294,7 +294,7 @@ export const careFamily: VisitorFamily<"care"> = {
       return;
     const confirmation = confirmationOf(payload);
     if (
-      (confirmation && care.kind !== "fatal" && care.kind !== "lasting") ||
+      (confirmation && !["fatal", "lasting", "eat", "drink"].includes(care.kind)) ||
       !holdsOnly(payload, "action", ...Object.keys(confirmation ?? {}))
     )
       return;
@@ -453,6 +453,12 @@ export const careFamily: VisitorFamily<"care"> = {
       return lasting.warn(
         "This will leave you with a lasting injury that treatment cannot heal. Continue?",
       );
+    if (result.ok && (care.kind === "eat" || care.kind === "drink")) {
+      const last = confirming(act, { care }, confirmCommandId !== undefined).usingUp([
+        { objectId: care.objectId, quantity: 1 },
+      ]);
+      if (last) return last;
+    }
     let warning: string | undefined;
     if (!result.ok) {
       if (result.code === "not-yours" || result.code === "unusable") return refused(result);

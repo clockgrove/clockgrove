@@ -142,6 +142,33 @@ it("resolves fire and flood by sense, range and access at the exposure revision"
   expect(elementImpressions(state, undefined, "log", { ...adjacent, spaceId: "marsh" }).size).toBe(
     0,
   );
+  const cues = (at: typeof state, rules: typeof policy | undefined, room: string, lid = true) => {
+    const kind = { id: "fixture.object", mobility: "world", container: { open: lid } } as const;
+    const mobility = { acceptsGifts: [], bindings: [], archetypes: [kind] };
+    const senses = ["sight", "smell", "hearing"] as const;
+    const listener = { ...visitor, spaceId: room, senses, map: { ...map, mobility } };
+    return elementImpressions(at, rules, [], listener).get(visitor.observerId)?.fireCues;
+  };
+  const containment = { kind: "object", capacity: 1 } as const;
+  const inside = { ...containment, containerId: "chest" as never };
+  const boxed = createWorldState({
+    ...state,
+    entities: [
+      ...state.entities.map((e) => (e.objectId === "log" ? { ...e, containment: inside } : e)),
+      mover("chest", [0n, 0n], { containment }),
+    ],
+  });
+  const all = [{ cue: "firelight" }, { cue: "smoke" }, { cue: "crackling" }];
+  const south = all.map((cue) => ({ ...cue, exit: "south" }));
+  for (const rules of [undefined, policy]) {
+    for (const at of [state, boxed])
+      expect([cues(at, rules, "zone"), cues(at, rules, "hall")]).toEqual([all, south]);
+    expect(cues(boxed, rules, "zone", false)).toEqual(all.slice(1));
+    expect(cues(boxed, rules, "hall", false)).toEqual(south.slice(1));
+  }
+  const occlusions = [{ observerId: visitor.observerId, modality: "smell" }];
+  const blocked = { ...policy, policy: { ...policy.policy, occlusions } };
+  expect(cues(state, blocked, "hall")).toEqual([south[0], south[2]]);
   const wet = createWorldState({
     ...start,
     elements: initialWorldElements(

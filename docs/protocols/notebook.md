@@ -82,10 +82,26 @@ has `thing`, `how` and `to`. As known, it gives `from`, the initiating event
 `cause`, `act`, `by`, `target` and `tool`, the `pieces` and `spilled` contents,
 the material `used` and any distinct thing `made`. A fall gives the failed
 support in `after`, the landing room in `place` and a remaining support in `on`.
+What burned gives the ash in `left` when its mass is known.
+
+Everything else that changes a thing is there too, whoever or whatever did it.
+`from` and `to` are then short words of that aspect, never what the thing `shows`:
+
+| `how` | `from` and `to` |
+| --- | --- |
+| `wetness`, `heat` | `dry`, `soaked`; `cold`, `warm`, `frozen` |
+| `contents` | How much of what: `3 oil`, `none` |
+| `light` | `lit`, `out`. The `act` is `out of fuel` when nothing is left to burn |
+| `fastening` | `fastened`, `open`, `broken`, `closed`, `barred`, `unbarred` |
+| `used-up` | `whole`, `used up` |
+
+A resident's act names the resident in `by`. An exact id, or a handle a look issued
+because names clash, means that one thing alone. A name means every thing called so.
 A thing query follows pieces and failed supports back to their causes.
 
 Players read their own acts and what they could make out. An anonymous sound
-identifies nothing. Where later evidence shows a gap, the thing account gives
+identifies nothing. They see what is soaked, frozen or burning, but feel dampness and
+warmth only in what they hold, where they also count exactly. Where later evidence shows a gap, the thing account gives
 only `{kind: "missed"}`. It ends with `shows`, the last known condition, when known.
 Nothing flags further unseen changes. The private world's starter reads the
 complete damage record. A personal claim includes the thing's material ancestry.

@@ -154,7 +154,18 @@ const details = [
   "cause",
   "act",
   "target",
+  /** What a fire left of it. */
+  "left",
 ] as const;
+/** The `how` of a change that is not one of condition: its `to` is never what the thing `shows`. */
+export const NOTEBOOK_ASPECTS: readonly string[] = [
+  "wetness",
+  "heat",
+  "contents",
+  "light",
+  "fastening",
+  "used-up",
+];
 const groups = ["pieces", "spilled"] as const;
 export type NotebookChange =
   | { readonly kind: "missed" }

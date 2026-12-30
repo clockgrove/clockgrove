@@ -372,3 +372,12 @@ export function mostApart(
   // The most `n` for which ceil((mass - n * each) / 4) + n * each is no more than `free`.
   return Math.min(rest, Math.floor((4 * free - whole.mass) / (3 * each)));
 }
+
+/** Whether taking `quantity` leaves nothing of a thing. A vessel is still there when empty. */
+export function usesUp(
+  { entities }: Pick<MobilityState["state"], "entities">,
+  { objectId, quantity }: { readonly objectId: string; readonly quantity: number },
+) {
+  const resource = entities.find((entity) => entity.objectId === objectId)?.resource;
+  return resource?.quantity === quantity && resource.capacity === undefined;
+}

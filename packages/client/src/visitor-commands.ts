@@ -476,7 +476,8 @@ type OrdinaryAct =
         | { kind: "light" | "extinguish"; target: string }
         | { kind: "listen" | "touch" | "smell" | "taste" };
     }
-  | { kind: "fasten" | "unfasten"; target: string }
+  | { kind: "fasten"; target: string; word?: string }
+  | { kind: "unfasten"; target: string }
   | { kind: "force"; target: string; toolId?: string }
   | { kind: "bar"; confirmCommandId?: string; objectId: string; targetId: string }
   | { kind: "brace"; confirmCommandId?: string; objectId: string; exit: string }
