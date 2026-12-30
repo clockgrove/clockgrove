@@ -95,6 +95,8 @@ jobs:
     timeout-minutes: 20
     env:
       TURBO_FORCE: "true"
+      # The checkout has no origin/main to compare the database's upgrades with.
+      CONTRACT_BASE_COMMIT: ${{ inputs.commit || github.sha }}
       CLOCKGROVE_TEST_TIMINGS_LANE: share-${{ matrix.share }}
     steps:
       # The CPU model tells a slow host draw from a regression in `Run tier 1`'s time (issue 1191).

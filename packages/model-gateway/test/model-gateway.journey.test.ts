@@ -240,7 +240,7 @@ describe("model gateway through the AI SDK adapter", () => {
       outputTokens: 9,
       reasoningTokens: 4,
       calls: 1,
-      costMicrousd: 360, // 45 × 4 + 9 × 20
+      costMicrousd: 251, // 10 × 4 + 30 × 0.20 + 5 × 5 + 9 × 20
     });
     // Over two attempts: the primary reached its provider and timed out before first bytes without
     // reporting usage, so every token total is unknown, never the fallback's alone.
@@ -295,7 +295,7 @@ describe("model gateway through the AI SDK adapter", () => {
         outputTokens: 2,
         reasoningTokens: null,
         calls: 1,
-        costMicrousd: 56,
+        costMicrousd: 52,
       },
     ]);
   });
