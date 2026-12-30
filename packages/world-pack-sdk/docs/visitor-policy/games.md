@@ -32,7 +32,8 @@ An optional `games` list declares up to 16 [games](../../../domain/docs/games.md
   Omit it for no individual assignments. With a player start, set `allocation` by
   `choice`, `order` or `seeded`, give between `players.min` and `players.max` entries in
   `initial`, and set `late` to reserve starts or refuse late entry.
-- `actRules` lists 1 to 128 conditions checked before acts. Omit it for no extra
+- `actRules` lists 1 to 128 rules checked before acts. Their conditions share the
+  game’s limit of 128 with points and endings. Omit it for no extra
   restrictions. Each rule has a distinct `id`, an `act` and a condition `when`.
   A turn act, `lay` or `draw-card` must pass every matching rule. A [card rule](holdings.md)
   can name a `pile`. The first failure refuses the act with `game-rule` and the rule id.
