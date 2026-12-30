@@ -27,16 +27,17 @@ function checkHost() {
   // The preceding tsc in the package check already checked these sources with
   // strict inference and the same Node 24 types. Other packages use Node 26.
   const covered = new Set(snapshot.getProject(packageConfig).program.getSourceFileNames());
-  const remaining = files.filter((file) => isTypeScript(file) && !covered.has(file));
+  const uncovered = files.filter((file) => !covered.has(file));
   const stamp = `${cache}/success`;
-  const key = fingerprint(files, host.compilerOptions, remaining);
+  const key = fingerprint(files, host.compilerOptions, uncovered);
   if (existsSync(stamp) && readFileSync(stamp, "utf8") === key) return;
 
   // Asking for all diagnostics here would check the engine with implicit any
   // allowed, changing inference (for example, empty arrays become never[]).
-  for (const file of files) {
+  for (const file of uncovered) {
     if (/\.[cm]?jsx?$/u.test(file)) checkFile(host.program, file);
   }
+  const remaining = uncovered.filter(isTypeScript);
   if (remaining.length) {
     // Keep JS out of the strict program. Engine imports of untyped JS rely
     // on the same missing-declaration diagnostics as their owning packages.
@@ -77,10 +78,10 @@ function checkFile(program, file) {
 
 // Turbo also invalidates the package for tests and unrelated transit changes.
 // Resolve afresh so additions, removals and changes of import target count.
-function fingerprint(files, options, remaining) {
+function fingerprint(files, options, uncovered) {
   const relative = (file) => path.relative(".", file);
   const hash = createHash("sha256").update(
-    JSON.stringify([options, remaining.map(relative)], (_, value) =>
+    JSON.stringify([options, uncovered.map(relative)], (_, value) =>
       typeof value === "string" && path.isAbsolute(value) ? relative(value) : value,
     ),
   );
