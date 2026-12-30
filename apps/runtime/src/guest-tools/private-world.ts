@@ -241,17 +241,26 @@ defineSharedTool<{
           ...(follow !== undefined && { follow }),
         }),
       };
-    const outcome = await command(token, scope, "leave", permanent ? { permanent } : {}).catch(
-      (error: unknown) => {
-        if (error instanceof SharedRefusal) return error;
-        throw error;
-      },
-    );
+    const leaveId = context.beforeLeave ? crypto.randomUUID() : undefined;
+    if (leaveId) await context.beforeLeave?.(token, leaveId);
+    const outcome = await command(
+      token,
+      scope,
+      "leave",
+      permanent ? { permanent } : {},
+      undefined,
+      undefined,
+      undefined,
+      { attempt: 1, leaveId },
+    ).catch((error: unknown) => {
+      if (error instanceof SharedRefusal) return error;
+      throw error;
+    });
     // Someone who only watches has no body to take out, so no act does it.
     if (
       (outcome instanceof SharedRefusal || outcome.status === "refused") &&
-      (await ask("/v1/runtime/private-worlds/leave", token, { version: 1, ...scope })).status ===
-        200
+      (await ask("/v1/runtime/private-worlds/leave", token, { version: 1, ...scope, leaveId }))
+        .status === 200
     )
       return {
         stoppedWatching: true,

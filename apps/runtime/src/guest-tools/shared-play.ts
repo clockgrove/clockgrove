@@ -515,7 +515,9 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     listener?: string,
     ticket?: string,
     claim?: Claim,
-    outran: { readonly attempt: number; readonly replaces?: string } = { attempt: 1 },
+    outran: { readonly attempt: number; readonly replaces?: string; readonly leaveId?: string } = {
+      attempt: 1,
+    },
   ): Promise<Fields> {
     const type = `visitor.${kind}`;
     const revised = guestCommands.get(type)?.partitionRevision === true;
@@ -527,7 +529,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       scope,
       revised ? {} : { revision: false },
     );
-    const commandId = crypto.randomUUID();
+    const commandId = outran.leaveId ?? crypto.randomUUID();
     const { tenantId, worldId, timelineId } = scope;
     const personaId = context.personaId;
     const bytes = JSON.stringify({
@@ -561,6 +563,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     if (outcome.code === "world_command_conflict" && outran.attempt < COMMAND_ATTEMPTS)
       return command(token, scope, kind, payload, listener, ticket, claim, {
         attempt: outran.attempt + 1,
+        leaveId: outran.leaveId,
         // Of withheld text only a marker was kept, which gives way by itself.
         ...(!withheldBytes(claimed.bytes) && { replaces: claimed.bytes }),
       });
@@ -1243,6 +1246,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               };
             }
 
+            let leaveId: string | undefined;
             const attach = async (token: unknown, answer?: Fields) => {
               if (
                 report === undefined ||
@@ -1254,7 +1258,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
                 const scope = await context.shared.authorizedScope(token);
                 const outcome = message(answer?.outcome);
                 const commandId =
-                  outcome && (receiptId(outcome) ?? answer?.refusalId ?? outcome.id);
+                  leaveId ?? (outcome && (receiptId(outcome) ?? answer?.refusalId ?? outcome.id));
                 await context.shared.required("runtime", REPORT_ROUTE, token, {
                   scope,
                   operation: name,
@@ -1285,12 +1289,19 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               typeof given.guest === "string";
             const clip =
               name === "play_look" && typeof given.clip === "string" ? given.clip : undefined;
+            // A permanent departure or an ended watch can revoke access during invoke.
+            const beforeLeave = async (token: string, commandId: string) => {
+              leaveId = commandId;
+              await attach(token, { outcome: { status: "departing" } });
+            };
             const { answered, fresh } = await invoke(
-              namedGuest
-                ? { ...context, reportFor: attach }
-                : makes
-                  ? { ...context, presents }
-                  : context,
+              report !== undefined && (name === "play_leave" || name === "shared_leave")
+                ? { ...context, beforeLeave }
+                : namedGuest
+                  ? { ...context, reportFor: attach }
+                  : makes
+                    ? { ...context, presents }
+                    : context,
               given,
             ).catch(async (error: unknown) => {
               if (!namedGuest && report !== undefined)
@@ -1304,7 +1315,11 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
                 );
               throw error;
             });
-            if (!namedGuest && report !== undefined)
+            if (
+              !namedGuest &&
+              report !== undefined &&
+              !(leaveId && message(answered.outcome)?.status === "committed")
+            )
               await attach(entering ? (answered.token ?? given.token) : given.token, answered);
             const passed = await withPassage(context, String(given.token), answered);
             // Whoever goes to another place played nothing.

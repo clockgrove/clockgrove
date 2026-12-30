@@ -49,3 +49,19 @@ END;
 $$;
 REVOKE ALL ON FUNCTION clockgrove.append_living_calls(text,text,text,text,uuid,uuid,jsonb,jsonb,jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.append_living_calls(text,text,text,text,uuid,uuid,jsonb,jsonb,jsonb) TO clockgrove_runtime;
+
+-- A watcher has no command receipt. A refusal can also precede command admission.
+-- Finish only the caller's pending leave, without exposing or replacing its calls.
+CREATE FUNCTION clockgrove.finish_living_leave(w text, tl text, s text, persona text, cmd text, outcome text, refusal text)
+RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  UPDATE clockgrove.living_reports
+    SET receipt = receipt || jsonb_strip_nulls(jsonb_build_object('status',outcome,'code',refusal))
+    WHERE clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())
+      AND (tenant_id,world_id,timeline_id,space_id,principal_id,persona_id)
+        = (clockgrove.runtime_tenant_id(),w,tl,s,clockgrove.runtime_principal_id(),persona)
+      AND operation IN ('play_leave','shared_leave')
+      AND receipt->>'status'='departing' AND receipt->>'commandId'=cmd
+      AND outcome IN ('committed','refused','pending');
+$$;
+REVOKE ALL ON FUNCTION clockgrove.finish_living_leave(text,text,text,text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.finish_living_leave(text,text,text,text,text,text,text) TO clockgrove_runtime;

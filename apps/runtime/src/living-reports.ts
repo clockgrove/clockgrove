@@ -135,7 +135,19 @@ export async function storeLivingReport(
           words !== undefined,
         ],
       );
-      if (!inserted.rows.length) return false;
+      if (!inserted.rows.length) {
+        if (act.act === "leave" && act.commandId && act.status && act.status !== "departing")
+          await client.query("SELECT clockgrove.finish_living_leave($1,$2,$3,$4,$5,$6,$7)", [
+            worldId,
+            timelineId,
+            spaceId,
+            context.personaId,
+            act.commandId,
+            act.status,
+            act.code ?? null,
+          ]);
+        return false;
+      }
       // Reserve the text slot even for absent words so a retry cannot add them later.
       await client.query(
         `INSERT INTO clockgrove.living_report_words
@@ -165,7 +177,7 @@ export async function reportedPage(
  SELECT r.position::text AS position, r.report_id AS "reportId", r.persona_id AS "personaId",
         r.operation,r.receipt, floor(extract(epoch FROM r.recorded_at)*1000)::bigint::text AS stamp,
         CASE WHEN r.has_words THEN coalesce(w.words,'redacted') END AS words, w.inputs,
-        c.command_id AS "linkedId", c.result#>>'{projectionDelta,refusal,rule}' AS rule,
+        c.status AS "commandStatus", c.command_id AS "linkedId", c.result#>>'{projectionDelta,refusal,rule}' AS rule,
         c.result#>>'{projectionDelta,refusal,code}' AS refusal,
         c.result#>'{value,endings}' @> '[{"result":"win"}]'::jsonb AS won,
         journal.points, journal.position AS "journalPosition"
@@ -213,6 +225,7 @@ export async function reportedPage(
     receipt: unknown;
     words: string | null;
     inputs: Record<number, string> | null;
+    commandStatus: string | null;
     linkedId: string | null;
     rule: string | null;
     refusal: string | null;
@@ -230,6 +243,7 @@ export async function reportedPage(
           position,
           inputs,
           linkedId,
+          commandStatus,
           rule,
           refusal,
           won,
@@ -239,7 +253,14 @@ export async function reportedPage(
         }) => {
           const base = { ...entry, recordedAtMs: Number(stamp) };
           if (entry.operation === "carried-on") return { ...base, reportedBy: "runtime" };
-          const { commandId: _id, status, code, modelCalls, ...report } = stored.parse(data);
+          const {
+            commandId: _id,
+            status: recorded,
+            code,
+            modelCalls,
+            ...report
+          } = stored.parse(data);
+          const status = recorded === "departing" ? (commandStatus ?? "pending") : recorded;
           return {
             ...base,
             ...report,

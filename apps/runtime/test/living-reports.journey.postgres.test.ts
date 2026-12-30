@@ -502,10 +502,50 @@ it("reports entry, play and shared tools, appends once, and isolates watcher and
   ).toBe("0");
 
   const privateId = home.value.world.worldId;
+  const exit = { ...report(), modelCalls: [call] };
+  const invited = await play.invite(home.value.token);
+  if (!invited.ok) throw new Error(invited.reason);
+  const friend = await play.join({ invitation: invited.value.invitation });
+  if (!friend.ok) throw new Error(friend.reason);
+  expect(await play.leave(friend.value.token, { permanent: true, report: exit })).toMatchObject({
+    value: { outcome: { status: "committed" } },
+  });
+  expect(
+    (
+      await sql(`SELECT c.status FROM clockgrove.living_reports r
+    JOIN clockgrove.command_receipts c ON c.command_id=r.receipt->>'commandId'
+    JOIN clockgrove.journal_events e ON e.command_id=c.command_id
+    WHERE r.report_id='${exit.reportId}' AND r.operation='play_leave' AND r.world_id='${privateId}'
+    LIMIT 1`)
+    ).trim(),
+  ).toBe("committed");
+  expect(
+    await play.appendCalls(friend.value.token, { ...batch, reportId: exit.reportId }),
+  ).toMatchObject({ ok: false });
+  const stopped = report();
+  await play.callTool("shared_leave", { token: watcher.value.token }, stopped);
+  expect(
+    (
+      await sql(
+        `SELECT receipt->>'status' FROM clockgrove.living_reports WHERE report_id='${stopped.reportId}'`,
+      )
+    ).trim(),
+  ).toBe("committed");
+  const refusedExit = report();
+  expect(
+    await play.leave(home.value.token, { permanent: true, report: refusedExit }),
+  ).toMatchObject({ value: { outcome: { status: "refused" } } });
+  expect(
+    (
+      await sql(
+        `SELECT receipt->>'status' FROM clockgrove.living_reports WHERE report_id='${refusedExit.reportId}' AND receipt ? 'code'`,
+      )
+    ).trim(),
+  ).toBe("refused");
   const worlds = await post("/v1/runtime/private-worlds/inspect", scope, world.owner.credential);
   expect(await worlds.json()).toMatchObject({
     worlds: [
-      { cost: { knownCostMicrousd: 36, clientReports: { calls: 3, knownCostMicrousd: 36 } } },
+      { cost: { knownCostMicrousd: 48, clientReports: { calls: 4, knownCostMicrousd: 48 } } },
     ],
   });
   const textRows = async () =>
