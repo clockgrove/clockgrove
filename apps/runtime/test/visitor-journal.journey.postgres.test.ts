@@ -796,7 +796,12 @@ it("journals the return of a sound when a physical command covers a loose flame"
       async (source) => {
         await editVisitorPolicy(source, (policy) => ({
           ...policy,
-          mobility: { ...policy.mobility, lids: [{ objectId: "beacon.chest", open: false }] },
+          mobility: {
+            ...policy.mobility,
+            archetypes: policy.mobility!.archetypes.map((kind) =>
+              kind.id === "beacon.chest-kind" ? { ...kind, container: { open: false } } : kind,
+            ),
+          },
         }));
       },
     );
