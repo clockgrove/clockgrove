@@ -63,7 +63,13 @@ it("sorts each material once with the author's model and leaves the rest alone, 
     vi.stubEnv("MATERIAL_SORT_URL", "https://model.example/sort");
     // The author sealed one already: the build asks about the other two, once each.
     const moss = { material: "woodland moss", status: "sealed", class: "tinder" };
-    await write({ facts, elementClasses: [moss] });
+    // Sealed tinder and the model's wood proposal change the lighthouse seed projection.
+    await write({
+      facts,
+      elementClasses: [moss],
+      expectedSeedProjectionHash:
+        "4b9273060d9de40d7ffcece72504095095207c7136b4155b88a04c330c0d5758",
+    });
     const sorted = await build();
     expect(asked.map(({ material }) => material)).toEqual(["ironwood", "spun starlight"]);
     expect(asked[0]!.classes.map(({ name }) => name)).toEqual([
