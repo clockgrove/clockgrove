@@ -23,9 +23,9 @@ it("opens each rain change only after the rule pass settles", async () => {
         payload: { schemaVersion: 2, rainIntensity: 3000 },
       });
       expect(rain.status, JSON.stringify(rain.body)).toBe(200);
-      const changes = async (): Promise<{ position: string; head: string }[]> =>
+      const changes = async (): Promise<{ position: string; head: string; time: string }[]> =>
         JSON.parse(
-          await owner.sql(`SELECT jsonb_agg(jsonb_build_object('position', e.journal_position::text,
+          await owner.sql(`SELECT jsonb_agg(jsonb_build_object('position', e.journal_position::text,'time',e.simulation_time::text,
           'head', (SELECT max(partition_sequence)::text FROM clockgrove.events a
             WHERE a.timeline_id=e.timeline_id AND a.partition_id=e.partition_id AND a.transaction_id=e.transaction_id))
           ORDER BY e.journal_position) FROM clockgrove.events e
@@ -47,7 +47,7 @@ it("opens each rain change only after the rule pass settles", async () => {
       await withClient(owner.fixture.environment, (client) => settleAuthoringRules(owner, client));
       const settled = await changes();
       expect(settled).toHaveLength(5);
-      for (const [depth, { position, head }] of settled.entries()) {
+      for (const [depth, { position, head, time }] of settled.entries()) {
         const response = await open("rain-" + position, position);
         expect(response.status, JSON.stringify(response.body)).toBe(200);
         const copy = decodeBrowserScope(response.body);
@@ -60,7 +60,7 @@ it("opens each rain change only after the rule pass settles", async () => {
         expect(place.headSequence).toBe(head);
         expect(manifest.ruleBaseline?.incomplete).toEqual([]);
         expect(manifest.ruleBaseline?.carry[place.partitionId]?.depth).toEqual(
-          depth === 0 ? undefined : encodeCanonicalNode({ at: 0n, depth }),
+          depth === 0 ? undefined : encodeCanonicalNode({ at: BigInt(time), depth }),
         );
       }
     },

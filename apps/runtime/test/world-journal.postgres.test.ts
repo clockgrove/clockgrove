@@ -74,6 +74,14 @@ it("pages both places through MCP and HTTP under each membership", async ({ onTe
         );
         expect(advanced).toMatchObject({ status: 200 });
       }
+      // Keep a visible event in the upper place after the latest one becomes private.
+      expect(
+        (
+          await owner.submit(advanceCommand(owner.world, "advance-upper-again", 240_000n, null), {
+            spaceId: upper,
+          })
+        ).status,
+      ).toBe(200);
       const records = [];
       const rows = [];
       for (const [spaceId, placeId] of [
