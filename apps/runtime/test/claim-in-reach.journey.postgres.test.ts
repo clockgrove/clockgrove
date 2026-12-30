@@ -46,10 +46,10 @@ it("claims things in reach and shows the claim only to witnesses", async ({ onTe
   expect(absent.owners).toBeUndefined();
   expect(await own(away, desk)).toMatchObject(beyond);
   expect(await own(b, desk)).toMatchObject(
-    refused("not-yours", `The desk belongs to another player. ${name} claims Desk.`),
+    refused("not-yours", `Desk belongs to another player. ${name} claims Desk.`),
   );
   expect(await own(a, chest)).toMatchObject(
-    refused("policy-denied", "The chest is for everyone here, and stays so."),
+    refused("policy-denied", "Chest is for everyone here, and stays so."),
   );
 
   expect(await carry(a, hammer)).toMatchObject(done);
@@ -63,7 +63,7 @@ it("claims things in reach and shows the claim only to witnesses", async ({ onTe
   expect(await carry(b, hammer, "drop")).toMatchObject(done);
   await run(a, "shared_look");
   expect(await own(a, hammer)).toMatchObject(
-    refused("not-yours", "The hammer belongs to another player."),
+    refused("not-yours", "Hammer belongs to another player."),
   );
   expect((await run(b, "shared_look")).owners).toContainEqual(
     expect.objectContaining({ id: hammer, by: "gift", yours: true }),

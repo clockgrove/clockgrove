@@ -32,7 +32,12 @@ const role = (id: string) => ({
 });
 const ended = { result: "neither" };
 const HOLDINGS = [
-  { id: "hand", stream: "weather", ...playtest.holdings },
+  {
+    id: "hand",
+    stream: "weather",
+    ...playtest.holdings,
+    pieces: playtest.holdings.pieces.map((piece) => ({ ...piece, article: "the" })),
+  },
   {
     id: "role",
     stream: "weather",
@@ -47,6 +52,7 @@ const HOLDINGS = [
     stream: "weather",
     pieces: Array.from({ length: 64 }, (_, at) => ({
       id: `name-${at}`,
+      article: "a",
       name: `Name ${at} `.padEnd(64, "x"),
     })),
     deal: 64,
@@ -341,9 +347,9 @@ it("shows a hand and a role to their holder alone, and to the owner on record", 
       const caption = (answers.get(cal.token) as { items?: Item[] }[])
         .flatMap(({ items }) => items ?? [])
         .findLast(({ text }) => text?.startsWith("You are dealt"))?.text;
-      expect(caption).toMatch(/^You are dealt the Name \d+ x+, .+x and \d more\.$/u);
+      expect(caption).toMatch(/^You are dealt a Name \d+ x+, .+x and \d more\.$/u);
       expect(caption!.length).toBeLessThanOrEqual(4096);
-      expect(caption!.match(/the Name/gu)!.length + Number(/(\d+) more/u.exec(caption!)![1])).toBe(
+      expect(caption!.match(/a Name/gu)!.length + Number(/(\d+) more/u.exec(caption!)![1])).toBe(
         64,
       );
 

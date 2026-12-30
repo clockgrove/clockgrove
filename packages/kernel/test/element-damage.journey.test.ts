@@ -267,7 +267,7 @@ it("refuses a visible owner's load, allows consent and rechecks it at burnout", 
   expect(ignite(owned(false))).toMatchObject({
     ok: false,
     code: "not-yours",
-    reason: "The deck belongs to Bo, who has not said you may. You could ask them first.",
+    reason: "deck belongs to Bo, who has not said you may. You could ask them first.",
   });
   const braced = owned(false);
   const safe = ignite({
@@ -288,8 +288,7 @@ it("refuses a visible owner's load, allows consent and rechecks it at burnout", 
     }),
   ).toMatchObject({
     ok: false,
-    reason:
-      "The deck belongs to another player, who has not said you may. You could ask them first.",
+    reason: "deck belongs to another player, who has not said you may. You could ask them first.",
   });
   expect(ignite(owned(true), true)).toMatchObject({
     ok: false,

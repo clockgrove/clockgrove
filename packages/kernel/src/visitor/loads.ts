@@ -1,6 +1,7 @@
 // package-export: *
 
 import type { ObjectId, SpaceId } from "@clockgrove/contracts";
+import { sentenceName } from "@clockgrove/contracts";
 import {
   amountKind,
   borneBy,
@@ -362,10 +363,9 @@ export function wayBears(way: { readonly bears?: number }, carried: number) {
 }
 
 /** The pack's name for a thing, as a sentence reads it. */
-export function thingName(policy: VisitorMap, id: string) {
+export function thingName(policy: VisitorMap, id: string, initial = false) {
   const entity = visitorItemById(policy, id);
-  if (!entity) return "it";
-  return entity.proper ? entity.name : `${entity.article ?? "the"} ${entity.name.toLowerCase()}`;
+  return entity ? sentenceName(entity, initial) : initial ? "It" : "it";
 }
 
 export const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -386,9 +386,9 @@ export function fitDenial(
   const what = thingName(policy, thing);
   if (!ash && visitorFact(policy, thing, "propulsion"))
     return `${what} travels under its own power or with its crew.`;
-  if (inner === "fixed") return `${capital(what)} is fixed in place.`;
+  if (inner === "fixed") return `${thingName(policy, thing, true)} is fixed in place.`;
   if (outer !== undefined && SIZE_RANK.indexOf(inner ?? "hand") >= SIZE_RANK.indexOf(outer))
-    return `${capital(what)} is too big to go in ${thingName(policy, container)}.`;
+    return `${thingName(policy, thing, true)} is too big to go in ${thingName(policy, container)}.`;
   const added = thingMass(policy, state, thing);
   const parents = new Map(
     state.entities.map((entity) => [entity.objectId as string, entity.containment?.containerId]),
@@ -399,7 +399,7 @@ export function fitDenial(
     const bears = visitorFact(policy, at, "bears");
     if (typeof bears !== "number" || contents(state, at).includes(thing)) continue;
     if (thingMass(policy, state, at) - mass(policy, at) + added > bears)
-      return `${capital(thingName(policy, at))} would not hold the weight of ${what} as well.`;
+      return `${thingName(policy, at, true)} would not hold the weight of ${what} as well.`;
   }
   return;
 }
@@ -438,7 +438,7 @@ function wayProblem(
   const there = looseGround(policy, to);
   for (const thing of load.things) {
     if (!thing.rolled) continue;
-    const name = capital(thingName(policy, thing.objectId));
+    const name = thingName(policy, thing.objectId, true);
     if (way.width !== "wide")
       return { code: "too-wide", reason: `${name} needs a wide way, and ${exit.name} is not.` };
     if (here)
@@ -463,7 +463,7 @@ function wayProblem(
     if (bulky)
       return {
         code: "too-wide",
-        reason: `${capital(thingName(policy, bulky.objectId))} will not fit through ${exit.name}.`,
+        reason: `${thingName(policy, bulky.objectId, true)} will not fit through ${exit.name}.`,
       };
   }
   if (!wayBears(way, bearing))

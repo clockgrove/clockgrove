@@ -102,7 +102,7 @@ function changed(view: View, answer: PrivateGameAnswer): boolean {
   if ((answer.changes?.length ?? 0) > 0) return true;
   const since = view.since;
   if (since === undefined) return true;
-  return changesIn(since, view.light).length > 0;
+  return changesIn(since, view.light, view.lightWords).length > 0;
 }
 
 export function createPaintings(deps: PaintingsDeps): Paintings {
@@ -189,7 +189,7 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
       madeBy: "ai",
       type: media.mediaType,
       image: Buffer.from(media.bytes).toString("base64"),
-      alt: `${AI_LABEL} You are in ${scene.place}, ${LIGHT[scene.light]}. Ways out: ${scene.ways.join(", ") || "none"}. Here: ${things.join(", ") || "nothing"}. With you: ${people.join(", ") || "no one"}.`,
+      alt: `${AI_LABEL} You are in ${scene.place}, ${scene.lightWords ?? LIGHT[scene.light]}. Ways out: ${scene.ways.join(", ") || "none"}. Here: ${things.join(", ") || "nothing"}. With you: ${people.join(", ") || "no one"}.`,
       view,
     };
   }

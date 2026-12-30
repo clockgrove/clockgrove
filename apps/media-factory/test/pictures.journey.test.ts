@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { AnswerHistory, decodePrivateGameAnswer } from "@clockgrove/client";
+import { paintingScene } from "@clockgrove/contracts";
 import {
   createPaintings,
   createPictures,
@@ -13,6 +14,7 @@ import {
   parseLook,
   readLook,
 } from "@clockgrove/media-factory/picture/index.js";
+import { paintRequest } from "@clockgrove/media-factory/picture/paint.js";
 import { XMLParser } from "fast-xml-parser";
 import { describe, expect, it } from "vitest";
 import { RADIO } from "./radio-fixtures.js";
@@ -243,6 +245,34 @@ describe("pictures of what a visitor perceives", () => {
       if (typeof plain === "string") throw new Error(plain);
       for (const [, words] of await readBack(plain.svg))
         if (!String(words).startsWith("+")) expect(plain.alt).toContain(String(words));
+    }
+  });
+
+  it("names only perceived light in a living picture and its painting request", async () => {
+    const answer = decodePrivateGameAnswer(bo3);
+    if (!answer.look.ok) throw new Error("Expected the hall");
+    const source = { ...answer.inventory[0]!, name: "EmberGlass", article: "the" };
+    for (const [inventory, entities, words] of [
+      [[source], [], "by the light of the EmberGlass"],
+      [[], [{ ...source, name: "OpalFlame", article: "an" }], "by the light of an OpalFlame"],
+      [[{ ...source, lit: false }], [], "in the light"],
+    ] as const) {
+      const turn = decodePrivateGameAnswer({
+        ...answer,
+        living: true,
+        light: "lantern",
+        inventory,
+        look: { ...answer.look, entities },
+      });
+      const made = createPictures(undefined).picture(turn);
+      if (typeof made === "string") throw new Error(made);
+      expect(made.alt.split(".")[0]).toBe(`You are in Lighthouse hall, ${words}`);
+      const scene = paintingScene(turn)!;
+      expect(scene.light).toBe("lantern");
+      const { prompt } = await paintRequest(scene, undefined);
+      expect(prompt.split("\n")[0]).toBe(`Paint this one moment of a game, ${words}.`);
+      if (entities.length) expect(prompt).toContain('labelled "OpalFlame", a light, burning');
+      else expect(prompt).not.toContain("labelled");
     }
   });
 

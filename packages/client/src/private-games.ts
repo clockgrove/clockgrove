@@ -652,6 +652,7 @@ export const decodePrivateGameAnswer = fields(
   },
   {
     ...scoreDetails,
+    living: yes,
     /**
      * In a private game: how many times the visitor has changed place so far. Equal in two answers,
      * they were given in the same place, though the dark names none.

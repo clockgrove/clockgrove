@@ -1,3 +1,4 @@
+import { sentenceName } from "@clockgrove/contracts";
 import {
   type CommonsFact,
   PLOT_USES,
@@ -12,12 +13,13 @@ import {
   usableResource,
   type VisitorPlotAction,
   visitorGoods,
+  visitorInView,
 } from "@clockgrove/kernel";
 import type { VisitorAct } from "../act.js";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
-import { offer, offersFrom, type VisitorOffer } from "../offers.js";
+import { namedApart, offer, offersFrom, type VisitorOffer, visitorSight } from "../offers.js";
 import {
   decodeAction,
   fieldsOf,
@@ -155,6 +157,20 @@ function visitorOnPlots(act: VisitorAct) {
   return {
     personaId,
     spaceId,
+    equipment: (id: string) => {
+      const seen = visitorInView(policy, current, act, spaceId)?.get(id);
+      return (
+        seen &&
+        namedApart(
+          policy,
+          act,
+          id,
+          visitorSight(policy, act.state, act).lit,
+          seen.held,
+          seen.entity,
+        )?.item
+      );
+    },
     sourceOf: (operand: string) => resolveVisitorSource(policy, current, act, operand),
     partyOf: (operand: string) => resolveVisitorParty(policy, current, act, operand),
   };
@@ -171,7 +187,12 @@ export const plotsFamily: VisitorFamily<"plots"> = {
   },
   offers: offersFrom((scene) => {
     const { act, behavior, state, people, things, personaId } = scene;
-    const visitor = visitorOnPlots(act);
+    if (!behavior.plots?.entries.length) return [];
+    const perceived = new Map<string, (typeof scene.perceived)[number]["item"]>(
+      scene.perceived.map(({ objectId, item }) => [objectId, item]),
+    );
+    const equipment = (id: string) => perceived.get(id);
+    const visitor = { ...visitorOnPlots(act), equipment };
     const allowed = (action: VisitorPlotAction) =>
       decideVisitorPlot(behavior, state, visitor, action).ok;
     const open = (action: VisitorPlotAction, says: string, told: VisitorOffer["act"]) =>
@@ -190,8 +211,10 @@ export const plotsFamily: VisitorFamily<"plots"> = {
         .filter(({ entity }) => entity.needs)
         .map(({ id, name, objectId }) => ({ id, name, helperId: String(objectId) })),
     ];
-    return (behavior.plots?.entries ?? []).flatMap((plot) => {
+    return behavior.plots.entries.flatMap((plot) => {
       const { id: plotId, name } = plot;
+      const vessel = equipment(plot.waterObjectId!);
+      const container = equipment(plot.foodObjectId!);
       const some = (
         kind: "plot-water" | "plot-harvest",
         most: number,
@@ -236,10 +259,15 @@ export const plotsFamily: VisitorFamily<"plots"> = {
         ...some(
           "plot-water",
           quantityOf(plot.waterObjectId),
-          `water ${name} from its can`,
+          `water ${name} from ${vessel ? sentenceName(vessel) : "its vessel"}`,
           "how much water they pour",
         ),
-        ...some("plot-harvest", harvest, `harvest ${name}`, "how much they harvest"),
+        ...some(
+          "plot-harvest",
+          harvest,
+          `harvest ${name}${container ? ` into ${sentenceName(container)}` : ""}`,
+          "how much they harvest",
+        ),
         ...simple("plot-clear", "clear the spent crop from"),
         ...simple("plot-plant", "plant"),
         ...(behavior.plots?.water?.sources ?? []).flatMap((objectId) => {
@@ -247,7 +275,7 @@ export const plotsFamily: VisitorFamily<"plots"> = {
           return source
             ? open(
                 { kind: "plot-fill", plotId, sourceObjectId: source.id },
-                `fill the can of ${name} from ${source.name}`,
+                `fill ${vessel ? sentenceName(vessel) : "the vessel"} of ${name} from ${sentenceName(source.item)}`,
                 { kind: "plot-fill", plotId, sourceObjectId: source.id },
               )
             : [];

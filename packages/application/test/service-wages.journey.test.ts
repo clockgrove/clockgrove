@@ -79,7 +79,13 @@ async function workshop(service: "mend" | "plot-water") {
     path: till,
     sha256: await sha256Hex(resources[till]),
   });
-  if (garden) return editVisitorPolicy(source, (visitor) => visitor);
+  if (garden)
+    return editVisitorPolicy(source, (visitor) => ({
+      ...visitor,
+      entities: visitor.entities.map((item) =>
+        item.id === "wick.can-green-1" ? { ...item, name: "Rain Jug", article: "a" } : item,
+      ),
+    }));
   return editVisitorPolicy(source, (visitor) => ({
     ...visitor,
     mobility: {
@@ -171,7 +177,11 @@ it("pays per watering of the named crop and replays the pour with its wage", asy
   expect(
     (await world.act("ada", "visitor.commons", { action: { kind: "plot-claim", plotId } })).refusal,
   ).toBeUndefined();
-  expect((await water(11)).refusal).toBeDefined();
+  expect((await water(11)).refusal).toMatchObject({
+    code: "short",
+    reason:
+      "A Rain Jug at The Stile bed, an open quickcress plot on the green holds less than that.",
+  });
   expect(counts()).toEqual([10, 6, 6]);
   expect((await water(4)).refusal).toBeUndefined();
   expect(counts()).toEqual([6, 4, 8]);

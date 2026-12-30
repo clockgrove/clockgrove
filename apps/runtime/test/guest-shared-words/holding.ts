@@ -20,7 +20,7 @@ export const words: FamilyWords = {
     records: [
       {
         type: "visitor.commons",
-        payload: { fact: { action: "play", says: "A visitor played the Black Rook." } },
+        payload: { fact: { action: "play", says: "A visitor played Black Rook." } },
       },
       { type: "visitor.holding", payload: { action: "played", piece: "rook" } },
     ],
