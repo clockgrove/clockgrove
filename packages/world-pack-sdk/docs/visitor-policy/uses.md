@@ -27,7 +27,10 @@ of success in `after`, each up to 500 characters. A look offers the command when
 
 Name one listed thing by `targetId` or the place where the player must stand by `spaceId`.
 Omit `tools` for bare hands. Otherwise list the IDs of interchangeable tools within reach.
-Set `held` to require the player to carry one. Set `irreversible` to ask for confirmation.
+Set `held` to require the player to carry one. A named use requires sight of the room.
+The first available tool in the look answers the phrase. Players can choose another
+with its structured action. Set `irreversible` to ask for confirmation and end the
+private timeline’s undo window when the act commits.
 
 A thing can require `"requires": "opened"`, `"closed"` or `"marked"`. Set `opens` to open it,
 or `takes` to spend a positive whole number of units of its declared amount kind. A use

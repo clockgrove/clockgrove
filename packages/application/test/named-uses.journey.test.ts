@@ -78,6 +78,9 @@ it("awards the detective a clue only for dusting the closed case with a held bru
           opens: true,
         },
       ],
+      stateConditions: [
+        { entityId: desk, state: "opened", actions: ["dust"], reason: "Dust it first." },
+      ],
       games: [
         {
           id: "murder",
@@ -121,7 +124,9 @@ it("awards the detective a clue only for dusting the closed case with a held bru
     (await world.act("ada", "visitor.mobility", { action: { kind: "pickup", objectId: brush } }))
       .code,
   ).toBeUndefined();
-  expect((await dust(brush)).code).toBeUndefined();
+  const dusted = await dust(brush);
+  expect(dusted.code).toBeUndefined();
+  expect(dusted.perceived.map(([, type]) => type)).toContain("visitor.use");
   expect(world.thing(desk)?.useCondition?.opened).toBe(true);
   expect(clues()).toBe(3);
   expect((await dust(brush)).code).toBe("state-condition");
@@ -191,6 +196,7 @@ it("reports a reserved use and a tool that would have to act on itself", async (
       uses: [{ targetId: desk, before: "Dust the case", after: "You find a print.", ...extra }],
     });
   expect(() => check({ name: "strike" })).toThrow(/clashes with a built-in act/);
+  expect(() => check({ name: "whistle" })).toThrow(/clashes with a built-in act/);
   expect(() => check({ name: "dust", tools: [desk] })).toThrow(
     /a tool must differ from the target/,
   );

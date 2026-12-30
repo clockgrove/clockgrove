@@ -232,6 +232,27 @@ export function checkLivingRoles(
 
   // The journal identifies uses by what the tool did, even when several share one clock length.
   const uses: string[] = policy.entities.flatMap((item) => item.toolUses ?? []);
+  // Named variants that share a clock length still have their own meaning in lessons.
+  const variants = new Set([
+    "condition",
+    "harm-agreement",
+    "eat",
+    "drink",
+    "wear",
+    "remove",
+    "observe",
+    "treat",
+    "injure",
+    "lasting",
+    "fatal",
+    "sing",
+    "hum",
+    "whistle",
+    "call",
+    "knock",
+    "clap",
+    "noise",
+  ]);
   const named = new Map((policy.uses ?? []).map((use) => [use.name, use]));
   const accessible = (id: string) =>
     policy.spaces.some((s) => s.id === id && s.denyEntry === undefined);
@@ -239,7 +260,8 @@ export function checkLivingRoles(
     const at = path + ".uses[" + i + "]";
     const { name, targetId, spaceId, tools } = use;
     uses.push(name);
-    if (actKinds?.includes(name)) report(code, at + ".name", name + " clashes with a built-in act");
+    if (actKinds?.includes(name) || variants.has(name))
+      report(code, at + ".name", name + " clashes with a built-in act");
     const target = targetId && actors ? actors.get(targetId) : undefined;
     if (targetId && !unsure.has(targetId)) {
       if (actors && (!target?.space || !accessible(target.space)))
@@ -248,6 +270,12 @@ export function checkLivingRoles(
       const rule = policy.stateConditions?.find(
         (c) => c.entityId === targetId && c.state === change,
       );
+      if (rule?.dark)
+        report(
+          code,
+          at + ".name",
+          "the state condition requires darkness but a named use needs sight",
+        );
       if (rule?.actions && !rule.actions.includes(name))
         report(code, at + ".name", "the state condition on " + change + " excludes this use");
       if (
@@ -286,28 +314,7 @@ export function checkLivingRoles(
   const acts = new Set([...(actKinds ?? []), "wait", "hit", "mend", ...uses]);
   // Some actions share a clock length but teach their own lesson.
   if (actKinds && policy.knowHow) {
-    const practice = new Set([
-      ...acts,
-      ...objectUses,
-      "condition",
-      "harm-agreement",
-      "eat",
-      "drink",
-      "wear",
-      "remove",
-      "observe",
-      "treat",
-      "injure",
-      "lasting",
-      "fatal",
-      "sing",
-      "hum",
-      "whistle",
-      "call",
-      "knock",
-      "clap",
-      "noise",
-    ]);
+    const practice = new Set([...acts, ...objectUses, ...variants]);
     forEachEntry(policy.knowHow, ({ workedOutBy }, i) => {
       if (workedOutBy?.kind === "act" && !practice.has(workedOutBy.act))
         report(

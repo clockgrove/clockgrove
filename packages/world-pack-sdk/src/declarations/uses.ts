@@ -3,7 +3,6 @@ import type { EntityReading, PolicyReading, VisitorDeclaration } from "../declar
 import { fail, readAll, readEach, unreadIn } from "../errors.js";
 import { uses } from "../game/acts.js";
 import { actionList, flag, list, spokenLine, unique } from "../validation/policy-fields.js";
-
 import { exact, nonNegativeInteger } from "../validation/shape.js";
 
 declare module "../declaration.js" {
@@ -84,7 +83,7 @@ function namedUses(
     if (!/^[a-z][a-z0-9.-]*$/u.test(name)) invalid("name", "expected a lowercase use identifier");
     if (names.has(name)) invalid("name", "duplicate use " + name);
     names.add(name);
-    const before = spokenLine(row.before, path + ".before");
+    const before = spokenLine(row.before, path + ".before").trim();
     const phrase = before.toLowerCase().replace(/\s+/gu, " ");
     if (phrases.has(phrase)) invalid("before", "two uses have the same player phrase");
     phrases.add(phrase);

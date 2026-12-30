@@ -10,6 +10,10 @@ When an act commits a world command, `outcome.changeNumber` identifies that comm
 
 ## Acting
 
+For an entry in `look.useChoices`, send its `says` as `words` or its `act` as `action`.
+After a confirmation warning, repeat that choice with `confirm` only on the player's agreement.
+On success `outcome.after` gives the words the pack supplied.
+
 Use `{kind: "talk", personId}` to greet a resident here with “Hello.” Supply `text` to choose the words.
 
 For a single request in `look.lifts`, `look.wayHelp`, incoming `look.gifts` or pending `look.holdsFor`, send `{kind: "accept"}` or `{kind: "decline"}`. Include `personId` to choose who asked. If several requests match, send the full action from the look.

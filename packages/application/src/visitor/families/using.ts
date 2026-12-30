@@ -255,7 +255,7 @@ export const usingFamily: VisitorFamily<"using"> = {
       const person = actingHolder(act);
       const settled = decideNamedUse(policy, current, { ...act, person }, rule, targetId, toolId);
       if (!settled.ok) return refused(settled);
-      const facts: RecordedUse & { use: string } = settled.transition;
+      const facts = settled.transition;
       const denial = tooTired(act, person) ?? (facts.lost && guardedPickup(act, targetId));
       if (denial) return denial;
       const confirm = confirming(act, objectUse, confirmCommandId !== undefined);
