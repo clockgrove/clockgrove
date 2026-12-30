@@ -65,7 +65,7 @@ type Use = Omit<RecordedUse, "use"> & {
   notice?: DamageNotice;
 };
 
-const actions = {
+const actions: Readonly<Record<string, string>> = {
   hit: "strikes",
   strike: "strikes",
   pry: "pries at",
@@ -133,6 +133,8 @@ export async function visibleUse(
     damage,
   } = payload as Use;
   if (spaceId !== here || !use || notice) return;
+  if (!Object.hasOwn(actions, use))
+    return { text: `${who} acts here.`, targetId: undefined, related: undefined };
   const target = kind === "strike" ? undefined : await shown(targetId);
   const tool = toolId ? await shown(toolId) : undefined;
   const material = materialId ? await shown(materialId) : undefined;

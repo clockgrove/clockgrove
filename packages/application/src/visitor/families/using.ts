@@ -2,6 +2,7 @@ import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import { createWorldState, isCharacter, type WorldState } from "@clockgrove/domain";
 import {
   actingHolder,
+  decideNamedUse,
   decideVisitorShove,
   decideVisitorUse,
   type RecordedUse,
@@ -31,7 +32,7 @@ export const VISITOR_SHOVE = "visitor.shove";
 /** Tears up or breaks a photo, recording or film in hand: recorded as a use, `tear`, that no tool made. */
 export const VISITOR_TEAR = "visitor.tear";
 
-type ObjectUse = Parameters<typeof decideVisitorUse>[3];
+type ObjectUse = { readonly toolId?: ObjectId; readonly targetId: ObjectId; readonly use: string };
 
 declare module "../family.js" {
   interface VisitorFamilies {
@@ -46,6 +47,7 @@ export type VisitorUsePayload = RecordedUse & {
   /** The character that did it because the visitor asked; absent, the visitor did. */
   readonly asked?: ObjectId;
   readonly confirmed?: true;
+  readonly irreversible?: true;
   readonly deed?: RecordedDeed;
   readonly work?: Work;
   readonly revision: string;
@@ -87,13 +89,17 @@ function recordUse(
   const warning = check?.(result.notices);
   if (warning) return warning;
   const next = createWorldState({ ...result.state, revision: act.state.revision + 1n });
-  const deed = deedOfUse({ ...act, after: next }, facts);
+  const deed = !facts.place && deedOfUse({ ...act, after: next }, facts);
   const payload: VisitorUsePayload = {
     ...(deed && { deed }),
     ...facts,
-    ...("toolId" in facts &&
-      facts.toolId &&
-      work(act, facts.use === "strike" ? "struck" : "used", facts.targetId, facts.toolId)),
+    ...((facts.toolId || facts.after) &&
+      work(
+        act,
+        facts.use === "strike" ? "struck" : "used",
+        facts.place ? undefined : facts.targetId,
+        facts.toolId,
+      )),
     revision: next.revision.toString(),
     simulationTime: next.simulationTime.toString(),
   };
@@ -102,7 +108,12 @@ function recordUse(
     settlement: { ...settling(act), action: { kind: "use", after: next } },
     ...(result.notices.length ? settlingGone(act, next) : { changed: next }),
     notices: result.notices,
-    ...(facts.lost && { receipt: { lost: facts.lost } }),
+    ...((facts.lost || facts.after) && {
+      receipt: {
+        ...(facts.lost && { lost: facts.lost }),
+        ...(facts.after && { after: facts.after }),
+      },
+    }),
   });
   return result.notices.length ? act.perceiveEvents(append) : perceivingUse(act, append, next);
 }
@@ -149,14 +160,13 @@ export const usingFamily: VisitorFamily<"using"> = {
     const confirmation = confirmationOf(payload);
     const { use } = payload;
     if (
-      Object.keys(payload).length !== (confirmation ? 5 : 4) ||
-      !("toolId" in payload) ||
+      Object.keys(payload).length !== (confirmation ? 4 : 3) + Number("toolId" in payload) ||
       !("targetId" in payload) ||
       typeof use !== "string"
     )
       return undefined;
     const objectUse = {
-      toolId: decodeOpaqueId(payload.toolId, "ObjectId"),
+      ...("toolId" in payload && { toolId: decodeOpaqueId(payload.toolId, "ObjectId") }),
       targetId: decodeOpaqueId(payload.targetId, "ObjectId"),
       use,
     };
@@ -173,6 +183,20 @@ export const usingFamily: VisitorFamily<"using"> = {
         return [];
       const target = resident ? { characterId: id } : { objectId: id };
       return [offer({ kind: "shove", ...target }, `shove ${name}`, VISITOR_SHOVE, target)];
+    }),
+    ...(act.policy.uses ?? []).flatMap((rule) => {
+      const targetId =
+        rule.spaceId === act.spaceId
+          ? rule.spaceId
+          : things.find((item) => item.objectId === rule.targetId)?.id;
+      if (!targetId) return [];
+      const tools = rule.tools
+        ? things.filter((item) => rule.tools?.includes(item.objectId))
+        : [undefined];
+      return tools.map((tool) => {
+        const action = { use: rule.name, targetId, ...(tool && { toolId: tool.id }) };
+        return offer({ kind: "use", ...action }, rule.before, VISITOR_USE, action);
+      });
     }),
     ...things.flatMap((tool) =>
       (usableProperty(act.state, tool.item, "toolUses") ?? []).flatMap((use) =>
@@ -215,6 +239,43 @@ export const usingFamily: VisitorFamily<"using"> = {
     const { policy, current } = act;
     const held = heldBy(act);
     if (!held.ok) return held.refusal;
+    const rule = policy.uses?.find((rule) => rule.name === objectUse.use);
+    if (rule) {
+      let { toolId, targetId } = objectUse;
+      if (rule.targetId) {
+        const found = findOperands(act, targetId, toolId);
+        if (!found.ok) return refused(found);
+        targetId = found.first;
+        toolId = found.other;
+      } else if (toolId) {
+        const found = findOperands(act, toolId);
+        if (!found.ok) return refused(found);
+        toolId = found.first;
+      }
+      const person = actingHolder(act);
+      const settled = decideNamedUse(policy, current, { ...act, person }, rule, targetId, toolId);
+      if (!settled.ok) return refused(settled);
+      const facts = settled.transition;
+      const denial = tooTired(act, person) ?? (facts.lost && guardedPickup(act, targetId));
+      if (denial) return denial;
+      const confirm = confirming(act, objectUse, confirmCommandId !== undefined);
+      return recordUse(
+        worked(act, person, facts),
+        settled.state,
+        {
+          ...facts,
+          ...(rule.irreversible && { irreversible: true }),
+          ...(confirmCommandId !== undefined && { confirmed: true }),
+        },
+        (notices) =>
+          rule.irreversible
+            ? confirm.falls(notices, rule.before + " cannot be undone.")
+            : facts.place
+              ? confirm.falls(notices)
+              : confirm.warning(targetId, facts.condition, { use: rule.name }, notices),
+      );
+    }
+    if (!objectUse.toolId) return refused({ code: "tool-unsupported", reason: "Choose a tool." });
     const found = findOperands(act, objectUse.toolId, objectUse.targetId);
     if (!found.ok) return refused(found);
     const action = { ...objectUse, toolId: found.first, targetId: found.other! };

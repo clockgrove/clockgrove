@@ -2,14 +2,13 @@ import { Buffer } from "node:buffer";
 import { NOTEBOOK_ASPECTS, type NotebookChange, type NotebookPage } from "@clockgrove/contracts";
 import { paintWhy, type WorldMedia } from "./world-media.js";
 
-function caption(step: NotebookChange) {
-  if (step.kind === "missed") return "Something happened that you didn't see.";
+type Moment = { missed: true } | { caption: string; thing: string };
+
+function panels(step: NotebookChange, count: number): Moment[] {
+  if (step.kind === "missed") return [{ missed: true }];
   const { thing, from, how, to, tool, used, after } = step;
-  if (NOTEBOOK_ASPECTS.includes(how)) {
-    const did = step.act ? `Action: ${step.act}${tool ? " with " + tool : ""}. ` : "";
-    return `${did}${thing} ${from ? `went from ${from} to` : "was left"} ${to === "none" && !from ? "with none" : to}.`;
-  }
-  const before = from ? `${thing} was ${from}. ` : "";
+  const aspect = NOTEBOOK_ASPECTS.includes(how);
+  const before = from ? `${thing} was ${from}.` : undefined;
   const action =
     how === "collapse"
       ? "It fell" + (after ? " after " + after + " gave way" : "")
@@ -20,8 +19,25 @@ function caption(step: NotebookChange) {
           : how === "restore"
             ? "It was restored"
             : "Action: " + (step.act ?? how);
-  const withWhat = how === "collapse" ? undefined : (used ?? tool);
-  return `${before}${action}${withWhat ? " with " + withWhat : ""}. ${thing} became ${to}.`;
+  const withWhat = aspect ? tool : how === "collapse" ? undefined : (used ?? tool);
+  const act =
+    aspect && !step.act
+      ? `The ${how} of ${thing} changed.`
+      : `${action}${withWhat ? " with " + withWhat : ""}.`;
+  const outcome = aspect
+    ? `${thing} was left ${to === "none" ? "with none" : to}.`
+    : `${thing} became ${to}.`;
+  const panel = (caption: string) => ({ caption, thing });
+  if (count === 1)
+    return [panel(before ?? `${thing}'s earlier state is unknown.`), panel(act), panel(outcome)];
+  if (count === 2) return [panel(act), panel(outcome)];
+
+  // Keep the original single caption per step for longer chains.
+  if (aspect) {
+    const change = from ? `${thing} went from ${from} to ${to}.` : outcome;
+    return [panel(step.act ? `${act} ${change}` : change)];
+  }
+  return [panel([before, act, outcome].filter(Boolean).join(" "))];
 }
 
 export async function whyComic(
@@ -31,18 +47,16 @@ export async function whyComic(
   visitor: Parameters<typeof paintWhy>[1],
 ) {
   const steps = page.changes ?? [];
-  const captions = steps.map(caption);
+  // #3338: expand only short chains, keep the latest six otherwise.
+  const moments = steps.slice(-6).flatMap((step) => panels(step, steps.length));
+  const captions = moments.map((moment) =>
+    "missed" in moment ? "Something happened that you didn't see." : moment.caption,
+  );
   const words = { steps, captions };
-  // Issue 2809: one panel per change or gap, latest six, no padding.
-  const moments = steps
-    .slice(-6)
-    .map((step) =>
-      step.kind === "missed" ? { missed: true } : { caption: caption(step), thing: step.thing },
-    );
-  const reason = page.partial
-    ? "The history is incomplete."
-    : moments.length < 3
-      ? "A strip needs at least three steps."
+  const reason = moments.every((moment) => "missed" in moment)
+    ? "You didn't see any changes."
+    : page.partial
+      ? "The history is incomplete."
       : !factory
         ? "This world has pictures off."
         : undefined;

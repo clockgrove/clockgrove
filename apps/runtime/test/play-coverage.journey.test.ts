@@ -133,7 +133,9 @@ it("covers every application visitor command and act with a play tool", () => {
   for (const reply of ["accept", "decline", "withdraw"])
     if (carrying.includes(reply)) carrying.push(reply + "-gift");
   const order = choices("order", "act");
-  const use = choices("use", "use");
+  // Every tending verb and pack-defined name must pass the same open use field.
+  expect(playedActs.get("use")?.properties.use).toEqual({ type: "string", minLength: 1 });
+  const use = ["show", "feed", "lead", "unlead", "bind"];
   const covered = new Set([...acts, ...carrying, ...order, ...use]);
   for (const [name, alias] of Object.entries({
     placeInContainer: "put",

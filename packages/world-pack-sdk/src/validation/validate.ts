@@ -1825,6 +1825,10 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
           ] as const)
             if (typeof id === "string" && !known.has(id))
               conflicts.report("INVALID_POLICY", `${at}.${field}`, "unknown clash group or ground");
+          fight.terrain?.forEach(({ spaceId }, n) => {
+            if (!spaceIds.has(spaceId))
+              conflicts.report("INVALID_POLICY", `${at}.terrain[${n}].spaceId`, "unknown ground");
+          });
           if (fight.chance && !randomStreams.some(({ name }) => name === "clash"))
             conflicts.report(
               "INVALID_POLICY",
@@ -2043,7 +2047,10 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
     });
     game.turns?.phases.forEach((phase, j) => {
       if (phase.rule === "sealed" && actKinds) {
-        const uses = visitorPolicy!.entities.flatMap(({ toolUses = [] }) => toolUses);
+        const uses = [
+          ...visitorPolicy!.entities.flatMap(({ toolUses = [] }) => toolUses),
+          ...(visitorPolicy!.uses ?? []).map((use) => use.name),
+        ];
         // Waiting spends a step and has no entry in the length catalog.
         const known = new Set(["wait", ...actKinds, ...GAME_ACT_ALIASES.values(), ...uses]);
         phase.orders?.kinds.forEach((kind, k) => {
@@ -2556,6 +2563,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
         character,
         ...(item.placement && { space: item.placement.space.id }),
         ...(pile && { resourceKind: pile.kind }),
+        ...(pile?.capacity !== undefined && { capacity: pile.capacity }),
       });
     if (shopResidents.has(actorId) && !character)
       conflicts.report(

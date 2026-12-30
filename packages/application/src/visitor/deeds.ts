@@ -211,7 +211,13 @@ export function forcedEntry(act: SettledAct, latchId: string) {
 /** What a use did: broke, forced open or used up another's thing, or struck a person. */
 export function deedOfUse(
   act: SettledAct,
-  { targetId, use, condition, lost }: Pick<RecordedUse, "targetId" | "use" | "condition" | "lost">,
+  {
+    targetId,
+    use,
+    after,
+    condition,
+    lost,
+  }: Pick<RecordedUse, "targetId" | "use" | "after" | "condition" | "lost">,
   asked?: Asked,
 ): RecordedDeed | undefined {
   if (use === "shove")
@@ -221,12 +227,13 @@ export function deedOfUse(
   if (!act.perception || targetId === asked) return undefined;
   const target = at(act, targetId);
   const { ownerId, ...leave } = ownerIn(act, targetId, asked);
+  // A named use carries an authored receipt. Only its actual effects can establish a deed.
   // One who falls in another's flock is a loss to whoever the flock belongs to.
-  if (isSomeone(target) && (!lost || ownerId === targetId))
+  if (after === undefined && isSomeone(target) && (!lost || ownerId === targetId))
     return recorded(act, { kind: "shoved", ownerId: targetId });
   const before = target?.useCondition;
   const kind = lost
-    ? use === "consume"
+    ? use !== "strike" && use !== "pry"
       ? "took"
       : "broke"
     : condition?.broken && !before?.broken

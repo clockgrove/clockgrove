@@ -17,7 +17,12 @@ import {
 } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { perceptionPolicyOf } from "../src/cognition/perceptions.js";
-import { type DamageAct, decideDamage, perceiveDamage } from "../src/visitor/damage.js";
+import {
+  type DamageAct,
+  decideDamage,
+  mendingMaterials,
+  perceiveDamage,
+} from "../src/visitor/damage.js";
 import { withDamage } from "../src/visitor/damage-matter.js";
 import { decideVisitorOwning } from "../src/visitor/families/owning.js";
 import { emptyVisitorSenses } from "../src/visitor/knowledge.js";
@@ -597,6 +602,110 @@ const players = ["ann", "bo"].map((id) => ({
   discoveries: [],
   crossings: [],
 })) as unknown as NonNullable<WorldState["visitors"]>;
+
+const repair = { kind: "mend", toolId: hammer, targetId: chair, materialId: post } as const;
+const mine = { ...title, owner: holder };
+const cracked = { cause: "crack" as EventId, step: "cracked" } as const;
+
+it("offers and mends another's chair without changing its owner", async () => {
+  for (const ownerOfChair of [
+    owner,
+    { kind: "character", objectId: id("pat") },
+    { kind: "household", householdId: "keepers" },
+    { kind: "side", gameId: "g", sideId: "a" },
+  ] as const) {
+    const tool = mover(hammer, [0n, 0n], { ...loose, ownership: mine });
+    const material = mover(post, [0n, 0n], { ...loose, ownership: mine });
+    const target = mover(chair, [0n, 0n], {
+      ...loose,
+      damage: cracked,
+      ...(ownerOfChair.kind !== "side" && { ownership: { ...title, owner: ownerOfChair } }),
+    });
+    const { partition } = await spatialFixture([tool, material, target]);
+    const games =
+      ownerOfChair.kind === "side"
+        ? applyGameFact(
+            undefined,
+            {
+              action: "game-start",
+              gameId: "g",
+              game: "game",
+              begins: true,
+              sides: [
+                {
+                  id: "a",
+                  name: "A",
+                  capacity: 1,
+                  holds: { things: [chair] },
+                  onAbandon: { kind: "hold" },
+                },
+              ],
+              players: [
+                {
+                  principalId: "bo",
+                  worldMembershipId: "bo",
+                  personaId: owner.personaId,
+                  sideId: "a",
+                },
+              ],
+            },
+            partition.state.simulationTime,
+          )
+        : undefined;
+    const state = createWorldState({
+      ...partition.state,
+      visitors: players,
+      ...(games && { games }),
+    });
+    const current = { state, possessions: [{ objectId: hammer, holder }] };
+    expect(withheldFrom(state, undefined, chair, holder)?.owner).toEqual(ownerOfChair);
+    const offers = mendingMaterials(withDamage(policy, state), current, visitor, tool, target, [
+      { entity: material },
+    ]);
+    expect([...offers].map(({ entity }) => entity.objectId)).toEqual(["post"]);
+    const result = decide(current, repair, "repair");
+    if (!result.ok) throw new Error(result.reason);
+    expect(findEntity(result.state.entities, chair)?.damage).toMatchObject({
+      step: "whole",
+      mended: true,
+    });
+    expect(withheldFrom(result.state, undefined, chair, holder)?.owner).toEqual(ownerOfChair);
+  }
+});
+
+it("requires consent to mend with another's tool or material or bring down their floor", async () => {
+  for (const owned of [hammer, post, floor]) {
+    const { partition } = await spatialFixture(
+      [hammer, post, chair, floor].map((thing) =>
+        mover(thing, [0n, 0n], {
+          ...loose,
+          ownership: thing === owned ? title : mine,
+          ...(thing === chair && { damage: cracked }),
+        }),
+      ),
+    );
+    const state = createWorldState({ ...partition.state, visitors: players, structure });
+    const current = { state, possessions: [{ objectId: hammer, holder }] };
+    expect(decide(current, repair, "repair")).toMatchObject({
+      ok: false,
+      code: "not-yours",
+      reason: expect.stringContaining(owned + " belongs to Bo"),
+    });
+    const yes = decideVisitorOwning(
+      undefined,
+      policy,
+      current,
+      { ...visitor, personaId: owner.personaId },
+      { kind: "own-allow", objectId: owned, to: personaId },
+    );
+    if (!yes.ok) throw new Error(yes.reason);
+    const result = decide({ ...current, state: yes.state }, repair, "allowed");
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.changes).toContainEqual(
+      expect.objectContaining({ objectId: floor, to: "fallen" }),
+    );
+  }
+});
 
 it("protects a borrowed tool between visible wear steps for a blow, strike and repair", async () => {
   const { partition } = await spatialFixture([

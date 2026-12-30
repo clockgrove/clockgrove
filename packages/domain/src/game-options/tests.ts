@@ -87,7 +87,7 @@ declare module "../games.js" {
 const CODE = "INVALID_POLICY";
 export const option: GameOption = {
   keys: ["needs", "tests"],
-  reader({ isRecord, record, space, thing, oneOf, fail, told, text, each, distinct }) {
+  reader({ uses, isRecord, record, space, thing, oneOf, fail, told, text, each, distinct }) {
     function testedAct(input: unknown, at: string, need = false): TestedAct {
       const kind = isRecord(input) ? input.kind : undefined;
       const fields = (...needed: string[]) => record(input, at, ["kind", ...needed]);
@@ -109,6 +109,12 @@ export const option: GameOption = {
         }
         case "use": {
           const raw = fields("use", "targetId");
+          const named = need && typeof raw.use === "string" && uses?.get(raw.use);
+          if (named) {
+            if (raw.targetId !== (named.targetId ?? named.spaceId))
+              fail(CODE, at + ".targetId", "expected the declared target of " + named.name);
+            return { kind, use: named.name, targetId: named.targetId ?? named.spaceId! };
+          }
           return {
             kind,
             use: oneOf(raw.use, `${at}.use`, [
