@@ -6,11 +6,11 @@ import { expect, it } from "vitest";
 import { journey, keeper } from "./living-play.js";
 
 it("answers only from the resident's surviving reports", async (ctx) => {
-  const { run, ada, replays } = await journey(ctx, {
+  const { run, replays } = await journey(ctx, {
     tellDeeds: true,
     policy: { livingOnly: true },
   });
-  const token = ada.token;
+  const { token } = await run("play_start", { entry: "one", time: "play" });
   const act = async (action: object) => {
     const { outcome } = await run("play_act", { token, action });
     expect(outcome).toMatchObject({ status: "committed" });
