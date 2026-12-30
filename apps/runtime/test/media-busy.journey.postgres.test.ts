@@ -21,7 +21,7 @@ it("reports busy with a retry time for ambience, radio and collection without co
       service: { fetch: (url, init) => host(new Request(url, init)) },
       retain: () => {},
       settings: {
-        look: { ...ambience.look, sounds: { "light.lantern": "place.wav" } },
+        look: { ...ambience.look, sounds: { "light.illuminated": "place.wav" } },
         paid: { allowanceMicrousd: 100000, limitMicrousd: 100000, making: {} },
       },
       store: (scope) =>

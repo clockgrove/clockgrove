@@ -101,7 +101,7 @@ export function describeBand(
   const rows: { words: string; key: string; fallback?: string }[] = view.carried.map((item, i) => ({
     words: `${i === 0 ? "You carry: " : ""}${seen(item)}${i === view.carried.length - 1 ? "." : ","}`,
     key: `thing:${item.id}`,
-    fallback: item.lit ? "thing.lit" : "thing",
+    fallback: item.lit ? "thing@lit=lit" : "thing",
   }));
   if (!rows.length) rows.push({ words: "You carry: nothing.", key: "you" });
   if (light) {
@@ -109,7 +109,7 @@ export function describeBand(
     rows.push({
       words: `${light.name}: ${light.left} of ${light.capacity} left.`,
       key: `thing:${light.id}`,
-      fallback: source?.lit ? "thing.lit" : "thing",
+      fallback: source?.lit ? "thing@lit=lit" : "thing",
     });
   }
   for (const words of visibleLines(view)) rows.push({ words, key: "you" });
@@ -130,7 +130,8 @@ export function bandText(
   answer: PrivateGameAnswer,
   before?: PrivateGameAnswer,
   seen?: readonly string[],
+  facts?: readonly string[],
 ): string {
-  const view = buildView(answer, before, seen);
+  const view = buildView(answer, before, seen, facts);
   return view ? describeBand(view, answer.lightLeft, answer.changes).alt : "";
 }

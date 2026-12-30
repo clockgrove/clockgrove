@@ -1,6 +1,6 @@
 // test-tier: 0
-// test-seconds: 2
-// test-claim: The checked painting and its key depend on exactly the visible scene across recorded plays, with no player's name.
+// test-seconds: 3
+// test-claim: The checked painting and its key depend on exactly the visible scene across recorded plays and three authored looks, including fallback drawings for mismatches and overflow, with no player's name.
 import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -16,7 +16,7 @@ import {
 } from "../../../packages/world-toolchain/src/shipped-scenes.mjs";
 import { digestOf } from "../src/picture/check.ts";
 import { sceneLayout } from "../src/picture/draw.ts";
-import { parseLook } from "../src/picture/look.ts";
+import { createPaintings, createPictures, parseLook } from "../src/picture/index.ts";
 import {
   BOARD_FACTS,
   compare,
@@ -99,9 +99,9 @@ test("identity ignores the player and turn but follows every painted field", asy
   const scene = paintingScene(base);
   expect(scene.things).toContainEqual({
     name: "Café",
-    lit: true,
+    states: ["lit"],
     holder: "Box",
-    piece: "thing.lit",
+    piece: "thing",
   });
   expect(paintingScene({ ...base, light: "dark" })).toBeUndefined();
   const id = await key(scene);
@@ -182,7 +182,7 @@ test("recipe and three complete request byte digests move together", async () =>
   const digests = await Promise.all(scenes.map(async (scene) => hash(await bytes(scene))));
   expect([PAINTING_RECIPE, ...digests]).toEqual([
     4,
-    "6de0e06868f9ae54cdb760f8685aeb06f4bdeda7722dd0f321bb5288a0afa0d9",
+    "895cc1798370c01c05d8e436e88df0cac75df7aeda1cc361776c445aace6d2fd",
     "14d109aaff4e6b8d3a9b424ef6c4e0cd084c170f222515f6de846d0dc6083428",
     "3fdbf81eda20e26a4a99254242fa2ed89b86308eebced96416525bf8b4f42eb5",
   ]);
@@ -216,11 +216,17 @@ const portrait = "person:visitor-person-2";
 const style = { ...ink, pieces: { ...ink.pieces, [tile]: "hall.svg", [portrait]: "bo.svg" } };
 const namedFiles = {
   ...files,
-  "hall.svg": files[ink.pieces["place.lantern"]],
+  "hall.svg": files["pieces/place-lantern.svg"],
   "bo.svg": files[ink.pieces.you],
 };
 const load = (assets) => parseLook(style, async (path) => Buffer.from(assets[path], "base64"));
 const settings = pictureSettings(style, namedFiles);
+
+test("darkness hides a remembered named backdrop", async () => {
+  const { svg } = createPictures(await load(namedFiles)).picture({ ...hall, light: "dark" });
+  expect(svg).toContain(files[ink.pieces["place.dark"]]);
+  expect(svg).not.toContain(namedFiles["hall.svg"]);
+});
 
 test("named references replace the tile and portrait in the layout and painter request", async () => {
   const look = await load(namedFiles);
@@ -293,9 +299,14 @@ test("shipped pair goes out of date after either author file changes", async () 
   }
 });
 
-test("common key stays identical for the original ink hall", async () => {
-  expect(await paintingKey(paintingScene(hall, thingIds), pictureLookDigest, "painter")).toBe(
-    "2b7c4b351507b4b995e286a8e3c5de16bc5dd8d45c67a31bbf86a5c27cebd627",
+test("common key stays identical for daylight and lantern turns without states", async () => {
+  const cave = paintingScene(answer);
+  expect(await key(cave)).toBe("6bccba392a7768bbcc0b10c11723d2a327fbbf5afa8962ec450dae9f18eabe85");
+  expect(hash(await bytes(cave))).toBe(
+    "a37a376b9f8847c28773781746fa0049338f44e46d809bc6268cd621a4c156af",
+  );
+  expect(await paintingKey(paintingScene(ada[1], thingIds), pictureLookDigest, "painter")).toBe(
+    "b79ce63632ab642d03030cbca8e3903770d242a37aafd9de496eb46a8d23577c",
   );
 });
 
@@ -318,4 +329,252 @@ test("reference sources are exactly the current layout and author's pieces acros
       );
     }
   }
+});
+
+const samplePiece = (key) =>
+  Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><title>${key}</title><circle cx="10" cy="10" r="8" fill="#246"/></svg>`,
+  );
+const fact = (subject, fact, value) => ({ subject, fact, value, words: value, senses: ["sight"] });
+
+test("only selected sightings choose variants and captions in three worlds", async () => {
+  for (const [place, item, state, value, condition, weather] of [
+    ["Hangar", "Probe", "power", "Charged", "pressure", "Vacuum"],
+    ["Orchard", "Pear", "growth", "Ripe", "season", "Autumn"],
+    ["Theatre", "Curtain", "fold", "Pleated", "show", "Finale"],
+  ]) {
+    const family = "family:props@" + state + "=" + value;
+    const own = "thing:first@" + state + "=" + value;
+    const backdrop = "place:room@" + condition + "=" + weather;
+    const shared = "thing@" + state + "=" + value;
+    const keys = [
+      ...Object.keys(ink.pieces),
+      family,
+      own,
+      shared,
+      backdrop,
+      "person.visitor@pose=Still",
+      "thing:first",
+      "place:room",
+      "place@" + condition + "=" + weather,
+    ];
+    const raw = {
+      ...ink,
+      kind: "card",
+      size: [960, 500],
+      places: { [place]: { short: place, sign: "sign.hall" } },
+      facts: [state, condition, "pose", "wear", "wind"],
+      families: { first: "props", second: "props" },
+      spots: { second: [95, -70] },
+      pieces: Object.fromEntries(keys.map((k) => [k, k + ".svg"])),
+    };
+    const files = Object.fromEntries(
+      keys.map((k) => [k + ".svg", samplePiece(k).toString("base64")]),
+    );
+    const look = await parseLook(raw, async (p) => Buffer.from(files[p], "base64"));
+    const settings = pictureSettings(raw, files);
+    const entities = ["first", "second", "third"].map((id, i) => ({
+      id,
+      name: item + i,
+      description: item,
+    }));
+    const turn = {
+      ...answer,
+      living: true,
+      light: "ambient",
+      inventory: [],
+      people: [{ id: "guest-x", name: "Private", kind: "visitor" }],
+      look: { ...answer.look, spaceId: "room", name: place, exits: [], entities },
+      visibleFacts: [
+        ...entities.map(({ id }) => fact(id, state, value)),
+        fact("here", condition, weather),
+        fact("guest-x", "pose", "Still"),
+        fact("second", "wear", "Worn"),
+        fact("here", "wind", "Gusts"),
+        fact("first", "secret", "Hidden"),
+        fact("absent", "pose", "Unseen"),
+      ],
+    };
+    const pictures = createPictures(look);
+    const before = {
+      ...turn,
+      turn: 0,
+      look: { ...turn.look, entities: [...entities].reverse() },
+      visibleFacts: turn.visibleFacts.slice(0, 3),
+    };
+    const previous = pictures.picture(before);
+    const now = pictures.picture(turn, before);
+    const scene = paintingScene(turn, settings);
+    expect(scene.placePiece).toBe(backdrop);
+    expect(scene.things.map((t) => t.piece)).toEqual([own, family, shared]);
+    expect(scene.people[0]).toEqual({
+      name: "visitor",
+      kind: "visitor",
+      piece: "person.visitor@pose=Still",
+      states: ["Still"],
+    });
+    const layout = sceneLayout(scene, look);
+    const { references, prompt } = await paintRequest(scene, look);
+    for (const key of [own, family, shared, backdrop, "person.visitor@pose=Still"]) {
+      expect(references.map((r) => r.label)).toContain(
+        key === "person.visitor@pose=Still" ? "portrait:visitor" : key,
+      );
+      for (const svg of [now.svg, layout]) expect(svg).toContain(files[key + ".svg"]);
+    }
+    for (const svg of [previous.svg, now.svg, layout])
+      expect(svg).toContain(
+        `<image x="561" y="166" width="28" height="28" href="data:image/svg+xml;base64,${files[family + ".svg"]}`,
+      );
+    for (const text of [now.svg, layout, now.alt, prompt]) {
+      for (const word of [value, weather, "Still", "Worn", "Gusts"]) expect(text).toContain(word);
+      expect(text).not.toMatch(/Hidden|Unseen/);
+    }
+    expect(prompt).not.toMatch(/Private|guest-x/);
+    expect(now.view.since.states).toEqual([
+      place + ": " + weather,
+      "Private: Still",
+      item + "1: Worn",
+      place + ": Gusts",
+    ]);
+    expect(previous.svg).not.toContain(files[backdrop + ".svg"]);
+    expect(previous.svg).toContain(files["place:room.svg"]);
+  }
+});
+
+test("only backdrops can exceed the token limit", async () => {
+  const large = Buffer.concat([samplePiece("background"), Buffer.alloc(300 * 1024, 32)]);
+  const load = (key) =>
+    parseLook({ ...ink, pieces: { ...ink.pieces, [key]: "large.svg" } }, async (path) =>
+      path === "large.svg" ? large : samplePiece(path),
+    );
+  expect((await load("place:room@sky=clear")).pieces.get("place:room@sky=clear").bytes.length).toBe(
+    large.length,
+  );
+  await expect(load("thing:room")).rejects.toThrow("262144");
+});
+
+const holder = { world: "river", holder: "guest" };
+const signal = new AbortController().signal;
+const turn = {
+  ...answer,
+  living: true,
+  light: "ambient",
+  inventory: [],
+  look: {
+    ...answer.look,
+    name: "Dock",
+    exits: [],
+    entities: [{ id: "rope", name: "Rope", description: "A rope." }],
+  },
+  visibleFacts: [
+    { subject: "here", fact: "weather", value: "wet", words: "Rain", senses: ["sight"] },
+    { subject: "rope", fact: "tension", value: "tight", words: "Taut", senses: ["sight"] },
+  ],
+};
+
+function recorded(readings, look) {
+  const prompts = [];
+  const kept = [];
+  const paintings = createPaintings({
+    look,
+    qualification: { model: "reader" },
+    shelf: {
+      async read() {},
+      async put(key) {
+        kept.push(key);
+      },
+    },
+    factory: {
+      makers: () => ({ reader: "reader", painter: "painter" }),
+      countPainting() {},
+      async make({ prompt }) {
+        prompts.push(prompt);
+        return {
+          ok: true,
+          value: { bytes: Buffer.from("trainedAlgorithmicMedia"), mediaType: "image/png" },
+        };
+      },
+      async read({ prompt, decode }) {
+        prompts.push(prompt);
+        return { ok: true, value: decode({ light: "daylight", pieces: readings.shift() }) };
+      },
+    },
+  });
+  return { prompts, kept, paintings };
+}
+
+test("the reader gets a vocabulary without assignments and must match every caption to its piece", async () => {
+  const place = { kind: "place", words: "Dock", states: ["Rain"] };
+  const rope = { kind: "thing", words: "Rope", states: ["Taut"] };
+  const { paintings, prompts, kept } = recorded([
+    [
+      { ...place, states: ["Taut"] },
+      { ...rope, states: ["Rain"] },
+    ],
+    [place, { kind: "thing", words: "Rope" }],
+    [{ ...place, states: ["Rain", "Fog"] }, rope],
+    [place, { ...rope, states: ["Loose"] }],
+    [place, rope],
+  ]);
+  const { panels } = await paintings.strip(
+    holder,
+    { panels: [1, 2, 3, 4, 5].map((turnNumber) => ({ ...turn, turn: turnNumber })) },
+    signal,
+  );
+  for (const panel of panels.slice(0, 4)) {
+    expect(panel).toMatchObject({ painted: false, why: "mismatch" });
+    expect(panel.svg).toContain("Dock: Rain");
+    expect(panel.svg).toContain("Rope: Taut");
+  }
+  expect(panels[4].painted).toBe(true);
+  expect(panels[4].alt).toContain("Dock: Rain Rope: Taut");
+  expect(kept).toHaveLength(1);
+  expect(prompts[0]).toContain('"Dock", with captions ["Rain"]');
+  expect(prompts[0]).toContain('"Rope", with captions ["Taut"]');
+  expect(prompts[1]).toContain('["Dock","Rain","Rope","Taut"]');
+});
+
+test("too many piece references or a reading too large for its form keeps the complete drawing", async () => {
+  const entities = Array.from({ length: 16 }, (_, i) => ({
+    id: `pot${i}`,
+    name: `Pot ${i}`,
+    description: "Clay.",
+  }));
+  const look = await parseLook(
+    {
+      ...ink,
+      pieces: {
+        ...ink.pieces,
+        ...Object.fromEntries(entities.map(({ id }) => [`thing:${id}`, ink.pieces.thing])),
+      },
+    },
+    async (path) => Buffer.from(files[path], "base64"),
+  );
+  const { paintings, prompts } = recorded([], look);
+  const crowded = await paintings.paint(
+    holder,
+    { asked: "look", answer: { ...turn, look: { ...turn.look, entities } } },
+    signal,
+  );
+  expect(crowded).toMatchObject({ painted: false, why: "overflow" });
+  expect(crowded.alt).toContain("Pot 15");
+  const report = recorded([]);
+  const verbose = await report.paintings.paint(
+    holder,
+    {
+      asked: "look",
+      answer: {
+        ...turn,
+        visibleFacts: Array.from({ length: 40 }, (_, i) => ({
+          ...turn.visibleFacts[0],
+          fact: `sky${i}`,
+          words: `${"雨".repeat(34)} ${i}`,
+        })),
+      },
+    },
+    signal,
+  );
+  expect(verbose).toMatchObject({ painted: false, why: "overflow" });
+  expect(verbose.alt).toContain("雨 39");
+  expect([...prompts, ...report.prompts]).toEqual([]);
 });

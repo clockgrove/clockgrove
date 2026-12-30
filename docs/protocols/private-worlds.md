@@ -94,8 +94,13 @@ This operator record covers listings, copy requests, spending, call and run read
 journal pages and causes, including refused requests. Player list and roster reads
 record only refusals. Unknown principals or unresolved targets are null. A listing
 names the town and returned worlds. Page bounds, cursor fingerprints, call IDs and
-disclosure decisions survive world expiry without retaining the content. Inserts
-retire outcomes older than 90 days in batches of up to 100.
+disclosure decisions survive world expiry without retaining the content. Both this record
+and the inspector admission audit survive branch retirement and stay for the life
+of the target world plus 90 days after deletion. Without a resolved world the
+90 days start at access. Physical branch removal, world deletion and unresolved
+accesses strip admission space, command and entry details except fixed agent-runs
+operation tags. Scheduled snapshot maintenance drains due rows even if nobody
+reads again, checking a one-second budget between batches of 100 per table.
 
 `worlds` lists ready private worlds still available, newest play first, then descending
 world ID. Set `limit` from 1 to 100 (default 50). Pass `nextCursor` as `cursor` until null.

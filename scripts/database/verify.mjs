@@ -455,6 +455,7 @@ async function verifyBirthSchema(tools, environment, worldsEmpty) {
       WHERE oid <> 'clockgrove_birth.kept_worlds'::regclass
         -- Content-free inspection evidence must survive its target (issue 2794).
         AND oid <> 'clockgrove.inspection_outcomes'::regclass
+        AND oid <> 'clockgrove.inspector_accesses'::regclass
         AND strpos(pg_get_functiondef('clockgrove.delete_kept_worlds'::regproc),
               'DELETE FROM ' || oid::regclass || ' ') = 0`,
   );
