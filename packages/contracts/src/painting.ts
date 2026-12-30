@@ -6,8 +6,7 @@ import { type LightSource, pictureLighting } from "./media.js";
  */
 export const DEFAULT_READER = "google/gemini-3-flash";
 
-// Bump whenever the painting request or its acceptance rules change.
-export const PAINTING_RECIPE = 3;
+export { PAINTING_RECIPE, paintingKey } from "./painting-key.js";
 
 interface Named {
   readonly id: string;
@@ -155,25 +154,4 @@ export function paintingScene(
       ...visitors.map((piece, n) => ({ name: labels[n]!, kind: "visitor" as const, ...piece })),
     ].sort(compare),
   };
-}
-
-export async function paintingKey(
-  scene: PaintingScene,
-  pictureLookDigest: string,
-  painterModel: string,
-  recipe: number = PAINTING_RECIPE,
-  owner?: { worldId: string; holder: string },
-) {
-  const bytes = new TextEncoder().encode(
-    JSON.stringify([
-      "painting",
-      recipe,
-      pictureLookDigest,
-      painterModel,
-      scene,
-      ...(owner ? [owner.worldId, owner.holder] : []),
-    ]),
-  );
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }

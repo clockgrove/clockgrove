@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:f
 import { join } from "node:path";
 import { z } from "zod";
 import { factorySettings, pictureSettings } from "../../../infra/media-factory.ts";
-import { PAINTING_RECIPE, paintingKey } from "../../contracts/src/painting.ts";
+import { PAINTING_RECIPE, paintingKey } from "../../contracts/src/painting-key.ts";
 import { defaultPainter, style } from "./media-style.mjs";
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
