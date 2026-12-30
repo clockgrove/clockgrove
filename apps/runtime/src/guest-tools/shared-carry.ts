@@ -1,3 +1,4 @@
+import { checkActFields } from "./play.js";
 import { recipientOf } from "./recipient.js";
 import { kind, text } from "./schema.js";
 import { after, defineSharedTool } from "./shared-play.js";
@@ -15,7 +16,9 @@ defineSharedTool({
     toId: text,
   },
   optional: ["confirm", "toId"],
-  async run(shared, { token, confirm, act, thingId, toId }) {
+  async run(shared, { token, confirm, act, thingId, ...args }) {
+    checkActFields(act!, args, act === "give" ? ["toId"] : []);
+    const { toId } = args;
     const scope = await shared.scopeOf(token!);
     const action =
       act === "accept" || act === "decline" || act === "withdraw"

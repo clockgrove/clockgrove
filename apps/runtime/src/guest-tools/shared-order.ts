@@ -1,3 +1,4 @@
+import { checkActFields } from "./play.js";
 import { kind, text } from "./schema.js";
 import { after, defineSharedTool } from "./shared-play.js";
 
@@ -17,7 +18,11 @@ defineSharedTool({
     word: kind("return", "runner", "letter"),
   },
   optional: ["characterId", "place", "task", "thing", "words", "word"],
-  run(shared, { token, act, characterId, place, task, thing, words, word }) {
+  run(shared, { token, act, ...args }) {
+    const { characterId, place, task, thing, words, word } = args;
+    const send = ["characterId", "place", "task", "thing", "word"];
+    if (task === "tell") send.push("words");
+    checkActFields(act!, args, act === "send" ? send : act === "hear" ? [] : ["characterId"]);
     if (act === "hear") return shared.act(token!, act);
     if (act !== "send") return shared.act(token!, act!, { characterId });
     return shared.act(token!, "order", {
