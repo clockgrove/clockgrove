@@ -608,6 +608,8 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       const stuff = get(action.materialId)!;
       const material = substance(policy, stuff);
       if (!material) return unknown;
+      if (!itself && visitorItemById(policy, stuff.objectId)?.protected)
+        return refuse("sealed", "That condition is final.");
       if (sealed(policy, targetId, "mass")) return refuse("sealed", "That mass is final.");
       if (children(state, stuff.objectId).length || stuff.resource?.quantity)
         return refuse("not-empty", "Empty it first.");

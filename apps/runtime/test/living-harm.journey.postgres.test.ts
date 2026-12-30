@@ -274,9 +274,12 @@ it("entry 3 withdrawal, entry 5 away permission and entry 4 fatal confirmation",
 it("entry 6 records the injured keeper's memory of the visible attacker", async ({
   onTestFinished,
 }) => {
-  const { ada, play, state, sql } = await game(onTestFinished, "resident");
+  const { ada, act, play, state, sql } = await game(onTestFinished, "resident");
   await play(ada.token, pickup);
-  await play(ada.token, { kind: "hit", toolId, targetId: keeper });
+  const hit = { kind: "hit", toolId, targetId: keeper };
+  expect((await act(ada.token, hit)).outcome.code).toBe("no-harm");
+  await play(ada.token, present);
+  await play(ada.token, hit);
   expect((await state()).wellbeing?.entries.find((e) => e.objectId === keeper)?.health).toBe(8500);
   expect(
     await sql(

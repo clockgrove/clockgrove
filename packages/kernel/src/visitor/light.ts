@@ -1,10 +1,17 @@
 import type { SpaceId } from "@clockgrove/contracts";
-import { exposed, findEntity, type WorldEntity, type WorldState } from "@clockgrove/domain";
+import {
+  entityIsActive,
+  exposed,
+  findEntity,
+  type WorldEntity,
+  type WorldState,
+} from "@clockgrove/domain";
 import type { ThingLookup } from "../live-world/world-rows.js";
 import { sightInLight } from "./body-senses.js";
 import { lidStates } from "./fastenings.js";
 import type { VisitorSenses } from "./knowledge.js";
 import type { VisitorMap, VisitorSpace } from "./map.js";
+import { containerOpen } from "./possessions.js";
 import { indexedSpaces, visitorSpace } from "./rooms.js";
 import { openings } from "./spans.js";
 import { op, visit } from "./steps.js";
@@ -46,7 +53,26 @@ export function burningSpaces(
   return flameRooms(state, senses.burning, policy, sourceId);
 }
 
-type Lids = Pick<VisitorMap, "fastenings" | "mobility">;
+export type Lids = Pick<VisitorMap, "fastenings" | "mobility">;
+
+/** For each thing, the outermost one around it, and whether all between stand open. */
+export function enclosures(state: WorldState | ThingLookup, policy: Lids | undefined) {
+  let lids: ReadonlyMap<string, boolean> | undefined;
+  return (entity: WorldEntity) => {
+    let root = entity;
+    let open = true;
+    while (entityIsActive(root)) {
+      const id = root.containment?.containerId;
+      if (!id) return { root, open };
+      const box = typeof state === "function" ? state(id) : findEntity(state.entities, id);
+      if (!box) return;
+      lids ??= policy ? lidStates(policy, state) : new Map();
+      open &&= lids.get(id) ?? containerOpen(policy?.mobility, box);
+      root = box;
+    }
+    return undefined;
+  };
+}
 
 function flameRooms(
   state: WorldState | ThingLookup,
@@ -59,21 +85,12 @@ function flameRooms(
     visit();
     op(burning.add(id));
   }
-  let lids: ReadonlyMap<string, boolean> | undefined;
+  const around = enclosures(state, policy);
   const spaces: SpaceId[] = [];
   function add(entity: WorldEntity, lit: boolean) {
     if (!burns(state, entity, lit)) return;
-    const parent = entity.containment?.containerId;
-    if (!parent) {
-      if (exposed(entity)) spaces.push(entity.spaceId);
-      return;
-    }
-    // Only a declared open lid exposes a flame directly inside an exposed box.
-    if (!policy?.fastenings || (entity.lifecycle && entity.lifecycle.status !== "active")) return;
-    lids ??= lidStates(policy, state);
-    if (!lids.get(parent)) return;
-    const box = typeof state === "function" ? state(parent) : findEntity(state.entities, parent);
-    if (box && exposed(box)) spaces.push(entity.spaceId);
+    const place = around(entity);
+    if (place?.open) spaces.push(place.root.spaceId);
   }
   if (typeof state === "function") {
     for (const { id } of state.elements?.fuels ?? [])

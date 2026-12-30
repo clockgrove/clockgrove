@@ -423,6 +423,7 @@ export function runKernel(
         (placementPolicy.fastenings ||
           state.fastenings?.braces.length ||
           state.elements?.waters ||
+          state.orders?.length ||
           state.structure?.some((part) => part.build)) && {
           passages: placementPolicy,
         }),

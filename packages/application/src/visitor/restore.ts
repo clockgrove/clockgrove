@@ -82,11 +82,13 @@ export function restore(act: VisitorAct, target: ObjectId, confirmation?: string
   if (!confirm.matches()) return confirm.mismatch();
   if (!confirmation) {
     const change =
-      effect.from === "broken"
-        ? `return where it broke${effect.thing.containment?.containerId ? " in its holder" : " on the ground"}. Remaining pieces will disappear, including carried ones. Used material stays used`
-        : effect.from === "ash"
-          ? "come back whole, cold, dry and empty"
-          : "stand again at its original site";
+      effect.from === "broken" && !loss
+        ? "be as it was before it broke"
+        : effect.from === "broken"
+          ? `return where it broke${effect.thing.containment?.containerId ? " in its holder" : " on the ground"}. Remaining pieces will disappear, including carried ones. Used material stays used`
+          : effect.from === "ash"
+            ? "come back as it was before it burned, but cold, dry and empty"
+            : "stand again at its original site";
     return confirm.warn(
       `${name} will ${change}.${help ? " This counts as help in your game." : ""}`,
     );

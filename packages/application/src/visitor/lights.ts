@@ -45,12 +45,13 @@ export function fuelChange(prior: WorldEntity | undefined, now: WorldEntity | un
   return undefined;
 }
 
-function fuelSource(event: WorldSemanticEvent) {
+function fuelSources(event: WorldSemanticEvent): readonly ObjectId[] {
   if (event.type === "amount.settled" && event.payload.change === "use")
-    return event.payload.objectId;
+    return [event.payload.objectId];
   if (event.type === "amount.joined" || event.type === "resource.transferred")
-    return event.payload.fromObjectId;
-  return undefined;
+    return [event.payload.fromObjectId];
+  if (event.type === "amount.made") return event.payload.used.map(({ objectId }) => objectId);
+  return [];
 }
 
 /** One advance may cross both thresholds, with different witnesses at each one. */
@@ -60,20 +61,18 @@ export function fuelChanges(
   initial: () => WorldState,
 ) {
   const changes: { before: WorldState; id: ObjectId; action: "run low" | "go out" }[] = [];
-  const last = events.findLastIndex((event) => {
-    const id = fuelSource(event);
-    return !!id && !!things(id)?.burning;
-  });
+  const last = events.findLastIndex((event) =>
+    fuelSources(event).some((id) => things(id)?.burning),
+  );
   if (last < 0) return changes;
   let state = initial();
   for (const event of events.slice(0, last + 1)) {
     const before = state;
     state = reduceWorldEvent(before, event);
-    const id = fuelSource(event);
-    if (!id) continue;
-    const prior = findEntity(before.entities, id);
-    const action = fuelChange(prior, findEntity(state.entities, id));
-    if (action && prior) changes.push({ before, id: prior.objectId, action });
+    for (const id of fuelSources(event)) {
+      const action = fuelChange(findEntity(before.entities, id), findEntity(state.entities, id));
+      if (action) changes.push({ before, id, action });
+    }
   }
   return changes;
 }

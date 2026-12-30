@@ -3,6 +3,7 @@ import {
   gameCharacterSeat,
   type PersonEventData,
   personOf,
+  returnExit,
 } from "@clockgrove/domain";
 import { type GameWorld, resolveVisitorTarget, visitorItemById } from "@clockgrove/kernel";
 import { decodeCanonicalNode } from "../canonical-node.js";
@@ -140,6 +141,32 @@ export function withActEvidence(
         payload.action.target,
       );
       if (target.ok) thing = target.objectId;
+    }
+  }
+  // A lock that opens to a word was unfastened by whoever spoke it.
+  for (const { type: opened, payload: told, eventId } of result.events) {
+    if (opened !== "fastenings.opened" || !isRecord(told) || !told.kernelEvent) continue;
+    const { ids } = (
+      plainValue(decodeCanonicalNode(told.kernelEvent as never)) as {
+        payload: { ids: readonly string[] };
+      }
+    ).payload;
+    for (const { id, on } of actor.policy.fastenings ?? []) {
+      if (!ids.includes(id)) continue;
+      const lock =
+        "entityId" in on
+          ? on.entityId
+          : on.spaceId === actor.spaceId
+            ? on.exit
+            : returnExit(actor.policy.spaces, on.spaceId, on.exit);
+      evidence.push({
+        ...by,
+        is: "acted",
+        act: "unfasten",
+        ...(lock && { thing: lock }),
+        eventId,
+        space: actor.spaceId,
+      });
     }
   }
   evidence.push({
