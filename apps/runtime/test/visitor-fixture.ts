@@ -220,19 +220,15 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
   } else if (variant === "clash") {
     const left = {
       objectId: "beacon.axe-01",
-      ground: 3,
-      cover: 1,
-      tiredness: 2,
-      supplies: 4,
-      orders: "hold",
+      orders: [
+        { id: "hold", force: 5, protection: 2, ground: 0, cover: 0, tiredness: 0, supplies: 0 },
+      ],
     };
     const right = {
       objectId: "beacon.hammer",
-      ground: 0,
-      cover: 0,
-      tiredness: 1,
-      supplies: 2,
-      orders: "charge",
+      orders: [
+        { id: "charge", force: 6, protection: 0, ground: 0, cover: 0, tiredness: 0, supplies: 0 },
+      ],
     };
     const pair = { spaceId: "beacon.hall", left, right };
     await comeInAmounts(

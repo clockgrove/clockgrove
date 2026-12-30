@@ -91,32 +91,49 @@ many to count. Only the holder is told the number (`counted`), if they can
 
 ## Clashes
 
-A pack can add up to 64 `clashes` beside recipes. Each names a pair of groups at a place.
-For example, with a named `clash` stream in the manifest:
+Add up to 64 rules to `amounts.clashes`. For example:
 
 ```json
 {
   "id": "crossing",
-  "spaceId": "ford",
-  "left": {"objectId":"guard","ground":3,"cover":1,"tiredness":2,"supplies":4,"orders":"hold"},
-  "right": {"objectId":"riders","ground":0,"cover":0,"tiredness":1,"supplies":2,"orders":"charge"},
-  "chance": "even"
+  "terrain": [{"spaceId":"ford","ground":3,"cover":1}],
+  "left": {
+    "kind":"guard",
+    "orders":[{"id":"hold","force":0,"protection":1,"ground":0,"cover":1,"tiredness":1,"supplies":-1}],
+    "retreat":{"atMost":3,"outcome":"surrender","opponentSupplies":2}
+  },
+  "right": {
+    "kind":"rider",
+    "orders":[{"id":"charge","force":5,"protection":0,"ground":1,"cover":-1,"tiredness":2,"supplies":-1}],
+    "wipeout":{"opponentSupplies":0}
+  },
+  "chance":"even"
 }
 ```
 
-Each rating is worth 0 to 10 fighters. Pressure is one plus one per full five fighters after
-adding ground and supplies, subtracting tiredness and adding five for a charge. Negative strength
-counts as zero. Protection is cover plus one for holding. Each side loses the other side's pressure
-less its own protection, at least one. Both losses use the counts before the clash. Leave one
-survivor so an acting group never dies by a count change.
+Each side selects a declared `kind` or one `objectId`. Pin the rule's `spaceId` to restrict
+it to one place. A visitor in the light can choose two different loose, visible groups here
+under [strike consent](ownership.md#consent), including amounts made during play. Individuals
+and player bodies are never targets. Each side offers up to 64 uniquely named orders.
 
-A visitor here in the light may commit through `visitor.commons` with
-`{kind:"amount-clash", id:"crossing"}`. Both groups must be loose, visible and
-permitted targets of a strike under [consent](ownership.md#consent). No individual is struck.
-The offer and the first command’s confirmation warning tell the terms. Repeat the action with
-`confirmCommandId` beside `action`, naming that warning at the same revision. One draw gives one extra loss
-to the left if negative, otherwise to the right, still leaving one survivor. Omit `chance`
-for no draw.
+A group's `resource.battle` holds `tiredness` and `supplies` (both zero if absent). Its optional
+`position: {spaceId, ground, cover}` counts only here. Otherwise use this space's terrain,
+zero where unspecified. Pressure is one plus one per full five units of nonnegative strength
+(count + ground + supplies − tiredness + order force). Each loses opposing pressure less
+its cover and order protection, at least one. Both use pre-clash facts. Order changes to
+ground, cover, tiredness and supplies apply afterwards. Ratings stay between zero and ten.
+Splitting carries the condition into each part.
 
-The receipt gives both losses with pressure, protection and the extra loss flag. Those who
-see or hear the clash learn the losses. Others can hear a witness tell it by ordinary speech.
+Omit `wipeout` to keep one survivor. Acting groups always keep one under the lifecycle rules.
+Wipeout empties a placed amount or removes a made one. At or below `retreat.atMost` survivors
+can `flee` (break contact in this space) or `surrender` (leave combat everywhere).
+Each outcome adjusts the opposing group's supplies by `opponentSupplies` alongside its order.
+
+Send the offered `{kind:"amount-clash", id}` through `visitor.commons`. A fixed pair with
+one order each uses the rule id. Other choices use a JSON array encoded as a string containing
+the rule id, both object ids and both order ids in left-to-right order. Rule ids cannot start
+with `[`. The offer and confirmation warning give the outcomes. Repeat the same action with
+`confirmCommandId` beside `action` at the same revision. Only a confirmed `chance:"even"`
+battle draws from the manifest's named `clash` stream. Negative gives the left an extra loss,
+otherwise the right, subject to survivor limits. Omit chance for no draw. The receipt records
+both orders, losses and outcomes. Witnesses learn the losses.

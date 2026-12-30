@@ -2,6 +2,7 @@ import { amountKind, heldForSomeone, parseVisitorAmountFact } from "@clockgrove/
 import {
   applyVisitorAmountFact,
   type ClashAction,
+  clashChoices,
   countedAmounts,
   countedHandle,
   decideVisitorAmount,
@@ -139,11 +140,9 @@ export const amountsFamily: VisitorFamily<"amounts"> = {
     });
     const takers = giftTakers(scene);
     return [
-      ...(behavior.amounts.clashes ?? []).flatMap(({ id }) => {
-        const fight = prepareClash(...judged, id);
-        if (!fight.ok) return [];
+      ...Array.from(clashChoices(...judged), ({ id, says }) => {
         const action = { kind: "amount-clash", id } as const;
-        return [offer(action, fight.says, VISITOR_COMMONS, { action })];
+        return offer(action, says, VISITOR_COMMONS, { action });
       }),
       ...amounts.flatMap((thing) => {
         const { id, held, entity } = thing;
