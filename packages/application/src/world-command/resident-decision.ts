@@ -46,6 +46,10 @@ function remembered(visitor: string, options: object, memories: readonly object[
   return JSON.stringify({ visitor, ...(memory.length && { memory: memory.reverse() }) });
 }
 
+export function encounterKey(actorId: string, point: string) {
+  return JSON.stringify(["encounter", actorId, point]);
+}
+
 function answer(
   acting: Acting,
   step: WorldCommandAppend,
@@ -60,7 +64,7 @@ function answer(
   } = acting;
   const { actorId, when, choices, model: config } = point;
   const revision = String(locked.revision);
-  const key = JSON.stringify(["encounter", actorId, point.id]);
+  const key = encounterKey(actorId, point.id);
   if (config && model && !locked.characterAnswers) {
     const resolve = async (stored?: CharacterMemory, players: readonly VisitorMention[] = []) => {
       const pick = async () => {
