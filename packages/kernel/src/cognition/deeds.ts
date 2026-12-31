@@ -64,10 +64,16 @@ export function installedDeedPolicy(
  * The ID of the deed one committed event did: `deed:` and the SHA-256 of the canonical
  * `["deed", worldId, sourceEventId]`, so all who believe something of it mean the same deed. What
  * the event did to a thing inside the one it moved is a deed apart, whose hash ends in that thing's
- * ID. A story of a deed that never was names any source of its own.
+ * ID. Each additional resident of a forced home likewise gets a distinct deed by resident ID.
+ * A story of a deed that never was names any source of its own.
  */
-export function deedIdOf(worldId: string, sourceEventId: string, insideId?: string): string {
-  const named = ["deed", worldId, sourceEventId, ...(insideId === undefined ? [] : [insideId])];
+export function deedIdOf(worldId: string, sourceEventId: string, additionalId?: string): string {
+  const named = [
+    "deed",
+    worldId,
+    sourceEventId,
+    ...(additionalId === undefined ? [] : [additionalId]),
+  ];
   return `deed:${sha256Hex(canonicalBytes(named))}`;
 }
 
@@ -78,6 +84,8 @@ export interface DoneDeed {
   readonly doerId: string;
   /** Whose thing or person it was; for a gift, who it was given to. */
   readonly ownerId: string;
+  /** Other residents wronged by the same forced door. */
+  readonly housemates?: readonly string[];
   /** Whoever owns the thing had said the doer may. */
   readonly allowed?: true;
   /** Absent for a deed done to a person. */

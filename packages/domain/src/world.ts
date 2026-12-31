@@ -297,7 +297,12 @@ export interface WorldEventScope {
 
 type RoutineSelectedData = Readonly<{
   type: "routine.selected";
-  payload: Readonly<{ objectId: ObjectId; action: RoutineAction }>;
+  payload: Readonly<{
+    objectId: ObjectId;
+    action: RoutineAction;
+    errand?: WorldEntity["errand"] | null;
+    workSites?: WorldEntity["workSites"];
+  }>;
 }>;
 
 /**
@@ -1224,13 +1229,17 @@ function reduceCoreEvent(
     case "routine.selected": {
       const entity = requireEntity(state, event.payload.objectId);
       validateAction(state, entity, event.payload.action);
+      const { errand, workSites } = event.payload;
+      const { errand: prior, ...body } = entity;
       return nextWorldState(state, {
         ...advanced,
         entities: withEntities(state.entities, [
           [
             entity.objectId,
             {
-              ...entity,
+              ...body,
+              ...(errand === undefined ? prior && { errand: prior } : errand && { errand }),
+              ...(workSites && { workSites }),
               selectedAction: event.payload.action,
             },
           ],

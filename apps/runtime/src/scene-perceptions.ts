@@ -2228,6 +2228,47 @@ export async function readScenePerceptions(
         hasFullDetail(senseSubject(at, policy, anchor, subject, event.eventId, "sight"), observerId)
       );
     };
+    // Describe only the load in this worker's hands, in the room the observer sees.
+    if (kernelEvent?.type === "character.arrived" && visitors) {
+      const { objectId, spaceId: into, fromSpaceId } = kernelEvent.payload;
+      const world = into === spaceId ? at : fromSpaceId === spaceId ? entry.before : undefined;
+      const body = world && findEntity(world.entities, objectId);
+      const id = body?.errand?.loadId;
+      const pile = world && id ? findEntity(world.entities, id) : undefined;
+      if (
+        world &&
+        body &&
+        pile?.resource?.quantity &&
+        (pile.containment?.containerId === objectId ||
+          (pile.heldBy?.kind === "character" && pile.heldBy.objectId === objectId)) &&
+        (await thingInSight(world, objectId)) &&
+        (!policy ||
+          hasFullDetail(
+            senseSubject(world, policy, anchor, body, event.eventId, "sight"),
+            observerId,
+          ))
+      ) {
+        const who = await shownThing(world, visitor, objectId);
+        const load = await shownThing(world, visitor, pile.objectId);
+        if (who && load) {
+          const amounts = behaviorPolicyOf(resources.map(({ value }) => value))?.amounts;
+          const good = amounts?.kinds.find((k) => k.kind === pile.resource?.kind);
+          const words = good
+            ? pile.resource.quantity === 1
+              ? good.one
+              : good.many
+            : handlingName(load);
+          await tellChange(
+            clipped(
+              `${subjectName(who)} ${into === spaceId ? "comes in" : "leaves"} carrying ${words}.`,
+            ),
+            "sight",
+            objectId,
+            "handling",
+          );
+        }
+      }
+    }
     if (kernelEvent?.type === "resident.stepped" && kernelEvent.payload.gesture && visitors) {
       const { actorId, gesture } = kernelEvent.payload;
       if (seenPerson({ kind: "character", objectId: actorId }) && (await seesChange(undefined))) {

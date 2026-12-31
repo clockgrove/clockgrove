@@ -20,7 +20,6 @@ import {
   exchangesBrokenOff,
   expectedCrossings,
   findEntity,
-  hasBuyingWork,
   helpingResidents,
   isBeliefAct,
   isCharacter,
@@ -32,6 +31,8 @@ import {
   type NamedRandomState,
   nextProcessTime,
   openExchanges,
+  orderCarriedBy,
+  pendingTaskOf,
   planSurfaceCrossing,
   planSurfaceNotices,
   planSurfaceRainSettlement,
@@ -120,6 +121,8 @@ import type { DecisionDraft, ScheduledKernelInput } from "../transition.js";
 import { withAmounts } from "../visitor/amounts.js";
 import { isAsh, usableResource } from "../visitor/ash.js";
 import { visitorsOf } from "../visitor/bodies.js";
+import { heldByCharacter } from "../visitor/characters.js";
+import { wayBetween } from "../visitor/families.list.js";
 import { destinationHeld, passageHeld } from "../visitor/fastenings.js";
 import { settleHarm } from "../visitor/harm.js";
 import { residentTracks } from "../visitor/resident-tracks.js";
@@ -159,7 +162,7 @@ import { executeWorldKernel } from "./nested.js";
 import { hearsWord, nextOrder, orderStep, orderWords, orderWork } from "./orders.js";
 import { withheldFromCharacter } from "./ownership.js";
 import { commandRefusal, processCommandId, processWorldIdentity } from "./processes.js";
-import { afterSearch, nextPursuit, searchMove } from "./pursuit.js";
+import { afterSearch, characterWalk, nextPursuit, searchMove } from "./pursuit.js";
 import { type ExposureChange, residentDangers } from "./resident-danger.js";
 import { nextRound, roundStep } from "./resident-rounds.js";
 import { withoutHoldings } from "./results.js";
@@ -199,7 +202,7 @@ export function runWorld(
   const policy = pack.policy;
   const salePerception = input.salePerception ?? input.search?.perception;
   const shopView =
-    (input.search || salePerception) && hasBuyingWork(policy)
+    (input.search || salePerception) && policy.utility?.work
       ? {
           ...(input.search && { map: input.search.map }),
           ...(salePerception && { perception: salePerception }),
@@ -588,6 +591,27 @@ export function runWorld(
       if (moves?.length) shelterChanged = true;
     }
     return true;
+  }
+  function workWalk(state: WorldState, actor: WorldEntity, destination: string, at: SimTimeMs) {
+    const installed = input.search?.map;
+    if (!installed || actor.objectId === mover) return;
+    const now = { ...state, simulationTime: at };
+    const map = { ...installed, ...withAmounts(installed, policy.amounts, now) };
+    const held = heldByCharacter(visitorsOf(now).held(), actor.objectId);
+    const leg = wayBetween(map, now, actor, held, actor.spaceId, destination)?.[0];
+    if (!leg) return;
+    const walk = characterWalk(
+      context,
+      now,
+      schedules,
+      actor,
+      map,
+      leg.spaceId,
+      leg.exit.name,
+      "On an errand.",
+    );
+    if (walk?.events.length) return { walk, delay: leg.takesMs };
+    return;
   }
   const blockedRounds = new Map<ObjectId, { at: bigint; revision: bigint }>();
   const roundDue = (through: bigint) =>
@@ -2819,7 +2843,19 @@ export function runWorld(
       );
       if (dueActor === undefined) throw new RangeError("scheduled actor disappeared");
       // A conversation, shared lift or holding agreement defers the next choice.
-      const waitingUntil = exchangeUntil(dueActor.objectId, item.dueAt);
+      const worker = workResident(policy, dueActor.objectId);
+      const occupied =
+        worker &&
+        (pendingTaskOf(current(), dueActor.objectId) ||
+          orderCarriedBy(current(), dueActor.objectId) ||
+          current().residentRounds?.some(
+            (c) =>
+              c.actorId === dueActor.objectId &&
+              (c.steppedAt === item.dueAt || ((c.index !== 0 || c.rejoining) && c.nextAt !== null)),
+          ));
+      const waitingUntil = occupied
+        ? item.dueAt + policy.utility!.work!.turnMs
+        : exchangeUntil(dueActor.objectId, item.dueAt);
       if (waitingUntil !== undefined) {
         const usual = item.dueAt + policy.decisionIntervalMs;
         reschedule(item, (waitingUntil < usual ? waitingUntil : usual) as SimTimeMs);
@@ -2830,7 +2866,6 @@ export function runWorld(
         }
         continue;
       }
-      const worker = workResident(policy, dueActor.objectId);
       const resident = worker !== undefined;
       needRoom(dueActor.spaceId, !resident);
       const view = waterViewAt(viewAt(dueActor.objectId, item.dueAt), item.dueAt);
@@ -2843,6 +2878,7 @@ export function runWorld(
       let routineRandom: NamedRandomState | undefined;
       let nextDecisionDelay = policy.decisionIntervalMs;
       let decisionSize: number;
+      let passage: ReturnType<typeof workWalk>;
       const rest = viewActor.actor!.meters.some((m) => m.relief === "rest" && m.value > 0)
         ? relieved(viewActor.actor!, "rest", 1)
         : undefined;
@@ -2873,6 +2909,8 @@ export function runWorld(
           shopView,
         );
         selection = trial;
+        if (trial.work?.destination)
+          passage = workWalk(view, viewActor, trial.work.destination, item.dueAt);
         routineRandom = trial.randomState;
         nextDecisionDelay = trial.nextDecisionDelay ?? policy.decisionIntervalMs;
         const trialPlan = planDecision(
@@ -2887,7 +2925,8 @@ export function runWorld(
         resting = !!rest && trial.trace.selectedAction.kind === "rest";
         if (
           !resting &&
-          trial.work?.inPlace !== true &&
+          !trial.workSites &&
+          (trial.work?.inPlace !== true || (trial.work.destination && !passage)) &&
           stepEvents(trialPlan.steps) === 0 &&
           sameAction(trial.trace.selectedAction, viewActor.selectedAction)
         )
@@ -2900,7 +2939,8 @@ export function runWorld(
           (resident ? 0 : pendingPlants(item.dueAt).length) +
           pendingWater(item.dueAt).length +
           1 +
-          (trial.work?.inPlace ? MAX_WORK_EVENTS : 0) +
+          (passage?.walk.events.length ??
+            (trial.work?.command && trial.work.inPlace ? MAX_WORK_EVENTS : 0)) +
           stepEvents(trialPlan.steps);
         for (const step of trialPlan.steps) {
           if (step.kind === "start" || step.kind === "replan")
@@ -2999,6 +3039,11 @@ export function runWorld(
           event("routine.selected", item.dueAt, {
             objectId: actor.objectId,
             action: scoring.trace.selectedAction,
+            ...(scoring.workSites && { workSites: scoring.workSites }),
+            ...(scoring.work &&
+              (scoring.work.errand || currentActor.errand) && {
+                errand: scoring.work.errand ?? null,
+              }),
           }),
         );
         const plan = planDecision(
@@ -3011,14 +3056,25 @@ export function runWorld(
           commandId,
         );
         executePlan(actor.objectId, plan, item.dueAt);
+        if (passage && scoring.work?.destination) {
+          for (const move of passage.walk.events) emit(move);
+          for (const change of passage.walk.scheduleMutations)
+            if (change.kind === "cancel") {
+              schedules = cancelSchedule(schedules, change.scheduleId);
+              scheduleMutations.push(change);
+            }
+          if (passage.delay > nextDecisionDelay) nextDecisionDelay = passage.delay;
+          shelterChanged = true;
+        }
         const worked =
           scoring.work?.inPlace === true &&
+          scoring.work.command &&
           performWork(actor.objectId, scoring.work.command, commandId);
         decision = Object.freeze({
           ...scoring.trace,
           outcomeLinks: Object.freeze([
             ...plan.links,
-            ...(worked ? [`work:${scoring.work!.command.type}:${commandId}`] : []),
+            ...(worked ? [`work:${scoring.work!.command!.type}:${commandId}`] : []),
           ]),
         });
         if (shelterChanged || worked) {
@@ -3060,7 +3116,7 @@ export function runWorld(
             ? { utilityAnswer: selection.live.record.choice }
             : {}),
           ...(input.learnedCognition ? { learnedCognition: input.learnedCognition } : {}),
-          ...(shopView && worker && hasBuyingWork(policy, worker) && { shopView }),
+          ...(shopView && worker && { shopView }),
           ...(input.keepsSpot?.(actor) && { keepsSpot: true as const }),
         });
       }

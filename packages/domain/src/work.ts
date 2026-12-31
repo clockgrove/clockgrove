@@ -108,6 +108,7 @@ const definition = z.discriminatedUnion("act", [
 ]);
 export type WorkDefinition = z.infer<typeof definition>;
 
+const places = z.array(name).min(1).max(64).refine(ascending);
 const residentSchema = z.strictObject({
   actorId: name,
   tasks: z.array(name).min(1).max(64).refine(ascending),
@@ -115,6 +116,9 @@ const residentSchema = z.strictObject({
   helps: z.array(z.enum(PLOT_USES)).min(1).refine(ascending).optional(),
   /** Default destination for transfers. */
   storeObjectId: name.optional(),
+  supplyObjectIds: places.optional(),
+  sellerObjectIds: places.optional(),
+  restObjectId: name.optional(),
   /** This resident's own interests, in place of the policy's. */
   goods: interests.optional(),
 });
@@ -274,6 +278,10 @@ export function workDisagreement(
   for (const [index, resident] of work.residents.entries()) {
     const at = `policy.utility.work.residents[${index}]`;
     if (!entity(resident.actorId)?.actor) return `${at}.actorId`;
+    if (resident.supplyObjectIds?.some((id) => !entity(id)?.resource))
+      return `${at}.supplyObjectIds`;
+    if (resident.sellerObjectIds?.some((id) => !entity(id))) return `${at}.sellerObjectIds`;
+    if (resident.restObjectId && !entity(resident.restObjectId)) return `${at}.restObjectId`;
     for (const job of work.kinds) {
       if (job.act !== "resource.transfer" || !resident.tasks.includes(job.kind)) continue;
       const store = entity(job.targetObjectId ?? resident.storeObjectId!);
