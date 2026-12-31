@@ -231,6 +231,45 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
             .at(-1)
             ?.answer.look.entities.map((item: { id: string }) => item.id),
         ).toEqual(expected.map(id));
+
+        // Focus the first held token at y=280. The seventh sits at 196, the eighth at 182.
+        const stackLook = { ...look, spots: { [id(0)]: [-16, 24] } };
+        media.settings = { paid, files, look: stackLook, ...pictureSettings(stackLook, files) };
+        const stack = subjects.map((subject, i) => {
+          const parent = i === 2 ? 1 : 0;
+          return i === 0
+            ? subject
+            : { ...subject, container: { id: id(parent), name: name(parent) } };
+        });
+        reading = form([0, 1, 2, 3, 4, 5, 6, 7], {
+          1: name(0),
+          2: name(1),
+          3: name(0),
+          4: name(0),
+          5: name(0),
+          6: name(0),
+          7: name(0),
+        });
+        const stacked = await ask("one", [id(1)], {
+          ...answer,
+          look: { ...answer.look, entities: stack },
+        });
+        const crop = inputs.filter((input) => input.making).at(-1)?.closeUp;
+        expect(crop.frame).toEqual([160, 186]);
+        expect(crop.spots).toEqual({
+          s00: [-16, 24],
+          s01: [-16, 10],
+          s02: [-16, -4],
+          s03: [-16, -18],
+          s04: [-16, -32],
+          s05: [-16, -46],
+          s06: [-16, -60],
+          s07: [-16, -74],
+        });
+        expect(stacked[3]?.type).toBe("image");
+        expect(stacked[2]).toEqual(
+          expect.objectContaining({ text: expect.not.stringContaining(name(8)) }),
+        );
       }
       if (place !== "Village") continue;
       expect(detail.text).toContain("Meadow");

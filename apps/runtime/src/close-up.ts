@@ -114,19 +114,29 @@ export function paintingSubject(
       const point = spot(id) ?? slots.people[i];
       if (point) positions.set(id, point);
     });
-    const position = (id: string) => {
-      const seen = new Set<string>();
+    // Match draw.ts: all descendants stack above the same fixed or slotted base.
+    // Freeze their centres before selection so removing a sibling cannot shift the rest.
+    const roots = new Map<string, string | undefined>();
+    for (const id of positions.keys()) roots.set(id, id);
+    const heights = new Map<string, number>();
+    for (const { id, container } of look.entities) {
+      if (!container || positions.has(id)) continue;
+      const path = new Set<string>();
       let current: string | undefined = id;
-      while (current && !seen.has(current)) {
-        const point = positions.get(current);
-        if (point) return point;
-        seen.add(current);
+      while (current !== undefined && !roots.has(current) && !path.has(current)) {
+        path.add(current);
         current = containers.get(current);
       }
-      return undefined;
-    };
-    const anchor = anchors.find((id) => position(id));
-    const centre = (anchor && position(anchor)) || slots.you;
+      const root = current === undefined ? undefined : roots.get(current);
+      for (const member of path) roots.set(member, root);
+      if (root === undefined) continue;
+      const [x, y] = positions.get(root)!;
+      const height = (heights.get(root) ?? 0) + 1;
+      heights.set(root, height);
+      positions.set(id, [x, y - (layout.token[1] >> 1) * height]);
+    }
+    const anchor = anchors.find((id) => positions.has(id));
+    const centre = (anchor && positions.get(anchor)) || slots.you;
     const start = (i: 0 | 1) =>
       Math.max(
         0,
@@ -147,7 +157,7 @@ export function paintingSubject(
       if (p && inside(p))
         candidates.push({ id, way, distance: (p[0] - centre[0]) ** 2 + (p[1] - centre[1]) ** 2 });
     };
-    for (const id of ids) add(id, position(id));
+    for (const id of ids) add(id, positions.get(id));
     for (const way of look.exits) {
       const name = (way.destination ?? way.name).normalize("NFC").trim();
       const at = layout.places[name]?.at;
