@@ -4,7 +4,7 @@ import type {
   WorldBehaviorPack,
   WorldEntity,
 } from "@clockgrove/domain";
-import { findEntity, visitorKey } from "@clockgrove/domain";
+import { borneBy, findEntity, personaHolder, visitorKey } from "@clockgrove/domain";
 import {
   actingHolder,
   bodyKind,
@@ -15,8 +15,9 @@ import {
 } from "@clockgrove/kernel";
 import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
 import { scheduleChanges } from "../partition-state.js";
-import type { ActPerception, VisitorAct } from "../visitor/act.js";
+import { type ActPerception, actMap, type VisitorAct } from "../visitor/act.js";
 import { characterHands } from "../visitor/bodies.js";
+import { recordFact } from "../visitor/facts.js";
 import type { InstalledVisitorPolicy } from "../visitor/family.js";
 import { visitorRecipients } from "../visitor/recipients.js";
 import { familiesOf } from "../visitor/registered.js";
@@ -256,4 +257,63 @@ export function withActs(
       },
     }),
   };
+}
+
+/** Each exit is tried against the same uncommitted exclusion. No legal move means no exclusion. */
+export function putOutside(
+  act: VisitorAct,
+  step: WorldCommandAppend,
+  targets: readonly VisitorBody[],
+  spaceId: string,
+) {
+  if (step.outcome === "rejected") return step;
+  const acting = { ...act, wallTime: undefined };
+  let current = step;
+  for (const body of targets) {
+    if (body.spaceId !== spaceId) continue;
+    const from = body.spaceId;
+    const after = current.after;
+    const roles = act.locked.visitorRoles?.[visitorKey(body)];
+    const attempt = () => {
+      if (!after || !from || !roles || borneBy(after.state, personaHolder(body.personaId), from))
+        return;
+      const map = actMap(act.installed.policy, after.state, body, from);
+      for (const exit of map.spaces.find((room) => room.id === from)?.exits ?? []) {
+        if (exit.to === from) continue;
+        const move = actFor(acting, after, current.events.length, {
+          body: { ...body, spaceId: from },
+          roles,
+          cause: act.eventId,
+          act: { type: "visitor.move", payload: { schemaVersion: 1, exit: exit.name } },
+        });
+        if (
+          move.outcome === "committed" &&
+          move.after &&
+          move.state &&
+          move.after.state.visitors?.some(
+            (v) => visitorKey(v) === visitorKey(body) && v.spaceId === exit.to,
+          )
+        )
+          return withActs(acting, current, [move], {
+            after: move.after,
+            state: move.state,
+            events: [...current.events, ...move.events],
+            privateResponses: [
+              ...(current.privateResponses ?? []),
+              ...(move.privateResponses ?? []),
+            ],
+          });
+      }
+      return undefined;
+    };
+    const moved = attempt();
+    if (!moved)
+      return recordFact(act, {
+        ok: false,
+        code: "no-way-out",
+        reason: "They have no way out with what they carry.",
+      });
+    current = moved;
+  }
+  return current;
 }

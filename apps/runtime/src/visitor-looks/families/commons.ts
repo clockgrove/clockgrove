@@ -10,6 +10,7 @@ declare module "../family.js" {
     commons: true;
   }
   interface LookFields {
+    readonly writers: import("../../guest-citations.js").WritingSources;
     readonly recipeLimits: readonly {
       recipeId: string;
       name: string;
@@ -60,6 +61,8 @@ export const commonsLookFamily: LookFamily<"commons"> = {
       ...mine.flatMap(({ spaceId }) =>
         [
           "release",
+          "exclude",
+          "unexclude",
           ...(builder ? ["share"] : []),
           ...(builder && rooms.has(spaceId) ? ["describe", "access"] : []),
         ].map((kind) => ({ kind, spaceId })),
@@ -126,7 +129,28 @@ export const commonsLookFamily: LookFamily<"commons"> = {
                   : [];
               })
             : [];
-        return { ...(made.length && { made }), ...(recipeLimits.length && { recipeLimits }) };
+        const { rooms, objects } = state.commons ?? {};
+        const room = rooms?.find((room) => room.spaceId === look.view.spaceId);
+        const shown = new Set(made.map((item) => item.id));
+        const authors =
+          objects?.flatMap((item) =>
+            shown.has(item.objectId) && item.descriptionBy
+              ? [[item.objectId, item.descriptionBy] as const]
+              : [],
+          ) ?? [];
+        return {
+          ...((room?.descriptionBy || authors.length) && {
+            writers: {
+              ...(room?.descriptionBy && { place: room.descriptionBy }),
+              ...(authors.length && { made: Object.fromEntries(authors) }),
+            },
+          }),
+          ...(made.length > 0 && { made }),
+          ...(recipeLimits.length && { recipeLimits }),
+          ...(room && {
+            description: look.view.description,
+          }),
+        };
       },
     },
     {

@@ -1,0 +1,21 @@
+{
+  "name": "play_muted",
+  "description": "Privately list the players whose words you muted in this world. Show muted (id and name) only to this player. Use play_unmute with an id to hear them again.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "token": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "token"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false
+  }
+}

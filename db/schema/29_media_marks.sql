@@ -110,7 +110,7 @@ CREATE TRIGGER media_torn AFTER INSERT ON clockgrove.journal_events FOR EACH ROW
 
 -- What a play of a brought thing shows: what had been written on it by then, oldest first, then its own
 -- words. NULL once they are erased, or closed while the world erases the file.
-CREATE FUNCTION clockgrove.played_media_words(t text, w text, played_event text) RETURNS text
+CREATE FUNCTION clockgrove.played_media_words(t text, w text, played_event text, listener text) RETURNS text
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
   SELECT coalesce((
       SELECT string_agg('Written on it: “' || mark.words || E'”\n', '' ORDER BY wrote.partition_sequence)
@@ -118,18 +118,30 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
         JOIN clockgrove.media_writings AS mark
           ON (mark.tenant_id, mark.world_id, mark.writing_id) = (t, w, wrote.payload ->> 'writingId')
        WHERE wrote.tenant_id = t AND wrote.world_id = w AND wrote.event_type = 'visitor.written'
+         AND NOT EXISTS (SELECT FROM clockgrove.player_mutes AS mute
+           WHERE (mute.tenant_id, mute.world_id, mute.principal_id, mute.muted_id) = (t, w, listener, mark.principal_id))
          AND wrote.payload ->> 'objectId' = played.payload ->> 'objectId'
          AND wrote.partition_id = played.partition_id AND wrote.partition_sequence < played.partition_sequence
          AND (wrote.timeline_id = played.timeline_id OR EXISTS (
            SELECT 1 FROM clockgrove.public_graph_fork_cut(t, w, played.timeline_id) AS cut
             WHERE cut.partition_id = wrote.partition_id AND cut.parent_timeline_id = wrote.timeline_id
-              AND wrote.partition_sequence <= cut.head_sequence))), '') || kept.words
+              AND wrote.partition_sequence <= cut.head_sequence))), '') ||
+      CASE WHEN kept.words IS NOT NULL AND EXISTS (SELECT FROM clockgrove.player_mutes AS mute
+        WHERE (mute.tenant_id, mute.world_id, mute.principal_id, mute.muted_id) = (t, w, listener, kept.principal_id))
+      THEN '' ELSE kept.words END
     FROM clockgrove.journal_events AS played
     JOIN clockgrove.media_items AS kept
       ON (kept.tenant_id, kept.world_id, kept.item_id) = (t, w, played.payload ->> 'mediaId')
    WHERE played.tenant_id = t AND played.world_id = w AND played.event_id = played_event
      AND NOT EXISTS (SELECT 1 FROM clockgrove.media_gone AS gone
        WHERE (gone.tenant_id, gone.world_id, gone.item_id) = (t, w, kept.item_id))
+$$;
+REVOKE ALL ON FUNCTION clockgrove.played_media_words(text,text,text,text) FROM PUBLIC;
+
+-- A resident's recollection is independent of the visitor who asked them.
+CREATE FUNCTION clockgrove.played_media_words(t text, w text, played_event text) RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT clockgrove.played_media_words(t, w, played_event, NULL)
 $$;
 REVOKE ALL ON FUNCTION clockgrove.played_media_words(text,text,text) FROM PUBLIC;
 

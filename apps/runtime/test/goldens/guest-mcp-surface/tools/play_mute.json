@@ -1,0 +1,26 @@
+{
+  "name": "play_mute",
+  "description": "Mute another player by their id in play_look. Hide their speech, whispers, gestures and writing everywhere in this world, even after returning. You still see what they do. They are not told. Keep the returned list private.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "token": {
+        "type": "string",
+        "minLength": 1
+      },
+      "personId": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "token",
+      "personId"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false
+  }
+}

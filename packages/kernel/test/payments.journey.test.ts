@@ -1,9 +1,16 @@
 // test-tier: 0
 // test-seconds: 2
-// test-claim: Sales exchange stock for money in one replayable event, wages and rent use the same accounts.
-import { reduceWorldEvent, type WorldState } from "@clockgrove/domain";
+// test-claim: Sales exclude reserved stock and exchange the surplus for money in one replayable event, wages and rent use the same accounts.
+import type { ObjectId, SimTimeMs } from "@clockgrove/contracts";
+import {
+  answerDelivery,
+  offerDelivery,
+  reduceWorldEvent,
+  type WorldState,
+  withDeliveries,
+} from "@clockgrove/domain";
 import { expect, it } from "vitest";
-import { LiveWorld } from "../src/index.js";
+import { LiveWorld, shopPrice } from "../src/index.js";
 import { decideStall, shopStockTag } from "../src/visitor/families/shops.js";
 import { executeWorldKernel, type WorldKernelInput } from "../src/world.js";
 import { containmentInput } from "./containment.scenario.js";
@@ -171,4 +178,33 @@ it("checks resident loads when a player buys from a held till", async () => {
     code: "stall-unavailable",
     reason: "They cannot carry that much.",
   });
+});
+
+it("posts and sells only the surplus after a resident promises stock", async () => {
+  const world = await shop();
+  const at = world.state.simulationTime;
+  const debtor = { kind: "character", objectId: "cooper" as ObjectId } as const;
+  const creditor = { kind: "character", objectId: "buyer" as ObjectId } as const;
+  const pending = offerDelivery(
+    [],
+    {
+      deliveryId: "barrels",
+      debtor,
+      creditor,
+      give: { kind: "barrel", quantity: 2 },
+      deadline: (at + 1000000n) as SimTimeMs,
+    },
+    debtor,
+    at,
+  )!;
+  const state = withDeliveries(
+    world.state,
+    answerDelivery(pending, "barrels", creditor, "accept", at)!,
+  );
+  expect(shopPrice(world.template.pack.pack.policy, state, "stock")?.available).toBe(1);
+  expect(pay({ ...world, state }, sale).ok).toBe(false);
+  const sold = pay({ ...world, state }, { ...sale, quantity: 1 });
+  if (!sold.ok) throw Error(sold.error.check);
+  expect(balances(sold.result.state)).toEqual([2, 1, 21, 9]);
+  expect(shopPrice(world.template.pack.pack.policy, sold.result.state, "stock")?.available).toBe(0);
 });

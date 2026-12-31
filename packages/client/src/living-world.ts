@@ -337,6 +337,21 @@ export class LivingWorldClient {
     return this.call("play_recap", { ...options, token }, history(livingAnswers.play_recap));
   }
 
+  /** Hide another player’s words throughout this world. */
+  mute(token: string, personId: string) {
+    return this.call("play_mute", { token, personId }, livingAnswers.play_mute);
+  }
+
+  /** List this listener’s muted players privately. */
+  muted(token: string) {
+    return this.call("play_muted", { token }, livingAnswers.play_muted);
+  }
+
+  /** Hear a player’s words again. */
+  unmute(token: string, personId: string) {
+    return this.call("play_unmute", { token, personId }, livingAnswers.play_unmute);
+  }
+
   notebook(token: string, options: Options<"play_notebook"> = {}) {
     return this.call("play_notebook", { ...options, token }, history(livingAnswers.play_notebook));
   }

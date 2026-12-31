@@ -21,7 +21,7 @@ import {
   type WorldState,
 } from "@clockgrove/domain";
 import { isSightless } from "../body-senses.js";
-import { commonsVisitorMap, currentOption, empty, ownersOf } from "../commons-map.js";
+import { commonsVisitorMap, currentOption, cutsPassage, empty, ownersOf } from "../commons-map.js";
 import type { VisitorFamily } from "../family.js";
 import type { VisitorMap } from "../map.js";
 
@@ -42,6 +42,7 @@ export type CommonsAction =
       readonly name: string;
       readonly description: string;
     }
+  | { readonly kind: "exclude" | "unexclude"; readonly spaceId: string; readonly personaId: string }
   | { readonly kind: "share"; readonly spaceId: string; readonly personaId: string }
   | {
       readonly kind: "access";
@@ -60,6 +61,7 @@ export type CommonsAction =
   | { readonly kind: "vote"; readonly proposalId: string; readonly choice: "yes" | "no" };
 
 export interface CommonsActor {
+  readonly targetPositions?: readonly string[];
   readonly entities?: WorldState["entities"];
   readonly residentId?: string;
   readonly world?: WorldState;
@@ -89,6 +91,7 @@ export type CommonsRefusalCode =
   | "already-shared"
   | "owners-full"
   | "admit-full"
+  | "cuts-passage"
   | "same-exit"
   | "unknown-recipe"
   | "recipe-limit"
@@ -116,6 +119,8 @@ const BUILDER_ACTIONS = new Set([
   "describe",
   "share",
   "access",
+  "exclude",
+  "unexclude",
 ]);
 const invalidText = "Give a name of at most 64 characters and a description of at most 512.";
 
@@ -354,6 +359,31 @@ function decide(
         description,
       };
     }
+    case "exclude":
+    case "unexclude": {
+      const { spaceId, personaId: targetId } = action;
+      const claim = commons.owners.find((owner) => owner.spaceId === spaceId);
+      if (!claim?.personaIds.includes(personaId)) return notOwner(policy, commons, spaceId);
+      if (claim.personaIds.includes(targetId))
+        return refuse("already-shared", "You cannot exclude someone who holds this place.");
+      const excluded = !!claim.excluded?.includes(targetId);
+      if (excluded === (action.kind === "exclude"))
+        return refuse(
+          "no-change",
+          excluded ? "They are already excluded." : "They are not excluded.",
+        );
+      if (
+        action.kind === "exclude" &&
+        cutsPassage(policy, commons, spaceId, targetId, actor.targetPositions ?? [])
+      )
+        return refuse(
+          "cuts-passage",
+          "That would cut off the only way to another place or the way back.",
+        );
+      return action.kind === "exclude"
+        ? { action: action.kind, personaId, spaceId, targetId, entrySpaceId: policy.entrySpaceId }
+        : { action: action.kind, personaId, spaceId, targetId };
+    }
     case "describe":
     case "access":
     case "share": {
@@ -536,11 +566,11 @@ export function decideCommons(
   const rules = policy.commons;
   if (!rules) return refuse("no-commons", "This world has no commons.");
   if (BUILDER_ACTIONS.has(action.kind)) {
-    // Whoever holds a share, builder or not, may give it up.
-    const leaves =
-      action.kind === "release" &&
+    // Any holder may give up their share or decide exclusions.
+    const byOwner =
+      (action.kind === "release" || action.kind === "exclude" || action.kind === "unexclude") &&
       ownersOf(commons ?? empty, action.spaceId).includes(actor.personaId);
-    if (!leaves && !actor.roles.some((role) => rules.builderRoles.includes(role)))
+    if (!byOwner && !actor.roles.some((role) => rules.builderRoles.includes(role)))
       return refuse("not-builder", "Only builders may change places here.");
   } else if (!actor.roles.some((role) => rules.residentRoles.includes(role)))
     return refuse("not-resident", "Only residents may do that here.");
@@ -562,6 +592,8 @@ export const commonsFamily: VisitorFamily<"commons"> = {
     claim: 60_000,
     keep: 0,
     release: 0,
+    exclude: 0,
+    unexclude: 0,
     build: 3_600_000,
     describe: 60_000,
     share: 60_000,

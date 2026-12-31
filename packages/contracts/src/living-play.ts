@@ -134,6 +134,9 @@ export interface LivingInputs {
     key?: string;
   };
   play_recap: Player & { beforeAct?: string; before?: string; at?: string; map?: boolean };
+  play_mute: Player & { personId: string };
+  play_muted: Player;
+  play_unmute: Player & { personId: string };
   play_notebook: Shown &
     Player & {
       about?: string;
@@ -1105,6 +1108,12 @@ const contentBlock = fields({
 /** Pictures, sound and longer words that follow an answer's own JSON. */
 export const livingContent = list(contentBlock);
 
+const playerMutes = fields({
+  ...state,
+  private: flag,
+  muted: list(fields({ id: string, name: string })),
+});
+
 /** The same structured answers at the world and app boundaries. */
 export const livingAnswers = {
   play_start(value: unknown, path: string) {
@@ -1224,6 +1233,9 @@ export const livingAnswers = {
     earlier: maybe(string),
     places: maybe(decodeVisitorPlaces),
   }),
+  play_mute: playerMutes,
+  play_muted: playerMutes,
+  play_unmute: playerMutes,
   play_notebook(value: unknown, path: string) {
     const { entries, earlier, partial } = record(value, path);
     const { version: _version, ...page } = decodeNotebookPage(

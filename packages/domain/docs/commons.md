@@ -12,10 +12,10 @@ by their key in plain UTF-16 order, and persona lists are sorted and distinct.
 
 | Field | Contract |
 | --- | --- |
-| `owners` | `{spaceId, personaIds}` by `spaceId`; `personaIds` nonempty, at most `COMMONS_MAX_OWNERS` (8) |
-| `rooms` | `{spaceId (the lot), fromSpaceId, exit, returnExit, name, description, entry: "open" \| "invited", admitted}` by `spaceId`; at most `COMMONS_MAX_ADMITTED` (32) admitted |
+| `owners` | `{spaceId, personaIds, excluded?}` by `spaceId`; `personaIds` nonempty, at most `COMMONS_MAX_OWNERS` (8) |
+| `rooms` | `{spaceId (the lot), fromSpaceId, exit, returnExit, name, description, descriptionBy?, entry: "open" \| "invited", admitted}` by `spaceId`; at most `COMMONS_MAX_ADMITTED` (32) admitted |
 | `consumed` | material totals `{material, quantity}` by `material`; quantities positive; exactly the sum of the objects' `consumed` |
-| `objects` | `{objectId ("made-<n>"), recipeId, makerId, spaceId, name, description, consumed}` by `objectId`; `consumed` nonempty |
+| `objects` | `{objectId ("made-<n>"), recipeId, makerId, spaceId, name, description, descriptionBy?, consumed}` by `objectId`; `consumed` nonempty |
 | `settings` | `{settingId, optionId}` by `settingId`; the initial option until a vote changes it |
 | `proposals` | open `{proposalId ("proposal-<n>"), settingId, optionId, proposerId, electorate, needed, closesAt, cooldownMs, yes, no}` by `proposalId` |
 | `cooldowns` | latest decision expiry per setting as `{settingId, until}` in decimal world milliseconds |
@@ -35,6 +35,14 @@ Recipes without a limit have no personal allowance or renewal.
 ## Facts
 
 `CommonsFact` is discriminated by `action`. Every fact carries the acting `personaId`.
+For `build`, `describe` and `name`, the application records the writer's principal as
+`descriptionBy` so later readers can mute the writer even after ownership changes.
+The recipe supplies the original description of a made object.
+
+A built room has only one entrance. When a change of holders, including a lapse,
+leaves a room standing with different holders from its parent, exclusions on the
+parent and every place leading to it in the building are lifted. The same passage
+rule applies when building a room or lifting a restriction.
 
 | Action | Effect |
 | --- | --- |
@@ -43,7 +51,8 @@ Recipes without a limit have no personal allowance or renewal.
 | `release {spaceId, standing}` | removes the owner; with the last one the claim ends, and `clears` removes a built room, moves its objects to `fromSpaceId` and lists the lot in `cleared`, while `stays` opens it to everyone |
 | `build {spaceId, fromSpaceId, exit, returnExit, name, description}` | adds the room (`entry: "open"`, nobody admitted) and its owner entry |
 | `describe {spaceId, name, description}` | replaces the room's name and description |
-| `share {spaceId, sharedWith}` | adds `sharedWith` to the space's owners |
+| `share {spaceId, sharedWith}` | adds `sharedWith` to the space's owners and lifts any exclusion of them |
+| `exclude` / `unexclude {spaceId, targetId}` | adds or removes the target persona in the claim's `excluded` list, omitted when empty. The final release or lapse removes the whole claim |
 | `access {spaceId, entry, admitted}` | replaces the room's entry and admitted list |
 | `make {objectId, recipeId, madeAt?, spaceId, name, description, consumed}` | increments `made`, adds the object with the maker and adds `consumed` to the totals |
 | `name {objectId, name, description}` | replaces the object's name and description |
