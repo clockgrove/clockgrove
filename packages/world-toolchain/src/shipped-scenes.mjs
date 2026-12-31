@@ -8,9 +8,14 @@ import { defaultPainter, style } from "./media-style.mjs";
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
 const name = z.string().min(1);
+const point = z.tuple([z.int(), z.int()]);
 const sidecar = z.strictObject({
+  // The painting key covers this scene as JSON: keep the field order of `paintingScene`.
   scene: z
     .strictObject({
+      frame: point.optional(),
+      backdropLettering: z.array(name).optional(),
+      captionedLight: z.literal(true).optional(),
       place: name,
       placePiece: name.optional(),
       light: z.enum(["ambient", "illuminated"]),
@@ -21,7 +26,7 @@ const sidecar = z.strictObject({
         z.strictObject({
           name,
           states: z.array(name).optional(),
-          spot: z.tuple([z.int(), z.int()]).optional(),
+          spot: point.optional(),
           holder: name.optional(),
           piece: name,
           count: z.number().int().positive().optional(),
@@ -31,6 +36,7 @@ const sidecar = z.strictObject({
         z.strictObject({
           name,
           kind: z.enum(["visitor", "inhabitant"]),
+          spot: point.optional(),
           piece: name.optional(),
           states: z.array(name).optional(),
         }),

@@ -21,13 +21,14 @@ const root = resolve(import.meta.dirname, "../../..");
 const painter = "openai/gpt-image-2.6-sunburst";
 const { pictureLookDigest } = pictureSettings();
 const hall: PaintingScene = {
+  captionedLight: true,
   place: "Lighthouse hall",
   light: "ambient",
   states: ["It is day. The light is bright.", "The sky is open overhead."],
   ways: ["east", "north"],
   things: [
     { name: "Lamp", piece: "thing" },
-    { name: "Larder", piece: "thing" },
+    { name: "Larder", states: ["Its store is not empty."], piece: "thing" },
   ],
   people: [
     { name: "Keeper", kind: "inhabitant" },
@@ -36,7 +37,10 @@ const hall: PaintingScene = {
 };
 const found: PaintingScene = {
   ...hall,
-  things: [{ name: "Cistern", piece: "thing" }, ...hall.things],
+  things: [
+    { name: "Cistern", states: ["Its store is not empty."], piece: "thing" },
+    ...hall.things,
+  ],
 };
 const original = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
@@ -165,7 +169,7 @@ it("checks local pairs and serves only matching scenes from the selected release
               ].map((change) => save(pack, { ...hall, ...change })),
             );
             const stale = await deploy.planFactory(
-              { mediaFactory: { look: { pieces: {}, style: "ink" } } },
+              { mediaFactory: { look: { ...factory.mediaFactory.look, pieces: {} } } },
               {},
               {},
               root,
@@ -270,7 +274,7 @@ it("paints a manifest match missing from storage and counts the miss", async () 
           { kind: "person", words: "Keeper" },
           { kind: "person", words: "Pilot" },
           { kind: "thing", words: "Lamp" },
-          { kind: "thing", words: "Larder" },
+          { kind: "thing", words: "Larder", states: ["Its store is not empty."] },
         ],
       }),
     ],
