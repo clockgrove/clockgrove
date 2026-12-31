@@ -163,6 +163,7 @@ import { commandRefusal, processCommandId, processWorldIdentity } from "./proces
 import { afterSearch, characterWalk, nextPursuit, searchMove } from "./pursuit.js";
 import { type ExposureChange, residentDangers } from "./resident-danger.js";
 import { nextRound, roundStep } from "./resident-rounds.js";
+import { residentBallots } from "./resident-votes.js";
 import { withoutHoldings } from "./results.js";
 import { chooseRoutine, sameAction } from "./routine.js";
 import { decisionSchedule, decisionsOf, dispatchWorldDecision } from "./schedules.js";
@@ -718,8 +719,11 @@ export function runWorld(
     }
     return true;
   }
-  function fireProposals(at: SimTimeMs): boolean {
-    if (!current().commons?.proposals.some((proposal) => BigInt(proposal.closesAt) <= at))
+  function fireProposals(at: SimTimeMs, reconsider: boolean): boolean {
+    if (
+      !reconsider &&
+      !current().commons?.proposals.some((proposal) => BigInt(proposal.closesAt) <= at)
+    )
       return true;
     if (context.eventCount() >= payload.maxEvents) return false;
     emit(event("time.advanced", at, {}));
@@ -2462,7 +2466,18 @@ export function runWorld(
     shelterChanged = false;
     let engine = run;
     let drained: EnvironmentRun | undefined;
+    const canPropose = input.voting?.map.commons?.voters?.some((v) => v.proposeAt !== undefined);
     while (true) {
+      if (input.voting) {
+        const ballots = residentBallots(current(), input.voting);
+        if (ballots.length) {
+          if (context.eventCount() >= payload.maxEvents) {
+            complete = false;
+            break;
+          }
+          emit(event("time.advanced", current().simulationTime, { ballots }));
+        }
+      }
       if (tradesEnd() && !fireTrades(current().simulationTime)) {
         complete = false;
         break;
@@ -2488,6 +2503,18 @@ export function runWorld(
         undefined,
       );
       let deadlineTime: SimTimeMs | undefined;
+      // Decisions stay recorded after expiry. Only future expiries need a clock step.
+      if (canPropose)
+        for (const { until } of current().commons?.decided ?? []) {
+          const at = BigInt(until) as SimTimeMs;
+          if (
+            at > current().simulationTime &&
+            at <= target &&
+            (deadlineTime === undefined || at < deadlineTime)
+          )
+            deadlineTime = at;
+        }
+      const reconsiderAt = deadlineTime;
       for (const { deadline } of [
         ...(current().promises ?? []),
         ...(current().claims ?? []),
@@ -2692,7 +2719,7 @@ export function runWorld(
           const fired =
             goingTime === deadlineTime
               ? fireDeliveries(goingTime) &&
-                fireProposals(goingTime) &&
+                fireProposals(goingTime, goingTime === reconsiderAt) &&
                 firePromises(goingTime) &&
                 fireClaims(goingTime) &&
                 fireTrades(goingTime)

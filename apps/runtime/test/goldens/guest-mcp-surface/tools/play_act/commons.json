@@ -1,6 +1,6 @@
 {
   "order": 10,
-  "description": " claim a plot or a room no one owns, tend the claim you stand in (`keep`), give one up (`release`), build rooms on its lots from a space you own, describe them and set who may enter, make things from the world's materials by recipe and name them, propose and vote on settings",
+  "description": " claim a plot or a room no one owns, tend the claim you stand in (`keep`), give one up (`release`), build rooms on its lots from a space you own, describe them and set who may enter, make things from the world's materials by recipe and name them, propose and vote on settings, tell a resident here which option you prefer (`tell-vote`)",
   "acts": [
     {
       "type": "object",
@@ -255,6 +255,34 @@
         "kind",
         "proposalId",
         "choice"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "tell-vote"
+        },
+        "characterId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "proposalId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "optionId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "characterId",
+        "proposalId",
+        "optionId"
       ],
       "additionalProperties": false
     }

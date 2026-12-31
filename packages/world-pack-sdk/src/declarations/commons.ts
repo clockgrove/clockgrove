@@ -19,8 +19,8 @@ export const commonsDeclaration: VisitorDeclaration<"commons"> = {
   policy: {
     commons: {
       order: 150,
-      read: (value, at, { policy }) =>
-        parseCommonsPolicy(value, at, policy.spaces, policy.entrySpaceId),
+      read: (value, at, { policy, entityIds }) =>
+        parseCommonsPolicy(value, at, policy.spaces, policy.entrySpaceId, entityIds),
     },
   },
 };

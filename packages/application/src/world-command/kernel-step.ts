@@ -17,6 +17,7 @@ import {
   type LearnedCognition,
   observerCandidates,
   packOfPlace,
+  visitorKey,
   type WorldBehaviorPack,
   type WorldEntity,
   type WorldState,
@@ -442,6 +443,19 @@ export function runKernel(
       ...(placementPolicy?.facts?.some((f) => f.fact === "footing" && f.value === "soft") && {
         ground: placementPolicy,
       }),
+      ...(placementPolicy?.commons?.voters?.length &&
+        kernelCommand.type === "world.advance" && {
+          voting: {
+            map: {
+              ...placementPolicy,
+              ...(behavior.policy.ownership && { ownership: behavior.policy.ownership }),
+            },
+            visitors: (state.visitors ?? []).map((body) => ({
+              ...body,
+              ...(locked.visitorRoles && { roles: locked.visitorRoles[visitorKey(body)] ?? [] }),
+            })),
+          },
+        }),
       ...orderFacts(state, locked, placementPolicy),
       ...((command.type === "shop.pay" || hasBuyingWork(behavior.policy)) &&
         perception && { salePerception: perception.policy }),
@@ -487,7 +501,9 @@ export function runKernel(
     // have left some since `runAt` was decided.
     if (
       !probe.ok ||
-      probe.result.events.some((event) => event.type !== "time.advanced") ||
+      probe.result.events.some(
+        (event) => event.type !== "time.advanced" || event.payload.ballots,
+      ) ||
       schedules.some((item) => item.dueAt <= runAt)
     )
       throw new WorldTimeWorkPendingError(runAt);

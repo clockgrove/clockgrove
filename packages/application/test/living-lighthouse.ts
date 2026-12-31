@@ -54,7 +54,14 @@ import {
   visitorsJudged,
   type WorldCommandAppend,
 } from "../src/index.js";
-import type { CharacterAnswers, CharacterModel, WorldCommandPorts } from "../src/world-command.js";
+import { visitorChoices } from "../src/world-command/choices.js";
+import type {
+  CharacterAnswers,
+  CharacterModel,
+  LockedPartitionState,
+  WorldCommandPorts,
+  WorldCommandStep,
+} from "../src/world-command.js";
 import { FIXTURE_SCOPE, fixtureRequest } from "./journal-request-fixture.js";
 
 export type Policy = ReturnType<typeof parseVisitorPolicy>;
@@ -170,7 +177,10 @@ export async function living(
   const path = "policies/visitors.json";
   const policy = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
   const random = initializeNamedRandomStreams({ version: 1, seed: "hall" }, [
-    ...new Set(policy.holdings?.map((deck) => deck.stream)),
+    ...new Set([
+      ...(policy.holdings ?? []).map((deck) => deck.stream),
+      ...(pack.policy.lifecycle ? ["lifecycle"] : []),
+    ]),
   ]);
   // What a character was born knowing is stored apart, so it is no part of what an act leaves.
   const { scriptedCognition: _private, ...born } = seeded.value.bundle.state;
@@ -215,6 +225,7 @@ export async function living(
     );
     const caller = { callerKind: "person", authentication: { method: "issuer-token" } };
     let append!: WorldCommandAppend;
+    let snapshot!: LockedPartitionState;
     const decisions = createWorldSchedules(
       state,
       pack,
@@ -288,18 +299,17 @@ export async function living(
         return answer;
       },
     };
+    const installed = {
+      policy,
+      contentHash: pack.contentHash,
+      spaceDefinitions: spaces,
+      facts,
+      playerNameSkeleton: (name: string) => name,
+    } as NonNullable<WorldCommandPorts["visitors"]>;
     const ports = {
       referee,
       characterModel,
-      ...(!settling && {
-        visitors: {
-          policy,
-          contentHash: pack.contentHash,
-          spaceDefinitions: spaces,
-          facts,
-          playerNameSkeleton: (name: string) => name,
-        },
-      }),
+      ...(!settling && { visitors: installed }),
       accountEvidence: ACCOUNT,
       mayStop: async () => privateWorld,
       wallTime: () => wallTime,
@@ -316,7 +326,7 @@ export async function living(
             if (!referee) characterAnswers = answers;
           },
         }),
-        async executeWorldCommand(_: unknown, step: (locked: never) => WorldCommandAppend) {
+        async executeWorldCommand(_: unknown, step: WorldCommandStep) {
           const bodies = (state.visitors ?? []).filter(({ spaceId }) => spaceId !== null);
           // As in the journal, standing responses need the complete state after the triggering act.
           const standing = bodies.filter((body) => body.standing && "instruction" in body.standing);
@@ -340,7 +350,7 @@ export async function living(
             state.holdsFor,
           );
           const remote = pack.policy.places?.[1]?.spaces[0];
-          append = step({
+          snapshot = {
             ...(remote && {
               elsewhere: {
                 memberships: [{ ...identity, spaceId: remote }],
@@ -381,7 +391,8 @@ export async function living(
                 spaceId === anchor && personaId !== persona ? [personaId] : [],
               ),
             },
-          } as never);
+          } as never;
+          append = step(snapshot);
           expect(live.steps()?.materialized ?? 0).toBe(0);
           return { value: append.stableResult, events: [], projectionDelta: null };
         },
@@ -423,6 +434,8 @@ export async function living(
     warningActHash = result.refusal?.actHash;
     return {
       ...result,
+      choicesBefore: (view: Parameters<typeof visitorChoices>[1]) =>
+        visitorChoices([command, snapshot, installed, pack], view),
       commandId: request.command.commandId,
       events: append.events,
       clock: append.clockPolicy,

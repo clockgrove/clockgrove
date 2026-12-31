@@ -55,6 +55,19 @@ undefined and returns a new deep-frozen state in canonical order. A fact that op
 may add `term`, and a `build` that also tends its `fromSpaceId` adds `tends: true`;
 `applyWorldCommonsFact(state, fact)` applies both to the world's [claims](claims.md).
 
+### Resident knowledge
+
+When residents vote, a proposal keeps sorted resident object ids in `witnesses`.
+A `tell-vote` fact carries the player persona, resident id, open proposal id,
+preferred option id and weight. It replaces that pair’s entry in `messages`.
+Closing removes both lists. `decided` retains one expiry per setting for
+resident challenges, including decisions with no player cooldown.
+
+A `time.advanced` payload may include ordered resident `ballots` at its
+simulation time. Apply these propose and vote facts after closing expired
+proposals. Each stores its `answer` in `answers`, replacing the previous
+answer for that persona and setting. Replay needs no relationships or policy.
+
 ## Refusal
 
 `applyCommonsFact` throws `DomainValidationError` at `fact...` when the fact cannot apply: a claim

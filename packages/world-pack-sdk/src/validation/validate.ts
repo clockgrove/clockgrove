@@ -2284,6 +2284,33 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
   const readActors = new Set(actorDefinitions.map(({ located }) => located.entry.id));
   for (const id of actorIds) if (!readActors.has(id)) unsure.add(id);
 
+  const commons = visitorPolicy?.commons;
+  if (commons) {
+    const at = visitorPolicyLoc + ".commons";
+    const resident = (id: string, path: string) => {
+      if (!actorIds.has(id)) conflicts.report("INVALID_POLICY", path, "expected an actor");
+      else requireCharacter(id, path);
+    };
+    commons.voters?.forEach(({ residentId }, i) =>
+      resident(residentId, at + ".voters[" + i + "].residentId"),
+    );
+    const targets = {
+      room: new Set(visitorPolicy?.spaces.map(({ id }) => id)),
+      goods: new Set(archetypes.map(({ entry }) => entry.id)),
+      household: new Set(actorDefinitions.map(({ lifecycle }) => lifecycle?.householdId)),
+    };
+    commons.settings.forEach(({ options }, i) => {
+      options.forEach(({ effects }, j) => {
+        effects?.forEach(({ kind, target }, k) => {
+          const path = at + ".settings[" + i + "].options[" + j + "].effects[" + k + "].target";
+          if (kind === "resident") resident(target, path);
+          else if (kind !== "work" && !targets[kind].has(target))
+            conflicts.report("INVALID_POLICY", path, "unknown " + kind + " target");
+        });
+      });
+    });
+  }
+
   // A place reads only its own latches, so what drives its water stands in it.
   visitorPolicy?.waters?.forEach(({ spaceId, driver }, i) => {
     if (typeof driver === "string") return;
