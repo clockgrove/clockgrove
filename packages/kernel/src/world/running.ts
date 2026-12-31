@@ -889,7 +889,7 @@ export function runWorld(
   const wellbeingPolicy = policy.wellbeing;
   const perActor = wellbeingPolicy === undefined ? 1 : 2;
   const wellbeingSystems = new Map<string, ContinuousSystem>();
-  function wellbeingSystemFor(objectId: ObjectId): ContinuousSystem | undefined {
+  function wellbeingSystemFor({ objectId, actor }: WorldEntity): ContinuousSystem | undefined {
     if (wellbeingPolicy === undefined) return undefined;
     let system = wellbeingSystems.get(objectId);
     if (system === undefined) {
@@ -897,7 +897,7 @@ export function runWorld(
         objectId,
         environment: policy.environment,
         wellbeing: wellbeingPolicy,
-        meters: currentActorOf(objectId).actor!.meters,
+        meters: actor!.meters,
         decisionIntervalMs: policy.decisionIntervalMs,
         integrate: (needs, protection, rain, through) =>
           integrateNeedsWith(needs, protection, rain, through, policy),
@@ -909,7 +909,7 @@ export function runWorld(
   /** An actor's health integrated through `through`; no events. */
   function wellbeingThrough(actor: WorldEntity, through: SimTimeMs) {
     if (!actor.actor) return undefined;
-    return wellbeingAt(current(), actor, through, wellbeingSystemFor(actor.objectId));
+    return wellbeingAt(current(), actor, through, wellbeingSystemFor(actor));
   }
   /** Needs, then wellbeing, integrated through `through` (each only when it changes). */
   function integrateActor(actor: WorldEntity, through: SimTimeMs): void {
@@ -1717,7 +1717,7 @@ export function runWorld(
                 begin,
                 actor,
                 position,
-                wellbeingSystemFor(actor.objectId),
+                wellbeingSystemFor(actor),
                 entries.get(actor.objectId),
                 protection,
               );
