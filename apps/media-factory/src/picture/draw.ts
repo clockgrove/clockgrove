@@ -128,26 +128,30 @@ function styled(
     drawn.set(subject, key);
     return key;
   };
-  place(view.place, at, scene?.placePiece ?? art("place", view.spaceId ?? ""));
+  const backdrop = scene?.placePiece ?? art("place", view.spaceId ?? "");
+  place(view.place, at, backdrop);
   if (backdropOnly) {
     crop();
     return svg(width, height, body);
   }
-  const token = (key: string, slot: Point, isNew: boolean | undefined) => {
-    body.push(image(piece(key), slot, look.token));
+  // Every person and thing in the place, with how far down the picture it stands.
+  const standing: { depth: number; images: string[] }[] = [];
+  const token = (key: string, slot: Point, isNew: boolean | undefined, depth = slot[1]) => {
+    const images = [image(piece(key), slot, look.token)];
     if (isNew)
-      body.push(
+      images.push(
         image(
           piece("new"),
           [slot[0] + (look.token[0] >> 1), slot[1] - (look.token[1] >> 1)],
           look.token,
         ),
       );
+    standing.push({ depth, images });
   };
   const relative = ([dx, dy]: Point): Point => [at[0] + dx, at[1] + dy];
   const thingKey = (entry: SeenThing) =>
     scene ? scene.things[Number(entry.id)]!.piece : art("thing", entry.id, entry.lit);
-  const row = <T extends { new?: true }>(
+  const row = <T extends { new?: true | undefined }>(
     entries: readonly T[],
     slots: readonly Point[],
     key: (entry: T, index: number) => string,
@@ -224,28 +228,48 @@ function styled(
       if (base === undefined) continue;
       const height = (stacked.get(root) ?? 0) + 1;
       stacked.set(root, height);
-      token(thingKey(entry), [base[0], base[1] - (look.token[1] >> 1) * height], entry.new);
+      const [x, y] = base;
+      token(thingKey(entry), [x, y - (look.token[1] >> 1) * height], entry.new, y);
     }
   };
   // A person with a spot stands there. Everyone else takes the row's slots in order.
-  const spotted = (person: SeenPerson) =>
-    look.spots && Object.hasOwn(look.spots, person.id) ? look.spots[person.id] : undefined;
-  const personKey = (person: SeenPerson, index: number) =>
-    scene ? (scene.people[index]!.piece ?? `person.${person.kind}`) : art(person.kind, person.id);
-  for (const person of scene ? [] : view.people) {
-    const spot = spotted(person);
-    if (spot) token(personKey(person, 0), relative(spot), person.new);
-  }
+  const people = view.people.map((person, index) => {
+    const painted = scene?.people[index];
+    const spot = scene
+      ? painted!.spot
+      : look.spots && Object.hasOwn(look.spots, person.id)
+        ? look.spots[person.id]
+        : undefined;
+    const key = () =>
+      scene ? (painted!.piece ?? `person.${person.kind}`) : art(person.kind, person.id);
+    return { spot, key, new: person.new };
+  });
+  for (const { spot, key, new: isNew } of people) if (spot) token(key(), relative(spot), isNew);
   row(
-    scene ? view.people : view.people.filter((person) => !spotted(person)),
-    scene?.frame
-      ? scene.people.map((person) => relative(person.spot!))
-      : look.slots.people.map(relative),
-    personKey,
+    people.filter(({ spot }) => !spot),
+    look.slots.people.map(relative),
+    ({ key }) => key(),
   );
   if (!scene) token("you", relative(look.slots.you), false);
   things(view.things, look.slots.things.map(relative));
+  // Where the look places people, whoever stands lower in the picture is nearer and is drawn later.
+  if (people.some(({ spot }) => spot)) standing.sort((a, b) => a.depth - b.depth);
+  const light =
+    look.backdropLight && Object.hasOwn(look.backdropLight, backdrop)
+      ? look.backdropLight[backdrop]
+      : undefined;
+  if (light) {
+    const [r, g, b] = [1, 3, 5].map((at) => Number.parseInt(light.slice(at, at + 2), 16) / 255);
+    body.push(
+      `<filter id="light" filterUnits="userSpaceOnUse" x="0" y="0" width="${width}" height="${height}" color-interpolation-filters="sRGB"><feColorMatrix values="${r} 0 0 0 0 0 ${g} 0 0 0 0 0 ${b} 0 0 0 0 0 1 0"/></filter>`,
+      `<g filter="url(#light)">`,
+    );
+  }
+  body.push(...standing.splice(0).flatMap(({ images }) => images));
+  if (light) body.push("</g>");
+  // What the visitor carries is held up to the viewer, not in the place's light.
   things(view.carried, look.slots.carried);
+  body.push(...standing.flatMap(({ images }) => images));
   crop();
   const shown = (subject: string, reading: { fact: string; value: string }) =>
     pictureShows(drawn.get(subject) ?? "", reading);

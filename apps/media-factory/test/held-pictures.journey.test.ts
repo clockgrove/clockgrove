@@ -3,7 +3,8 @@
 // test-claim: A thing a visitor put in a holder is in the picture's record with that holder,
 //  drawn on the holder's token, named with it in the alt text, and never called no longer in
 //  view; it is not new to the visitor who held it, and a thing moved between holders is a change.
-//  A person whose spot the look gives stands there, and the others keep the row's first slots.
+//  A person whose spot the look gives stands there, and the others keep the row's first slots;
+//  there the nearer is drawn over the farther, and a backdrop's light falls on both.
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -184,7 +185,7 @@ it("gives every held thing its line on the plain map, past the box's room too", 
 });
 
 it("draws a shopkeeper, a guard and a gardener at their spots and visitors in the row", async () => {
-  const look = await readLook(inkDir);
+  const look = (await readLook(inkDir))!;
   const spots = { shopkeeper: [150, -90], guard: [-170, 20], gardener: [40, 110] } as const;
   const person = (id: string, kind: string) => ({ id, name: id, kind });
   const visitors = [person("first", "visitor"), person("second", "visitor")];
@@ -210,6 +211,34 @@ it("draws a shopkeeper, a guard and a gardener at their spots and visitors in th
   expect(mixed("inhabitant")).toEqual(Object.values(spots).sort(([a], [b]) => a - b));
   expect(mixed("visitor")).toEqual((await drawn(visitors))("visitor"));
   expect(mixed("visitor")).toHaveLength(2);
+});
+
+it("draws whoever stands nearer over what is behind them, in the light of the backdrop", async () => {
+  const look = (await readLook(inkDir))!;
+  const people = [{ id: "gardener", name: "Gardener", kind: "inhabitant" }];
+  const drawn = async (y: number) => {
+    const spots = { gardener: [0, y], "beacon.bed": [0, 0] } as const;
+    const backdropLight = Object.fromEntries(
+      [...look.pieces.keys()]
+        .filter((key) => key.startsWith("place"))
+        .map((key) => [key, "#8080ff"]),
+    );
+    const made = createPictures({ ...look, spots, backdropLight }).picture({
+      ...answerWith([thing("Bed")], [thing("Glass")]),
+      people,
+    });
+    if (typeof made === "string") throw new Error(made);
+    const [, before, lit, after] = /^(.*)<g filter="url\(#light\)">(.*?)<\/g>(.*)$/su.exec(
+      made.svg,
+    )!;
+    const keys = async (part: string) => (await tokens(part)).map(([key]) => key);
+    expect(await keys(before!)).not.toContain("thing");
+    // What the visitor carries is held up to the viewer, out of the place's light.
+    expect(await keys(after!)).toEqual(["thing"]);
+    return (await keys(lit!)).filter((key) => key !== "you");
+  };
+  expect(await drawn(10)).toEqual(["thing", "person.inhabitant"]);
+  expect(await drawn(-10)).toEqual(["person.inhabitant", "thing"]);
 });
 
 it("asks for and checks a held thing's holder in a painting, so a move into one is another painting", () => {

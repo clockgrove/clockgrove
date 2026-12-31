@@ -71,6 +71,7 @@ export interface LookRadio {
 
 export interface Look {
   readonly backdropLettering?: Readonly<Record<string, readonly string[]>>;
+  readonly backdropLight?: Readonly<Record<string, string>>;
   readonly facts?: readonly string[];
   readonly families?: Readonly<Record<string, string>>;
   readonly spots?: Readonly<Record<string, Point>>;
@@ -225,13 +226,14 @@ export async function parseLook(
     "families",
     "spots",
     "backdropLettering",
+    "backdropLight",
     "pieces",
     "sounds",
     "radio",
   ]);
   const rules = pictureRules.safeParse(root);
   if (!rules.success) throw new LookError("look.json " + rules.error.message);
-  const { facts, families, spots, backdropLettering } = rules.data;
+  const { facts, families, spots, backdropLettering, backdropLight } = rules.data;
   const kind = root.kind;
   if (kind !== "board" && kind !== "map" && kind !== "card")
     fail("kind", "must be board, map or card");
@@ -296,8 +298,9 @@ export async function parseLook(
 
   const radio = root.radio === undefined ? undefined : parseRadio(root.radio);
 
-  for (const key of Object.keys(backdropLettering ?? {}))
-    if (!pieces.has(key)) fail("backdropLettering", "names no backdrop " + key);
+  for (const [field, rule] of Object.entries({ backdropLettering, backdropLight }))
+    for (const key of Object.keys(rule ?? {}))
+      if (!pieces.has(key)) fail(field, "names no backdrop " + key);
   const slotSource = object(root.slots, "slots");
   exact(slotSource, "slots", ["you", "things", "people", "carried"]);
   return {
@@ -305,6 +308,7 @@ export async function parseLook(
     ...(families && { families }),
     ...(spots && { spots }),
     ...(backdropLettering && { backdropLettering }),
+    ...(backdropLight && { backdropLight }),
     kind: lookKind,
     style,
     size,

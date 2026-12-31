@@ -74,12 +74,15 @@ export const closeUp = z.object({
   frame: point,
   spots: z.record(z.string(), point),
 });
+const backdrop = z.string().regex(/^place(?:[:@].+|\.(?:daylight|illuminated|dark))$/);
 export const pictureRules = z.object({
   backdropLettering: z.record(
-    z.string().regex(/^place(?:[:@].+|\.(?:daylight|illuminated|dark))$/),
+    backdrop,
     // Same limit as a painted name in painting-fit.
     z.array(name.max(64)).min(1),
   ).optional(),
+  /** The colour of the light a backdrop throws on the people and things in it. */
+  backdropLight: z.record(backdrop, z.string().regex(/^#[0-9a-f]{6}$/)).optional(),
   facts: z.array(name).default([]),
   families: z.record(name, name.regex(/^[^@]+$/)).optional(),
   spots: z.record(name, z.tuple([z.int(), z.int()])).optional(),
