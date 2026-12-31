@@ -114,6 +114,7 @@ export function paintingSubject(
       seen.add(current);
       current = containers.get(current);
     }
+    return undefined;
   };
   const anchors = [
     ...focus,
