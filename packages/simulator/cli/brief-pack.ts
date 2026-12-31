@@ -173,16 +173,13 @@ export async function briefPack(brief: NamedBrief) {
   const dimensions = brief.view.dimension === "2d" ? 2 : 3;
   const origin = Array<bigint>(dimensions).fill(0n);
   const resources: Record<string, Uint8Array> = {};
-  const collections: Record<
-    string,
-    { id: string; version: number; path: string; sha256: string }[]
-  > = {};
-  const add = async (collection: string, id: string, value: unknown) => {
+  const collections: Record<string, { id: string; version: number; path: string }[]> = {};
+  const add = (collection: string, id: string, value: unknown) => {
     const entries = (collections[collection] ??= []);
     const path = `${collection}/${entries.length + 1}.json`;
     const bytes = encodeResource(value);
     resources[path] = bytes;
-    entries.push({ id, version: 1, path, sha256: await ports.sha256(bytes) });
+    entries.push({ id, version: 1, path });
   };
   const needs = component("clockgrove.actor", {
     integratedAt: 0n,
@@ -195,13 +192,13 @@ export async function briefPack(brief: NamedBrief) {
       scriptedLines: ["..."],
     }),
   };
-  await add("archetypes", "brief.mobile", {
+  add("archetypes", "brief.mobile", {
     id: "brief.mobile",
     version: 1,
     traits: [],
     components: mobile,
   });
-  await add("archetypes", "brief.object", {
+  add("archetypes", "brief.object", {
     id: "brief.object",
     version: 1,
     traits: [],
@@ -237,9 +234,9 @@ export async function briefPack(brief: NamedBrief) {
       { id: "brief.confront", version: 1 },
       { id: "brief.travel", version: 1 },
     );
-  await add("actors", PLAYER, player);
+  add("actors", PLAYER, player);
   for (const [index, entry] of brief.actors.entries())
-    await add("actors", actorId(index), {
+    add("actors", actorId(index), {
       ...actor(actorId(index), entry.personality, origin),
       capabilities: [
         { id: "brief.inspect", version: 1 },
@@ -261,12 +258,12 @@ export async function briefPack(brief: NamedBrief) {
       ],
     });
   for (const [index, entry] of brief.landmarks.entries())
-    await add("actors", landmarkId(index), actor(landmarkId(index), "", entry.at ?? origin, true));
+    add("actors", landmarkId(index), actor(landmarkId(index), "", entry.at ?? origin, true));
   if (brief.landmarks.length === 0)
-    await add("actors", "brief.guide", actor("brief.guide", "", origin, true));
+    add("actors", "brief.guide", actor("brief.guide", "", origin, true));
   const visitors = visitorPolicy(brief);
   for (const [index, { id }] of visitors.spaces.entries())
-    await add("spaces", id, {
+    add("spaces", id, {
       id,
       version: 1,
       frame: {
@@ -287,7 +284,7 @@ export async function briefPack(brief: NamedBrief) {
       regions: [],
       anchorGraph: null,
     });
-  await add("policies", "brief.clock", {
+  add("policies", "brief.clock", {
     type: "clockgrove.clock-policy",
     // Time still runs on its own unless whoever starts a private world picks play.
     time: "either",
@@ -296,7 +293,7 @@ export async function briefPack(brief: NamedBrief) {
     simulationMillisecondsPerWallMillisecond: 1,
     decisionIntervalMs: BRIEF_DECISION_INTERVAL_MS,
   });
-  await add("policies", "brief.behavior", {
+  add("policies", "brief.behavior", {
     type: "clockgrove.world-behavior-policy",
     policy: {
       schemaVersion: 1,
@@ -340,9 +337,9 @@ export async function briefPack(brief: NamedBrief) {
       },
     },
   });
-  await add("policies", "brief.visitors", visitors);
+  add("policies", "brief.visitors", visitors);
   if (encounters)
-    await add("policies", "brief.perception", {
+    add("policies", "brief.perception", {
       type: "clockgrove.perception-policy",
       schemaVersion: 1,
       actors: [
@@ -364,7 +361,7 @@ export async function briefPack(brief: NamedBrief) {
         viewers: [],
       },
     });
-  await add("cognitiveSeeds", "brief.memory", {
+  add("cognitiveSeeds", "brief.memory", {
     type: "clockgrove.scripted-cognition",
     schemaVersion: 1,
     entries: [
@@ -378,7 +375,7 @@ export async function briefPack(brief: NamedBrief) {
       },
     ],
   });
-  await add("rules", "brief.cue", {
+  add("rules", "brief.cue", {
     id: "brief.cue",
     version: 1,
     schemaVersion: 1,
@@ -460,7 +457,6 @@ export async function briefPack(brief: NamedBrief) {
         payload: { schemaVersion: 2, rainIntensity: 0 },
       },
     ],
-    expectedSeedProjectionHash: "0".repeat(64),
   };
   return { manifest, resources, dependencyArtifacts: [] };
 }

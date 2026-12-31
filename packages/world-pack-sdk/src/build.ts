@@ -120,6 +120,37 @@ async function assemble(
     version: 1,
     migrations: migrationSetEntries(pack.migrations),
   });
+  const reference = {
+    packId: pack.id,
+    version: pack.version,
+    engineCompatibility: pack.engineCompatibility,
+    resourceManifestHash: resourceManifest.digest,
+    assetManifestHash: assetManifest.digest,
+    migrationSetHash: migrationSet.digest,
+    buildToolVersion: WORLD_PACK_BUILD_TOOL_VERSION,
+  };
+  const recorded = recordedSource(source, materialClasses, facts, elementClasses);
+  // Genesis identities exclude contentHash, which itself commits to the projection.
+  if (!pack.expectedSeedProjectionHash) {
+    if (!ports.seedProjection)
+      throw new WorldPackError(
+        "MISSING_FIELD",
+        "ports.seedProjection",
+        "building source requires simulator genesis",
+      );
+    const applied =
+      materialClasses.length !== (pack.materialClasses?.length ?? 0) ||
+      facts.length !== (pack.facts?.length ?? 0) ||
+      elementClasses.length !== (pack.elementClasses?.length ?? 0)
+        ? (await validateWorldPackSource(recorded, ports)).pack
+        : pack;
+    const expectedSeedProjectionHash = await ports.seedProjection(
+      applied,
+      { ...reference, contentHash: "0".repeat(64) },
+      recorded,
+    );
+    Object.assign(pack, { expectedSeedProjectionHash });
+  }
   const content = await hashed({
     kind: "clockgrove.world-pack.content",
     version: 1,
@@ -147,14 +178,8 @@ async function assemble(
     ...(publishedPolicyHash !== undefined ? { publishedPolicyHash } : {}),
   });
   const artifact: WorldPackArtifactRef = Object.freeze({
-    packId: pack.id,
-    version: pack.version,
+    ...reference,
     contentHash: content.digest,
-    engineCompatibility: pack.engineCompatibility,
-    resourceManifestHash: resourceManifest.digest,
-    assetManifestHash: assetManifest.digest,
-    migrationSetHash: migrationSet.digest,
-    buildToolVersion: WORLD_PACK_BUILD_TOOL_VERSION,
   });
   return Object.freeze({
     artifact,
@@ -162,7 +187,7 @@ async function assemble(
     facts: deepFreeze(facts.map((entry) => ({ ...entry }))),
     elementClasses: deepFreeze(elementClasses.map((entry) => ({ ...entry }))),
     unsortedMaterials: Object.freeze(unsortedMaterials(facts, elementClasses)),
-    source: recordedSource(source, materialClasses, facts, elementClasses),
+    source: pinnedSource(recorded, pack),
     bytes: Object.freeze({
       artifact: ports.canonicalBytes(artifact),
       content: content.bytes,
@@ -196,6 +221,33 @@ function recordedSource(
         : {}),
     },
   };
+}
+
+/** Pin exact resource digests, including migrations, only in the built copy. */
+function pinnedSource(source: unknown, pack: ValidatedWorldPack) {
+  const { manifest, ...rest } = source as { manifest: Record<string, unknown> };
+  const pinned = {
+    ...manifest,
+    expectedSeedProjectionHash: pack.expectedSeedProjectionHash,
+  } as Record<string, unknown>;
+  for (const field of [
+    "actors",
+    "archetypes",
+    "traits",
+    "spaces",
+    "rules",
+    "cognitiveSeeds",
+    "policies",
+    "migrations",
+  ] as const) {
+    const entries = field === "rules" ? pack.ruleEntries : pack[field];
+    const byPath = new Map(entries.map((entry) => [entry.path, entry.sha256]));
+    pinned[field] = (manifest[field] as ResourceEntry[]).map((entry) => ({
+      ...entry,
+      sha256: byPath.get(entry.path),
+    }));
+  }
+  return { ...rest, manifest: pinned };
 }
 
 async function buildValidated(

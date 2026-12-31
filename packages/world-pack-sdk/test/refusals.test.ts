@@ -876,7 +876,7 @@ describe("world pack refusals", () => {
       error: {
         code: "HASH_MISMATCH",
         path: "manifest.traits[0].sha256",
-        message: `declared hash differs from the supplied bytes: expected ${declared}, actual ${await ports.sha256(bytes)}`,
+        message: `traits/needs.json: declared hash differs from the supplied bytes: expected ${declared}, actual ${await ports.sha256(bytes)}`,
       },
     });
   });

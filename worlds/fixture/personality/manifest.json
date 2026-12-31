@@ -1,1 +1,169 @@
-{"actors":[{"id":"beacon.master","path":"actors/master.json","sha256":"41e57d6ee43a8588f85702965abc8bead02e716a3034ff376a32839f5b526cc3","version":1},{"id":"beacon.larder","path":"actors/larder.json","sha256":"e394bf7209ccb69e6496d2ad9d6427206c22f622f662548aeb4ca8b8a2202ce8","version":1},{"id":"beacon.cistern","path":"actors/cistern.json","sha256":"e3afa5d49abb5010a139c5f938bab90ce1b054353a836978e9a2b9a8c30fd6ae","version":1},{"id":"beacon.lamp","path":"actors/lamp.json","sha256":"2a5f4734171c8f4fb36d585d0e86a7a447a44f9d2b0dec1abafed38e4736a5f8","version":1},{"id":"beacon.visitor","path":"actors/visitor.json","sha256":"e71ace25ed0cb8b6a89bb65edb047056f8e4307cdce8ee5d9fb67886935c4e80","version":1},{"id":"beacon.annex","path":"actors/annex.json","sha256":"1cc6eedd9255e0469c7b342ad6951ac4246eb71c5afa6d35e8a93cf6ea6623bb","version":1}],"archetypes":[{"id":"beacon.keeper-kind","path":"archetypes/keeper.json","sha256":"274bf0047242164a907d52fb7f70235a1bc03876d1624dcc441a77f3f9580960","version":1},{"id":"beacon.larder-kind","path":"archetypes/larder.json","sha256":"96d743ff663c1d90e9db4925198c573f0b7e986c4fe5f8d48b7d0639894c233a","version":1},{"id":"beacon.cistern-kind","path":"archetypes/cistern.json","sha256":"9a04c498277c9ba3e98d84039158d5272f4856ccd293c015458c511fe3553318","version":1},{"id":"beacon.lamp-kind","path":"archetypes/lamp.json","sha256":"32a4e5ac02167f7fa118d0d65bac9c880cd42ce9d273c3d1df96d845d7016d18","version":1}],"assets":[],"capabilities":[{"commands":[{"type":"world.weather.set","version":2}],"id":"beacon.speak","kind":"embodied-dialogue","version":1}],"cognitiveSeeds":[{"id":"beacon.memory","path":"cognition/memory.json","sha256":"bb2b223405d61d4d043cd6be8c3f7076abeb0f1441cc02fc975682a34887c9bb","version":1}],"components":[{"type":"clockgrove.actor","version":1},{"type":"clockgrove.conversation-mode","version":1},{"type":"clockgrove.personality","version":1},{"type":"clockgrove.resource","version":1},{"type":"clockgrove.shelter","version":1}],"dependencies":[],"engineCompatibility":">=1.0.0 <2.0.0","expectedSeedProjectionHash":"364cafad1e025c0baf34ce40daab70c12dbd1bbf0e17ab8bb39a55e5ef2da4ff","id":"clockgrove.personality-hall","migrations":[],"policies":[{"id":"beacon.clock","path":"policies/clock.json","sha256":"595dfb0207f5489316655e7a22e4aa76ffef3f342c44d3b2393f1a5252ad5906","version":1},{"id":"beacon.behavior","path":"policies/behavior.json","sha256":"988979fd125e305c5fc8d3fe7ea5ba14d3b78dd80a673869fe64eb1d7a3af088","version":1}],"randomStreams":[{"algorithm":"pure-rand@8.4.2/xoroshiro128plus","algorithmVersion":1,"draws":0,"name":"weather","seed":"beacon-weather-seed","state":[-1,5,-6,7]}],"rules":[{"id":"beacon.on-choice","path":"rules/on-choice.json","sha256":"a55cbff5e6be44737e652a833954f1c3e5d1e8e886818ef29d29b0628aa7ea6f","version":1},{"id":"beacon.on-tide","path":"rules/on-tide.json","sha256":"e03bf92e61b2564e6943829475497909afe2d4a559b23835a46e702a238dfa3e","version":1},{"id":"beacon.rain-fall","path":"rules/rain-fall.json","sha256":"97fd014cbf9865555ef8afaa4709ede74126c4668be91b9bbeb9f9332d1f6994","version":1},{"id":"beacon.rain-rise","path":"rules/rain-rise.json","sha256":"a9c1783d7b4997797ef4977a70525c7dabe3aa44b69d2ff60c30b19875b07fb8","version":1}],"schemaVersion":2,"seedCommands":[],"spaces":[{"id":"beacon.hall","path":"spaces/hall.json","sha256":"50b9683b6da33a8629a3867e1602b59623cb6144274e0ad704924c3fd91e243e","version":1}],"traits":[{"id":"beacon.needs","path":"traits/needs.json","sha256":"6d854d6b20d19495654d6511cd3a7d7cfbe95a3ce1d474aa665ccb5629f94c1b","version":1}],"version":"1.0.0"}
+{
+  "actors": [
+    {
+      "id": "beacon.annex",
+      "path": "actors/annex.json",
+      "version": 1
+    },
+    {
+      "id": "beacon.cistern",
+      "path": "actors/cistern.json",
+      "version": 1
+    },
+    {
+      "id": "beacon.lamp",
+      "path": "actors/lamp.json",
+      "version": 1
+    },
+    {
+      "id": "beacon.larder",
+      "path": "actors/larder.json",
+      "version": 1
+    },
+    {
+      "id": "beacon.master",
+      "path": "actors/master.json",
+      "version": 1
+    },
+    {
+      "id": "beacon.visitor",
+      "path": "actors/visitor.json",
+      "version": 1
+    }
+  ],
+  "archetypes": [
+    {
+      "id": "beacon.cistern-kind",
+      "path": "archetypes/cistern.json",
+      "version": 1
+    },
+    {
+      "id": "beacon.keeper-kind",
+      "path": "archetypes/keeper.json",
+      "version": 1
+    },
+    {
+      "id": "beacon.lamp-kind",
+      "path": "archetypes/lamp.json",
+      "version": 1
+    },
+    {
+      "id": "beacon.larder-kind",
+      "path": "archetypes/larder.json",
+      "version": 1
+    }
+  ],
+  "assets": [],
+  "capabilities": [
+    {
+      "commands": [
+        {
+          "type": "world.weather.set",
+          "version": 2
+        }
+      ],
+      "id": "beacon.speak",
+      "kind": "embodied-dialogue",
+      "version": 1
+    }
+  ],
+  "cognitiveSeeds": [
+    {
+      "id": "beacon.memory",
+      "path": "cognition/memory.json",
+      "version": 1
+    }
+  ],
+  "components": [
+    {
+      "type": "clockgrove.actor",
+      "version": 1
+    },
+    {
+      "type": "clockgrove.conversation-mode",
+      "version": 1
+    },
+    {
+      "type": "clockgrove.personality",
+      "version": 1
+    },
+    {
+      "type": "clockgrove.resource",
+      "version": 1
+    },
+    {
+      "type": "clockgrove.shelter",
+      "version": 1
+    }
+  ],
+  "dependencies": [],
+  "engineCompatibility": ">=1.0.0 <2.0.0",
+  "id": "clockgrove.personality-hall",
+  "migrations": [],
+  "policies": [
+    {
+      "id": "beacon.behavior",
+      "path": "policies/behavior.json",
+      "version": 1
+    },
+    {
+      "id": "beacon.clock",
+      "path": "policies/clock.json",
+      "version": 1
+    }
+  ],
+  "randomStreams": [
+    {
+      "algorithm": "pure-rand@8.4.2/xoroshiro128plus",
+      "algorithmVersion": 1,
+      "draws": 0,
+      "name": "weather",
+      "seed": "beacon-weather-seed",
+      "state": [
+        -1,
+        5,
+        -6,
+        7
+      ]
+    }
+  ],
+  "rules": [
+    {
+      "id": "beacon.on-choice",
+      "path": "rules/on-choice.json",
+      "version": 1
+    },
+    {
+      "id": "beacon.on-tide",
+      "path": "rules/on-tide.json",
+      "version": 1
+    },
+    {
+      "id": "beacon.rain-fall",
+      "path": "rules/rain-fall.json",
+      "version": 1
+    },
+    {
+      "id": "beacon.rain-rise",
+      "path": "rules/rain-rise.json",
+      "version": 1
+    }
+  ],
+  "schemaVersion": 2,
+  "seedCommands": [],
+  "spaces": [
+    {
+      "id": "beacon.hall",
+      "path": "spaces/hall.json",
+      "version": 1
+    }
+  ],
+  "traits": [
+    {
+      "id": "beacon.needs",
+      "path": "traits/needs.json",
+      "version": 1
+    }
+  ],
+  "version": "1.0.0"
+}

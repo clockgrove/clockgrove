@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { encodeResource } from "@clockgrove/world-pack-sdk";
+import { authorManifest } from "../../cli/manifest.js";
 import { referenceBytes, scenarioReference } from "../../cli/reference.js";
 import { runScenario } from "../../src/scenario/index.js";
 import type { Json } from "../fixtures/lamp-hall.js";
@@ -112,7 +113,7 @@ export async function writeFixturePack(
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, bytes);
   };
-  await put("manifest.json", encodeResource(source.manifest));
+  await put("manifest.json", authorManifest(source.manifest));
   for (const [path, bytes] of Object.entries(source.resources))
     await put(`resources/${path}`, bytes);
   await put("README.md", new TextEncoder().encode(`# ${name}\n`));

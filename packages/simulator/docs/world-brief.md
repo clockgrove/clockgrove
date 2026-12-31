@@ -205,7 +205,7 @@ decision interval uses intermediate movement legs that preserve the exact final 
 Long quests group consecutive
 movement commands into bounded scenario batches, preserving every ordered cue visit and chapter
 wake. Generation pins the clock policy, named random streams, seed
-commands and `expectedSeedProjectionHash`, and records the scenario reference for conformance.
+commands and records the scenario reference for conformance.
 Map reachability, collision clearance and emitter coverage checks remain a separate step.
 
 ### The generated world
@@ -259,6 +259,5 @@ sidecars are authoring inputs for later tooling, separate from the engine's pack
 No generated image, audio or voice asset is referenced by the initial pack.
 
 When editing committed simulation content, follow the usual [pack version and compatibility
-rules](../../world-pack-sdk/docs/source-and-compatibility.md): raise the minor version, update
-resource hashes, re-record the seed projection when affected, update scenario pack versions and
+rules](../../world-pack-sdk/docs/source-and-compatibility.md): raise the minor version, update scenario pack versions and
 regenerate scenario references for review. Run [pack conformance](conformance.md) after edits.

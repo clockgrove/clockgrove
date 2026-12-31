@@ -74,7 +74,7 @@ they are not in the artifact. The suite fails a `goldens/` file that is not a re
 references totalling 1 MiB or more.
 
 `manifest.json` and scenario files use SDK resource JSON (`encodeResource`/`decodeResource`: key-sorted
-JSON, bigints as `{"$bigint":"n"}`). Resource files are the bytes the manifest `sha256` values cover.
+JSON, bigints as `{"$bigint":"n"}`). Resource files are the bytes the built manifest’s `sha256` values cover.
 
 A reference (`packages/simulator/cli/reference.ts`) is JSON with sorted keys and a final newline:
 
@@ -209,16 +209,12 @@ Replays run side by side, longest first, at most `os.availableParallelism()` or 
 1.5 GiB each (934 MiB, the largest Node budget in `qualify-wave1-long-runs.mjs`,
 plus headroom); `--jobs=<n>` lowers it.
 
-## Authoring values from failures
+## Reviewing failures
 
-1. Run `pnpm test` for the values to commit.
-2. A `validate-and-build` failure ends with `actual values:`: each manifest resource `sha256` that
-   differs from the bytes under `resources/`, and the actual `expectedSeedProjectionHash`. Use any 64-hex
-   placeholder until then. A wrong but well-formed projection hash fails `seed-genesis` with the actual
-   value.
-3. A `golden-match` failure names `goldens/<scenario-name>.actual.json` and the full output. Review them,
-   then copy the actual reference unchanged to `goldens/<scenario-name>.json`.
-4. Rerun `pnpm test` until it passes, then commit the pack.
+For a missing or unused resource, check the reported file against its declaration.
+A `golden-match` failure names `goldens/<scenario-name>.actual.json` and the full output.
+Review them, then copy the actual reference unchanged to `goldens/<scenario-name>.json`.
+Rerun `pnpm test` until it passes, then commit the pack.
 
 ## Runtime observations
 

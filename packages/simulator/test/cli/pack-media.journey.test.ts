@@ -17,6 +17,7 @@ import {
 } from "@clockgrove/world-pack-sdk";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { encodePackArtifact, readPackArtifact } from "../../cli/artifact.js";
+import { readCanonicalFile } from "../../cli/input.js";
 import { readPackDirectory, sdkSource } from "../../cli/pack-source.js";
 import { packPorts } from "../../cli/ports.js";
 import { publishPack } from "../../cli/published-artifact.js";
@@ -70,7 +71,8 @@ it("carries exactly the files its things name, and its artifact tells nothing of
   const files = { "moons.jpg": JPEG, "tide.m4a": SOUND, "gull.mp4": FILM };
   const built = await build(media, { ...files, "draft.jpg": JPEG });
   expect(built.envelope.refusal).toBeNull();
-  const { media: carried, ...source } = sdkSource(await readPackDirectory(built.pack));
+  const { media: carried } = sdkSource(await readPackDirectory(built.pack));
+  const { builtAs: _, ...source } = sdkSource(readPackArtifact(await readCanonicalFile(built.out)));
   expect(carried).toEqual({
     "gull.mp4": { type: "video/mp4", bytes: new Uint8Array(FILM) },
     "moons.jpg": { type: "image/jpeg", bytes: new Uint8Array(JPEG) },
