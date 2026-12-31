@@ -202,7 +202,12 @@ export function pouredBy(
     return event.payload.purpose === "sale"
       ? [event.payload.money, event.payload.goods]
       : [event.payload.money];
-  if (event.type !== "trade.settled" && event.type !== "delivery.given") return [];
+  if (
+    event.type !== "trade.settled" &&
+    event.type !== "delivery.acted" &&
+    event.type !== "delivery.given"
+  )
+    return [];
   return (event.payload.moves?.changes ?? []).flatMap((change) =>
     change.type === "resource.transferred" ? [change.payload] : [],
   );

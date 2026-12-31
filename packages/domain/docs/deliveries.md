@@ -82,3 +82,16 @@ No matching row means refusal, with no pending offer or payment.
 An agreed offer records the answering character in `acceptedBy` with any payment
 moves. The receipt shows `accepted: true`. Replay applies both acts without consulting
 later beliefs. A player recipient still chooses whether to accept.
+
+## Resident proposals
+
+A pack may grant an actor model `delivery.act` through `world.command`. Supply
+`actorId` and an `action` in the same form as a player's delivery action, using
+resolved ids. The actor can offer, withdraw its own pending offer or release a
+debt owed to it. A resident recipient answers immediately under the same rules
+as for a player's proposal. A player recipient chooses through `visitor.commons`.
+The actor's private scene includes its open deliveries and their ids.
+
+The kernel checks the effective actor and records the action, any resident answer
+and payment in one `delivery.acted` event. Replay uses that fact. Members cannot
+send this command on behalf of an actor. Without a model turn residents only answer.

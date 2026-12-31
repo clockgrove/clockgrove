@@ -1,6 +1,7 @@
 import {
   amountKind,
   answerDelivery,
+  type ContainmentPayload,
   type Delivery,
   type DeliveryAction,
   type DeliveryFact,
@@ -13,6 +14,7 @@ import {
   isBuiltInKind,
   isCharacter,
   offerDelivery,
+  parseDeliveryAction,
   sameHolder,
   type TradeSide,
   visitorTradeHolder,
@@ -23,6 +25,7 @@ import {
 } from "@clockgrove/domain";
 import { spendsDelivery } from "../../world/delivery-reserve.js";
 import { carriedStore, settleReturn } from "../../world/held-trades.js";
+import type { WorldKernelInput } from "../../world/input.js";
 import { dealRegard } from "../../world/prices.js";
 import { availableForExchange } from "../../world/things.js";
 import { isAsh, usableResource } from "../ash.js";
@@ -38,6 +41,53 @@ declare module "../family.js" {
 }
 export const deliveriesFamily: VisitorFamily<"deliveries"> = {
   id: "deliveries",
+  world: {
+    acts: {
+      "delivery.act": {
+        scope: ({ actorId, action }, input) => {
+          const asked = parseDeliveryAction(action);
+          const things = typeof actorId === "string" ? [actorId] : [];
+          if (asked?.kind !== "delivery-offer") return { things };
+          const { other, promised, storeId, inReturn } = asked;
+          if (other.kind === "character") things.push(other.objectId);
+          if (storeId) things.push(storeId);
+          for (const goods of [promised, inReturn])
+            if (goods && "objectId" in goods) things.push(goods.objectId);
+          return {
+            things,
+            personas: other.kind === "persona" ? [other.personaId] : [],
+            named: (input.people?.possessions ?? []).flatMap(({ objectId, holder }) =>
+              (holder.kind === "character" && holder.objectId === actorId) ||
+              sameHolder(holder, other as Holder)
+                ? [objectId]
+                : [],
+            ),
+          };
+        },
+        emits: ["delivery.acted"],
+        bringsDecisionsForward: true,
+        run: ({ state, input, payload, emit }) => {
+          const result = residentAct(state, input, payload as ContainmentPayload<"delivery.act">);
+          if (!result?.ok) throw new RangeError("delivery was not authorized");
+          emit({ type: "delivery.acted", payload: { ...result.fact, actorId: result.actorId } });
+        },
+      },
+    },
+    checks: [
+      {
+        order: 91,
+        register: ({ registerPre }) =>
+          registerPre(
+            "delivery.consent",
+            ({ state, input, payload }) =>
+              residentAct(state, input, payload as ContainmentPayload<"delivery.act">)?.ok
+                ? undefined
+                : "payload.action",
+            ["delivery.act"],
+          ),
+      },
+    ],
+  },
   lengths: {
     "delivery-offer": 60000,
     "delivery-accept": 60000,
@@ -243,4 +293,32 @@ export function proposeOrAnswerDelivery(ctx: Exchange, action: DeliveryAction, i
     ...(agreed.fact.moves && { moves: agreed.fact.moves }),
   };
   return { ...agreed, fact };
+}
+
+function residentAct(
+  state: WorldState,
+  input: WorldKernelInput,
+  { actorId, action }: ContainmentPayload<"delivery.act">,
+) {
+  const actor = findEntity(state.entities, actorId);
+  if (
+    input.asMember ||
+    input.attribution.effectiveActorId !== actorId ||
+    !isCharacter(actor) ||
+    !("command" in input.input) ||
+    !input.input.command
+  )
+    return;
+  const result = proposeOrAnswerDelivery(
+    {
+      state,
+      policy: input.pack.pack.policy,
+      by: { kind: "character", objectId: actor.objectId },
+      spaceId: actor.spaceId,
+      map: input.people?.policy,
+    },
+    action,
+    input.input.command.commandId,
+  );
+  return result.ok ? { ...result, actorId: actor.objectId } : undefined;
 }

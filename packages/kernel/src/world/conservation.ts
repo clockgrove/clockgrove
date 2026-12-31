@@ -179,6 +179,7 @@ export function addResourceQuantityChanges(
         break;
       }
       // A settlement by hand holds the changes of amounts it made.
+      case "delivery.acted":
       case "delivery.given":
       case "trade.settled":
         addResourceQuantityChanges(changes, event.payload.moves?.changes ?? []);

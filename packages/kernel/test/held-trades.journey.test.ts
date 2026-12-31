@@ -2,7 +2,7 @@
 // test-seconds: 1
 // test-claim: Players and residents, in any pairing, trade any whole thing or amount they hold as one
 //   conserved event or not at all, and an offer ends by the world's time or once its goods are gone.
-//   Residents keep promised stock back and give it in the room.
+//   Residents propose deliveries, answer by policy, keep promised stock back and give it in the room.
 //   Both residents learn of lapsed offers. Trade and division count committed hands as pickup does.
 
 import type { ObjectId, SimTimeMs, WorldPersonaId } from "@clockgrove/contracts";
@@ -65,7 +65,11 @@ const resident = (id: string): Holder => ({ kind: "character", objectId: id as O
 const player = (id: string): Holder => ({ kind: "persona", personaId: id as WorldPersonaId });
 
 /** A room where `from` holds a drum and twenty logs, and `to` a hat and twelve coins. */
-async function roomOf(from: Holder, to: Holder) {
+async function roomOf(
+  from: Holder,
+  to: Holder,
+  rules?: NonNullable<typeof policy.trading>["deliveryRules"],
+) {
   const near = { archetypeId: body.archetypeId, spaceId: body.spaceId, pose: body.pose };
   const thing = (objectId: string, heldBy: Holder, resource?: object) => ({
     ...{ objectId, heldBy, ...near },
@@ -83,7 +87,12 @@ async function roomOf(from: Holder, to: Holder) {
       thing("coins", to, { kind: "coin", quantity: 12 }),
     ].toSorted((a, b) => (a.objectId < b.objectId ? -1 : 1)),
   } as never);
-  const pack = { ...decoded.pack, policy };
+  const pack = {
+    ...decoded.pack,
+    policy: rules
+      ? { ...policy, trading: { schemaVersion: 1 as const, deliveryRules: rules } }
+      : policy,
+  };
   return {
     state,
     input: await scenarioInput(undefined, 0, 32, {}, 32, { pack, initialState: state }),
@@ -1154,4 +1163,80 @@ it("hands over promised units only when the player is present, leaving the rest 
     expect(holderOf(state, "logs")).toEqual(BEN);
     expect(state.deliveries?.[0]?.remaining).toBe(5);
   }
+});
+
+it("resident proposes delivery through its own command and the other answers by policy", async () => {
+  const action = {
+    kind: "delivery-offer",
+    role: "debtor",
+    other: PEER,
+    promised: DRUM,
+    inReturn: HAT,
+    deadline: "10000",
+  };
+  const propose = { kind: "delivery-act", action };
+  const closed = await roomOf(ANN, PEER);
+  expect(act(closed, closed.state, ANN, propose).refused).toBe("delivery.consent@1");
+  const room = await roomOf(ANN, PEER, [
+    {
+      actorId: "peer",
+      role: "creditor",
+      promised: DRUM,
+      inReturn: HAT,
+      maxTermMs: 10000,
+      minTrust: 0,
+    },
+  ]);
+  const result = act(room, room.state, ANN, propose);
+  expect(result.events).toEqual(["delivery.acted"]);
+  const state = result.state!;
+  expect(state.deliveries).toMatchObject([
+    { debtor: ANN, creditor: PEER, give: DRUM, remaining: 1, acceptedAt: 0n },
+  ]);
+  expect(holderOf(state, "hat")).toEqual(ANN);
+  const release = {
+    kind: "delivery-act",
+    action: { kind: "delivery-release", deliveryId: state.deliveries![0]!.deliveryId },
+  };
+  expect(act(room, state, ANN, release).refused).toBe("delivery.consent@1");
+  const released = act(room, state, PEER, release);
+  expect(released.events).toEqual(["delivery.acted"]);
+  expect(released.state).not.toHaveProperty("deliveries");
+
+  const visiting = await roomOf(ANN, BEN);
+  const before = createWorldState({
+    ...visiting.state,
+    visitors: [
+      {
+        personaId: "ben",
+        principalId: "ben",
+        worldMembershipId: "ben",
+        spaceId: body.spaceId,
+        placedBy: "joined",
+        turn: 1,
+        discoveries: [],
+        crossings: [],
+      },
+    ],
+  } as never);
+  const pending = act(visiting, before, ANN, { ...propose, action: { ...action, other: BEN } })
+    .state!;
+  const id = pending.deliveries![0]!.deliveryId;
+  expect(pending.deliveries![0]).not.toHaveProperty("acceptedAt");
+  expect(holderOf(pending, "hat")).toEqual(BEN);
+  const answer = decideDelivery(
+    { policy, state: pending, spaceId: body.spaceId, by: BEN },
+    { kind: "delivery-accept", deliveryId: id },
+    "yes",
+  );
+  if (!answer.ok) throw Error(answer.reason);
+  expect(holderOf(answer.state, "hat")).toEqual(ANN);
+  expect(answer.state.deliveries).toMatchObject([{ debtor: ANN, creditor: BEN, acceptedAt: 0n }]);
+  expect(applyDeliveryFact(pending, answer.fact)).toEqual(answer.state);
+  expect(
+    act(visiting, pending, ANN, {
+      kind: "delivery-act",
+      action: { kind: "delivery-withdraw", deliveryId: id },
+    }).events,
+  ).toEqual(["delivery.acted"]);
 });
