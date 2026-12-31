@@ -85,6 +85,8 @@ it("keeps the refuge keeper's stall, trade, vote and history", async () => {
   expect(trades).toMatchObject([
     { from: { id: personaId, name: "Fern" }, give: { id: give }, want: { id: want } },
   ]);
+  // The electorate freezes at opening. Leave the deciding vote until after sign-in.
+  const third = (await call("play_join", { name: "Ash" })).value;
   const [{ id: proposalId }] = (
     await act({ kind: "propose", settingId: "supply", optionId: "tea" }, friend.token)
   ).proposals;
@@ -113,7 +115,7 @@ it("keeps the refuge keeper's stall, trade, vote and history", async () => {
   expect(before.claims).toMatchObject([{ spaceId: "beacon.hall" }]);
   const notes = (await call("play_notebook", { token })).value.entries;
   expect(notes).toContainEqual(expect.objectContaining({ said: "Bring the tea." }));
-  expect(before.proposals).toMatchObject([{ id: proposalId, yes: 2, no: 0 }]);
+  expect(before.proposals).toMatchObject([{ id: proposalId, yes: 2, no: 0, needed: 3 }]);
   const { pass } = (await call("make_pass", { token })).value;
   const account = await member(world.origin, world.player.credential);
   const arrival = await account("use_pass", { pass });
@@ -133,6 +135,10 @@ it("keeps the refuge keeper's stall, trade, vote and history", async () => {
   expect(await inspect()).toMatchObject({ beliefs: remembered.beliefs, regard: remembered.regard });
   await play("play_act", { action: { kind: "vote", proposalId, choice: "yes" } });
   expect((await play("play_look")).look.proposals).toEqual(before.proposals);
+  const decided = await act({ kind: "vote", proposalId, choice: "yes" }, third.token);
+  expect(decided.settings).toContainEqual(
+    expect.objectContaining({ settingId: "supply", optionId: "tea" }),
+  );
   for (const action of [
     { kind: "trade-withdraw", tradeId: trades[0].id },
     { kind: "carry", act: "drop", thingId: give },
