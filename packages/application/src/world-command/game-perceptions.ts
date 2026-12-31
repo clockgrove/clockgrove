@@ -6,6 +6,7 @@ import {
   livingLook,
   lookAsVisitor,
   placeAfter,
+  playerMap,
   sensesOf,
   visitorBodySenses,
   visitorHandle,
@@ -57,11 +58,11 @@ function arrivals(actor: VisitorAct, event: JournalEventDraft) {
 /** Resolve the same personal view and audible routes as an arrival, before later acts can change them. */
 export function perceivedSubjects(actor: VisitorAct, result: WorldCommandAppend) {
   const evidence: NonNullable<GameWorld["evidence"]>[number][] = [];
-  const { policy } = actor;
+  const { policy: base } = actor;
   const arrived = result.events.flatMap((event) => arrivals(actor, event));
   if (
     !arrived.length ||
-    !policy.games?.some(
+    !base.games?.some(
       (game) => game.score?.points.some(asksForSense) || game.endings.some(asksForSense),
     )
   )
@@ -75,11 +76,12 @@ export function perceivedSubjects(actor: VisitorAct, result: WorldCommandAppend)
         personas: [by.personaId],
         flames: true,
         localInteraction: true,
-        fastenings: policy.fastenings,
+        fastenings: base.fastenings,
         referenced:
-          policy.standingSounds?.flatMap((sound) => (sound.entityId ? [sound.entityId] : [])) ?? [],
+          base.standingSounds?.flatMap((sound) => (sound.entityId ? [sound.entityId] : [])) ?? [],
       }) ??
       actor.state;
+    const policy = playerMap(base, state, by);
     const visitors = actor.locked.live?.visitors ?? visitorsOf(state);
     const observer = { ...by, senses: sensesOf(visitors, by) };
     const possessions = visitors.held();

@@ -26,6 +26,7 @@ import { type Holder, isCharacter } from "@clockgrove/domain";
 import {
   commonsVisitorMap,
   isSightless,
+  playerMap,
   sensesOf,
   usesVisitorSenses,
   type VisitorMap,
@@ -418,7 +419,11 @@ export async function readNotebook(
   if (since === undefined) return { version: 1, entries: [] };
   const { state } = stored.document;
   const facts = await reader.installedFacts(authorization, scope, installed);
-  const map = { ...withBrought(policy, await visitorBrought(client, caller, place, head)), facts };
+  const map = playerMap(
+    { ...withBrought(policy, await visitorBrought(client, caller, place, head)), facts },
+    state,
+    context,
+  );
   let account: Pick<NotebookPage, "changes" | "shows"> = {};
   const word = thing ?? about;
   /** The one thing here a look now calls by the word asked for, also by a handle issued for a clash. */
@@ -444,7 +449,7 @@ export async function readNotebook(
       { principalId, worldMembershipId, personaId },
       starter,
       state,
-      visitorBodySenses({ facts }).includes("sight"),
+      visitorBodySenses(map).includes("sight"),
       installedPerceptionPolicy(installed),
       firsthand,
       chosen?.entity.objectId,

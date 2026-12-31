@@ -126,7 +126,7 @@ export function installedVisitors(
       ...(behavior?.lifecycle && { lifecycle: behavior.lifecycle }),
       ...(secretElements.size && { secretElements }),
       ...declared,
-      ...(declared.carrying && facts && { facts }),
+      ...((declared.carrying || declared.bodies) && facts && { facts }),
       ...declaredThings(installed),
       ...(bodySenses.length < FACT_SENSES.length && { bodySenses }),
     };

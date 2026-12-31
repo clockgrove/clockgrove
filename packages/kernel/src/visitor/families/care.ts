@@ -12,6 +12,7 @@ import type { VisitorMap } from "../map.js";
 import { consentDenial } from "../owning.js";
 import { applyPlayerCare, caregiverSpace } from "../player-care.js";
 import { dressPlayer } from "../player-needs.js";
+import { playerProfile } from "../player-profile.js";
 
 declare module "../family.js" {
   interface VisitorFamilies {
@@ -80,6 +81,9 @@ export function decideBodyAction(
       const key = eating ? "hunger" : "thirst";
       const needs = body.needs;
       if (
+        ("bodies" in policy &&
+          playerProfile(policy, state, actor)?.needs?.includes(eating ? "food" : "water") ===
+            false) ||
         !serving ||
         !needs[key] ||
         !thing ||

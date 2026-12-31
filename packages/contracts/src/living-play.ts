@@ -485,6 +485,19 @@ const look = fields({
   exits: list(fields({ ...nameFields, to: maybe(string) })),
   carried: maybe(list(thing)),
   load: maybe(fields({ band: string, words: string })),
+  abilities: maybe(
+    fields({
+      body: string,
+      needs: list(string),
+      mendedBy: maybe(string),
+      hands: maybe(integer),
+      strength: maybe(string),
+      reach: maybe(string),
+      senses: maybe(list(string)),
+      mends: maybe(list(string)),
+      tiredness: maybe(fields({ limit: integer, restMs: integer })),
+    }),
+  ),
   loadGrams: maybe(integer),
   gifts: maybe(
     list(

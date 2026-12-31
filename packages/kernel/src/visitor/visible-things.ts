@@ -311,7 +311,7 @@ export function thingVocabulary(policy: Policy, state: WorldState): Record<strin
   );
 }
 
-/** Standing body traits are shared by the visitor role in this pack. */
+/** Visible traits of the body being examined. */
 export function visibleTraits(policy: CarryingMap, subject: string = VISITOR_BODY_KIND) {
   return ["hands", "reach", "strength", "height"].flatMap((fact) => {
     const record = visitorFactRecord(policy, subject, fact);

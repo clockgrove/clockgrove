@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { AGREED, GAVE_UP, GUEST_PLAYER_ROLES } from "../../domain/src/index.js";
 import { ceilingOf } from "../../kernel/src/index.js";
+import { availableStarts } from "../../kernel/src/visitor/game-starts.js";
 import { placeVocabulary } from "../../kernel/src/visitor/visible-place.js";
 import { thingVocabulary, visitorVocabulary } from "../../kernel/src/visitor/visible-things.js";
 import { type CommandSpec, type Options, optionValue } from "../../simulator/cli/args.js";
@@ -147,7 +148,7 @@ async function check(
     );
     const reason = unsupported
       ? `phase ${unsupported.id} needs ${unsupported.rule === "sealed" ? "secret orders" : "a wall deadline"}`
-      : other.starts?.allocation.by === "choice"
+      : other.starts?.allocation.by === "choice" && (other !== game || !policy.bodies)
         ? "assigned starts"
         : other.sides
           ? "sides"
@@ -173,7 +174,15 @@ async function check(
     replay?.some((s) => s.player > minimum) && !replay.some((s) => s.kind === "join");
   const seated = implicitSeats ? players : minimum;
   const setup = replay?.[0]?.kind === "setup" ? replay[0] : undefined;
-  let opening = new PlayBranches(setup?.outcomes);
+  let opening = new PlayBranches(setup?.outcomes ?? world.trial?.outcomes);
+  const party: { start: string; body: string }[] = [];
+  function chooseStart() {
+    if (game?.starts?.allocation.by !== "choice") return {};
+    const open = initial.document.state.games?.open.find((g) => g.game === game.id);
+    if (open?.since !== undefined) return {};
+    const pool = availableStarts(game, open);
+    return { startId: pool[opening.pick("start", pool.length)]!.id };
+  }
   const act = (
     before: Position,
     player: number,
@@ -188,19 +197,25 @@ async function check(
     if (!joined.position)
       return failure("JOIN_FAILED", joined.refusal ?? joined.stopped, { complete: false, player });
     initial = joined.position;
+    if (initial.start && policy.bodies)
+      party.push({
+        start: initial.start.id,
+        body: initial.start.body ?? policy.bodies[0]!.id,
+      });
     for (const point of awards(initial)) initialAwards.add(point);
     return undefined;
   }
   const seat = async () => {
     initial = { ...world.initial, seating: seating(policy, players, game.players, opening) };
     initialAwards.clear();
+    party.length = 0;
     for (let player = 1; player <= seated; player++) {
       const failed = await enter(player);
       if (failed) return failed;
       if (ending(initial)) break;
     }
     if (game.start.on === "players") {
-      const failed = await enter(1, { kind: "game-start", game: game.id });
+      const failed = await enter(1, { kind: "game-start", game: game.id, ...chooseStart() });
       if (failed) return failed;
 
       for (let player = 2; player <= seated && !ending(initial); player++) {
@@ -213,7 +228,7 @@ async function check(
             kind: "game-invite",
             gameId,
             personaId: person(player, initial).personaId,
-          })) ?? (await enter(player, { kind: "game-join", gameId }));
+          })) ?? (await enter(player, { kind: "game-join", gameId, ...chooseStart() }));
         if (refused) return refused;
       }
     }
@@ -221,7 +236,7 @@ async function check(
   };
   const failedSetup = await seat();
   if (failedSetup) return failedSetup;
-  if (setup && (setup.player !== 1 || !opening.valid()))
+  if ((setup || world.trial) && ((setup && setup.player !== 1) || !opening.valid()))
     return failure("INVALID_STEP", "Invalid setup outcomes.", { index: 0 });
   const elapsed = (p: Position) =>
     (p.document.state.simulationTime - world.initial.document.state.simulationTime).toString();
@@ -349,7 +364,7 @@ async function check(
   const outcomes = playOutcomes();
   const acts = new Set<string>();
   const positions = playPositions(clocks, policy);
-  const uncertain = opening.answers.length > 0;
+  const uncertain = !world.trial && opening.answers.length > 0;
   const plan =
     shortest && !uncertain && !world.rules.length
       ? retrieval(policy, game, world.behavior, initial)
@@ -361,6 +376,7 @@ async function check(
     });
   const report = playReport(game, policy, limit, goals, [...(uncertain ? [] : initialAwards)]);
   const { visits } = report;
+  const trialBudget = world.trial?.budget;
   const pending = new Map<number, Position>();
   let started = false;
   let foundWin = false;
@@ -370,11 +386,16 @@ async function check(
     const known = positions.find(position, index);
     if (known !== undefined) return known;
     if (index >= limit) return;
+    if (trialBudget) {
+      if (!trialBudget.remaining) return;
+      trialBudget.remaining--;
+    }
     const end = ending(position);
     const open = position.document.state.games?.open.find((g) => g.game === game?.id);
     started ||= !!open || !!end;
     visits.push({
       players: playerState(position),
+      ...(position === initial && party.length && { party: [...party] }),
       awarded: open?.players.flatMap((player) => player.awarded) ?? [],
       elapsedMs: elapsed(position),
       won: won(position),
@@ -465,6 +486,7 @@ async function check(
         stopped = group;
         break search;
       }
+      if (world.trial && (group[0]?.kind === "join" || group[0]?.kind === "leave")) continue;
       if (plan && (group.length !== 1 || !plan.matches(from, group[0]!))) continue;
       const successors: number[] = [];
       let defaulted = false;
@@ -637,7 +659,7 @@ async function check(
       : undefined;
   const seals = new Set(policy.fastenings?.filter((f) => f.sealed).map((f) => f.id));
   const sealedRoutes = [];
-  if (!comparison && !plan && seals.size && !incomplete) {
+  if (!world.trial && !comparison && !plan && seals.size && !incomplete) {
     let lifted: typeof summary.routes | undefined;
     await check(
       options,
@@ -700,6 +722,38 @@ async function check(
         ? `Search stopped before exhausting the listed acts.${detail}`
         : "Search incomplete: " + incomplete + ".",
       result,
+    );
+  }
+  if (result.impossibleParty && !world.trial && !comparison && policy.bodies) {
+    const { party, walk } = result.impossibleParty;
+    const outcomes = walk[0]?.kind === "setup" ? (walk[0].outcomes ?? []) : [];
+    const names = party.map((p) => p.body);
+    let missingBody: string | undefined;
+    const budget = { remaining: limit };
+    // Changing just the body preserves the seat, equipment, roles and draw.
+    trial: for (const { id } of policy.bodies) {
+      if (names.includes(id)) continue;
+      for (const { start } of party) {
+        if (!budget.remaining) break trial;
+        const trial = { game: game.id, start, body: id, outcomes, budget };
+        const alternative = await check(
+          { ...options, "--search": "win", "--game": game.id },
+          seededPlayWorld(world.genesis.source, world.genesis.seed, false, undefined, trial),
+        );
+        if (alternative.status === "ok") {
+          missingBody = id;
+          break trial;
+        }
+      }
+    }
+    return failure(
+      "TRAP",
+      `Starting party (${names.join(", ")}) cannot win.` +
+        (missingBody ? ` Missing body: ${missingBody}.` : ""),
+      {
+        ...result,
+        impossibleParty: { ...result.impossibleParty, missingBody: missingBody ?? null },
+      },
     );
   }
   if (worstCase && result.unforced)

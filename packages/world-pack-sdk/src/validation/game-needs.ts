@@ -15,7 +15,14 @@ export function checkGameNeeds(
   awaitingProposals = false,
 ) {
   const needs = policy.games?.some((game) => game.needs?.length);
-  if (!needs && !policy.tiredness?.easeOnEat) return;
+  const meals: string[] = [];
+  if (policy.tiredness?.easeOnEat) meals.push(path + ".tiredness.easeOnEat");
+  forEachEntry(policy.bodies, ({ tiredness }, i) => {
+    if (tiredness !== false && tiredness?.easeOnEat)
+      meals.push(`${path}.bodies[${i}].tiredness.easeOnEat`);
+  });
+  if (!needs && !meals.length) return;
+  const bodies = policy.bodies ?? [{ id: VISITOR_BODY }];
   if (unreadIn(policy).has("mobility")) return;
   const { canCarry, unsure } = carryingRules(policy, actors);
   const values = new Map(facts.map((row) => [`${row.subject}\n${row.fact}`, row]));
@@ -65,12 +72,14 @@ export function checkGameNeeds(
         const kind = material(target);
         if (!kind || !tool((id) => !!material(id))) return false;
         if (use === "hit") return !policy.entities.find((item) => item.id === target)?.protected;
-        const knows = fact(VISITOR_BODY, "mends");
-        return (
-          values.get(`${target}\nmass`)?.status !== "sealed" &&
-          Array.isArray(knows) &&
-          (knows.includes(kind) || knows.includes(materialRules(kind, behavior?.amounts).skill))
-        );
+        if (values.get(`${target}\nmass`)?.status === "sealed") return false;
+        return bodies.some(({ id }) => {
+          const knows = fact(id, "mends");
+          return (
+            Array.isArray(knows) &&
+            (knows.includes(kind) || knows.includes(materialRules(kind, behavior?.amounts).skill))
+          );
+        });
       }
       case "lead":
         return (
@@ -97,7 +106,7 @@ export function checkGameNeeds(
         return true; // Authored tool uses were checked with the declaration.
     }
   }
-  if (policy.tiredness?.easeOnEat) {
+  if (meals.length) {
     const hasMeal = policy.entities.some(({ id, visitorUses, heldToolUses }) => {
       const actor = actors.get(id);
       if (!actor?.space) return false;
@@ -120,11 +129,8 @@ export function checkGameNeeds(
       );
     });
     if (!hasMeal && !awaitingProposals && !unsure.size)
-      report(
-        "INVALID_POLICY",
-        path + ".tiredness.easeOnEat",
-        "expected food that can be eaten, consumed or fed",
-      );
+      for (const field of meals)
+        report("INVALID_POLICY", field, "expected food that can be eaten, consumed or fed");
   }
   forEachEntry(policy.games, ({ needs }, i) => {
     needs?.forEach((need, j) => {

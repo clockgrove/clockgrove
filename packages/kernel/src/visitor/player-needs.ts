@@ -24,6 +24,7 @@ import { integratePhysical } from "../world/continuous.js";
 import { isAsh } from "./ash.js";
 import { heldAtBody, visitorsOf, withBody } from "./bodies.js";
 import type { VisitorMap } from "./map.js";
+import { playerProfile } from "./player-profile.js";
 
 /** Decision: food whose `feeds` the pack leaves out takes a fifth of the longest hunger away. */
 export const PLAIN_FEEDS = 2_000;
@@ -94,6 +95,7 @@ export function settlePlayerNeeds(
   policy: WorldBehaviorPolicy,
   cause: EventId,
   dangers?: Dangers,
+  bodies?: VisitorMap["bodies"],
 ): WorldState {
   const through = after.simulationTime;
   if (
@@ -121,14 +123,24 @@ export function settlePlayerNeeds(
       !protectedFromCold && needs.wetness >= discomfortThreshold(environment),
       before.simulationTime,
     );
+    const selected = bodies && playerProfile({ bodies }, before, body)?.needs;
+    const food = selected?.includes("food") ?? true;
+    const water = selected?.includes("water") ?? true;
+    const physical = food ? policy : { ...policy, hungerPerInterval: 0 };
     const result = integrateWellbeingWithCrossings(
       {
         objectId: visitorKey(body),
         environment,
-        wellbeing,
+        wellbeing: selected
+          ? {
+              ...wellbeing,
+              ...(!food && { urgentHunger: 10001 }),
+              ...(!water && { urgentThirst: 10001, thirstPerInterval: 0 }),
+            }
+          : wellbeing,
         decisionIntervalMs,
         integrate: (current, protection, rain, to) =>
-          integratePhysical(current, protection, rain, to, policy),
+          integratePhysical(current, protection, rain, to, physical),
       },
       playerWellbeingSystemState({
         ...needs,
@@ -175,35 +187,43 @@ export function playerCondition(
   state: WorldState,
   policy: WorldBehaviorPolicy,
   visitor: VisitorIdentity,
+  map: Pick<VisitorMap, "bodies"> = {},
 ) {
   const body = visitorsOf(state).body(visitor);
   const needs = body?.needs;
   if (!body?.spaceId || !needs || !policy.wellbeing || !policy.environment) return undefined;
+  const profile = playerProfile(map, state, visitor);
+  const hunger = profile?.needs?.includes("food") === false ? 0 : needs.hunger;
+  const thirst = profile?.needs?.includes("water") === false ? 0 : needs.thirst;
   const warm = playerWarmth(state)(body);
   const cold = !warm && needs.wetness >= discomfortThreshold(policy.environment);
   const crossing = coldReading(needs, cold, state.simulationTime);
   return {
-    hunger: needs.hunger,
-    thirst: needs.thirst,
+    hunger,
+    thirst,
     health: needs.health,
     wetness: needs.wetness,
     worn: needs.worn.filter((id) => !isAsh(state, id)),
-    hungry: needs.hunger >= (policy.wellbeing.urgentHunger ?? Infinity),
-    thirsty: needs.thirst >= (policy.wellbeing.urgentThirst ?? Infinity),
+    hungry: hunger >= (policy.wellbeing.urgentHunger ?? Infinity),
+    thirsty: thirst >= (policy.wellbeing.urgentThirst ?? Infinity),
     wet: needs.wetness >= wetThreshold(policy.environment),
     critical: needs.health < policy.wellbeing.criticalHealth,
     ill: !!needs.illness,
     injured: !!needs.injury,
     thresholds: Object.entries({ ...needs.thresholds, cold: crossing }).flatMap(
       ([need, crossing]) =>
-        crossing ? [{ need, entered: crossing.entered, at: crossing.at.toString() }] : [],
+        crossing &&
+        !(need === "hungry" && profile?.needs?.includes("food") === false) &&
+        !(need === "thirsty" && profile?.needs?.includes("water") === false)
+          ? [{ need, entered: crossing.entered, at: crossing.at.toString() }]
+          : [],
     ),
     warm,
     cold,
     tired:
-      (body.tiredUntil ?? 0n) > state.simulationTime ||
-      needs.hunger >= (policy.wellbeing.urgentHunger ?? Infinity) ||
-      needs.thirst >= (policy.wellbeing.urgentThirst ?? Infinity),
+      ((body.tiredUntil ?? 0n) > state.simulationTime && profile?.tiredness !== false) ||
+      hunger >= (policy.wellbeing.urgentHunger ?? Infinity) ||
+      thirst >= (policy.wellbeing.urgentThirst ?? Infinity),
     fatal: needs.health === 0 && !needs.diedBy,
   };
 }

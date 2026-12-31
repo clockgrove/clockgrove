@@ -5,7 +5,7 @@ import { FACT_SENSES, type FactSense } from "./plain-facts.js";
 /** The senses that tell how many there are of an amount. */
 export const COUNTED_BY: readonly FactSense[] = ["sight", "touch"];
 
-/** The senses every visitor's body has: all of them unless the pack's facts list fewer. */
+/** The senses of the current body: all of them unless the pack's facts list fewer. */
 // package-export
 export function visitorBodySenses(
   policy: Pick<CarryingMap, "bodySenses" | "facts">,

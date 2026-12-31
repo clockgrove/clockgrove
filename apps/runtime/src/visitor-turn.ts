@@ -8,6 +8,7 @@ import {
   livingTurnAnswer,
   lookAsVisitor,
   nameReading,
+  playerAbilities,
   visitorBodySenses,
   visitorItem,
   visitorItemById,
@@ -123,6 +124,7 @@ export async function readVisitorTurn(read: SightedRead): Promise<
     answer: {
       ...livingTurnAnswer(scene, visitor.worldId, sight.observer.personaId, sight.moves, visitors),
       ...rosterFacts(perception, people),
+      ...(policy.bodies && { abilities: playerAbilities(policy, state, visitor) }),
       ...narratorOf(policy),
     },
   };

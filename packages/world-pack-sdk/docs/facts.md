@@ -16,7 +16,7 @@ Things, [bodies](../../../docs/world-and-play.md#player) and places carry plain 
 | | `serves` | `lead`, `bandage` |
 | | `writing` | a phrase: the words on it |
 | | `script` | a phrase: what the `writing` is in, when not everyone reads it; needs `writing`. A living [lesson](visitor-policy/single-player-game.md#know-how) can teach it |
-| Body: `visitor`, every visitor's body, or a manifest archetype id, every character's of that kind | `hands` | integer 0 to 16 |
+| Body: a [visitor body id](visitor-policy/people.md#visitor-bodies) or a manifest archetype id for characters | `hands` | integer 0 to 16 |
 | | `reach` | `short`, `ordinary`, `long` |
 | | `strength` | `weak`, `ordinary`, `strong` |
 | | `senses` | unique members of `sight`, `touch`, `smell`, `hearing`, `taste`, kept in that order; may be empty |

@@ -23,10 +23,14 @@ import {
   visitorFact,
   visitorFactRecord,
 } from "./loads.js";
+import { playerProfile } from "./player-profile.js";
 import { visitorItemById } from "./things.js";
 
 /** What people here can know and how work tires them ([people](../../../domain/docs/people.md)). */
-type PeopleMap = Pick<CarryingMap, "knowHow" | "tiredness" | "gameActor" | "bodySenses" | "facts">;
+type PeopleMap = Pick<
+  CarryingMap,
+  "knowHow" | "bodies" | "tiredness" | "gameActor" | "bodySenses" | "facts"
+>;
 
 type People = Pick<WorldState, "entities" | "visitors" | "games">;
 
@@ -329,12 +333,24 @@ function newlyRead(
   } as const;
 }
 
+/** Resolve each participant separately, including other bearers and resting voters. */
+export function playerTiredness(
+  policy: Pick<CarryingMap, "bodies" | "tiredness">,
+  state: Pick<WorldState, "games">,
+  person: Holder,
+) {
+  const own =
+    person.kind === "persona" ? playerProfile(policy, state, person)?.tiredness : undefined;
+  return own === false ? undefined : (own ?? policy.tiredness);
+}
+
 /** How tired someone is now, from 0 to the pack's `limit`, in acts of work not yet rested from. */
 export function tirednessOf(
-  { tiredness }: PeopleMap,
+  policy: PeopleMap,
   state: People & Pick<WorldState, "simulationTime">,
   person: Holder,
 ): number {
+  const tiredness = playerTiredness(policy, state, person);
   const until = personIn(state, person)?.tiredUntil ?? 0n;
   if (tiredness === undefined || until <= state.simulationTime) return 0;
   const rest = BigInt(tiredness.restMs);
@@ -347,18 +363,19 @@ export function tiredDenial(
   state: People & Pick<WorldState, "simulationTime">,
   person: Holder,
 ) {
-  return policy.tiredness !== undefined &&
-    tirednessOf(policy, state, person) >= policy.tiredness.limit
+  const tiredness = playerTiredness(policy, state, person);
+  return tiredness && tirednessOf(policy, state, person) >= tiredness.limit
     ? refuse("tired", "You are too tired for that work. Rest a while first.")
     : undefined;
 }
 
 /** What one act of work does to whoever does it: the time by which they will be rested moves on. */
 export function workDone(
-  { tiredness }: PeopleMap,
+  policy: PeopleMap,
   state: People & Pick<WorldState, "simulationTime">,
   person: Holder,
 ): readonly Extract<PersonEventData, { type: "person.worked" }>[] {
+  const tiredness = playerTiredness(policy, state, person);
   if (tiredness === undefined) return [];
   const now = state.simulationTime;
   const until = personIn(state, person)?.tiredUntil ?? now;
@@ -373,11 +390,12 @@ export function workDone(
 
 /** Shorten outstanding work without rounding away partial rest or banking credit. */
 export function rested(
-  { tiredness }: PeopleMap,
+  policy: PeopleMap,
   state: People & Pick<WorldState, "simulationTime">,
   person: Holder,
   relief: "warm" | "food",
 ): readonly Extract<PersonEventData, { type: "person.worked" }>[] {
+  const tiredness = playerTiredness(policy, state, person);
   const now = state.simulationTime;
   const before = personIn(state, person)?.tiredUntil;
   if (!tiredness || !before || before <= now || (relief === "food" && !tiredness.easeOnEat))

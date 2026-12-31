@@ -32,6 +32,8 @@ import {
   decodePrivacyCeiling,
 } from "../../contracts/src/index.js";
 import {
+  type AssignedStart,
+  assignedStartOf,
   GUEST_PLAYER_ROLES,
   gameFactOf,
   isCharacter,
@@ -74,6 +76,8 @@ export interface Position {
   document: PartitionStateDocument;
   clock: TimelineClockPolicy;
   sequence: number;
+  /** The private assignment can disappear from open games in the same command. */
+  start?: AssignedStart["start"];
   /** Awards in this command and its due work. Ended games retain only totals. */
   awards: readonly { gameId: string; points: string }[];
 }
@@ -123,6 +127,13 @@ export function seededPlayWorld(
   seed: SeedGenesisValue,
   liftSeals = false,
   script?: { arrival: Awaited<ReturnType<typeof arrival>> },
+  trial?: {
+    game: string;
+    start: string;
+    body: string;
+    outcomes: number[];
+    budget: { remaining: number };
+  },
 ) {
   const pack = seededPack(seed)!;
   const bundle = seed.bundle;
@@ -148,10 +159,28 @@ export function seededPlayWorld(
       },
     } as const;
   const parsed = parseVisitorPolicy(raw);
-  const policy: typeof parsed =
+  let policy: typeof parsed =
     liftSeals && parsed.fastenings
       ? { ...parsed, fastenings: parsed.fastenings.map(({ sealed, ...item }) => item) }
       : parsed;
+  if (trial && policy.games) {
+    policy = {
+      ...policy,
+      games: policy.games.map((g) =>
+        g.id !== trial.game || !g.starts
+          ? g
+          : {
+              ...g,
+              starts: {
+                ...g.starts,
+                initial: g.starts.initial.map((s) =>
+                  s.id === trial.start ? { ...s, body: trial.body } : s,
+                ),
+              },
+            },
+      ),
+    };
+  }
   economies.set(policy, behavior.policy);
   const { state, randomState, schedules } = script?.arrival?.document ?? bundle;
   const own = !pack.clockPolicy.time || pack.clockPolicy.time === "own";
@@ -280,6 +309,7 @@ export function seededPlayWorld(
     let addressed = false;
     let stanceWords: string | undefined;
     let defaultedGame: string | undefined;
+    let start: AssignedStart["start"] | undefined;
     const awards: { gameId: string; points: string }[] = [];
     const rules = pack.rules.length
       ? playRules(
@@ -450,6 +480,10 @@ export function seededPlayWorld(
                     : undefined,
                 );
               const { type, payload } = event;
+              if (type === "visitor.holding" && policy.bodies) {
+                const assigned = assignedStartOf(payload);
+                if (assigned?.by.personaId === identity.personaId) start = assigned.start;
+              }
               if (type === "social.answered")
                 stanceWords = stanceLines({ events: [event] } as never);
               if (payload && typeof payload === "object" && "witnesses" in payload)
@@ -598,6 +632,7 @@ export function seededPlayWorld(
         ...knowledge,
         clock,
         sequence,
+        ...(start && { start }),
         awards,
         ...(rules && { rules: rules.state }),
       },
@@ -759,6 +794,7 @@ export function seededPlayWorld(
     },
     hasWords: words.size > 0,
     genesis: { source, seed },
+    trial,
     act,
     menu,
     policy,

@@ -117,7 +117,13 @@ it checks each listed membership. Read `scope.guests`, `scope.roles` (the roles 
 and `scope.eligible` (the alternatives when restricted).
 Event games wait for the world's own journal trigger. An unobserved trigger leaves the check incomplete.
 The world command applies [turn restrictions](../../domain/docs/game-turns.md), including passes, to the acts and pieces the game governs.
-Secret orders, wall deadlines, player-selected starts, sides and simultaneous instances
+For a game with declared visitor bodies the check tries every available start choice, each seeded
+draw or the assigned order. It checks the required party together. Departures below the minimum
+are outside that check. A losing opening appears in `impossibleParty` with the assigned starts,
+bodies and setup walk. Its `missingBody` names an absent body only when substituting it at one
+seat and replaying the same setup allows a win. These diagnostic trials share one additional
+position budget of the same size. Without a winning substitution the field is null.
+Secret orders, wall deadlines, player-selected starts without bodies, sides and simultaneous instances
 stop with a named limitation. Both commands run installed rules after each commit, including commands triggered by
 character perceptions. The check starts with pack defaults, tries the visitor menu and keeps
 rule histories distinct, so loops may exhaust the position limit. A pending command,

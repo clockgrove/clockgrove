@@ -16,6 +16,7 @@ import {
   DEFAULT_RELATIONSHIP_POLICY,
   type MobilityState,
   type PerceivedCognition,
+  playerMap,
   type VisitorMap,
   type VisitorSenses,
   type WorldPerceptionPolicy,
@@ -41,11 +42,17 @@ type ActMap = VisitorMap & {
 
 export function actMap<P extends VisitorMap>(
   policy: P,
-  { commons, simulationTime }: WorldState,
+  state: WorldState,
   personaId: WorldPersonaId,
   spaceId: SpaceId,
 ): P & ActMap {
-  return commonsVisitorMap(policy, commons, personaId, simulationTime, spaceId) as P & ActMap;
+  return commonsVisitorMap(
+    playerMap(policy, state, policy.gameActor ?? { personaId }),
+    state.commons,
+    personaId,
+    state.simulationTime,
+    spaceId,
+  ) as P & ActMap;
 }
 
 /**

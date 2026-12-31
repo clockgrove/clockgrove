@@ -918,7 +918,7 @@ function sightOf(
   const { possessions, beside } = view;
   return {
     policy,
-    facts,
+    facts: policy.facts ?? facts,
     spaceDefinitions,
     ...standing,
     possessions,

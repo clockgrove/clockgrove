@@ -24,6 +24,7 @@ import {
   livingLook,
   lookAsVisitor,
   type MobilityState,
+  playerMap,
   replayVisitorSense,
   residentUses,
   type SoundHearing,
@@ -159,6 +160,7 @@ type PhysicalSettlement = Omit<Settlement, keyof Visitor | "spaceId" | "current"
   Attribution & {
     readonly occupants: (room: string) => readonly string[];
     readonly before: ThingLookup;
+    readonly assignments: Pick<WorldState, "games">;
     readonly beforePlacement?: WorldState;
     readonly fuel?: ReturnType<typeof fuelChanges>;
     readonly action: { readonly kind: Exclude<PhysicalAct, "move">; readonly after: ThingLookup };
@@ -351,6 +353,13 @@ function settle(input: Settlement | PhysicalSettlement) {
     let mover: { personaId: WorldPersonaId; fromSpaceId: SpaceId } | undefined;
     for (const listener of listeners) {
       const { personaId, principalId, worldMembershipId, spaceId } = listener;
+      if (
+        policy.bodies &&
+        !visitorBodySenses(
+          playerMap(policy, "current" in input ? input.current.state : input.assignments, listener),
+        ).includes("hearing")
+      )
+        continue;
       const key = decodeOpaqueId(
         JSON.stringify([personaId, principalId, worldMembershipId]),
         "WorldPersonaId",

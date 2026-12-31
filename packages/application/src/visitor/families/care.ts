@@ -18,6 +18,7 @@ import {
   decideBodyAction,
   fallPossessions,
   type HarmChoice,
+  hasTreatment,
   identifiableItem,
   isAsh,
   localPlayer,
@@ -28,6 +29,7 @@ import {
   perceiveVisitorSpeech,
   playerCondition,
   playerDangerWarnings,
+  playerProfile,
   replayHarmChoice,
   type Serving,
   sha256Hex,
@@ -233,6 +235,7 @@ export function careOffers({
   const resident = person.kind === "character";
   const meters = resident ? findEntity(state.entities, person.objectId)?.actor?.meters : undefined;
   if (!resident && (!needs || needs.diedBy || !body.spaceId || body.steppedOut)) return [];
+  const selected = body && playerProfile(policy, state, body)?.needs;
   const offers: VisitorOffer[] = [];
   for (const { id, objectId, name, held, entity } of things) {
     if (!held || isAsh(state, objectId)) continue;
@@ -251,10 +254,14 @@ export function careOffers({
       continue;
     const kind =
       supply.kind === "food" &&
-      (resident ? meters?.some((m) => m.relief === "food") : needs?.hunger)
+      (resident
+        ? meters?.some((m) => m.relief === "food")
+        : selected?.includes("food") !== false && needs?.hunger)
         ? "eat"
         : supply.kind === "water" &&
-            (resident ? meters?.some((m) => m.relief === "water") : needs?.thirst)
+            (resident
+              ? meters?.some((m) => m.relief === "water")
+              : selected?.includes("water") !== false && needs?.thirst)
           ? "drink"
           : undefined;
     if (kind && !consentDenial(policy, state, { ...act, resident }, [objectId]))
@@ -267,7 +274,8 @@ export function careOffers({
   if (
     needs &&
     (needs.illness || (needs.injury && !needs.injury.lasting)) &&
-    localPlayer(state, act, personaId)
+    localPlayer(state, act, personaId) &&
+    hasTreatment(state, policy, act, act)
   )
     offers.push(
       offer({ kind: "treat", personaId }, "treat myself", CARE, {
@@ -284,7 +292,13 @@ export function careOffers({
       offers.push(offer(action, verb + " " + name, CARE, { action }));
     };
     add("observe", "look at");
-    if (!signs.dead && (signs.ill || signs.injured)) add("treat", "treat");
+    if (
+      target &&
+      !signs.dead &&
+      (signs.ill || signs.injured) &&
+      hasTreatment(state, policy, act, target)
+    )
+      add("treat", "treat");
   }
   return offers;
 }
@@ -547,7 +561,7 @@ export const careFamily: VisitorFamily<"care"> = {
       return act.append(
         CARE,
         { action: care },
-        { receipt: { condition: playerCondition(state, act.behavior.policy, act) } },
+        { receipt: { condition: playerCondition(state, act.behavior.policy, act, policy) } },
       );
     }
     const recorded = payload(warning);

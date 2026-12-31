@@ -17,6 +17,7 @@ import {
   moveDenial,
   perceiveVisitorSpeech,
   placeBody,
+  playerMap,
   settleHarm,
   type VisitorSenses,
   visitorInventory,
@@ -68,14 +69,20 @@ declare module "../family.js" {
  * resume in.
  */
 function mapFor(
-  { policy }: InstalledVisitorPolicy,
+  { policy, facts }: InstalledVisitorPolicy,
   personaId: WorldPersonaId,
   anchor: SpaceId | null,
   context?: { readonly state: WorldState; readonly senses: VisitorSenses },
 ) {
   if (!context) return policy;
   const { commons, simulationTime } = context.state;
-  return commonsVisitorMap(policy, commons, personaId, simulationTime, anchor ?? undefined);
+  return commonsVisitorMap(
+    playerMap({ ...policy, ...(facts && { facts }) }, context.state, { personaId }),
+    commons,
+    personaId,
+    simulationTime,
+    anchor ?? undefined,
+  );
 }
 
 /** Whether the world has no place for one more. People who share a persona are each a player. */
@@ -254,7 +261,6 @@ export const movingFamily: VisitorFamily<"moving"> = {
       return decideVisitorAction(
         {
           ...policy,
-          ...(installed.facts && { facts: installed.facts }),
           ...(context?.amounts && { amounts: context.amounts }),
         },
         anchor,

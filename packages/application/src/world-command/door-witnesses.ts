@@ -2,6 +2,7 @@ import {
   livingDoor,
   livingLook,
   lookAsVisitor,
+  playerMap,
   type VisitorMap,
   visitorBodySenses,
   visitorHandle,
@@ -19,14 +20,13 @@ import type { LockedPartitionState, WorldCommandAppend } from "./types.js";
 export function withDoorWitnesses(
   request: JournalExecuteRequest,
   locked: LockedPartitionState,
-  policy: VisitorMap | undefined,
+  base: VisitorMap | undefined,
   append: WorldCommandAppend,
 ): WorldCommandAppend {
   if (
-    !policy?.fastenings?.length ||
+    !base?.fastenings?.length ||
     !locked.visitorListeners?.length ||
-    append.outcome !== "committed" ||
-    !visitorBodySenses(policy).includes("hearing")
+    append.outcome !== "committed"
   )
     return append;
   const changes = append.events.flatMap((event) => {
@@ -44,6 +44,8 @@ export function withDoorWitnesses(
   const state = locked.live?.found?.state() ?? locked.document.state;
   const events = [...append.events];
   for (const listener of locked.visitorListeners) {
+    const policy = playerMap(base, state, listener);
+    if (!visitorBodySenses(policy).includes("hearing")) continue;
     const { principalId, worldMembershipId, personaId } = listener;
     const ids = new Set(
       changes.filter((change) => change.actor !== personaId).map((change) => change.id),
@@ -61,7 +63,7 @@ export function withDoorWitnesses(
         const door = livingDoor(policy, state, view.spaceId, name)?.fastening;
         return door && ids.has(door.id);
       }) ||
-      policy.fastenings.some(({ id, on, to }) => {
+      base.fastenings.some(({ id, on, to }) => {
         if (!ids.has(id) || to || !("entityId" in on)) return false;
         const item = visitorItemById(policy, on.entityId);
         return item && scene.shown.get(on.entityId)?.id === visitorHandle(policy, item);

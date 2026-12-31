@@ -1,4 +1,5 @@
 import type { GameDeclaration } from "../../domain/src/index.js";
+import { playerTiredness } from "../../kernel/src/visitor/know-how.js";
 import type { VisitorPolicy } from "../../world-pack-sdk/src/index.js";
 import type { Edge, Visit } from "./play-report.js";
 import { latch } from "./play-routes.js";
@@ -58,14 +59,18 @@ export function snapshot(policy: VisitorPolicy, position: Position, game: GameDe
     .filter((p) => p.result === "win" && p.principalId !== "game-character")
     .map((p) => String(p.personaId));
   const work = new Map<string, bigint>();
-  if (policy.tiredness) {
-    const { limit, restMs } = policy.tiredness;
-    for (const body of state.visitors ?? []) {
-      if (!body.tiredUntil || !body.spaceId) continue;
-      // Work resumes as soon as one slot is free, before full recovery.
-      const free = body.tiredUntil - BigInt(limit - 1) * BigInt(restMs);
-      if (free > state.simulationTime) work.set(body.personaId, free);
-    }
+
+  for (const body of state.visitors ?? []) {
+    if (!body.tiredUntil || !body.spaceId) continue;
+    const tiredness = playerTiredness(policy, state, {
+      kind: "persona",
+      personaId: body.personaId,
+    });
+    if (!tiredness) continue;
+    const { limit, restMs } = tiredness;
+    // Work resumes as soon as one slot is free, before full recovery.
+    const free = body.tiredUntil - BigInt(limit - 1) * BigInt(restMs);
+    if (free > state.simulationTime) work.set(body.personaId, free);
   }
   return { people, things, facts, winners, work, time: state.simulationTime };
 }

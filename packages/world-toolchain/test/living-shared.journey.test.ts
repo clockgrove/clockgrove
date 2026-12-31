@@ -16,6 +16,8 @@ import { livingCommands } from "../src/living-checks.js";
 const hammer = "beacon.hammer";
 async function check(
   mode:
+    | "choice"
+    | "pair"
     | "role"
     | "signed"
     | "listed"
@@ -45,6 +47,12 @@ async function check(
   source.manifest.policies.find((p: Json) => p.path === path).sha256 = await sha256Hex(
     source.resources[path],
   );
+  const bodies = mode === "choice" || mode === "pair";
+  if (bodies)
+    source.manifest.facts = [
+      { subject: "fin", fact: "hands", value: 0, status: "confirmed" },
+      { subject: "paw", fact: "hands", value: 2, status: "confirmed" },
+    ];
   const lift = mode === "lift" || mode === "hidden";
   const role = mode === "role" || mode === "signed" || mode === "listed";
   if (lift)
@@ -56,7 +64,8 @@ async function check(
     await editVisitorPolicy(source, (policy) => ({
       ...policy,
       livingOnly: true,
-      maximumPlayers: 2,
+      maximumPlayers: mode === "choice" ? 1 : 2,
+      ...(bodies && { carrying: true, bodies: [{ id: "fin" }, { id: "paw" }] }),
       entities: policy.entities.map((item) =>
         mode === "hidden" && item.id === hammer ? { ...item, discoverBy: "touch" } : item,
       ),
@@ -97,8 +106,18 @@ async function check(
           name: "Race",
           about: "Take the hammer.",
           start: { on: "players" },
+          ...(bodies && {
+            starts: {
+              allocation: { by: "choice" },
+              initial: [
+                { id: "first", body: "fin" },
+                { id: "second", body: "paw" },
+              ],
+              late: { refuse: "Full." },
+            },
+          }),
           players: {
-            min: 2,
+            min: mode === "choice" ? 1 : 2,
             max: 2,
             ...(mode === "listed" && { roles: ["world-member", "keeper"] }),
             ...(mode === "signed" && { guests: false, roles: ["warden"] }),
@@ -162,9 +181,33 @@ async function check(
   expect(checked.result, JSON.stringify(checked.refusal)).toHaveProperty("routes");
   return {
     ...checked,
+    cutoff: () => run("winnability", { "--max-positions": "2" }),
     replay: (steps: object[]) => run("walkthrough", { "--steps": JSON.stringify(steps) }),
   };
 }
+
+it("identifies a missing body only for a party the game can start with", async () => {
+  const choice = await check("choice");
+  expect(choice.refusal).toMatchObject({
+    code: "TRAP",
+    message: "Starting party (fin) cannot win. Missing body: paw.",
+  });
+  expect(choice.result.impossibleParty).toEqual({
+    party: [{ start: "first", body: "fin" }],
+    walk: [{ kind: "setup", player: 1, outcomes: [0] }],
+    missingBody: "paw",
+  });
+  const cutoff = await choice.cutoff();
+  expect(cutoff.refusal.code).toBe("INCOMPLETE");
+  expect(cutoff.result).not.toHaveProperty("impossibleParty");
+  expect((await choice.replay(choice.result.walkthrough)).result.ending).toBe("home");
+  const pair = await check("pair");
+  expect(pair.refusal).toBeNull();
+  expect(pair.result.walkthrough).toEqual([
+    { kind: "setup", player: 1, outcomes: [0] },
+    { kind: "pickup", player: 2, objectId: hammer },
+  ]);
+});
 
 it("requires a win without a departed helper and seats each distinct starter", async () => {
   const plain = await check("plain");

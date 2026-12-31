@@ -167,7 +167,7 @@ export function visitorPlace(
     for (const body of locked.live.visitors.standing(anchor)) place.personas.push(body.personaId);
   // A vote can start someone else’s requested rest in another room.
   if (
-    policy.tiredness?.warm &&
+    (policy.tiredness?.warm || policy.bodies?.some((b) => b.tiredness && b.tiredness.warm)) &&
     (type === "visitor.wait" || rosterChoice(policy, { type, payload }) !== undefined)
   )
     for (const choice of locked.clockPolicy?.skip ?? [])
@@ -465,7 +465,8 @@ export function runVisit(
               skip?.resting,
               performed &&
                 (policy.knowHow?.some((skill) => skill.workedOutBy && "act" in skill.workedOutBy) ||
-                  policy.tiredness?.easeOnEat)
+                  policy.tiredness?.easeOnEat ||
+                  policy.bodies?.some((b) => b.tiredness && b.tiredness.easeOnEat))
                 ? afterPractice(act, timed, visitorActKind(timed.type, timed.payload), record)
                 : record,
             ),

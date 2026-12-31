@@ -88,7 +88,7 @@ export interface PlainFactRecord {
   readonly secret?: true;
 }
 
-/** The body of every visitor. A character's body is recorded under its kind: its archetype id. */
+/** The default when no visitor bodies are declared. A character's body is recorded under its kind: its archetype id. */
 export const VISITOR_BODY = "visitor";
 
 /** Asks a model for the missing plain facts of one thing or place, from its description. */
@@ -316,7 +316,7 @@ export interface FactSubject {
 }
 
 /**
- * Refuses a fact whose subject is not of its kind in the visitor policy (a body is `visitor` or
+ * Refuses a fact whose subject is not of its kind in the visitor policy (a body is a visitor body id or
  * one of `kinds`, the manifest's archetype ids), and returns each entity then each space, in
  * policy order, with the facts of its kind the record lacks.
  */
@@ -327,6 +327,7 @@ export function checkFacts(
         readonly entities: readonly Described[];
         readonly spaces: readonly Described[];
         readonly carrying?: boolean;
+        readonly bodies?: readonly { readonly id: string }[];
       }
     | undefined,
   kinds: ReadonlySet<string> = new Set(),
@@ -340,6 +341,7 @@ export function collectFactSubjects(
   kinds: ReadonlySet<string>,
   report: PolicyConflicts["report"],
 ): FactSubject[] {
+  const bodies = new Set(policy?.bodies?.map(({ id }) => id) ?? [VISITOR_BODY]);
   const things = new Set(policy?.entities.map((entity) => entity.id));
   const places = new Set(policy?.spaces.map((space) => space.id));
   record.forEach((entry, index) => {
@@ -355,7 +357,7 @@ export function collectFactSubjects(
         ? things.has(entry.subject)
         : kind === "place"
           ? places.has(entry.subject)
-          : entry.subject === VISITOR_BODY || kinds.has(entry.subject);
+          : bodies.has(entry.subject) || kinds.has(entry.subject);
     if (!policy || !known)
       report("MALFORMED_SOURCE", `manifest.facts[${index}].subject`, "unknown subject");
   });

@@ -7,6 +7,7 @@ import { ambientDark, visitorRoomSight } from "./light.js";
 import type { CarryingMap } from "./loads.js";
 import type { VisitorMap } from "./map.js";
 import { visiblePlayerFacts } from "./player-care.js";
+import { playerMap } from "./player-profile.js";
 import { type Possession, visitorInventory } from "./possessions.js";
 import { visitorInView } from "./reach.js";
 import { visitorSpace } from "./rooms.js";
@@ -255,7 +256,7 @@ export function rosterFacts(read: Read, people: readonly string[]) {
   if (!people.length || !state.visitors?.length) return {};
   const { lighting } = livingLook(read);
   if (lighting.light === "dark") return {};
-  const traits = visibleTraits(facts ? { ...policy, facts } : policy);
+  const map = facts ? { ...policy, facts } : policy;
   const present = new Set(people);
   const visibleFacts = [...(lighting.visibleFacts ?? [])];
   for (const body of state.visitors) {
@@ -268,7 +269,7 @@ export function rosterFacts(read: Read, people: readonly string[]) {
     )
       continue;
     for (const { fact, value, words } of [
-      ...traits,
+      ...visibleTraits(playerMap(map, state, body)),
       ...visiblePlayerFacts(state, policy, observer, undefined, body),
     ]) {
       if (typeof value === "string")

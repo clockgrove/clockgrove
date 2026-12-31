@@ -15,6 +15,7 @@ import type { HoldingPiece } from "../private-holdings.js";
 // package-export
 export interface PlayerStart {
   readonly id: string;
+  readonly body?: string;
   readonly place?: string;
   readonly held?: readonly string[];
   /** Whole stocks, each with the quantity the pack expects to hand over. */
@@ -28,6 +29,7 @@ const assignment = z.strictObject({
   by: z.strictObject(personFields),
   start: z.strictObject({
     id,
+    body: id.optional(),
     place: id.optional(),
     held: z.array(id).optional(),
     amounts: z.array(z.strictObject({ thing: id, quantity: count.min(1) })).optional(),
@@ -73,6 +75,8 @@ declare module "../games.js" {
   }
   interface GameDeclaration {
     readonly starts?: {
+      readonly invitedBody?: string;
+      readonly roleBodies?: readonly { readonly role: string; readonly body: string }[];
       readonly allocation:
         | { readonly by: "choice" | "order" }
         | { readonly by: "seeded"; readonly stream: string };
@@ -117,7 +121,27 @@ export const option: GameOption = {
       if (raw.starts === undefined) return {};
       const path = `${at}.starts`;
       if (start.on !== "players") fail(CODE, path, "expected a game started by players");
-      const input = record(raw.starts, path, ["allocation", "initial", "late"]);
+      const input = record(
+        raw.starts,
+        path,
+        ["allocation", "initial", "late"],
+        ["roleBodies", "invitedBody"],
+      );
+      const roleBodies =
+        input.roleBodies === undefined
+          ? undefined
+          : each(input.roleBodies, path + ".roleBodies", MAX_GAME_PLAYERS, (value, at) => {
+              const rule = record(value, at, ["role", "body"]);
+              return {
+                role: text(rule.role, at + ".role", CODE),
+                body: text(rule.body, at + ".body", CODE),
+              };
+            });
+      if (roleBodies)
+        distinct(
+          roleBodies.map((row) => row.role),
+          path + ".roleBodies",
+        );
       const how = `${path}.allocation`;
       const by = oneOf(isRecord(input.allocation) ? input.allocation.by : undefined, `${how}.by`, [
         "choice",
@@ -132,7 +156,7 @@ export const option: GameOption = {
           value,
           where,
           ["id"],
-          ["place", "held", "amounts", "knowHow", "beliefs", "holding"],
+          ["body", "place", "held", "amounts", "knowHow", "beliefs", "holding"],
         );
         if (atOnce !== 1 && (row.held !== undefined || row.amounts !== undefined))
           fail(CODE, `${at}.atOnce`, "only one game may allocate the same things");
@@ -163,6 +187,7 @@ export const option: GameOption = {
         }
         return {
           id: text(row.id, `${where}.id`, CODE),
+          ...(row.body !== undefined && { body: text(row.body, `${where}.body`, CODE) }),
           ...(row.place !== undefined && { place: space(row.place, `${where}.place`) }),
           ...(row.held !== undefined && {
             held: each(row.held, `${where}.held`, things.size, stock),
@@ -195,7 +220,17 @@ export const option: GameOption = {
         all.flatMap(({ holding }) => (holding ? [holding.id] : [])),
         path,
       );
-      return { starts: { allocation, initial, late } };
+      return {
+        starts: {
+          allocation,
+          initial,
+          late,
+          ...(roleBodies && { roleBodies }),
+          ...(input.invitedBody !== undefined && {
+            invitedBody: text(input.invitedBody, path + ".invitedBody", CODE),
+          }),
+        },
+      };
     };
   },
 };

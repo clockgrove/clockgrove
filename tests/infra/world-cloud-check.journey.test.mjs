@@ -15,7 +15,7 @@ afterAll(() => rm(scratch, { recursive: true, force: true }));
 it.each(["staging", "development"])("worlds/fixture %s passes the cloud check", async (name) => {
   const report = await worldCloudCheck(fixture, name);
   const prefix = `clockgrove-clockgrove-test-world--${name}--`;
-  expect(report.world).toEqual({ id: "clockgrove.test-world", packVersion: "1.7.0" });
+  expect(report.world).toEqual({ id: "clockgrove.test-world", packVersion: fixture.packVersion });
   expect([report.environment, report.clockgroveCommit]).toEqual([name, fixture.clockgroveCommit]);
   expect(report.queues.map(({ name, deadLetter }) => [name, deadLetter])).toEqual(
     ["reactions", "indexing", "effects"].map((queue) => [
@@ -59,7 +59,7 @@ async function changedWorld(name, change) {
   await writeFile(files[1], JSON.stringify(wrangler));
   await writeFile(
     path.join(directory, "manifest.json"),
-    JSON.stringify({ id: fixture.id, version: "1.7.0" }),
+    JSON.stringify({ id: fixture.id, version: fixture.packVersion }),
   );
   await writeFile(path.join(directory, "CLOCKGROVE_COMMIT"), `${fixture.clockgroveCommit}\n`);
   return readWorld(directory);

@@ -3,6 +3,7 @@ import {
   hasLessons,
   knownTo,
   knownVisitorItem,
+  playerTiredness,
   tirednessOf,
   visitorItemById,
 } from "@clockgrove/kernel";
@@ -69,7 +70,7 @@ export const knowingLookFamily: LookFamily<"knowing"> = {
           sight: { policy, facts },
         } = look;
         const self = personaHolder(visitor.personaId);
-        const { tiredness } = policy;
+        const tiredness = playerTiredness(policy, state, self);
         const map = { ...policy, ...(facts && { facts }) };
         return {
           ...(hasLessons(map) && {

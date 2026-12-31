@@ -8,6 +8,7 @@ import {
 } from "@clockgrove/domain";
 import {
   actingHolder,
+  playerTiredness,
   practised,
   rested,
   tiredDenial,
@@ -40,7 +41,7 @@ export function worked(
   const { policy, state } = act;
   const learned = use ? workedOut(policy, state, person, use.use, use.targetId) : [];
   let work = use?.use === "consume" ? [] : workDone(policy, state, person);
-  if (use?.use === "consume" && policy.tiredness?.easeOnEat) {
+  if (use?.use === "consume" && playerTiredness(policy, state, person)?.easeOnEat) {
     const kind = findEntity(state.entities, use.targetId)?.resource?.kind;
     if (
       kind === "food" ||
@@ -133,14 +134,14 @@ export function afterRest(
   resting: readonly VisitorIdentity[] | undefined,
   record: ControlRecord = {},
 ): ControlRecord {
-  const warm = act.policy.tiredness?.warm;
-  if (!warm || !resting) return record;
+  if (!resting) return record;
   const state = record.changed ?? record.movement?.next ?? act.state;
   const visitors = visitorsOf(state);
   const people = new Set(
     resting.flatMap((choice) => {
+      const warm = playerTiredness(act.policy, state, personaHolder(choice.personaId))?.warm;
       const room = visitors.body(choice)?.spaceId;
-      return room && warm.includes(room) ? [choice.personaId] : [];
+      return room && warm?.includes(room) ? [choice.personaId] : [];
     }),
   );
   const relief = [...people].flatMap((id) => rested(act.policy, state, personaHolder(id), "warm"));

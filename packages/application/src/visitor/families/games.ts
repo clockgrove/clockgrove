@@ -271,10 +271,17 @@ export const gamesFamily: VisitorFamily<"games"> = {
             act.locked.exploreOutcome,
           )
         : undefined;
-    const start =
+    const seat =
       commons.startId === undefined
         ? (shuffled?.order ?? pool)[0]!
         : pool.find((one) => one.id === commons.startId)!;
+    const { invitedBody, roleBodies } = game.starts;
+    const body =
+      seat.body ??
+      (commons.kind === "game-join" ? invitedBody : undefined) ??
+      roleBodies?.find(({ role }) => playerOf(act).roles.includes(role))?.body ??
+      policy.bodies?.[0]?.id;
+    const start = body ? { ...seat, body } : seat;
     const holding: AssignedStart = {
       action: "assigned-start",
       gameId: fact.gameId,

@@ -45,6 +45,7 @@ Use these fields alongside `entrySpaceId`, `spaces` and `entities`. A path with
 | `workActs` | [Acts a standing instruction may repeat](../../kernel/docs/standing.md) |
 | `steppedOutBody` | [What happens while away](visitor-policy/stepping-out.md) |
 | `residentDecisions`, `residentRounds` | Resident [decisions](resident-decisions.md) and [routines](resident-rounds.md) |
+| `bodies` | [Visitor bodies](visitor-policy/people.md#visitor-bodies) |
 | `playerNeeds` | [Visitor care and health](player-needs.md) |
 | `knowHow`, `tiredness` | [Lessons](visitor-policy/people.md#know-how) and [rest after work](visitor-policy/people.md#tiredness) |
 | `mobility`, `carrying` | [Who can move things](visitor-policy/mobility.md) and [what they can carry](visitor-policy/carrying.md) |

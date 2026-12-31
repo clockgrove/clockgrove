@@ -325,6 +325,11 @@ it("validates player needs against resident rules, clothing and know-how", async
     entities: [{ id, name: "Coat", description: "A wool coat." }],
     knowHow: [{ id: "care", name: "first aid", opens: [{ use: "open", targetId: id }] }],
     playerNeeds: { clothing: [id], diagnosis: "care" },
+    bodies: [
+      { id: "visitor" },
+      { id: "mechanical", needs: ["water"], mendedBy: id },
+      { id: "other", needs: [] },
+    ],
   };
   expect(parseVisitorPolicy(valid)).toStrictEqual(valid);
   expect((await validateWorldPack(await source(valid, true, true), ports)).ok).toBe(true);
@@ -334,6 +339,14 @@ it("validates player needs against resident rules, clothing and know-how", async
     ok: false,
     error: { code: "INVALID_POLICY", path: "manifest.policies[0].playerNeeds" },
   });
+  for (const fields of [
+    { needs: ["water", "water"] },
+    { needs: ["unknown"] },
+    { mendedBy: "unknown" },
+  ])
+    expect(() => parseVisitorPolicy({ ...valid, bodies: [{ id: "visitor", ...fields }] })).toThrow(
+      expect.objectContaining({ code: "INVALID_POLICY" }),
+    );
   for (const [playerNeeds, suffix, code] of [
     [false, "", "INVALID_POLICY"],
     [{ clothing: ["unknown"] }, ".clothing[0]", "INVALID_POLICY"],
