@@ -12,6 +12,7 @@ import {
 } from "@clockgrove/domain";
 import { canonicalSerialize } from "../../canonical.js";
 import { serializeNamedRandomState } from "../../random.js";
+import type { ShopView } from "./buying.js";
 import { selectUtility } from "./live.js";
 import { UTILITY_SCORER, UTILITY_SCORER_VERSION } from "./registry.js";
 import { scoreUtility } from "./score.js";
@@ -35,6 +36,7 @@ export interface CapturedUtilityDecision {
   readonly learnedCognition?: LearnedCognition;
   /** The pack kept the actor on its spot, so no walk was open to it. */
   readonly keepsSpot?: true;
+  readonly shopView?: ShopView;
   /** Only a validated choice from the original menu, never the raw host response. */
   readonly utilityAnswer?: string;
 }
@@ -163,6 +165,7 @@ export function replayUtilityCounterfactual(
       captured.utilityAnswer,
       undefined,
       captured.keepsSpot,
+      captured.shopView,
     );
     if (captured.utilityAnswer !== undefined && selection.live?.record.status !== "picked")
       return Object.freeze({ status: "baseline_mismatch" });
@@ -214,6 +217,7 @@ export function replayUtilityCounterfactual(
         captured.randomState,
         undefined,
         captured.keepsSpot,
+        captured.shopView,
       ).trace,
     );
     return Object.freeze({
