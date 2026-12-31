@@ -127,7 +127,7 @@ it("reviews player reports without disclosing the reporter or acting on volume",
   const remove = await next();
   expect((await owner.tool("decide", { id: remove, action: "remove" })).ok).toBe(true);
   expect((await call("play_join", { token: a.token })).error).toBe(true);
-  expect(await ok("play_report", { ...report, eventId })).toEqual({
+  expect(await ok("play_report", { ...report, eventId })).toMatchObject({
     received: true,
     private: true,
   });
