@@ -227,13 +227,21 @@ function styled(
       token(thingKey(entry), [base[0], base[1] - (look.token[1] >> 1) * height], entry.new);
     }
   };
+  // A person with a spot stands there. Everyone else takes the row's slots in order.
+  const spotted = (person: SeenPerson) =>
+    look.spots && Object.hasOwn(look.spots, person.id) ? look.spots[person.id] : undefined;
+  const personKey = (person: SeenPerson, index: number) =>
+    scene ? (scene.people[index]!.piece ?? `person.${person.kind}`) : art(person.kind, person.id);
+  for (const person of scene ? [] : view.people) {
+    const spot = spotted(person);
+    if (spot) token(personKey(person, 0), relative(spot), person.new);
+  }
   row(
-    view.people,
+    scene ? view.people : view.people.filter((person) => !spotted(person)),
     scene?.frame
       ? scene.people.map((person) => relative(person.spot!))
       : look.slots.people.map(relative),
-    (person: SeenPerson, index) =>
-      scene ? (scene.people[index]!.piece ?? `person.${person.kind}`) : art(person.kind, person.id),
+    personKey,
   );
   if (!scene) token("you", relative(look.slots.you), false);
   things(view.things, look.slots.things.map(relative));

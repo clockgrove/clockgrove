@@ -163,7 +163,9 @@ painting request and reader check.
 
 Backdrops may use 8 MiB each. Other pieces have a 256 KiB limit.
 `"spots": {"box": [40, -20]}` fixes a room token 40 pixels right and 20 up
-from the place centre. Check all pack values with
+from the place centre. A spot under a person's id is where that person stands,
+such as a shopkeeper at the counter. Everyone else takes the row's slots in
+order. Check all pack values with
 `clockgrove pack visible --pack pack --look picture/look.json`. Its `coverage` includes
 single values and combinations of distinct selected facts per subject.
 For combinations, `readings` lists the values tried together, `piece` names

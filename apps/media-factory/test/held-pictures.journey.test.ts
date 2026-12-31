@@ -3,6 +3,7 @@
 // test-claim: A thing a visitor put in a holder is in the picture's record with that holder,
 //  drawn on the holder's token, named with it in the alt text, and never called no longer in
 //  view; it is not new to the visitor who held it, and a thing moved between holders is a change.
+//  A person whose spot the look gives stands there, and the others keep the row's first slots.
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -180,6 +181,35 @@ it("gives every held thing its line on the plain map, past the box's room too", 
   if (typeof made === "string") throw new Error(made);
   for (const name of held) expect(textOf(made.svg)).toContain(`${name} (held by Chest)`);
   expect(made.svg).toContain(">+1 more<");
+});
+
+it("draws a shopkeeper, a guard and a gardener at their spots and visitors in the row", async () => {
+  const look = await readLook(inkDir);
+  const spots = { shopkeeper: [150, -90], guard: [-170, 20], gardener: [40, 110] } as const;
+  const person = (id: string, kind: string) => ({ id, name: id, kind });
+  const visitors = [person("first", "visitor"), person("second", "visitor")];
+  const residents = Object.keys(spots).map((id) => person(id, "inhabitant"));
+  const drawn = async (people: object[]) => {
+    const made = createPictures({ ...look, spots }).picture({ ...answerWith([]), people });
+    if (typeof made === "string") throw new Error(made);
+    const all = await tokens(made.svg);
+    const [, x, y] = all.find(([key]) => key.startsWith("place."))!;
+    return (kind: string) =>
+      all
+        .filter(([key]) => key === `person.${kind}`)
+        .map(([, a, b]) => [a - x, b - y])
+        .sort(([a], [b]) => a! - b!);
+  };
+  const mixed = await drawn([
+    residents[0]!,
+    visitors[0]!,
+    residents[1]!,
+    visitors[1]!,
+    residents[2]!,
+  ]);
+  expect(mixed("inhabitant")).toEqual(Object.values(spots).sort(([a], [b]) => a - b));
+  expect(mixed("visitor")).toEqual((await drawn(visitors))("visitor"));
+  expect(mixed("visitor")).toHaveLength(2);
 });
 
 it("asks for and checks a held thing's holder in a painting, so a move into one is another painting", () => {
