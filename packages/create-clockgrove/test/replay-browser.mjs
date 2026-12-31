@@ -13,7 +13,7 @@ beforeAll(async () => {
     const browser = await launchBrowser(scratch);
     await browser.close();
   } catch (error) {
-    console.warn(`Chromium did not start before the replay: ${(error as Error).message}`);
+    console.warn(`Chromium did not start before the replay: ${error.message}`);
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }

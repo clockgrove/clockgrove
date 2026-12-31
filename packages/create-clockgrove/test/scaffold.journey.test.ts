@@ -23,7 +23,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
 import { reuseBootstrap } from "./installed-world.js";
-import "./replay-browser.js";
+import "./replay-browser.mjs";
 import { writeServiceSeams } from "./service-seams.js";
 
 // The release run sets the published versions; the archives under test carry the source ones.
