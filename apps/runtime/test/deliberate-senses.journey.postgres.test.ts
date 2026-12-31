@@ -44,9 +44,7 @@ it.concurrent("chooses one sense in town and private play without advancing time
   for (const town of [true, false]) {
     const a = (await call(town ? "play_join" : "play_start", town ? {} : { entry: "invited" }))
       .value;
-    const b = (
-      await call(town ? "play_join" : "play_join", town ? {} : { invitation: a.invitation })
-    ).value;
+    const b = (await call("play_join", town ? {} : { invitation: a.invitation })).value;
     const { token } = a;
     const offered = (await call("play_look", { token })).value.may.act;
     expect(offered).not.toContainEqual(examine(axe, "listen"));

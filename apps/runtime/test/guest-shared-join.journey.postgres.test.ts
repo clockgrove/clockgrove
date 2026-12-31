@@ -61,8 +61,8 @@ it("lets a guest with no account join an opted-in world's shared space, hear arr
     expect(joined.howTo.trim().split(/\s+/u).length).toBeLessThan(80);
     const placeId = "beacon.hall";
     expect(joined.look.place.id).toBe(placeId);
-    const action = { kind: "wait", placeId };
-    expect(joined.may.act).toContainEqual(action);
+    const action = { kind: "wait" };
+    expect(joined.may.act).toContainEqual({ kind: "wait" });
     for (const reply of [
       await call("play_look", { token: joined.token, placeId }),
       await call("play_act", { token: joined.token, action }),

@@ -76,7 +76,7 @@ it("moves a guest between shared places only as itself, telling those it leaves 
   const checkStaleSuggestions = async () => {
     const placeId = a.look.place.id;
     const action = { kind: "wait", placeId };
-    expect(a.may.act).toContainEqual(action);
+    expect(a.may.act).toContainEqual({ kind: "wait" });
     for (const reply of [
       await call("play_look", { token: a.token, placeId }),
       await call("play_act", { token: a.token, action }),
