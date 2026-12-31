@@ -155,6 +155,24 @@ it("lets two guests in Tallowmere build connected rooms, make and name a lamp an
   // B learns the proposal's id from a look, as any resident would.
   const [proposal] = (await call("scene", { token: b.token })).value.proposals;
   expect(proposal).toEqual(proposed.look.proposals[0]);
+  const { tenantId, worldId, timelineId } = world.scope;
+  const authorization: RuntimeAuthorizationContext = {
+    tenantId: decodeOpaqueId(tenantId, "TenantId"),
+    principalId: decodeOpaqueId(world.owner.principalId, "PrincipalId"),
+    privacyCeiling: decodePrivacyCeiling({
+      version: 1,
+      allowedCategories: [...PRIVACY_CATEGORIES],
+    }),
+  };
+  const client = fixture!.runtime;
+  const deadline = await withClientTransaction(client, { authorization }, () =>
+    client.query(
+      `SELECT next_process_due_at::text AS due FROM clockgrove.partition_states
+       WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3`,
+      [tenantId, worldId, timelineId],
+    ),
+  );
+  expect(deadline.rows).toContainEqual({ due: proposal.closesAt });
   const late = (await call("play_join")).value;
   expect(late.look.proposals).toEqual([
     {
@@ -167,16 +185,6 @@ it("lets two guests in Tallowmere build connected rooms, make and name a lamp an
   expect(voted.look.proposals).toBeUndefined();
   expect(voted.outcome).toEqual(done("tallowmere.lot-3"));
 
-  const { tenantId, worldId, timelineId } = world.scope;
-  const authorization: RuntimeAuthorizationContext = {
-    tenantId: decodeOpaqueId(tenantId, "TenantId"),
-    principalId: decodeOpaqueId(world.owner.principalId, "PrincipalId"),
-    privacyCeiling: decodePrivacyCeiling({
-      version: 1,
-      allowedCategories: [...PRIVACY_CATEGORIES],
-    }),
-  };
-  const client = fixture!.runtime;
   const { rows } = await withClientTransaction(client, { authorization }, () =>
     client.query(
       `SELECT payload->'fact' AS fact FROM clockgrove.events
