@@ -32,6 +32,8 @@
       "dependsOn": ["transit"],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/.dockerignore",
+        "$TURBO_ROOT$/infra/media-factory.ts",
         "$TURBO_ROOT$/db/**",
         "$TURBO_ROOT$/examples/**",
         "$TURBO_ROOT$/scripts/**",
