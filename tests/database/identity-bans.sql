@@ -79,6 +79,13 @@ BEGIN
   RESET ROLE;
   UPDATE clockgrove_management.guest_places SET last_seen=-1 WHERE principal_id=guest;
   SET LOCAL ROLE clockgrove_runtime;
+  answer := clockgrove.check_caller(issuer_name,'return','tenant-a','world-a','timeline-a','space-a','r','r',NULL);
+  RESET ROLE;
+  IF answer#>>'{membership,principal_id}' IS DISTINCT FROM guest OR
+     (SELECT last_seen FROM clockgrove_management.guest_places WHERE principal_id=guest) IS DISTINCT FROM -1 THEN
+    RAISE EXCEPTION 'pre-body town lookup failed to read standing without renewal';
+  END IF;
+  SET LOCAL ROLE clockgrove_runtime;
   answer := clockgrove.check_caller(issuer_name,'return','tenant-a','world-a','timeline-a','space-a','r','r','play');
   RESET ROLE;
   IF answer->>'principal_id' IS DISTINCT FROM guest OR answer->>'refusal' IS NOT NULL OR
@@ -94,6 +101,10 @@ BEGIN
     END IF;
     DELETE FROM clockgrove.world_mcp_budgets WHERE principal_id=guest;
     SET LOCAL ROLE clockgrove_runtime;
+    answer := clockgrove.check_caller(issuer_name,'return','tenant-a','world-a','timeline-a','space-a','r','r',NULL);
+    IF answer->>'principal_id' IS DISTINCT FROM guest OR answer->>'refusal' IS NOT NULL THEN
+      RAISE EXCEPTION 'pre-body town lookup refused the caller for %', expected;
+    END IF;
     PERFORM set_config('app.principal_id',guest,true);
     WITH budget AS MATERIALIZED (SELECT clockgrove.reserve_world_mcp_request('exchange',1) AS accepted)
     SELECT accepted, clockgrove.check_caller(issuer_name,'return','tenant-a','world-a','timeline-a','space-a','r','r','play')

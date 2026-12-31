@@ -232,7 +232,11 @@ The runtime verifies the token on each request. One Hyperdrive statement calls
 A route that needs the principal before it can read the scope identifies first and
 checks the scope separately. The handler selects the applicable branch facts and checks
 its own grant. Inner play routes may share the same exchange's facts for the same
-caller and scope. Revocation, bans and token expiry apply on the next request.
+caller and scope. Signed-in MCP admission reads town standing without renewing a
+place and charges the caller before reading the body. A different destination gets
+one separate check, independent of any town ban or capacity limit. A verified guest
+destination is already known at admission and needs just one check.
+Revocation, bans and token expiry apply on the next request.
 
 ### What an act asks first
 

@@ -3684,7 +3684,7 @@ function defaultRuntimeComposition(
             if (response.ok)
               target = {
                 scope: decodeBrowserScope(((await response.json()) as { scope: unknown }).scope),
-                activity: "list",
+                activity: null,
               };
           }
         }

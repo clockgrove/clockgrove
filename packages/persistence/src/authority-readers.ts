@@ -159,7 +159,8 @@ export interface CallerTarget {
   readonly scope: RuntimeAuthorizationScope;
   readonly requestId?: string | undefined;
   readonly correlationId?: string | undefined;
-  readonly activity: "play" | "private" | "list";
+  /** Null reads standing without renewing a place before the destination is known. */
+  readonly activity: "play" | "private" | "list" | null;
 }
 
 /** One implicit transaction on the runtime connection. Refusals are data so the statement commits. */

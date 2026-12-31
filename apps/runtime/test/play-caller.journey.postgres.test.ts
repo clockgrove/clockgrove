@@ -46,6 +46,17 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
         (await call(name, args)).value;
       const { token: original } = await guest("play_join", { name: "Rue" });
       const sql = (query: string) => adminSql(source.environment, query);
+      const expectChecks = (tool: string, count: number) => {
+        const checks = trips.filter(({ statement }) =>
+          statement.includes("clockgrove.check_caller("),
+        );
+        expect(checks, tool).toHaveLength(count);
+        for (const check of checks) {
+          expect(trips.filter(({ connection }) => connection === check.connection)).toEqual([
+            check,
+          ]);
+        }
+      };
       const measure = async (ask: typeof guest, token: string) => {
         // Act immediately after joining so the journal and activation hints can reuse connections.
         for (const tool of ["play_act", "play_look", "play_games"]) {
@@ -60,13 +71,7 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
           else expect(value.look).toBeDefined();
           const count = (fragment: string) =>
             trips.filter(({ statement }) => statement.includes(fragment)).length;
-          const checks = trips.filter(({ statement }) =>
-            statement.includes("clockgrove.check_caller("),
-          );
-          expect(checks, tool).toHaveLength(1);
-          // Each caller check stands alone, even when a budget reservation uses the same statement.
-          const session = trips.filter(({ connection }) => connection === checks[0]?.connection);
-          expect(session.map(({ statement }) => statement)).toEqual([checks[0]?.statement]);
+          expectChecks(tool, 1);
           expect(
             {
               identity: count(
@@ -140,10 +145,28 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
         reason: "This person now plays signed in.",
       });
       await measure(account, signed.token);
+      const home = await guest("play_start", { name: "River" });
+      const visitor = await account("play_join", { invitation: home.invitation, name: "Fern" });
+      expect(visitor.token).toBeDefined();
+      const town = `world_id='${world.scope.worldId}'`;
+      const townState = () =>
+        sql(`
+        SELECT to_jsonb(m), (SELECT jsonb_agg(p ORDER BY principal_id)
+          FROM clockgrove_management.guest_places p WHERE ${town})
+        FROM clockgrove.world_memberships m WHERE ${town} AND principal_id='principal-player'`);
+      const visit = async () => {
+        const before = await townState();
+        expect(before).toBeTruthy();
+        trips.length = 0;
+        expect((await account("play_look", { token: visitor.token })).look).toBeDefined();
+        expectChecks("private look", 2);
+        expect(await townState()).toBe(before);
+      };
+      await visit();
       const look = () => account("play_look", { token: signed.token });
       const update = (fields: string) =>
         sql(
-          `UPDATE clockgrove.world_memberships SET ${fields} WHERE principal_id='principal-player'`,
+          `UPDATE clockgrove.world_memberships SET ${fields} WHERE ${town} AND principal_id='principal-player'`,
         );
       await update("banned_at=now(), revoked_at=now()");
       expect(await look()).toMatchObject({
@@ -152,6 +175,7 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
         error: "player-removed",
         reason: "You were removed from this world.",
       });
+      await visit();
       await update("banned_at=NULL, revoked_at=NULL");
       expect((await look()).look).toBeDefined();
       await update("revoked_at=now()");
