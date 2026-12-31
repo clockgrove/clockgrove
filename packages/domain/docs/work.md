@@ -58,7 +58,7 @@ less than four loaves. The flour and shelf must be at hand under the recipe rule
   or to cover a waiting offer. It uses `sourceObjectId` if supplied, otherwise
   the nearest reachable permitted source. An empty vessel adds `emptyBonus`
   to urgency, scaled by the empty fraction. Bonuses must keep urgency at most 10000.
-- `shop.pay` buys one unit from a local listing or player stall. Declare
+- `shop.pay` buys one unit in person from a listing or player stall. Declare
   [shops](shops.md) and include the currency in the buyer's `goods`. Provide
   carried piles for money and purchases. The buyer looks for goods below
   `keeps`, paying at most the good's `worth` divided by the currency's `worth`.
@@ -83,3 +83,27 @@ To initiate offers to visiting plot holders, set a `market` window within
 the working day and `offerUrgency` on the trade kind. A resident short of
 one good offers another it can spare at its own exchange rate. It withdraws
 an offer it can no longer keep or no longer needs.
+
+## Work across rooms
+
+Install a visitor map with ways between the rooms. Give each worker a carried
+pile for each input and output, initially empty. For example, to move ore from
+a pit to a smelter and deliver ingots to a foundry:
+
+- Set the worker's `supplyObjectIds` to the pit's ore pile ids. These are leads.
+  Ownership, availability and load limits still apply.
+- Give an `amount.make` task a target at the smelter, ore piles there in
+  `fromObjectIds`, and the worker's carried ingot pile as `intoObjectId`.
+  The worker counts missing inputs at the smelter and stages them there,
+  repeating the trip for each load.
+- Give a higher urgency `resource.transfer` task the ingot good and the
+  foundry's ingot pile as target. It delivers the surplus before making more.
+
+A buyer can name sellers or listed stock in `sellerObjectIds`. Supply and
+seller lists are sorted and unique, with at most 64 entries each like tasks.
+Residents can also remember a source they saw or learned about. They check
+stock and prices locally. An empty source needs fresh evidence before another trip.
+
+With a day and working hours, set `restObjectId` to an object in the resident's
+`manner.home`. Closing time sends them there to rest until opening. Without a
+day the rest target has no effect.

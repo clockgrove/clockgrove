@@ -124,7 +124,7 @@ learns). `unseenFoodJudgement` admits only unperceived `seek-food` targets shari
 now, within its hours. A hungry buyer out of food can also buy food outside
 hours. Buying uses current sight of the stock and, for resident listings, the
 seller. The cheapest feasible posted unit wins, breaking ties by stock id.
-A purchase never plans a walk. Each option is a candidate with features `taskNeed` and `travelMs`, scored
+A known seller in another room can prompt a trip and a return with the purchase. Each option is a candidate with features `taskNeed` and `travelMs`, scored
 `taskNeed*weight - travelMs*travelWeight*10000/decisionIntervalMs`. The best positive one is chosen
 when the actor is comfortable, or no seek scores above 0, and neither the shelter reflex nor family
 safety applies, so it comes before the resident's [wants](belief-acts.md#the-wants). A resident considers seeks only when it is uncomfortable or as wet as the reflex
@@ -315,3 +315,17 @@ Lone/stationary/stopped-walk arrivals retain ordinary consumption.
 Spoilage, yield and water integration precede allocation. One frozen allocation serves event-budget
 planning and emission. Existing attributed `resource.consumed`/`needs.relieved` events conserve and
 replay stock; no persistent reservations or retries.
+
+### Errands
+
+A distant work binding selects a destination without trying its command.
+The worker takes one exit on the shortest open route within this place,
+using the same character walk as a round. The next decision waits for both
+the turn and the way's duration. When blocked the worker waits with the load.
+Witnesses can see the worker pass carrying the goods.
+
+Routine selection records the current shortage or shopping return room and
+the last sighting or empty visit for each relevant store. A conversation,
+promise, call or urgent need can take precedence. Only ordinary transfers,
+recipes and payments change inventory. Each new decision checks what is
+still held and what remains to do locally.
