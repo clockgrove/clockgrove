@@ -1534,7 +1534,12 @@ function validateAction(state: WorldState, entity: WorldEntity, action: RoutineA
   if (action.habit || action.workAct !== undefined) {
     requireName(action.kind, "action.kind");
     requireName(action.words!, "action.words");
-    if (isIntrinsicAction(action.kind) || (action.habit && action.workAct !== undefined))
+    const restingHere =
+      action.habit && action.kind === "rest" && action.targetObjectId === undefined;
+    if (
+      (!restingHere && isIntrinsicAction(action.kind)) ||
+      (action.habit && action.workAct !== undefined)
+    )
       throw new DomainValidationError("action.kind", "conflicting activity");
     if (action.workAct !== undefined) requireName(action.workAct, "action.workAct");
     if (action.targetObjectId !== undefined) {

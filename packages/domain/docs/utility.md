@@ -115,7 +115,10 @@ entries in unique ascending `kind` order. Each declares a name `kind`, public `w
 a relative integer `weight` (1..10000), positive signed-64-bit `durationMs` and `where`.
 A habit can happen `here`, at a preferred `shelter`, at a known non-shelter `place`,
 `outside` the current shelter, or at a known `{objectId}`. Authored names are distinct
-from intrinsic actions. The same 64-entry decision input bound used for scripted
+from intrinsic actions except that a habit named `rest` at `here` invokes ordinary rest
+relief with the pack’s words, weight and duration. Without that habit, positive rest
+demand still supplies an independent candidate. Uncomfortable residents always
+score positive rest demand separately. The same 64-entry decision input bound used for scripted
 evidence limits both routine and safety lists.
 `timingJitterMs`: nonnegative signed-64-bit bigint. Distinct stream names: 1..128
 characters, declared in pack `randomStreams`. Durations and decision interval plus jitter

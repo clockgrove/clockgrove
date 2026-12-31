@@ -128,7 +128,7 @@ const repertoire = {
       durationMs: 120000n,
     },
     { kind: "play", where: "here", words: "Playing", weight: 4000, durationMs: 150000n },
-    { kind: "relax", where: "here", words: "Relaxing", weight: 5000, durationMs: 180000n },
+    { kind: "rest", where: "here", words: "Taking a break", weight: 5000, durationMs: 180000n },
     {
       kind: "return-den",
       where: "shelter",
@@ -170,7 +170,7 @@ it("builds a canonical six-routine repertoire and refuses malformed declarations
     [{ ...repertoire, routines: [...repertoire.routines].reverse() }, "routines[1].kind"],
   ];
   for (const [field, bad] of [
-    ["kind", "rest"],
+    ["kind", "confront"],
     ["words", "  "],
     ["where", "elsewhere"],
     ["weight", 0],

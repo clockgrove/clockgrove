@@ -545,7 +545,10 @@ function scoreTicket(
       score: 0n,
     }),
   ];
-  const restNeeded = rest.weighted > 0n && (comfort !== "comfortable" || !utility.repertoire);
+  const restNeeded =
+    rest.weighted > 0n &&
+    (comfort !== "comfortable" ||
+      !utility.repertoire?.routines.some((routine) => routine.kind === "rest"));
   if (restNeeded)
     candidates.push(
       Object.freeze({
@@ -798,6 +801,7 @@ function scoreTicket(
     );
     const authored: { candidate: RoutineCandidate; weight: bigint; duration: bigint }[] = [];
     for (const routine of repertoire.routines) {
+      if (restNeeded && routine.kind === "rest") continue;
       let target: WorldEntity | undefined;
       const { where } = routine;
       if (typeof where === "object") {

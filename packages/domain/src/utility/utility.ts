@@ -608,7 +608,10 @@ function checkRoutineRepertoire(value: unknown, path: string, attempt: Attempt):
       const fields = ["kind", "words", "where", "weight", "durationMs"];
       const routine = exactObject(ownItem(routines, i, at), fields, at, attempt);
       attempt(() => {
-        const kind = activityName(routine.kind, `${at}.kind`);
+        const kind =
+          routine.kind === "rest" && routine.where === "here"
+            ? routine.kind
+            : activityName(routine.kind, `${at}.kind`);
         if (previous !== undefined && kind <= previous)
           fail(`${at}.kind`, "expected uniquely sorted names");
         previous = kind;

@@ -1160,3 +1160,59 @@ it("chooses one named pastime at a fixed place and evacuates only the group whos
     "shield",
   ]);
 });
+
+it("relieves a comfortable resident through weighted rest and scores rest separately when omitted", async () => {
+  const base = await household();
+  const tired = withEntities(
+    base,
+    base.state.entities.map((entity) =>
+      !entity.actor
+        ? entity
+        : {
+            ...entity,
+            actor: {
+              ...entity.actor,
+              meters: [
+                {
+                  ...entity.actor.meters[0]!,
+                  value: 300,
+                  relief: "rest" as const,
+                  reliefPerUnit: 100,
+                },
+              ],
+            },
+          },
+    ),
+  );
+  const policy = tired.template.policies.policy;
+  const utility = policy.utility!;
+  const decide = (kind: string) =>
+    run(
+      withPolicy(tired, {
+        ...policy,
+        utility: {
+          ...utility,
+          repertoire: {
+            ...utility.repertoire!,
+            routines: [
+              { kind, words: "Taking a break", where: "here", durationMs: 3000n, weight: 1 },
+            ],
+          },
+        },
+      }),
+      1024,
+      0n,
+    );
+  const rested = decide("rest");
+  expect(rested.traces[0]!.selectedAction).toEqual({
+    kind: "rest",
+    words: "Taking a break",
+    habit: true,
+  });
+  expect(rested.state.entities.find((e) => e.objectId === "left")!.actor!.meters[0]!.value).toBe(
+    200,
+  );
+  expect(
+    decide("relax").traces[0]!.candidates.find((c) => c.action.kind === "rest")?.features.taskNeed,
+  ).toBe(300n);
+});
