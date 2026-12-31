@@ -118,9 +118,19 @@ export function paintingSubject(
     return true;
   };
   if (!accept()) return { scene: whole };
+  const containers = new Map(look.entities.map((item) => [item.id, item.container?.id]));
   for (const { id } of ranked) {
-    selected.add(id);
-    if (!accept()) selected.delete(id);
+    if (selected.has(id)) continue;
+    const group = new Set<string>();
+    let current: string | undefined = id;
+    while (current !== undefined && !selected.has(current)) {
+      if (group.has(current) || (current !== id && !containers.has(current))) break;
+      group.add(current);
+      current = containers.get(current);
+    }
+    if (current !== undefined && !selected.has(current)) continue;
+    for (const member of group) selected.add(member);
+    if (!accept()) for (const member of group) selected.delete(member);
   }
   for (const way of look.exits) {
     exits.push(way);

@@ -102,7 +102,7 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
       const selected = first
         ? [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
         : [0, 1, 2, 3, 4, 5, 6, 12, 13, 14, 15, 16, 17];
-      const form = (selected: number[]) =>
+      const form = (selected: number[], heldBy: Record<number, string> = {}) =>
         JSON.stringify({
           light: "daylight",
           pieces: [
@@ -110,6 +110,7 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
             ...selected.map((i) => ({
               kind: crew ? "person" : "thing",
               words: name(i),
+              holder: heldBy[i],
               ...(i === 0
                 ? { states: [state] }
                 : i === 9
@@ -186,6 +187,30 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
       }
       expect(await bill()).toEqual(charged);
       expect(paints).toBe(start + 1);
+      if (first) {
+        // The focused item needs two distant holders. With one slot left, skip 10 and its holder.
+        const holders = new Map([
+          [0, 16],
+          [16, 17],
+          [10, 15],
+        ]);
+        const entities = subjects.map((subject, i) => {
+          const parent = holders.get(i);
+          return parent === undefined
+            ? subject
+            : { ...subject, container: { id: id(parent), name: name(parent) } };
+        });
+        const expected = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 16, 17];
+        reading = form(expected, { 0: "Stall 16", 16: "Stall 17" });
+        const nested = await ask("one", [id(0)], { ...answer, look: { ...answer.look, entities } });
+        expect(nested[3]?.type).toBe("image");
+        expect(
+          inputs
+            .filter((input) => input.making)
+            .at(-1)
+            ?.answer.look.entities.map((item: { id: string }) => item.id),
+        ).toEqual(expected.map(id));
+      }
       if (place !== "Village") continue;
       permitted = false;
       expect((await ask("two")).some((b) => b.type === "image")).toBe(false);

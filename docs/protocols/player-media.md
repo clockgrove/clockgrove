@@ -184,8 +184,9 @@ Start with visible subjects the look identifies as yours or touched by your
 latest act. Then take the rest in order of straight-line distance to the
 nearest of those subjects. Use the player’s slot if none has a position.
 Use the look’s spots, then its row slots in look order. Unknown positions
-come last, with ties broken by handle. Try each addition against every
-limit, skipping any that do not fit. Fill spare room with ways out in look
+come last, with ties broken by handle. Take each item with the full chain
+of containers that hold it. Skip an incomplete chain. Try the group against
+every limit and keep it only if it fits. Fill spare room with ways out in look
 order. The same selection uses the ordinary painting key and checks.
 The whole drawing has its own “Picture description” block. A verified
 second image follows a “Close-up of part of the place” description naming
