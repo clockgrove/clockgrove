@@ -490,7 +490,7 @@
       ]
     },
     "@clockgrove/media-factory#check": {
-      "dependsOn": ["transit"],
+      "dependsOn": ["transit", "clockgrove#transit"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/infra/media-factory.ts",

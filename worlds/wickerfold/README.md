@@ -73,6 +73,26 @@ days is lost all the same. They, or another grower without one, can claim it bac
 (`plot.claim`); a visitor cannot, since it has no can or basket. `plot.release` is bound to the
 capability but not offered in Talk, so no one can talk a grower out of a plot.
 
+## Draw Wickerfold
+
+The [look](picture/look.json) describes the scratchy ink and watercolour used to make the
+AI-generated paintings. The signs, well and weathervane are painted into six backdrops.
+The media factory chooses one by light and sky, then places transparent pieces for the people,
+plots and stores. Cracked earth is dry, dark earth is wet. A bare ripe plant has been picked.
+The caption gives details without their own painting, including how full a can or the larder is.
+
+From the checkout root after `pnpm install --frozen-lockfile`, draw the farm locally with no
+model calls. Choose an output directory outside the pack.
+
+```sh
+WICKERFOLD_OUTPUT="$PWD/.scenario-outputs/wickerfold" pnpm run test:one apps/media-factory/test/wickerfold.journey.test.ts
+```
+
+Open `strip.png` there for four consecutive days or compare `day.png`, `evening.png` and
+`night.png` with their `-rain.png` counterparts. The journey advances the village, places
+three other visitors and gives the player the flask at each observation. It draws what the
+player sees at 780 pixels wide. Omit `WICKERFOLD_OUTPUT` to check without saving images.
+
 ## Scenarios
 
 - `wickerfold-day`: Bettany grants Corwin watering and harvest, and the growers water at six and refill
