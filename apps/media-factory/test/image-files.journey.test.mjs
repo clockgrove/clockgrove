@@ -1,6 +1,7 @@
-// test-tier: 0
+// test-tier: 1
 // test-seconds: 5
 // test-claim: The files Docker is given for the image (.dockerignore) are enough to draw and to make sound
+// test-reason: It copies the whole image context and starts the packaged command twice
 import { execFileSync } from "node:child_process";
 import { cp, mkdtemp, readdir, readFile, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
