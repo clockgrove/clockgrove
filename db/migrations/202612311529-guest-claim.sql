@@ -725,3 +725,57 @@ BEGIN
   DELETE FROM clockgrove_management.principals p WHERE p.principal_id = ANY (guests)
     AND NOT EXISTS (SELECT FROM clockgrove.tenant_principals a WHERE a.principal_id = p.principal_id);
 END $$;
+
+CREATE OR REPLACE FUNCTION clockgrove.remove_player(t text, w text, tl text, s text, persona text, departing text)
+RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
+DECLARE
+  caller text := clockgrove.runtime_principal_id();
+  is_private boolean;
+  player text;
+BEGIN
+  IF clockgrove.has_runtime_context(t) IS NOT TRUE THEN RETURN NULL; END IF;
+  PERFORM FROM clockgrove_birth.kept_worlds k
+    WHERE k.tenant_id = t AND k.world_id = w FOR UPDATE;
+  is_private := FOUND;
+  IF is_private AND NOT EXISTS (
+    SELECT FROM clockgrove.world_leader(t,w,tl) leader WHERE leader.self
+  ) THEN RETURN NULL; END IF;
+  PERFORM FROM clockgrove.world_memberships m
+    JOIN clockgrove.timelines l USING (tenant_id, world_id, timeline_id)
+    WHERE (m.tenant_id,m.world_id,m.timeline_id,m.space_id,m.principal_id) = (t,w,tl,s,caller)
+      AND l.kind = 'live' AND l.state = 'active' AND clockgrove.membership_in_force(m)
+      AND 'runtime:world-command' = ANY (m.grants) AND NOT ('actor' = ANY (m.roles))
+      AND caller NOT LIKE 'system:%'
+      AND (is_private OR 'owner' = ANY (m.roles))
+    FOR UPDATE OF m;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  SELECT min(m.principal_id) INTO player FROM clockgrove.world_memberships m
+    WHERE (m.tenant_id,m.world_id,m.timeline_id,m.space_id,m.persona_id) = (t,w,tl,s,persona)
+      AND clockgrove.membership_in_force(m) AND 'runtime:world-command' = ANY (m.grants)
+      AND NOT ('actor' = ANY (m.roles)) AND m.principal_id NOT LIKE 'system:%'
+      AND NOT ('owner' = ANY (m.roles))
+    HAVING count(*) = 1;
+  IF player IS NULL OR player = caller THEN RETURN NULL; END IF;
+  IF departing IS NULL THEN RETURN player; END IF;
+  IF departing <> player THEN RETURN NULL; END IF;
+  UPDATE clockgrove.world_memberships m
+     SET revoked_at = statement_timestamp(), banned_at = statement_timestamp(),
+         roles = array_append(m.roles, 'player-removed')
+   WHERE m.tenant_id = t AND m.world_id = w AND m.principal_id = player
+     AND clockgrove.membership_in_force(m);
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  -- Read the claim after acquiring the player's rows, so a claim that
+  -- committed while removal waited cannot leave town entry open.
+  UPDATE clockgrove.world_memberships m
+     SET revoked_at = statement_timestamp(), banned_at = statement_timestamp(),
+         roles = array_append(m.roles, 'player-removed')
+    FROM clockgrove_management.guest_claims c
+   WHERE (c.tenant_id,c.world_id,c.guest_id) = (t,w,player)
+     AND (m.tenant_id,m.world_id,m.principal_id) = (t,w,c.account_id)
+     AND clockgrove.membership_in_force(m);
+  UPDATE clockgrove_birth.world_invitations i SET ended='cancelled'
+    WHERE i.tenant_id=t AND i.world_id=w AND i.ended IS NULL
+      AND i.issued_at + interval '24 hours' > clock_timestamp();
+  PERFORM clockgrove.end_stay(t, w, tl, player);
+  RETURN player;
+END $$;

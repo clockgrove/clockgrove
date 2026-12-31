@@ -64,6 +64,12 @@ it("keeps the reading society's mute and removal decisions", async () => {
     outcome: { status: "refused" },
   });
   await remove(personaId);
+  const denied = await poster(world.origin)(
+    "/v1/runtime/private-worlds/start",
+    { version: 1, ...world.scope, key: "another", entry: "one" },
+    world.player.credential,
+  );
+  expect(await denied.json()).toMatchObject({ reason: "membership-banned" });
   expect((await account("play_join", { name: "Other" })).error).toBe("player-removed");
   expect((await call("play_join", { token })).error).toBe(true);
   expect((await call("play_look", { token: privateGame.token })).error).toBe(false);

@@ -661,6 +661,15 @@ BEGIN
    WHERE m.tenant_id = t AND m.world_id = w AND m.principal_id = player
      AND clockgrove.membership_in_force(m);
   IF NOT FOUND THEN RETURN NULL; END IF;
+  -- Read the claim after acquiring the player's rows, so a claim that
+  -- committed while removal waited cannot leave town entry open.
+  UPDATE clockgrove.world_memberships m
+     SET revoked_at = statement_timestamp(), banned_at = statement_timestamp(),
+         roles = array_append(m.roles, 'player-removed')
+    FROM clockgrove_management.guest_claims c
+   WHERE (c.tenant_id,c.world_id,c.guest_id) = (t,w,player)
+     AND (m.tenant_id,m.world_id,m.principal_id) = (t,w,c.account_id)
+     AND clockgrove.membership_in_force(m);
   UPDATE clockgrove_birth.world_invitations i SET ended='cancelled'
     WHERE i.tenant_id=t AND i.world_id=w AND i.ended IS NULL
       AND i.issued_at + interval '24 hours' > clock_timestamp();
