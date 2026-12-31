@@ -15,6 +15,7 @@ import {
   gamesMayStop,
   type HoldingsRead,
   holdingsRead,
+  leadInvitation,
   learningOn,
   perceptionIdOf,
   pursuersOf,
@@ -290,22 +291,13 @@ export async function runWorldCommand(
   };
   const fields = command.payload;
   const recipientId = command.attribution.effectiveActorId;
+  const invitation = leadInvitation(command.type, fields);
   const lead =
-    ["social.lead", "social.follow", "social.refuse"].includes(command.type) &&
-    recipientId &&
-    fields !== null &&
-    typeof fields === "object" &&
-    "guideId" in fields &&
-    typeof fields.guideId === "string" &&
-    fields.guideId.length <= 512 &&
-    "invitationId" in fields &&
-    typeof fields.invitationId === "string" &&
-    fields.invitationId.length <= 512
+    invitation && recipientId
       ? {
-          guideId: fields.guideId,
-          invitationId: fields.invitationId,
+          ...invitation,
           recipientId,
-          perceptionId: perceptionIdOf(`${fields.invitationId}:event:0`, recipientId),
+          perceptionId: perceptionIdOf(`${invitation.invitationId}:event:0`, recipientId),
         }
       : undefined;
   // Round clocks need not coincide with a utility decision or the visitor's room.

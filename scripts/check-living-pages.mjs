@@ -4,12 +4,14 @@ import path from "node:path";
 import { marked } from "marked";
 import ts from "typescript";
 import { checkFeatureLists } from "./check-feature-lists.mjs";
+import { checkSimulatorActs } from "./check-simulator-acts.mjs";
 
 // A feature merge fixture runs checkFeatureLists alone with just the play directory.
 // The repository rule checks the entire connector as well.
 export async function checkFeatures(root) {
   await checkFeatureLists(root);
   await checkLivingPages(root);
+  await checkSimulatorActs(root);
 }
 
 // Only these registrations require the separate game engine. New tools need a page by default.

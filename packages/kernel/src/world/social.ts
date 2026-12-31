@@ -27,6 +27,24 @@ import { MAX_TIME } from "./limits.js";
 import { executeWorldKernel } from "./nested.js";
 import { immediateCommandResult } from "./results.js";
 
+/** The invitation whose perception a command needs. Payload validation still belongs to the handler. */
+// package-export
+export function leadInvitation(type: string, fields: unknown) {
+  if (
+    !["social.lead", "social.follow", "social.refuse"].includes(type) ||
+    fields === null ||
+    typeof fields !== "object" ||
+    !("guideId" in fields) ||
+    typeof fields.guideId !== "string" ||
+    fields.guideId.length > 512 ||
+    !("invitationId" in fields) ||
+    typeof fields.invitationId !== "string" ||
+    fields.invitationId.length > 512
+  )
+    return undefined;
+  return { guideId: fields.guideId, invitationId: fields.invitationId };
+}
+
 export function validateLeadPayload(payload: unknown): void {
   if (typeof payload !== "object" || payload === null || Array.isArray(payload)) invalid("payload");
   const fields = payload as Record<string, unknown>;
