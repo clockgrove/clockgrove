@@ -17,6 +17,8 @@ import {
   meetsActivityCondition,
   movementCompletionTime,
   type NamedRandomState,
+  orderCarriedBy,
+  pendingTaskOf,
   positionAt,
   type RoutineCandidate,
   sameCoordinates,
@@ -1064,8 +1066,15 @@ function scoreTicket(
         meter.relief === "food" &&
         meter.value >= Math.min(meter.urgent ?? Infinity, meter.harm ?? Infinity),
     );
-    const scored = (
-      comfort === "comfortable" || !seeks
+    // Keep scoring needs even if a round step must retry indefinitely.
+    const onRound = state.residentRounds?.some(
+      (c) =>
+        c.actorId === actor.objectId &&
+        (c.steppedAt === time || ((c.index !== 0 || c.rejoining) && c.nextAt !== null)),
+    );
+    const committed = pendingTaskOf(state, actor.objectId) || orderCarriedBy(state, actor.objectId);
+    const options =
+      !onRound && !(committed && actor.errand) && (comfort === "comfortable" || !seeks)
         ? workOptions(
             state,
             actor,
@@ -1078,8 +1087,11 @@ function scoreTicket(
             shopView,
             sites?.known ?? new Map(),
           )
-        : []
-    ).map((option) => {
+        : [];
+    const available = committed
+      ? options.filter((option) => !option.destination && !option.errand)
+      : options;
+    const scored = available.map((option) => {
       const { action, target } = option;
       const plan = option.inPlace || target === undefined ? undefined : walkTo(action, target);
       const travelMs = plan === undefined ? 0n : movementCompletionTime(plan.segment) - time;
@@ -1115,7 +1127,9 @@ function scoreTicket(
           ? seeking < 1n
             ? work.turnMs
             : seeking
-          : workRest(policy, work, time);
+          : onRound || committed
+            ? work.turnMs
+            : workRest(policy, work, time);
       if (nextDecisionDelay === undefined || rest < nextDecisionDelay) nextDecisionDelay = rest;
     }
   }

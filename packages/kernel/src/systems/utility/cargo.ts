@@ -120,7 +120,14 @@ export function supply(
     return { type: "resource.transfer", payload };
   }
 
-  if (bag.resource.quantity && !job.fromObjectIds.includes(bag.objectId)) {
+  // For a carried ingredient remember the target load, including any units
+  // already counted at the bench. Recheck the bag after interruptions.
+  const direct = job.fromObjectIds.includes(bag.objectId);
+  const load =
+    direct && here ? { good: kind, quantity: quantity + bag.resource.quantity } : shortage;
+  const remaining = direct ? load.quantity - bag.resource.quantity : quantity;
+  if (remaining <= 0) return { target: workplace, shortage: load };
+  if (bag.resource.quantity && !direct) {
     if (!here) return { target: workplace };
     for (const target of piles) {
       if (
@@ -152,10 +159,10 @@ export function supply(
       withheldFrom(state, policy.ownership, id, who)
     )
       continue;
-    if (space !== actor.spaceId) return { target, shortage, destination: space };
+    if (space !== actor.spaceId) return { target, shortage: load, destination: space };
     if (target.spaceId !== space) continue;
-    const command = transfer(target, bag, quantity);
-    if (command) return { target, command, shortage };
+    const command = transfer(target, bag, remaining);
+    if (command) return { target, command, shortage: load };
   }
   return;
 }

@@ -31,8 +31,6 @@ import {
   type NamedRandomState,
   nextProcessTime,
   openExchanges,
-  orderCarriedBy,
-  pendingTaskOf,
   planSurfaceCrossing,
   planSurfaceNotices,
   planSurfaceRainSettlement,
@@ -2843,19 +2841,7 @@ export function runWorld(
       );
       if (dueActor === undefined) throw new RangeError("scheduled actor disappeared");
       // A conversation, shared lift or holding agreement defers the next choice.
-      const worker = workResident(policy, dueActor.objectId);
-      const occupied =
-        worker &&
-        (pendingTaskOf(current(), dueActor.objectId) ||
-          orderCarriedBy(current(), dueActor.objectId) ||
-          current().residentRounds?.some(
-            (c) =>
-              c.actorId === dueActor.objectId &&
-              (c.steppedAt === item.dueAt || ((c.index !== 0 || c.rejoining) && c.nextAt !== null)),
-          ));
-      const waitingUntil = occupied
-        ? item.dueAt + policy.utility!.work!.turnMs
-        : exchangeUntil(dueActor.objectId, item.dueAt);
+      const waitingUntil = exchangeUntil(dueActor.objectId, item.dueAt);
       if (waitingUntil !== undefined) {
         const usual = item.dueAt + policy.decisionIntervalMs;
         reschedule(item, (waitingUntil < usual ? waitingUntil : usual) as SimTimeMs);
@@ -2866,7 +2852,7 @@ export function runWorld(
         }
         continue;
       }
-      const resident = worker !== undefined;
+      const resident = workResident(policy, dueActor.objectId) !== undefined;
       needRoom(dueActor.spaceId, !resident);
       const view = waterViewAt(viewAt(dueActor.objectId, item.dueAt), item.dueAt);
       const viewActor = objectsOf(view, dueActor.objectId) as WorldEntity;
@@ -3116,7 +3102,7 @@ export function runWorld(
             ? { utilityAnswer: selection.live.record.choice }
             : {}),
           ...(input.learnedCognition ? { learnedCognition: input.learnedCognition } : {}),
-          ...(shopView && worker && { shopView }),
+          ...(shopView && resident && { shopView }),
           ...(input.keepsSpot?.(actor) && { keepsSpot: true as const }),
         });
       }

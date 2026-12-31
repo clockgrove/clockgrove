@@ -17,7 +17,7 @@ const settings = {
 
 function workshop(
   world: keyof typeof settings,
-  mode?: "empty" | "barred" | "blocked" | "round" | "seen",
+  mode?: "empty" | "barred" | "blocked" | "round" | "seen" | "carried" | "hungry",
 ) {
   const [store, shop, destination, home, input, output] = settings[world];
   const empty = mode === "empty";
@@ -45,7 +45,7 @@ function workshop(
         manifest[field] = [];
       }
       const needs = read("traits/needs.json").components["clockgrove.actor"].state;
-      needs.meters = mine ? [{ ...needs.meters[0], value: 6800 }] : [];
+      needs.meters = mine || mode === "hungry" ? [{ ...needs.meters[0], value: 6800 }] : [];
       const place = (id: string, archetype: string, space: string) =>
         add("actors", id, {
           ...actor,
@@ -91,10 +91,11 @@ function workshop(
           });
       }
       pile("sec.supply", input, empty ? 0 : 6, store);
-      pile("sec.bag", input, 0, undefined, 2);
+      pile("sec.bag", input, 0, undefined, mode === "carried" ? 1 : 2);
       pile("sec.bench", input, 0, shop);
       pile("sec.basket", output, empty ? 1 : 0);
       pile("sec.shelf", output, 0, destination);
+      if (mode === "hungry") pile("sec.meal", "food", 1, home);
       if (mine) pile("sec.meal", "food", 1, store);
       if (empty) pile("sec.unknown", input, 7, home);
       policy.amounts = {
@@ -137,7 +138,7 @@ function workshop(
             words: `making ${output}`,
             act: "amount.make",
             targetObjectId: "sec.bench",
-            fromObjectIds: ["sec.bench"],
+            fromObjectIds: [mode === "carried" ? "sec.bag" : "sec.bench"],
             intoObjectId: "sec.basket",
             recipeId: "make",
             times: 1,
@@ -167,7 +168,7 @@ function workshop(
           },
         ];
       if (mode === "blocked") visitors.spaces[1].exits[0].way = { emptyHanded: true };
-      if (mode === "round")
+      if (mode === "round" || mode === "hungry")
         visitors.residentRounds = [
           {
             actorId: worker,
@@ -300,4 +301,35 @@ it("keeps both steps of the round alongside work", async () => {
 it("remembers the gauze it saw before learning the recipe shortage", async () => {
   const { trace } = await run(await workshop("ship", "seen"), 3);
   expect(trace).toEqual(["sec.dispensary", "sec.store-deck", "1 to sec.bag"]);
+});
+
+it("eats in the berth between round steps", async () => {
+  const { trace, events } = await run(await workshop("ship", "hungry"), 9);
+  expect(trace).toEqual([
+    "sec.store-deck",
+    "1 to sec.bag",
+    "sec.dispensary",
+    "1 to sec.bench",
+    "sec.berth",
+    "ate sec.meal",
+    "sec.dispensary",
+  ]);
+  expect(events.filter((e) => e.type === "resident.stepped").map((e) => e.payload.index)).toEqual([
+    1, 0,
+  ]);
+});
+
+it("returns with a full bag used directly in the recipe", async () => {
+  const { trace, amounts } = await run(await workshop("ship", "carried"), 6);
+  expect(trace).toEqual([
+    "sec.store-deck",
+    "1 to sec.bag",
+    "sec.dispensary",
+    "made 1",
+    "sec.ward",
+    "1 to sec.shelf",
+  ]);
+  expect(amounts("sec.supply", "sec.bag", "sec.bench", "sec.basket", "sec.shelf")).toEqual([
+    5, 0, 0, 0, 1,
+  ]);
 });
