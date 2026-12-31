@@ -168,6 +168,7 @@ export function workOptions(
           command.payload,
           actor.objectId,
           map?.carrying ? { ...map, ...withAmounts(map, policy.amounts, standing) } : map,
+          true,
         )
       )
         return false;

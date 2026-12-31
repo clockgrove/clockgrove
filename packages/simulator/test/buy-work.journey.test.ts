@@ -88,7 +88,11 @@ function market(money: "ration-credit" | "salt" | "ticket", options: Options = {
       }
       for (const [i, actorId] of people.entries()) {
         const far = { ...template.placement, coordinates: [500n, 20n] };
-        const placement = options.far === "seller" && i === 1 ? far : template.placement;
+        const nearby =
+          options.other && i === 2
+            ? { ...template.placement, coordinates: [15n, 20n] }
+            : template.placement;
+        const placement = options.far === "seller" && i === 1 ? far : nearby;
         add("actors", {
           ...template,
           id: actorId,
@@ -114,8 +118,7 @@ function market(money: "ration-credit" | "salt" | "ticket", options: Options = {
           add("actors", {
             ...template,
             id,
-            placement:
-              options.far === "stock" && i === 1 && name === "stock" ? far : template.placement,
+            placement: options.far === "stock" && i === 1 && name === "stock" ? far : nearby,
             archetype: { id: archetype, version: 1 },
           });
           manifest.seedCommands.push({

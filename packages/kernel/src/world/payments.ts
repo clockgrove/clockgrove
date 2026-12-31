@@ -30,6 +30,7 @@ function payment(
   state: WorldState,
   p: Pay,
   actor: string,
+  buyingWork: boolean,
 ): Paid | string {
   const shops = policy.shops;
   if (!shops || actor !== p.actorId) return "attribution.effectiveActorId";
@@ -58,8 +59,9 @@ function payment(
     !active(payee) ||
     payee.movement?.status === "active" ||
     payee.spaceId !== payer.spaceId ||
-    payee.locationId !== payer.locationId ||
-    (payer.locationId === undefined && !samePose(payer, payee))
+    (!(buyingWork && p.purpose === "sale") &&
+      (payee.locationId !== payer.locationId ||
+        (payer.locationId === undefined && !samePose(payer, payee))))
   )
     return "payload.payeeId";
 
@@ -168,8 +170,9 @@ export function paymentRefusal(
   payload: unknown,
   actorId: string,
   map?: InstalledMap,
+  buyingWork = false,
 ): string | undefined {
-  const paid = payment(policy, state, payload as Pay, actorId);
+  const paid = payment(policy, state, payload as Pay, actorId, buyingWork);
   if (typeof paid === "string") return paid;
 
   if (!map?.carrying) return;
@@ -225,6 +228,7 @@ export const paymentActs: WorldActs = {
           state,
           payload as Pay,
           input.attribution.effectiveActorId,
+          input.buyingWork === true,
         );
         if (typeof paid === "string") throw new RangeError("payment was not checked");
         if (paid.purpose !== "sale") {
@@ -262,6 +266,7 @@ export const paymentActs: WorldActs = {
               payload,
               input.attribution.effectiveActorId,
               input.people?.policy,
+              input.buyingWork,
             ),
           ["shop.pay"],
         ),

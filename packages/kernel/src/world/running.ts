@@ -1502,13 +1502,22 @@ export function runWorld(
             possessions: visitorsOf(state).held(),
           }
         : undefined;
-    if (commandRefusal(policy, state, command.type, command.payload, caused, people) !== undefined)
+    const work = {
+      ...(people && { people }),
+      ...(command.type === "shop.pay" && { buyingWork: true as const }),
+    };
+    if (commandRefusal(policy, state, command.type, command.payload, caused, work) !== undefined)
       return false;
     runContainmentCommand(
       {
         ...context,
         state,
-        input: { ...input, attribution: caused, schedules: [] } as unknown as WorldKernelInput,
+        input: {
+          ...input,
+          ...work,
+          attribution: caused,
+          schedules: [],
+        } as unknown as WorldKernelInput,
         workingState: current,
         emit,
       },

@@ -21,8 +21,9 @@ The reference is for tracing the choice. Only the author's explanation is meant 
 
 `shop.pay` takes schemaVersion 1, actorId (effective payer), payeeId, purseId, tillId,
 purpose and quantity. Wages (`wages`) and rent (`rent`) count money. A `sale` counts goods
-and adds stockId, receiveId and the agreed unitPrice. Resident parties must be at the same location
-and hold their respective accounts. Listed stock and the designated or owned till may also stand
+and adds stockId, receiveId and the agreed unitPrice. Resident parties must hold their respective
+accounts. Buying work can settle a visible listing anywhere in the same space.
+Other payments require both residents at the same location. Listed stock and the designated or owned till may also stand
 loose at the seller's location. For a player stall, the posting authorizes one unit at its price
 in its space while the two piles remain the owner's. The absent owner is the payee.
 
