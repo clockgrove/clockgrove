@@ -41,8 +41,36 @@ which each default to `["world-member"]`. For example, a crew can vote on its co
   a positive integer `dayLengthMs` and the `closedReason` guests hear outside
   opening hours. Each hours option adds `opensAtMs` and `closesAtMs`, in that
   order within the day.
-- `quorum` is required when there are settings. It counts votes needed to decide a proposal. It is an integer of
-  at least 2.
+- `quorum` is required with settings. Give a positive integer or a share above zero
+  and at most one. For example, `{"share": 1, "outOf": 4}` requires three yes votes from
+  ten eligible residents. Round up once when the proposal opens. Only those
+  eligible then may vote, even if another resident qualifies later.
+- `votingMs` sets the voting period in world milliseconds (default 86400000).
+  The proposer votes yes. At closing, yes must reach quorum and outnumber no.
+  Voting ends early if the remaining votes cannot change the result.
+  `cooldownMs` sets how long the same setting must wait after either result
+  (default zero).
+- `terms` adds requirements to the roles above. Each `action` (`claim`, `build` or
+  `vote`, including proposals) takes one default rule and may follow one setting.
+  A matching `when` replaces the entire default. Give at most one rule per option.
+  Omit any requirement to leave it unrestricted.
+
+For example, a crew can require three active world days, two completed acts
+in total from the named list, a signed-in member and activity in the last week.
+Days require an environment with a day length. Act names follow the same
+rules as [game points](games.md) for `acted`. A room counts for each holder.
+Here the crew may build one room each until the course changes to Venus,
+where zero closes building.
+
+```json
+[
+  {"action":"vote","days":3,"acts":{"names":["move","wait"],"count":2},"signedIn":true,"withinMs":604800000},
+  {"action":"build","maxRooms":1},
+  {"action":"build","when":{"settingId":"course","optionId":"venus"},"maxRooms":0}
+]
+```
+
+A larger commons may combine settings, land and recipes.
 
 ```json
 {

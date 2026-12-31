@@ -4,6 +4,7 @@ import {
   type OwnershipPolicy,
   ownerOf,
   type VisitorIdentity,
+  visitorKey,
 } from "@clockgrove/domain";
 import { serializeNamedRandomState, standingIn, visitorsOf } from "@clockgrove/kernel";
 import { expect } from "vitest";
@@ -233,6 +234,11 @@ class World {
                 schedules: [],
                 revision,
               },
+              ...(this.roles && {
+                visitorRoles: Object.fromEntries(
+                  (state.visitors ?? []).map((body) => [visitorKey(body), this.roles]),
+                ),
+              }),
               coveredHeadSequence: BigInt(this.journal.length),
               packContentHash: behavior.contentHash,
               holdings: {

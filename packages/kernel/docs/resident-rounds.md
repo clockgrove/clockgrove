@@ -51,3 +51,7 @@ over. An inspection needs sight and light. Witnesses can see the resident
 indicate a regular drop site, a failed pickup, a missing trade, a thing set
 aside or an exchange. These gestures reveal no past visitor or object ids.
 They belong to the step event and stay out of the cursor.
+
+For a worker, a due round step wins a simultaneous work decision. Work waits
+while the resident rejoins the route and finishes the lap. A missed handling
+step stays pending. Work resumes from current inventory and location.

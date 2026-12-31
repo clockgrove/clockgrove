@@ -1,9 +1,14 @@
 // test-tier: 0
 // test-seconds: 1
-// test-claim: Play time drives witnessed resident exchanges under visitor load and reach rules, with exact event replay.
+// test-claim: Play time drives witnessed resident exchanges and delivery credit under visitor load and reach rules, with exact event replay.
 
 import type { EventId, ObjectId, SimTimeMs, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
-import { createWorldState, type WorldState } from "@clockgrove/domain";
+import {
+  answerDelivery,
+  createWorldState,
+  offerDelivery,
+  type WorldState,
+} from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { foldWorldPerceptions } from "../src/cognition/perceptions.js";
 import {
@@ -38,7 +43,7 @@ async function walk(
       : {};
   const gift = scenario && scenario !== "guard";
   const donor = { kind: "character" as const, objectId: "keeper" as ObjectId };
-  const base = await spatialFixture([
+  const fixture = await spatialFixture([
     mover("courier", [0n, 0n], character),
     mover("keeper", [0n, 0n], character),
     mover("pin", [0n, 0n], object),
@@ -48,6 +53,27 @@ async function walk(
     mover("lamp", [0n, 0n], { spaceId: "loft" as SpaceId, ...(lit && { burning: true as const }) }),
     mover("witness", [0n, 0n], gift ? character : { ...character, ...yard }),
   ]);
+  const { state } = fixture.partition;
+  const recipient = { kind: "character", objectId: "courier" as ObjectId } as const;
+  const offered = offerDelivery(
+    [],
+    {
+      deliveryId: "secret",
+      debtor: donor,
+      creditor: recipient,
+      give: { objectId: "secret" },
+      deadline: 20000n as SimTimeMs,
+    },
+    donor,
+    state.simulationTime,
+  )!;
+  const deliveries = answerDelivery(offered, "secret", recipient, "accept", state.simulationTime)!;
+  const base = gift
+    ? {
+        ...fixture,
+        partition: { ...fixture.partition, state: createWorldState({ ...state, deliveries }) },
+      }
+    : fixture;
   const name = (id: string) => ({
     id,
     name: id,
@@ -407,7 +433,9 @@ it("lets a recipient drop, give and offer hidden gifts from their own hand", asy
     ["give", ["resident.gave"]],
     ["swap", ["resident.dropped", "resident.took"]],
   ] as const) {
-    const { events } = await walk(1, false, true, step);
+    const { before, state, events } = await walk(1, false, true, step);
+    expect(before.deliveries).toMatchObject([{ deliveryId: "secret", remaining: 1 }]);
+    expect(state.deliveries).toBeUndefined();
     expect(
       events
         .filter(

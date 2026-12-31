@@ -68,6 +68,8 @@ export function canMergePlayState(state: Partial<WorldState>, reasons: Set<strin
       "weatherProtection",
       "locationId",
       "selectedAction",
+      "errand",
+      "workSites",
       "conversationMode",
       "scriptedConversationLines",
       "heldBy",

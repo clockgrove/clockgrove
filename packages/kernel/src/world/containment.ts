@@ -32,7 +32,7 @@ import type {
   WorldScheduleMutation,
 } from "./input.js";
 import { objectActs } from "./objects.js";
-import { ownershipActs } from "./ownership.js";
+import { handoverSource, ownershipActs } from "./ownership.js";
 import { paymentActs } from "./payments.js";
 import { isProcessCommandEvent } from "./processes.js";
 import { purchaseActs } from "./purchases.js";
@@ -134,7 +134,19 @@ export function runContainmentCommand(
     }
   };
   const act = containmentActs().acts.get(type)!;
-  act.run({ context, state, input, type, payload, emit, find, reconcile });
+  // Record who actually acted. Replay cannot infer authority from a matching actor name,
+  // and a process, trade or harvest can emit the same transfer as a voluntary handover.
+  const handedBy = handoverSource(state, input, type, payload);
+  act.run({
+    context,
+    state,
+    input,
+    type,
+    payload,
+    emit: handedBy ? (data) => emit({ ...data, handedBy }) : emit,
+    find,
+    reconcile,
+  });
   // An act on a plot that the pack counts as tending starts its claim's clock again.
   const tending = TENDING_ACTS[type as keyof typeof TENDING_ACTS];
   const term =

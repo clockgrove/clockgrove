@@ -148,7 +148,13 @@ it("votes on air aboard the station and unloading at the harbour", async () => {
     };
     const purse = held("purse", tillId, 5);
     const goods = held("goods", stockId, station ? 0 : 1);
-    const actor = { personaId, spaceId: purse.spaceId, roles: ["resident"] };
+    const roles = ["resident"];
+    const actor = {
+      personaId,
+      spaceId: purse.spaceId,
+      roles,
+      visitors: [{ personaId: "mate", roles }],
+    };
     const propose = decideCommons(map, initial.commons, actor, {
       kind: "propose",
       settingId,

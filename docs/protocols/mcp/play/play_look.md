@@ -14,7 +14,9 @@ With `roster: true`, current players privately receive `roster` in join order, i
 
 Where the pack declares votes, `settings` gives each `settingId`, its `name`, the current
 `optionId` and its `label`. An open proposal appears in `proposals` with its own `id`, the
-proposed setting and option ids and the yes and no counts. Only a passing vote changes the reading.
+proposed setting and option ids, the yes and no counts, the closing world time in milliseconds
+(`closesAt`, a decimal string) and the required yes count (`needed`). The reader's `eligible` says
+whether they have a say. When false, `reason` explains why without revealing another person's activity. Only a passing vote changes the reading.
 
 ## Plot
 

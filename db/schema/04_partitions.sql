@@ -279,10 +279,18 @@ BEGIN
     END IF;
     IF v_exposure <= 9223372036854775807 THEN v_min := v_exposure::bigint; END IF;
   END IF;
-  FOREACH v_section IN ARRAY ARRAY['processes', 'promises', 'claims', 'orders', 'trades', 'pursuits', 'residentRounds', 'deliveries'] LOOP
-    v_field := CASE WHEN v_section IN ('processes', 'orders', 'pursuits', 'residentRounds', 'deliveries') THEN 'nextAt' ELSE 'deadline' END;
-    SELECT entry->1 INTO v_processes
-      FROM jsonb_array_elements(v_state->1) AS entry WHERE entry->>0 = v_section;
+  FOREACH v_section IN ARRAY ARRAY['processes', 'promises', 'claims', 'orders', 'trades', 'pursuits', 'residentRounds', 'deliveries', 'proposals'] LOOP
+    IF v_section = 'proposals' THEN
+      v_field := 'closesAt';
+      SELECT entry->1 INTO v_processes
+        FROM jsonb_array_elements(v_state->1) AS entry WHERE entry->>0 = 'commons';
+      SELECT entry->1 INTO v_processes
+        FROM jsonb_array_elements(v_processes->1) AS entry WHERE entry->>0 = 'proposals';
+    ELSE
+      v_field := CASE WHEN v_section IN ('processes', 'orders', 'pursuits', 'residentRounds', 'deliveries') THEN 'nextAt' ELSE 'deadline' END;
+      SELECT entry->1 INTO v_processes
+        FROM jsonb_array_elements(v_state->1) AS entry WHERE entry->>0 = v_section;
+    END IF;
     IF v_processes IS NULL THEN CONTINUE; END IF;
     IF v_processes->>0 IS DISTINCT FROM 'array'
        OR jsonb_typeof(v_processes->1) IS DISTINCT FROM 'array' THEN
@@ -296,7 +304,7 @@ BEGIN
       SELECT entry->1 INTO v_next
         FROM jsonb_array_elements(v_cursor->1) AS entry WHERE entry->>0 = v_field;
       IF v_field = 'nextAt' AND v_next = '["null"]'::jsonb THEN CONTINUE; END IF;
-      IF v_next IS NULL OR v_next->>0 IS DISTINCT FROM 'bigint'
+      IF v_next IS NULL OR v_next->>0 IS DISTINCT FROM (CASE WHEN v_field = 'closesAt' THEN 'string' ELSE 'bigint' END)
          OR jsonb_array_length(v_next) <> 2 OR v_next->>1 !~ '^(0|[1-9][0-9]*)$' THEN
         RAISE EXCEPTION 'malformed process deadline' USING ERRCODE = '22023';
       END IF;

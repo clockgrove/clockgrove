@@ -2,7 +2,6 @@ import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import {
   createWorldState,
   findEntity,
-  hasBuyingWork,
   type LearnedCognition,
   observerCandidates,
   placeOfSpace,
@@ -181,8 +180,7 @@ export async function runWorldCommand(
       placementPolicy.workActs?.length ||
       pursuers ||
       placementPolicy.residentRounds?.length ||
-      (behavior?.policy && hasBuyingWork(behavior.policy)) ||
-      (placementPolicy.carrying && behavior?.policy?.trading && behavior.policy.utility?.work) ||
+      behavior?.policy?.utility?.work ||
       placementPolicy.structure);
   // The world's own command settles a sealed round, whose orders are its players' acts.
   const sealed = installed?.games?.some((game) =>

@@ -275,6 +275,11 @@ it("refuses a made object without inputs and an aggregate that hides spent mater
 it("refuses a recorded vote whose outcome or choice is not one the rules know", () => {
   const raised = applyCommonsFact(undefined, {
     action: "propose",
+    at: "0",
+    closesAt: "100",
+    cooldownMs: 0,
+    electorate: ["ada", "bo"],
+    needed: 2,
     personaId: "ada",
     proposalId: "proposal-1",
     settingId: "market-hours",
@@ -282,6 +287,7 @@ it("refuses a recorded vote whose outcome or choice is not one the rules know", 
   });
   const vote = {
     action: "vote",
+    at: "1",
     personaId: "bo",
     proposalId: "proposal-1",
     choice: "yes",
@@ -296,4 +302,156 @@ it("refuses a recorded vote whose outcome or choice is not one the rules know", 
   expect(() => applyCommonsFact(raised, pending)).toThrow("outcome");
   const maybe = { ...vote, choice: "maybe" } as unknown as typeof vote;
   expect(() => applyCommonsFact(raised, maybe)).toThrow("choice");
+});
+
+it("freezes the reading society's active electorate and waits until no votes can overturn a lead", () => {
+  const society: VisitorMap = {
+    ...map,
+    commons: {
+      ...map.commons!,
+      settings: [
+        {
+          kind: "choice",
+          id: "book",
+          name: "Book",
+          initial: "sea",
+          options: [
+            { id: "sea", label: "Sea" },
+            { id: "sky", label: "Sky" },
+          ],
+        },
+      ],
+      terms: [
+        {
+          action: "vote",
+          days: 3,
+          signedIn: true,
+          withinMs: 10,
+          acts: { names: ["read", "tell"], count: 2 },
+        },
+      ],
+      quorum: { share: 1, outOf: 4 },
+      votingMs: 100,
+      cooldownMs: 20,
+    },
+  };
+  const active = { roles: ["resident"], days: 3, lastAt: 90n, counts: [{ act: "read", count: 5 }] };
+  const visitors = Array.from({ length: 11 }, (_, i) => ({
+    personaId: String(i),
+    activity: { ...active, lastAt: i === 10 ? 89n : 90n },
+  }));
+  const person = (id: number) => ({ ...builder(String(id), "hall"), visitors, now: 100n });
+  const propose = { kind: "propose", settingId: "book", optionId: "sky" } as const;
+  const vote = { kind: "vote", proposalId: "proposal-1", choice: "yes" } as const;
+  const short = { ...person(0), visitors: [{ personaId: "0", activity: { ...active, days: 2 } }] };
+  expect(decideCommons(society, undefined, short, propose)).toMatchObject({
+    ok: false,
+    reason: "Be active on 1 more world day.",
+  });
+  expect(
+    decideCommons(
+      society,
+      undefined,
+      { ...person(0), roles: ["resident", "world-guest"] },
+      propose,
+    ),
+  ).toMatchObject({ ok: false, reason: "Sign in to do this." });
+  const start = decideCommons(society, undefined, person(0), propose);
+  if (!start.ok) throw Error(start.reason);
+  expect(start.commons.proposals[0]).toMatchObject({
+    electorate: ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
+    needed: 3,
+    closesAt: "200",
+  });
+  const late = { ...person(10), visitors: [{ personaId: "10", activity: active }] };
+  expect(decideCommons(society, start.commons, late, vote)).toMatchObject({
+    ok: false,
+    reason: expect.stringContaining("next one"),
+  });
+  let state = start.commons;
+  for (let id = 1; id <= 5; id++) {
+    const next = decideCommons(society, state, { ...person(id), now: 111n }, vote);
+    if (!next.ok) throw Error(next.reason);
+    state = next.commons;
+    expect(state.proposals.length).toBe(id === 5 ? 0 : 1);
+  }
+  expect(state.settings).toEqual([{ settingId: "book", optionId: "sky" }]);
+  const again = { ...propose, optionId: "sea" };
+  const renewed = {
+    ...person(0),
+    visitors: visitors.map((v) => ({ ...v, activity: { ...active, lastAt: 130n } })),
+  };
+  expect(decideCommons(society, state, { ...renewed, now: 130n }, again)).toMatchObject({
+    ok: false,
+    code: "cooldown",
+  });
+  expect(decideCommons(society, state, { ...renewed, now: 131n }, again).ok).toBe(true);
+});
+
+it("a vote opens hut building at the refuge and a shared hut uses each holder's limit", () => {
+  const refuge: VisitorMap = {
+    ...map,
+    commons: {
+      ...map.commons!,
+      quorum: 1,
+      settings: [
+        {
+          kind: "choice",
+          id: "huts",
+          name: "Huts",
+          initial: "closed",
+          options: [
+            { id: "closed", label: "Closed" },
+            { id: "open", label: "Open" },
+          ],
+        },
+      ],
+      terms: [
+        { action: "claim", days: 1 },
+        { action: "build", maxRooms: 0 },
+        {
+          action: "build",
+          when: { settingId: "huts", optionId: "open" },
+          maxRooms: 1,
+          acts: { names: ["claim"], count: 1 },
+        },
+      ],
+    },
+  };
+  const guest = { ...builder("ada", "wren-plot"), roles: ["world-guest", "builder", "resident"] };
+  const actor = {
+    ...guest,
+    visitors: [
+      {
+        personaId: "ada",
+        activity: { roles: guest.roles, days: 1, counts: [{ act: "claim", count: 1 }] },
+      },
+    ],
+  };
+  let state: CommonsState | undefined;
+  function play(action: CommonsAction, as = actor) {
+    const result = decideCommons(refuge, state, as, action);
+    if (result.ok) state = result.commons;
+    return result;
+  }
+  expect(decideCommons(refuge, undefined, guest, { kind: "claim" })).toMatchObject({
+    ok: false,
+    code: "terms",
+  });
+  expect(play({ kind: "claim" }).ok).toBe(true);
+  expect(play(kiln)).toMatchObject({ ok: false, code: "room-limit" });
+  expect(play({ kind: "propose", settingId: "huts", optionId: "open" }).ok).toBe(true);
+  expect(play(kiln, { ...actor, visitors: [] })).toMatchObject({
+    ok: false,
+    reason: expect.stringContaining("1 more act"),
+  });
+  expect(play(kiln).ok).toBe(true);
+  expect(play({ kind: "share", spaceId: "lot-1", personaId: "bo" }).ok).toBe(true);
+  expect(play(kiln)).toMatchObject({ ok: false, code: "room-limit" });
+  expect(play({ kind: "release", spaceId: "lot-1" }, { ...actor, roles: [] }).ok).toBe(true);
+  expect(play({ ...kiln, exit: "steps" }).ok).toBe(true);
+  expect(play({ kind: "share", spaceId: "lot-2", personaId: "bo" })).toMatchObject({
+    ok: false,
+    code: "room-limit",
+  });
 });
