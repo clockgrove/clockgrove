@@ -16,7 +16,10 @@ export async function exactMemoryRows(
   messageId?: string,
 ): Promise<Record<string, unknown>[]> {
   if (!scopes.includes("actor")) return [];
-  if (messageId?.startsWith(GUEST_TALK_ID_PREFIX) && planQuestion(query)) {
+  const question = messageId?.startsWith(GUEST_TALK_ID_PREFIX) ? planQuestion(query) : undefined;
+  if (question) {
+    // How something went may be about anything. Without a plan by that name it is an ordinary question.
+    const outcomeOf = question.upcoming ? undefined : question.subject;
     // The index names the proposition. Include its report in disclosure checks before admission.
     const result = await client.query(
       `WITH reports AS (
@@ -31,10 +34,12 @@ export async function exactMemoryRows(
                 g.belief#>>'{plan,placeId}', g.belief#>>'{plan,tellerId}') AS disclosure_text
          FROM reports AS i
          CROSS JOIN LATERAL clockgrove.actor_memory_grounds($1,$2,ARRAY[i.source_id],ARRAY[i.revision]) AS g
+        WHERE $4::text IS NULL
+           OR lower(g.belief#>>'{plan,who}')=$4 OR lower(g.belief#>>'{plan,what}')=$4
         ORDER BY i.actor_sequence DESC, i.event_id`,
-      [tenantId, sessionId, ACTOR_MEMORY_CANDIDATE_LIMIT],
+      [tenantId, sessionId, ACTOR_MEMORY_CANDIDATE_LIMIT, outcomeOf ?? null],
     );
-    return result.rows as Record<string, unknown>[];
+    if (result.rows.length || !outcomeOf) return result.rows as Record<string, unknown>[];
   }
   const tokens = query.split(/\s+/u).filter(Boolean);
   if (!tokens.length) return [];

@@ -31,7 +31,7 @@ it("grants permission across rooms after a visible owner's refusal", async ({ on
   expect(await hit()).toMatchObject({
     status: "refused",
     code: "not-yours",
-    reason: `The desk belongs to ${name}, who has not said you may. Ask them to use own-allow for you on this thing. ${name} claims Desk.`,
+    reason: `Desk belongs to ${name}, who has not said you may. Ask them to use own-allow for you on this thing. ${name} claims Desk.`,
   });
   expect(
     (await call("shared_go", { token: owner.token, exit: "north" })).value.outcome.status,

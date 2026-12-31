@@ -33,7 +33,13 @@ it("lets Wickerfold guests trade their plots' food and water with each other and
   const pack = writeQuietWickerfold(path.join(directory, "pack"));
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(fixture, workerScript, await pack, path.join(directory, "games"));
-    const done = { status: "committed", placeId: "wick.village", text: "Done." };
+    const done = {
+      status: "committed",
+      changeNumber: expect.any(String),
+      revision: expect.any(String),
+      placeId: "wick.village",
+      text: "Done.",
+    };
     const commons = async (call: Call, token: string, args: Record<string, unknown>) =>
       (await call("shared_commons", { token, ...args })).value.outcome;
     const plot = async (call: Call, token: string) =>

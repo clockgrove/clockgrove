@@ -43,7 +43,13 @@ it("lets two guests in Tallowmere build connected rooms, make and name a lamp an
   };
   const commons = async (token: string, args: Record<string, unknown>) =>
     (await call("shared_commons", { token, ...args })).value;
-  const done = (placeId: string) => ({ status: "committed", placeId, text: "Done." });
+  const done = (placeId: string) => ({
+    status: "committed",
+    changeNumber: expect.any(String),
+    revision: expect.any(String),
+    placeId,
+    text: "Done.",
+  });
 
   await go(a.token, "yard");
   await go(a.token, "east plot");

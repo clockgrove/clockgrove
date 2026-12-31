@@ -81,7 +81,13 @@ it("lets Wickerfold guests find, claim, water, share and plant again an open plo
       const advance = advanceWickerfold(world);
       const commons = async (token: string, args: Record<string, unknown>) =>
         (await call("shared_commons", { token, ...args })).value.outcome;
-      const done = { status: "committed", placeId: "wick.village", text: "Done." };
+      const done = {
+        status: "committed",
+        changeNumber: expect.any(String),
+        revision: expect.any(String),
+        placeId: "wick.village",
+        text: "Done.",
+      };
       const a = (await call("shared_join")).value;
       const b = (await call("shared_join")).value;
       expect(a.look.place.id).toBe("wick.village");
@@ -100,7 +106,7 @@ it("lets Wickerfold guests find, claim, water, share and plant again an open plo
       expect(await commons(b.token, { kind: "plot-claim", plotId: STILE })).toEqual({
         status: "refused",
         code: "held",
-        reason: "The Stile bed, an open quickcress plot on the green already has a holder.",
+        reason: `The Stile bed, an open quickcress plot on the green already has a holder. Guest ${a.personaId.slice(14, 20)} claims the Stile bed.`,
       });
       expect(
         await commons(a.token, { kind: "plot-water", plotId: "wick.plot-bettany", quantity: 1 }),

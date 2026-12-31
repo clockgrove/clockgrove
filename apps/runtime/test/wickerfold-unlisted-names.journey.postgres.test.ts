@@ -81,7 +81,13 @@ it("never names an id to Wickerfold guests trading things the visitor policy doe
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(fixture, workerScript, pack, path.join(directory, "games"));
     await serve("provision", async (world, call) => {
-      const done = { status: "committed", placeId: "wick.village", text: "Done." };
+      const done = {
+        status: "committed",
+        changeNumber: expect.any(String),
+        revision: expect.any(String),
+        placeId: "wick.village",
+        text: "Done.",
+      };
       const commons = async (token: string, args: Record<string, unknown>) =>
         (await call("shared_commons", { token, ...args })).value.outcome;
       const advance = advanceWickerfold(world);

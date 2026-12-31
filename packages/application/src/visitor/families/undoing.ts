@@ -101,7 +101,7 @@ const told = (act: VisitorAct, { kept, closures, engine: { modelCalls, sent } }:
     .filter((one) => earnedBy(act, one))
     .map(({ game, worth, credit }) => {
       const name = act.policy.games?.find(({ id }) => id === game)?.score?.name ?? "score";
-      return `${credit?.says ?? name}: ${worth} on ${name}`;
+      return `${credit && credit.says !== name ? `${credit.says}: ` : ""}${worth} on ${name}`;
     }),
   ...(closures ?? []).map(
     ({ subjectId }) => `the subject “${subjectName(act, subjectId)}” stays closed`,
