@@ -191,6 +191,7 @@ export async function living(
   let dwelling: ReturnType<typeof createWorldSchedules> = [];
 
   let warningActHash: string | undefined;
+  let company = false;
   async function act(
     who: Player | "beacon.pilot" | "beacon.master",
     type: string,
@@ -354,6 +355,11 @@ export async function living(
             ...(remote && {
               elsewhere: {
                 memberships: [{ ...identity, spaceId: remote }],
+                ...(company && {
+                  company: new Map(
+                    bodies.map((body) => [body.principalId, [{ ...body, spaceId: remote }]]),
+                  ),
+                }),
                 present: false,
                 players: 0,
               },
@@ -465,7 +471,8 @@ export async function living(
     policy,
     decisionIntervalMs: pack.policy.decisionIntervalMs,
     state: () => state,
-    separate(spaceId: string) {
+    separate(spaceId: string, admitCompany = false) {
+      company = admitCompany;
       pack.policy.places = [
         { placeId: "here", spaces: spaces.map(({ id }) => id).filter((id) => id !== spaceId) },
         { placeId: "there", spaces: [spaceId] },
