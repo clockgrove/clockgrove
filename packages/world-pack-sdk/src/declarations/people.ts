@@ -2,7 +2,7 @@ import type { VisitorDeclaration } from "../declaration.js";
 import { fail, forEachEntry, knownIds, readEach, unreadIn } from "../errors.js";
 import { type KnowHow, parseKnowHow, parseTiredness, type Tiredness } from "../people-policy.js";
 import { flag, list, unique } from "../validation/policy-fields.js";
-import { exact } from "../validation/shape.js";
+import { exact, text } from "../validation/shape.js";
 
 declare module "../declaration.js" {
   interface VisitorDeclarations {
@@ -19,7 +19,8 @@ declare module "../visitor-policy.js" {
   interface VisitorPolicy {
     readonly bodies?: readonly {
       readonly id: string;
-      readonly needs?: boolean;
+      readonly needs?: readonly ("food" | "water")[];
+      readonly mendedBy?: string;
       readonly tiredness?: Tiredness | false;
     }[];
     /** What people here can know how to do, and which uses need it. */
@@ -36,24 +37,43 @@ export const peopleDeclaration: VisitorDeclaration<"people"> = {
     order: 1001,
     check({ path, policy, report }) {
       if (policy.playerNeeds || unreadIn(policy).has("playerNeeds")) return;
-      forEachEntry(policy.bodies, ({ needs }, i) => {
-        if (needs) report("INVALID_POLICY", `${path}.bodies[${i}].needs`, "expected playerNeeds");
+      forEachEntry(policy.bodies, ({ needs, mendedBy }, i) => {
+        if (needs || mendedBy)
+          report("INVALID_POLICY", `${path}.bodies[${i}]`, "expected playerNeeds");
       });
     },
   },
   policy: {
     bodies: {
       order: 163,
-      read(value, path, { spaceIds }) {
+      read(value, path, { spaceIds, entityIds }) {
         const bodies = list(value, path);
         if (!bodies.length) fail("INVALID_POLICY", path, "expected a default body");
         const seen = new Set<string>();
         return readEach(bodies, (item, i) => {
           const at = `${path}[${i}]`;
-          const row = exact(item, ["id"], ["needs", "tiredness"], at, "INVALID_POLICY");
+          const row = exact(item, ["id"], ["needs", "mendedBy", "tiredness"], at, "INVALID_POLICY");
+          const mendedBy =
+            row.mendedBy === undefined
+              ? undefined
+              : text(row.mendedBy, at + ".mendedBy", "INVALID_POLICY");
+          if (mendedBy && !entityIds.has(mendedBy))
+            fail("INVALID_POLICY", at + ".mendedBy", "expected a visitor entity");
+          const selected = new Set<string>();
+          const needs =
+            row.needs === undefined
+              ? undefined
+              : readEach(list(row.needs, at + ".needs"), (item, j): "food" | "water" => {
+                  const field = at + ".needs[" + j + "]";
+                  const need = unique(item, field, selected);
+                  if (need !== "food" && need !== "water")
+                    fail("INVALID_POLICY", field, "expected food or water");
+                  return need;
+                });
           return {
             id: unique(row.id, at + ".id", seen),
-            ...(row.needs !== undefined && { needs: flag(row.needs, at + ".needs") }),
+            ...(needs && { needs }),
+            ...(mendedBy && { mendedBy }),
             ...(row.tiredness !== undefined && {
               tiredness:
                 row.tiredness === false

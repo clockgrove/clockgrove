@@ -557,7 +557,8 @@ export function playerAbilities(
   return {
     body: profile?.id ?? VISITOR_BODY_KIND,
     ...traits,
-    needs: !!policy.playerNeeds && profile?.needs !== false,
+    needs: policy.playerNeeds ? (profile?.needs ?? ["food", "water"]) : [],
+    ...(profile?.mendedBy && { mendedBy: profile.mendedBy }),
     ...(tiredness && { tiredness: { limit: tiredness.limit, restMs: tiredness.restMs } }),
   };
 }

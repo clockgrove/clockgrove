@@ -160,6 +160,7 @@ type PhysicalSettlement = Omit<Settlement, keyof Visitor | "spaceId" | "current"
   Attribution & {
     readonly occupants: (room: string) => readonly string[];
     readonly before: ThingLookup;
+    readonly assignments: Pick<WorldState, "games">;
     readonly beforePlacement?: WorldState;
     readonly fuel?: ReturnType<typeof fuelChanges>;
     readonly action: { readonly kind: Exclude<PhysicalAct, "move">; readonly after: ThingLookup };
@@ -355,7 +356,7 @@ function settle(input: Settlement | PhysicalSettlement) {
       if (
         policy.bodies &&
         !visitorBodySenses(
-          playerMap(policy, "current" in input ? input.current.state : {}, listener),
+          playerMap(policy, "current" in input ? input.current.state : input.assignments, listener),
         ).includes("hearing")
       )
         continue;

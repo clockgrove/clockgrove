@@ -5,7 +5,8 @@ declare module "../map.js" {
   interface VisitorMap {
     readonly bodies?: readonly {
       readonly id: string;
-      readonly needs?: boolean;
+      readonly needs?: readonly ("food" | "water")[];
+      readonly mendedBy?: string;
       readonly tiredness?: NonNullable<VisitorMap["tiredness"]> | false;
     }[];
     /** What people here can know how to do ([people](../../../../domain/docs/people.md)). */

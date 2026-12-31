@@ -104,7 +104,7 @@ export const careLookFamily: LookFamily<"care"> = {
         };
         const body = visitorsOf(state).body(act);
         const behavior = body?.needs && behaviorPolicy(resources);
-        const condition = behavior && playerCondition(state, behavior, act);
+        const condition = behavior && playerCondition(state, behavior, act, policy);
         if (!condition) return {};
         const { shown, inView } = livingLook(look);
         const worn = condition.worn.flatMap((id) => shown.get(id)?.id ?? []);

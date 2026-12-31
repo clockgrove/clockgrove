@@ -466,9 +466,6 @@ export async function runWorldCommand(
             decision ||
             residents ||
             battles ||
-            (games?.playerNeeds &&
-              games.bodies?.some((body) => body.needs === false) &&
-              games.games?.some((game) => game.starts)) ||
             locked.encounters?.beliefs.length) &&
           locked.live
         ) {

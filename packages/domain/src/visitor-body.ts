@@ -58,8 +58,6 @@ export interface VisitorBody extends VisitorIdentity {
   /** Chosen on first join, local to this world. */
   readonly playerName?: string;
   readonly needs?: PlayerNeeds;
-  /** A game can suspend the ordinary body's needs or lend it needs until that seat ends. */
-  readonly needsBeforeGame?: { readonly saved?: PlayerNeeds };
   /** Private to this membership and placement, never shared through the persona. */
   readonly harmAgreement?: {
     readonly terms: string;
@@ -367,7 +365,6 @@ const visitorBodySchema = z.strictObject({
   lessons: z.array(lesson).optional(),
   tiredUntil: tiredUntilSchema.optional(),
   needs: playerNeedsSchema.optional(),
-  needsBeforeGame: z.strictObject({ saved: playerNeedsSchema.optional() }).optional(),
   harmAgreement: z
     .strictObject({ terms: z.string().regex(/^[a-f0-9]{64}$/u), away: z.boolean(), cause: id })
     .optional(),

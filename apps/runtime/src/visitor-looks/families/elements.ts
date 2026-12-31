@@ -57,7 +57,7 @@ export const elementsLookFamily: LookFamily<"elements"> = {
         const who = { ...visitor, principalId: authorization.principalId };
         const needs = touch && state.visitors?.length && visitorsOf(state).body(who)?.needs;
         const behavior = needs && behaviorPolicy(resources);
-        const condition = behavior && playerCondition(state, behavior, who);
+        const condition = behavior && playerCondition(state, behavior, who, policy);
         const self =
           needs && condition
             ? { self: { wetness: needs.wetness, warm: condition.warm, cold: condition.cold } }

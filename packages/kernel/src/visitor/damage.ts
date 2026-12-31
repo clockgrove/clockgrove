@@ -71,6 +71,7 @@ import { visitorDark, visitorRoomSight } from "./light.js";
 import { isAmount, thingMass, VISITOR_BODY_KIND, visitorFact, visitorFactRecord } from "./loads.js";
 import { decideVisitorMobility } from "./mobility.js";
 import { damageDenial, fireDenial } from "./owning.js";
+import { otherBuild } from "./player-profile.js";
 import {
   ceilingOf,
   type InstalledMap,
@@ -619,13 +620,28 @@ function settleDamage<P extends WorldPersonaId | undefined>(
       const knows = visitorFact(policy, visitor.asked?.body ?? VISITOR_BODY_KIND, "mends");
       const whole = rejoinable(target);
       const sibling = !!whole && stuff.damage?.piece?.whole?.objectId === whole.objectId;
-      const denied = mendRefusal(
-        sibling ? { ...struck, step: "cracked" } : struck,
-        material,
-        weight,
-        Array.isArray(knows) ? knows : [],
-        policy.amounts,
-      );
+      const checkMend = (skills: readonly string[]) =>
+        mendRefusal(
+          sibling ? { ...struck, step: "cracked" } : struck,
+          material,
+          weight,
+          skills,
+          policy.amounts,
+        );
+      const denied = checkMend(Array.isArray(knows) ? knows : []);
+      if (
+        denied?.code === "no-know-how" &&
+        otherBuild(policy, (candidate) => {
+          const record = visitorFactRecord(candidate, VISITOR_BODY_KIND, "mends");
+          return (
+            !!record && !record.secret && Array.isArray(record.value) && !checkMend(record.value)
+          );
+        })
+      )
+        return refuse(
+          denied.code,
+          denied.reason + " Someone with a different build could mend it.",
+        );
       if (denied) return refuse(denied.code, denied.reason);
       const mass = itself ? struck.mass : struck.mass + material.mass;
       if (!Number.isSafeInteger(mass)) return refuse("too-much", "That would weigh too much.");

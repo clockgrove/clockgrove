@@ -14,7 +14,7 @@ import {
   type WorldMembershipId,
   type WorldPersonaId,
 } from "@clockgrove/contracts";
-import { createWorldState } from "@clockgrove/domain";
+import { applyGameFact, createWorldState } from "@clockgrove/domain";
 import {
   countListingSteps,
   decideVisitorAction,
@@ -45,6 +45,7 @@ import {
 } from "../src/index.js";
 import { soundingFamily } from "../src/visitor/families/sounding.js";
 import { operandsOf, withOperands } from "../src/visitor/operands.js";
+import { settlePhysicalSounds } from "../src/visitor/senses.js";
 
 const ada = "ada" as WorldPersonaId;
 const ben = "ben" as WorldPersonaId;
@@ -311,6 +312,55 @@ it("rebuilds personal discoveries, passage memory and each hearing of a carried 
   expect(crossing.events.map((event) => event.payload)).toMatchObject([
     { ...second, kind: "sound-returned", text: "Back." },
     { observers: ["hidden-key"], standingSound: "I heard a sound stop: Tick. Gone." },
+  ]);
+  const game = applyGameFact(
+    undefined,
+    { action: "game-start", gameId: "g", game: "game", begins: true, players: [second] },
+    0n,
+  );
+  const assigned = {
+    ...game,
+    open: game.open.map((g) => ({
+      ...g,
+      assignments: [{ by: second, start: { id: "ear", body: "listener" } }],
+    })),
+  };
+  const physicalPolicy = {
+    ...policy,
+    bodies: [{ id: "quiet" }, { id: "listener" }],
+    facts: [
+      { subject: "quiet", fact: "senses", value: ["touch"] },
+      { subject: "listener", fact: "senses", value: ["hearing"] },
+    ],
+    standingSounds: [
+      {
+        id: "tick",
+        entityId: "lamp",
+        radius: 0,
+        description: "Tick.",
+        stopped: "Gone.",
+        returned: "Back.",
+      },
+    ],
+  };
+  const physical = settlePhysicalSounds({
+    ...actor,
+    commandId: "physical" as CommandId,
+    policy: physicalPolicy,
+    senses,
+    firstEventIndex: 0,
+    assignments: { games: assigned },
+    occupants: () => [],
+    before: (id) => current.state.entities.find((e) => e.objectId === id),
+    action: { kind: "drop", after: (id) => carry.state.entities.find((e) => e.objectId === id) },
+    listeners: [
+      { ...actor, spaceId: cave },
+      { ...second, spaceId: cave },
+    ],
+  });
+  if (!physical.ok) throw new Error(physical.reason);
+  expect(physical.events.map((e) => e.payload)).toMatchObject([
+    { ...second, kind: "sound-returned", text: "Back." },
   ]);
   const stop = {
     kind: "sound-stopped",

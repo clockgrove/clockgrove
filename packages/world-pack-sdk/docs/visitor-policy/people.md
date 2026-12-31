@@ -6,9 +6,10 @@ Set these fields directly on the visitor policy.
 
 ```json
 {
+  "playerNeeds": {},
   "bodies": [
     { "id": "traveller" },
-    { "id": "boatwright", "needs": false, "tiredness": { "limit": 3, "restMs": 60000 } }
+    { "id": "boatwright", "needs": ["water"], "mendedBy": "kit", "tiredness": { "limit": 3, "restMs": 60000 } }
   ]
 }
 ```
@@ -17,8 +18,15 @@ Give each body a distinct id. The first is the default for arrivals and for
 [player starts](../game-starts.md) without a body. Without this list the
 default is `visitor`. Use each id as a [fact subject](../facts.md) in the
 manifest for hands, strength, reach, senses, height, scripts and mending.
-A body inherits the policy's needs and tiredness rules. Set `needs` to
-`false` to opt out of player needs. A value of `true` requires `playerNeeds`. Set `tiredness` to `false` to prevent
+With `playerNeeds`, bodies need both food and water by default. List
+`"food"`, `"water"`, both or neither (`[]`) in `needs`. Omitted meters
+pause. Health, injury and exposure still apply. Set `mendedBy` to the id
+of a visitor entity (here `kit`) a caregiver must hold to treat this body.
+Treatment leaves the item in hand. Omit it for ordinary treatment.
+This differs from the `mends` fact listing materials the player can mend.
+Both fields on the body require `playerNeeds`.
+
+A body inherits the policy's tiredness rules. Set `tiredness` to `false` to prevent
 fatigue or give it a tiredness rule of its own.
 
 A player sees their own `abilities` in a look. A long reach lets them

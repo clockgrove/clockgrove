@@ -39,6 +39,29 @@ it("gives each investigator their own abilities and explains a possible lift", a
       ),
       games: [
         {
+          id: "watch",
+          name: "Watch",
+          about: "Keep watch.",
+          players: { min: 1, max: 1 },
+          start: { on: "players" },
+          starts: {
+            allocation: { by: "order" },
+            initial: [{ id: "watcher" }],
+            late: { refuse: "Full." },
+          },
+          endings: [
+            {
+              id: "home",
+              name: "Home",
+              how: "Bring the hammer.",
+              says: "Solved.",
+              result: "win",
+              others: "win",
+              when: { is: "thing-in", thing: hammer, space: "beacon.gallery" },
+            },
+          ],
+        },
+        {
           id: "case",
           name: "Case",
           about: "Find the clue.",
@@ -140,4 +163,6 @@ it("gives each investigator their own abilities and explains a possible lift", a
     reason: expect.stringContaining("different build"),
   });
   expect(await take(a.token)).toMatchObject({ status: "committed" });
+  await act(b.token, "game-start", { game: "watch" });
+  expect((await look(b.token)).abilities).toMatchObject({ body: "visitor", strength: "ordinary" });
 });

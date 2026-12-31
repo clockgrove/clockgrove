@@ -28,7 +28,6 @@ import {
   roundDue,
   roundLot,
   settleChoice,
-  settleSeatNeeds,
   visitorsOf,
 } from "@clockgrove/kernel";
 import { JOURNAL_EVENT_REGISTRY } from "../event-registry.js";
@@ -213,10 +212,7 @@ export function withRounds(acting: Acting, step: WorldCommandAppend): WorldComma
   const note = (fact: GameFact): EventId => {
     const revision = after.state.revision + 1n;
     const games = applyGameFact(after.state.games, fact, time);
-    after = {
-      ...after,
-      state: createWorldState(settleSeatNeeds({ ...after.state, games, revision }, [fact])),
-    };
+    after = { ...after, state: createWorldState({ ...after.state, games, revision }) };
     const payload = { revision: String(revision), simulationTime: String(time), fact };
     const event = followingEvent(request, events, VISITOR_COMMONS, payload, {
       simulationTime: time,

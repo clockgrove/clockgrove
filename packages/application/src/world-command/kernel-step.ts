@@ -776,6 +776,7 @@ export function runKernel(
           request,
           playerClock,
           residentOffset ?? 0,
+          (visit?.installed.policy ?? placementPolicy)?.bodies,
         )
       : undefined;
   // Retain the kernel's own rows for everything outside the visitor clock.
@@ -829,6 +830,7 @@ export function runKernel(
       ? settlePhysicalSounds({
           policy: placementPolicy,
           before: thingsOf(basis),
+          assignments: basis.current(),
           ...(beforePlacement && { beforePlacement }),
           fuel,
           senses:

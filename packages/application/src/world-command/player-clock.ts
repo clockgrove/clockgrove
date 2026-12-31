@@ -58,6 +58,7 @@ export function settlePlayerClock(
   request: JournalExecuteRequest,
   rules: NonNullable<VisitorMap["playerNeeds"]>,
   offset: number,
+  bodies?: VisitorMap["bodies"],
 ) {
   if (!before.visitors?.some((body) => body.spaceId && body.needs && !body.needs.diedBy)) return;
   let state = before;
@@ -76,6 +77,7 @@ export function settlePlayerClock(
         policy,
         cause,
         rules.dangers,
+        bodies,
       );
       const health = new Map(at.visitors?.map((b) => [visitorKey(b), b.needs?.health]));
       const changes = contact.changes.map((change) => {
@@ -107,6 +109,7 @@ export function settlePlayerClock(
       policy,
       controlEventId(request, offset + index),
       rules.dangers,
+      bodies,
     );
     return { ...event, playerVitals: elapsedVitals(state.visitors!) };
   });

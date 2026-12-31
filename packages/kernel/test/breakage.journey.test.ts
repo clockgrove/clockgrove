@@ -607,6 +607,38 @@ const repair = { kind: "mend", toolId: hammer, targetId: chair, materialId: post
 const mine = { ...title, owner: holder };
 const cracked = { cause: "crack" as EventId, step: "cracked" } as const;
 
+it("suggests another build only for public mending skills", async () => {
+  const { partition } = await spatialFixture([
+    mover(hammer, [0n, 0n], loose),
+    mover(post, [0n, 0n], loose),
+    mover(chair, [0n, 0n], { ...loose, damage: cracked }),
+  ]);
+  const state = createWorldState({ ...partition.state, visitors: players });
+  const current = { state, possessions: [{ objectId: hammer, holder }] };
+  for (const secret of [false, true]) {
+    const map = withDamage(
+      {
+        ...policy,
+        bodies: [{ id: "visitor" }, { id: "maker" }],
+        facts: policy.facts!.map((row) =>
+          row.fact === "mends"
+            ? { ...row, subject: "maker", ...(secret && { secret: true as const }) }
+            : row,
+        ),
+      },
+      state,
+    );
+    const result = decideDamage(map, current, visitor, repair, "repair" as EventId);
+    expect(result).toMatchObject({
+      ok: false,
+      code: "no-know-how",
+      reason:
+        "You do not know how to mend wood." +
+        (secret ? "" : " Someone with a different build could mend it."),
+    });
+  }
+});
+
 it("offers and mends another's chair without changing its owner", async () => {
   for (const ownerOfChair of [
     owner,

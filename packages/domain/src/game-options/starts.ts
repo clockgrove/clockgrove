@@ -27,7 +27,6 @@ export interface PlayerStart {
 
 const assignment = z.strictObject({
   by: z.strictObject(personFields),
-  needs: z.boolean().optional(),
   start: z.strictObject({
     id,
     body: id.optional(),
@@ -71,7 +70,6 @@ declare module "../games.js" {
   interface OpenGame {
     readonly assignments?: readonly {
       readonly by: GamePerson;
-      readonly needs?: boolean;
       readonly start: PlayerStart;
     }[];
   }

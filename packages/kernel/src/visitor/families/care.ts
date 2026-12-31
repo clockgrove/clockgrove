@@ -12,6 +12,7 @@ import type { VisitorMap } from "../map.js";
 import { consentDenial } from "../owning.js";
 import { applyPlayerCare, caregiverSpace } from "../player-care.js";
 import { dressPlayer } from "../player-needs.js";
+import { playerProfile } from "../player-profile.js";
 
 declare module "../family.js" {
   interface VisitorFamilies {
@@ -60,6 +61,19 @@ export function decideBodyAction(
       return denied;
     if (action.kind === "observe") return { ok: true, state } as const;
     const target = localPlayer(state, actor, action.personaId);
+    const item = target && "bodies" in policy && playerProfile(policy, state, target)?.mendedBy;
+    if (
+      item &&
+      (!body ||
+        !heldAtBody(state, body, item) ||
+        isAsh(state, item) ||
+        usableCondition(state, findEntity(state.entities, item))?.consumed)
+    )
+      return {
+        ok: false,
+        code: "unusable",
+        reason: "You need to hold the treatment item for this body.",
+      } as const;
     return target ? applyPlayerCare(state, policy, actor, target, action.kind, cause) : denied;
   }
   if (!policy.playerNeeds || !body?.needs || body.needs.diedBy) return denied;
@@ -80,6 +94,9 @@ export function decideBodyAction(
       const key = eating ? "hunger" : "thirst";
       const needs = body.needs;
       if (
+        ("bodies" in policy &&
+          playerProfile(policy, state, actor)?.needs?.includes(eating ? "food" : "water") ===
+            false) ||
         !serving ||
         !needs[key] ||
         !thing ||

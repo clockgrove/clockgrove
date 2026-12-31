@@ -262,8 +262,8 @@ function session(
     ...(profiles && {
       bodies: [
         { id: "visitor" },
-        { id: "clock", needs: false, tiredness: false },
-        { id: "worker", tiredness: { limit: 4, restMs: 5000, easeOnEat: true } },
+        { id: "clock", needs: ["water"], mendedBy: "coat", tiredness: false },
+        { id: "worker", needs: ["food"], tiredness: { limit: 4, restMs: 5000, easeOnEat: true } },
       ],
     }),
     ...(battle && {
@@ -837,12 +837,17 @@ it("pauses only the assigned body's needs and uses each player's recovery interv
   const play = async (name: string, action: Record<string, string>) =>
     expect((await run(name, { action }, undefined, "visitor.commons")).status).toBe("committed");
   await play("sam", { kind: "game-start", game: "siege" });
-  expect(body("sam").needs).toBeUndefined();
+  expect(body("sam").needs?.health).toBe(10000);
+  expect((await run("sam", { kind: "injure", agree: ["harm"] })).status).toBe("committed");
+  expect(body("sam").needs?.injury).toBeDefined();
+  expect((await run("doc", { kind: "treat", personaId: "sam" })).status).toBe("refused");
+  expect((await run("pat", { kind: "treat", personaId: "sam" })).status).toBe("committed");
+  expect(body("sam").needs?.injury).toBeUndefined();
   await play("sam", { kind: "game-invite", gameId: "game-1", personaId: "pat" });
   await play("pat", { kind: "game-join", gameId: "game-1" });
   await advance(1333n);
-  expect(body("sam").needs).toBeUndefined();
-  expect(body("pat").needs?.hunger).toBe(6);
+  expect(body("sam").needs).toMatchObject({ hunger: 0, thirst: 6 });
+  expect(body("pat").needs).toMatchObject({ hunger: 6, thirst: 0 });
   expect((await run("pat", { kind: "eat", objectId: "food" })).status).toBe("committed");
   expect(body("pat").tiredUntil).toBe(15000n);
   await advance(2000n);

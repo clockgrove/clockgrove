@@ -434,7 +434,8 @@ const look = fields({
   abilities: maybe(
     fields({
       body: string,
-      needs: flag,
+      needs: list(string),
+      mendedBy: maybe(string),
       hands: maybe(integer),
       strength: maybe(string),
       reach: maybe(string),

@@ -18,7 +18,6 @@ import {
   perceiveVisitorSpeech,
   placeBody,
   playerMap,
-  playerProfile,
   settleHarm,
   type VisitorSenses,
   visitorInventory,
@@ -435,9 +434,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
         ),
         ...(forbidden.length && { forbiddenHolds: forbidden }),
         ...(water?.changes.length && { waterHarm: { changes: water.changes, criticalHealth } }),
-        ...(transition.kind === "joined" &&
-          act.policy.playerNeeds &&
-          playerProfile(act.policy, state, act)?.needs !== false && { playerNeeds: true }),
+        ...(transition.kind === "joined" && act.policy.playerNeeds && { playerNeeds: true }),
         ...((last || ended || namingNewVisitor) && {
           from: encodeCanonicalNode({
             ...(name && { playerName: name }),
