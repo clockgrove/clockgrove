@@ -103,7 +103,7 @@ it.each(["here", "later", "quiet", "dark"])("warns the other player (%s)", async
       expect(await heard()).toEqual([]);
       await act("back", bo, "south");
     }
-    const warning = "Keeper calls out. “Ada took the hammer. Watch them.”";
+    const warning = "Keeper calls out. “Ada took Hammer. Watch them.”";
     await act("again", bo, { text: "Oh." }, "visitor.say");
     await act("more", ada, { text: "What?" }, "visitor.say");
     expect(await heard()).toEqual(mode === "here" || mode === "later" ? [warning] : []);
