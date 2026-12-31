@@ -54,6 +54,7 @@ import {
   type ResourceState,
   resourceSchema,
 } from "./components/catalog/index.js";
+import { validateDeliveriesAt } from "./deliveries.js";
 import { settleArrivals } from "./ecology/ecology.js";
 import {
   changesFrom,
@@ -985,7 +986,7 @@ function requireNoPayload(event: WorldEvent): void {
 }
 
 /**
- * Replay a clock advance, including any votes it closes, from the world header alone.
+ * Replay a clock advance from the world header, closing votes and checking pending deadlines.
  */
 export function advanceWorldClock(
   state: Pick<
@@ -996,6 +997,7 @@ export function advanceWorldClock(
     | "partitionId"
     | "revision"
     | "simulationTime"
+    | "deliveries"
     | "promises"
     | "orders"
     | "commons"
@@ -1004,6 +1006,7 @@ export function advanceWorldClock(
 ): Pick<WorldState, "revision" | "simulationTime" | "commons"> {
   const advanced = advancedBy(state, event);
   requireNoPayload(event);
+  if (state.deliveries) validateDeliveriesAt(state.deliveries, advanced.simulationTime);
   validatePromisesAt(state.promises ?? [], advanced.simulationTime);
   validateOrdersAt(state.orders ?? [], advanced.simulationTime);
   return advanced;

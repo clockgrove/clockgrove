@@ -740,6 +740,16 @@ const look = fields({
       }),
     ),
   ),
+  stallFee: maybe(
+    fields({
+      amount: integer,
+      money: string,
+      paid: flag,
+      durationMs: maybe(integer),
+      until: maybe(string),
+      notice: maybe(string),
+    }),
+  ),
   stalls: maybe(list(fields(stock))),
   actions: maybe(list(fields({ kind: string }))),
   residents: maybe(

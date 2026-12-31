@@ -1019,6 +1019,7 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "shop.paid",
   "trade.offered",
   "trade.settled",
+  "delivery.due",
   "trade.lapsed",
   "trade.declined",
   "trade.withdrawn",

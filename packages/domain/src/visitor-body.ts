@@ -55,6 +55,9 @@ export interface VisitorCrossing {
  * may show it.
  */
 export interface VisitorBody extends VisitorIdentity {
+  /** Once-only payment travels with the person. Timed postings belong to this place. */
+  readonly stallPaidOnce?: true;
+  readonly stallTerm?: { readonly until: bigint; readonly posted: boolean };
   /** Chosen on first join, local to this world. */
   readonly playerName?: string;
   readonly activity?: {
@@ -373,6 +376,8 @@ const visitorBodySchema = z.strictObject({
       counts: z.array(z.strictObject({ act: id, count: z.int().positive() })),
     })
     .optional(),
+  stallPaidOnce: z.literal(true).optional(),
+  stallTerm: z.strictObject({ until: z.bigint().positive(), posted: z.boolean() }).optional(),
   coverId: id.optional(),
   steppedOut: z
     .strictObject({

@@ -1,8 +1,14 @@
 // test-tier: 1
 // test-reason: Starts an environment world for replay.
 // test-seconds: 1
-// test-claim: Sleeping through two votes closes each once in deadline order and replays both decisions.
-import { applyCommonsFact, createWorldState, replayWorldEvents } from "@clockgrove/domain";
+// test-claim: A sleeping world handles a delivery before a tied vote, closes both votes once and replays the decisions.
+import type { SimTimeMs, WorldPersonaId } from "@clockgrove/contracts";
+import {
+  applyCommonsFact,
+  createWorldState,
+  offerDelivery,
+  replayWorldEvents,
+} from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { LiveWorld } from "../src/index.js";
 import { environmentWorld, GOLDEN_SPEC, runChain } from "./environment.scenario.js";
@@ -32,8 +38,24 @@ it("closes votes in deadline order while the world sleeps", async () => {
     closesAt: "500",
     needed: 1,
   });
-  const state = createWorldState({ ...world.state, commons });
+  const debtor = { kind: "persona", personaId: "ada" as WorldPersonaId } as const;
+  const deliveries = offerDelivery(
+    [],
+    {
+      deliveryId: "water",
+      debtor,
+      creditor: { kind: "persona", personaId: "bo" as WorldPersonaId },
+      give: { kind: "water", quantity: 1 },
+      deadline: 500n as SimTimeMs,
+    },
+    debtor,
+    world.state.simulationTime,
+  )!;
+  const state = createWorldState({ ...world.state, commons, deliveries });
   const run = runChain({ ...world, state }, "sleep", 2000n);
+  expect(
+    run.events.filter((event) => event.simulationTime === 500n).map((event) => event.type),
+  ).toEqual(["delivery.due", "time.advanced"]);
   const clocks = run.events.filter((event) => event.type === "time.advanced");
   expect(clocks.map((event) => event.simulationTime)).toEqual([500n, 1500n]);
   const live = LiveWorld.from(state);
