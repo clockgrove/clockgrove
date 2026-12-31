@@ -339,7 +339,7 @@ export class AutonomousScenarioDriver implements ScenarioKernelDriver {
               },
       };
       let result = ACTOR_PROPOSALS.has(command.type)
-        ? await this.propose(command)
+        ? await this.propose(command, liveRevision)
         : await this.owner.submit(submitted);
       // Catch-up (an environment boundary) changed the state under a live expectation: the client
       // re-reads the revision and sends the same command again.
@@ -371,8 +371,10 @@ export class AutonomousScenarioDriver implements ScenarioKernelDriver {
     return true;
   }
   /** The answer to an actor's proposal, less its conversation's random ID, which its command ID holds. */
-  private async propose(command: WorldCommand) {
-    const { status, body } = await actorProposal(this.owner, this.actorSessions, command);
+  private async propose(command: WorldCommand, liveRevision: boolean) {
+    const { status, body } = await actorProposal(this.owner, this.actorSessions, command, {
+      retryAfterCatchUp: liveRevision,
+    });
     return { status, body: { ...(body as object), commandId: command.commandId } };
   }
   async restart(): Promise<void> {

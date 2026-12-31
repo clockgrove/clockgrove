@@ -98,6 +98,7 @@ export async function actorProposal(
   owner: NativeWorldOwner,
   sessions: Map<string, string>,
   command: CommandEnvelope<string, unknown>,
+  { retryAfterCatchUp = false } = {},
 ): Promise<NativeResponse> {
   const actor = command.attribution.effectiveActorId;
   const post = (path: string, fields: object) =>
@@ -119,15 +120,26 @@ export async function actorProposal(
     sessions.set(actor, sessionId);
   }
   const { schemaVersion: _version, ...fields } = command.payload as Rec;
-  const result = await post("/v1/runtime/talk", {
-    sessionId,
-    messageId: command.commandId,
-    text: `fixture:use world.command ${JSON.stringify({ type: command.type, ...fields })}`,
-  });
+  const talk = (messageId: string) =>
+    post("/v1/runtime/talk", {
+      sessionId,
+      messageId,
+      text: `fixture:use world.command ${JSON.stringify({ type: command.type, ...fields })}`,
+    });
+  let result = await talk(command.commandId);
   if (result.status !== 200) return result;
-  const proposal = decodeTalkReceipt(result.body).command;
+  let proposal = decodeTalkReceipt(result.body).command;
+  // Like a direct live command, allow one re-read after autonomous catch-up. Reusing the
+  // message ID would replay the refusal instead of perceiving the new revision.
+  if (retryAfterCatchUp && proposal?.commandId === null && proposal.code === "revision_conflict") {
+    result = await talk(`${command.commandId}:after-catch-up`);
+    if (result.status !== 200) return result;
+    proposal = decodeTalkReceipt(result.body).command;
+  }
   if (proposal === undefined || proposal.commandId === null)
-    throw new Error(`${command.type} never reached the native world validator`);
+    throw new Error(
+      `${command.type} never reached the native world validator: ${proposal?.code ?? "no proposal"}`,
+    );
   return { status: proposal.status === "committed" ? 200 : 409, body: proposal };
 }
 
