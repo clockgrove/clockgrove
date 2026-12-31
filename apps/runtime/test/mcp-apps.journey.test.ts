@@ -207,7 +207,7 @@ it("serves the app a world names, with the access its owner allows, as the playe
   expect(contents).toEqual([{ uri: URI, mimeType, text: html, _meta: { ui } }]);
 
   // Entry 5: but for the link on `play_look`, the list is what main served, words and order included.
-  const golden = (await guestSurfaceGolden(["undoing"])).current["tools/list"];
+  const golden = (await guestSurfaceGolden(["deliveries", "undoing"])).current["tools/list"];
   const link = { ui: { resourceUri: URI }, "ui/resourceUri": URI };
   expect(raw["tools/list"]!.tools).toEqual(
     (golden.tools as { name: string }[]).map((tool) =>
