@@ -1,5 +1,10 @@
 import { ContractDecodeError, type SpaceId } from "@clockgrove/contracts";
-import { applyWorldCommonsFact, type CommonsFact, spaceOccupied } from "@clockgrove/domain";
+import {
+  applyWorldCommonsFact,
+  type CommonsFact,
+  spaceOccupied,
+  visitorKey,
+} from "@clockgrove/domain";
 import {
   type CommonsAction,
   decideCommons,
@@ -71,8 +76,17 @@ const COMMONS_FACT_FIELDS: Readonly<Record<CommonsFact["action"], readonly strin
   access: ["spaceId", "entry", "admitted"],
   make: ["objectId", "recipeId", "spaceId", "name", "description", "consumed"],
   name: ["objectId", "name", "description", "descriptionBy"],
-  propose: ["proposalId", "settingId", "optionId"],
-  vote: ["proposalId", "choice", "outcome", "settingId", "optionId"],
+  propose: [
+    "at",
+    "electorate",
+    "needed",
+    "closesAt",
+    "cooldownMs",
+    "proposalId",
+    "settingId",
+    "optionId",
+  ],
+  vote: ["at", "proposalId", "choice", "outcome", "settingId", "optionId"],
 };
 
 const COMMONS_CHOICES: readonly unknown[] = ["yes", "no"];
@@ -91,22 +105,24 @@ function commonsFact(record: unknown): CommonsFact | undefined {
     termed(record) &&
     (!tends || record.tends === true) &&
     fields.every((field) =>
-      field === "admitted"
-        ? isStringArray(record[field])
-        : field === "consumed"
-          ? Array.isArray(record[field]) &&
-            (record[field] as unknown[]).every(
-              (entry) =>
-                entry !== null &&
-                typeof entry === "object" &&
-                Object.keys(entry).length === 2 &&
-                typeof (entry as { material?: unknown }).material === "string" &&
-                Number.isSafeInteger((entry as { quantity?: unknown }).quantity),
-            )
-          : typeof record[field] === "string" &&
-            (field !== "standing" || COMMONS_STANDINGS.includes(record[field])) &&
-            (field !== "choice" || COMMONS_CHOICES.includes(record[field])) &&
-            (field !== "outcome" || COMMONS_OUTCOMES.includes(record[field])),
+      field === "needed" || field === "cooldownMs"
+        ? Number.isSafeInteger(record[field])
+        : field === "admitted" || field === "electorate"
+          ? isStringArray(record[field])
+          : field === "consumed"
+            ? Array.isArray(record[field]) &&
+              (record[field] as unknown[]).every(
+                (entry) =>
+                  entry !== null &&
+                  typeof entry === "object" &&
+                  Object.keys(entry).length === 2 &&
+                  typeof (entry as { material?: unknown }).material === "string" &&
+                  Number.isSafeInteger((entry as { quantity?: unknown }).quantity),
+              )
+            : typeof record[field] === "string" &&
+              (field !== "standing" || COMMONS_STANDINGS.includes(record[field])) &&
+              (field !== "choice" || COMMONS_CHOICES.includes(record[field])) &&
+              (field !== "outcome" || COMMONS_OUTCOMES.includes(record[field])),
     )
   )
     return record as unknown as CommonsFact;
@@ -125,7 +141,14 @@ export const commonsFamily: VisitorFamily<"commons"> = {
     const rules = policy.commons;
     if (!rules) return [];
     const roles = act.request.authorityDecision.inputs.roles.map(String);
-    const actor = { personaId, roles, spaceId, ...(state.games && { games: state.games }) };
+    const actor = {
+      personaId,
+      roles,
+      spaceId,
+      now: state.simulationTime,
+      visitors: state.visitors ?? [],
+      ...(state.games && { games: state.games }),
+    };
     const open = (
       action: CommonsAction & Readonly<Record<string, string>>,
       says: string,
@@ -307,6 +330,8 @@ export const commonsFamily: VisitorFamily<"commons"> = {
   reads({ payload }, place) {
     const { kind, spaceId } = payload.action as Readonly<Record<string, unknown>>;
     if (kind === "exclude" || kind === "unexclude") return undefined;
+    // The electorate includes eligible people in every room.
+    if (kind === "propose") return undefined;
     return kind === "release" && typeof spaceId === "string"
       ? { spaces: roomMatches(place, spaceId).map((room) => room.id as SpaceId) }
       : {};
@@ -333,7 +358,22 @@ export const commonsFamily: VisitorFamily<"commons"> = {
     const decision = decideCommons(
       policy,
       state.commons,
-      { personaId, roles, spaceId, targetPositions, ...(state.games && { games: state.games }) },
+      {
+        personaId,
+        roles,
+        spaceId,
+        targetPositions,
+        now: state.simulationTime,
+        visitors:
+          commons.kind === "propose" && act.locked.visitorRoles
+            ? (state.visitors ?? []).map((body) => ({
+                personaId: body.personaId,
+                activity: body.activity,
+                roles: act.locked.visitorRoles?.[visitorKey(body)] ?? [],
+              }))
+            : (state.visitors ?? []),
+        ...(state.games && { games: state.games }),
+      },
       commons,
       (id) => spaceOccupied(state, id),
     );

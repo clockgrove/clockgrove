@@ -337,7 +337,7 @@ it("names every fault within one entry of the policy's other lists", async () =>
           closedReason: "",
         },
       ],
-      quorum: 1,
+      quorum: 0,
       claims: { standing: "falls", lapse: { afterMs: 1, warnMs: 2, tending: ["sing"] } },
     };
     v.entities[1].media = { kind: "film", description: "", file: "../a", needsLight: 1 };

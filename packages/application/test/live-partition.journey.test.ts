@@ -1,7 +1,7 @@
 // test-tier: 0
 // test-seconds: 6
 // test-claim: an act on a partition its owner keeps live gives what the same act gives on the decoded partition, and a refused or thrown one leaves the live world as it was; so does a visitor's act between them, a strike that marks a thing included, whichever of them opens the world; an act on a place with sounds and shelters puts no whole state together, nor does a visitor's, nor an act that may not touch what a visitor holds, however many things are elsewhere
-import { createWorldState, parseSpatialRegion } from "@clockgrove/domain";
+import { applyCommonsFact, createWorldState, parseSpatialRegion } from "@clockgrove/domain";
 import {
   observeWholeWorldChecks,
   serializeNamedRandomState,
@@ -267,6 +267,37 @@ it("steps a visitor's act on what live acts left, and stores no clock it only pa
     document = decodePartitionState(decoded!);
     expect(encodePartitionState(live.document)).toEqual(decoded);
   }
+});
+
+it("holds earned-time commands for a ballot closing in an otherwise quiet interval", async () => {
+  const advanced = await step("prepare", advance(2n), {
+    state: birth,
+    schedules: base.schedules,
+    randomState: serializeNamedRandomState(base.randomState),
+  });
+  const document = decodePartitionState(advanced.state!);
+  const at = document.state.simulationTime;
+  const commons = applyCommonsFact(undefined, {
+    action: "propose",
+    at: String(at),
+    proposalId: "proposal-1",
+    settingId: "course",
+    optionId: "east",
+    personaId: "ada",
+    electorate: ["ada", "bo", "cy"],
+    needed: 1,
+    cooldownMs: 5000,
+    closesAt: String(at + 500n),
+  });
+  const open = { ...document, state: createWorldState({ ...document.state, commons }) };
+  const live = new LivePartition(open);
+  expect((await step("before", say("Ready?", 499n), open)).outcome).toBe("committed");
+  await expect(step("at-close", say("Now", 500n), open)).rejects.toThrow("work is pending");
+  await expect(step("after", say("Later", 1000n), live.document, live)).rejects.toThrow(
+    "work is pending",
+  );
+  live.settle(false);
+  expect(live.head.simulationTime).toBe(at);
 });
 
 const uses = { targetUses: ["strike"], visitorUses: ["strike"], toolUses: ["strike"] };

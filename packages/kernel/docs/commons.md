@@ -96,9 +96,14 @@ maker may rename an object with `name`.
 
 `propose` opens `proposal-<n>` for a setting option that is different from the current one, which is
 the voted option or else `initial`. A setting can have only one open proposal at a time. The proposer
-counts as a yes vote. Each resident may vote once. A proposal passes when yes votes reach `quorum` and
-outnumber no votes. It fails when no votes reach `quorum` and are at least as many as yes votes.
-Otherwise it stays open. When a proposal passes, its option becomes the setting's current option.
+counts as a yes vote. Freeze the qualifying personas and required yes count at opening. A person who
+qualifies later can vote on the next proposal. A vote passes if yes reaches the count and beats no.
+Decide at the deadline, or sooner if unanimous remaining votes cannot change the outcome. A decision
+starts any cooldown on the setting. Clock advancement visits each deadline in order, including during
+catch-up. The same clock event settles the same proposals on replay.
+
+Roles still apply. Check the current setting's terms for claiming, building and proposing. Count a
+built room against each holder on building, claiming and sharing. An owner may always release a share.
 Looks show each setting's id, name, selected option id and label. Resident decisions read the
 current names and labels in their bounded context. Only `hours` settings affect entry.
 
@@ -135,7 +140,7 @@ and rejects a revision gap or an earlier time.
 `visitor.join`, `visitor.move`, the visitor look and the scene feed read `commonsVisitorMap` at
 the visitor's anchor. The look lists the made objects in its space as
 `made: [{ id, name, description }]` and the open proposals as
-`proposals: [{ id, settingId, optionId, yes, no }]`, and the visitor's own spaces under a lapse rule
+`proposals: [{ id, settingId, optionId, yes, no, closesAt, needed, eligible, reason? }]`, and the visitor's own spaces under a lapse rule
 as `claims: [{ spaceId, name, lapsesAt, notice? }]`, `notice` from the warning on. [Guests](../../../docs/world-and-play.md#player) use the MCP tool `play_act`
 ([MCP](../../../docs/protocols/mcp/play/play_act.md)).
 

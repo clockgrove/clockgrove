@@ -329,7 +329,7 @@ function liftingAct({ type, payload }: Acting): "carry" | "ask" | "accept" | und
 /**
  * The visitors other than whoever acts whose roles `command` reads: every body of each persona that
  * goes along when what several bear is taken through a way, whoever of them leads, and of each that
- * agreed before to a lift which one more to agree sends up.
+ * agreed before to a lift which one more to agree sends up. A proposal reads the full electorate.
  */
 export function visitorsJudged(
   command: Pick<JournalExecuteRequest["command"], "type" | "payload" | "attribution">,
@@ -346,6 +346,8 @@ export function visitorsJudged(
   )?.action;
   if (action?.kind === "exclude" && typeof action.personaId === "string")
     return namedPlayers(visitors, action.personaId).filter((body) => body.spaceId);
+  // Snapshot current membership roles together under the same lock as the proposal.
+  if (command.type === "visitor.commons" && action?.kind === "propose") return visitors.all();
   if (action?.kind === "accept-hold") {
     const hold = holds.find((h) => h.id === action.holdId);
     return hold

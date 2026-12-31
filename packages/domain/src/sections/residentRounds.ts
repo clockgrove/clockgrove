@@ -1,6 +1,7 @@
 import type { ObjectId, SimTimeMs, SpaceId } from "@clockgrove/contracts";
 import { z } from "zod";
 import { DomainValidationError } from "../actor-process.js";
+import { deliverObject } from "../deliveries.js";
 import { placedMaterials } from "../elements.js";
 import { declare } from "../events/declaration.js";
 import { bracesAfter } from "../fastenings.js";
@@ -29,6 +30,8 @@ export function isResidentContact(event: WorldEvent): boolean {
 export interface ResidentRoundCursor {
   readonly actorId: ObjectId;
   readonly index: number;
+  readonly steppedAt?: SimTimeMs;
+  readonly rejoining?: true;
   readonly completedLap?: true;
   /** Retry cadence without a due job keeping the place awake. */
   readonly retryAt?: SimTimeMs;
@@ -100,6 +103,8 @@ const cursors = z
       completedLap: z.literal(true).optional(),
       waitForPlaceId: z.string().min(1).optional(),
       retryAt: z.bigint().min(0n).max(SPATIAL_MAX_TIME).optional(),
+      rejoining: z.literal(true).optional(),
+      steppedAt: z.bigint().min(0n).max(SPATIAL_MAX_TIME).optional(),
       index: z.number().int().nonnegative(),
       nextAt: z.bigint().min(0n).max(SPATIAL_MAX_TIME).nullable(),
     }),
@@ -184,7 +189,10 @@ export const residentRoundsSection: WorldSection<"residentRounds"> = {
     );
     const after = fitted.elements ? placedMaterials(fitted, moving, holderKey(carrier)) : fitted;
     return event.type === "resident.gave"
-      ? event.payload.passes.reduce(applyOwnershipPass, after)
+      ? event.payload.passes.reduce(
+          applyOwnershipPass,
+          deliverObject(after, characterHolder(actorId), carrier, objectId),
+        )
       : event.payload.damage
         ? replayPhysicalDamage(state, after, event.payload.damage)
         : after;

@@ -18,6 +18,16 @@ export const COMMONS_TENDING = ["access", "build", "describe", "keep", "make", "
 export type CommonsTending = (typeof COMMONS_TENDING)[number];
 export type CommonsStanding = "stays" | "clears";
 
+export interface CommonsTerms {
+  readonly action: "claim" | "build" | "vote";
+  readonly when?: { readonly settingId: string; readonly optionId: string };
+  readonly days?: number;
+  readonly signedIn?: boolean;
+  readonly withinMs?: number;
+  readonly acts?: { readonly names: readonly string[]; readonly count: number };
+  readonly maxRooms?: number;
+}
+
 export interface CommonsPolicy {
   readonly builderRoles: readonly string[];
   readonly residentRoles: readonly string[];
@@ -59,7 +69,10 @@ export interface CommonsPolicy {
         }[];
       }
   ))[];
-  readonly quorum: number;
+  readonly quorum: number | { readonly share: number; readonly outOf: number };
+  readonly terms?: readonly CommonsTerms[];
+  readonly votingMs?: number;
+  readonly cooldownMs?: number;
   /** What becomes of a built room when its claim ends, and when an untended claim lapses. */
   readonly claims?: ClaimRule<CommonsStanding, CommonsTending>;
 }
@@ -112,7 +125,14 @@ export interface CommonsObject {
   readonly consumed: readonly CommonsMaterialQuantity[];
 }
 
-export interface CommonsProposal {
+interface Ballot {
+  readonly electorate: readonly string[];
+  readonly needed: number;
+  readonly closesAt: string;
+  readonly cooldownMs: number;
+}
+
+export interface CommonsProposal extends Ballot {
   readonly proposalId: string;
   readonly settingId: string;
   readonly optionId: string;
@@ -133,6 +153,7 @@ export interface CommonsState {
   readonly proposals: readonly CommonsProposal[];
   readonly made: number;
   readonly proposed: number;
+  readonly cooldowns?: readonly { readonly settingId: string; readonly until: string }[];
   /** Lots a room has cleared from, where someone may stand who never came in by the next room. */
   readonly cleared?: readonly string[];
 }
@@ -215,15 +236,19 @@ type CommonsAct =
       descriptionBy?: string;
       description: string;
     }>
-  | Readonly<{
-      action: "propose";
-      personaId: string;
-      proposalId: string;
-      settingId: string;
-      optionId: string;
-    }>
+  | Readonly<
+      Ballot & {
+        action: "propose";
+        at: string;
+        personaId: string;
+        proposalId: string;
+        settingId: string;
+        optionId: string;
+      }
+    >
   | Readonly<{
       action: "vote";
+      at: string;
       personaId: string;
       proposalId: string;
       choice: "yes" | "no";
@@ -262,6 +287,13 @@ const quantities = sortedBy(
   (value) => value.material,
 );
 const inputs = quantities.refine((values) => values.length > 0, "must not be empty");
+const time = z.string().regex(/^(0|[1-9][0-9]*)$/u);
+const ballot = z.object({
+  electorate: idList(1),
+  needed: count.min(1),
+  closesAt: time,
+  cooldownMs: count,
+});
 const commonsSchema = z
   .strictObject({
     owners: sortedBy(
@@ -306,6 +338,7 @@ const commonsSchema = z
         proposalId: id,
         settingId: id,
         optionId: id,
+        ...ballot.shape,
         proposerId: id,
         yes: ids,
         no: ids,
@@ -314,6 +347,10 @@ const commonsSchema = z
     ),
     made: count,
     proposed: count,
+    cooldowns: sortedBy(
+      z.strictObject({ settingId: id, until: time }),
+      (entry) => entry.settingId,
+    ).optional(),
     cleared: idList(1).optional(),
   })
   .refine(
@@ -350,6 +387,7 @@ export function isInitialCommons(state: CommonsState): boolean {
     !state.consumed.length &&
     !state.objects.length &&
     !state.proposals.length &&
+    !state.cooldowns?.length &&
     state.made === 0 &&
     state.proposed === 0
   );
@@ -651,6 +689,14 @@ function next(commons: CommonsState, fact: CommonsFact): CommonsState {
     case "propose": {
       if (fact.proposalId !== `proposal-${commons.proposed + 1}`)
         refuse("proposalId", "not the next proposal id");
+      if (
+        !ballot.safeParse(fact).success ||
+        !fact.electorate.includes(fact.personaId) ||
+        !time.safeParse(fact.at).success ||
+        BigInt(fact.at) >= BigInt(fact.closesAt) ||
+        commons.proposals.some((p) => p.settingId === fact.settingId)
+      )
+        refuse("proposalId", "invalid opening ballot");
       const raised: CommonsProposal = {
         proposalId: fact.proposalId,
         settingId: fact.settingId,
@@ -658,12 +704,12 @@ function next(commons: CommonsState, fact: CommonsFact): CommonsState {
         proposerId: fact.personaId,
         yes: [fact.personaId],
         no: [],
+        electorate: fact.electorate,
+        needed: fact.needed,
+        closesAt: fact.closesAt,
+        cooldownMs: fact.cooldownMs,
       };
-      return {
-        ...commons,
-        proposed: commons.proposed + 1,
-        proposals: upsert(commons.proposals, raised, (entry) => entry.proposalId),
-      };
+      return settle({ ...commons, proposed: commons.proposed + 1 }, raised, BigInt(fact.at));
     }
     case "vote": {
       const current =
@@ -671,36 +717,64 @@ function next(commons: CommonsState, fact: CommonsFact): CommonsState {
         refuse("proposalId", "unknown proposal");
       if (current.settingId !== fact.settingId || current.optionId !== fact.optionId)
         refuse("settingId", "does not match the proposal");
-      if (current.yes.includes(fact.personaId) || current.no.includes(fact.personaId))
-        refuse("personaId", "already voted");
+      if (
+        !current.electorate.includes(fact.personaId) ||
+        current.yes.includes(fact.personaId) ||
+        current.no.includes(fact.personaId)
+      )
+        refuse("personaId", "ineligible or already voted");
       if (fact.choice !== "yes" && fact.choice !== "no") refuse("choice", "not yes or no");
-      if (fact.outcome !== "open" && fact.outcome !== "passed" && fact.outcome !== "failed")
-        refuse("outcome", "not open, passed or failed");
-      if (fact.outcome === "open") {
-        const voted = {
-          ...current,
-          [fact.choice]: sortedUnion(current[fact.choice], fact.personaId),
-        };
-        return {
-          ...commons,
-          proposals: upsert(commons.proposals, voted, (entry) => entry.proposalId),
-        };
-      }
-      const proposals = commons.proposals.filter((entry) => entry !== current);
-      if (fact.outcome === "failed") return { ...commons, proposals };
-      return {
-        ...commons,
-        proposals,
-        settings: upsert(
-          commons.settings,
-          { settingId: fact.settingId, optionId: fact.optionId },
-          (entry) => entry.settingId,
-        ),
+      if (!time.safeParse(fact.at).success || BigInt(fact.at) >= BigInt(current.closesAt))
+        refuse("at", "invalid vote time");
+      const voted = {
+        ...current,
+        [fact.choice]: sortedUnion(current[fact.choice], fact.personaId),
       };
+      if (fact.outcome !== commonsOutcome(voted, voted.yes.length, voted.no.length))
+        refuse("outcome", "incorrect vote outcome");
+      return settle(commons, voted, BigInt(fact.at));
     }
     default:
       return refuse("action", "unknown commons fact");
   }
+}
+
+/** Before the deadline even unanimous remaining votes must leave the result unchanged. */
+export function commonsOutcome(proposal: Ballot, yes: number, no: number, closed = false) {
+  const left = closed ? 0 : proposal.electorate.length - yes - no;
+  if (yes >= proposal.needed && yes > no + left) return "passed";
+  if (yes + left < proposal.needed || yes + left <= no) return "failed";
+  return "open";
+}
+
+function settle(commons: CommonsState, proposal: CommonsProposal, at: bigint): CommonsState {
+  const { settingId, optionId, yes, no, cooldownMs } = proposal;
+  const outcome = commonsOutcome(proposal, yes.length, no.length, at >= BigInt(proposal.closesAt));
+  if (outcome === "open")
+    return { ...commons, proposals: upsert(commons.proposals, proposal, (p) => p.proposalId) };
+  return {
+    ...commons,
+    proposals: commons.proposals.filter((p) => p.proposalId !== proposal.proposalId),
+    ...(outcome === "passed" && {
+      settings: upsert(commons.settings, { settingId, optionId }, (s) => s.settingId),
+    }),
+    ...(cooldownMs > 0 && {
+      cooldowns: upsert(
+        commons.cooldowns ?? [],
+        { settingId, until: String(at + BigInt(cooldownMs)) },
+        (s) => s.settingId,
+      ),
+    }),
+  };
+}
+
+export function closeCommonsProposals(commons: CommonsState, at: bigint): CommonsState {
+  let result = commons;
+  for (const proposal of commons.proposals) {
+    const deadline = BigInt(proposal.closesAt);
+    if (deadline <= at) result = settle(result, proposal, deadline);
+  }
+  return result === commons ? commons : deepFreeze(result);
 }
 
 /**

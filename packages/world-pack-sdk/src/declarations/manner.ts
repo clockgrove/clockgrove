@@ -1,3 +1,4 @@
+import { COMMONS_MAX_OWNERS } from "@clockgrove/domain";
 import type { EntityReading, PolicyReading, VisitorDeclaration } from "../declaration.js";
 import {
   checkGroup,
@@ -159,7 +160,7 @@ function readDecline(value: unknown, path: string) {
 }
 
 function checkManners({ policy, path, entityIds, spaceIds, report }: PolicyReading): void {
-  const homes = new Set<string>();
+  const homes = new Map<string, number>();
   const mobility = unreadIn(policy).get("mobility");
   const mobilityRead = mobility === undefined;
   const kinds = mobilityRead
@@ -170,7 +171,12 @@ function checkManners({ policy, path, entityIds, spaceIds, report }: PolicyReadi
     if (home !== undefined) {
       const at = path + ".entities[" + i + "].manner.home";
       if (!spaceIds.has(home)) report("INVALID_POLICY", at, "expected a visitor space");
-      else checkGroup(report, () => unique(home, at, homes));
+      else {
+        const count = (homes.get(home) ?? 0) + 1;
+        homes.set(home, count);
+        if (count > COMMONS_MAX_OWNERS)
+          report("INVALID_POLICY", at, `a home has at most ${COMMONS_MAX_OWNERS} residents`);
+      }
     }
     forEachEntry(manner?.trusts, ({ resident }, j) => {
       if (resident === id || !entityIds.has(resident))

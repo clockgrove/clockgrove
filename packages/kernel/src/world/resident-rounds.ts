@@ -6,6 +6,7 @@ import {
   passedAlong,
   type WorldEvent,
   type WorldState,
+  workResident,
 } from "@clockgrove/domain";
 import { isContradicted } from "../cognition/beliefs.js";
 import { createDeterministicIdSource } from "../deterministic-id.js";
@@ -472,11 +473,19 @@ export function roundStep(
   const result = attempt(context, state, map, round, due, schedules, mover);
   const blocked = !result && round.steps[index]?.kind === "go";
   if (blocked && due.retry) return { moves: [], actions, blocked };
-  const next = blocked || (result && "keepStep" in result && result.keepStep) ? index : index + 1;
+  const worker = workResident(context.input.pack.pack.policy, actorId);
+  const next =
+    (!result && worker) || blocked || (result && "keepStep" in result && result.keepStep)
+      ? index
+      : index + 1;
   const when = at + BigInt(round.intervalMs);
   if (result) actions.push(...result.actions);
   const cursor = {
     actorId,
+    ...(worker && {
+      steppedAt: at,
+      ...(result && "keepStep" in result && result.keepStep && { rejoining: true as const }),
+    }),
     ...(blocked && when <= MAX_TIME && { retryAt: when as SimTimeMs }),
     ...(result && "contact" in result && result.contact),
     index: next % round.steps.length,

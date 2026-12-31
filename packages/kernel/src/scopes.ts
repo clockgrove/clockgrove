@@ -270,9 +270,8 @@ export const timedScope: Scope = () => ({ timed: true });
 
 /**
  * Whether one of those who decide has a trace that lists the world's food, water and shelters. That
- * of a resident with a working day lists only what it perceives or has evidence of, and its work is
- * done where it stands: its plots, sources, vessels and store and the goods of whoever it trades with
- * are of use to it only in its own room, so one elsewhere is as good as none.
+ * of a resident lists only what it perceives or has evidence of. Work bindings are
+ * individual references, so choosing an errand need not materialize a distant room.
  */
 const soughtBy = (input: WorldKernelInput, deciders: readonly unknown[]): PlaceSeeds =>
   strings(deciders).some((id) => workResident(input.pack.pack.policy, id) === undefined)
@@ -562,6 +561,27 @@ export function commonSeeds(input: WorldKernelInput, seeds: PlaceSeeds): PlaceSe
   if (input.passages?.fastenings) seeds = { ...seeds, fastenings: input.passages.fastenings };
   const policy: WorldBehaviorPolicy = input.pack.pack.policy;
   const referenced = [...(seeds.referenced ?? [])];
+  const work = policy.utility?.work;
+  if (work && input.search && seeds.timed) {
+    for (const worker of work.residents)
+      referenced.push(
+        ...strings([
+          worker.restObjectId,
+          worker.storeObjectId,
+          ...(worker.supplyObjectIds ?? []),
+          ...(worker.sellerObjectIds ?? []),
+        ]),
+      );
+    for (const job of work.kinds)
+      if (job.act === "amount.make" || job.act === "resource.transfer")
+        referenced.push(...strings([job.targetObjectId]));
+    for (const listing of policy.shops?.listings ?? []) referenced.push(listing.stockId);
+    for (const entry of input.learnedCognition?.entries ?? [])
+      referenced.push(entry.targetObjectId);
+    for (const report of input.learnedCognition?.whereabouts ?? []) referenced.push(report.thingId);
+    for (const room of input.search.map.spaces)
+      for (const exit of room.exits) if (exit.requires) referenced.push(exit.requires.entityId);
+  }
   for (const room of input.passages?.spaces ?? input.search?.map.spaces ?? [])
     for (const when of room.darkWhen ?? []) if ("thing" in when) referenced.push(when.thing);
   // The queue is checked whole, so each thing a scheduled item names is read.

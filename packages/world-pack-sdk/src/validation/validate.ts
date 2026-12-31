@@ -2042,6 +2042,15 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
         "Living worlds read wins from games[].endings with result win and points from games[].score.points. Replace the old game objective.",
       );
   }
+  if (!behaviorPolicy?.environment?.dayLengthMs)
+    forEachEntry(visitorPolicy?.commons?.terms, (term, i) => {
+      if (term.days !== undefined)
+        conflicts.report(
+          "INVALID_POLICY",
+          `${visitorPolicyLoc}.commons.terms[${i}].days`,
+          "counting active days requires a world day",
+        );
+    });
   const actKinds =
     ports.visitorActKinds ??
     (ports.visitorActs && [

@@ -1,4 +1,4 @@
-# Tallowmere pack (`clockgrove.tallowmere@1.4.0`)
+# Tallowmere pack (`clockgrove.tallowmere@1.5.0`)
 
 ## Purpose
 
@@ -48,7 +48,8 @@ pack; the square is the only space with a region. The manifest lists no assets.
 - Setting `tallowmere.market-hours` on the Covered Market: `day` (06:00 to 18:00, initial) or
   `evening` (12:00 to 24:00), over a 24-hour day. Outside its hours the market refuses entry with
   its `closedReason`. Any resident may propose the other option; the proposer's vote counts as
-  yes, and a proposal passes at 2 yes votes that outnumber the no votes.
+  yes. Those eligible at proposal time have 24 world hours to vote. Two yes votes
+  and more yes than no pass the motion. It ends early if the remaining votes cannot change the result.
 
 ## Scenario
 

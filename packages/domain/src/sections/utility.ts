@@ -1,4 +1,5 @@
-import { decodeOpaqueId, type SimTimeMs } from "@clockgrove/contracts";
+import { decodeOpaqueId, type ObjectId, type SimTimeMs, type SpaceId } from "@clockgrove/contracts";
+import { z } from "zod";
 import type { ThingWant } from "../belief-acts.js";
 import { decimal, fail, integer, list, object, text, version } from "../decode.js";
 import { EnvironmentValidationError } from "../environment/environment.js";
@@ -24,10 +25,28 @@ declare module "../section.js" {
     utility: {
       policy: "utility";
       state: "scriptedCognition";
+      thing: "errand" | "workSites";
     };
   }
 }
 declare module "../world.js" {
+  interface WorldEntity {
+    /** Work in progress survives relocation and a change of immediate activity. */
+    readonly errand?: {
+      readonly kind: string;
+      readonly good?: string;
+      readonly quantity?: number;
+      readonly returnTo?: string;
+      readonly bought?: true;
+      readonly loadId?: string;
+    };
+    /** Last local observation of each relevant source. No remote stock counts. */
+    readonly workSites?: readonly {
+      readonly objectId: ObjectId;
+      readonly spaceId: SpaceId;
+      readonly emptyAt?: SimTimeMs;
+    }[];
+  }
   interface WorldBehaviorPolicy {
     /** Optional, versioned and allowed only with `wellbeing`; absent keeps the canonical encoding. */
     readonly utility?: UtilityPolicy;
@@ -38,8 +57,37 @@ declare module "../world.js" {
   }
 }
 
+const name = z.string().min(1);
+const errand = z
+  .strictObject({
+    kind: name,
+    loadId: name.optional(),
+    good: name.optional(),
+    quantity: z.number().int().positive().optional(),
+    returnTo: name.optional(),
+    bought: z.literal(true).optional(),
+  })
+  .refine(
+    (row) =>
+      (row.quantity === undefined) === (row.good === undefined) &&
+      (!row.bought || row.returnTo !== undefined),
+  );
+const sites = z
+  .array(
+    z.strictObject({
+      objectId: name,
+      spaceId: name,
+      emptyAt: z.bigint().min(0n).max(MAX_SIM_TIME).optional(),
+    }),
+  )
+  .refine((rows) => new Set(rows.map((row) => row.objectId)).size === rows.length);
+
 export const utilitySection: WorldSection<"utility"> = {
   id: "utility",
+  thing: {
+    errand: { check: (thing) => validateOwnedPart(thing.errand, errand.parse) },
+    workSites: { check: (thing) => validateOwnedPart(thing.workSites, sites.parse) },
+  },
   policy: {
     utility: {
       order: 150,

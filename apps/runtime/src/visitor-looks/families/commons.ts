@@ -1,6 +1,6 @@
 import { sentenceName } from "@clockgrove/contracts";
 import { commonsClaimsOf, commonsSettings } from "@clockgrove/domain";
-import { commonsVisitorMap, visitorRoomSight } from "@clockgrove/kernel";
+import { commonsVisitorMap, commonsVoteReason, visitorRoomSight } from "@clockgrove/kernel";
 import { lapseNotice } from "@clockgrove/simulator";
 import { livingLook } from "../../visitor-look.js";
 import { actsOf, type LookFamily } from "../family.js";
@@ -28,6 +28,10 @@ declare module "../family.js" {
       optionId: string;
       yes: number;
       no: number;
+      closesAt: string;
+      needed: number;
+      eligible: boolean;
+      reason?: string;
     }[];
   }
 }
@@ -120,19 +124,34 @@ export const commonsLookFamily: LookFamily<"commons"> = {
     },
     {
       order: 60,
-      show({ state, sight: { policy } }) {
+      show({ state, visitor, roles = [], sight: { policy } }) {
         const settings = commonsSettings(policy.commons, state.commons);
-        const proposals = policy.commons
-          ? (state.commons?.proposals ?? []).map(
-              ({ proposalId, settingId, optionId, yes, no }) => ({
-                id: proposalId,
-                settingId,
-                optionId,
-                yes: yes.length,
-                no: no.length,
-              }),
-            )
-          : [];
+        const proposals = (state.commons?.proposals ?? []).map((proposal) => {
+          const { proposalId, settingId, optionId, yes, no, closesAt, needed } = proposal;
+          const reason = commonsVoteReason(
+            policy.commons!,
+            state.commons!,
+            {
+              personaId: visitor.personaId,
+              roles,
+
+              now: state.simulationTime,
+              visitors: state.visitors ?? [],
+            },
+            proposal,
+          );
+          return {
+            id: proposalId,
+            settingId,
+            optionId,
+            yes: yes.length,
+            no: no.length,
+            closesAt,
+            needed,
+            eligible: !reason,
+            ...(reason && { reason }),
+          };
+        });
         return {
           ...(settings.length > 0 && { settings }),
           ...(proposals.length > 0 && { proposals }),
