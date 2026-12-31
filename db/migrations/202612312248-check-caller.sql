@@ -104,7 +104,10 @@ BEGIN
   END IF;
 
   IF person LIKE 'guest:%' AND activity IN ('play','private','list')
-      AND membership IS NOT NULL AND membership->>'banned_at' IS NULL THEN
+      -- Fork projections can authorize a read without a direct membership.
+      -- Admission still requires a live timeline for every guest.
+      AND coalesce(membership,physical,recorded,conversation) IS NOT NULL
+      AND membership->>'banned_at' IS NULL THEN
     private_entry := activity='private' OR (activity='list' AND NOT (membership->'grants' ? 'runtime:world-command'));
     -- Only the activity path is reachable. A capacity or claim refusal rolls
     -- back just the renewal, preserving any budget reserved by this statement.

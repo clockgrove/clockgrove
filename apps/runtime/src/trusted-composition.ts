@@ -312,7 +312,13 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
       requiredGrant,
       requestMetadata,
     );
-    if (facts?.refusal === "guest-signed-in" && requiredGrant !== "runtime:private-world-entry")
+    // A town guest with command access lists joined worlds under ordinary town admission.
+    const privateEntry =
+      requiredGrant === "runtime:private-world-entry" &&
+      !(
+        branchUse === "read" && authority.grants.some((grant) => grant === "runtime:world-command")
+      );
+    if (facts?.refusal === "guest-signed-in" && !privateEntry)
       throw new TokenRefusedError("guest-signed-in");
     if (facts?.refusal && facts.refusal !== "guest-signed-in")
       throw new AuthenticationRefusedError("guest place unavailable");
@@ -327,13 +333,7 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
       const destination = {
         ...identified.scope,
         activityOnly: true,
-        // A town-only guest lists joined worlds under ordinary town admission.
-        privateEntry:
-          requiredGrant === "runtime:private-world-entry" &&
-          !(
-            branchUse === "read" &&
-            authority.grants.some((grant) => grant === "runtime:world-command")
-          ),
+        privateEntry,
       };
       const place = await activity(authentication.issuer, tokenSubject, destination);
       if (place === "guest-signed-in") throw new TokenRefusedError(place);

@@ -38,7 +38,7 @@ it("attributes production membership authorization reads to the validated reques
         "utf8",
       ),
     );
-    const issuer = await createTestIssuer();
+    const issuer = await createTestIssuer("https://issuer.clockgrove.test/private-games");
     await truth(`UPDATE clockgrove_management.identity_links SET issuer = '${issuer.issuer}';
       UPDATE clockgrove.world_memberships SET grants = ARRAY['runtime:world-inspect','runtime:world-operate','runtime:world-observe'],
         privacy_ceiling = '{"version":1,"allowedCategories":["operator_evidence","public_scene"]}';
@@ -52,6 +52,15 @@ it("attributes production membership authorization reads to the validated reques
         persona_id,roles,grants,privacy_ceiling,now() FROM clockgrove.world_memberships;
       -- Only the physical cut is read. Omit the fork command and its authority decision.
       SET session_replication_role = replica;
+      INSERT INTO clockgrove_birth.pack_installations
+        (tenant_id,installation_id,case_id,world_id,pack_id,pack_version,content_hash,status)
+        VALUES ('tenant-runtime','installation','case','world-runtime','pack','1',repeat('a',64),'installed');
+      INSERT INTO clockgrove_birth.pack_artifact_resources
+        (tenant_id,pack_id,pack_version,resource_kind,resource_id,resource_version,path,sha256,content)
+        SELECT 'tenant-runtime','pack','1','policies','visitor',1,'visitor.json',encode(sha256(bytes),'hex'),bytes
+        FROM (SELECT convert_to('{"type":"clockgrove.visitor-policy","sharedGuests":true}', 'UTF8') AS bytes) policy;
+      SELECT clockgrove_management.admit_world_guest(
+        '${issuer.issuer}','guest','tenant-runtime','world-runtime','timeline-runtime');
       INSERT INTO clockgrove.fork_manifests (tenant_id,world_id,parent_timeline_id,branch_timeline_id,
         fork_request_id,command_id,schema_version,manifest,manifest_hash,barrier_pause_ms,barrier_snapshot,
         physical_members,principal_id,authority_decision_id)
@@ -178,11 +187,42 @@ it("attributes production membership authorization reads to the validated reques
             headers: { authorization: `Bearer ${token}` },
             body,
           });
-        const scopeBody = JSON.stringify({
+        const scope = {
           tenantId: "tenant-runtime",
           worldId: "world-runtime",
           timelineId: "timeline-runtime",
           spaceId: "space-runtime",
+        };
+        const scopeBody = JSON.stringify(scope);
+        const guestToken = await issuer.mint("guest");
+        const checkGuest = async (branch: boolean) => {
+          const target = branch ? "branch" : "private-worlds/list";
+          const req = new Request(`http://runtime.test/v1/runtime/${target}`, {
+            method: "POST",
+            headers: { authorization: `Bearer ${guestToken}` },
+            body: JSON.stringify({
+              ...scope,
+              commandId: "guest-read",
+              timelineId: branch ? "branch:runtime" : scope.timelineId,
+            }),
+          });
+          const identified = await authenticator.identifyWith(req, () => req.json());
+          return authenticator.authorize(
+            identified,
+            undefined,
+            branch ? "runtime:world-observe" : "runtime:private-world-entry",
+            "read",
+          );
+        };
+        await checkGuest(false);
+        await expect.soft(checkGuest(true)).rejects.toThrow("guest place unavailable");
+        await truth(`INSERT INTO clockgrove_management.guest_claims
+          (tenant_id,world_id,guest_id,account_id,pass_digest)
+          SELECT 'tenant-runtime','world-runtime',principal_id,'principal-runtime',repeat('a',64)
+          FROM clockgrove_management.identity_links WHERE subject='guest'`);
+        await expect(checkGuest(false)).rejects.toMatchObject({
+          name: "TokenRefusedError",
+          reason: "guest-signed-in",
         });
         // A connection ticket's identity, verified before the revocation below.
         const ticketIdentity = await authentication.provider.authenticate(token);
