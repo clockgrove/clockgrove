@@ -622,3 +622,54 @@ it("reports entry, play and shared tools, appends once, and isolates watcher and
   expect((await sql("SELECT clockgrove.expire_idle_worlds(20)")).trim()).toBe("1");
   expect(await textRows()).toBe("0");
 });
+
+it("records the referee refusal and rule even when the attempt committed", async ({
+  onTestFinished,
+}) => {
+  const { client, world, fixture } = await (await guestWorlds(onTestFinished))("rulings", true);
+  const play = new LivingWorldClient(client);
+  const joined = await play.join({});
+  if (!joined.ok) throw new Error(joined.reason);
+  const { token } = joined.value;
+  for (const words of ["Try again.", "Make it disappear."]) {
+    const result = await play.act(token, {
+      words,
+      report: {
+        reportId: crypto.randomUUID(),
+        tool: "try",
+        app: "reader",
+        version: "1",
+        modelCalls: [],
+      },
+    });
+    expect(result).toMatchObject({ value: { outcome: { status: "refused" } } });
+  }
+  const sql = truthOf(fixture as never);
+  expect(
+    await sql(`SELECT count(*) FROM clockgrove.command_receipts c JOIN clockgrove.journal_events e USING (tenant_id, command_id)
+    WHERE c.status='committed' AND e.event_type='visitor.referee' AND e.payload#>>'{outcome,code}'='unavailable'`),
+  ).toBe("1");
+  const response = await poster(world.origin)(
+    "/v1/runtime/model-calls/search",
+    { version: 1, ...world.scope, clientReports: {} },
+    world.owner.credential,
+  );
+  expect(await response.json()).toMatchObject({
+    clientReports: {
+      reports: [
+        {
+          act: "attempt",
+          outcome: "refused",
+          code: "unavailable",
+          rule: "Local movable object required",
+        },
+        {
+          act: "attempt",
+          outcome: "refused",
+          code: "referee-budget",
+          rule: "Referee spending cap",
+        },
+      ],
+    },
+  });
+});

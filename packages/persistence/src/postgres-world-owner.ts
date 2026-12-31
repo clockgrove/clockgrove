@@ -305,46 +305,11 @@ export class PostgreSqlWorldOwnerReader {
     { tenantId, worldId, timelineId }: RuntimeAuthorizationScope,
     commandId: string,
   ): Promise<TimelineClockPolicy | undefined> {
-    const { rows } = await withClientTransaction(this.client, { authorization }, () =>
-      this.client.query(
-        `SELECT change.payload -> 'clockPolicy' AS clock, change.command_id AS release
-           FROM clockgrove.journal_events AS asked
-           JOIN LATERAL (
-             SELECT event.payload, event.command_id, event.partition_sequence FROM clockgrove.journal_events AS event
-              WHERE event.tenant_id = asked.tenant_id AND event.timeline_id = asked.timeline_id
-                AND event.partition_id = asked.partition_id AND event.event_type = asked.event_type
-                AND event.partition_sequence >= asked.partition_sequence
-                AND NOT (event.payload -> 'clockPolicy' @> $6::jsonb)
-              ORDER BY event.partition_sequence LIMIT 2
-           ) AS change ON true
-          WHERE asked.tenant_id = $1 AND asked.world_id = $2 AND asked.timeline_id = $3
-            AND asked.command_id = $4 AND asked.event_type = $5
-          ORDER BY change.partition_sequence DESC`,
-        // Skip only clocks that still carry this exact outstanding request.
-        [
-          tenantId,
-          worldId,
-          timelineId,
-          commandId,
-          CLOCK_POLICY_CHANGED,
-          JSON.stringify(encodeCanonicalNode({ skip: [{ requestId: commandId }] })),
-        ],
+    return withClientTransaction(this.client, { authorization }, async () =>
+      (await waitClocks(this.client, { tenantId, worldId, timelineId }, [commandId])).get(
+        commandId,
       ),
     );
-    const clocks = [...rows].reverse().map((row) => {
-      const { clock, release } = record(row, "clock");
-      return { policy: decodeTimelineClockPolicy(decodeCanonicalNode(clock)), release };
-    });
-    const first = clocks[0];
-    if (
-      !first?.policy.wait ||
-      first.policy.wait.commandId !== first.release ||
-      (first.release !== commandId &&
-        !first.policy.reports?.some((report) => report.requestId === commandId))
-    )
-      return;
-    const next = clocks[1]?.policy;
-    return next?.wait?.commandId === first.release ? next : first.policy;
   }
 
   /** Points and game results earned while the wait's time passed, in journal order even after undo. */
@@ -355,69 +320,11 @@ export class PostgreSqlWorldOwnerReader {
     through: bigint,
     releasedBy = commandId,
   ) {
-    // The next player command may start at the same instant the wait ended.
-    // A clock command can emit events attributed to a player acting on standing orders.
-    const facts = await withClientTransaction(this.client, { authorization }, () =>
-      this.client.query(
-        `SELECT e.payload -> 'fact' AS fact, asked.attribution AS player
-           FROM clockgrove.journal_events asked
-           JOIN clockgrove.journal_events started
-             ON started.tenant_id = asked.tenant_id AND started.timeline_id = asked.timeline_id
-            AND started.partition_id = asked.partition_id AND started.command_id = $7
-            AND started.event_type = $5 AND started.partition_sequence >= asked.partition_sequence
-           LEFT JOIN LATERAL (
-             SELECT later.partition_sequence FROM clockgrove.journal_events later
-              WHERE later.tenant_id = asked.tenant_id AND later.timeline_id = asked.timeline_id
-                AND later.partition_id = asked.partition_id
-                AND later.partition_sequence > started.partition_sequence
-                AND later.command_id <> started.command_id
-                AND (later.simulation_time > $6 OR
-                     EXISTS (
-                       SELECT 1 FROM clockgrove.command_receipts receipt
-                        WHERE receipt.tenant_id = later.tenant_id AND receipt.command_id = later.command_id
-                          AND receipt.attribution ? 'worldMembershipId' AND receipt.attribution ? 'personaId'
-                     ))
-              ORDER BY later.partition_sequence LIMIT 1
-           ) AS boundary ON true
-           JOIN clockgrove.journal_events e
-             ON e.tenant_id = asked.tenant_id AND e.timeline_id = asked.timeline_id
-            AND e.partition_id = asked.partition_id AND e.partition_sequence > started.partition_sequence
-          WHERE asked.tenant_id = $1 AND asked.world_id = $2 AND asked.timeline_id = $3
-            AND asked.command_id = $4 AND asked.event_type = $5
-            AND e.command_id <> asked.command_id AND e.simulation_time <= $6
-            AND e.event_type = 'visitor.commons' AND ((e.payload #>> '{fact,action}' = 'game-points'
-            AND e.payload #>> '{fact,principalId}' = asked.attribution ->> 'principalId'
-            AND e.payload #>> '{fact,worldMembershipId}' = asked.attribution ->> 'worldMembershipId'
-            AND e.payload #>> '{fact,personaId}' = asked.attribution ->> 'personaId')
-            OR (e.payload #>> '{fact,action}' = 'game-ended'
-                AND e.payload #> '{fact,players}' @> jsonb_build_array(jsonb_build_object(
-                  'principalId', asked.attribution ->> 'principalId',
-                  'worldMembershipId', asked.attribution ->> 'worldMembershipId',
-                  'personaId', asked.attribution ->> 'personaId'))))
-            AND (boundary.partition_sequence IS NULL OR e.partition_sequence < boundary.partition_sequence)
-          ORDER BY e.partition_sequence`,
-        [
-          tenantId,
-          worldId,
-          timelineId,
-          commandId,
-          CLOCK_POLICY_CHANGED,
-          through.toString(),
-          releasedBy,
-        ],
-      ),
-    );
-    return facts.rows.map((row) => {
-      const { fact, player } = record(row, "game fact");
-      const by = record(player, "waiter");
-      return {
-        fact,
-        player: {
-          principalId: text(by, "principalId"),
-          worldMembershipId: text(by, "worldMembershipId"),
-          personaId: text(by, "personaId"),
-        },
-      };
+    return withClientTransaction(this.client, { authorization }, async () => {
+      const facts = await waitFacts(this.client, { tenantId, worldId, timelineId }, [
+        { commandId, through: through.toString(), releasedBy },
+      ]);
+      return facts.map(({ fact, player }) => ({ fact, player }));
     });
   }
 
@@ -927,3 +834,150 @@ const deadlineSql = (filter: string) => `CASE WHEN timeline.kind <> 'branch' THE
 ) END`;
 const GAME_DEADLINE_SQL = `${deadlineSql("")} AS game_deadline,
   ${deadlineSql(' && exists (@[1][1][*] ? (@[0] == "waits"))')} AS sealed_deadline,`;
+
+type WaitScope = Omit<RuntimeAuthorizationScope, "spaceId">;
+
+/** Read one inspector page inside its existing authorized transaction. */
+export async function reportedWaitFacts(
+  client: PostgreSqlClient,
+  scope: WaitScope,
+  commandIds: string[],
+) {
+  if (!commandIds.length) return [];
+  const clocks = await waitClocks(client, scope, [...new Set(commandIds)]);
+  if (!clocks.size) return [];
+  return waitFacts(
+    client,
+    scope,
+    Array.from(clocks, ([commandId, clock]) => ({
+      commandId,
+      through: clock.simulationAnchor.toString(),
+      releasedBy: clock.wait?.commandId ?? commandId,
+    })),
+  );
+}
+
+async function waitClocks(
+  client: PostgreSqlClient,
+  { tenantId, worldId, timelineId }: WaitScope,
+  commandIds: string[],
+) {
+  const { rows } = await client.query(
+    `SELECT asked.command_id, change.payload -> 'clockPolicy' AS clock, change.command_id AS release
+           FROM jsonb_to_recordset($4::jsonb) AS request(id text, skip jsonb)
+           JOIN clockgrove.journal_events AS asked ON asked.command_id = request.id
+           JOIN LATERAL (
+             SELECT event.payload, event.command_id, event.partition_sequence FROM clockgrove.journal_events AS event
+              WHERE event.tenant_id = asked.tenant_id AND event.timeline_id = asked.timeline_id
+                AND event.partition_id = asked.partition_id AND event.event_type = asked.event_type
+                AND event.partition_sequence >= asked.partition_sequence
+                AND NOT (event.payload -> 'clockPolicy' @> request.skip)
+              ORDER BY event.partition_sequence LIMIT 2
+           ) AS change ON true
+          WHERE asked.tenant_id = $1 AND asked.world_id = $2 AND asked.timeline_id = $3
+            AND asked.event_type = $5
+          ORDER BY change.partition_sequence`,
+
+    [
+      tenantId,
+      worldId,
+      timelineId,
+      JSON.stringify(
+        commandIds.map((id) => ({
+          id,
+          skip: encodeCanonicalNode({ skip: [{ requestId: id }] }),
+        })),
+      ),
+      CLOCK_POLICY_CHANGED,
+    ],
+  );
+  const changes = new Map<string, { policy: TimelineClockPolicy; release: string }[]>();
+  for (const row of rows) {
+    const change = record(row, "clock");
+    const id = text(change, "command_id");
+    const clocks = changes.get(id) ?? [];
+    clocks.push({
+      policy: decodeTimelineClockPolicy(decodeCanonicalNode(change.clock)),
+      release: text(change, "release"),
+    });
+    changes.set(id, clocks);
+  }
+  const result = new Map<string, TimelineClockPolicy>();
+  for (const [commandId, clocks] of changes) {
+    const first = clocks[0];
+    if (
+      !first?.policy.wait ||
+      first.policy.wait.commandId !== first.release ||
+      (first.release !== commandId &&
+        !first.policy.reports?.some((report) => report.requestId === commandId))
+    )
+      continue;
+    const next = clocks[1]?.policy;
+    result.set(commandId, next?.wait?.commandId === first.release ? next : first.policy);
+  }
+  return result;
+}
+
+async function waitFacts(
+  client: PostgreSqlClient,
+  { tenantId, worldId, timelineId }: WaitScope,
+  waits: { commandId: string; through: string; releasedBy: string }[],
+) {
+  // The next player command may start at the same instant the wait ended.
+  // A clock command can emit events attributed to a player acting on standing orders.
+  const facts = await client.query(
+    `SELECT asked.command_id, e.payload -> 'fact' AS fact, asked.attribution AS player
+           FROM jsonb_to_recordset($4::jsonb) AS request("commandId" text, through bigint, "releasedBy" text)
+           JOIN clockgrove.journal_events asked ON asked.command_id = request."commandId"
+           JOIN clockgrove.journal_events started
+             ON started.tenant_id = asked.tenant_id AND started.timeline_id = asked.timeline_id
+            AND started.partition_id = asked.partition_id AND started.command_id = request."releasedBy"
+            AND started.event_type = $5 AND started.partition_sequence >= asked.partition_sequence
+           LEFT JOIN LATERAL (
+             SELECT later.partition_sequence FROM clockgrove.journal_events later
+              WHERE later.tenant_id = asked.tenant_id AND later.timeline_id = asked.timeline_id
+                AND later.partition_id = asked.partition_id
+                AND later.partition_sequence > started.partition_sequence
+                AND later.command_id <> started.command_id
+                AND (later.simulation_time > request.through OR
+                     EXISTS (
+                       SELECT 1 FROM clockgrove.command_receipts receipt
+                        WHERE receipt.tenant_id = later.tenant_id AND receipt.command_id = later.command_id
+                          AND receipt.attribution ? 'worldMembershipId' AND receipt.attribution ? 'personaId'
+                     ))
+              ORDER BY later.partition_sequence LIMIT 1
+           ) AS boundary ON true
+           JOIN clockgrove.journal_events e
+             ON e.tenant_id = asked.tenant_id AND e.timeline_id = asked.timeline_id
+            AND e.partition_id = asked.partition_id AND e.partition_sequence > started.partition_sequence
+          WHERE asked.tenant_id = $1 AND asked.world_id = $2 AND asked.timeline_id = $3
+            AND asked.event_type = $5
+            AND e.command_id <> asked.command_id AND e.simulation_time <= request.through
+            AND e.event_type = 'visitor.commons' AND ((e.payload #>> '{fact,action}' = 'game-points'
+            AND e.payload #>> '{fact,principalId}' = asked.attribution ->> 'principalId'
+            AND e.payload #>> '{fact,worldMembershipId}' = asked.attribution ->> 'worldMembershipId'
+            AND e.payload #>> '{fact,personaId}' = asked.attribution ->> 'personaId')
+            OR (e.payload #>> '{fact,action}' = 'game-ended'
+                AND e.payload #> '{fact,players}' @> jsonb_build_array(jsonb_build_object(
+                  'principalId', asked.attribution ->> 'principalId',
+                  'worldMembershipId', asked.attribution ->> 'worldMembershipId',
+                  'personaId', asked.attribution ->> 'personaId'))))
+            AND (boundary.partition_sequence IS NULL OR e.partition_sequence < boundary.partition_sequence)
+          ORDER BY e.partition_sequence`,
+    [tenantId, worldId, timelineId, JSON.stringify(waits), CLOCK_POLICY_CHANGED],
+  );
+  return facts.rows.map((row) => {
+    const event = record(row, "game fact");
+    const { fact, player } = event;
+    const by = record(player, "waiter");
+    return {
+      commandId: text(event, "command_id"),
+      fact,
+      player: {
+        principalId: text(by, "principalId"),
+        worldMembershipId: text(by, "worldMembershipId"),
+        personaId: text(by, "personaId"),
+      },
+    };
+  });
+}
