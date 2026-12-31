@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 15
-// test-claim: The installed pack visible command reports combined and partial art for things and places.
+// test-claim: The installed pack visible command reports combined and partial art and validates backdrop lettering.
 // test-reason: Uses the installed CLI and a source pack.
 import { execFileSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -12,7 +12,7 @@ import { elementSource } from "../../simulator/test/fixtures/elements-game.js";
 import { writePack } from "../../simulator/test/fixtures/winnability.js";
 import { installToolchain } from "./installed-runtime.js";
 
-it("checks open and closed lids even though the chest starts open", async () => {
+it("checks backdrop lettering and both lid states even though the chest starts open", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "look-coverage-"));
   onTestFinished(() => rm(cwd, { recursive: true, force: true }));
   await installToolchain(cwd);
@@ -27,6 +27,7 @@ it("checks open and closed lids even though the chest starts open", async () => 
   await writeFile(
     join(cwd, "look.json"),
     JSON.stringify({
+      backdropLettering: { "place@weather=rain": ["Harbour Stores"] },
       facts: ["lid", "material", "weather", "ground"],
       families: { "beacon.chest": "boxes" },
       pieces: {
@@ -43,6 +44,26 @@ it("checks open and closed lids even though the chest starts open", async () => 
     [cli, "pack", "visible", "--pack", "pack", "--look", "look.json"],
     { cwd, encoding: "utf8" },
   );
+  for (const backdropLettering of [
+    { "place@weather=rain": [" "] },
+    { "place:missing": ["Shop"] },
+    { thing: ["Shop"] },
+  ]) {
+    await writeFile(
+      join(cwd, "look.json"),
+      JSON.stringify({
+        pieces: { "place@weather=rain": "rain.svg", thing: "token.svg" },
+        backdropLettering,
+      }),
+    );
+    expect(() =>
+      execFileSync(
+        process.execPath,
+        [cli, "pack", "visible", "--pack", "pack", "--look", "look.json"],
+        { cwd, stdio: "pipe" },
+      ),
+    ).toThrow();
+  }
   const { coverage } = JSON.parse(stdout).result;
   expect(coverage.filter((row: { fact?: string }) => row.fact === "lid")).toEqual([
     {

@@ -181,7 +181,7 @@ test("recipe and three complete request byte digests move together", async () =>
   const scenes = [ada[0], ada[2], bo[1]].map((turn) => paintingScene(turn, thingIds));
   const digests = await Promise.all(scenes.map(async (scene) => hash(await bytes(scene))));
   expect([PAINTING_RECIPE, ...digests]).toEqual([
-    4,
+    5,
     "895cc1798370c01c05d8e436e88df0cac75df7aeda1cc361776c445aace6d2fd",
     "14d109aaff4e6b8d3a9b424ef6c4e0cd084c170f222515f6de846d0dc6083428",
     "3fdbf81eda20e26a4a99254242fa2ed89b86308eebced96416525bf8b4f42eb5",
@@ -301,12 +301,12 @@ test("shipped pair goes out of date after either author file changes", async () 
 
 test("common key stays identical for daylight and lantern turns without states", async () => {
   const cave = paintingScene(answer);
-  expect(await key(cave)).toBe("6bccba392a7768bbcc0b10c11723d2a327fbbf5afa8962ec450dae9f18eabe85");
+  expect(await key(cave)).toBe("837b61446d39d0deba4359e97e986a87cec4009f142dc01da8b1968c7f7a8c14");
   expect(hash(await bytes(cave))).toBe(
     "a37a376b9f8847c28773781746fa0049338f44e46d809bc6268cd621a4c156af",
   );
   expect(await paintingKey(paintingScene(ada[1], thingIds), pictureLookDigest, "painter")).toBe(
-    "b79ce63632ab642d03030cbca8e3903770d242a37aafd9de496eb46a8d23577c",
+    "2a8144af63508560dde4cc50ecaba4db97ccb0872b544d43a577dd8c49f76347",
   );
 });
 
@@ -736,5 +736,89 @@ test("combined readback requires every depicted and fallback caption", async () 
       expect(check(form.map((p) => ({ ...p, states: p.states.filter((s) => s !== word) })))).toBe(
         "mismatch",
       );
+  }
+});
+
+test("the layout and signed backdrop enlarge the same corner and preserve only its signs", async () => {
+  const raw = {
+    ...ink,
+    kind: "card",
+    size: [400, 200],
+    tile: [400, 200],
+    token: [18, 18],
+    places: { Harbour: { short: "Port", sign: "sign.hall" } },
+    backdropLettering: { "place.daylight": ["Harbour Stores"], "place.dark": ["Night market"] },
+  };
+  const parsed = await parseLook(raw, async (path) => {
+    const svg = (body) =>
+      Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200">${body}</svg>`);
+    if (path === ink.pieces["place.daylight"])
+      return svg(
+        '<rect width="400" height="200" fill="red"/><rect x="220" y="110" width="90" height="90" fill="blue"/>',
+      );
+    if (path === ink.pieces.thing)
+      return Buffer.from(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18"><rect width="18" height="18" fill="lime"/></svg>',
+      );
+    return Buffer.from(files[path], "base64");
+  });
+  const scene = paintingScene(moment("Harbour", "Cart", []), {
+    ...pictureSettings(raw, files),
+    frame: [220, 110],
+    spots: { first: [65, 55] },
+  });
+  const request = await paintRequest(scene, parsed);
+  const facts = factsOf(scene);
+  for (const prompt of [request.prompt, readRequest({}, facts).prompt]) {
+    expect(prompt).toContain("Harbour Stores");
+    expect(prompt).not.toContain("Night market");
+  }
+  for (const ref of [
+    request.references[0],
+    request.references.find((r) => r.label === "place.daylight"),
+  ]) {
+    const { data, info } = await sharp(ref.bytes)
+      .removeAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    expect([info.width, info.height]).toEqual([400, 200]);
+    const pixel = (x, y) => [...data.subarray((400 * y + x) * 3, (400 * y + x) * 3 + 3)];
+    expect(pixel(190, 100)).toEqual([0, 0, 255]);
+    expect(pixel(210, 100)).toEqual([255, 0, 0]);
+    expect(pixel(117, 117)).toEqual(ref.role === "layout" ? [0, 255, 0] : [0, 0, 255]);
+    expect(pixel(123, 123)).toEqual([0, 0, 255]);
+  }
+  const pieces = [
+    { kind: "place", words: "Harbour" },
+    { kind: "thing", words: "Cart" },
+  ];
+  const check = (words) =>
+    compare(facts, decodeForm({ light: "daylight", pieces: [...pieces, { kind: "way", words }] }));
+  expect(check("Harbour Stores")).toBe("match");
+  expect(check("Night market")).toBe("mismatch");
+  expect(check("New sign")).toBe("mismatch");
+});
+
+test("only a selected place light caption takes precedence over the reader's light", () => {
+  const current = moment("Bridge", "Compass", [
+    fact("here", "light", "Dim"),
+    fact("here", "sky", "Rain"),
+  ]);
+  for (const light of ["dark", "cant-tell"]) {
+    for (const captions of [["light", "sky"], ["sky"]]) {
+      const facts = factsOf(paintingScene(current, { facts: captions }));
+      const pieces = [
+        {
+          kind: "place",
+          words: "Bridge",
+          states: captions.length === 2 ? ["Dim", "Rain"] : ["Rain"],
+        },
+        { kind: "thing", words: "Compass" },
+      ];
+      expect(compare(facts, decodeForm({ light, pieces }))).toBe(
+        captions.length === 2 ? "match" : light === "dark" ? "mismatch" : "cant-tell",
+      );
+      expect(compare(facts, decodeForm({ light, pieces: "cant-tell" }))).toBe("cant-tell");
+    }
   }
 });
