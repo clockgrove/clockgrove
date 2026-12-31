@@ -99,7 +99,7 @@ it("shares the board check by town, reader and recipe until a failed reading", a
       painted: true,
       spentMicrousd: 42000,
     });
-    // Hold a town success until the private game's mismatch has invalidated the reader.
+    // Hold a town success until the private world’s mismatch has invalidated the reader.
     const ready = Promise.withResolvers<void>();
     const resume = Promise.withResolvers<void>();
     beforeReply = () => {
@@ -109,8 +109,8 @@ it("shares the board check by town, reader and recipe until a failed reading", a
     const delayed = paint(reader, [cave]);
     await ready.promise;
     expect(await paint(reader, [caveMisread], game.scope)).toMatchObject({
-      painted: false,
-      why: "mismatch",
+      type: "image/png",
+      checkFailure: "mismatch",
     });
     expect(await rows()).toBe("");
     resume.resolve();

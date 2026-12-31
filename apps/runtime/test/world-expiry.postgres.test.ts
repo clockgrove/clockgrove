@@ -367,9 +367,10 @@ it("deletes a world with stored objects at once, and an object only when no worl
       idFromName: (name: string) => name,
       get: (name: string) => ({
         async fetch(request: Request) {
-          expect(request.headers.get("clockgrove-guest-digest")).toBe(name);
-          destinations.add(name);
-          return new Response(null, { status: fail && name === previous ? 503 : 204 });
+          expect(name).toBe("living-guests");
+          const digest = request.headers.get("clockgrove-guest-digest")!;
+          destinations.add(digest);
+          return new Response(null, { status: fail && digest === previous ? 503 : 204 });
         },
       }),
     },
