@@ -51,7 +51,10 @@ for (const search of ["room", "world"]) {
           MEDIA_SEARCH_KEY: secret,
         });
         await index.reconcile(withSqlClient);
-        const find = () => tool("play_media", { find: "cat" });
+        const find = async () => {
+          const { time, may, ...matches } = await tool("play_media", { find: "cat" });
+          return matches;
+        };
         const matched = {
           status: "ok",
           message: "These might match, best matches first.",
