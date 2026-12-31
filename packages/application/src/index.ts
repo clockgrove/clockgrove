@@ -125,6 +125,7 @@ export type {
 export { operandQuestions, operandsOf, type VisitorOperands } from "./visitor/operands.js";
 export { MEDIA_ITEM_ID } from "./visitor/reading.js";
 export { namedPersona, visitorRecipients } from "./visitor/recipients.js";
+export { refusalRule } from "./visitor/refusal-record.js";
 export {
   changesWorld,
   recordVisitorFacts,

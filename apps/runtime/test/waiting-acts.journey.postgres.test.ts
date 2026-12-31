@@ -2,7 +2,7 @@
 // test-seconds: 16
 // test-claim: In a town whose clock runs, a guest's act that waits for their earlier one is answered at
 //  once, outlives a restart, and is done once, in order, and told of in their look; one that no longer
-//  makes sense at its start is refused there and changes nothing.
+//  makes sense at its start is refused there and changes nothing. Owner reports survive queue pruning.
 // test-reason: A waiting act is a promise the guest's client, the place's owner and the database share.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -160,6 +160,27 @@ it("answers an act that waits at once, and does it once at its turn", async ({
       return { body, commandId, third, gone, unreadable, lost: [lost.id, taken.id], scope };
     });
 
+    const report = async (world: LocalWorldReady, commandId: string) => {
+      const response = await poster(world.origin)(
+        "/v1/runtime/guests/model-reports",
+        {
+          scope: asked.scope,
+          operation: "play_act",
+          act: "plot-water",
+          status: "waiting",
+          commandId,
+          report: {
+            reportId: crypto.randomUUID(),
+            tool: "water",
+            app: "reader",
+            version: "1",
+            modelCalls: [],
+          },
+        },
+        token,
+      );
+      expect(response.status).toBe(200);
+    };
     // The place is moved while they wait, so the epochs they were sent under are stale.
     await sql("UPDATE clockgrove.timeline_partitions SET routing_epoch = routing_epoch + 1");
 
@@ -179,6 +200,18 @@ it("answers an act that waits at once, and does it once at its turn", async ({
         expect(await passed.json()).toMatchObject({ complete: true });
       };
       const acts = async () => (await call("wait", { token })).value.look.acts;
+      await report(world, asked.commandId);
+      await report(world, asked.gone.id);
+      const reports = async () => {
+        const response = await poster(world.origin)(
+          "/v1/runtime/model-calls/search",
+          { version: 1, ...asked.scope, clientReports: {} },
+          world.owner.credential,
+        );
+        return ((await response.json()) as { clientReports: { reports: unknown[] } }).clientReports
+          .reports;
+      };
+      expect(await reports()).toMatchObject([{ outcome: "waiting" }, { outcome: "waiting" }]);
       await pass(60_000);
       await expect.poll(done, { timeout: 30_000 }).toBe("plot-claim plot-water");
       expect((await acts())[1].status).toBe("waiting");
@@ -223,6 +256,13 @@ it("answers an act that waits at once, and does it once at its turn", async ({
       });
       expect(await send(world, asked.body)).toMatchObject({ status: "committed" });
       expect(await done()).toBe("plot-claim plot-water plot-release");
+      await report(world, asked.unreadable.id);
+      await sql("DELETE FROM clockgrove.waiting_acts WHERE settled_at IS NOT NULL");
+      expect(await reports()).toMatchObject([
+        { outcome: "refused", code: "world_command_failed" },
+        { outcome: "refused", code: "space_not_found" },
+        { commandId: asked.commandId, outcome: "done", code: null },
+      ]);
     });
   });
 }, 180_000);

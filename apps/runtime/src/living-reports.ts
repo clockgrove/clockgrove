@@ -1,8 +1,13 @@
-import { AuthorizationRefusedError } from "@clockgrove/application";
+import { AuthorizationRefusedError, refusalRule } from "@clockgrove/application";
 import { ContractDecodeError, decodeBrowserScope } from "@clockgrove/contracts";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
+import { gameEndingFor, gameFactOf } from "@clockgrove/domain";
 import { z } from "@clockgrove/model-gateway";
-import { type PostgreSqlClient, withClientTransaction } from "@clockgrove/persistence";
+import {
+  type PostgreSqlClient,
+  reportedWaitFacts,
+  withClientTransaction,
+} from "@clockgrove/persistence";
 import { observeReportedCalls } from "./engine-telemetry.js";
 import { worldAuthorization } from "./world-commands.js";
 
@@ -186,7 +191,8 @@ export async function reportedPage(
         r.operation,r.receipt, floor(extract(epoch FROM r.recorded_at)*1000)::bigint::text AS stamp,
         r.has_words AS "hasWords", w.words, w.inputs,
         c.status AS "commandStatus", c.command_id AS "linkedId", c.result#>>'{projectionDelta,refusal,rule}' AS rule,
-        c.result#>>'{projectionDelta,refusal,code}' AS refusal,
+        coalesce(c.result#>>'{projectionDelta,refusal,code}', c.result#>>'{value,refusal,code}',
+          journal.refusal) AS refusal,
         c.result#>'{value,endings}' @> '[{"result":"win"}]'::jsonb AS won,
         journal.points, journal.position AS "journalPosition"
  FROM clockgrove.living_reports r LEFT JOIN clockgrove.living_report_words w
@@ -198,6 +204,7 @@ export async function reportedPage(
  AND c.attribution->>'principalId'=r.principal_id AND c.attribution->>'personaId'=r.persona_id
  LEFT JOIN LATERAL (
    SELECT min(e.journal_position)::text AS position,
+     max(e.payload#>>'{outcome,code}') FILTER (WHERE e.event_type='visitor.referee') AS refusal,
      jsonb_agg(jsonb_build_object('gameId',e.payload#>'{fact,gameId}','id',e.payload#>'{fact,points}',
        'worth',e.payload#>'{fact,worth}') ORDER BY e.journal_position)
        FILTER (WHERE e.event_type='visitor.commons' AND e.payload#>>'{fact,action}'='game-points'
@@ -242,73 +249,101 @@ export async function reportedPage(
     points: { gameId: string; id: string; worth: number }[] | null;
     journalPosition: string | null;
   }[];
+  type Earnings = {
+    points: NonNullable<(typeof rows)[number]["points"]>;
+    endings: NonNullable<ReturnType<typeof gameEndingFor>>[];
+  };
+  const waits = new Map<string, Earnings>();
+  const page = rows.slice(0, limit);
+  const ids = page.flatMap((row) =>
+    row.linkedId && row.commandStatus === "committed" ? [row.linkedId] : [],
+  );
+  for (const event of await reportedWaitFacts(client, scope, ids)) {
+    const fact = gameFactOf(event.fact);
+    if (!fact) continue;
+    const earned: Earnings = waits.get(event.commandId) ?? { points: [], endings: [] };
+    if (fact.action === "game-points" && fact.credit)
+      earned.points.push({ gameId: fact.gameId, id: fact.points, worth: fact.worth });
+    const ending = gameEndingFor(fact, event.player);
+    if (ending) earned.endings.push(ending);
+    waits.set(event.commandId, earned);
+  }
   return {
-    reports: rows
-      .slice(0, limit)
-      .map(
-        ({
-          receipt: data,
-          stamp,
-          position,
-          inputs,
-          hasWords,
-          words,
-          linkedId,
-          commandStatus,
-          rule,
-          refusal,
-          won,
-          points,
-          journalPosition,
-          ...entry
-        }) => {
-          const base = {
-            ...entry,
-            recordedAtMs: Number(stamp),
-            words: hasWords ? (words ?? "redacted") : null,
-            ...(hasWords && words === null && { wordsWithheldReason: restriction ?? "erased" }),
-          };
-          if (entry.operation === "carried-on") return { ...base, reportedBy: "runtime" };
-          const {
-            commandId: _id,
-            status: recorded,
-            code,
-            modelCalls,
-            ...report
-          } = stored.parse(data);
-          const status = recorded === "departing" ? (commandStatus ?? "pending") : recorded;
-          return {
-            ...base,
-            ...report,
-            reportedBy: "client",
-            ...(report.act && {
-              commandId: linkedId,
-              journalPosition,
-              points: points ?? [],
-              outcome: refusal ? "refused" : won ? "won" : status === "committed" ? "done" : status,
-              code: refusal ?? code ?? null,
-              rule: rule ?? (won ? "win" : null),
-            }),
-            modelCalls: modelCalls.map((call, index) => {
-              if (!call.input) return call;
-              const visible =
-                call.input.privacyClass === "conversation" || allowed.includes("private_cognition");
-              const text = visible ? inputs?.[index] : undefined;
-              return {
-                ...call,
-                input: {
-                  ...call.input,
-                  text: text ?? "redacted",
-                  ...(text === undefined && {
-                    withheldReason:
-                      restriction ?? (visible ? "erased" : "private_cognition_required"),
-                  }),
-                },
-              };
-            }),
-          };
-        },
-      ),
+    reports: page.map(
+      ({
+        receipt: data,
+        stamp,
+        position,
+        inputs,
+        hasWords,
+        words,
+        linkedId,
+        commandStatus,
+        rule,
+        refusal,
+        won: directWin,
+        points,
+        journalPosition,
+        ...entry
+      }) => {
+        const base = {
+          ...entry,
+          recordedAtMs: Number(stamp),
+          words: hasWords ? (words ?? "redacted") : null,
+          ...(hasWords && words === null && { wordsWithheldReason: restriction ?? "erased" }),
+        };
+        if (entry.operation === "carried-on") return { ...base, reportedBy: "runtime" };
+        const {
+          commandId: _id,
+          status: recorded,
+          code,
+          modelCalls,
+          ...report
+        } = stored.parse(data);
+        const earned = linkedId ? waits.get(linkedId) : undefined;
+        const won = directWin || earned?.endings.some((ending) => ending.result === "win");
+        const status =
+          recorded === "departing"
+            ? (commandStatus ?? "pending")
+            : recorded === "waiting" && commandStatus && commandStatus !== "pending"
+              ? commandStatus
+              : recorded;
+        const refused =
+          refusal || status === "rejected" || status === "failed" || status === "refused";
+        const reason = refusal ?? code;
+        return {
+          ...base,
+          ...report,
+          reportedBy: "client",
+          ...(report.act && {
+            commandId: linkedId,
+            journalPosition,
+            points: [...(points ?? []), ...(earned?.points ?? [])],
+            ...(earned?.endings.length && { endings: earned.endings }),
+            outcome: refused ? "refused" : won ? "won" : status === "committed" ? "done" : status,
+            code: reason ?? null,
+            rule: rule ?? (refused && reason ? (refusalRule(reason) ?? null) : won ? "win" : null),
+          }),
+          modelCalls: modelCalls.map((call, index) => {
+            if (!call.input) return call;
+            const visible =
+              call.input.privacyClass === "conversation" || allowed.includes("private_cognition");
+            const text = visible ? inputs?.[index] : undefined;
+            return {
+              ...call,
+              input: {
+                ...call.input,
+                text: text ?? "redacted",
+                ...(text === undefined && {
+                  withheldReason:
+                    restriction ?? (visible ? "erased" : "private_cognition_required"),
+                }),
+              },
+            };
+          }),
+        };
+      },
+    ),
     nextBefore: rows.length > limit ? rows[limit - 1]!.position : null,
   };
 }

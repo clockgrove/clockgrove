@@ -1,13 +1,14 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
 // test-seconds: 19
-// test-claim: A wait reports authored gains and losses only through its own clock advance.
+// test-claim: A wait reports to player and owner authored gains and losses only through its own clock advance.
 import { expect, it } from "vitest";
-import { guestWorlds } from "./guest-shared-world.js";
+import { LivingWorldClient } from "../../../packages/client/src/index.js";
+import { guestWorlds, poster } from "./guest-shared-world.js";
 
 it("reports elapsed awards and penalties once even on replay", async ({ onTestFinished }) => {
   const start = await guestWorlds(onTestFinished);
-  const { call } = await start("waitscore", true, undefined, {
+  const { call, client, world } = await start("waitscore", true, undefined, {
     time: "play",
     policy: {
       games: [
@@ -54,7 +55,7 @@ it("reports elapsed awards and penalties once even on replay", async ({ onTestFi
       ],
     },
   });
-  const { token } = (await call("play_start", { entry: "one" })).value;
+  const { token, world: scope } = (await call("play_start", { entry: "one" })).value;
   const action = { kind: "stand", instruction: { kind: "task", task: "listen" } };
   expect((await call("play_act", { token, action })).value.outcome.status).toBe("committed");
   const sleep = async (key: string) =>
@@ -87,4 +88,43 @@ it("reports elapsed awards and penalties once even on replay", async ({ onTestFi
   const replay = await sleep("first");
   expect(replay.scoreChanges).toEqual(first.scoreChanges);
   expect(replay).not.toHaveProperty("endings");
+
+  const play = new LivingWorldClient(client);
+  for (const key of ["first", "last"]) {
+    const answer = await play.act(token, {
+      key,
+      action: { kind: "sleep", minutes: 3 },
+      report: {
+        reportId: crypto.randomUUID(),
+        tool: key,
+        app: "reader",
+        version: "1",
+        modelCalls: [],
+      },
+    });
+    expect(answer.ok).toBe(true);
+  }
+  const response = await poster(world.origin)(
+    "/v1/runtime/model-calls/search",
+    { version: 1, ...scope, clientReports: {} },
+    world.owner.credential,
+  );
+  const page = (await response.json()) as { clientReports: { reports: unknown[] } };
+  expect(page.clientReports.reports).toMatchObject([
+    {
+      tool: "last",
+      outcome: "done",
+      points: [],
+      endings: [{ gameId: "game-1", ending: "done", result: "neither", score: 10, says: "Dawn." }],
+    },
+    {
+      tool: "first",
+      outcome: "done",
+      points: [
+        { gameId: "game-1", id: "watch", worth: 4 },
+        { gameId: "game-1", id: "toll", worth: -2 },
+      ],
+    },
+  ]);
+  expect(page.clientReports.reports[1]).not.toHaveProperty("endings");
 });

@@ -273,6 +273,10 @@ const rules = new Map(
   }),
 );
 
+export function refusalRule(code: string) {
+  return rules.get(code);
+}
+
 /** Receipt evidence only. Never spread it into a stable answer or a player's round report. */
 export function refusalRecord(answer: WorldCommandAppend, act: string) {
   const result = answer.stableResult;
@@ -286,7 +290,7 @@ export function refusalRecord(answer: WorldCommandAppend, act: string) {
     rule:
       isRecord(delta) && typeof delta.rule === "string"
         ? delta.rule
-        : (rules.get(code) ?? `Requirements for ${act.replaceAll("-", " ")}`),
+        : (refusalRule(code) ?? `Requirements for ${act.replaceAll("-", " ")}`),
     ...(typeof check === "string" && { check }),
   };
 }

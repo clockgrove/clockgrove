@@ -265,6 +265,9 @@ pass non-null `nextBefore` as `clientReports.before`. Only an owner with convers
 Private cognition also requires that category. Withheld text reads `redacted`
 and `wordLength` counts UTF-16 code units. An act report names the `act`,
 `commandId`, `outcome` (including `done`, `refused` or `won`), `code`, `rule`,
-`points` and first `journalPosition` when available. These reports expire with the timeline and never
+`points` and first `journalPosition` when available. A waiting act shows its settled outcome.
+A referee refusal includes the known rule even when the command committed.
+Waits and sleep include points earned as time passed and the player's own `endings`
+when a game ended, drawn from the journal. These reports expire with the timeline and never
 enter engine costs, reservations or usage. The [cost query](model-costs.md)
 includes their calls and breaks them out under `clientReports`.
