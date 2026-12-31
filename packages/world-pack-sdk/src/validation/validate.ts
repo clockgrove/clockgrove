@@ -163,7 +163,6 @@ const MANIFEST_FIELDS = [
   "assets",
   "seedCommands",
   "migrations",
-  "expectedSeedProjectionHash",
 ];
 const ARTIFACT_FIELDS = [
   "packId",
@@ -261,12 +260,13 @@ function parseRefs(
   return readAll(report, entries, (raw, index) => {
     const loc = `manifest.${field}[${index}]`;
     const entry = readTogether<ResourceEntry>((attempt, report) => {
-      const record = exact(raw, ["id", "version", "path", "sha256"], [], loc, undefined, report);
+      const record = exact(raw, ["id", "version", "path"], ["sha256"], loc, undefined, report);
       return {
         id: attempt(() => identity(record.id, `${loc}.id`)),
         version: attempt(() => positiveVersion(record.version, `${loc}.version`)),
         path: attempt(() => resourcePath(record.path, `${loc}.path`)),
-        sha256: attempt(() => hash(record.sha256, `${loc}.sha256`)),
+        sha256:
+          record.sha256 === undefined ? "" : attempt(() => hash(record.sha256, `${loc}.sha256`)),
       };
     });
     const { path } = entry;
@@ -1213,7 +1213,14 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
   const manifest = exact(
     top.manifest,
     MANIFEST_FIELDS,
-    ["cueBindings", "materialClasses", "facts", "elementClasses", "openingRun"],
+    [
+      "expectedSeedProjectionHash",
+      "cueBindings",
+      "materialClasses",
+      "facts",
+      "elementClasses",
+      "openingRun",
+    ],
     "manifest",
     undefined,
     report,
@@ -1331,9 +1338,12 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
   const materialClasses = part(() => parseMaterialClasses(manifest, report));
   const facts = part(() => parseFacts(manifest, report));
   const elementClasses = part(() => parseElementClasses(manifest, report));
-  const expected = part(() =>
-    hash(manifest.expectedSeedProjectionHash, "manifest.expectedSeedProjectionHash"),
-  );
+  const expected =
+    manifest.expectedSeedProjectionHash === undefined && builtAs === undefined
+      ? ""
+      : part(() =>
+          hash(manifest.expectedSeedProjectionHash, "manifest.expectedSeedProjectionHash"),
+        );
   if (unread) conflicts.refuseIfAny();
   const capabilityKeys = new Set(capabilities.map((item) => commandKey(item.id, item.version)));
 
@@ -1359,18 +1369,19 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
   ]) {
     const bytes = resources.get(entry.path);
     if (bytes === undefined) {
-      const message = "resource bytes not supplied";
+      const message = `resource bytes not supplied: ${entry.path}`;
       leaveOut(entry.path, new WorldPackError("MISSING_RESOURCE", `${loc}.path`, message));
       continue;
     }
     const actual = await ports.sha256(bytes);
+    if (!entry.sha256 && builtAs === undefined) Object.assign(entry, { sha256: actual });
     if (actual !== entry.sha256) {
       const mismatch = new WorldPackError(
         "HASH_MISMATCH",
         `${loc}.sha256`,
-        `declared hash differs from the supplied bytes: expected ${entry.sha256}, actual ${actual}`,
+        `${entry.path}: declared hash differs from the supplied bytes: expected ${entry.sha256}, actual ${actual}`,
       );
-      if (builtAs === undefined || withheld || !withholds(bytes, loc)) {
+      if (!entry.sha256 || builtAs === undefined || withheld || !withholds(bytes, loc)) {
         leaveOut(entry.path, mismatch);
         continue;
       }

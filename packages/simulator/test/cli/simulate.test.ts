@@ -164,10 +164,7 @@ describe("simulate seed", () => {
     const manifest = await readFile(join(directory, "manifest.json"), "utf8");
     await writeFile(
       join(directory, "manifest.json"),
-      manifest.replace(
-        /"expectedSeedProjectionHash":"[0-9a-f]{64}"/u,
-        `"expectedSeedProjectionHash":"${"a".repeat(64)}"`,
-      ),
+      JSON.stringify({ ...JSON.parse(manifest), expectedSeedProjectionHash: "a".repeat(64) }),
     );
     const mismatch = await seed(directory);
     expect(mismatch.run.exitCode).toBe(1);

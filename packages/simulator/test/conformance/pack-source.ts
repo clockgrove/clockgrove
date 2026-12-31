@@ -1,7 +1,8 @@
 import { readdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
-import { decodeResource } from "@clockgrove/world-pack-sdk";
+import { decodeResource, encodeResource } from "@clockgrove/world-pack-sdk";
 import { readBytes } from "../../cli/input.js";
+import { collectEntries } from "../../cli/manifest.js";
 import { ACTUAL_SUFFIX, directoryEntries, mediaFiles, walk } from "../../cli/pack-source.js";
 import { REPO_ROOT, WORLDS_ROOT } from "../../cli/repo.js";
 import type { FixtureSource } from "../fixtures/lamp-hall.js";
@@ -127,6 +128,7 @@ export async function loadPack(directory: string): Promise<LoadedPack> {
   const resources: Record<string, Uint8Array> = {};
   if (isDirectory(join(directory, "resources")))
     await walk(join(directory, "resources"), "", resources);
+  collectEntries(manifest, resources);
   const media = await mediaFiles(directory, resources);
 
   const strayFiles: string[] = [];
@@ -150,7 +152,7 @@ export async function loadPack(directory: string): Promise<LoadedPack> {
   return {
     name,
     directory,
-    manifestBytes,
+    manifestBytes: encodeResource(manifest),
     source: {
       manifest: manifest as Record<string, any>,
       resources,

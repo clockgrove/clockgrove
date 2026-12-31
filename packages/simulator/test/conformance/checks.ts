@@ -11,7 +11,7 @@ import { packPorts, ports } from "../../cli/ports.js";
 import { previewSeedProjection, seedGenesis } from "../../src/genesis.js";
 import { declaresOpening, OPENING_FILE, recordOpening } from "../../src/opening-run.js";
 import { verifyGenesisBundle } from "../../src/verify.js";
-import { type FixtureSource, reorderSource, sha256Hex } from "../fixtures/lamp-hall.js";
+import { type FixtureSource, reorderSource } from "../fixtures/lamp-hall.js";
 import { CHECKS, type ConformanceProblem, failCheck, throwIfProblems } from "./failure.js";
 import { bytesEqual } from "./golden.js";
 import type { LoadedPack } from "./pack-source.js";
@@ -35,45 +35,6 @@ const REFERENCE_HASH_FIELDS = [
   "migrationSetHash",
 ] as const;
 
-const RESOURCE_FIELDS = [
-  "archetypes",
-  "traits",
-  "spaces",
-  "rules",
-  "actors",
-  "policies",
-  "cognitiveSeeds",
-  "migrations",
-] as const;
-
-/**
- * Author feedback for a refused pack: every manifest resource hash that differs
- * from the committed bytes, and the actual seed projection of the pack with those values corrected.
- * Information only; the check still fails.
- */
-async function actualValues(pack: LoadedPack): Promise<string[]> {
-  const manifest = structuredClone(pack.source.manifest) as Rec;
-  const values: string[] = [];
-  for (const field of RESOURCE_FIELDS) {
-    const entries: unknown = manifest[field];
-    if (!Array.isArray(entries)) continue;
-    for (const [index, entry] of (entries as Rec[]).entries()) {
-      const bytes = typeof entry?.path === "string" ? pack.source.resources[entry.path] : undefined;
-      if (bytes === undefined) continue;
-      const loc = `manifest.${field}[${index}]`;
-      const sha256 = await sha256Hex(bytes);
-      if (entry.sha256 !== sha256) values.push(`${loc}.sha256 (${entry.path}) ${sha256}`);
-      entry.sha256 = sha256;
-    }
-  }
-  const recorded: unknown = manifest.expectedSeedProjectionHash;
-  manifest.expectedSeedProjectionHash = "0".repeat(64);
-  const preview = await previewSeedProjection({ ...pack.source, manifest }, ports);
-  if (preview.ok && preview.value.actual !== recorded)
-    values.push(`manifest.expectedSeedProjectionHash ${preview.value.actual}`);
-  return values;
-}
-
 /** The result of `validateWorldPack` with the simulator ports. */
 export type PackValidation = ReturnType<typeof validateWorldPack>;
 
@@ -92,13 +53,10 @@ export async function checkValidateAndBuild(
 ): Promise<WorldPackBuild> {
   const validated = await validation;
   if (!validated.ok) {
-    const values = await actualValues(pack);
     return failCheck(
       pack.name,
       CHECKS.validateBuild,
-      `validateWorldPack refused: ${validated.error.code} at ${validated.error.path}: ${validated.error.message}${
-        values.length === 0 ? "" : `; actual values: ${values.join("; ")}`
-      }`,
+      `validateWorldPack refused: ${validated.error.code} at ${validated.error.path}: ${validated.error.message}`,
     );
   }
   const built = await buildWorldPack(pack.source, packPorts);
@@ -238,8 +196,8 @@ export async function checkArtifactImmutability(pack: LoadedPack): Promise<void>
 
 /** `seedGenesis` succeeds, the recorded seed projection equals the actual one, and the bundle verifies. */
 export async function checkSeedGenesis(pack: LoadedPack, build: WorldPackBuild): Promise<void> {
-  const recorded = pack.source.manifest.expectedSeedProjectionHash;
-  const preview = await previewSeedProjection(pack.source, ports);
+  const recorded = (build.source as FixtureSource).manifest.expectedSeedProjectionHash;
+  const preview = await previewSeedProjection(build.source, ports);
   if (!preview.ok)
     return failCheck(
       pack.name,
@@ -252,7 +210,7 @@ export async function checkSeedGenesis(pack: LoadedPack, build: WorldPackBuild):
       CHECKS.seed,
       `recorded expected seed projection ${String(recorded)} differs from the actual ${preview.value.actual}`,
     );
-  const seeded = await seedGenesis({ artifact: build.artifact, source: pack.source }, ports);
+  const seeded = await seedGenesis({ artifact: build.artifact, source: build.source }, ports);
   if (!seeded.ok)
     return failCheck(
       pack.name,
@@ -260,7 +218,7 @@ export async function checkSeedGenesis(pack: LoadedPack, build: WorldPackBuild):
       `seedGenesis refused: ${seeded.error.code} at ${seeded.error.path}: ${seeded.error.message}`,
     );
   if (declaresOpening(pack.source)) {
-    const opening = await recordOpening(pack.source, seeded.value, ports);
+    const opening = await recordOpening(build.source, seeded.value, ports);
     if (!opening.ok) return failCheck(pack.name, CHECKS.seed, opening.error.message);
     const saved = await readFile(join(pack.directory, OPENING_FILE)).catch(() => null);
     if (!saved || !bytesEqual(saved, opening.value))
@@ -278,7 +236,7 @@ export async function checkSeedGenesis(pack: LoadedPack, build: WorldPackBuild):
       `bundle seed projection expected ${projection.expected} actual ${projection.actual}`,
     );
   const verified = await verifyGenesisBundle(
-    { bundle: seeded.value.bytes, artifact: build.artifact, source: pack.source },
+    { bundle: seeded.value.bytes, artifact: build.artifact, source: build.source },
     ports,
   );
   if (!verified.ok)

@@ -56,23 +56,23 @@ it("generates byte-identical fixture source and artifacts with exact ordered que
   });
   expect(manifest.capabilities).toEqual([
     {
+      id: "brief.confront",
+      version: 1,
+      kind: "influence",
+      commands: [
+        { type: "confrontation.act", version: 1 },
+        { type: "confrontation.start", version: 1 },
+      ],
+    },
+    { id: "brief.inspect", version: 1, kind: "interpreted-perspective", commands: [] },
+    {
       id: "brief.travel",
       version: 1,
       kind: "influence",
       commands: [{ type: "movement.start", version: 1, actorField: "objectId" }],
     },
-    {
-      id: "brief.confront",
-      version: 1,
-      kind: "influence",
-      commands: [
-        { type: "confrontation.start", version: 1 },
-        { type: "confrontation.act", version: 1 },
-      ],
-    },
-    { id: "brief.inspect", version: 1, kind: "interpreted-perspective", commands: [] },
   ]);
-  expect(manifest.expectedSeedProjectionHash).toMatch(/^[a-f0-9]{64}$/);
+  expect(manifest).not.toHaveProperty("expectedSeedProjectionHash");
   const map = JSON.parse(await readFile(join(first, "map.json"), "utf8"));
   expect(map.format).toBe("clockgrove.brief-map/1");
   expect(

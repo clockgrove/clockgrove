@@ -10,6 +10,7 @@ import {
 } from "../packages/application/test/journal-request-fixture.js";
 import type { WorldBehaviorPack } from "../packages/domain/src/index.js";
 import { sha256Hex } from "../packages/kernel/src/index.js";
+import { collectEntries } from "../packages/simulator/cli/manifest.js";
 import {
   behaviorPackOf,
   createSimulatorPackPorts,
@@ -38,8 +39,10 @@ async function open(files: Record<string, string>) {
       Uint8Array.from(atob(text), (char) => char.charCodeAt(0)),
     ]),
   );
+  const document = decodeResource(manifest!, "manifest.json");
+  collectEntries(document, resources);
   const source = {
-    manifest: decodeResource(manifest!, "manifest.json"),
+    manifest: document,
     resources,
     dependencyArtifacts: [],
   };
@@ -48,7 +51,7 @@ async function open(files: Record<string, string>) {
   const validated = await validateWorldPack(source as never, packPorts);
   if (!built.ok || !validated.ok) throw new Error("the pack is refused");
   const { artifact } = built.value;
-  const seeded = await seedGenesis({ artifact, source }, ports);
+  const seeded = await seedGenesis({ artifact, source: built.value.source }, ports);
   if (!seeded.ok) throw new Error(seeded.error.path);
   const { state, schedules, randomState } = seeded.value.bundle;
   genesis = {

@@ -20,8 +20,9 @@ import {
   WORLD_GENERATOR_TYPE,
   type WorldGenerator,
 } from "@clockgrove/world-pack-sdk";
-import { previewSeedProjection, type SeedGenesisValue, seedGenesis } from "../src/genesis.js";
+import { type SeedGenesisValue, seedGenesis } from "../src/genesis.js";
 import type { Outcome, Refusal } from "./envelope.js";
+import { authorManifest } from "./manifest.js";
 import type { SdkSource } from "./pack-source.js";
 import { packPorts, ports } from "./ports.js";
 
@@ -184,7 +185,7 @@ const factEntries = (subject: string, facts: GeneratedFacts) =>
 const byText = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
 
 /** The world one seed makes, before any check; refuses only when the joining rules cannot place it. */
-async function compose(base: Base, seed: number) {
+function compose(base: Base, seed: number) {
   const { generator } = base;
   const choose = chooser(generator, seed);
   const placed: Placement[] = [];
@@ -238,10 +239,10 @@ async function compose(base: Base, seed: number) {
   const resources: Record<string, Uint8Array> = { ...base.source.resources };
   delete resources[base.entry.path as string];
   const policies = (manifest.policies as Json[]).filter((entry) => entry.path !== base.entry.path);
-  const add = async (list: Json[], id: string, path: string, value: unknown) => {
+  const add = (list: Json[], id: string, path: string, value: unknown) => {
     const bytes = encodeResource(value);
     resources[path] = bytes;
-    list.push({ id, version: 1, path, sha256: await ports.sha256(bytes) });
+    list.push({ id, version: 1, path });
   };
   let hasBehavior = false;
   for (const entry of policies) {
@@ -250,12 +251,11 @@ async function compose(base: Base, seed: number) {
     if (value.type === BEHAVIOR_POLICY_TYPE) hasBehavior = true;
     if (value.type === CLOCK_POLICY_TYPE) {
       resources[path] = encodeResource({ ...value, time: "play" });
-      entry.sha256 = await ports.sha256(resources[path]);
     }
   }
   if (!hasBehavior) {
     // Use Orchard's baseline needs at the generator's decision interval.
-    await add(policies, `${generator.id}.behavior`, `policies/${generator.id}.behavior.json`, {
+    add(policies, `${generator.id}.behavior`, `policies/${generator.id}.behavior.json`, {
       type: BEHAVIOR_POLICY_TYPE,
       policy: {
         schemaVersion: 1,
@@ -269,13 +269,13 @@ async function compose(base: Base, seed: number) {
   }
   const spaceEntries = [...(manifest.spaces as Json[])];
   for (const space of spaces)
-    await add(spaceEntries, space.id, `spaces/${space.id}.json`, room(space.id));
+    add(spaceEntries, space.id, `spaces/${space.id}.json`, room(space.id));
   const versions = new Map(
     (manifest.archetypes as Json[]).map((entry) => [entry.id as string, entry.version]),
   );
   const actorEntries = [...(manifest.actors as Json[])];
   for (const thing of things)
-    await add(actorEntries, thing.id, `actors/${thing.id}.json`, {
+    add(actorEntries, thing.id, `actors/${thing.id}.json`, {
       id: thing.id,
       archetype: { id: thing.part.archetype, version: versions.get(thing.part.archetype) },
       traits: [],
@@ -284,7 +284,7 @@ async function compose(base: Base, seed: number) {
       placement: { space: { id: thing.place, version: 1 }, coordinates: [100n, 100n] },
     });
   const goal = spaces[spaces.length - 1]!.id;
-  await add(policies, `${generator.id}.visitors`, `policies/${generator.id}.visitors.json`, {
+  add(policies, `${generator.id}.visitors`, `policies/${generator.id}.visitors.json`, {
     type: VISITOR_POLICY_TYPE,
     schemaVersion: 1,
     entrySpaceId: spaces[0]!.id,
@@ -333,9 +333,6 @@ async function compose(base: Base, seed: number) {
     ...things.flatMap(({ id, part }) => factEntries(id, part.facts)),
   ].sort((left, right) => byText(left.subject, right.subject) || byText(left.fact, right.fact));
   const source: MadeSource = { manifest, resources, dependencyArtifacts: [] };
-  const preview = await previewSeedProjection(source, ports);
-  if (!preview.ok) throw new Refused(preview.error);
-  manifest.expectedSeedProjectionHash = preview.value.actual;
   return { source, placed };
 }
 
@@ -409,7 +406,7 @@ export async function makeWorld(
     const tried = seed + attempt;
     if (!Number.isSafeInteger(tried)) break;
     try {
-      const { source, placed } = await compose(base, tried);
+      const { source, placed } = compose(base, tried);
       const { walkthrough, world } = await check(base, source, checkGame);
       const record: MadeWorldRecord = {
         kind: MADE_WORLD_KIND,
@@ -473,7 +470,7 @@ export async function replayMadeWorld(
   if (record.pack.contentHash !== base.pack.contentHash)
     return mismatch("record.pack.contentHash", "the pack differs from the recorded one");
   try {
-    const { source } = await compose(base, record.seed);
+    const { source } = compose(base, record.seed);
     const built = await buildWorldPack(source, packPorts);
     if (!built.ok) return { ok: false, refusal: built.error };
     if (built.value.artifact.contentHash !== record.world.contentHash)
@@ -487,7 +484,7 @@ export async function replayMadeWorld(
 /** The made pack's files, byte for byte, in the `worlds/<dir>` layout. */
 export function madeFiles(source: MadeSource): Record<string, Uint8Array> {
   return {
-    "manifest.json": encodeResource(source.manifest),
+    "manifest.json": authorManifest(source.manifest),
     ...Object.fromEntries(
       Object.entries(source.resources).map(([path, bytes]) => [`resources/${path}`, bytes]),
     ),

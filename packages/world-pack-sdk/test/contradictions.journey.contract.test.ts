@@ -24,7 +24,7 @@ async function refused(edit: (docs: Json, manifest: Json) => void, spoil?: (file
     Object.entries(docs).map(([path, doc]) => [path, encodeResource(doc)]),
   );
   for (const entry of Object.values(manifest).flat() as Json[])
-    if (entry?.sha256) entry.sha256 = sha256(resources[entry.path]!);
+    if (entry?.path) entry.sha256 = sha256(resources[entry.path]!);
   spoil?.(resources);
   const commands: Json[] = manifest.capabilities.flatMap((one: Json) => one.commands);
   const result = await validateWorldPack(
@@ -153,13 +153,13 @@ it("names every contradiction at once and blames no sound entry", async () => {
     games[0].needs[0].when.spaceId games[0].needs[1].skill games[0].needs[2].when.spaceId
     games[1].actRules[0].act games[1].actRules[1].pile games[1].actRules[2].when`;
   const others = `
-    policies[3]#policy.ownership.belongings[0].objectId
-    policies[3]#policy.ownership.belongings[1].objectId
-    policies[3]#policy.ownership.belongings[1].owner.objectId
-    actors[6]#overrides[0].state.containerId actors[8]#overrides[0].state.containerId
-    actors[9]#overrides[0].state.containerId
-    actors[7]#definition.archetype actors[7].placement.space
-    actors[7].capabilities[0] actors[7].capabilities[1]`;
+    policies[2]#policy.ownership.belongings[0].objectId
+    policies[2]#policy.ownership.belongings[1].objectId
+    policies[2]#policy.ownership.belongings[1].owner.objectId
+    actors[4]#overrides[0].state.containerId actors[2]#overrides[0].state.containerId
+    actors[0]#overrides[0].state.containerId
+    actors[1]#definition.archetype actors[1].placement.space
+    actors[1].capabilities[0] actors[1].capabilities[1]`;
   expect(paths).toEqual(
     [...listed("manifest.policies[5].", visitors), ...listed("manifest.", others)].sort(),
   );
@@ -177,7 +177,7 @@ it("lists wrong hashes, missing files and unreferenced files with the faults of 
       files["notes.json"] = files[actor("chest")];
     },
   );
-  const files = "actors[10].capabilities[0] actors[6].sha256 actors[7].sha256 actors[9].path";
+  const files = "actors[0].path actors[1].sha256 actors[4].sha256 actors[5].capabilities[0]";
   expect(paths).toEqual([...listed("manifest.", files), 'resources["notes.json"]']);
 });
 
@@ -230,7 +230,7 @@ it("names every fault within one manner and every duplicate in the manifest's li
   const lists = `
     actors[11] spaces[4] components[7] randomStreams[1].name capabilities[1]
     capabilities[0].commands[1] assets[1] cueBindings[1] seedCommands[1].key dependencies[0]
-    dependencies[1] materialClasses[1] elementClasses[1] facts[1] policies[4].commands[1]`;
+    dependencies[1] materialClasses[1] elementClasses[1] facts[1] policies[0].commands[1]`;
   expect(paths).toEqual(
     [
       ...listed("manifest.policies[5].entities[0].manner.", manner),
@@ -242,15 +242,15 @@ it("names every fault within one manner and every duplicate in the manifest's li
 it("reads every malformed entry of every manifest list before it stops", async () => {
   const paths = await refused((_, manifest) => {
     Object.assign(manifest, { version: "one", expectedSeedProjectionHash: "none" });
-    Object.assign(manifest.actors[0], { id: "master", version: 0 });
-    manifest.actors[2].version = 0;
-    manifest.spaces[1].id = "gallery";
+    Object.assign(manifest.actors[9], { id: "master", version: 0 });
+    manifest.actors[3].version = 0;
+    manifest.spaces[0].id = "gallery";
     Object.assign(manifest.randomStreams[0], { draws: -1, seed: "" });
     manifest.facts = [{ subject: "", fact: "NOFACT", status: "sealed" }];
     manifest.cueBindings = [{ cue: "smell", sound: "beacon.none" }];
   });
   const faults = `
-    version expectedSeedProjectionHash actors[0].id actors[0].version actors[2].version spaces[1].id
+    version expectedSeedProjectionHash actors[9].id actors[9].version actors[3].version spaces[0].id
     randomStreams[0].draws randomStreams[0].seed facts[0].subject facts[0].fact facts[0].value
     cueBindings[0].cue cueBindings[0].sound`;
   expect(paths).toEqual(listed("manifest.", faults).sort());
@@ -445,17 +445,17 @@ it("names every fault within one resource, policy, migration and opening run", a
     docs[actor("pilot")].placement = { space: { id: "beacon.noroom", version: 1 }, coordinates: 5 };
   });
   const faults = `
-    actors[4].placement.coordinates actors[4].placement.space
-    actors[10] actors[10]#initialGoals actors[10]#lifecycle.bornAt actors[10]#lifecycle.generation
-    actors[10]#lifecycle.householdId actors[10]#lifecycle.parentIds actors[10].archetype.id
-    actors[10].archetype.version actors[10].capabilities[0] actors[10].placement.coordinates[1]
-    actors[10].traits archetypes[6].components archetypes[6].traits
+    actors[10].placement.coordinates actors[10].placement.space
+    actors[5] actors[5]#initialGoals actors[5]#lifecycle.bornAt actors[5]#lifecycle.generation
+    actors[5]#lifecycle.householdId actors[5]#lifecycle.parentIds actors[5].archetype.id
+    actors[5].archetype.version actors[5].capabilities[0] actors[5].placement.coordinates[1]
+    actors[5].traits archetypes[4].components archetypes[4].traits
     migrations[0]#steps migrations[0].fromPackVersion migrations[0].toPackVersion
     migrations[2] migrations[2]#steps
     openingRun.alternatives[0].occurrence openingRun.alternatives[0].skipRule
     openingRun.alternatives[1].id openingRun.alternatives[1].oops openingRun.durationMs
-    policies[0].oops policies[0].resource policies[0].text policies[1].text policies[1].version
-    policies[2].epoch policies[2].time policies[2].wallEpoch
+    policies[4].oops policies[4].resource policies[4].text policies[1].text policies[1].version
+    policies[3].epoch policies[3].time policies[3].wallEpoch
     policies[6].privateMemories policies[6].schemaVersion
     policies[7].alias.maxInputTokens policies[7].alias.routes[0].id
     policies[7].alias.routes[0].priceUsdPerMTok policies[7].alias.routes[0].provider
@@ -467,8 +467,8 @@ it("names every fault within one resource, policy, migration and opening run", a
     policies[8].measures.population policies[8].measures.shelterUse.max
     policies[8].measures.storageGrowth policies[8].windowMs
     rules[0] rules[0]#rule.bindings rules[0]#rule.budget rules[0]#rule.condition
-    rules[0]#rule.intents rules[0]#rule.schemaVersion rules[0]#rule.trigger spaces[1].parent spaces[2].parent
-    spaces[3] spaces[3]#anchorGraph spaces[3]#frame.dimensions spaces[3]#regions[0].version
+    rules[0]#rule.intents rules[0]#rule.schemaVersion rules[0]#rule.trigger spaces[0].parent spaces[3].parent
+    spaces[2] spaces[2]#anchorGraph spaces[2]#frame.dimensions spaces[2]#regions[0].version
     traits[0] traits[0]#components["clockgrove.nosuch"] traits[0].traits[0].id
     traits[0].traits[0].version`;
   expect(paths).toEqual(listed("manifest.", faults).sort());
@@ -639,9 +639,9 @@ it("names every fault within a value that the domain or a contract decodes", asy
     };
   });
   const faults = `
-    actors[7]#definition.overrides["clockgrove.containment"].state.capacity
-    actors[7]#definition.overrides["clockgrove.containment"].state.kind
-    actors[7]#definition.overrides["clockgrove.shelter"].version policies[10].cadenceMs
+    actors[1]#definition.overrides["clockgrove.containment"].state.capacity
+    actors[1]#definition.overrides["clockgrove.containment"].state.kind
+    actors[1]#definition.overrides["clockgrove.shelter"].version policies[10].cadenceMs
     policies[10].consolidation policies[10].modelAlias policies[10].optOutActors[0]
     policies[10].optOutActors[1] policies[10].schemaVersion
     policies[11].guesses[0].actorIds[0] policies[11].guesses[0].conclude.relation
@@ -651,24 +651,24 @@ it("names every fault within a value that the domain or a contract decodes", asy
     policies[12].maxAgeMs policies[12].previewCapture.actorId
     policies[12].previewCapture.report.observedAt policies[12].previewCapture.report.sourceId
     policies[12].previewCapture.spaceId policies[12].principalId policies[12].schemaVersion
-    policies[12].timeMapping policies[3]#policy.environment.phases[1].name
-    policies[3]#policy.environment.wetThreshold policies[3]#policy.hungerPerInterval
-    policies[3]#policy.hungerWieght policies[3]#policy.ownership.belongings[0].objectId
-    policies[3]#policy.stances.characters[0].actorId
-    policies[3]#policy.stances.characters[0].believes
-    policies[3]#policy.stances.subjects[0].about[0]
-    policies[3]#policy.stances.subjects[0].facts policies[3]#policy.stances.subjects[1].about
-    policies[3]#policy.stances.subjects[1].asked policies[3]#policy.stances.subjects[1].facts
-    policies[3]#policy.stances.subjects[1].id policies[3]#policy.surfaces.channels[0].bands
-    policies[3]#policy.surfaces.channels[0].carried
-    policies[3]#policy.surfaces.channels[0].max
-    policies[3]#policy.surfaces.channels[0].recovery.driver
-    policies[3]#policy.surfaces.interactions[0].effects
-    policies[3]#policy.surfaces.interactions[0].leavesMark
-    policies[3]#policy.surfaces.schemaVersion policies[3]#policy.surfaces.zones[0].channels
-    policies[3]#policy.surfaces.zones[0].host.regionId
-    policies[3]#policy.surfaces.zones[0].markCapacity policies[3]#policy.utility.biteQuantity
-    policies[3]#policy.utility.travelWeight policies[3]#policy.wellbeing.criticalHealth
+    policies[12].timeMapping policies[2]#policy.environment.phases[1].name
+    policies[2]#policy.environment.wetThreshold policies[2]#policy.hungerPerInterval
+    policies[2]#policy.hungerWieght policies[2]#policy.ownership.belongings[0].objectId
+    policies[2]#policy.stances.characters[0].actorId
+    policies[2]#policy.stances.characters[0].believes
+    policies[2]#policy.stances.subjects[0].about[0]
+    policies[2]#policy.stances.subjects[0].facts policies[2]#policy.stances.subjects[1].about
+    policies[2]#policy.stances.subjects[1].asked policies[2]#policy.stances.subjects[1].facts
+    policies[2]#policy.stances.subjects[1].id policies[2]#policy.surfaces.channels[0].bands
+    policies[2]#policy.surfaces.channels[0].carried
+    policies[2]#policy.surfaces.channels[0].max
+    policies[2]#policy.surfaces.channels[0].recovery.driver
+    policies[2]#policy.surfaces.interactions[0].effects
+    policies[2]#policy.surfaces.interactions[0].leavesMark
+    policies[2]#policy.surfaces.schemaVersion policies[2]#policy.surfaces.zones[0].channels
+    policies[2]#policy.surfaces.zones[0].host.regionId
+    policies[2]#policy.surfaces.zones[0].markCapacity policies[2]#policy.utility.biteQuantity
+    policies[2]#policy.utility.travelWeight policies[2]#policy.wellbeing.criticalHealth
     policies[5].narrator.defaultId policies[5].narrator.voices[0].style
     policies[5].narrator.voices[1].id policies[5].narrator.voices[1].pitch
     policies[6].kinds[1] policies[6].oops policies[6].relationships[0].id
@@ -686,12 +686,12 @@ it("names every fault within a value that the domain or a contract decodes", asy
     rules[0]#rule.intents[0].payload.? rules[0]#rule.intents[0].payload.b
     rules[0]#rule.intents[1].commandType rules[0]#rule.intents[1].payload.a.left
     rules[0]#rule.intents[1].payload.a.right rules[0]#rule.trigger.everyMs
-    rules[0]#rule.trigger.offsetMs spaces[0]#anchorGraph.edges[0].cost
-    spaces[0]#anchorGraph.edges[0].to spaces[0]#anchorGraph.graphId
-    spaces[0]#anchorGraph.version spaces[0]#frame.origin spaces[0]#frame.unit.fractionalDigits
-    spaces[0]#frame.unit.name spaces[0]#frame.version spaces[0]#regions[0].oops
-    spaces[0]#regions[0].shape.center spaces[0]#regions[0].shape.radius
-    spaces[0]#regions[0].version traits[0]#components["clockgrove.physics"].state.breakable
+    rules[0]#rule.trigger.offsetMs spaces[1]#anchorGraph.edges[0].cost
+    spaces[1]#anchorGraph.edges[0].to spaces[1]#anchorGraph.graphId
+    spaces[1]#anchorGraph.version spaces[1]#frame.origin spaces[1]#frame.unit.fractionalDigits
+    spaces[1]#frame.unit.name spaces[1]#frame.version spaces[1]#regions[0].oops
+    spaces[1]#regions[0].shape.center spaces[1]#regions[0].shape.radius
+    spaces[1]#regions[0].version traits[0]#components["clockgrove.physics"].state.breakable
     traits[0]#components["clockgrove.physics"].state.mass
     traits[0]#components["clockgrove.physics"].state.material
     traits[0]#components["clockgrove.physics"].state.movable
