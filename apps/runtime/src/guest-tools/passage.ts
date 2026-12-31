@@ -14,8 +14,7 @@ export async function withPassage(
   const outcome = message(result.outcome);
   const spaceId = message(outcome?.crossing)?.spaceId ?? message(outcome?.undone)?.spaceId;
   if (spaceId === undefined) return result;
-  const { worldId, timelineId } = await shared.authorizedScope(token);
-  const world = { worldId, timelineId, spaceId };
+  const world = { ...(await shared.authorizedScope(token)), spaceId };
   if (member) return { ...result, token: await member.bind(world) };
   return { ...result, token: (await shared.required("games", GUEST_PATH, token, { world })).token };
 }

@@ -2,23 +2,29 @@ import type { LivingInputs } from "@clockgrove/contracts/client";
 import { GUEST_JOIN_ROUTE, GUEST_PATH } from "../guest-shared.js";
 import { inWorld, playerWorlds } from "./player-worlds.js";
 import type { GuestToolContext } from "./registry.js";
-import type { Fields } from "./schema.js";
+import { type Fields, list } from "./schema.js";
 import { join } from "./shared-join.js";
 import { SharedRefusal, sharedScope } from "./shared-play.js";
 
 type Player = Pick<GuestToolContext, "shared" | "member">;
 
 /** A guest of the town, new or `resume`d, before they start or enter a world of their own. */
-export async function townGuest({ shared: { required, charge }, member }: Player, resume?: string) {
-  if (member) return { token: resume ?? "world", town: await member.home() };
+async function townGuest(context: Player, resume?: string, destination?: Fields) {
+  const {
+    shared: { required, charge },
+    member,
+  } = context;
+  if (member) return { token: resume ?? "world", town: destination ?? (await member.home()) };
   const identity =
     resume === undefined
       ? await required("games", GUEST_PATH, undefined, {})
       : await required("games", GUEST_PATH, resume);
-  const token = resume ?? String(identity.token);
-  const town = sharedScope(identity.town ?? identity.scope);
-  // A token for a private world is a town guest's already.
-  if (JSON.stringify(town) === JSON.stringify(sharedScope(identity.scope)))
+  let token = resume ?? String(identity.token);
+  const town = destination ?? sharedScope(identity.town ?? identity.scope);
+  const scope = sharedScope(identity.scope);
+  if (town.tenantId !== scope.tenantId) token = await inWorld(context, token, { world: town });
+  // A private token in the target tenant already has town membership.
+  if (town.tenantId !== scope.tenantId || town.worldId === scope.worldId)
     await required("runtime", GUEST_JOIN_ROUTE, token, { ...town, privateEntry: true });
   await charge(token);
   return { token, town };
@@ -43,18 +49,35 @@ type Entry = {
   allowSkip?: boolean;
 };
 
+async function entryTown(
+  { shared, entryHome }: GuestToolContext,
+  { invitation, worldId }: { invitation: string | undefined; worldId: string | undefined },
+) {
+  if (!entryHome || (invitation === undefined && worldId === undefined)) return;
+  const { homes } = await shared.required("games", "/internal/guest-scope");
+  const towns = list(homes);
+  if (towns.length < 2) return;
+  const target = await entryHome(
+    towns.map((home) => String(home.tenantId)),
+    invitation !== undefined ? { invitation } : { worldId: String(worldId) },
+  );
+  const home =
+    target &&
+    towns.find((home) => home.tenantId === target.tenantId && home.worldId === target.worldId);
+  return home && sharedScope(home);
+}
+
 /** Retain the entry policy and admission checks when resuming a listed private world. */
 export async function enterWorld(
   shared: Player["shared"],
   { token: resume, name, invitation, worldId, allowSkip }: Entry,
   context: GuestToolContext,
   selected?: Fields,
-  admitted?: Awaited<ReturnType<typeof townGuest>>,
 ): Promise<Fields> {
   const { token, town } =
     selected && resume
       ? { token: resume, town: sharedScope(selected.home) }
-      : (admitted ?? (await townGuest(context, resume)));
+      : await townGuest(context, resume, await entryTown(context, { invitation, worldId }));
   return carrying(token, async () => {
     const entered = await shared.required("runtime", "/v1/runtime/private-worlds/enter", token, {
       version: 1,
@@ -119,7 +142,14 @@ export async function startWorld(
       reason: "Nothing was started. Call again with this token and the same key.",
       token: (await shared.required("games", GUEST_PATH, undefined, {})).token,
     });
-  const { token, town } = await townGuest(context, resume);
+  const kept =
+    operation && privateWorldId && resume
+      ? (await playerWorlds(context, resume)).find((world) => world.worldId === privateWorldId)
+      : undefined;
+  const { token, town } =
+    kept && resume
+      ? { token: resume, town: sharedScope(kept.home) }
+      : await townGuest(context, resume);
   return carrying(token, async () => {
     const started = await shared.required("runtime", "/v1/runtime/private-worlds/start", token, {
       version: 1,

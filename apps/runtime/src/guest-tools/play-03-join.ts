@@ -7,7 +7,7 @@ import {
   tokenOf,
 } from "./play.js";
 import { inWorld, playerHome, playerWorlds } from "./player-worlds.js";
-import { enterWorld, townGuest } from "./private-world.js";
+import { enterWorld } from "./private-world.js";
 import { FILE_WORDS, type Fields, message, text, ticket } from "./schema.js";
 import { join } from "./shared-join.js";
 import { sharedScope } from "./shared-play.js";
@@ -34,7 +34,6 @@ definePlayTool({
       throw refuse("Pass an invitation or a worldId, not both.");
     const resumed = await tokenOf(token, guest, context);
     let selected: Fields | undefined;
-    let admitted: Awaited<ReturnType<typeof townGuest>> | undefined;
     if (
       worldName !== undefined &&
       (!resumed || way.invitation !== undefined || way.worldId !== undefined)
@@ -45,7 +44,6 @@ definePlayTool({
       // An unlisted private ID may still admit a new player. Only names and the
       // town ID require a listing before admission.
       const priorOnly = worldName === undefined && way.worldId !== town.worldId;
-      if (priorOnly) admitted = await townGuest(context, resumed);
       const choices = (await playerWorlds(context, resumed, town, priorOnly)).filter((world) =>
         worldName === undefined
           ? world.worldId === way.worldId
@@ -75,7 +73,6 @@ definePlayTool({
       { ...way, ...chosenName(way.name), ...(resumed !== undefined && { token: resumed }) },
       context,
       selected,
-      admitted,
     );
   },
 });

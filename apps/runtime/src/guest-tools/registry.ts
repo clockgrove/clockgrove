@@ -5,6 +5,12 @@ import type { Claim, SharedPlay } from "./shared-play.js";
 
 /** What every guest tool registers with: one exchange's server and the guest’s world. */
 export interface GuestToolContext {
+  readonly entryHome?:
+    | undefined
+    | ((
+        tenants: string[],
+        way: { invitation: string } | { worldId: string },
+      ) => Promise<{ tenantId: string; worldId: string } | undefined>);
   readonly server: McpServer;
   /** Discovery is scoped to the published pack. Calls use the full validator and authorize per token. */
   readonly sharedFeatures?: ReadonlySet<string> | undefined;

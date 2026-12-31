@@ -110,6 +110,7 @@ import {
   PostgreSqlIngestionStore,
   PostgreSqlInspectorAudit,
   PostgreSqlJournal,
+  PostgreSqlKeptWorldStore,
   PostgreSqlLifecycleWorkflowStore,
   PostgreSqlManagementReaders,
   PostgreSqlMcpReadAdmission,
@@ -201,6 +202,7 @@ import { handleGuestMcpRequest, PROGRAM_HEADER } from "./guest-mcp.js";
 import { readGuestPerceptions, readVisitorPage } from "./guest-perceptions.js";
 import { type GuestEnvironment, guestIssuerPort, verifiedPrivateWorld } from "./guest-shared.js";
 import { readPlainLine } from "./guest-talk.js";
+import type { GuestToolContext } from "./guest-tools/registry.js";
 import type { SharedGuest } from "./guest-tools/shared-play.js";
 import { heldWordsId } from "./held-words.js";
 import { hostedGuests, isVisitorRoute, serveVisitors } from "./hosted-guests.js";
@@ -2897,6 +2899,16 @@ function webhookEndpoint(env: RuntimeEnvironment) {
   }
 }
 
+/** The issuer supplies the installation's towns. No guest has been admitted yet. */
+export function guestEntryHome(
+  env: RuntimeEnvironment,
+): NonNullable<GuestToolContext["entryHome"]> {
+  return (tenants, way) =>
+    withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+      new PostgreSqlKeptWorldStore(client).entryHome(tenants, way),
+    );
+}
+
 /** A finished in-world day's edition of the world's paper, read from its live public feed. */
 export function guestGazette(env: RuntimeEnvironment) {
   return (scope: BrowserScope, day: bigint) =>
@@ -5000,6 +5012,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
                 games: playGames,
                 runtime: (inner: Request) => worker.fetch(inner),
                 retrySecret: env.RUNTIME_SIGNING_SECRET,
+                entryHome: guestEntryHome(env),
                 citations: guestCitations(env),
                 apps: mcpApps(env.MCP_APPS, env.ASSETS_BUCKET),
               }
@@ -5127,6 +5140,7 @@ export default {
             newsKeys: newsKeys(env),
             charge: guestMcpCharge(env),
             gazette: guestGazette(env),
+            entryHome: guestEntryHome(env),
             citations: guestCitations(env),
             apps: mcpApps(env.MCP_APPS, env.ASSETS_BUCKET),
             ownOrigin: env.RUNTIME_ORIGIN ?? url.origin,

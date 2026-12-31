@@ -2,6 +2,7 @@ import type { BrowserScope } from "@clockgrove/contracts";
 import type { ServerExtension } from "@modelcontextprotocol/server";
 import type { GuestEdition, PublishedCitations } from "./gazette.js";
 import { guestTools } from "./guest-tools/index.js";
+import type { GuestToolContext } from "./guest-tools/registry.js";
 import { message } from "./guest-tools/schema.js";
 import { guestFileTools } from "./guest-tools/send-file.js";
 import { listedFeatures } from "./guest-tools/shared-features.js";
@@ -33,6 +34,7 @@ export interface GuestMcp {
   readonly games?: (request: Request) => Promise<Response>;
   /** Serves one `/v1/runtime/*` request on this world, for shared play; absent, shared play is off. */
   readonly runtime?: (request: Request) => Promise<Response>;
+  readonly entryHome?: GuestToolContext["entryHome"];
   /**
    * Charges one shared call (its exchange and `bodyBytes` of input) to the guest's own MCP budgets;
    * a refusal is answered as the tool's error.
@@ -173,6 +175,7 @@ export async function handleGuestMcpRequest(
         call,
         program,
         shared,
+        entryHome: guest.entryHome,
         // Charge each further act an exchange. The first already paid for the whole message.
         nextAct: () => sharedPlay(guest, world, 0),
         gazette,
