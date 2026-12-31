@@ -25,10 +25,14 @@ import {
   workResident,
 } from "@clockgrove/domain";
 import { sha256Hex } from "../../perception/sha256.js";
+import { withAmounts } from "../../visitor/amounts.js";
 import { ordinaryRefusal } from "../../world/containment.js";
 import { worldContinuousAt } from "../../world/continuous.js";
 import { carriedStore, tradeGoods } from "../../world/held-trades.js";
+
+import { paymentRefusal } from "../../world/payments.js";
 import { vesselCapacity } from "../../world/resources.js";
+import { offersHere, type ShopView } from "./buying.js";
 
 /** An ordinary actor command a resident's work comes to. */
 export interface WorkCommand {
@@ -40,6 +44,7 @@ export interface WorkCommand {
     | "plot.clear"
     | "plot.plant"
     | "resource.transfer"
+    | "shop.pay"
     | "trade.accept"
     | "trade.decline"
     | "trade.offer"
@@ -101,12 +106,16 @@ export function workOptions(
   time: SimTimeMs,
   policy: WorldBehaviorPolicy,
   walkable: (action: RoutineAction, target: WorldEntity) => boolean,
+  perceived: (target: WorldEntity) => boolean,
+  hungry: boolean,
+  shopView: ShopView | undefined,
 ): readonly WorkOption[] {
   const work = policy.utility?.work;
   const resident = workResident(policy, actor.objectId);
   if (work === undefined || resident === undefined) return [];
   const now = timeOfDayAt(policy, time);
-  if (!inHours(work.hours, now)) return [];
+  const working = inHours(work.hours, now);
+  if (!working && !hungry) return [];
   const reach = BigInt(work.reach);
   const byId = new Map<string, WorldEntity>(state.entities.map((item) => [item.objectId, item]));
   const options: WorkOption[] = [];
@@ -134,7 +143,9 @@ export function workOptions(
     )
       return false;
     const inPlace =
-      target === undefined || distanceFloor(position, target.pose.coordinates) <= within;
+      command.type === "shop.pay" ||
+      target === undefined ||
+      distanceFloor(position, target.pose.coordinates) <= within;
     const { movement: _movement, ...still } = actor;
     const there = {
       ...still,
@@ -148,7 +159,20 @@ export function workOptions(
       simulationTime: time,
       entities: state.entities.map((item) => (item.objectId === actor.objectId ? there : item)),
     };
-    if (ordinaryRefusal(policy, standing, command.type, command.payload, actor.objectId))
+    if (command.type === "shop.pay") {
+      const map = shopView?.map;
+      if (
+        paymentRefusal(
+          policy,
+          standing,
+          command.payload,
+          actor.objectId,
+          map?.carrying ? { ...map, ...withAmounts(map, policy.amounts, standing) } : map,
+          true,
+        )
+      )
+        return false;
+    } else if (ordinaryRefusal(policy, standing, command.type, command.payload, actor.objectId))
       return false;
     const action: RoutineAction = Object.freeze({
       kind: job.kind,
@@ -195,13 +219,68 @@ export function workOptions(
     string,
     { stock: bigint; committed: bigint; worth: bigint; keeps: bigint }
   >();
-  const jobs = work.kinds.filter(
+  const assigned = work.kinds.filter((job) => resident.tasks.includes(job.kind));
+  const jobs = assigned.filter(
     (job) =>
-      resident.tasks.includes(job.kind) &&
+      working &&
       (job.hours === "after-market"
         ? work.market !== undefined && now >= work.market.endMs
         : inHours(job.hours, now)),
   );
+  let offers: ReturnType<typeof offersHere> | undefined;
+  function buy(job: WorkDefinition, foodOnly: boolean) {
+    const money = policy.shops?.money;
+    if (!money || actor.movement?.status === "active") return false;
+    const purseId = mine(money);
+    if (!purseId) return false;
+    const cash = valuation({ kind: money, objectId: purseId, quantity: 1 });
+    if (!cash || cash.stock <= cash.keeps + cash.committed) return false;
+    offers ??= offersHere(
+      { ...state, simulationTime: time },
+      policy,
+      actor,
+      byId,
+      perceived,
+      position,
+      shopView,
+    );
+    for (const { stock, unitPrice, payeeId, tills } of offers) {
+      const kind = stock.resource?.kind;
+      if (!kind || (foodOnly && kind !== "food")) continue;
+      const good = valuation({ kind, objectId: stock.objectId, quantity: 1 });
+      if (!good || (foodOnly ? good.stock > 0n : good.stock >= good.keeps)) continue;
+      if (
+        BigInt(unitPrice) * cash.worth > good.worth ||
+        BigInt(unitPrice) > cash.stock - cash.keeps - cash.committed
+      )
+        continue;
+      const receiveId = mine(kind);
+      if (!receiveId) continue;
+      for (const tillId of tills) {
+        if (
+          add(job, stock, BigInt(job.urgency), {
+            type: "shop.pay",
+            payload: {
+              schemaVersion: 1,
+              actorId: actor.objectId,
+              purpose: "sale",
+              quantity: 1,
+              unitPrice,
+              payeeId,
+              stockId: stock.objectId,
+              tillId,
+              purseId,
+              receiveId,
+            },
+          })
+        )
+          return true;
+      }
+    }
+    return false;
+  }
+  if (hungry)
+    for (const job of assigned) if (job.act === "shop.pay" && buy(job, true)) return options;
   for (const job of jobs) {
     switch (job.act) {
       case "amount.make": {
@@ -221,6 +300,9 @@ export function workOptions(
       }
       case "resource.transfer":
         transfer(job);
+        break;
+      case "shop.pay":
+        buy(job, false);
         break;
       case "trade.accept":
         trade(job);

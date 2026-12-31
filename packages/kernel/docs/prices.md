@@ -21,12 +21,18 @@ The reference is for tracing the choice. Only the author's explanation is meant 
 
 `shop.pay` takes schemaVersion 1, actorId (effective payer), payeeId, purseId, tillId,
 purpose and quantity. Wages (`wages`) and rent (`rent`) count money. A `sale` counts goods
-and adds stockId, receiveId and the agreed unitPrice. Both parties must be at the same location
-and hold their respective accounts. Listed stock may also stand loose at the seller's location.
+and adds stockId, receiveId and the agreed unitPrice. Resident parties must hold their respective
+accounts. Buying work can settle a visible listing anywhere in the same space.
+Other payments require both residents at the same location. Listed stock and the designated or owned till may also stand
+loose at the seller's location. For a player stall, the posting authorizes one unit at its price
+in its space while the two piles remain the owner's. The absent owner is the payee.
 
 The kernel checks the current quote and both transfers at the command revision. One
 `shop.paid` records the money and, for sales, the goods. Replay applies those exact quantities
-without re-evaluating beliefs. No scheduled work or outside payment is involved.
+without re-evaluating beliefs. For [buying work](utility-decisions.md#work), the decision
+runs this command directly. A stall sale records the posting owner and full witnesses,
+and clears the posting when the last unit sells. The owner's away account can name a
+known buyer when someone witnessed the sale.
 
 An actor can propose `shop.pay` only when its world declares that command and the member
 holds the existing world command grant. As for resource transfers, the runtime supplies
@@ -43,6 +49,18 @@ Put both down in the same space. Use these `visitor.commons` actions while joine
   and `receiveId` (a pile of the same goods). One act buys one unit. Both transfers replay
   together. A stale price or insufficient funds moves nothing.
 - `stall-withdraw` ends your posting. Selling the last unit also ends it.
+
+Where a fee applies, the look shows `stallFee` with the current amount, currency,
+paid status and any duration and deadline. Include the quoted `fee` and a held
+`purseId` on the first paid post. One fact records the transfer and posting.
+A changed amount, short purse or unavailable receiving pile refuses the whole act.
+
+Repost for free while paid, even after withdrawal or selling out. To extend
+a timed posting, supply `renewFee` and `purseId` instead. The new period starts
+at the paid deadline. During the warning period the keeper sees the remaining
+time. At the deadline the posting stops counting toward the limit, disappears
+from sale and leaves a closure notice for the keeper. This uses world time on
+read and replay, so an idle world needs no wake. Neither pile moves.
 
 Leaving the world does not close a stall. The piles must remain loose in that space and
 belong to the seller at purchase time. Normal claim lapse rules still apply.

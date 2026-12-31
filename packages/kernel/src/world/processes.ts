@@ -50,7 +50,7 @@ export function commandRefusal(
   type: ContainmentCommandType,
   payload: unknown,
   attribution?: { readonly effectiveActorId: string },
-  people?: WorldKernelInput["people"],
+  work?: Pick<WorldKernelInput, "people" | "buyingWork">,
 ): Refusal | undefined {
   const world = worldKernel();
   if (!world.ok) return world.error;
@@ -58,7 +58,7 @@ export function commandRefusal(
   const input = {
     pack: { pack: { policy, archetypes: before.entities.map((entity) => entity.archetypeId) } },
     attribution,
-    people,
+    ...work,
   } as unknown as WorldKernelInput;
   const command = { type, payload } as unknown as ContainmentCommand;
   const subject = { state: before, input, command, payload, versions: {} } as WorldPrecondition;

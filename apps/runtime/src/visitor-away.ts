@@ -6,16 +6,11 @@ import {
   type VisitorRefereePayload,
 } from "@clockgrove/application";
 import { sentenceName } from "@clockgrove/contracts";
-import {
-  type ClaimLapsedPayload,
-  claimOn,
-  ownerOf,
-  owns,
-  type WorldEvent,
-} from "@clockgrove/domain";
+import { claimOn, ownerOf, owns, type WorldEvent } from "@clockgrove/domain";
 import { type DamageEffects, knownVisitorItem, visitorItemById } from "@clockgrove/kernel";
 import { playerStays, withClientTransaction } from "@clockgrove/persistence";
 import { lapseNotice, reportTime } from "@clockgrove/simulator";
+import { tradeSideWords } from "./scene-trades.js";
 import type { SightedRead } from "./visitor-looks/family.js";
 import { behaviorPolicy, readVisitorPlot } from "./visitor-plot.js";
 
@@ -175,8 +170,21 @@ async function happened(
   const lines: Line[] = [];
   // Once a claim lapsed, what happens to the thing is no longer theirs to know.
   const lost = new Map<string, bigint>();
-  for await (const { row, kernel } of events(["claim.lapsed"], [personaId], false)) {
-    const lapsed = kernel?.payload as ClaimLapsedPayload;
+  for await (const { row, kernel } of events(["claim.lapsed", "shop.paid"], [personaId], false)) {
+    if (kernel?.type === "shop.paid") {
+      const sale = kernel.payload;
+      if (sale.purpose !== "sale" || sale.stallOwnerId !== personaId) continue;
+      const buyer = sale.witnesses?.length && nameOf(sale.actorId);
+      const amount = ({ fromObjectId: objectId, kind, quantity }: typeof sale.money) =>
+        tradeSideWords({ objectId, kind, quantity }, behavior, nameOf);
+      lines.push({
+        at: kernel.simulationTime,
+        text: `Your stall sold ${amount(sale.goods)}${buyer ? ` to ${buyer}` : ""} for ${amount(sale.money)}.`,
+      });
+      continue;
+    }
+    if (kernel?.type !== "claim.lapsed") continue;
+    const lapsed = kernel.payload;
     if (!lapsed.holders.includes(personaId)) continue;
     if (lapsed.place === "thing") {
       if (!mine.has(lapsed.objectId)) lost.set(lapsed.objectId, BigInt(row.at));
@@ -191,7 +199,7 @@ async function happened(
           ? behavior?.plots?.entries.find(({ id }) => id === lapsed.plotId)?.name
           : space && sentenceName(space);
     lines.push({
-      at: kernel!.simulationTime,
+      at: kernel.simulationTime,
       text: `Your claim on ${name || "something"} lapsed. It was last tended on ${reportTime(lapsed.tendedAt)}.`,
     });
   }

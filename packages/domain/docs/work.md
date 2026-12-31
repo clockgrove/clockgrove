@@ -58,6 +58,12 @@ less than four loaves. The flour and shelf must be at hand under the recipe rule
   or to cover a waiting offer. It uses `sourceObjectId` if supplied, otherwise
   the nearest reachable permitted source. An empty vessel adds `emptyBonus`
   to urgency, scaled by the empty fraction. Bonuses must keep urgency at most 10000.
+- `shop.pay` buys one unit from a local listing or player stall. Declare
+  [shops](shops.md) and include the currency in the buyer's `goods`. Provide
+  carried piles for money and purchases. The buyer looks for goods below
+  `keeps`, paying at most the good's `worth` divided by the currency's `worth`.
+  Promised money and the currency reserve stay in hand. A hungry buyer with
+  no food can buy `food` even outside hours or with a zero food reserve.
 - `trade.accept` authorizes weighing incoming offers and making the corresponding
   ordinary response, including decline. It needs [trading](trades.md) and `goods`.
 

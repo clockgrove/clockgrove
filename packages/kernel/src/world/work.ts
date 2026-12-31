@@ -5,6 +5,7 @@ import type { WorkCommand } from "../systems/utility/work.js";
 const WORK_EVENT_TYPES: Readonly<Record<WorkCommand["type"], readonly string[]>> = Object.freeze({
   "amount.make": ["amount.made"],
   "plot.claim": ["plot.claimed", "claim.tended"],
+  "shop.pay": ["shop.paid"],
   "trade.accept": ["trade.settled"],
   "trade.decline": ["trade.declined"],
   "trade.offer": ["trade.offered"],
@@ -41,6 +42,8 @@ export function isWorkEvent(events: readonly WorldEvent[], index: number): boole
     !WORK_EVENT_TYPES[kind as WorkCommand["type"]].includes(event.type)
   )
     return false;
+  if (event.type === "shop.paid")
+    return event.payload.purpose === "sale" && event.payload.goods.fromObjectId === targetObjectId;
   if (event.type !== "resource.transferred") return true;
   const { fromObjectId, toObjectId } = event.payload;
   return (kind === "resource.transfer" ? toObjectId : fromObjectId) === targetObjectId;

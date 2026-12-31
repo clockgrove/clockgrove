@@ -1019,6 +1019,7 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "shop.paid",
   "trade.offered",
   "trade.settled",
+  "delivery.due",
   "trade.lapsed",
   "trade.declined",
   "trade.withdrawn",
@@ -1173,6 +1174,7 @@ function replaySeeds(event: WorldEvent): PlaceSeeds {
   if (event.type === "shop.paid") {
     const { money } = event.payload;
     return {
+      personas: ids([payload.stallOwnerId]),
       things: ids([
         money.fromObjectId,
         money.toObjectId,
