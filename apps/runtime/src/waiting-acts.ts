@@ -36,6 +36,7 @@ import type {
 import { now as clockNow } from "./clock.js";
 import { OwnerMailboxError, SPACE_MAILBOX_BOUNDS } from "./mailbox.js";
 import { OwnerMovedError } from "./owner-object.js";
+import { bindPlayMetrics } from "./play-metrics.js";
 import type { RuntimeScope } from "./types.js";
 import { VISITOR_DENIED } from "./visitors.js";
 import {
@@ -187,8 +188,8 @@ export class WaitingActs {
     if (player.count >= MAX_WAITING) throw full();
     this.arriving.set(personaId, player);
     player.count += 1;
-    const taken = player.last.then(() =>
-      this.besideUndo(() => this.inTurn(input, context, personaId)),
+    const taken = player.last.then(
+      bindPlayMetrics(() => this.besideUndo(() => this.inTurn(input, context, personaId))),
     );
     player.last = taken
       .catch(() => undefined)

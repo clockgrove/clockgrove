@@ -42,8 +42,6 @@ export interface GuestToolContext {
   /** The caller's key for a keyed action. */
   readonly key?: string;
   readonly claim?: Claim;
-  /** Shared play for one more act of this exchange, charged as an exchange of its own. */
-  readonly nextAct: () => SharedPlay;
   /** The world's answer to the file this exchange carried, for the tool that sends one. */
   readonly sent: Response | undefined;
   /** The world's edition for a finished in-world day; undefined where the world serves no paper. */

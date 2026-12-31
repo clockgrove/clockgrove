@@ -7,6 +7,7 @@ import { TokenRefusedError, type VerifiedToken } from "@clockgrove/application";
 import { sha256Hex } from "@clockgrove/kernel";
 import { base64url, SignJWT } from "jose";
 import { type GuestLedger, type openGuestPasses, type Town, tokenDigest } from "./living-guests.js";
+import { guestLookup } from "./play-caller.js";
 
 export { type GuestActionStep, openGuestActions } from "./guest-actions.js";
 export {
@@ -78,8 +79,12 @@ export function guestIssuerPort(
       let response: Response;
       let body: Record<string, unknown>;
       try {
-        response = await games(
-          new Request(`${origin}${GUEST_PATH}`, { headers: { authorization: `Bearer ${token}` } }),
+        response = await guestLookup(token, () =>
+          games(
+            new Request(`${origin}${GUEST_PATH}`, {
+              headers: { authorization: `Bearer ${token}` },
+            }),
+          ),
         );
         body = (await response.json()) as Record<string, unknown>;
       } catch {

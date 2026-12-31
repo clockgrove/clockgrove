@@ -13,6 +13,7 @@ import { engineGateway } from "./engine-telemetry.js";
 import { type FeatureConnection, featureAccounting } from "./model-accounting.js";
 import { type ModelGatewayEnvironment, worldModelGateway } from "./model-gateway-choice.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
+import { playWait } from "./play-metrics.js";
 import type { RuntimeScope } from "./types.js";
 
 /**
@@ -54,14 +55,16 @@ export function personalDetailsDecider(
   // actor's attribution, so the space's replaces it on the way to the gateway.
   const spaceGateway: Pick<ModelGateway, "decide"> = {
     decide: (request) =>
-      gateway.decide({
-        ...request,
-        attribution: {
-          ...request.attribution,
-          actorId: null,
-          audience: { kind: "space", id: scope.spaceId },
-        },
-      }),
+      playWait("modelMs", () =>
+        gateway.decide({
+          ...request,
+          attribution: {
+            ...request.attribution,
+            actorId: null,
+            audience: { kind: "space", id: scope.spaceId },
+          },
+        }),
+      ),
   };
   return gatewayShadowDecider(spaceGateway, {
     tenantId: scope.tenantId,

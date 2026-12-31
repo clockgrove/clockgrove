@@ -9,6 +9,8 @@ import {
   isSpecType,
   type JsonSchemaType,
 } from "@modelcontextprotocol/server";
+import { guestTools } from "./guest-tools/registry.js";
+import { identifyPlayTool } from "./play-metrics.js";
 import { MAX_SENT_BYTES } from "./player-media.js";
 
 export class McpBodyTooLargeError extends Error {}
@@ -64,6 +66,13 @@ const mostRead = ({ args }: FileCall) =>
 function fileCall(body: unknown): FileCall | undefined {
   if (!isJSONRPCRequest(body) || !isSpecType.CallToolRequest(body)) return undefined;
   const { name, arguments: args } = body.params;
+  // This is the common parse for guests and members, before even a file can be refused.
+  if (
+    typeof name === "string" &&
+    name.startsWith("play_") &&
+    guestTools.some((tool) => tool.names.includes(name))
+  )
+    identifyPlayTool(name);
   if (typeof args?.upload !== "string") return undefined;
   const { upload: _upload, ...rest } = args;
   return { name, args: rest };

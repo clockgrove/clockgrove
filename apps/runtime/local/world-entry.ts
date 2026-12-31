@@ -1,4 +1,4 @@
-import { withGuestCitations } from "../src/guest-citations.js";
+import { withPlayCalls } from "../src/play-caller.js";
 // The Worker entry of the local world behind `pnpm dev:world` (issue 670): the production entry with
 // the remote MCP installation operator composed, as the trusted local composition of
 // docs/protocols/mcp/installations.md describes, and governed research over it (issue 674), so an actor's turn
@@ -422,7 +422,7 @@ export default {
     ]);
     for (const result of results) if (result.status === "rejected") throw result.reason;
   },
-  fetch: withGuestCitations(async (request: Request, env: LocalEnvironment): Promise<Response> => {
+  fetch: withPlayCalls(async (request: Request, env: LocalEnvironment): Promise<Response> => {
     const { pathname, searchParams } = new URL(request.url);
     // Work inside an exchange already admitted here is not charged again, as on a hosted world.
     const { REQUEST_LIMIT: _limit, ...admitted } = env;

@@ -2,6 +2,7 @@ import { Socket } from "node:net";
 import type { PostgreSqlClient } from "@clockgrove/persistence";
 import { Client } from "pg";
 import { observeBudgets } from "./engine-telemetry.js";
+import { playConnection, playWait } from "./play-metrics.js";
 
 /** One operation owns one connection, including all authorization and transaction SQL. */
 export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
@@ -87,17 +88,20 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
     if (this.closed) throw new Error("PostgreSQL operation client is closed");
     this.assertConnectionHealthy();
     try {
-      this.connection ??= this.client.connect().catch((error: unknown) => {
-        this.connectionFailed = true;
-        // The server's own refusal keeps its SQLSTATE (53300 too many connections, 28000 login
-        // refused); any other failure to connect is 08001, unable to establish a connection.
-        this.fatalCode ??= sqlState(error) ?? UNABLE_TO_CONNECT;
-        throw new Error("PostgreSQL connection failed");
-      });
+      playConnection(this);
+      this.connection ??= playWait("databaseMs", () => this.client.connect()).catch(
+        (error: unknown) => {
+          this.connectionFailed = true;
+          // The server's own refusal keeps its SQLSTATE (53300 too many connections, 28000 login
+          // refused); any other failure to connect is 08001, unable to establish a connection.
+          this.fatalCode ??= sqlState(error) ?? UNABLE_TO_CONNECT;
+          throw new Error("PostgreSQL connection failed");
+        },
+      );
       await this.connection;
       this.assertConnectionHealthy();
       // pg preserves serialized JSON strings and binary views without another serializer.
-      const result = await this.client.query(text, [...values]);
+      const result = await playWait("statements", () => this.client.query(text, [...values]));
       // Any opening form (`BEGIN READ ONLY`, an isolation level) opens the transaction too.
       if (/^BEGIN\b/u.test(text.trim())) this.transactionOpen = true;
       if (/^(?:COMMIT|ROLLBACK)$/u.test(text.trim())) {
@@ -193,7 +197,8 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
     try {
       await this.connection;
       this.releasing = !this.connectionFailed && !this.transactionOpen;
-      if (this.transactionOpen) await this.client.query("ROLLBACK").catch(() => undefined);
+      if (this.transactionOpen)
+        await playWait("statements", () => this.client.query("ROLLBACK")).catch(() => undefined);
     } finally {
       try {
         await this.opened?.end();

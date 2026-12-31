@@ -20,6 +20,7 @@ import {
 
 import type { CallerAuthorityMemory, RememberedAuthority } from "./caller-authority.js";
 import { isGuestCredentialPrincipal } from "./guest-shared.js";
+import { playChecks } from "./play-caller.js";
 import { readBoundedJson } from "./routes/requests.js";
 import { type IssuedToken, identityWorldGone, type TokenVerifierPort } from "./trusted-issuers.js";
 import type { RuntimeRequestAuthenticator } from "./worker.js";
@@ -124,7 +125,7 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
     readBody: () => Promise<unknown> = () => readBoundedJson(request.clone()),
   ): Promise<IdentifiedRuntimeRequest> {
     const memory = this.dependencies.memory;
-    if (memory === undefined) return this.identifyWith(request, readBody);
+    if (memory === undefined || playChecks()) return this.identifyWith(request, readBody);
     const caller = await memory.caller(bearer(request));
     const known = memory.identity(caller);
     if (known === undefined) {
@@ -272,10 +273,34 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
         throw new TokenRefusedError("unmapped-identity");
       }
     }
-    const base = {
-      workspace: this.dependencies.workspace,
-      world: branchWorld ?? this.dependencies.world,
-    };
+    const checks = playChecks();
+    const { workspace } = this.dependencies;
+    const world = branchWorld ?? this.dependencies.world;
+    const base: { workspace: WorkspaceAuthorizationPort; world: WorldAuthorizationPort } = checks
+      ? {
+          workspace: {
+            resolveWorkspace: (principal, tenant, metadata) =>
+              checks.workspace([principal, tenant], () =>
+                workspace.resolveWorkspace(principal, tenant, metadata),
+              ),
+          },
+          world: {
+            resolveWorld: (principal, scope, metadata) =>
+              checks.membership(
+                [
+                  principal,
+                  scope.tenantId,
+                  scope.worldId,
+                  scope.timelineId,
+                  scope.spaceId,
+                  branchWorld ? branchUse : undefined,
+                  metadata?.privateEntry,
+                ],
+                () => world.resolveWorld(principal, scope, metadata),
+              ),
+          },
+        }
+      : { workspace, world };
     const resolved: { -readonly [Key in keyof RememberedAuthority]?: RememberedAuthority[Key] } =
       {};
     const ports =
@@ -310,7 +335,8 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
     if (isGuestCredentialPrincipal(identified.principalId) && this.dependencies.guestActivity) {
       const { authentication, tokenSubject } = identified.identity;
       if (!tokenSubject) throw new AuthenticationRefusedError("missing guest subject");
-      const place = await this.dependencies.guestActivity(authentication.issuer, tokenSubject, {
+      const activity = this.dependencies.guestActivity;
+      const destination = {
         ...identified.scope,
         activityOnly: true,
         // A town-only guest lists joined worlds under ordinary town admission.
@@ -320,7 +346,19 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
             branchUse === "read" &&
             authority.grants.some((grant) => grant === "runtime:world-command")
           ),
-      });
+      };
+      const confirm = () => activity(authentication.issuer, tokenSubject, destination);
+      const place = await (checks?.activity(
+        [
+          authentication.issuer,
+          tokenSubject,
+          destination.tenantId,
+          destination.worldId,
+          destination.timelineId,
+          destination.privateEntry,
+        ],
+        confirm,
+      ) ?? confirm());
       if (place === "guest-signed-in") throw new TokenRefusedError(place);
       if (typeof place === "string" || place.principalId !== identified.principalId)
         throw new AuthenticationRefusedError("guest place unavailable");

@@ -1,5 +1,6 @@
 import { nowDate } from "../clock.js";
 import { GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
+import { playWait } from "../play-metrics.js";
 import { FILE_WORDS, list, text } from "./schema.js";
 import { defineSharedTool } from "./shared-play.js";
 
@@ -47,7 +48,10 @@ defineSharedTool<{ token: string; after: number; waitMs?: number }>({
         // for one last read so a short wait also observes new arrivals.
         const left = remaining();
         last = left <= 1000;
-        await new Promise((resolve) => setTimeout(resolve, last ? left / 2 : 1000));
+        await playWait(
+          "retryMs",
+          () => new Promise<void>((resolve) => setTimeout(resolve, last ? left / 2 : 1000)),
+        );
       }
       return await timeout;
     } finally {

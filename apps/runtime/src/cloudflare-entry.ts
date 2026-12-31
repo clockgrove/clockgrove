@@ -197,7 +197,6 @@ import {
 } from "./graph-extraction.js";
 import { PostgreSqlGraphInspector } from "./graph-inspector.js";
 import type { VisitorSql } from "./guest-actions.js";
-import { withGuestCitations } from "./guest-citations.js";
 import { handleGuestMcpRequest, PROGRAM_HEADER } from "./guest-mcp.js";
 import { readGuestPerceptions, readVisitorPage } from "./guest-perceptions.js";
 import { type GuestEnvironment, guestIssuerPort, verifiedPrivateWorld } from "./guest-shared.js";
@@ -272,6 +271,13 @@ import {
 import type { PersonalDetailsPort } from "./personal-details.js";
 import { personalDetailsDecider } from "./personal-details-decider.js";
 import { deliverPlaceMessages, readPlaceMessages } from "./place-messages.js";
+import { admissionChecks, withPlayCalls } from "./play-caller.js";
+import {
+  capturePlayMetrics,
+  includeOwnerMetrics,
+  measuredOwner,
+  measuringPlay,
+} from "./play-metrics.js";
 import {
   carriesAsset,
   findersNotice,
@@ -851,7 +857,17 @@ function internalGuests(env: RuntimeEnvironment, member = false, definition?: st
           return serveVisitors(
             new Request(inner, { headers }),
             definition ? { ...env, GUEST_DEFINITION: definition } : env,
-            (digest) => durableObject(env, games, digest),
+            (digest) => {
+              const owner = durableObject(env, games, digest);
+              if (!measuringPlay() || !owner.play) return owner;
+              return {
+                async fetch(request: Request) {
+                  const answer = await owner.play!(request);
+                  includeOwnerMetrics(answer);
+                  return answer.response;
+                },
+              };
+            },
           );
         }
       : undefined;
@@ -2103,6 +2119,7 @@ export async function submitOwnedWorldCommand(
         home.context,
         currentTrace()?.traceId,
         currentTrace()?.spanId,
+        measuringPlay(),
       ),
     ),
   );
@@ -2124,6 +2141,7 @@ async function lookFromOwner(
         currentTrace()?.traceId,
         currentTrace()?.spanId,
         remember,
+        measuringPlay(),
       ),
     ),
   );
@@ -2673,7 +2691,9 @@ export interface RuntimeEnvironment extends RequestAdmissionEnvironment {
       > &
       Partial<ReplaceableOwner>
   >;
-  readonly GUEST_DO?: DurableObjectNamespace<Pick<GuestDO, "fetch">>;
+  readonly GUEST_DO?: DurableObjectNamespace<
+    Pick<GuestDO, "fetch"> & Partial<Pick<GuestDO, "play">>
+  >;
   /** Exact deployment-approved HTTPS callback for owner Events. */
   readonly MCP_EVENT_WEBHOOK_URL?: string;
   /** Retained credential owner; never exposed as a public route. */
@@ -3338,6 +3358,9 @@ class GuestDO extends DurableObject<RuntimeEnvironment> {
   fetch(request: Request) {
     return this.#guests.fetch(request);
   }
+  play(request: Request) {
+    return measuredOwner(true, async () => ({ response: await this.fetch(request) }));
+  }
 }
 
 /** Socket I/O belongs to this object across RPCs, never to a Worker request context. */
@@ -3594,7 +3617,10 @@ function defaultRuntimeComposition(
   const authentication: RuntimeAuthenticationDependencies = {
     provider: refusingAuthenticationProvider,
     mapping: {
-      resolvePrincipal: (identity) => management((reader) => reader.resolvePrincipal(identity)),
+      resolvePrincipal: (identity) => {
+        const read = () => management((reader) => reader.resolvePrincipal(identity));
+        return admissionChecks()?.principal([identity.externalIdentityId], read) ?? read();
+      },
     },
     workspace: {
       resolveWorkspace: (principal, tenant, metadata) =>
@@ -3664,8 +3690,10 @@ function defaultRuntimeComposition(
         )
           throw new IdentityConfigurationError("invalid direct PostgreSQL transport");
     }
-    identityLinks = (issuer, subject) =>
-      management((reader) => reader.resolveIdentity(issuer, subject));
+    identityLinks = (issuer, subject) => {
+      const read = () => management((reader) => reader.resolveIdentity(issuer, subject));
+      return admissionChecks()?.identity([issuer, subject], read) ?? read();
+    };
     identityLinking = {
       linkIdentity: (issuer, subject, principalId, linkedBy) =>
         management((reader) => reader.linkIdentity(issuer, subject, principalId, linkedBy)),
@@ -4139,6 +4167,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             context,
             currentTrace()?.traceId,
             currentTrace()?.spanId,
+            measuringPlay(),
           ),
         ),
       );
@@ -4156,9 +4185,11 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       try {
         const route = await runtimeRouteName("space", scope);
         const rested = await callWorldOwner(() =>
-          ownerObject(env, env.SPACE_DO, route).mayRest!(scope),
+          ownerObject(env, env.SPACE_DO, route).mayRest!(scope, measuringPlay()),
         );
-        if (rested) await privateWorlds.arrive(scope, context);
+        if (typeof rested !== "boolean") includeOwnerMetrics(rested);
+        if (typeof rested === "boolean" ? rested : rested.rested)
+          await privateWorlds.arrive(scope, context);
         return;
       } catch (error) {
         if (!(error instanceof WorldOwnerUnavailableError)) throw error;
@@ -5056,7 +5087,7 @@ const verifyTicketCaller =
     connectionTicketCaller(env.RUNTIME_SIGNING_SECRET ?? "", ticket);
 
 export default {
-  fetch: withGuestCitations(async (request: Request, env: RuntimeEnvironment) => {
+  fetch: withPlayCalls(async (request: Request, env: RuntimeEnvironment) => {
     runsBesideDatabase();
     const url = new URL(request.url);
     const games = env.GUEST_DO;
@@ -5066,7 +5097,8 @@ export default {
       request.method !== "OPTIONS" &&
       !request.headers.has("authorization");
     // A world with no guests (no visitor policy) still refuses guest shared play plainly.
-    const guestGames = games !== undefined && Boolean((env as GuestEnvironment).GUEST_DEFINITION);
+    const guestGames =
+      games && (env as GuestEnvironment).GUEST_DEFINITION ? internalGuests(env) : undefined;
     // Defer the guest budget to the object that verifies the credential.
     if (isVisitorRoute(url.pathname)) {
       return (async () => {
@@ -5104,7 +5136,7 @@ export default {
           }
           if (!guestMcp) return today(request);
           const program = request.headers.get(PROGRAM_HEADER);
-          if (!guestGames || games === undefined) {
+          if (!guestGames) {
             // Admitted first, as every request is, and charged once: only a play_* call is
             // answered here, with the world's refusal; anything else is handed back unchanged to
             // today's path and its challenge.
@@ -5126,13 +5158,7 @@ export default {
           const admitted = await admitGuestRequest(request, env, verifyCaller(env), program);
           if (admitted instanceof Response) return admitted;
           const guest = await handleGuestMcpRequest(admitted, {
-            games: (inner) => {
-              const headers = new Headers(inner.headers);
-              headers.set(ADMITTED_HEADER, "1");
-              return serveVisitors(new Request(inner, { headers }), env, (digest) =>
-                durableObject(env, games, digest),
-              );
-            },
+            games: guestGames,
             // Shared play's runtime calls, admitted above with the rest of the exchange; each
             // shared call is charged to the guest's own MCP budgets too.
             runtime: (inner) => runtimeFetch(inner, env),
@@ -5806,10 +5832,13 @@ export async function hintPerceivers(
  * In-flight activation hint passes per world timeline in this isolate, with the event types still
  * to hint. An entry older than one pass deadline is stale and never blocks a hint.
  */
-const activationHints = new Map<
-  string,
-  { types: Set<string>; passStartedAt: number; wake?: () => void }
->();
+interface ActivationHints {
+  types: Set<string>;
+  passStartedAt: number;
+  wake?: () => void;
+  run: ReturnType<typeof capturePlayMetrics>;
+}
+const activationHints = new Map<string, ActivationHints>();
 /**
  * How long a hint's connection waits for the next commit. Decision (issue 1968): 1 s, as a place's
  * write connection does, so a busy place does not sign in to the database at every batch.
@@ -5839,11 +5868,14 @@ export function activationHintNotifier(
       const key = JSON.stringify([first.tenantId, first.worldId, first.timelineId]);
       const running = activationHints.get(key);
       if (running !== undefined && now() - running.passStartedAt < HINT_PASS_DEADLINE_MS) {
+        // The first commit in each coalesced pass owns the work, even on a lingering connection.
+        if (!running.types.size) running.run = capturePlayMetrics();
         for (const type of types) running.types.add(type);
         running.wake?.();
         return;
       }
-      const entry: { types: Set<string>; passStartedAt: number; wake?: () => void } = {
+      const entry: ActivationHints = {
+        run: capturePlayMetrics(),
         types: new Set(types),
         passStartedAt: now(),
       };
@@ -5898,7 +5930,7 @@ export function activationHintNotifier(
                   env.HYPERDRIVE?.connectionString ?? "",
                   async (client) => {
                     for (;;) {
-                      await pass(client, eventTypes);
+                      await entry.run(() => pass(client, eventTypes));
                       clearTimeout(timer);
                       if (!pending()) await nextHint(entry);
                       if (!pending()) return;

@@ -1,3 +1,4 @@
+import { playChecks } from "./play-caller.js";
 // Worlds people start from a town's pack and enter by invitation (issue 2165). A private world is an
 // ordinary world: these routes start one, let people in and set the operator's rule. Everything
 // done inside one goes through the routes a town has, under the private world's own scope.
@@ -402,7 +403,12 @@ export function privateWorldsPort(
           await store((kept) =>
             kept.markCopyRead(worldAuthorization(context), { worldId, timelineId, spaceId }),
           );
-      } else await store((kept) => kept.markPlayed(worldAuthorization(context), worldId, null));
+      } else {
+        const mark = () =>
+          store((kept) => kept.markPlayed(worldAuthorization(context), worldId, null));
+        await (playChecks()?.played([context.tenantId, worldId, context.principalId], mark) ??
+          mark());
+      }
     },
     arrive: async (scope, context) => {
       const { worldId, timelineId } = scope;
