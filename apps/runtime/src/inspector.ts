@@ -94,7 +94,6 @@ import {
 } from "@clockgrove/persistence";
 import { now } from "./clock.js";
 import { type DatabaseDistance, databaseDistance } from "./database-distance.js";
-import { isGuestPrincipal } from "./guest-shared.js";
 import type { OwnerMailboxEntryKind, OwnerMailboxState } from "./mailbox.js";
 import { openingCauses } from "./opening-causes.js";
 import { ROUTE_NAME_PREFIX, ROUTE_VERSION } from "./routing.js";
@@ -611,7 +610,7 @@ export class PostgreSqlCausalInspector {
   private async onlyPlays(scope: RuntimeScope, context: TrustedExecutionContext) {
     if (context.callerKind !== "person" || context.grants.some((grant) => grant === INSPECT_GRANT))
       return false;
-    if (isGuestPrincipal(context.principalId)) return true;
+    if (context.roles.some((role) => role === "world-guest")) return true;
     const { rows } = await withClientTransaction(
       this.client,
       { authorization: worldAuthorization(context) },

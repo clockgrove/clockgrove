@@ -1229,6 +1229,8 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
                   revision: false,
                 });
               } catch (error) {
+                if (error instanceof SharedRefusal && error.body.error === "guest-signed-in")
+                  throw error;
                 if (error instanceof SharedRefusal && error.body.error === "player-removed") {
                   if (name !== "play_worlds") throw error;
                   // The directory checks current memberships independently of the revoked world.

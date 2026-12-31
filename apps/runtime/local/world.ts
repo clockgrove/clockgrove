@@ -41,7 +41,7 @@ import {
 } from "../src/hyperdrive-postgres.js";
 import type { TrustedIssuerSetting } from "../src/trusted-issuers.js";
 import type { WorldMedia } from "../src/world-media.js";
-import { playerStay } from "../src/world-passes.js";
+import { claimGuest, playerStay } from "../src/world-passes.js";
 import {
   literal,
   localWorldPrincipalRows,
@@ -553,6 +553,7 @@ export async function runLocalWorld(
           policy: published.definition.policy,
           issuers,
           keys,
+          claimGuest: claimGuest((run) => withHyperdrivePostgreSqlClient(playerConnection, run)),
           playerStay: (guest, scope) =>
             playerStay(
               (run) => withHyperdrivePostgreSqlClient(playerConnection, run),

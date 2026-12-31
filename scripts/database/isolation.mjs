@@ -38,7 +38,9 @@ const isolationQuery = (providerLogin) => `
           AND has_schema_privilege(effective.inherited, n.oid, 'CREATE')) AS readers_cannot_create,
         NOT EXISTS (SELECT 1 FROM effective JOIN pg_roles role ON role.oid = effective.role_oid WHERE role.rolname IN ('clockgrove_management_reader', 'clockgrove_world_reader', 'clockgrove_guest_admission', 'clockgrove_mcp_secrets')
           AND has_function_privilege(effective.inherited, 'clockgrove.execute_journal(bytea,jsonb,text)', 'EXECUTE')) AS readers_cannot_execute_journal,
-        (SELECT count(*) = 4 AND bool_and(c.relrowsecurity AND c.relforcerowsecurity)
+        (SELECT array_agg(c.relname::text ORDER BY c.relname) =
+          ARRAY['guest_claims','guest_places','identity_links','principals','workspace_memberships']
+          AND bool_and(c.relrowsecurity AND c.relforcerowsecurity)
           FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
           WHERE n.nspname = 'clockgrove_management' AND c.relkind = 'r') AS management_forced_rls,
         has_table_privilege('clockgrove_management_reader', 'clockgrove_management.identity_links', 'SELECT') AND has_table_privilege('clockgrove_management_reader', 'clockgrove_management.principals', 'SELECT') AND has_table_privilege('clockgrove_management_reader', 'clockgrove_management.workspace_memberships', 'SELECT') AS management_read,

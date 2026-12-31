@@ -33,8 +33,8 @@ export const GUEST_PATH = "/v1/guests/guest";
 export const GUEST_PERCEPTIONS_ROUTE = "/v1/runtime/guests/perceptions";
 export const GUEST_TALK_ROUTE = "/v1/runtime/guests/talk";
 
-/** A principal `admit_world_guest` made: a guest of a world's shared space, with no account. */
-export function isGuestPrincipal(principalId: string) {
+/** Only for the credential before world authorization. A player with this id can now be signed in. */
+export function isGuestCredentialPrincipal(principalId: string) {
   return principalId.startsWith("guest:");
 }
 
@@ -137,7 +137,7 @@ export async function body(request: Request, limit = MAX_BODY) {
   }
 }
 
-export async function viewerId({ issuer, subject }: IssuedToken) {
+export async function viewerId({ issuer, subject }: Pick<IssuedToken, "issuer" | "subject">) {
   const digest = await crypto.subtle.digest(
     "SHA-256",
     new TextEncoder().encode(JSON.stringify({ issuer, subject })),
@@ -188,17 +188,26 @@ export const isGuestRoute = (path: string) =>
     "/internal/guest-scope",
     "/internal/guest-narrator",
   ].includes(path);
-// Every pass that can't be used answers alike, whatever became of it, its visitor.
+const signedIn = () =>
+  json({ error: "guest-signed-in", reason: "This person now plays signed in." }, 403);
 const refusedPass = () => json({ error: "pass-refused", reason: "This pass can't be used." }, 403);
 
 export interface GuestTransfers {
   registerPlay?: (worldId: string, tenant?: string) => Promise<void>;
+  claimGuest?: (
+    account: string,
+    scope: Town,
+    digest: string,
+    guest?: { issuer: string; subject: string; stay: string },
+  ) => Promise<string>;
   /** The living world alone knows whether the verified guest still belongs. */
   playerStay?: (
     guest: Pick<IssuedToken, "issuer" | "subject">,
     scope: { tenantId: string; worldId: string; timelineId: string; spaceId: string | undefined },
   ) => Promise<
-    { stay: string; markPlayed(): Promise<boolean>; record(): Promise<unknown> } | undefined
+    | { stay: string; markPlayed(): Promise<boolean>; record(): Promise<unknown> }
+    | "signed-in"
+    | undefined
   >;
 }
 
@@ -431,6 +440,7 @@ export function openGuestIssuer(options: {
       // For living play the pass subject is the guest in the world of the verified
       // token. Keep that identity together for the lifetime of the one-use pass.
       const member = await currentStay(verified);
+      if (member === "signed-in") return signedIn();
       if (!member) return refusedPass();
       const passSubject = JSON.stringify({ subject, world, stay: member.stay });
       if (world && world.worldId !== options.scope.worldId && !(await member.markPlayed()))
@@ -459,7 +469,7 @@ export function openGuestIssuer(options: {
       const { pass, endOld = false, ...rest } = fields;
       if (Object.keys(rest).length || typeof pass !== "string" || typeof endOld !== "boolean")
         return json({ error: "invalid-body" }, 400);
-      const holder = await store.passHolder(pass);
+      const { holder } = await store.lookupPass(pass);
       if (!holder) return refusedPass();
       const visitor = passGuest(holder);
       if (!visitor) return refusedPass();
@@ -470,6 +480,7 @@ export function openGuestIssuer(options: {
       if ((await viewerId(carried)) !== holder.viewer) return refusedPass();
 
       const member = await currentStay(carried);
+      if (member === "signed-in") return signedIn();
       if (!member || member.stay !== visitor.stay) return refusedPass();
       const answered = await store.usePass(pass, endOld, () =>
         json({ token, scope: tokenScope(carried), narrator: narrator ?? null }),
@@ -483,13 +494,60 @@ export function openGuestIssuer(options: {
       return answered.response;
     }
 
+    // Only the internal member binding supplies the authenticated account. A missing
+    // Worker entry can still be a retry of a transaction that already committed.
+    async function claimPass(request: Request, verifier: TrustedIssuers): Promise<Response> {
+      const bearer = /^Bearer (\S+)$/iu.exec(request.headers.get("authorization") ?? "")?.[1];
+      const verified = bearer && (await verifier.verifyToken(bearer).catch(() => undefined));
+      if (!verified || verified.callerKind === "service" || verified.issuer === guest.issuer)
+        return refusedPass();
+      const fields = await fieldsOf(request);
+      if (fields instanceof Response) return fields;
+      const { account, pass } = fields;
+      if (typeof account !== "string" || typeof pass !== "string")
+        return json({ error: "invalid-body" }, 400);
+      const { holder, digest } = await store.lookupPass(pass);
+      const visitor = holder && passGuest(holder);
+      const claimant = visitor && {
+        issuer: guest.issuer,
+        subject: visitor.subject,
+        stay: visitor.stay,
+      };
+      if (holder && (!claimant || (await viewerId(claimant)) !== holder.viewer))
+        return refusedPass();
+      const scope = { ...guestScope(), ...visitor?.world };
+      if (!scope.spaceId || !transfer.claimGuest) return refusedPass();
+      const result = await transfer.claimGuest(
+        account,
+        { ...scope, spaceId: scope.spaceId },
+        digest,
+        claimant,
+      );
+      if (result === "private")
+        return json(
+          {
+            error: "private-pass",
+            reason: "A pass from a private world cannot be used to sign in.",
+          },
+          403,
+        );
+      if (result === "claimed") return json({ scope });
+      if (result === "already-joined")
+        return json(
+          { error: result, reason: "This account has already joined this world as a player." },
+          403,
+        );
+      if (result === "signed-in") return signedIn();
+      return refusedPass();
+    }
+
     function retirePasses(retired: (world: GuestWorld) => boolean) {
       store.retirePasses((subject) => {
         const world = passGuest({ subject })?.world;
         return world !== undefined && retired(world);
       });
     }
-    return { issuePass, carryOn, retirePasses };
+    return { issuePass, carryOn, claimPass, retirePasses };
   }
   return { transfers, bind, mintGuest, keys, issuers, guest, tokenScope, guestScope };
 }

@@ -67,6 +67,7 @@ export type TokenRefusalReason =
   | "issuer-unavailable"
   /** The principal's membership of the requested world is banned: world state, whatever the token. */
   | "membership-banned"
+  | "guest-signed-in"
   /** The private world this guest token plays in no longer exists: expired, or its database recreated. */
   | "world-gone"
   /** A scene stream join without a valid connection ticket for its scope. */
@@ -139,7 +140,10 @@ export interface IdentityLinkPort {
       readonly privateEntry?: boolean;
     },
   ): Promise<
-    { readonly principalId: PrincipalId; readonly personaId: string } | "world-full" | "not-shared"
+    | { readonly principalId: PrincipalId; readonly personaId: string }
+    | "world-full"
+    | "not-shared"
+    | "guest-signed-in"
   >;
 }
 
@@ -186,6 +190,8 @@ export interface WorkspaceAuthorization {
 
 /** Validated request metadata, separate from membership authority. */
 export interface RuntimeAuthorizationMetadata {
+  /** Town rights to start, list or enter private worlds follow the credential. */
+  readonly privateEntry?: boolean;
   readonly correlationId: CorrelationId;
 }
 
@@ -199,6 +205,10 @@ export interface WorkspaceAuthorizationPort {
 }
 
 export interface WorldAuthorization extends RuntimeAuthorizationScope {
+  /** The stable principal of the person this account continues as in this world. */
+  readonly playerPrincipalId?: PrincipalId;
+  /** A guest credential whose person now plays through an account. */
+  readonly guestSignedIn?: boolean;
   readonly principalId: PrincipalId;
   /** Never set on a live membership: a banned one is a `BannedWorldMembership`. */
   readonly banned?: never;
@@ -283,7 +293,13 @@ export async function authorizeRuntimePrincipal(
   };
   const callerKind = identity.callerKind ?? "person";
   const workspace = await ports.workspace.resolveWorkspace(principalId, scope.tenantId, metadata);
-  const world = await ports.world.resolveWorld(principalId, scope, metadata);
+  const world = await ports.world.resolveWorld(
+    principalId,
+    scope,
+    requiredGrant === "runtime:private-world-entry" && metadata
+      ? { ...metadata, privateEntry: true }
+      : metadata,
+  );
   if (
     (workspace !== undefined &&
       (workspace.principalId !== principalId || workspace.tenantId !== scope.tenantId)) ||
@@ -308,6 +324,7 @@ export async function authorizeRuntimePrincipal(
         authentication,
       },
     });
+  if (world.guestSignedIn) throw new TokenRefusedError("guest-signed-in");
   const roles = callerRoles(world.roles, identity.facts.role);
   if (
     !world.grants.some(
@@ -332,7 +349,7 @@ export async function authorizeRuntimePrincipal(
       },
     });
   return {
-    principalId,
+    principalId: world.playerPrincipalId ?? principalId,
     externalIdentityId: identity.externalIdentityId,
     ...(workspace === undefined ? {} : { workspaceMembershipId: workspace.membershipId }),
     worldMembershipId: world.membershipId,
