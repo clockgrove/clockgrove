@@ -1,10 +1,11 @@
 import type { LivingInputs } from "@clockgrove/contracts/client";
+import { jwtVerify, SignJWT } from "jose";
 import { GUEST_JOIN_ROUTE, GUEST_PATH } from "../guest-shared.js";
 import { inWorld, playerWorlds } from "./player-worlds.js";
 import type { GuestToolContext } from "./registry.js";
 import { type Fields, list } from "./schema.js";
 import { join } from "./shared-join.js";
-import { SharedRefusal, sharedScope } from "./shared-play.js";
+import { encoder, SharedRefusal, sharedScope } from "./shared-play.js";
 
 type Player = Pick<GuestToolContext, "shared" | "member">;
 
@@ -130,6 +131,32 @@ export async function enterWorld(
   });
 }
 
+// A successful restart removes the source from playerWorlds. Keep the issuer's
+// town with the ticket so a lost reply can be recovered from the replacement.
+const restartType = "clockgrove-play-restart+jwt";
+
+async function restartDestination(
+  shared: Player["shared"],
+  key: string,
+  id: string,
+  confirmation: string,
+) {
+  const refused = new SharedRefusal({ ok: false, status: 409, error: "change-refused" });
+  const { payload } = await jwtVerify(confirmation, encoder.encode(key), {
+    algorithms: ["HS256"],
+    typ: restartType,
+    subject: id,
+  }).catch(() => {
+    throw refused;
+  });
+  const { homes } = await shared.required("games", "/internal/guest-scope");
+  const home = list(homes).find(
+    ({ tenantId, worldId }) => tenantId === payload.tenantId && worldId === payload.worldId,
+  );
+  if (!home || typeof payload.ticket !== "string") throw refused;
+  return { town: sharedScope(home), ticket: payload.ticket };
+}
+
 export async function startWorld(
   shared: Player["shared"],
   resume: string | undefined,
@@ -148,24 +175,40 @@ export async function startWorld(
       reason: "Nothing was started. Call again with this token and the same key.",
       token: (await shared.required("games", GUEST_PATH, undefined, {})).token,
     });
+  const restartKey = operation === "restart" && privateWorldId && shared.retrySecret;
+  const replay =
+    restartKey && privateWorldId && confirmation !== undefined
+      ? await restartDestination(shared, restartKey, privateWorldId, confirmation)
+      : undefined;
   const kept =
-    operation && privateWorldId && resume
+    !replay && operation && privateWorldId && resume
       ? (await playerWorlds(context, resume)).find((world) => world.worldId === privateWorldId)
       : undefined;
+  if (replay && resume) await shared.charge(resume);
+  const home = replay?.town ?? (kept && sharedScope(kept.home));
   const { token, town } =
-    kept && resume
-      ? { token: resume, town: sharedScope(kept.home) }
-      : await townGuest(context, resume);
+    home && resume ? { token: resume, town: home } : await townGuest(context, resume);
   return carrying(token, async () => {
     const started = await shared.required("runtime", "/v1/runtime/private-worlds/start", token, {
       version: 1,
       ...town,
       ...(operation !== undefined ? { operation } : { key: chosen ?? crypto.randomUUID() }),
       ...(privateWorldId !== undefined && { privateWorldId }),
-      ...(confirmation !== undefined && { confirmation }),
+      ...(confirmation !== undefined && { confirmation: replay?.ticket ?? confirmation }),
       ...(entry !== undefined && { entry }),
       ...(time !== undefined && { time }),
     });
+    if (restartKey && privateWorldId && started.status === "confirm") {
+      const confirmation = await new SignJWT({
+        tenantId: town.tenantId,
+        worldId: town.worldId,
+        ticket: started.confirmation,
+      })
+        .setProtectedHeader({ alg: "HS256", typ: restartType })
+        .setSubject(privateWorldId)
+        .sign(encoder.encode(restartKey));
+      return { ...started, confirmation, token };
+    }
     if (started.status !== undefined) return { ...started, token };
     const { world, invitation } = started;
     const own = {

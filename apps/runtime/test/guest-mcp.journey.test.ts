@@ -219,7 +219,7 @@ it("gives a guest who goes to another place of the world a token that plays ther
   const on = { token: "tower-token", unobserved: { error: "on-the-way" } };
   const text = expect.stringMatching(/^You are on your way/u);
   const outcome = { status: "committed", crossing, text };
-  const { worldId, timelineId } = SCOPE;
+  const { tenantId, worldId, timelineId } = SCOPE;
   // Nothing is looked at with the token of the place they left; `may` is read where they are going.
   for (const [name, args, read] of [
     ["play_act", { action: { kind: "go", exit: "up" } }, ["world", "look"]],
@@ -227,7 +227,7 @@ it("gives a guest who goes to another place of the world a token that plays ther
     expect(await call(name, { token, ...args }), name).toMatchObject({ ...on, outcome });
     expect(reads.splice(0)).toEqual(read.map((path) => `/v1/runtime/visitors/${path}`));
     expect(minted.splice(0)).toEqual([
-      ["Bearer guest-token", { world: { worldId, timelineId, ...crossing } }],
+      ["Bearer guest-token", { world: { tenantId, worldId, timelineId, ...crossing } }],
     ]);
   }
   const acts = [{ tool: "go", exit: "up" }];
@@ -238,7 +238,7 @@ it("gives a guest who goes to another place of the world a token that plays ther
   const undone = { acts: 1, players: ["player"], kept: [], spaceId: crossing.spaceId };
   const restored = sharedWorld([200], [], [], undefined, { undone }, async (request) => {
     if (request.method === "GET") return Response.json({ scope: SCOPE });
-    expect(await request.json()).toEqual({ world: { worldId, timelineId, ...crossing } });
+    expect(await request.json()).toEqual({ world: { tenantId, worldId, timelineId, ...crossing } });
     return Response.json({ token: "restored-token" }, { status: 201 });
   });
   const back = await restored.call("play_undo", { token });

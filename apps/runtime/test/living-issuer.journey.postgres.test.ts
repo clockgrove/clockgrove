@@ -186,7 +186,13 @@ it("claim 3 finds and reopens a player's world after a pack version change", asy
         const ask = await guest("play_start", args);
         expect(ask.status, ask.error).toBe("confirm");
         expect(ask.question).toBeTruthy();
-        return guest("play_start", { ...args, confirmation: ask.confirmation });
+        const confirm = () => guest("play_start", { ...args, confirmation: ask.confirmation });
+        const result = await confirm();
+        if (operation === "restart") {
+          const replay = await confirm();
+          expect(replay.world, replay.error).toEqual(result.world);
+        }
+        return result;
       };
       const restarted = await change("restart", solo);
       expect(restarted.world?.tenantId, restarted.error).toBe(world.tenantId);
