@@ -1,5 +1,5 @@
 import type { RuntimeAuthorizationContext } from "@clockgrove/application";
-import { record } from "@clockgrove/contracts";
+import { type BringingCap, decodeBringingCap, record } from "@clockgrove/contracts";
 import type { R2ObjectEraser } from "@clockgrove/persistence";
 import {
   installAuthorization,
@@ -281,6 +281,7 @@ export type PlayerMediaSettings = Pick<Intake, "providers" | "limitMicrousd" | "
 type Slot = ReturnType<Intake["slot"]>;
 type Bucket = R2BucketLike & R2ObjectEraser;
 export interface PlayerMediaEnvironment {
+  readonly BRING_MEDIA?: string;
   PLAYER_MEDIA?: string;
   WORLD_MEDIA?: string;
   USAGE_WEBHOOK_SECRET?: string;
@@ -289,6 +290,29 @@ export interface PlayerMediaEnvironment {
   MEDIA_CHECK_SLOT?: Slot | undefined;
   PLAYER_MEDIA_ASSET?: Slot | undefined;
   LOCAL_PLAYER_FILES?: Slot | undefined;
+}
+
+/** The world's `BRING_MEDIA` cap: unset reads as no cap, and an unreadable one as `invalid`. */
+function bringingCap(setting: string | undefined): BringingCap | "invalid" | undefined {
+  if (setting === undefined || setting === "") return undefined;
+  try {
+    return decodeBringingCap(JSON.parse(setting), "BRING_MEDIA");
+  } catch {
+    return "invalid";
+  }
+}
+
+export interface CappedPlayerMedia extends PlayerMediaAccess {
+  readonly cap: BringingCap | undefined;
+}
+
+export function cappedPlayerMedia(
+  env: PlayerMediaEnvironment,
+  access: PlayerMediaAccess | undefined,
+): CappedPlayerMedia | undefined {
+  if (!access) return undefined;
+  const cap = bringingCap(env.BRING_MEDIA);
+  return { ...access, cap: cap === "invalid" ? { level: "off" } : cap };
 }
 
 // Miniflare's service boundary for a Node-supplied local bucket.

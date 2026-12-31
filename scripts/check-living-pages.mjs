@@ -126,7 +126,7 @@ function serviceRefusals(root) {
     ts.forEachChild(node, visit);
   }
   const handlers = new Map([
-    ["private-games.ts", ["issuePass", "carryOn", "refusedPass"]],
+    ["private-games.ts", ["carryRequest"]],
     [
       "worker.ts",
       [

@@ -8,8 +8,7 @@ import type { PrivateGameDefinition } from "@clockgrove/simulator";
 import { expect, it, onTestFinished } from "vitest";
 import { openPrivateGames } from "../local/private-games.js";
 import { localWorldSource, privateGameDefinition } from "../local/world-pack.js";
-import { playerMediaAccess } from "../src/player-media-intake.js";
-import { privateGameMedia } from "../src/private-game-media.js";
+import { cappedPlayerMedia, playerMediaAccess } from "../src/player-media-intake.js";
 import { authoredLighthouse, authorsFiles, PAINTED, temporary } from "./authored-pack.js";
 import { standInMedia } from "./player-media-stand-in.js";
 
@@ -41,7 +40,7 @@ it("gives all the words with no file, no uploads, media off or a text-only app",
       directory: await temporary("authored-words"),
       now: Date.now,
       playerMedia: withUploads
-        ? privateGameMedia(
+        ? cappedPlayerMedia(
             uploads.settings,
             playerMediaAccess(uploads.settings, async () => {
               throw new Error("Authored files require no database");

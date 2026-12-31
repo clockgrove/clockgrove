@@ -16,13 +16,14 @@ import {
   readGuestDefinition,
 } from "./guest-shared.js";
 import type { PersonalDetailsPort } from "./personal-details.js";
-import { type Intake, playerMediaAccess } from "./player-media-intake.js";
 import {
-  type GameMediaSettings,
-  type PrivateGameMedia,
-  privateGameMedia,
-  sweepGameMedia,
-} from "./private-game-media.js";
+  type CappedPlayerMedia,
+  cappedPlayerMedia,
+  type Intake,
+  type PlayerMediaEnvironment,
+  playerMediaAccess,
+} from "./player-media-intake.js";
+import { sweepGameMedia } from "./private-game-media.js";
 import { durableObjectGameSql, type GameStore, openGameStore } from "./private-game-store.js";
 import { openPrivateGames, type RefereePort, type TalkPort } from "./private-games.js";
 import { admitDeferred, type CallerVerifier } from "./request-admission.js";
@@ -31,7 +32,7 @@ import type { TrustedIssuerSetting } from "./trusted-issuers.js";
 export interface PrivateGameEnvironment
   extends EngineEnvironment,
     GuestEnvironment,
-    Omit<GameMediaSettings, "ASSETS_BUCKET"> {}
+    Omit<PlayerMediaEnvironment, "ASSETS_BUCKET"> {}
 const json = (value: unknown, status: number) =>
   Response.json(value, { status, headers: { "cache-control": "no-store" } });
 
@@ -53,7 +54,7 @@ export class PrivateGameHost {
   world:
     | { readonly tenantId: string; readonly worldId: string; readonly timelineId: string }
     | undefined;
-  private readonly uploads: PrivateGameMedia | undefined;
+  private readonly uploads: CappedPlayerMedia | undefined;
 
   constructor(
     private readonly state: {
@@ -86,7 +87,7 @@ export class PrivateGameHost {
     private readonly playerStay?: Parameters<typeof openPrivateGames>[0]["playerStay"],
     private readonly credentials?: () => Promise<GuestLedger>,
   ) {
-    this.uploads = privateGameMedia(
+    this.uploads = cappedPlayerMedia(
       environment,
       mediaConnect && playerMediaAccess(environment, mediaConnect, checkSlot),
     );

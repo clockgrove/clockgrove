@@ -202,17 +202,6 @@ export function openGameStore(db: GameSql, now: () => number) {
     ) STRICT;
     CREATE INDEX IF NOT EXISTS game_invitations_game ON game_invitations(game_id, created_at);
     CREATE INDEX IF NOT EXISTS game_invitations_expiry ON game_invitations(expires_at);
-    CREATE TABLE IF NOT EXISTS guest_passes (
-      viewer TEXT PRIMARY KEY, digest TEXT NOT NULL UNIQUE, subject TEXT NOT NULL,
-      game_id TEXT REFERENCES games(id) ON DELETE CASCADE,
-      token TEXT NOT NULL, token_expires_at INTEGER NOT NULL, expires_at INTEGER NOT NULL
-    ) STRICT;
-    CREATE INDEX IF NOT EXISTS guest_passes_game ON guest_passes(game_id);
-    CREATE INDEX IF NOT EXISTS guest_passes_expiry ON guest_passes(expires_at);
-    CREATE TABLE IF NOT EXISTS ended_tokens (
-      digest TEXT PRIMARY KEY, expires_at INTEGER NOT NULL
-    ) STRICT;
-    CREATE INDEX IF NOT EXISTS ended_tokens_expiry ON ended_tokens(expires_at);
     CREATE TABLE IF NOT EXISTS game_call_viewers (
       game_id TEXT NOT NULL REFERENCES games(id) ON DELETE CASCADE,
       sequence INTEGER NOT NULL, viewer TEXT NOT NULL, PRIMARY KEY (game_id, sequence)
@@ -867,19 +856,17 @@ export function openGameStore(db: GameSql, now: () => number) {
         return log(found, viewer, call, response);
       });
     },
-    ...passes,
-    usePass(
-      pass: string,
-      endOld: boolean,
-      run: (saved?: RecordState) => { response: Response; call: Call },
+    passes,
+    answerSessionPass(
+      time: number,
+      id: string,
+      viewer: string,
+      run: (saved: RecordState) => { response: Response; call: Call },
     ) {
-      return passes.usePass(pass, endOld, (time, id, viewer) => {
-        if (id === undefined) return run().response;
-        const player = load(time, id, viewer);
-        if (typeof player?.state !== "string") return undefined;
-        const { response, call } = run(visitorView(parsed(player.state), viewer));
-        return log(id, viewer, call, response);
-      });
+      const player = load(time, id, viewer);
+      if (typeof player?.state !== "string") return undefined;
+      const { response, call } = run(visitorView(parsed(player.state), viewer));
+      return log(id, viewer, call, response);
     },
 
     /** The members of game `id` in join order, the starter first; empty for an unknown game. */
