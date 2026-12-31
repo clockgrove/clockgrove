@@ -125,17 +125,6 @@ export function indexedItems({ entities, brought, heaps }: Items): ItemIndex {
   return index;
 }
 
-/**
- * Adds `item` to the end of `entities` and to its index, reading no other item. Only for a list its
- * caller owns, such as a private game's own copy of its pack: whoever holds the list sees the item.
- */
-// package-export
-export function addVisitorItem(entities: Item[], item: Item): void {
-  const index = indexedItems({ entities });
-  entities.push(item);
-  index.add(item);
-}
-
 /** The pack's conditions on the state of the thing `id`, in pack order, found through its index. */
 // package-export
 export function visitorConditionsOf(
