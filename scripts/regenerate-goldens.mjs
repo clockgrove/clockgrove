@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // pnpm run goldens:regenerate: replays the goldens a change can affect and accepts their mismatches.
 // Each golden is a unit: a scenario of a pack under the worlds root (with the pack's conformance checks as
-// one more unit per pack), a Wave 1 long run (scripts/ci/qualify-wave1-long-runs.mjs) and a scenario of a
+// one more unit per pack), a recorded Wave 1 long run (scripts/ci/qualify-wave1-long-runs.mjs) and a scenario of a
 // frozen pack under packages/simulator/test/fixtures/ (a directory with manifest.json and goldens/). A
 // unit whose pack bytes, scenario, reference and simulation code all match a proof in the ledger
 // (scripts/lib/golden-proofs.mjs) is skipped, and all are when the checkout changes no input from the
@@ -306,6 +306,7 @@ function units() {
   }
   const checkoutWorlds = join(REPO_ROOT, "worlds");
   for (const item of WAVE1_LONG_RUNS) {
+    if (!item.referenceFile) continue;
     const at = (file) => join(WORLDS, relative(checkoutWorlds, file));
     const packDirectory = at(item.packDirectory);
     const scenarioFile = at(item.scenarioFile);

@@ -5,7 +5,7 @@
 // It checks the long-run invariants and the declared small-step versus aggregate equivalence,
 // requires byte-identical Node and workerd bundles and records each run's wall time and peak
 // memory per runtime in wave1-long-runs.json, outside the compared bundles, beside the declared
-// budget they must stay within, and compares each bundle with its committed hash reference,
+// budget they must stay within, and compares each 30-day bundle with its committed hash reference,
 // worlds/<pack>/long-runs/goldens/<scenario>.json (rewritten by `pnpm run goldens:regenerate`); a
 // mismatched or missing reference's actual bytes go to <evidence-dir>/references/. Exit 0 only if all pass.
 import assert from "node:assert/strict";
@@ -29,7 +29,10 @@ const longRun = (pack, scenario, days) => ({
   packDirectory: path.join(root, "worlds", pack),
   scenarioFile: path.join(root, "worlds", pack, "long-runs", `${scenario}.json`),
   horizonMs: BigInt(days) * DAY_MS,
-  referenceFile: path.join(root, "worlds", pack, "long-runs", "goldens", `${scenario}.json`),
+  referenceFile:
+    days === 30
+      ? path.join(root, "worlds", pack, "long-runs", "goldens", `${scenario}.json`)
+      : null,
 });
 /** Longest first, so the one-year test-world runs start together and bound the wall time. */
 export const WAVE1_LONG_RUNS = [
@@ -281,7 +284,7 @@ export async function qualifyLongRuns({
     let hashes = null;
     let counts = null;
     const item = plan[index];
-    // A plan item without a committed reference file (a test's cut document) is not compared.
+    // Only 30-day runs have committed references.
     let reference = null;
     if (produced.length) {
       const decoded = decodeCanonicalBytes(new Uint8Array(bytes[produced[0]]));

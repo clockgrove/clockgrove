@@ -12,8 +12,8 @@ const { checkScenarios } = await import("../packages/simulator/test/conformance/
 const { ResourceLedger } = await import("../packages/simulator/test/conformance/runtime.ts");
 
 for (const [name, count] of [
-  ["fixture", 4],
-  ["fixture/reference", 23],
+  ["fixture", 3],
+  ["fixture/reference", 22],
 ]) {
   const pack = await loadPack(join(REPO_ROOT, "packages/simulator/test/fixtures/neutral", name));
   checkScenarioGoldenLayout(pack);

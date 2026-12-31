@@ -65,6 +65,8 @@ it(
       const longRun = join(worlds, "fixture", "long-runs", "long-run-30-days.json");
       await mkdir(dirname(longRun));
       await writeFile(longRun, JSON.stringify(longRunDocument));
+      // Even with no proofs and a confirmation due, opening the check-only year would fail.
+      await writeFile(join(dirname(longRun), "long-run-one-year.json"), "invalid JSON");
       const before = await snapshot(worlds);
 
       // The long run has no reference yet: the command creates it, a file of hashes.
