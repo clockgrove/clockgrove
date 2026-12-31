@@ -1,5 +1,5 @@
 import { sentenceName } from "@clockgrove/contracts";
-import { commonsClaimsOf, commonsSettings } from "@clockgrove/domain";
+import { commonsClaimsOf, commonsSettings, recipeAllowance } from "@clockgrove/domain";
 import { commonsVisitorMap, commonsVoteReason, visitorRoomSight } from "@clockgrove/kernel";
 import { lapseNotice } from "@clockgrove/simulator";
 import { livingLook } from "../../visitor-look.js";
@@ -11,6 +11,12 @@ declare module "../family.js" {
   }
   interface LookFields {
     readonly writers: import("../../guest-citations.js").WritingSources;
+    readonly recipeLimits: readonly {
+      recipeId: string;
+      name: string;
+      remaining: number;
+      renewsAt: string;
+    }[];
     /** The visitor's own spaces whose claims lapse untended, each with its notice once it is due. */
     readonly claims: readonly {
       spaceId: string;
@@ -99,11 +105,35 @@ export const commonsLookFamily: LookFamily<"commons"> = {
       order: 50,
       show(look) {
         const { made } = livingLook(look);
-        const commons = look.state.commons;
-        const room = commons?.rooms?.find((room) => room.spaceId === look.view.spaceId);
+        const {
+          state,
+          visitor: { personaId },
+          roles,
+          sight: {
+            policy: { commons },
+          },
+        } = look;
+        const recipeLimits =
+          commons && roles?.some((role) => commons.residentRoles.includes(role))
+            ? commons.recipes.flatMap((recipe) => {
+                const allowance = recipeAllowance(recipe, state, personaId);
+                return allowance
+                  ? [
+                      {
+                        recipeId: recipe.id,
+                        name: recipe.name,
+                        remaining: allowance.remaining,
+                        renewsAt: String(allowance.renewsAt),
+                      },
+                    ]
+                  : [];
+              })
+            : [];
+        const { rooms, objects } = state.commons ?? {};
+        const room = rooms?.find((room) => room.spaceId === look.view.spaceId);
         const shown = new Set(made.map((item) => item.id));
         const authors =
-          commons?.objects.flatMap((item) =>
+          objects?.flatMap((item) =>
             shown.has(item.objectId) && item.descriptionBy
               ? [[item.objectId, item.descriptionBy] as const]
               : [],
@@ -116,6 +146,7 @@ export const commonsLookFamily: LookFamily<"commons"> = {
             },
           }),
           ...(made.length > 0 && { made }),
+          ...(recipeLimits.length && { recipeLimits }),
           ...(room && {
             description: look.view.description,
           }),

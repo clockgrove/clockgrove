@@ -255,7 +255,12 @@ const speech = fields({
   speaker: fields({ id: string, name: string, kind: string }),
 });
 const cue = fields({ cue: string, exit: maybe(string) });
-const price = { money: string, unitPrice: integer };
+const price = {
+  money: string,
+  unitPrice: integer,
+  remaining: maybe(integer),
+  renewsAt: maybe(string),
+};
 const stock = { ...price, stockId: string };
 const piece = fields({
   ...nameFields,
@@ -548,6 +553,9 @@ const look = fields({
     ),
   ),
   made: maybe(list(named)),
+  recipeLimits: maybe(
+    list(fields({ recipeId: string, name: string, remaining: integer, renewsAt: string })),
+  ),
   counted: maybe(list(fields({ id: string, count: integer, unit: string }))),
   makes: maybe(list(person)),
   orders: maybe(

@@ -91,6 +91,7 @@ export type LivingAction =
   | { kind: "trade-withdraw"; tradeId: string }
   | {
       kind: "stall-post";
+      limit?: number;
       stockId: string;
       tillId: string;
       unitPrice: number;

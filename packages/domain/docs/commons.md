@@ -26,6 +26,12 @@ by their key in plain UTF-16 order, and persona lists are sorted and distinct.
 lists) and throws `DomainValidationError` at `path...`; `validateWorldState` calls it at
 `state.commons`.
 
+A recipe may set `limit: {units, durationMs}`, both positive safe integers. Each finished
+object charges its maker in the make fact, with `renewsAt` in world milliseconds.
+`recipeAllowance` counts those objects per maker and recipe in fixed intervals starting
+at time zero. At the exact boundary the full allowance returns. Materials stay spent.
+Recipes without a limit have no personal allowance or renewal.
+
 ## Facts
 
 `CommonsFact` is discriminated by `action`. Every fact carries the acting `personaId`.
@@ -48,7 +54,7 @@ rule applies when building a room or lifting a restriction.
 | `share {spaceId, sharedWith}` | adds `sharedWith` to the space's owners and lifts any exclusion of them |
 | `exclude` / `unexclude {spaceId, targetId}` | adds or removes the target persona in the claim's `excluded` list, omitted when empty. The final release or lapse removes the whole claim |
 | `access {spaceId, entry, admitted}` | replaces the room's entry and admitted list |
-| `make {objectId, recipeId, spaceId, name, description, consumed}` | increments `made`, adds the object with the maker and adds `consumed` to the totals |
+| `make {objectId, recipeId, madeAt?, spaceId, name, description, consumed}` | increments `made`, adds the object with the maker and adds `consumed` to the totals |
 | `name {objectId, name, description}` | replaces the object's name and description |
 | `propose {proposalId, settingId, optionId, at, electorate, needed, closesAt, cooldownMs}` | increments `proposed` and counts the proposer as yes and settles a certain result immediately |
 | `vote {proposalId, at, choice, outcome, settingId, optionId}` | `open` adds the voter to `yes` or `no`; `passed` removes the proposal and sets the setting; `failed` removes it |

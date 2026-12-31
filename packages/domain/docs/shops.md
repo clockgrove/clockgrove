@@ -94,3 +94,25 @@ sets where the fee applies, including rooms away from the pile. Other places
 are free. Give both times in positive world milliseconds, with the warning
 shorter than the period. Omit both for a payment made once per person across
 the world's once-only sites. See [posting and renewal](../../kernel/docs/prices.md#player-stalls).
+
+## Personal limits
+
+A listing or a `purchase` offer in `playerOffers` may set
+`"limit": {"units": 3, "durationMs": 86400000}`. Both numbers are positive safe
+integers. Each buyer can buy three units of that listing per world day. An offer
+counts units sold to the resident instead. Omit the limit for unrestricted sales.
+
+To pool listings across sellers, add the same `"group": "water"` inside each
+limit. Group members must agree on units and duration. For player stalls use
+`"stallLimits": [{"kind": "water", "units": 3, "durationMs": 86400000}]`
+inside `shops`. Name each kind once and provide divisible, non-currency goods
+available for posting. A seller may pass a positive integer `limit` on
+`stall-post` up to that ceiling. Purchases count across all stalls of the kind
+and against the seller's own cap, even after reposting.
+
+Residents and visitors each have their own allowance. Windows start at world
+time zero and renew at exact multiples of the duration. A look adds `remaining`
+and `renewsAt` (absolute world milliseconds as a decimal string) to limited
+prices. The sale records the charge with its transfers. Current usage travels
+with the person. Expired counts stop applying immediately and are discarded on
+the next limited transaction. See also [commons recipes](commons.md).

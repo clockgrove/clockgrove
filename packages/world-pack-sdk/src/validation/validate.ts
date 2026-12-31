@@ -2511,6 +2511,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
   );
   const unavailable = new Set<string>(behaviorPolicy?.ecology?.plants.map((row) => row.objectId));
   const accounts = new Map<string, { placement: ActorPlacement; room: number }>();
+  const stallGoods = new Set<string>();
   const stock = new Set(behaviorPolicy?.shops?.listings.map((entry) => entry.stockId));
   const roleActors = new Map<string, RoleActor>();
   const rounds = new Map<string, { startSpaceId: string; i: number }>();
@@ -2610,6 +2611,14 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
         resolved.state.containerId
       )
         unavailable.add(actorId);
+      if (
+        pile &&
+        pile.kind !== behaviorPolicy.shops.money &&
+        amountKind(behaviorPolicy, pile.kind)?.splits &&
+        !stock.has(actorId) &&
+        !unavailable.has(actorId)
+      )
+        stallGoods.add(pile.kind);
       if (pile?.kind === behaviorPolicy.shops.money && !unavailable.has(actorId))
         accounts.set(actorId, {
           placement: item.placement,
@@ -2695,6 +2704,13 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
     );
 
   if (behaviorPolicy?.shops) {
+    for (const [index, limit] of behaviorPolicy.shops.stallLimits?.entries() ?? [])
+      if (!stallGoods.has(limit.kind))
+        conflicts.report(
+          "INVALID_POLICY",
+          `policy.shops.stallLimits.${index}.kind`,
+          "expected goods available for stall sale",
+        );
     const positions = new Map(
       actorDefinitions.map(({ located, placement }) => [located.entry.id, placement]),
     );
