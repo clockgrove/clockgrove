@@ -30,6 +30,8 @@ export function isResidentContact(event: WorldEvent): boolean {
 export interface ResidentRoundCursor {
   readonly actorId: ObjectId;
   readonly index: number;
+  readonly steppedAt?: SimTimeMs;
+  readonly rejoining?: true;
   readonly completedLap?: true;
   /** Retry cadence without a due job keeping the place awake. */
   readonly retryAt?: SimTimeMs;
@@ -101,6 +103,8 @@ const cursors = z
       completedLap: z.literal(true).optional(),
       waitForPlaceId: z.string().min(1).optional(),
       retryAt: z.bigint().min(0n).max(SPATIAL_MAX_TIME).optional(),
+      rejoining: z.literal(true).optional(),
+      steppedAt: z.bigint().min(0n).max(SPATIAL_MAX_TIME).optional(),
       index: z.number().int().nonnegative(),
       nextAt: z.bigint().min(0n).max(SPATIAL_MAX_TIME).nullable(),
     }),

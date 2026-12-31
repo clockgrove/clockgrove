@@ -3,6 +3,7 @@
 // test-claim: Residents buy perceived affordable goods, fall back to making, eat after hours and sustain a closed production cycle for ten days.
 // test-reason: Builds and runs station, desert and fair packs and replays their journals.
 import { expect, it } from "vitest";
+import { errandRooms } from "./fixtures/errand-rooms.js";
 import type { Json } from "./fixtures/lamp-hall.js";
 import { advance, hall, runOk, SECTION_EPOCH, scenario } from "./scenario/harness.js";
 
@@ -10,6 +11,7 @@ const hour = 3600000n;
 const day = 24n * hour;
 const people = ["sec.a", "sec.b", "sec.c"];
 type Options = {
+  abroad?: "known" | "unknown";
   price?: number;
   other?: number;
   cash?: number;
@@ -179,6 +181,7 @@ function market(money: "ration-credit" | "salt" | "ticket", options: Options = {
           });
         }
         residents.push({
+          ...(options.abroad === "known" && { sellerObjectIds: ["sec.b"] }),
           actorId,
           tasks,
           goods: {
@@ -188,6 +191,17 @@ function market(money: "ration-credit" | "salt" | "ticket", options: Options = {
               ...(!options.omitMoney && { [money]: 4 }),
             },
           },
+        });
+      }
+      if (options.abroad) {
+        const map = errandRooms(docs, manifest, ["sec.ship", "sec.market"]);
+        map.mobility.archetypes = manifest.actors.flatMap(({ path }: Json) => {
+          const entity = read(path);
+          entity.placement = {
+            ...entity.placement,
+            space: { id: entity.id.startsWith("sec.b") ? "sec.market" : "sec.ship", version: 1 },
+          };
+          return entity.id.includes("-") ? [{ id: entity.archetype.id, mobility: "world" }] : [];
         });
       }
     },
@@ -278,5 +292,23 @@ it("keeps the station trading for ten days asleep or awake", async () => {
   }
   for (const id of people) {
     expect(sleep.amount(id + "-cash")).toBe(10);
+  }
+});
+
+it("visits a known seller and carries the purchase back to the ship", async () => {
+  for (const abroad of ["known", "unknown"] as const) {
+    const { events, amount } = await run(await market("salt", { abroad, cash: 7 }), 4n * hour);
+    expect(
+      events.flatMap((e) =>
+        e.type === "character.arrived"
+          ? [e.payload.spaceId]
+          : e.type === "shop.paid"
+            ? [e.payload.payeeId]
+            : [],
+      ),
+    ).toEqual(abroad === "known" ? ["sec.market", "sec.b", "sec.ship"] : []);
+    expect(["sec.a-cash", "sec.b-cash", "sec.a-bag", "sec.b-stock"].map(amount)).toEqual(
+      abroad === "known" ? [4, 13, 1, 2] : [7, 10, 0, 3],
+    );
   }
 });

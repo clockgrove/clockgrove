@@ -1871,6 +1871,8 @@ export class LiveWorld implements LiveRows<WorldState> {
       want(isRecord(thing.containment) ? thing.containment.containerId : undefined);
       // An actor's chosen action names its target, which may be anywhere.
       want(isRecord(thing.selectedAction) ? thing.selectedAction.targetObjectId : undefined);
+      if (seeds.timed && Array.isArray(thing.workSites))
+        for (const site of thing.workSites) want(site.objectId);
       if (!isLocal) continue;
       for (const other of this.#indexes.keys("location", id)) want(other, true);
       for (const other of this.#indexes.keys("container", id)) want(other, true);

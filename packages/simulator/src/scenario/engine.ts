@@ -1484,11 +1484,12 @@ export function createPlanExecution(
         revision: state.revision,
         state,
       },
-      ...(hasBuyingWork(behavior.policy) && {
+      ...(behavior.policy.utility?.work && {
         ...(ctx.visitorMap && {
           search: { map: ctx.visitorMap, perception: cognitive?.perception },
         }),
-        ...(cognitive && { salePerception: cognitive.perception }),
+        ...(cognitive &&
+          hasBuyingWork(behavior.policy) && { salePerception: cognitive.perception }),
       }),
       ...(ctx.visitorMap &&
         (ctx.visitorMap.fastenings || state.fastenings?.braces.length) && {

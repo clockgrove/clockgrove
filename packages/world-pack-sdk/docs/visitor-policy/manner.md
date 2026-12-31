@@ -69,7 +69,7 @@ Give up to 16 distinct questions with answers fit to say aloud. Talk matches the
 whole question ignoring case and surrounding whitespace. A raised stance takes
 priority, then a matching answer, then the usual promise or conversation.
 Trust runs from this resident to another in basis points (0–10000). Set both
-directions for mutual trust. Each home names one visitor space with a single
-resident owner. Declare an exit fastening on the home's side to make breaking
-it a deed against them under the deed policy. The resident must still learn
-what happened.
+directions for mutual trust. Each home names one visitor space. Up to eight
+residents can share it. With a deed policy, forcing an exit fastening declared
+on the home's side wrongs each resident unless the space has a commons claim.
+Residents must still learn what happened.

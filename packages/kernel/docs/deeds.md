@@ -234,5 +234,8 @@ Neither clue identifies a person.
 
 Breaking an exit fastening counts against the claimant of its declared space,
 from either side. Co-owners can open their own door. Where there is no claim,
-the resident whose `manner.home` names the space counts as owner. Witnesses perceive the act
-where the breaker stood. No object ownership or remote notice follows from home.
+each resident whose `manner.home` names the space counts as an owner. In clear
+sight a witness learns one deed per resident. The first resident in ID order
+uses the deed ID of the event, and each further deed also hashes the resident
+ID. Sound alone reveals a single break-in. Witnesses perceive the act where
+the breaker stood. No object ownership or remote notice follows from home.

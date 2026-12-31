@@ -466,6 +466,28 @@ it("remembers forced entry only as witnessed, live and on replay", async () => {
     smith: unseen,
     porter: distant,
   });
+  const door: Act = ["visitor.force", { target: "north" }, []];
+  const home = {
+    entities: ["smith", "keeper"].map((id) => ({ ...named(id), manner: { home: hall } })),
+    fastenings: [
+      {
+        id: "door",
+        kind: "latch",
+        on: { spaceId: hall, exit: "north" },
+        fastened: true,
+        withstands: 1,
+      },
+    ],
+  };
+  const household = [
+    ["forced", { ...seen, ownerId: "keeper", doer }],
+    ["forced", { ...seen, ownerId: "smith", doer }],
+  ];
+  expect(await acts(false, [door], birth, home, {}, [], [], true)).toEqual({
+    keeper: household,
+    smith: household,
+    porter: distant,
+  });
   const plain = await lived(false, [force], birth, policy);
   expect(plain.beliefs).toEqual({ keeper: [], smith: [], porter: [] });
   expect(plain.page.find((event) => event.type === "visitor.fastening")?.payload).toEqual({

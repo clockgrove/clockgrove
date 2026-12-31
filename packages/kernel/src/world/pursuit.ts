@@ -250,6 +250,7 @@ export function characterWalk(
   map: NonNullable<WorldKernelInput["search"]>["map"],
   destination: string,
   exit?: string,
+  reason?: string,
 ) {
   const { input, command } = context;
   // A walk within one place may take no shortcut through another.
@@ -303,7 +304,7 @@ export function characterWalk(
         payload: {
           schemaVersion: 1,
           toSpaceId,
-          reason: exit === undefined ? "Following a trail." : "Walking a round.",
+          reason: reason ?? (exit === undefined ? "Following a trail." : "Walking a round."),
         },
       },
     },

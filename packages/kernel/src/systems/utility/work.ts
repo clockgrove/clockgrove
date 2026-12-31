@@ -26,13 +26,14 @@ import {
 } from "@clockgrove/domain";
 import { sha256Hex } from "../../perception/sha256.js";
 import { withAmounts } from "../../visitor/amounts.js";
+import { mannerOf } from "../../visitor/characters.js";
 import { ordinaryRefusal } from "../../world/containment.js";
 import { worldContinuousAt } from "../../world/continuous.js";
 import { carriedStore, tradeGoods } from "../../world/held-trades.js";
-
 import { paymentRefusal } from "../../world/payments.js";
 import { vesselCapacity } from "../../world/resources.js";
 import { offersHere, type ShopView } from "./buying.js";
+import { supply } from "./cargo.js";
 
 /** An ordinary actor command a resident's work comes to. */
 export interface WorkCommand {
@@ -62,7 +63,9 @@ export interface WorkOption {
   readonly need: bigint;
   /** Whether the resident is within `reach` of the target. */
   readonly inPlace: boolean;
-  readonly command: WorkCommand;
+  readonly command?: WorkCommand;
+  readonly destination?: string;
+  readonly errand?: WorldEntity["errand"];
 }
 
 const inHours = (hours: WorkPolicy["hours"], now: bigint) =>
@@ -109,16 +112,35 @@ export function workOptions(
   perceived: (target: WorldEntity) => boolean,
   hungry: boolean,
   shopView: ShopView | undefined,
+  known: ReadonlyMap<string, string>,
 ): readonly WorkOption[] {
   const work = policy.utility?.work;
   const resident = workResident(policy, actor.objectId);
   if (work === undefined || resident === undefined) return [];
   const now = timeOfDayAt(policy, time);
   const working = inHours(work.hours, now);
-  if (!working && !hungry) return [];
+
   const reach = BigInt(work.reach);
   const byId = new Map<string, WorldEntity>(state.entities.map((item) => [item.objectId, item]));
   const options: WorkOption[] = [];
+  const map = shopView?.map;
+  const underway = actor.errand;
+  function travel(
+    job: WorkDefinition,
+    destination: string,
+    details: WorldEntity["errand"] = { kind: job.kind },
+  ) {
+    if (!map || destination === actor.spaceId) return false;
+    options.push({
+      action: { kind: job.kind, words: job.words, workAct: "character.go" },
+      target: undefined,
+      need: BigInt(job.urgency),
+      inPlace: true,
+      destination,
+      errand: details,
+    });
+    return true;
+  }
   /**
    * Adds the option when the ordinary checks would pass for the actor standing at its target, and
    * says whether it did and the actor could get there. One it cannot walk to stays in the list, for
@@ -130,8 +152,14 @@ export function workOptions(
     need: bigint,
     command: WorkCommand,
     within = reach,
+    errand?: WorldEntity["errand"],
   ): boolean => {
-    if (job.when && !meetsActivityCondition(state, actor, target, job.when)) return false;
+    if (
+      job.when &&
+      command.type === job.act &&
+      !meetsActivityCondition(state, actor, target, job.when)
+    )
+      return false;
     if (!command.type.startsWith("trade.") && !target) return false;
     if (!CONTAINMENT_PAYLOAD_SCHEMAS[command.type].safeParse(command.payload).success) return false;
     if (
@@ -143,7 +171,7 @@ export function workOptions(
     )
       return false;
     const inPlace =
-      command.type === "shop.pay" ||
+      (command.type === "shop.pay" && !underway?.returnTo) ||
       target === undefined ||
       distanceFloor(position, target.pose.coordinates) <= within;
     const { movement: _movement, ...still } = actor;
@@ -180,7 +208,14 @@ export function workOptions(
       workAct: command.type,
       ...(target === undefined ? {} : { targetObjectId: target.objectId }),
     });
-    options.push({ action, target, need, inPlace, command });
+    options.push({
+      action,
+      target,
+      need,
+      inPlace,
+      command,
+      ...(errand && { errand: inPlace ? errand : underway }),
+    });
     return inPlace || walkable(action, target);
   };
   const stores = new Map<string, string | undefined>();
@@ -229,6 +264,9 @@ export function workOptions(
   );
   let offers: ReturnType<typeof offersHere> | undefined;
   function buy(job: WorkDefinition, foodOnly: boolean) {
+    const trip = underway?.kind === job.kind ? underway : undefined;
+    if (trip?.bought && trip.returnTo && trip.returnTo !== actor.spaceId)
+      return travel(job, trip.returnTo, trip);
     const money = policy.shops?.money;
     if (!money || actor.movement?.status === "active") return false;
     const purseId = mine(money);
@@ -258,33 +296,112 @@ export function workOptions(
       if (!receiveId) continue;
       for (const tillId of tills) {
         if (
-          add(job, stock, BigInt(job.urgency), {
-            type: "shop.pay",
-            payload: {
-              schemaVersion: 1,
-              actorId: actor.objectId,
-              purpose: "sale",
-              quantity: 1,
-              unitPrice,
-              payeeId,
-              stockId: stock.objectId,
-              tillId,
-              purseId,
-              receiveId,
+          add(
+            job,
+            stock,
+            BigInt(job.urgency),
+            {
+              type: "shop.pay",
+              payload: {
+                schemaVersion: 1,
+                actorId: actor.objectId,
+                purpose: "sale",
+                quantity: 1,
+                unitPrice,
+                payeeId,
+                stockId: stock.objectId,
+                tillId,
+                purseId,
+                receiveId,
+              },
             },
-          })
+            0n,
+            trip?.returnTo ? { ...trip, bought: true, loadId: receiveId } : undefined,
+          )
         )
           return true;
       }
+    }
+    for (const { stockId, actorId } of policy.shops?.listings ?? []) {
+      const destination = known.get(stockId);
+      if (!destination || destination === actor.spaceId || actorId === actor.objectId) continue;
+      const kind = byId.get(stockId)?.resource?.kind;
+      if (!kind || !mine(kind) || (foodOnly && kind !== "food")) continue;
+      const good = valuation({ kind, objectId: stockId, quantity: 1 });
+      if (!good || (foodOnly ? good.stock > 0n : good.stock >= good.keeps)) continue;
+      if (
+        travel(job, destination, {
+          kind: job.kind,
+          returnTo: trip?.bought ? actor.spaceId : (trip?.returnTo ?? actor.spaceId),
+        })
+      )
+        return true;
     }
     return false;
   }
   if (hungry)
     for (const job of assigned) if (job.act === "shop.pay" && buy(job, true)) return options;
+  if (!working && work.hours && policy.environment?.dayLengthMs && map && resident.restObjectId) {
+    const home = mannerOf(map, actor.objectId)?.home;
+    const bed = byId.get(resident.restObjectId);
+    if (home && bed?.spaceId === home && entityIsActive(bed)) {
+      const here = home === actor.spaceId;
+      const settled = here && distanceFloor(position, bed.pose.coordinates) <= reach;
+      options.push({
+        action: settled
+          ? { kind: "rest" }
+          : {
+              kind: "going-home",
+              words: "going home",
+              workAct: "character.go",
+              ...(here && { targetObjectId: bed.objectId }),
+            },
+        target: here && !settled ? bed : undefined,
+        inPlace: !here || settled,
+        need: 10000n,
+        ...(!here && { destination: home }),
+        ...(underway && { errand: underway }),
+      });
+    }
+    return options;
+  }
   for (const job of jobs) {
     switch (job.act) {
       case "amount.make": {
         const { recipeId, fromObjectIds, intoObjectId, times } = job;
+        const workplace = byId.get(job.targetObjectId);
+        if (!workplace) break;
+        if (
+          workplace.spaceId === actor.spaceId &&
+          job.when &&
+          !meetsActivityCondition(state, actor, workplace, job.when)
+        )
+          break;
+        if (map) {
+          const step = supply(state, policy, actor, job, known, map);
+          if (step) {
+            const loadId = step.shortage ? mine(step.shortage.good) : underway?.loadId;
+            const details = { kind: job.kind, ...step.shortage, ...(loadId && { loadId }) };
+            if (step.command)
+              add(job, step.target, BigInt(job.urgency), step.command, reach, details);
+            else travel(job, step.destination ?? step.target.spaceId, details);
+            break;
+          }
+          if (workplace.spaceId !== actor.spaceId) {
+            if (
+              !(underway?.kind === job.kind && underway.good) &&
+              (!resident.supplyObjectIds ||
+                resident.supplyObjectIds.some((id) => known.has(id)) ||
+                [...known.keys()].some(
+                  (id) =>
+                    !fromObjectIds.includes(id) &&
+                    !policy.shops?.listings.some((row) => row.stockId === id),
+                ))
+            )
+              travel(job, workplace.spaceId);
+            break;
+          }
+        }
         add(job, byId.get(job.targetObjectId), BigInt(job.urgency), {
           type: job.act,
           payload: {
@@ -449,7 +566,10 @@ export function workOptions(
     const spare = held(kind) - keptBack(kind) - promised(kind);
     const amount = job.quantity ?? spare;
     if (!fromObjectId || !toObjectId || amount <= 0 || amount > spare) return;
-    add(job, byId.get(toObjectId), BigInt(job.urgency), {
+    const destination = byId.get(toObjectId);
+    if (destination && travel(job, destination.spaceId, { kind: job.kind, loadId: fromObjectId }))
+      return;
+    add(job, destination, BigInt(job.urgency), {
       type: job.act,
       payload: { schemaVersion: 1, fromObjectId, toObjectId, kind, quantity: amount },
     });

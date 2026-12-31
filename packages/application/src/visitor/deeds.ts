@@ -184,13 +184,21 @@ export function forcedEntry(act: SettledAct, latchId: string) {
       ({ spaceId }) => spaceId === on.spaceId,
     )?.personaIds;
     if (owners?.includes(act.personaId)) return;
-    const ownerId =
-      owners?.[0] ?? act.policy.entities.find((item) => item.manner?.home === on.spaceId)?.id;
-    if (!ownerId || ownerId === act.personaId) return;
+    const [ownerId, ...housemates] =
+      owners?.slice(0, 1) ??
+      act.policy.entities
+        .filter((item) => item.manner?.home === on.spaceId && item.id !== act.personaId)
+        .map(({ id }) => id)
+        .sort();
+    if (!ownerId) return;
     return {
       spaceId: act.spaceId,
       targetId: `scene:${act.personaId}`,
-      deed: recorded(act, { kind: "forced", ownerId }),
+      deed: recorded(act, {
+        kind: "forced",
+        ownerId,
+        ...(housemates.length && { housemates }),
+      }),
     };
   }
   const targetId = on.entityId;

@@ -46,5 +46,8 @@ export function isWorkEvent(events: readonly WorldEvent[], index: number): boole
     return event.payload.purpose === "sale" && event.payload.goods.fromObjectId === targetObjectId;
   if (event.type !== "resource.transferred") return true;
   const { fromObjectId, toObjectId } = event.payload;
-  return (kind === "resource.transfer" ? toObjectId : fromObjectId) === targetObjectId;
+  return (
+    fromObjectId === targetObjectId ||
+    (kind === "resource.transfer" && toObjectId === targetObjectId)
+  );
 }
