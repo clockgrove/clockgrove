@@ -96,7 +96,7 @@ export const commonsLookFamily: LookFamily<"commons"> = {
       show(look) {
         const { made } = livingLook(look);
         const commons = look.state.commons;
-        const room = commons?.rooms.find((room) => room.spaceId === look.view.spaceId);
+        const room = commons?.rooms?.find((room) => room.spaceId === look.view.spaceId);
         const shown = new Set(made.map((item) => item.id));
         const authors =
           commons?.objects.flatMap((item) =>
