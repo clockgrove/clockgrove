@@ -97,10 +97,10 @@ export async function paintRequest(
 const READ_PROMPT = [
   "Read this picture into JSON, and answer only with that JSON:",
   '{"light": "daylight" | "illuminated" | "dark" | "cant-tell", "pieces": [piece, …] | "nothing" | "cant-tell"}',
-  'Each piece: {"kind": "place" | "way" | "thing" | "person" | "cant-tell", "words": the words lettered on it exactly as written, or "cant-tell", "number": the whole number painted with it as a JSON number, or "cant-tell" if one is there but unclear, "holder": the words lettered on the piece it is in or on, or "cant-tell" if it is in or on one you cannot read}.',
-  'If a piece has captions below its label, include "states" with the list of exact caption strings, separate from "words". Otherwise omit "states". Keep each caption on its piece, preserving spelling and punctuation.',
+  'Each piece: {"kind": "place" | "way" | "thing" | "person" | "cant-tell", "words": the words lettered on it exactly as written, or "cant-tell", "number": the whole JSON number painted with it, "holder": the words lettered on the piece it is in or on}.',
+  'If a piece has captions below its label, include "states" with the list of exact caption strings, separate from "words". Keep each caption on its own piece, preserving spelling and punctuation.',
   "The place sign stands alone at the top edge. Ways are exit signs with arrows. Things lie here. People exclude the player. Check every edge and corner. For anything else answer cant-tell.",
-  'List each piece once. Leave out "number" when none is painted and "holder" when the piece is in or on no other: absent is not "cant-tell". Include holder only for contact with the labelled holding piece, never mere proximity. Answer "nothing" for no pieces and "cant-tell" for anything uncertain. Never guess. Be exact. Read all states, including place conditions.',
+  'List each piece once. Omit any absent number, holder and states: absent is not "cant-tell". Include holder only for contact with the labelled holding piece, never mere proximity. Answer "nothing" for no pieces and "cant-tell" for anything uncertain. Never guess. Be exact. Read all states, including place conditions.',
 ].join("\n");
 
 function field<T>(value: unknown, allowed: readonly T[], path: string): T | typeof CANT_TELL {
