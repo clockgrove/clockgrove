@@ -236,7 +236,22 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
       const sql = truthOf(fixture);
       const { act, command, owner, undo, say, look, start, hours } = undoing(world, call, sql);
       const held = await restoredRows(sql);
-      const unnamed = (rows: string[]) => rows.map((row) => row.replace(MINTED, "#")).sort();
+      // Positions are allocated across worlds. Compare the same order within each
+      // copy, retaining exact positions above and below an undo in the same world.
+      const unnamed = (rows: string[]) => {
+        const history = rows
+          .filter((row) => row.startsWith("player_history "))
+          .map((row) => JSON.parse(row.slice("player_history ".length)))
+          .sort((a, b) => a.position - b.position);
+        return [
+          ...rows.filter((row) => !row.startsWith("player_history ")),
+          ...history.map(
+            (entry, position) => "player_history " + JSON.stringify({ ...entry, position }),
+          ),
+        ]
+          .map((row) => row.replace(MINTED, "#"))
+          .sort();
+      };
       // Four simultaneous arrivals can fill the local bridge with consolidation workflows.
       // Freeze the first page on arrival alone, before a greeting can enter its manifests.
       const arrived = async () => {

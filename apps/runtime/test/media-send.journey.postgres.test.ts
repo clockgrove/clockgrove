@@ -84,7 +84,8 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       const join = async () => String((await guestApp.tool("play_join", {})).value.token);
       const token = await join();
       const member = live.player.credential;
-      const follow = async () => (await guestApp.tool("play_media", { token })).value;
+      const payload = ({ time, may, ...media }: Body) => media;
+      const follow = async () => payload((await guestApp.tool("play_media", { token })).value);
       const uploadOf = (answer: { body: Body }) => answer.body.upload as Record<string, string>;
       /** One raw exchange with /mcp, its file streamed. */
       const post = async (body: ReadableStream<Uint8Array>, bearer?: string) => {
@@ -227,7 +228,7 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       });
       expect(sent.error, JSON.stringify(sent.value)).toBe(false);
       const passed = sent.value.upload as Record<string, string>;
-      expect(sent.value).toEqual({
+      expect(payload(sent.value)).toEqual({
         upload: { uploadId: passed.uploadId, kind: "photo", state: "passed", item: passed.item },
         words: "A lamp.",
         kept: "file",
@@ -307,7 +308,10 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
         outcome: "personal-text",
         reason: PERSONAL_TEXT,
       };
-      expect(bad).toEqual({ error: false, value: { upload: refused } });
+      expect({ ...bad, value: payload(bad.value) }).toEqual({
+        error: false,
+        value: { upload: refused },
+      });
 
       const checked = uploadOf(await send(token, PHOTO));
       const { uploadId } = checked;
@@ -321,7 +325,7 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       expect(await send(token, PHOTO)).toEqual({ status: 403, body: PLAYER_LIMIT });
       const brought = (await guestApp.tool("play_media", { token, uploadId })).value;
       const { item } = brought.upload as { item: string };
-      expect(brought).toEqual({
+      expect(payload(brought)).toEqual({
         upload: { ...checked, item },
         words: "A lamp.",
         kept: "file",
@@ -367,10 +371,12 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       // The item joins the world by its own player's act, and they delete it from the same app.
       const bring = await guestApp.tool("play_act", { token, action: { kind: "bring", item } });
       const { thingId } = bring.value.outcome as Body;
-      expect((await guestApp.tool("play_media_delete", { token, thingId })).value).toEqual({
-        erased: true,
-        thing: "withdrawn",
-      });
+      expect(payload((await guestApp.tool("play_media_delete", { token, thingId })).value)).toEqual(
+        {
+          erased: true,
+          thing: "withdrawn",
+        },
+      );
 
       // A completed upload is still addressable by its sender alone.
       await media(token, "consent", { agree: version });

@@ -29,8 +29,16 @@ it("lets guests in a shared world say, whisper and emote to each other within th
   const b = (await call("play_join")).value;
   const c = (await call("play_join")).value;
 
-  const [{ value: hall }, { value: otherHall }, poll, stream, bystanderSpeech] = await Promise.all([
-    call("scene", { token: a.token }),
+  const [
+    {
+      value: { look: hall, may },
+    },
+    { value: otherHall },
+    poll,
+    stream,
+    bystanderSpeech,
+  ] = await Promise.all([
+    call("play_look", { token: a.token }),
     call("scene", { token: b.token }),
     open.listen("visitor.speech", { token: b.token }, "poll"),
     open.listen("visitor.speech", { token: b.token }, "push"),
@@ -43,7 +51,7 @@ it("lets guests in a shared world say, whisper and emote to each other within th
   expect(hall.people.map(({ id }: { id: string }) => id).sort()).toEqual(
     [b.personaId, c.personaId].sort(),
   );
-  expect(hall.actions).toEqual(
+  expect([...may.act, ...(may.inputs ?? [])]).toEqual(
     expect.arrayContaining([
       { kind: "go", exit: "north" },
       { kind: "say" },
@@ -55,7 +63,7 @@ it("lets guests in a shared world say, whisper and emote to each other within th
   );
   // The oil store's door is in sight, but its entry policy refuses visitors: no go is offered.
   expect(hall.exits).toContainEqual({ id: "east" });
-  expect(hall.actions).not.toContainEqual({ kind: "go", exit: "east" });
+  expect([...may.act, ...(may.inputs ?? [])]).not.toContainEqual({ kind: "go", exit: "east" });
   expect(otherHall.people).toContainEqual(visitor(a.personaId));
 
   const said = await call("say", { token: a.token, text: "Hello there." });

@@ -215,7 +215,10 @@ function guestsOf(world: LocalWorldReady, call: Call, fixture: LocalDatabaseFixt
     const { code, status } = answer;
     return code ?? status;
   };
-  const games = async (who: Guest) => (await call("play_games", { token: who.token })).value;
+  const games = async (who: Guest) => {
+    const { time, may, ...games } = (await call("play_games", { token: who.token })).value;
+    return games;
+  };
   const go = async (who: Guest, exit: string) =>
     (await call("go", { token: who.token, exit })).value.outcome;
   /** Climbs the hill, poorly and then well, by the client's own word: each answer, and what is kept. */

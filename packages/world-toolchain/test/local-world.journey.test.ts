@@ -120,35 +120,6 @@ async function prepareShowcase(reference: string, sample: string) {
   const bytes = JSON.stringify(archetype);
   await writeFile(foodPath, bytes);
   food.sha256 = createHash("sha256").update(bytes).digest("hex");
-  const path = "policies/visitors.json";
-  const policy = JSON.stringify({
-    type: "clockgrove.visitor-policy",
-    schemaVersion: 1,
-    entrySpaceId: "fixture.neighborhood",
-    game: { win: { kind: "moved", spaceId: "fixture.neighborhood" } },
-    spaces: [
-      {
-        id: "fixture.neighborhood",
-        name: "Neighborhood",
-        description: "A stair leads north to the store.",
-        exits: [{ name: "north", to: "fixture.zz-household-store" }],
-      },
-      {
-        id: "fixture.zz-household-store",
-        name: "Store",
-        description: "Climb back up to the neighborhood.",
-        exits: [{ name: "up", to: "fixture.neighborhood" }],
-      },
-    ],
-    entities: [],
-  });
-  await writeFile(join(sample, "resources", path), policy);
-  manifest.policies.push({
-    id: "fixture.visitors",
-    version: 1,
-    path,
-    sha256: createHash("sha256").update(policy).digest("hex"),
-  });
   await writeFile(manifestPath, JSON.stringify(manifest));
 }
 

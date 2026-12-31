@@ -13,6 +13,7 @@ import { type LocalDatabaseFixture, type LocalWorldReady, runLocalWorld } from "
 import { recoverPlayerMedia } from "../src/cloudflare-entry.js";
 import { eventClient, poster } from "./guest-shared-world.js";
 import { standInMedia } from "./player-media-stand-in.js";
+import { playerRequest, playerValue } from "./player-request.js";
 import { connectionString } from "./world-fixture.js";
 
 const LIGHTHOUSE = path.resolve(
@@ -308,11 +309,11 @@ async function opened(live: LocalWorldReady) {
   );
   onTestFinished(() => client.close());
   const tool = async (name: string, args: Body): Promise<Body> => {
-    const result = await client.callTool({ name, arguments: args });
+    const result = await client.callTool(playerRequest(name, args));
     const [first, ...more] = result.content as { type: string; text: string }[];
     last.carried = more.find(({ type }) => type !== "text");
     answers.push(JSON.stringify(result));
-    return JSON.parse(first!.text);
+    return playerValue(name, first!.text);
   };
   const post = poster(live.origin);
   /** A visitor's own command over HTTP, as the client builds it, and the same bytes again. */

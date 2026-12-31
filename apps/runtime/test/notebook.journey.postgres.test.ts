@@ -178,7 +178,7 @@ it("keeps what a player perceived and was told, and by whom", {
       expect((await call("play_join", { token })).error).toBe(false);
 
       const read = async (query: object = {}, by = token) =>
-        (await call("play_notebook", { token: by, ...query })).value;
+        pageOf((await call("play_notebook", { token: by, ...query })).value);
       const mine = visitor(friend.personaId);
       const theirs = visitor(asker.personaId);
       const glimpse = seen(
@@ -277,7 +277,7 @@ it("keeps what a player perceived and was told, and by whom", {
     });
 
     await serve("resume", async (_world, call) => {
-      const read = async () => (await call("play_notebook", { token: kept.token })).value;
+      const read = async () => pageOf((await call("play_notebook", { token: kept.token })).value);
       expect(await read()).toEqual(kept.page);
       // Taking acts back is #2172's; to every reader it takes their stretch out of the journal in play.
       // This hides that stretch from the runtime: a whisper, a gesture and the player's own close look.
@@ -288,3 +288,8 @@ it("keeps what a player perceived and was told, and by whom", {
     });
   });
 });
+
+// Compare the perceived entries apart from the player's act history and current choices.
+function pageOf({ time, may, acts, earlierAct, ...page }: Record<string, any>) {
+  return page;
+}
