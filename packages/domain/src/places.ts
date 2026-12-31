@@ -577,7 +577,13 @@ export function heldInPlace(
     ["trade", state.trades],
     ["hold", state.holdsFor?.filter(({ agreed }) => agreed).map(({ objectId }) => objectId)],
     ["promise", state.promises],
-    ["stall", state.stalls?.map(({ stockId, tillId }) => [stockId, tillId])],
+    ["stall fee", policy.shops?.stallFees?.map((row) => row.tillId)],
+    [
+      "stall",
+      state.stalls
+        ?.filter((row) => !row.until || BigInt(row.until) > state.simulationTime)
+        .map(({ stockId, tillId }) => [stockId, tillId]),
+    ],
     ["encounter", state.confrontations?.filter(({ phase }) => phase !== "win" && phase !== "lose")],
     ["relationship", state.structuralRelationships],
     ["order", state.orders?.filter(underWay).map(orderThings)],
@@ -797,8 +803,11 @@ function withVisitor(
     const name = JSON.stringify([way.fromSpaceId, way.spaceId, way.exit]);
     return !ways.has(name) && ways.add(name);
   });
+  const { stallTerm: _local, ...traveller } = visitor;
   const body: VisitorBody = {
-    ...visitor,
+    ...traveller,
+    ...(known?.stallTerm && { stallTerm: known.stallTerm }),
+    ...(known?.stallPaidOnce && { stallPaidOnce: true }),
     spaceId: threshold,
     turn: Math.max(visitor.turn, known?.turn ?? 0),
     discoveries: [...new Set([...(known?.discoveries ?? []), ...visitor.discoveries])],
