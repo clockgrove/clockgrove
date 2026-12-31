@@ -52,7 +52,7 @@ const common = {
   kind: name.refine((value) => !isIntrinsicAction(value)),
   words: name,
   urgency: basisPoints.min(1),
-  hours: window.optional(),
+  hours: z.union([window, z.literal("after-market")]).optional(),
   when: activityConditionSchema.optional(),
 };
 const plotTarget = { plotId: name.optional() };
@@ -182,7 +182,9 @@ export function validateWorkPolicy(
     for (const key of Object.keys(work.goods?.worth ?? {})) known(key, "goods");
     for (const [index, job] of work.kinds.entries()) {
       const at = `kinds[${index}]`;
-      checkHours(job.hours, `${at}.hours`);
+      if (job.hours === "after-market") {
+        if (!work.market) fail(`${at}.hours`, "after-market requires a market window");
+      } else checkHours(job.hours, `${at}.hours`);
       if (
         job.act.startsWith("plot.") &&
         !unread.has("plots") &&

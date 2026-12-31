@@ -18,7 +18,9 @@ itself. The command still has to pass its own checks.
   [`when` condition](utility.md) tests a physical fact at decision time.
 - Both work and individual kinds may specify `hours` as `{startMs, endMs}`
   within a day, start inclusive and end exclusive. A kind's hours must fit the
-  working day. Without hours a resident can work at any time. Omit all time
+  working day. A kind can instead set `hours` to `"after-market"` to start at the
+  declared market’s closing time and continue until the working day ends.
+  This requires a `market` window. Without hours a resident can work at any time. Omit all time
   windows in a world with no day cycle.
 
 For example, a baker assigned `bake` can replenish bread while the shelf holds

@@ -81,8 +81,9 @@ export function workRest(policy: WorldBehaviorPolicy, work: WorkPolicy, time: bi
     } else delay = startMs - now;
   }
   for (const { hours } of work.kinds) {
-    if (!hours) continue;
-    const until = hours.startMs - now + (hours.startMs <= now ? day : 0n);
+    const start = hours === "after-market" ? work.market?.endMs : hours?.startMs;
+    if (start === undefined) continue;
+    const until = start - now + (start <= now ? day : 0n);
     if (until < delay) delay = until;
   }
   return delay;
@@ -195,7 +196,11 @@ export function workOptions(
     { stock: bigint; committed: bigint; worth: bigint; keeps: bigint }
   >();
   const jobs = work.kinds.filter(
-    (job) => resident.tasks.includes(job.kind) && inHours(job.hours, now),
+    (job) =>
+      resident.tasks.includes(job.kind) &&
+      (job.hours === "after-market"
+        ? work.market !== undefined && now >= work.market.endMs
+        : inHours(job.hours, now)),
   );
   for (const job of jobs) {
     switch (job.act) {
