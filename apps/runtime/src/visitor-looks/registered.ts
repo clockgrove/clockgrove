@@ -1,5 +1,5 @@
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import type { VisitorMap } from "@clockgrove/kernel";
+import type { CarryingMap, VisitorMap } from "@clockgrove/kernel";
 import type { RuntimeScope } from "../types.js";
 import * as list from "./families.list.js";
 import type {
@@ -34,7 +34,7 @@ const mapParts = inOrder(({ map }) => (map ? [map] : []));
 const lookParts = inOrder(({ looks }) => looks ?? []);
 
 /** The pack's map as one persona sees it. */
-export const seenMap = (installed: VisitorMap, sight: MapSight): VisitorMap =>
+export const seenMap = (installed: VisitorMap, sight: MapSight): CarryingMap =>
   mapParts.reduce((map, part) => part.see(map, sight), installed);
 
 /** The things a look must be able to name wherever they are, besides those in view. */

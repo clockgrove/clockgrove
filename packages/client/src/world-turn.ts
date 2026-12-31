@@ -132,6 +132,17 @@ const look = lenient(
     carried: list(
       lenient({ id: string, name: string, description: string }, { ...reading, lit: flag }),
     ),
+    abilities: lenient(
+      { body: string, needs: flag },
+      {
+        hands: integer,
+        strength: string,
+        reach: string,
+        senses: list(string),
+        mends: list(string),
+        tiredness: lenient({ limit: integer, restMs: integer }),
+      },
+    ),
     loadGrams: integer,
     holding: lenient(
       {

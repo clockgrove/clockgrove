@@ -12,6 +12,7 @@ import { substance } from "../damage-matter.js";
 import type { VisitorFamily } from "../family.js";
 import {
   afterBar,
+  anotherCanForce,
   type Bar,
   type Brace,
   carriedKey,
@@ -372,17 +373,15 @@ export function decideFastening(
             ?.exits.find((exit) => exit.name === target)?.way?.covers
         : undefined;
     const lifted = hold.own.filter((b) => covers?.includes(b.objectId));
-    const result = forceFastening(
-      lifted.length
-        ? {
-            ...hold,
-            own: hold.own.filter((b) => !lifted.includes(b)),
-            far: [...hold.far, ...lifted],
-          }
-        : hold,
-      policy.facts ?? [],
-      pry,
-    );
+    const resistance = lifted.length
+      ? {
+          ...hold,
+          own: hold.own.filter((b) => !lifted.includes(b)),
+          far: [...hold.far, ...lifted],
+        }
+      : hold;
+    const result = forceFastening(resistance, policy.facts ?? [], pry);
+    const stronger = !result.ok && anotherCanForce(policy, hold, pry);
     const change: FasteningChange = result.ok
       ? {
           ...(result.fasteningId && { latch: { id: result.fasteningId, condition: "broken" } }),
@@ -395,7 +394,11 @@ export function decideFastening(
       // Without a latch change the act would otherwise leave no record of which thing held.
       ...(id && !change.latch && { targetId: id }),
       outcome: result.ok ? "forced" : "held",
-      ...(!result.ok && { explanation: explanation(pry) }),
+      ...(!result.ok && {
+        explanation: stronger
+          ? explanation(pry) + " A stronger person could force it."
+          : explanation(pry),
+      }),
     } as const;
   }
   const liesHere = tieReach(policy, current, visitor);

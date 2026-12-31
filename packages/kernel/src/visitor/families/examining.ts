@@ -13,6 +13,7 @@ import { burningSpaces, visitorDark, visitorRoomSight } from "../light.js";
 import { type CarryingMap, VISITOR_BODY_KIND } from "../loads.js";
 import type { FactSense } from "../plain-facts.js";
 import { visiblePlayerFacts } from "../player-care.js";
+import { playerMap } from "../player-profile.js";
 import { type MobilityState, visitorInventory } from "../possessions.js";
 import { type Here, resolveVisitorTarget, unknown, visitorInView } from "../reach.js";
 import { visitorSpace } from "../rooms.js";
@@ -211,7 +212,7 @@ function surroundings(
   );
   if (!body || screenedByCover(current.state, spaceId, body.coverId)) return unknown;
   const facts = declaredFacts(
-    policy,
+    playerMap(policy, current.state, body),
     VISITOR_BODY_KIND,
     {
       hands: ["sight"],

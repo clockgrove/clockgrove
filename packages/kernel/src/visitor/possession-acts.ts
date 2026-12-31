@@ -12,15 +12,19 @@ import {
 import { isAsh } from "./ash.js";
 import { withFastenings } from "./fastenings.js";
 import {
+  bodyOf,
   type CarryingRefusal,
+  carriedLoad,
   carryingFor,
   fitDenial,
   peopleToLift,
   thingName,
   tooMuchWhy,
   visitorFact,
+  visitorFactRecord,
 } from "./loads.js";
 import { consentDenial } from "./owning.js";
+import { otherBuild } from "./player-profile.js";
 import {
   ceilingOf,
   containerOpen,
@@ -353,9 +357,37 @@ function begin(
     const load = capacity.load([...inventory, id], after);
     if (load.band === "too-much") {
       const alone = capacity.load([id], after);
+      const publicLoad =
+        alone.band === "too-much" &&
+        !visitor.asked &&
+        !visitorFactRecord(policy, id, "mass")?.secret &&
+        !visitorFactRecord(policy, id, "size")?.secret &&
+        !children.get(id)?.length &&
+        !shared.length;
+      const together =
+        publicLoad &&
+        policy.bodies &&
+        peopleToLift(policy, id) === 2 &&
+        !visitorFactRecord(policy, id, "people")?.secret &&
+        carriedLoad(policy, after, visitorBody, inventory, [id]).band !== "too-much";
+      const another =
+        publicLoad &&
+        otherBuild(
+          policy,
+          (candidate) =>
+            !visitorFactRecord(candidate, "visitor", "strength")?.secret &&
+            !visitorFactRecord(candidate, "visitor", "hands")?.secret &&
+            carriedLoad(policy, after, bodyOf(candidate, "visitor"), [id]).band !== "too-much",
+        );
+      const alternatives = [
+        another && "Someone with a different build could carry it.",
+        together && "You could ask someone here to lift it with you.",
+      ]
+        .filter(Boolean)
+        .join(" ");
       return refuse(
         "too-much",
-        `${what} is too much for you to carry: ${tooMuchWhy(load, alone)}. ${instead(id, alone.band !== "too-much")}`,
+        `${what} is too much for you to carry: ${tooMuchWhy(load, alone)}. ${alternatives || instead(id, alone.band !== "too-much")}`,
       );
     }
     return undefined;

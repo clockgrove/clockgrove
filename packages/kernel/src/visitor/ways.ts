@@ -19,7 +19,8 @@ import {
 } from "./fastenings.js";
 import { emptyVisitorSenses, type VisitorObserver, type VisitorTransition } from "./knowledge.js";
 import { visitorDark } from "./light.js";
-import type { CarryingMap } from "./loads.js";
+import { type CarryingMap, visitorFact, visitorFactRecord } from "./loads.js";
+import { otherBuild } from "./player-profile.js";
 import { carriesUsable, type Possession } from "./possessions.js";
 import { holdView } from "./reach.js";
 import {
@@ -201,7 +202,11 @@ export function moveDenial(
     .find(({ id }) => id === moved.fromSpaceId)
     ?.exits.find(({ name }) => name === moved.exit);
   if (!exit) return;
-  return exitDenial(state, moved.fromSpaceId, exit, inventory, { person, burning: senses.burning });
+  return exitDenial(state, moved.fromSpaceId, exit, inventory, {
+    person,
+    policy,
+    burning: senses.burning,
+  });
 }
 
 /** Judge one walker's own hands and support. Unattended routes cannot count on a helper. */
@@ -212,6 +217,7 @@ export function exitDenial(
   inventory: readonly string[],
   walker?: {
     readonly person: Holder;
+    readonly policy?: CarryingMap;
     readonly crossing?: readonly Holder[];
     readonly burning?: readonly string[];
     readonly who?: string;
@@ -226,11 +232,27 @@ export function exitDenial(
       code: "state-condition",
       reason: `${who ?? "You"} must carry nothing to go that way.`,
     };
+  const map = walker?.person.kind === "persona" ? walker.policy : undefined;
+  const long = map && visitorFact(map, "visitor", "reach") === "long";
   const denied = walker
-    ? crossingHelpDenial(state, from, exit, walker.person, walker.crossing)
+    ? crossingHelpDenial(state, from, exit, walker.person, walker.crossing, long)
     : wayHelpDenial(exit);
   if (denied) {
-    if (!who) return denied;
+    if (!who) {
+      if (
+        denied.code === "out-of-reach" &&
+        map &&
+        otherBuild(map, (candidate) => {
+          const reach = visitorFactRecord(candidate, "visitor", "reach");
+          return reach?.value === "long" && !reach.secret;
+        })
+      )
+        return {
+          ...denied,
+          reason: denied.reason + " Someone with long reach could reach it alone.",
+        };
+      return denied;
+    }
     const reason =
       denied.code === "out-of-reach"
         ? `${who} needs a leg up to take ${exit.name}.`

@@ -55,9 +55,10 @@ export function crossingHelpDenial(
   exit: Exit,
   person: Holder,
   crossing: readonly Holder[] = [person],
+  longReach = false,
 ) {
   if (!exit.way?.high && !exit.way?.steady) return;
-  let legUp = false,
+  let legUp = longReach,
     steadied = false;
   for (const one of state.waySupport ?? []) {
     if (

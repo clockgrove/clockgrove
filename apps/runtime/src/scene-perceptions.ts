@@ -115,6 +115,7 @@ import {
   placeAfter,
   placeBefore,
   playerDangerWarnings,
+  playerMap,
   RESOLVER_VERSION,
   recallFactOf,
   remembersVisitorExit,
@@ -1013,7 +1014,9 @@ export async function readScenePerceptions(
   /** The senses the pack gives its visitors' bodies: asked only once there is something to sense. */
   const bodySensesOf = () => {
     bodySenses ??= visitors
-      ? factsOf().then((facts) => visitorBodySenses({ facts }))
+      ? factsOf().then((facts) =>
+          visitorBodySenses(playerMap({ ...visitors, facts }, stored.document.state, identity)),
+        )
       : Promise.resolve(FACT_SENSES);
     return bodySenses;
   };

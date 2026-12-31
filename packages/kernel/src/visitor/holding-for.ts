@@ -1,3 +1,4 @@
+import { playerMap } from "./player-profile.js";
 // package-export: *
 
 import type { ObjectId } from "@clockgrove/contracts";
@@ -63,7 +64,7 @@ function burden(
   return helperDenial(
     policy,
     state,
-    bodyOf(policy, kind),
+    bodyOf(person.kind === "persona" ? playerMap(policy, state, person) : policy, kind),
     held,
     "hold",
     id,

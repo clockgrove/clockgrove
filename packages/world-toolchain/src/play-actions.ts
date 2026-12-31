@@ -521,7 +521,12 @@ export function actionScope(
     policy.playerNeeds
   );
   const agreeing = game.agreeing.result !== "neither" || game.agreeing.others !== "neither";
-  const time = waits.size || policy.tiredness || policy.rousing || game.abandonAfterMs;
+  const time =
+    waits.size ||
+    policy.bodies?.some((b) => b.tiredness) ||
+    policy.tiredness ||
+    policy.rousing ||
+    game.abandonAfterMs;
   const shove =
     acts.has("shove") ||
     acts.has("use") ||
@@ -840,6 +845,18 @@ export async function* choices(
     scope.departure &&
     turnOrder.filter((n) => spaceOf(n) && !bodyOf(n)?.needs?.diedBy).length > 1
   )
-    for (let player = 1; player <= players; player++)
-      if (spaceOf(player) && !bodyOf(player)?.needs?.diedBy) yield [{ player, kind: "leave" }];
+    for (let player = 1; player <= players; player++) {
+      const body = bodyOf(player);
+      if (!body?.spaceId || body.needs?.diedBy) continue;
+      // A subset of a required body party is not a permitted starting party.
+      if (
+        policy.bodies &&
+        game.starts &&
+        open &&
+        open.players.filter((p) => p.status === "playing").length <= game.players.min &&
+        open.players.some((p) => p.status === "playing" && p.personaId === body.personaId)
+      )
+        continue;
+      yield [{ player, kind: "leave" }];
+    }
 }

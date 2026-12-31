@@ -1,5 +1,6 @@
 import { helperDenial } from "../together.js";
 import { passageHeld } from "./fastenings.js";
+import { playerMap } from "./player-profile.js";
 import { exitDenial, heldWords } from "./ways.js";
 // package-export: *
 
@@ -96,6 +97,7 @@ export function wayHelperDenial(
   { helper, help, spaceId }: WaySupport,
 ) {
   const { state } = current;
+  if (helper.kind === "persona") policy = playerMap(policy, state, helper);
   let kind = VISITOR_BODY_KIND;
   if (helper.kind === "character") {
     const id = helper.objectId;
@@ -170,7 +172,12 @@ function judge(
   };
   const map = unowned(policy);
   if (person.kind === "persona")
-    return decideVisitorMobility(map, current, { ...visitor, personaId: person.personaId }, action);
+    return decideVisitorMobility(
+      playerMap(map, current.state, person),
+      current,
+      { ...visitor, personaId: person.personaId },
+      action,
+    );
   const character = thingIn(current.state, person.objectId)!;
   const { self, theirs } = actingAs(current, person.objectId);
   return decideVisitorMobility(
@@ -319,6 +326,7 @@ function liftHelperDenial(
 ) {
   if (liftOf(current.state, person))
     return refuse("cannot-help", "The helper is already lifting something with others.");
+  if (person.kind === "persona") policy = playerMap(policy, current.state, person);
   const kind =
     person.kind === "character"
       ? bodyKind(thingIn(current.state, person.objectId)!)
@@ -463,7 +471,7 @@ function aloneLifts(
   const character =
     person.kind === "character" ? thingIn(current.state, person.objectId) : undefined;
   return decideVisitorMobility(
-    unowned(policy),
+    unowned(person.kind === "persona" ? playerMap(policy, current.state, person) : policy),
     theirs,
     {
       spaceId,
@@ -592,7 +600,13 @@ export function decideLiftCarried(
   const frame = state.spatialFrames.find(({ frameId }) => frameId === crossing.frameId);
   const mapOf = (person: Holder) =>
     person.kind === "persona"
-      ? commonsVisitorMap(policy, state.commons, person.personaId, state.simulationTime, from)
+      ? commonsVisitorMap(
+          playerMap(policy, state, person),
+          state.commons,
+          person.personaId,
+          state.simulationTime,
+          from,
+        )
       : policy;
   const wayOn = (map: InstalledMap) =>
     map.spaces.find(({ id }) => id === from)?.exits.find(({ name }) => name === crossing.exit);
@@ -627,6 +641,7 @@ export function decideLiftCarried(
     const map = person.kind === "persona" ? mapOf(person) : led;
     const denied = exitDenial(state, from, wayOn(map) ?? exit, heldIn(current, person), {
       person,
+      policy: map,
       crossing: bearers,
       ...(!own && { who }),
     });

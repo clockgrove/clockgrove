@@ -28,6 +28,7 @@ import {
   placePlayer,
   restoreNamedRandomState,
   serializeNamedRandomState,
+  settleSeatNeeds,
   shuffleNamedRandomStream,
   usableResource,
   visitorsOf,
@@ -246,7 +247,7 @@ export const gamesFamily: VisitorFamily<"games"> = {
           }
         : decision.fact;
     const games = applyGameFact(state.games, fact, state.simulationTime);
-    const accepted = { ...decision, fact, state: { ...state, games } };
+    const accepted = { ...decision, fact, state: settleSeatNeeds({ ...state, games }, [fact]) };
     if (fact.action === "game-points" && fact.credit)
       return recordFact(act, accepted, {
         receipt: { scoreChanges: [{ gameId: fact.gameId, ...fact.credit, worth: fact.worth }] },
@@ -271,12 +272,20 @@ export const gamesFamily: VisitorFamily<"games"> = {
             act.locked.exploreOutcome,
           )
         : undefined;
-    const start =
+    const seat =
       commons.startId === undefined
         ? (shuffled?.order ?? pool)[0]!
         : pool.find((one) => one.id === commons.startId)!;
+    const { invitedBody, roleBodies } = game.starts;
+    const body =
+      seat.body ??
+      (commons.kind === "game-join" ? invitedBody : undefined) ??
+      roleBodies?.find(({ role }) => playerOf(act).roles.includes(role))?.body;
+    const start = body ? { ...seat, body } : seat;
+    const profile = start.body && policy.bodies?.find((body) => body.id === start.body);
     const holding: AssignedStart = {
       action: "assigned-start",
+      ...(profile && policy.playerNeeds && { needs: profile.needs !== false }),
       gameId: fact.gameId,
       by: personOf(act),
       start,
@@ -332,12 +341,14 @@ export const gamesFamily: VisitorFamily<"games"> = {
         if (fact.action === "game-ended" && isRecord(payload) && isRecord(payload.battleHarm)) {
           const { changes, criticalHealth } = payload.battleHarm;
           if (Array.isArray(changes) && typeof criticalHealth === "number")
-            return replayHarm(next, changes as HarmChange[], criticalHealth);
+            return settleSeatNeeds(replayHarm(next, changes as HarmChange[], criticalHealth), [
+              fact,
+            ]);
           if (typeof payload.battleHarm.refusal !== "string")
             throw new DomainValidationError("battleHarm", "invalid battle outcome");
         }
         if ((fact.action !== "game-start" && fact.action !== "game-join") || !fact.placement)
-          return next;
+          return settleSeatNeeds(next, [fact]);
         const by = fact.action === "game-start" ? fact.players[0] : fact;
         const placed = by && placePlayer(next, by, fact.placement);
         if (!placed) throw new DomainValidationError("placement", "invalid player placement");

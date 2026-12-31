@@ -1,3 +1,4 @@
+import { playerMap, playerProfile } from "./player-profile.js";
 // package-export: *
 
 import type { ObjectId, SpaceId } from "@clockgrove/contracts";
@@ -46,7 +47,7 @@ export type CarryingMap = VisitorMap & { readonly facts?: readonly CarryingFact[
 
 type Strength = "weak" | "ordinary" | "strong";
 
-/** The hands and strength of a kind of body: every visitor's, or every character's of one archetype. */
+/** The hands and strength of a kind of body: a player profile or character archetype. */
 export interface Body {
   readonly hands: number;
   readonly strength: Strength;
@@ -95,7 +96,7 @@ export interface CarryingRefusal {
   readonly reason: string;
 }
 
-/** The body kind every visitor shares. A character's kind is its archetype id. */
+/** The subject for the acting visitor on a scoped map. A character's kind is its archetype id. */
 export const VISITOR_BODY_KIND = "visitor";
 
 /**
@@ -131,7 +132,10 @@ export function carryingFor(
   reserved = handsOnWays(state, person),
   shared = sharedBy(state, person),
 ) {
-  const body = freeHands(bodyOf(policy, kind), reserved);
+  const body = freeHands(
+    bodyOf(person.kind === "persona" ? playerMap(policy, state, person) : policy, kind),
+    reserved,
+  );
   return {
     body,
     shared,
@@ -527,4 +531,33 @@ export function wayDenial(
         ? "You could put down what you carry first."
         : "You could stay where you are.";
   return { code: found.code, reason: `${found.reason} ${instead}` };
+}
+
+/** A private account of one's own abilities. Hidden traits stay out of the projection. */
+export function playerAbilities(
+  policy: CarryingMap,
+  state: WorldState,
+  by: { readonly personaId: string },
+) {
+  const profile = playerProfile(policy, state, by);
+  const body = playerMap(policy, state, by);
+  const { hands, strength } = bodyOf(body, VISITOR_BODY_KIND);
+  const tiredness = profile?.tiredness ?? policy.tiredness;
+  const traits: Record<string, unknown> = {};
+  for (const [fact, fallback] of Object.entries({
+    hands,
+    strength,
+    reach: "ordinary",
+    senses: ["sight", "touch", "smell", "hearing", "taste"],
+    mends: [],
+  })) {
+    const record = visitorFactRecord(body, VISITOR_BODY_KIND, fact);
+    if (!record?.secret) traits[fact] = record?.value ?? fallback;
+  }
+  return {
+    body: profile?.id ?? VISITOR_BODY_KIND,
+    ...traits,
+    needs: !!policy.playerNeeds && profile?.needs !== false,
+    ...(tiredness && { tiredness: { limit: tiredness.limit, restMs: tiredness.restMs } }),
+  };
 }

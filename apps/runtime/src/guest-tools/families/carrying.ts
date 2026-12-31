@@ -6,6 +6,7 @@ declare module "../family.js" {
     carrying: true;
   }
   interface GuestLook {
+    readonly abilities?: unknown;
     readonly gifts?: unknown;
     readonly loadGrams?: unknown;
     readonly carried?: unknown;
@@ -19,6 +20,7 @@ export const carryingGuestFamily: GuestFamily<"carrying"> = {
   id: "carrying",
   look: {
     fields: {
+      abilities: { order: 34, value: (seen) => seen.abilities },
       gifts: { order: 35, value: (seen) => seen.gifts },
       carried: { order: 35, value: (seen) => seen.carried },
       loadGrams: { order: 34, value: (seen) => seen.loadGrams },

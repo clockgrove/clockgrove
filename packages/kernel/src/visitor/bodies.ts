@@ -30,6 +30,7 @@ import {
   type VisitorTransition,
 } from "./knowledge.js";
 import type { VisitorMap } from "./map.js";
+import { playerProfile } from "./player-profile.js";
 import type { Possession } from "./possessions.js";
 
 /**
@@ -187,6 +188,21 @@ export function withPlacedBody(state: WorldState, body: VisitorBody, moved = tru
   return withBody({ ...state, visitors }, afterBodyPlacement(state, body, moved));
 }
 
+export function initialNeeds(state: WorldState): NonNullable<VisitorBody["needs"]> {
+  return {
+    hunger: 0,
+    hungerRemainder: 0n,
+    wetness: 0,
+    wetnessRemainder: 0n,
+    thirst: 0,
+    thirstRemainder: 0n,
+    health: 10000,
+    healthRemainder: 0n,
+    integratedAt: state.simulationTime,
+    worn: [],
+  };
+}
+
 function bodyIn(state: WorldState, visitor: VisitorIdentity): VisitorBody {
   const key = visitorKey(visitor);
   const body = state.visitors?.find((other) => visitorKey(other) === key);
@@ -204,7 +220,7 @@ export function placeBody(
   visitor: VisitorIdentity,
   transition: VisitorTransition & Pick<VisitorBody, "places">,
   placedBy: EventId,
-  policy?: Pick<VisitorMap, "playerNeeds">,
+  policy?: Pick<VisitorMap, "playerNeeds" | "bodies">,
   /** How they were when they left the world from another of its places. */
   from?: Pick<VisitorBody, "playerName" | "needs" | "knowHow" | "lessons" | "tiredUntil" | "moves">,
 ): WorldState {
@@ -248,18 +264,9 @@ export function placeBody(
   const needs =
     from?.needs ??
     body?.needs ??
-    (policy?.playerNeeds && {
-      hunger: 0,
-      hungerRemainder: 0n,
-      wetness: 0,
-      wetnessRemainder: 0n,
-      thirst: 0,
-      thirstRemainder: 0n,
-      health: 10000,
-      healthRemainder: 0n,
-      integratedAt: state.simulationTime,
-      worn: [],
-    });
+    (policy?.playerNeeds && playerProfile(policy, state, visitor)?.needs !== false
+      ? initialNeeds(state)
+      : undefined);
   return withPlacedBody(
     crossing === "arrives" || crossing === "returns"
       ? state
@@ -273,6 +280,7 @@ export function placeBody(
     {
       ...identityOf(visitor),
       ...(playerName && { playerName }),
+      ...(body?.needsBeforeGame && { needsBeforeGame: body.needsBeforeGame }),
       ...(needs && {
         needs: stays
           ? body?.spaceId === placeAfter(transition)

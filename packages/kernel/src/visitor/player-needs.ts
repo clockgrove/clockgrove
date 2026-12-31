@@ -24,6 +24,7 @@ import { integratePhysical } from "../world/continuous.js";
 import { isAsh } from "./ash.js";
 import { heldAtBody, visitorsOf, withBody } from "./bodies.js";
 import type { VisitorMap } from "./map.js";
+import { playerProfile } from "./player-profile.js";
 
 /** Decision: food whose `feeds` the pack leaves out takes a fifth of the longest hunger away. */
 export const PLAIN_FEEDS = 2_000;
@@ -175,6 +176,7 @@ export function playerCondition(
   state: WorldState,
   policy: WorldBehaviorPolicy,
   visitor: VisitorIdentity,
+  map: Pick<VisitorMap, "bodies"> = {},
 ) {
   const body = visitorsOf(state).body(visitor);
   const needs = body?.needs;
@@ -201,7 +203,8 @@ export function playerCondition(
     warm,
     cold,
     tired:
-      (body.tiredUntil ?? 0n) > state.simulationTime ||
+      ((body.tiredUntil ?? 0n) > state.simulationTime &&
+        playerProfile(map, state, visitor)?.tiredness !== false) ||
       needs.hunger >= (policy.wellbeing.urgentHunger ?? Infinity) ||
       needs.thirst >= (policy.wellbeing.urgentThirst ?? Infinity),
     fatal: needs.health === 0 && !needs.diedBy,

@@ -3,7 +3,8 @@
 The pack SDK validates this declaration. The game assigns a start at admission.
 
 A visitor policy can declare `starts` on a game in `games` with `start.on` set to `players`.
-Here two players begin play and a third can join later.
+Here two players begin play and a third can join later. The policy declares
+[visitor bodies](visitor-policy/people.md#visitor-bodies) including `boatwright`.
 
 ```json
 {
@@ -11,6 +12,7 @@ Here two players begin play and a third can join later.
   "initial": [
     {
       "id": "one",
+      "body": "boatwright",
       "place": "bank",
       "held": ["rope"],
       "amounts": [{ "thing": "purse", "quantity": 3 }],
@@ -29,6 +31,15 @@ With `{"by":"order"}` each takes the next start in list order. Seeded allocation
 manifest random stream for a draw without replacement. Supply between `players.min` and
 `players.max` initial starts. Once the minimum is reached, only reserved starts apply,
 in order, up to the remaining seats. To bar late entry use `"late": {"refuse":"The boat has left."}`.
+
+An initial or reserved start can name a declared `body`. For a seat without
+one, the game first uses `starts.invitedBody` for an invited join, then the
+first matching membership role in `starts.roleBodies` (for example
+`[{"role":"engineer","body":"mechanic"}]`), then the shared default.
+The assignment records the result, so later role changes do not redraw it.
+Offer roles through choice ids, or assign them by order or seeded draw. An invited
+player who joins late takes the next reserved start. The invite grants no choice
+of body outside these rules. The assigned start stays private.
 
 Only `id` is required. Name an open visitor space, visitor entities and policy know-how ids.
 An amount names a whole stock and its expected positive count. Allocate each thing once

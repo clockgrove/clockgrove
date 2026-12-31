@@ -9,6 +9,8 @@ function membershipChoices(policy: VisitorPolicy, { guests, roles }: GameDeclara
   const bound = new Set(
     policy.mobility?.bindings.filter((b) => b.scopeType === "role").map((b) => b.scopeId),
   );
+  for (const game of policy.games ?? [])
+    for (const rule of game.starts?.roleBodies ?? []) bound.add(rule.role);
   const extra = [...bound].filter((role) => !GUEST_PLAYER_ROLES.includes(role));
   const choices = new Set<string>();
   if (guests !== false) choices.add("world-guest");

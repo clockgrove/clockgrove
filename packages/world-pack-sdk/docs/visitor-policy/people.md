@@ -2,6 +2,32 @@
 
 Set these fields directly on the visitor policy.
 
+## Visitor bodies
+
+```json
+{
+  "bodies": [
+    { "id": "traveller" },
+    { "id": "boatwright", "needs": false, "tiredness": { "limit": 3, "restMs": 60000 } }
+  ]
+}
+```
+
+Give each body a distinct id. The first is the default for arrivals and for
+[player starts](../game-starts.md) without a body. Without this list the
+default is `visitor`. Use each id as a [fact subject](../facts.md) in the
+manifest for hands, strength, reach, senses, height, scripts and mending.
+A body inherits the policy's needs and tiredness rules. Set `needs` to
+`false` to opt out of player needs. A value of `true` requires `playerNeeds`. Set `tiredness` to `false` to prevent
+fatigue or give it a tiredness rule of its own.
+
+A player sees their own `abilities` in a look. A long reach lets them
+take a high way without a leg up. A steady way still needs support.
+Each bearer must carry their share with their own hands and strength.
+The most recently opened game with an active body assignment takes
+precedence. Leaving that seat restores the previous body. Time in a
+body without needs does not add hunger or thirst to the previous body.
+
 ## Know-how
 
 Omit `knowHow` for no declared lessons or uses gated by them. Otherwise list

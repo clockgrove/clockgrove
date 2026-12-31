@@ -19,6 +19,7 @@ import {
   piecesAsked,
   settleGames,
   settleHarm,
+  settleSeatNeeds,
   thingsOf,
   type VisitorMap,
   versionOf,
@@ -601,7 +602,10 @@ export function withGames(
   const commit = live?.amend(header);
   const left = commit
     ? undefined
-    : { ...after!, state: { ...(injured ?? after!.state), ...header } };
+    : {
+        ...after!,
+        state: settleSeatNeeds({ ...(injured ?? after!.state), ...header }, settled.facts),
+      };
   const next = commit?.state ?? encodePartitionState(left!);
   const ended = settled.facts.some(({ action }) => action === "game-ended");
   const {

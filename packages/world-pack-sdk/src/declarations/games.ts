@@ -117,6 +117,7 @@ export const gamesDeclaration: VisitorDeclaration<"games"> = {
         });
       });
       if (!policy.games?.some(({ starts }) => starts)) return;
+      const bodies = knownIds(policy, "bodies", policy.bodies);
       const closed = new Set(
         policy.spaces.filter((room) => room.denyEntry !== undefined).map((room) => room.id),
       );
@@ -125,9 +126,22 @@ export const gamesDeclaration: VisitorDeclaration<"games"> = {
       );
       forEachEntry(policy.games, ({ starts }, i) => {
         if (!starts) return;
+        const root = path + ".games[" + i + "].starts";
+        if (starts.invitedBody !== undefined && !bodies.has(starts.invitedBody))
+          report("INVALID_POLICY", root + ".invitedBody", "expected a declared visitor body");
+        starts.roleBodies?.forEach(({ body }, j) => {
+          if (!bodies.has(body))
+            report(
+              "INVALID_POLICY",
+              root + ".roleBodies[" + j + "].body",
+              "expected a declared visitor body",
+            );
+        });
         const check = (rows: typeof starts.initial, field: string) => {
-          rows.forEach(({ place, knowHow }, j) => {
+          rows.forEach(({ body, place, knowHow }, j) => {
             const at = `${path}.games[${i}].starts.${field}[${j}]`;
+            if (body !== undefined && !bodies.has(body))
+              report("INVALID_POLICY", `${at}.body`, "expected a declared visitor body");
             if (place !== undefined && closed.has(place))
               report("INVALID_POLICY", `${at}.place`, "expected an open visitor space");
             knowHow?.forEach((id, k) => {

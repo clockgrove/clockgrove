@@ -3,6 +3,11 @@ declare module "../map.js" {
     readonly oneLessonPerRead?: boolean;
   }
   interface VisitorMap {
+    readonly bodies?: readonly {
+      readonly id: string;
+      readonly needs?: boolean;
+      readonly tiredness?: NonNullable<VisitorMap["tiredness"]> | false;
+    }[];
     /** What people here can know how to do ([people](../../../../domain/docs/people.md)). */
     readonly knowHow?: readonly {
       readonly id: string;

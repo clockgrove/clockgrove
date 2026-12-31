@@ -2,8 +2,10 @@ import {
   actingHolder,
   decideVisitorWait,
   MAXIMUM_WAIT_MS,
+  playerTiredness,
   tirednessOf,
   type VisitorWait,
+  visitorsOf,
 } from "@clockgrove/kernel";
 import { reportPlay } from "../../play-report.js";
 import { proposeSkip } from "../../skip.js";
@@ -30,7 +32,8 @@ const denied = (refusal: Parameters<typeof refused>[0]) => ({
 
 function restFeedback(act: VisitorAct) {
   const { policy, state } = act;
-  if (!policy.tiredness) return { code: "policy-denied", reason: "Nothing here tires you." };
+  if (!playerTiredness(policy, state, actingHolder(act)))
+    return { code: "policy-denied", reason: "Nothing here tires you." };
   if (tirednessOf(policy, state, actingHolder(act)) === 0)
     return { code: "not-tired", reason: "You are not tired." };
   return undefined;
@@ -69,14 +72,18 @@ export const waitingFamily: VisitorFamily<"waiting"> = {
       },
     });
   },
-  offers: offersFrom(({ act: { locked }, behavior: { environment }, policy, state }) => {
+  offers: offersFrom(({ act, behavior: { environment }, policy, state }) => {
+    const { locked } = act;
     if (locked.clockPolicy?.time !== "play") return [];
     const open = (wait: VisitorWait, says: string) =>
       decideVisitorWait(policy, environment, state.simulationTime, wait).ok
         ? [offer({ kind: "wait", ...wait }, says, VISITOR_WAIT, wait)]
         : [];
     return [
-      ...(policy.playerNeeds || policy.tiredness ? ["wait", "rest"] : ["wait"]).map((kind) =>
+      ...(visitorsOf(state).body(act)?.needs || playerTiredness(policy, state, actingHolder(act))
+        ? ["wait", "rest"]
+        : ["wait"]
+      ).map((kind) =>
         offer(
           { kind },
           kind + " some minutes or hours",
@@ -104,7 +111,7 @@ export const waitingFamily: VisitorFamily<"waiting"> = {
     const feedback = rest ? restFeedback(act) : undefined;
     // A timed care break also advances hunger, exposure and treatment.
     const careBreak =
-      policy.playerNeeds &&
+      visitorsOf(state).body(act)?.needs &&
       typeof wait !== "boolean" &&
       wait.minutes !== undefined &&
       clockPolicy?.time === "play";

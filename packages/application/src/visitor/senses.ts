@@ -24,6 +24,7 @@ import {
   livingLook,
   lookAsVisitor,
   type MobilityState,
+  playerMap,
   replayVisitorSense,
   residentUses,
   type SoundHearing,
@@ -351,6 +352,13 @@ function settle(input: Settlement | PhysicalSettlement) {
     let mover: { personaId: WorldPersonaId; fromSpaceId: SpaceId } | undefined;
     for (const listener of listeners) {
       const { personaId, principalId, worldMembershipId, spaceId } = listener;
+      if (
+        policy.bodies &&
+        !visitorBodySenses(
+          playerMap(policy, "current" in input ? input.current.state : {}, listener),
+        ).includes("hearing")
+      )
+        continue;
       const key = decodeOpaqueId(
         JSON.stringify([personaId, principalId, worldMembershipId]),
         "WorldPersonaId",

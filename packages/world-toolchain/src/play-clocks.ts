@@ -52,6 +52,8 @@ export function playClocks(policy: VisitorPolicy, behavior: WorldBehaviorPolicy)
     "spaces",
     "entities",
     "mobility",
+    "bodies",
+    "carrying",
     "fastenings",
     "game",
     "actLengths",
@@ -69,6 +71,7 @@ export function playClocks(policy: VisitorPolicy, behavior: WorldBehaviorPolicy)
     "gazette",
     "games",
   ]);
+  if (policy.bodies?.some((b) => b.tiredness)) reasons.add("body tiredness");
   for (const setting of policy.commons?.settings ?? [])
     if (setting.kind === "hours") reasons.add(`opening hours ${setting.id}`);
   for (const game of policy.games ?? []) {
@@ -79,6 +82,7 @@ export function playClocks(policy: VisitorPolicy, behavior: WorldBehaviorPolicy)
       "space",
       "players",
       "start",
+      "starts",
       "atOnce",
       "endings",
       "score",

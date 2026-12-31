@@ -40,6 +40,7 @@ export interface Edge {
 }
 
 export interface Visit {
+  party?: { start: string; body: string }[];
   players?: ReturnType<typeof playerState>;
   awarded: string[];
   elapsedMs: string;
@@ -198,6 +199,7 @@ export function playReport(
         ),
       };
     }
+    const impossible = complete ? visits.findIndex((v, i) => v.party && !survivors.has(i)) : -1;
     const stranded = complete
       ? visits.findIndex((v, i) => v.players && v.players.length > 1 && !survivors.has(i))
       : -1;
@@ -236,6 +238,12 @@ export function playReport(
               : !visit.won && (visit.ending !== undefined || !!visit.deadEnd),
           );
     return {
+      ...(impossible >= 0 && {
+        impossibleParty: {
+          party: visits[impossible]!.party!,
+          walk: route(impossible),
+        },
+      }),
       reached: [...reached],
       stranded: failureAt(stranded),
       unforced: failureAt(unforced),

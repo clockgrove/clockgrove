@@ -547,7 +547,7 @@ export const careFamily: VisitorFamily<"care"> = {
       return act.append(
         CARE,
         { action: care },
-        { receipt: { condition: playerCondition(state, act.behavior.policy, act) } },
+        { receipt: { condition: playerCondition(state, act.behavior.policy, act, policy) } },
       );
     }
     const recorded = payload(warning);

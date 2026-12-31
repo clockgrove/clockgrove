@@ -11,8 +11,9 @@ import {
   type WorldState,
   withContents,
 } from "@clockgrove/domain";
-import type { CarryingFact } from "./loads.js";
+import type { CarryingFact, CarryingMap } from "./loads.js";
 import type { VisitorMap } from "./map.js";
+import { otherBuild } from "./player-profile.js";
 import type { MobilityState } from "./possessions.js";
 import { spanCapacity } from "./spans.js";
 
@@ -468,6 +469,21 @@ export function changeFastening(
     fasteningId: fastening.id,
     condition: kind === "unfasten" ? "open" : "fastened",
   } as const;
+}
+
+/** A failed push reveals no strength comparison through bars or a hidden trait. */
+export function anotherCanForce(policy: CarryingMap, hold: FasteningHold, pry: boolean) {
+  return (
+    !hold.far.length &&
+    !hold.own.length &&
+    otherBuild(
+      policy,
+      ({ facts }) =>
+        !!facts &&
+        !facts.some((row) => row.subject === "visitor" && row.fact === "strength" && row.secret) &&
+        forceFastening(hold, facts, pry).ok,
+    )
+  );
 }
 
 /** A push must exceed the combined resistance. Only a fastening still shut breaks. */

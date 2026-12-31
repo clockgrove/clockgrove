@@ -5,6 +5,8 @@ import {
   LOAD_WORDS,
   type Load,
   type LoadBand,
+  playerAbilities,
+  playerMap,
   UNITS_PER_HAND,
   visitorDark,
   visitorInventory,
@@ -19,6 +21,7 @@ declare module "../family.js" {
     carrying: true;
   }
   interface LookFields {
+    readonly abilities: ReturnType<typeof playerAbilities>;
     readonly gifts: readonly {
       id: string;
       incoming: boolean;
@@ -49,6 +52,7 @@ function loadWords(load: Load, reserved: number) {
 
 export const carryingLookFamily: LookFamily<"carrying"> = {
   id: "carrying",
+  map: { order: 5, see: (policy, { identity, state }) => playerMap(policy, state, identity) },
   // Whom to ask, and to do what, is told by the same rules as doing it oneself.
   acts: ({ installed: { policy } }) =>
     policy.mobility
@@ -104,6 +108,7 @@ export const carryingLookFamily: LookFamily<"carrying"> = {
           ];
         });
         return {
+          ...(policy.bodies && { abilities: playerAbilities(policy, state, visitor) }),
           ...(gifts.length && { gifts }),
           ...(policy.carrying && { loadGrams: load?.mass ?? 0 }),
           ...(held.length && { carried: livingLook(read).carried }),

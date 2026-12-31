@@ -17,6 +17,8 @@ import {
   moveDenial,
   perceiveVisitorSpeech,
   placeBody,
+  playerMap,
+  playerProfile,
   settleHarm,
   type VisitorSenses,
   visitorInventory,
@@ -68,14 +70,20 @@ declare module "../family.js" {
  * resume in.
  */
 function mapFor(
-  { policy }: InstalledVisitorPolicy,
+  { policy, facts }: InstalledVisitorPolicy,
   personaId: WorldPersonaId,
   anchor: SpaceId | null,
   context?: { readonly state: WorldState; readonly senses: VisitorSenses },
 ) {
   if (!context) return policy;
   const { commons, simulationTime } = context.state;
-  return commonsVisitorMap(policy, commons, personaId, simulationTime, anchor ?? undefined);
+  return commonsVisitorMap(
+    playerMap({ ...policy, ...(facts && { facts }) }, context.state, { personaId }),
+    commons,
+    personaId,
+    simulationTime,
+    anchor ?? undefined,
+  );
 }
 
 /** Whether the world has no place for one more. People who share a persona are each a player. */
@@ -254,7 +262,6 @@ export const movingFamily: VisitorFamily<"moving"> = {
       return decideVisitorAction(
         {
           ...policy,
-          ...(installed.facts && { facts: installed.facts }),
           ...(context?.amounts && { amounts: context.amounts }),
         },
         anchor,
@@ -428,7 +435,9 @@ export const movingFamily: VisitorFamily<"moving"> = {
         ),
         ...(forbidden.length && { forbiddenHolds: forbidden }),
         ...(water?.changes.length && { waterHarm: { changes: water.changes, criticalHealth } }),
-        ...(transition.kind === "joined" && act.policy.playerNeeds && { playerNeeds: true }),
+        ...(transition.kind === "joined" &&
+          act.policy.playerNeeds &&
+          playerProfile(act.policy, state, act)?.needs !== false && { playerNeeds: true }),
         ...((last || ended || namingNewVisitor) && {
           from: encodeCanonicalNode({
             ...(name && { playerName: name }),

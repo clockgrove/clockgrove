@@ -75,6 +75,7 @@ function session(
     hazard,
     secretKeyMass,
     tired = false,
+    profiles = false,
     tool = false,
     harmSteps,
     round = false,
@@ -86,6 +87,7 @@ function session(
     secretKeyMass?: boolean;
     unattended?: boolean;
     tired?: boolean;
+    profiles?: boolean;
     tool?: boolean;
     round?: boolean | "resident" | "drop";
     occluded?: boolean;
@@ -257,13 +259,30 @@ function session(
   });
   const defeat = { name: "Defeat", says: "You lost.", result: "loss", others: "neither" };
   const installed = {
+    ...(profiles && {
+      bodies: [
+        { id: "visitor" },
+        { id: "clock", needs: false, tiredness: false },
+        { id: "worker", tiredness: { limit: 4, restMs: 5000, easeOnEat: true } },
+      ],
+    }),
     ...(battle && {
       games: [
         {
           id: "siege",
           name: "Siege",
           about: "Hold out.",
-          players: { min: 1, max: 2 },
+          players: { min: profiles ? 2 : 1, max: 2 },
+          ...(profiles && {
+            starts: {
+              allocation: { by: "order" },
+              initial: [
+                { id: "first", body: "clock" },
+                { id: "second", body: "worker" },
+              ],
+              late: { refuse: "Full." },
+            },
+          }),
           start: { on: "players" },
           atOnce: 1,
           endings: [
@@ -275,7 +294,7 @@ function session(
               when:
                 battle === "instant"
                   ? { is: "thing-state", thing: "nowhere", state: "gone" }
-                  : { is: "elapsed", ms: 100 },
+                  : { is: "elapsed", ms: profiles ? 2000 : 100 },
             },
           ],
           givingUp: defeat,
@@ -489,7 +508,7 @@ function session(
               facts: [{ subject: "key", fact: "mass", value: 20, secret: true }],
             }),
             spaceDefinitions: [
-              { id: "zone", version: 1 },
+              { id: "zone", version: 1, frame: state.spatialFrames[0] },
               ...(inventory || hazard === "enter"
                 ? [{ id: "pool", version: 1, frame: state.spatialFrames[0] }]
                 : []),
@@ -502,6 +521,7 @@ function session(
             append = step({
               document,
               ...(battle && { players: document.state.visitors }),
+              ...(profiles && { visitorListeners: document.state.visitors }),
               ...((round || hazard || battle) &&
                 !visiting && { live: new LivePartition(document) }),
               clockPolicy,
@@ -806,6 +826,27 @@ it("ends the offers of a player who dies", async () => {
   expect(late.refusal?.code).toBe("unknown-offer");
   expect(coatHolder()).toEqual({ kind: "persona", personaId: "pat" });
   expect(offers()).toEqual([]);
+});
+
+it("pauses only the assigned body's needs and uses each player's recovery interval", async () => {
+  const { run, advance, body } = session(true, false, false, {
+    battle: "timed",
+    tired: true,
+    profiles: true,
+  });
+  const play = async (name: string, action: Record<string, string>) =>
+    expect((await run(name, { action }, undefined, "visitor.commons")).status).toBe("committed");
+  await play("sam", { kind: "game-start", game: "siege" });
+  expect(body("sam").needs).toBeUndefined();
+  await play("sam", { kind: "game-invite", gameId: "game-1", personaId: "pat" });
+  await play("pat", { kind: "game-join", gameId: "game-1" });
+  await advance(1333n);
+  expect(body("sam").needs).toBeUndefined();
+  expect(body("pat").needs?.hunger).toBe(6);
+  expect((await run("pat", { kind: "eat", objectId: "food" })).status).toBe("committed");
+  expect(body("pat").tiredUntil).toBe(15000n);
+  await advance(2000n);
+  expect(body("sam").needs).toMatchObject({ hunger: 0, integratedAt: 2000n });
 });
 
 it("relieves one work interval for eating food without losing elapsed rest", async () => {

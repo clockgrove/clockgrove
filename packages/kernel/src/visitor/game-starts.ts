@@ -6,6 +6,7 @@ import {
   createWorldState,
   findEntity,
   type GameDeclaration,
+  type GameFact,
   type GamePerson,
   isBorne,
   type OpenGame,
@@ -13,10 +14,12 @@ import {
   relocated,
   type StartPlacement,
   samePerson,
+  type VisitorBody,
   type WorldState,
 } from "@clockgrove/domain";
-import { withPlacedBody } from "./bodies.js";
+import { initialNeeds, withPlacedBody } from "./bodies.js";
 import { exposed } from "./light.js";
+import { playerBodyAssignment } from "./player-profile.js";
 
 export function availableStarts(game: GameDeclaration, open?: OpenGame) {
   const { starts } = game;
@@ -59,6 +62,46 @@ export function ownStart(open: OpenGame, by: GamePerson): PlayerStart | undefine
   return open.assignments?.find((row) => samePerson(row.by, by))?.start;
 }
 
+function needsForSeat(state: WorldState, body: VisitorBody): VisitorBody {
+  const enabled = playerBodyAssignment(state, body)?.needs;
+  const { needs, needsBeforeGame, ...rest } = body;
+  const ordinary = needsBeforeGame ? needsBeforeGame.saved : needs;
+  if ((enabled ?? !!ordinary) === !!needs) return body;
+  if (needsBeforeGame)
+    return ordinary
+      ? { ...rest, needs: { ...ordinary, integratedAt: state.simulationTime } }
+      : rest;
+  return needs
+    ? { ...rest, needsBeforeGame: { saved: { ...clearExposure(needs), worn: [] } } }
+    : { ...rest, needsBeforeGame: {}, needs: initialNeeds(state) };
+}
+
+/** A seat can pause needs. Restore them without charging the interval spent in another body. */
+// package-export
+export function settleSeatNeeds(
+  state: WorldState,
+  facts: readonly (GameFact | AssignedStart)[],
+): WorldState {
+  if (
+    !facts.some(
+      ({ action }) =>
+        action === "assigned-start" ||
+        action === "game-ended" ||
+        action === "game-inactive" ||
+        action === "game-give-up",
+    )
+  )
+    return state;
+  if (
+    !state.visitors ||
+    (!state.visitors.some((b) => b.needsBeforeGame) &&
+      !state.games?.open.some((game) => game.assignments?.some((row) => row.needs !== undefined)))
+  )
+    return state;
+  const visitors = state.visitors.map((body) => needsForSeat(state, body));
+  return visitors.some((body, i) => body !== state.visitors![i]) ? { ...state, visitors } : state;
+}
+
 /** Both admission and replay use the recorded allocation, never a fresh draw or a new pack. */
 export function applyPlayerStart(state: WorldState, fact: AssignedStart): WorldState | undefined {
   const { by, start, gameId } = fact;
@@ -71,17 +114,28 @@ export function applyPlayerStart(state: WorldState, fact: AssignedStart): WorldS
     open.assignments?.some((row) => row.start.id === start.id || samePerson(row.by, by))
   )
     return;
-  return createWorldState({
-    ...state,
-    games: {
-      ...games,
-      open: games.open.map((game) =>
-        game === open
-          ? { ...game, assignments: [...(game.assignments ?? []), { by, start }] }
-          : game,
-      ),
-    },
-  });
+  return createWorldState(
+    settleSeatNeeds(
+      {
+        ...state,
+        games: {
+          ...games,
+          open: games.open.map((game) =>
+            game === open
+              ? {
+                  ...game,
+                  assignments: [
+                    ...(game.assignments ?? []),
+                    { by, start, ...(fact.needs !== undefined && { needs: fact.needs }) },
+                  ],
+                }
+              : game,
+          ),
+        },
+      },
+      [fact],
+    ),
+  );
 }
 
 /** Move the body and its existing possessions together, without inventing an exit crossing. */
