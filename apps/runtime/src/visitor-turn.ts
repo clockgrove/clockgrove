@@ -61,13 +61,13 @@ function shelfPrivacy(
       if (ordinary?.id !== thing.id) privateSubjects.push({ handle: thing.id });
     }
   }
+  const personal = privateLight || personas.length > 0 || privateSubjects.length > 0;
   return {
     persona,
     personas,
     things,
-    privateLight,
-    privateSubjects,
-    personal: privateLight || personas.length > 0 || privateSubjects.length > 0,
+    personal,
+    ...(personal && { privateLight, privateSubjects }),
   };
 }
 
