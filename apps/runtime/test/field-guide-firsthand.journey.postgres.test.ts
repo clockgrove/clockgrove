@@ -133,7 +133,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         );
         expect(heard.payload).toMatchObject({
           provenance: { acquisition: "testimony" },
-          confidence: 75,
+          confidence: 3825,
         });
         const reading = await event(
           kit,

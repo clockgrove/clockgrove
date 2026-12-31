@@ -248,7 +248,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         WHERE belief.event_type = 'BeliefRevised'
           AND belief.payload->'proposition'->>'subject' = 'fixture.porch'
       `);
-      expect(belief).toBe(`${KEEPER} 75 testimony hearsay social.told private_cognition`);
+      expect(belief).toBe(`${KEEPER} 3825 testimony hearsay social.told private_cognition`);
 
       expect(reportNativeParity(await nativeScenarioParity(owner, "porch-testimony"))).toEqual([]);
     });

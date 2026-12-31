@@ -65,6 +65,19 @@ read and replay, so an idle world needs no wake. Neither pile moves.
 Leaving the world does not close a stall. The piles must remain loose in that space and
 belong to the seller at purchase time. Normal claim lapse rules still apply.
 
+## Personal terms
+
+For shops with [trust terms](../../domain/docs/shops.md#trust-terms), pass
+the buyer's id as the fourth argument of `shopPrice`. Reads and commands
+use `withDealEvidence` with the current private deeds, ties and policies.
+The resident's regard at world time selects the level, independently of
+their answer to requests. A missing tie uses authored or stranger trust.
+Refused offers appear in `shopRefusals` with a reason. Sale stories in
+these worlds omit amounts. The stock revision tracks shared changes and
+payment also checks the person's amount. Resident wage and rent payments
+use the posting for the paying or receiving resident and till when posted.
+Unposted amounts remain caller-specified unless the resident refuses.
+
 ## Resident quotes
 
 A lit guest look shows `quotes` for stock still available when both seller and goods are

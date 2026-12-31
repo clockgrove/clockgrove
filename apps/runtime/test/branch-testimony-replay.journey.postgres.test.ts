@@ -114,7 +114,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
           );
         const initial = await belief(live, keeper);
         expect(initial.payload).toMatchObject({
-          confidence: 75,
+          confidence: 3825,
           provenance: { epistemic: "hearsay" },
         });
         // The relay uses one model call from the branch author’s grant.
@@ -126,12 +126,12 @@ it.skipIf(!isNativeWorldOwnerChild())(
         // A later live encounter raises the speaker's confidence after the fork.
         await move("return-to-keeper", companion, 15001n, 8000n);
         await tell(live, companion, keeper, "second-hearing");
-        expect((await belief(live, keeper)).payload.confidence).toBe(150);
+        expect((await belief(live, keeper)).payload.confidence).toBe(3900);
         await tell(branch, keeper, companion, "relay");
         const relayed = await belief(branch, companion);
-        // 75 at the cut times the listener's 200 basis points of trust, rounded down.
+        // 3825 at the cut times the listener's 5200 basis points of trust, rounded down.
         expect(relayed?.payload).toMatchObject({
-          confidence: 1,
+          confidence: 1989,
           provenance: { epistemic: "hearsay" },
         });
         expect(await belief(live, companion)).toBeNull();

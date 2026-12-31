@@ -21,6 +21,26 @@ A pack may add `shops` to its world behaviour policy. For example, a world that 
 - A seller may list several piles. Each pile appears at most once. The list can be empty and has
   the same limit of 64 as the amounts catalog.
 
+## Trust terms
+
+Add `trustTerms` to `shops` to set up to 64 levels in increasing order.
+Each `from` is inclusive, in trust points from 0 through 10000. Only the
+highest level reached applies. Missing changes and levels leave amounts alone.
+
+```json
+[
+  { "from": 0, "price": 2, "purchase": -1, "wages": -1, "rent": 1 },
+  { "from": 3000 },
+  { "from": 8000, "price": -1 }
+]
+```
+
+Add the signed whole units to the current price, purchase payment, wage or
+rent after votes and supply costs. The minimum is one. Replace a level with
+`{ "from": 0, "refuse": true }` to refuse deals including barter until the
+next level. Set `equalTerms: true` on a listing or purchase to ignore all
+levels for those goods. Player stalls always use their posted prices.
+
 ## Terms for players
 
 A listing can name a placed money pile as its `tillId` for player purchases.

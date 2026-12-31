@@ -23,7 +23,7 @@ import { canonicalBytes } from "../../canonical.js";
 import { sha256Hex } from "../../perception/sha256.js";
 import { passAmountPath } from "../../world/amount-rules.js";
 import { carries, receiptTitle } from "../../world/held-trades.js";
-import { shopAmount, shopPrice } from "../../world/prices.js";
+import { personalAmount, shopPrice } from "../../world/prices.js";
 import { stallTerms } from "../../world/stall-fees.js";
 import { pile, standingStall } from "../../world/stalls.js";
 import { active, samePose } from "../../world/things.js";
@@ -312,8 +312,8 @@ function residentPayment(
   const residentPile = (id: string) => usablePile(policy, state, spaceId, id, resident);
   if ("stockId" in terms) {
     if (action.kind !== "shop-buy" || !shopQuoteSalt) return missing;
-    const quote = shopPrice(policy, state, terms.stockId);
-    if (!quote) return missing;
+    const quote = shopPrice(policy, state, terms.stockId, personaId);
+    if (!quote) return personalAmount(policy, state, terms, personaId).reason || missing;
     if (
       !quote.available ||
       quote.unitPrice !== unitPrice ||
@@ -331,7 +331,8 @@ function residentPayment(
           ])
     )
       return missing;
-    const amount = shopAmount(state, terms);
+    const { amount, reason } = personalAmount(policy, state, terms, personaId);
+    if (amount === undefined) return reason;
     if (amount !== unitPrice) return `The posted amount is now ${amount} ${shops.money}.`;
   }
   if (playerPile(purseId)?.kind !== shops.money) return "Use a held purse and an available till.";
@@ -462,6 +463,8 @@ export function payForService(
       !matches(row.when, prior, player),
   );
   if (!offer || !spaceId) return { ok: true, state } as const;
+  const { amount, reason } = personalAmount(policy, before, offer, personaId);
+  if (amount === undefined) return refuse(reason);
   const current = { state, possessions: visitorsOf(state).held() };
   for (const purseId of visitorInventory(current.possessions, personaId)) {
     const fact = residentPayment(
@@ -469,7 +472,7 @@ export function payForService(
       current,
       spaceId,
       personaId,
-      { kind: "shop-service", offerId: offer.id, purseId, unitPrice: shopAmount(state, offer) },
+      { kind: "shop-service", offerId: offer.id, purseId, unitPrice: amount },
       undefined,
     );
     if (typeof fact === "string") continue;

@@ -200,9 +200,9 @@ describe("reviseWorldRelationships", () => {
       .map(body)
       .map(({ type, magnitude: at, revision, evidence }) => [type, at, revision, evidence?.kind]);
     expect(summary).toEqual([
-      ["trust", 100, 1, "presence"],
+      ["trust", 5100, 1, "presence"],
       ["familiarity", 500, 1, "presence"],
-      ["trust", 0, 2, "harm"],
+      ["trust", 2600, 2, "harm"],
       ["fear", 1500, 1, "harm"],
     ]);
     expect(body(drafts[2]!).evidence?.perceptionId).toBe("perception:h1");
@@ -211,11 +211,14 @@ describe("reviseWorldRelationships", () => {
     expect(drafts.some(({ payload }) => payload.relationshipId === reverse)).toBe(false);
     expect(reviseWorldRelationships(input, fold())).toEqual(recorded);
 
-    // Harm with no trust edge forms fear only.
+    // First harm adjusts stranger trust and forms fear.
     const harmOnly = reviseWorldRelationships([input[1]!], fold(DEFAULT, 2000)).map(({ draft }) =>
       body(draft),
     );
-    expect(harmOnly.map(({ type, magnitude }) => [type, magnitude])).toEqual([["fear", 1500]]);
+    expect(harmOnly.map(({ type, magnitude }) => [type, magnitude])).toEqual([
+      ["trust", 2500],
+      ["fear", 1500],
+    ]);
     expect(reviseWorldRelationships(input, fold(off))).toEqual([]);
   });
 });

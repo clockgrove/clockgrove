@@ -11,14 +11,14 @@
   },
   "fields": {
     "artifact": "83b4a4ea672a244d6bc127eac70c73d297390d6052e56b1d4440ec1197dbfa9d",
-    "assertions": "5e3847c33e420d3dfe9d26c5912ee8fb99d73bf7a7691b56573ded766eaeff49",
+    "assertions": "1f9d9b702884b761baedd7be55fa4e41747c5017e74f0999c45606b3e04cc611",
     "equivalences": "377a0f672f66d9c1f778275404da357c06dc59f7c06c3f31d82b864cd366bdb8",
     "genesis": "380ec21497d7ac861fc0b7ce84f772f7949c82dbf24aa6e9a58b9d40490a1cd0",
     "kind": "368de4b2874c2e3b99acf87d23ae7731e8f02a473b15fa050450467a95a50d56",
     "pack": "6a5eb7015fd32e0bc4063a2dc5120362a70e80d702f5d0959ff6681e4718751c",
     "prng": "8af2bb8c1e733d319b173dcbff2e321f782152ddcd73abb2d0bddcebc5a99c07",
     "replayVerified": "ff26742602682f2e255c585ab7254e92583d71a61264aa4468aea39f2f833d85",
-    "scenario": "4247ec7f2141f94e0afd379f3436a94081ad7d3e9262b01db0cb47debba6b345",
+    "scenario": "bb028b7e83a551cdbf4cb1e319ea6149f8902fe26787b6d694e795c0aed3b50b",
     "scriptedInputs": "9a87d6960ce8fdbb6b3a6b2d94991c175fa9a854af91b8dd2e5c1eea040653fd",
     "version": "5189bab51971ab777fe9e709a7297ebd2591a066ff7b0c64c31f985daf49d9d5",
     "versions": "973a5c24787c82e8a04b91a2eee18f05cffbde42e7a23a590e41ceadda028dea"
@@ -68,9 +68,9 @@
         ]
       },
       "parts": {
-        "cognition": "08383652781d2abe56c70ba67d02b49ba1c65cf313203b3eea5fd7fef60bb036",
+        "cognition": "565298c219b55ca3cdd5580665847063a60aaec8fcf16b2f0be5b027ec9d0a1f",
         "commands": "5c47b4e70e173763560d90e7ebae50aaafa5663407e39260f3002be7e112078b",
-        "decisions": "46b2dc0d4edb465d3ac74c13f4ed36ad5ea7537ae4b90dd1201322a0ffae82b6",
+        "decisions": "2570342dc286d5bd1af19fa59bb11ce3550a3177193ff71e061bf7e1c11cafb9",
         "eventCounts": "396bcc2cc8b8c12126322234325ba74dace16ed2d8225dd5b5ac679c14d24999",
         "events": "aa431003ff121a7993451f84dcd4bbaeb6754bfb1534c2709903442cb65a0043",
         "finalState": "d1a9acce8a82f3454bf48918f362d8bf208068b6927261b2fdcf5e92138b3b80",
@@ -121,7 +121,7 @@
         ]
       },
       "parts": {
-        "cognition": "d30da061b0495eb1fd04a299d82a12702f287ed4e0dad27137cb125a4fdce79e",
+        "cognition": "ef315d70f8c76404a5821db5a039da72075079cdc35f7a16c002945ce8dc69f6",
         "commands": "856d002bcc9be0330c7de131a83c9858f85c86f0120f824dd8cfe2fb73e72e8a",
         "decisions": "7d09aa74b2b242c5ba6a1df967951c2dda8c2ec7ce92c31e7b184f98f71d6e75",
         "eventCounts": "f1d35bcbcf41e473d82fcb5355ec447751c4bd772138b0a40b352bcc9bd71992",
@@ -140,7 +140,7 @@
       }
     }
   ],
-  "sha256": "0979f7c5ac8b80db9f7c56c02996780d1887979895df2bc14123d84da6b78fa2",
-  "size": 667097,
+  "sha256": "12cc1722629521c8c5af83fb1e795026cc2a5392c34d823f3e69c18df75272bd",
+  "size": 667125,
   "version": 2
 }

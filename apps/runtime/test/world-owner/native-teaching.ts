@@ -61,8 +61,8 @@ async function verifyStoredLesson(owner: NativeWorldOwner, run: string) {
       ORDER BY belief.actor_sequence LIMIT 2`);
     if (run === "main")
       expect(facts.split("\n")).toEqual([
-        "1|75|testimony|social.told|social.told|true",
-        "2|1075|direct-perception|movement.completed|movement.completed|true",
+        "1|3825|testimony|social.told|social.told|true",
+        "2|4825|direct-perception|movement.completed|movement.completed|true",
       ]);
     else expect(facts).not.toContain("|testimony|");
   } else {

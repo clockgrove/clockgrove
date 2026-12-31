@@ -15,7 +15,7 @@ it("uses the companion's food testimony after they arrive together for a meal", 
   expect(result.result).toMatchObject({
     bundle: {
       assertions: expect.arrayContaining([
-        expect.objectContaining({ id: "confidence", observed: 75, passed: true }),
+        expect.objectContaining({ id: "confidence", observed: 3825, passed: true }),
         expect.objectContaining({ id: "main-choice", passed: true }),
         expect.objectContaining({ id: "untold-choice", passed: true }),
       ]),

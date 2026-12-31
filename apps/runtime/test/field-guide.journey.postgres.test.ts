@@ -309,7 +309,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
         expect(testimony[0]).toMatchObject({
           principal: `system:world:${owner.scope.worldId}`,
           payload: {
-            confidence: 375,
+            confidence: 4125,
             proposition: { subject: "fixture.den", relation: "shelters", object: "fixture.keeper" },
             provenance: { acquisition: "testimony", epistemic: "hearsay" },
           },
