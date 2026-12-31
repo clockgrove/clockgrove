@@ -68,6 +68,10 @@ export const DEFAULT_DEED_POLICY: DeedPolicy = freeze({
     shoved: freeze({ ...PROPERTY, fear: 6667 }),
     gave: freeze({ ...KINDNESS, affection: 2500 }),
     returned: freeze(KINDNESS),
+    promised: freeze({ ...NONE, fadesOverMs: null }),
+    released: freeze({ ...NONE, fadesOverMs: null }),
+    kept: freeze({ ...NONE, trust: KINDNESS.trust, fadesOverMs: WEEK_MS }),
+    defaulted: freeze(PROPERTY),
   }),
   responses: freeze({ questionAtDistrust: 1, refuseAtDistrust: 5000, avoidAtFear: 5000 }),
 });

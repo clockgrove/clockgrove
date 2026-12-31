@@ -47,6 +47,10 @@ const QUESTIONS: Record<DeedKind, string> = {
   forced: "Did you force something open?",
   shoved: "Were you the one who pushed someone?",
   gave: "Were you the one who gave something away?",
+  promised: "Did you promise a delivery?",
+  released: "Did you forgive a delivery?",
+  kept: "Did you keep your promise?",
+  defaulted: "Did you break your promise?",
   returned: "Were you the one who brought something back?",
 };
 

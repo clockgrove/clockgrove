@@ -20,7 +20,7 @@ import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { samePerson } from "@clockgrove/domain";
 import { characterSeat } from "@clockgrove/kernel";
 import { askedResident } from "./scene-friends.js";
-import { ROUND_ALONE } from "./scene-perceptions.js";
+import { DELIVERY, ROUND_ALONE } from "./scene-perceptions.js";
 
 const visitorActs = new Set<string>([
   VISITOR_BROUGHT,
@@ -73,7 +73,7 @@ function seatedAct(event: StoredEvent) {
 }
 
 /** What a game or the clock tells a player, which nobody's act explains. */
-const notices = new Set(["turn", "game", "round", ROUND_ALONE, "skip"]);
+const notices = new Set(["turn", "game", "round", ROUND_ALONE, DELIVERY, "skip"]);
 export const isNotice = (category: string) => notices.has(category);
 
 /** `asker`: who asked for the act, only when this player asked or heard it asked. */

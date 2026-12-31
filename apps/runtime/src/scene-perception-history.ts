@@ -242,6 +242,7 @@ export async function* sceneHistory(
         kernelEvent !== undefined ||
         isShown(event) ||
         before.holdsFor !== state.holdsFor ||
+        before.deliveries !== state.deliveries ||
         (request.bodyChanges && before.visitors !== state.visitors)
       )
         yield { before, state, event, kernelEvent, fuelSources };

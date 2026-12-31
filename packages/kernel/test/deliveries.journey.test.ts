@@ -1,8 +1,9 @@
 // test-tier: 0
 // test-seconds: 1
-// test-claim: Delivery consent, partial credit and release survive stepped or sleeping world time with a single journal outcome.
+// test-claim: Delivery consent, partial credit and release survive stepped or sleeping world time with a single journal outcome. Only parties and original witnesses learn outcomes and weigh them by deed policy.
 
 import type { ObjectId, SimTimeMs, WorldPersonaId } from "@clockgrove/contracts";
+import { decodeDeedPolicy } from "@clockgrove/contracts";
 import {
   answerDelivery,
   createWorldState,
@@ -14,7 +15,19 @@ import {
   reduceWorldEvent,
 } from "@clockgrove/domain";
 import { expect, it } from "vitest";
+import {
+  DEFAULT_BELIEF_POLICY,
+  DEFAULT_RELATIONSHIP_POLICY,
+  hearDeed,
+  perceiveWorldCognition,
+  regardFor,
+  reviseWorldBeliefs,
+  tellOfDeed,
+  withNotices,
+} from "../src/index.js";
+import { decideDelivery } from "../src/visitor/families/deliveries.js";
 import { environmentWorld, GOLDEN_SPEC, runChain } from "./environment.scenario.js";
+import { mover, spatialFixture } from "./spatial.scenario.js";
 
 const player = (id: string): Holder => ({ kind: "persona", personaId: id as WorldPersonaId });
 const crew = (id: string): Holder => ({ kind: "character", objectId: id as ObjectId });
@@ -142,4 +155,153 @@ it("warns, lapses unanswered terms and breaks exactly once even across a sleepin
   expect(slept.world.state.deliveries).toBeUndefined();
   expect(late.world.state.deliveries).toBeUndefined();
   expect(slept.events.reduce(reduceWorldEvent, world.state)).toEqual(slept.world.state);
+});
+
+it("delivery news follows the original audience and changes only their regard", async () => {
+  const people = ["pilot", "mechanic", "smith", "outsider", "distant"];
+  const { partition, pack, attribution } = await spatialFixture([
+    ...people.map((id) => mover(id, [0n, 0n], { conversationMode: "cognitive" })),
+    mover("gear", [0n, 0n]),
+  ]);
+  const state = partition.state;
+  const at = state.simulationTime;
+  const deeds = decodeDeedPolicy({
+    type: "clockgrove.deed-policy",
+    schemaVersion: 1,
+    confidence: { heard: 10000, seen: 10000 },
+    regard: {
+      kept: { trust: 700, fadesOverMs: null },
+      defaulted: { trust: -800, fadesOverMs: null },
+    },
+  });
+  const perception = {
+    actors: people,
+    policyVersion: "ears@1",
+    modality: "sound",
+    modalities: {},
+    deeds,
+    policy: {
+      version: 3,
+      modalities: [{ modality: "sound", range: 1000 }],
+      access: [{ observerId: "distant", effect: "reduce" }],
+      attention: [],
+      occlusions: [],
+      subscribers: [],
+      viewers: [],
+    },
+  };
+  const debtor = crew("pilot"),
+    creditor = crew("mechanic");
+  const deliveries = offerDelivery(
+    [],
+    {
+      deliveryId: "gear",
+      give: { objectId: "gear" },
+      debtor,
+      creditor,
+      deadline: time(Number(at) + 100),
+    },
+    debtor,
+    at,
+  )!;
+  const before = createWorldState({
+    ...state,
+    deliveries,
+    entities: state.entities.map((e) =>
+      e.objectId === "outsider" ? { ...e, spaceId: "elsewhere" as typeof e.spaceId } : e,
+    ),
+  });
+  const yes = decideDelivery(
+    { state: before, policy: pack.pack.policy, by: creditor, spaceId: "zone", perception },
+    { kind: "delivery-accept", deliveryId: "gear" },
+    "yes",
+  );
+  if (!yes.ok) throw Error(yes.reason);
+  const scope = { worldId: state.worldId, timelineId: state.timelineId };
+  const record = (id: string) => ({ eventId: id, commandId: id, type: "visitor.commons" });
+  const news = withNotices(before, yes.state, record("yes"), perception, {}, []);
+  expect(news.flatMap((n) => n.deeds?.map((d) => [n.draft.actorId, d.kind]) ?? []).sort()).toEqual([
+    ["mechanic", "promised"],
+    ["pilot", "promised"],
+    ["smith", "promised"],
+  ]);
+  const away = createWorldState({
+    ...yes.state,
+    entities: state.entities.map((e) =>
+      e.objectId === "smith" ? { ...e, spaceId: "elsewhere" as typeof e.spaceId } : e,
+    ),
+  });
+  const delivered = creditDelivery(
+    away.deliveries!,
+    { from: debtor, to: creditor, wholeObjectId: "gear" },
+    at,
+  );
+  const kept = withNotices(
+    away,
+    { ...away, deliveries: delivered.deliveries },
+    record("give"),
+    perception,
+    {},
+    [],
+  );
+  const broken = perceiveWorldCognition(
+    away,
+    ["warning", "broken"].map((outcome, i) => ({
+      ...record(outcome),
+      kernelEvent: {
+        ...scope,
+        tenantId: state.tenantId,
+        partitionId: state.partitionId,
+        attribution,
+        policyVersions: {},
+        schemaVersion: 1,
+        type: "delivery.due",
+        simulationTime: time(Number(at) + (i ? 100 : 75)),
+        payload: { deliveryId: "gear", outcome },
+      },
+    })) as Parameters<typeof perceiveWorldCognition>[1],
+    perception,
+  ).perceptions;
+  for (const [events, kind, trust] of [
+    [kept, "kept", 5700],
+    [broken, "defaulted", 4200],
+  ] as const) {
+    const { revisions } = reviseWorldBeliefs(events, {
+      scope,
+      history: [],
+      policy: DEFAULT_BELIEF_POLICY,
+    });
+    const beliefs = revisions.map((r) => r.payload);
+    expect(beliefs.map((b) => b.proposition.object).sort()).toEqual(["mechanic", "pilot", "smith"]);
+    const witness = beliefs.find((b) => b.proposition.object === "smith")!;
+    const report = tellOfDeed(witness, "outsider");
+    expect(report).toMatchObject({
+      relation: kind,
+      deed: { doer: { personId: "pilot" }, ownerId: "mechanic", thingId: "gear" },
+    });
+    expect(
+      hearDeed(
+        { speakerId: "smith", deedId: report.subjectId, kind, claim: report.deed! },
+        Number(at) + 100,
+        5000,
+        8000,
+        witness,
+      ),
+    ).toMatchObject({
+      kind,
+      confidence: 4000,
+      deed: { source: "told", tellerId: "smith", doer: { personId: "pilot", confidence: 4000 } },
+    });
+    const score = (holderId: string) =>
+      regardFor({
+        holderId,
+        personId: "pilot",
+        at: Number(at) + 100,
+        deeds,
+        beliefs,
+        relationships: [],
+        policy: DEFAULT_RELATIONSHIP_POLICY,
+      }).trust;
+    expect([score("mechanic"), score("smith"), score("outsider")]).toEqual([trust, trust, 5000]);
+  }
 });

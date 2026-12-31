@@ -58,6 +58,7 @@ import { DamageHistory } from "./damage-history.js";
 import { type ReplayBudget, sceneHistory } from "./scene-perception-history.js";
 import {
   DANGER,
+  DELIVERY,
   HOLDING_ALONE,
   installedPerceptionPolicy,
   quotation,
@@ -614,6 +615,7 @@ export async function readNotebook(
                 ),
                 ...((category === DANGER ||
                   category === "turn" ||
+                  category === DELIVERY ||
                   category === HOLDING_ALONE ||
                   category === ROUND_ALONE) && { private: true }),
               },

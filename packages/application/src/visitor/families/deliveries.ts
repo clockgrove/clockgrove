@@ -65,6 +65,7 @@ export const deliveriesFamily: VisitorFamily<"deliveries"> = {
   id: "deliveries",
   commands: [VISITOR_COMMONS],
   events: [VISITOR_COMMONS],
+  perceived: true,
   decode({ payload }) {
     if (!holdsOnly(payload, "action")) return;
     const commons = parseDeliveryAction(payload.action);
@@ -103,6 +104,7 @@ export const deliveriesFamily: VisitorFamily<"deliveries"> = {
         {
           state,
           policy: act.behavior.policy,
+          perception: act.perception?.policy,
           spaceId,
           by: { kind: "persona", personaId },
           map: handsMap(act.installed),

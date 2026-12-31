@@ -198,6 +198,7 @@ import { scenePositions } from "./scene-positions.js";
 import { sceneSurfaces } from "./scene-surfaces.js";
 import { describeTogether, isTogether } from "./scene-together.js";
 import { describeTradeLapse, tradeSideWords } from "./scene-trades.js";
+import { deliveryNotices } from "./visitor-deliveries.js";
 import { describeHearing } from "./visitor-hearing.js";
 import { visibleCommons } from "./visitor-look.js";
 import { behaviorPolicyOf, secretElementsOf } from "./visitors.js";
@@ -501,6 +502,7 @@ export function gameNotice(ending: NonNullable<ReturnType<typeof gameEndingFor>>
 }
 /** What came of the reader's own orders. A guest reads its category without the mark: `round`. */
 export const ROUND_ALONE = "round-alone";
+export const DELIVERY = "delivery";
 /** A warning felt by one body alone. */
 export const DANGER = "danger";
 export const HARM_RESOLVER = "visitor-harm@1";
@@ -1674,6 +1676,39 @@ export async function readScenePerceptions(
                     spaceId,
                     detailLevel,
                   }),
+        });
+      }
+    }
+    if (visitors && !watching && before.deliveries !== at.deliveries) {
+      const warning =
+        kernelEvent?.type === "delivery.due" && kernelEvent.payload.outcome === "warning"
+          ? kernelEvent.payload.deliveryId
+          : undefined;
+      const release =
+        kernelEvent?.type === "delivery.acted"
+          ? kernelEvent.payload.action === "delivery-release"
+          : event.type === VISITOR_COMMONS &&
+            (event.payload as { fact?: { action?: string } }).fact?.action === "delivery-release";
+      for (const description of deliveryNotices(
+        before,
+        at,
+        visitors,
+        personaId,
+        (id) => publicVisitor(at, id).name,
+        release,
+        warning,
+      )) {
+        await emit(event.partitionSequence, event, DELIVERY, {
+          protocolVersion: 1,
+          type: "perception",
+          cursor: position(event.partitionSequence),
+          resolverVersion: "visitor-delivery@1",
+          reasonCode: "direct-target",
+          modality: "system",
+          simulationTime: event.simulationTime,
+          spaceId,
+          detailLevel: "full",
+          description: clipped(description),
         });
       }
     }

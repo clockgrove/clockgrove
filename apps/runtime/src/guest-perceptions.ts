@@ -36,6 +36,7 @@ import { historicalMoment } from "./historical-look.js";
 import { type HistoryRequest, playerHistory } from "./player-history.js";
 import {
   DANGER,
+  DELIVERY,
   gameNotice,
   HARM_RESOLVER,
   HOLDING_ALONE,
@@ -66,6 +67,7 @@ interface GuestSpeech {
 /** The mark on a part of an answer that nobody else here could perceive. */
 const forOnePlayer = (kind: string) =>
   kind === DANGER ||
+  kind === DELIVERY ||
   kind === "whisper" ||
   kind === "skip" ||
   kind === "turn" ||

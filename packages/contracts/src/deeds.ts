@@ -11,9 +11,20 @@ import {
 
 /**
  * A character can believe someone took another person's property, forced something open,
- * broke it, shoved someone, gave something away or returned it.
+ * broke it, shoved someone, gave something away, returned it or agreed to a delivery and saw its outcome.
  */
-export const DEED_KINDS = ["took", "forced", "broke", "shoved", "gave", "returned"] as const;
+export const DEED_KINDS = [
+  "took",
+  "forced",
+  "broke",
+  "shoved",
+  "gave",
+  "returned",
+  "promised",
+  "kept",
+  "defaulted",
+  "released",
+] as const;
 export type DeedKind = (typeof DEED_KINDS)[number];
 
 /** How a character came by a belief. `trace` means inference from physical marks. */
