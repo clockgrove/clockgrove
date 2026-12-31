@@ -302,25 +302,12 @@ export function bringingCap(setting: string | undefined): BringingCap | "invalid
   }
 }
 
-export interface CappedPlayerMedia extends PlayerMediaAccess {
-  readonly cap: BringingCap | undefined;
-}
-
-export function cappedPlayerMedia(
-  env: PlayerMediaEnvironment,
-  access: PlayerMediaAccess | undefined,
-): CappedPlayerMedia | undefined {
-  if (!access) return undefined;
-  const cap = bringingCap(env.BRING_MEDIA);
-  return { ...access, cap: cap === "invalid" ? { level: "off" } : cap };
-}
-
 // Miniflare's service boundary for a Node-supplied local bucket.
 export function playerBucket(env: PlayerMediaEnvironment): Bucket | undefined {
   const files = env.LOCAL_PLAYER_FILES;
   if (!files) return env.ARTIFACTS_BUCKET;
   async function request(key: string, init?: RequestInit) {
-    const response = await files!.fetch(new Request("https://storage/" + key, init));
+    const response = await files!.fetch(new Request(`https://storage/${key}`, init));
     if (!response.ok && !(response.status === 404 && !init)) throw new Error("Storage unavailable");
     return response;
   }
@@ -378,9 +365,9 @@ export function playerMediaAccess(
       async asset(id) {
         if (env.PLAYER_MEDIA_ASSET)
           return env.PLAYER_MEDIA_ASSET.fetch(
-            new Request("https://assets/" + encodeURIComponent(id)),
+            new Request(`https://assets/${encodeURIComponent(id)}`),
           );
-        const object = (await env.ASSETS_BUCKET?.get("media/" + id)) as {
+        const object = (await env.ASSETS_BUCKET?.get(`media/${id}`)) as {
           arrayBuffer(): Promise<ArrayBuffer>;
           httpMetadata?: { contentType?: string };
         } | null;
@@ -394,37 +381,3 @@ export function playerMediaAccess(
     return;
   }
 }
-
-// The shared upload API used by the private game host.
-export {
-  answerMedia,
-  answerUpload,
-  carriesAsset,
-  decodeMediaRequest,
-  FINISHED_UPLOADS_KEPT,
-  findersNotice,
-  MEDIA_ROUTES,
-  MEDIUM_KINDS,
-  type MediaAnswer,
-  type MediaItem,
-  type MediaItemState,
-  type MediaItems,
-  type MediaKind,
-  type MediaPath,
-  type MediaReceipt,
-  type MediaRoute,
-  type MediaUploadRow,
-  type MediaUploads,
-  type MediaWorld,
-  mediaFile,
-  mediaOpening,
-  NOT_OPENED,
-  OPEN_WITHIN_S,
-  type Openable,
-  ownMedia,
-  type PlayerMediaAccess,
-  readMediaSettings,
-  refusedUpload,
-  type SentFile,
-  sendFields,
-} from "./player-media.js";

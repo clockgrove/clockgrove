@@ -71,7 +71,6 @@ it("shares the board check by town, reader and recipe until a failed reading", a
         media,
         {
           scope: target as RuntimeScope,
-          privateGame: target === game.scope,
           holder: "alice",
           answer: art.cave[0],
           grant: async () => ({ allowed: ["picture"], granted: ["picture"] }),

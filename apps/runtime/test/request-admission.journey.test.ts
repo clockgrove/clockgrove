@@ -5,11 +5,13 @@
 //   each request's budget by token subject, else client IP, refusing an exhausted one with 429 and
 //   retry-after 60.
 
+import { DatabaseSync } from "node:sqlite";
 import { SignJWT } from "jose";
 import { expect, it } from "vitest";
+import { visitorSql } from "../local/living-guests.js";
 import * as native from "../src/cloudflare-entry.js";
 import { signConnectionTicket } from "../src/connection-tickets.js";
-import { PrivateGameHost } from "../src/hosted-private-games.js";
+import { hostedGuests } from "../src/hosted-guests.js";
 
 const recordingLimit = (success: boolean) => {
   const keys: string[] = [];
@@ -185,26 +187,24 @@ it("counts each scene upgrade's verified ticket caller apart behind one IP, and 
     expect(await answer(response)).toEqual([429, "60", { error: "rate_limited" }]);
 });
 
-it("charges a private-game request with an unverified bearer to the IP when no game can verify it", async () => {
+it("charges a guest request with an unverified bearer to the IP when no issuer can verify it", async () => {
   const limit = recordingLimit(false);
   const create = () =>
-    new Request(`${ORIGIN}/v1/private-games`, {
+    new Request(`${ORIGIN}/v1/guests/guest`, {
       method: "POST",
       headers: { "cf-connecting-ip": "203.0.113.9", authorization: "Bearer not-a-jwt" },
     });
-  // A world serving no private games answers at its entry.
+  // A world without a guest issuer answers at its entry.
   expect(await answer(await fetchWith(create(), hosted(limit)))).toEqual([
     429,
     "60",
     { error: "rate_limited" },
   ]);
-  // A game's object whose definition does not load answers before the game's verifier.
-  const host = new PrivateGameHost({ storage: {} as never }, {
-    ...hosted(limit),
-    PRIVATE_GAME_DEFINITION: "0".repeat(64),
-  } as never);
+  // When the definition is missing the guest object answers before loading its verifier.
+  using db = new DatabaseSync(":memory:");
+  const host = hostedGuests(visitorSql(db), hosted(limit));
   const request = create();
-  request.headers.set("clockgrove-private-game-digest", "0".repeat(64));
+  request.headers.set("clockgrove-guest-digest", "0".repeat(64));
   expect(await answer(await host.fetch(request))).toEqual([429, "60", { error: "rate_limited" }]);
   expect(limit.keys).toEqual([
     "https://world.example.test ip:203.0.113.9",

@@ -25,26 +25,7 @@
     },
     "tools/list": {
       "tools": [
-        "start_game",
-        "join_game",
-        "invite",
-        "withdraw_invitation",
-        "leave_game",
-        "remove_visitor",
         "news",
-        "wait_for_perceptions",
-        "look",
-        "act",
-        "why",
-        "recap",
-        "hint",
-        "game_media",
-        "game_media_send",
-        "game_media_appeal",
-        "game_media_appeal_status",
-        "game_media_bring",
-        "game_media_delete",
-        "turn_media",
         "gazette",
         "shared_look",
         "shared_notebook",
@@ -117,51 +98,6 @@
     "events/list": {
       "events": [
         {
-          "name": "game.perception",
-          "description": "Your private game's perceptions. Start live or resume after a journal position.",
-          "delivery": [
-            "push"
-          ],
-          "inputSchema": {
-            "type": "object",
-            "properties": {
-              "gameId": {
-                "type": "string",
-                "pattern": "^[a-f0-9-]{36}$"
-              },
-              "token": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "required": [
-              "gameId",
-              "token"
-            ],
-            "additionalProperties": false
-          },
-          "payloadSchema": {
-            "type": "object",
-            "properties": {
-              "position": {
-                "type": "integer"
-              },
-              "cause": {
-                "type": "integer"
-              },
-              "perception": {
-                "type": "object"
-              }
-            },
-            "required": [
-              "position",
-              "cause",
-              "perception"
-            ],
-            "additionalProperties": false
-          }
-        },
-        {
           "name": "visitor.speech",
           "description": "Words heard by this visitor, including a whisper addressed to them, marked private: true.",
           "delivery": [
@@ -174,11 +110,6 @@
               "token": {
                 "type": "string",
                 "minLength": 1
-              },
-              "gameId": {
-                "type": "string",
-                "pattern": "^[a-f0-9-]{36}$",
-                "description": "Supply for a private game. Omit for shared play."
               }
             },
             "required": [
@@ -226,11 +157,6 @@
               "token": {
                 "type": "string",
                 "minLength": 1
-              },
-              "gameId": {
-                "type": "string",
-                "pattern": "^[a-f0-9-]{36}$",
-                "description": "Supply for a private game. Omit for shared play."
               }
             },
             "required": [
@@ -265,11 +191,6 @@
               "token": {
                 "type": "string",
                 "minLength": 1
-              },
-              "gameId": {
-                "type": "string",
-                "pattern": "^[a-f0-9-]{36}$",
-                "description": "Supply for a private game. Omit for shared play."
               }
             },
             "required": [
@@ -304,11 +225,6 @@
               "token": {
                 "type": "string",
                 "minLength": 1
-              },
-              "gameId": {
-                "type": "string",
-                "pattern": "^[a-f0-9-]{36}$",
-                "description": "Supply for a private game. Omit for shared play."
               }
             },
             "required": [
@@ -343,11 +259,6 @@
               "token": {
                 "type": "string",
                 "minLength": 1
-              },
-              "gameId": {
-                "type": "string",
-                "pattern": "^[a-f0-9-]{36}$",
-                "description": "Supply for a private game. Omit for shared play."
               }
             },
             "required": [
@@ -478,26 +389,7 @@
     },
     "tools/list": {
       "tools": [
-        "start_game",
-        "join_game",
-        "invite",
-        "withdraw_invitation",
-        "leave_game",
-        "remove_visitor",
         "news",
-        "wait_for_perceptions",
-        "look",
-        "act",
-        "why",
-        "recap",
-        "hint",
-        "game_media",
-        "game_media_send",
-        "game_media_appeal",
-        "game_media_appeal_status",
-        "game_media_bring",
-        "game_media_delete",
-        "turn_media",
         "gazette",
         "shared_look",
         "shared_notebook",

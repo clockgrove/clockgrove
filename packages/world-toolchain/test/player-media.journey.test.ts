@@ -9,6 +9,7 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
 import { installRuntime } from "./installed-runtime.js";
 
@@ -87,6 +88,7 @@ it("checks photos and recordings with the installed release in shared and privat
     world.stderr.on("data", (chunk) => {
       logs += chunk;
     });
+    const client = new Client({ name: "installed-player-media", version: "1.0.0" });
     try {
       const { value } = await createInterface({ input: world.stdout })
         [Symbol.asyncIterator]()
@@ -107,10 +109,16 @@ it("checks photos and recordings with the installed release in shared and privat
         expect(response.status, text).toBe(200);
         return JSON.parse(text);
       }
-      const { answer, token } = await post("/v1/private-games", {});
-      for (const [base, credential, fields] of [
-        ["/v1/runtime/media/", player.credential, scope],
-        ["/v1/private-games/" + answer.gameId + "/media/", token, {}],
+      await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", origin)));
+      const started = await client.callTool({ name: "play_start", arguments: {} });
+      const first = started.content[0];
+      if (first?.type !== "text") throw new Error("Expected private world entry");
+      const { token, world: own } = JSON.parse(first.text);
+      expect(own.worldId).not.toBe(scope.worldId);
+      const base = "/v1/runtime/media/";
+      for (const [credential, fields] of [
+        [player.credential, scope],
+        [token, { ...scope, ...own }],
       ] as const) {
         const { notice } = await post(base + "status", { version: 1, ...fields }, credential);
         await post(base + "consent", { version: 1, ...fields, agree: notice.version }, credential);
@@ -127,6 +135,7 @@ it("checks photos and recordings with the installed release in shared and privat
       return "";
     } finally {
       world.kill();
+      await client.close();
       await closed;
     }
   }

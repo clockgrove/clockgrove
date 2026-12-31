@@ -3,7 +3,7 @@
 // test-claim: A file in an /mcp call reaches the world whole however its body is cut, only for an
 //   identified send whose whole message is well formed, and never past its own kind's limit
 
-// Issue 2228. The guest's /mcp endpoint as a world serves it; its private games are a stand-in that
+// Issue 2228. The guest's /mcp endpoint as a world serves it; its runtime is a stand-in that
 // records what reaches them.
 import { randomBytes } from "node:crypto";
 import { expect, it } from "vitest";
@@ -18,7 +18,7 @@ import { runsTool } from "../src/world-mcp-server.js";
 
 const WORLD = "https://world.example";
 const EXCHANGE = 128 * 1024;
-const PLAYER = { gameId: "00000000-0000-4000-8000-000000002228", token: "guest" };
+const PLAYER = { token: "guest" };
 const ARGUMENTS = { ...PLAYER, kind: "photo", agree: "a".repeat(64) };
 
 /** Posts `body` in chunks of `size`; answers with what the games were asked and how much was read. */
@@ -48,9 +48,12 @@ async function post(body: string, size: number, refuses = false, changed: object
     } as RequestInit),
     {
       ownOrigin: WORLD,
-      games: async (request) => {
+      games: async () =>
+        Response.json({ scope: { tenantId: "t", worldId: "w", timelineId: "l", spaceId: "s" } }),
+      runtime: async (request) => {
         const path = new URL(request.url).pathname.split("/").at(-1)!;
-        if (path === "guest-narrator") return Response.json({});
+        if (path === "context") return Response.json({ error: "unavailable" }, { status: 503 });
+        if (path === "world") return Response.json({ assists: false });
         if (path !== "send") {
           asked.push({ path });
           return Response.json({ agreed: true });
@@ -58,7 +61,7 @@ async function post(body: string, size: number, refuses = false, changed: object
         if (refuses) return Response.json({ error: "media_consent_needed" }, { status: 403 });
         const file = await request.arrayBuffer().then(Buffer.from, () => "broken off" as const);
         asked.push({ path, file });
-        return Response.json({ upload: { state: "passed" } });
+        return Response.json({ upload: { state: "passed", uploadId: "upload-1", kind: "photo" } });
       },
     },
   )) as Response;
@@ -68,7 +71,7 @@ async function post(body: string, size: number, refuses = false, changed: object
 const quoted = (value: unknown) => JSON.stringify(value).slice(0, -1);
 /** A call as the MCP SDK's own client writes it: `jsonrpc` and `id` after the file. */
 const call = (upload: string, args: object = ARGUMENTS, end = '}},"jsonrpc":"2.0","id":1}') =>
-  `{"method":"tools/call","params":{"name":"game_media_send","arguments":${quoted(args)},"upload":"${upload}"${end}`;
+  `{"method":"tools/call","params":{"name":"play_media_send","arguments":${quoted(args)},"upload":"${upload}"${end}`;
 
 it("takes a file whole wherever the body is cut, its end beside the exchange's limit included", async () => {
   const around = EXCHANGE - call("").length;
@@ -89,9 +92,9 @@ it("asks and sends nothing before the call names its method and tool", async () 
     const given = `"arguments":${quoted(ARGUMENTS)},"upload":"${upload}"}`;
     for (const body of [
       // Another method or tool, or none at all.
-      `{"params":{"name":"game_media_send",${given}},"jsonrpc":"2.0","id":1}`,
-      `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"name":"game_media_send",${given}}}`,
-      `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"game_media",${given}}}`,
+      `{"params":{"name":"play_media_send",${given}},"jsonrpc":"2.0","id":1}`,
+      `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"name":"play_media_send",${given}}}`,
+      `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"play_media",${given}}}`,
       `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{${given}}}`,
       // Arguments the tool doesn't have.
       call(upload, { ...ARGUMENTS, kind: "film" }),
@@ -103,8 +106,8 @@ it("asks and sends nothing before the call names its method and tool", async () 
   const upload = randomBytes(200 * 1024).toString("base64");
   const given = `"arguments":${quoted(ARGUMENTS)},"upload":"${upload}"}`;
   for (const body of [
-    `{"params":{"name":"game_media_send",${given}},"method":"tools/call","jsonrpc":"2.0","id":1}`,
-    `{"method":"tools/call","params":{${given},"name":"game_media_send"},"jsonrpc":"2.0","id":1}`,
+    `{"params":{"name":"play_media_send",${given}},"method":"tools/call","jsonrpc":"2.0","id":1}`,
+    `{"method":"tools/call","params":{${given},"name":"play_media_send"},"jsonrpc":"2.0","id":1}`,
   ]) {
     const { status, asked } = await post(body, 16_384);
     expect([status, asked]).toEqual([413, []]);
@@ -118,7 +121,7 @@ it("breaks the file off when the rest of the message is not the call it began as
     '}},"id":1}',
     '}},"jsonrpc":"2.0"}',
     '}},"jsonrpc":"2.0","id":1,"method":"tools/list"}',
-    '},"name":"game_media"},"jsonrpc":"2.0","id":1}',
+    '},"name":"play_media"},"jsonrpc":"2.0","id":1}',
     ',"token":"another"}},"jsonrpc":"2.0","id":1}',
     ',"upload":"AAAA"}},"jsonrpc":"2.0","id":1}',
   ]) {
@@ -178,7 +181,7 @@ it("records no yes or no for arguments their tool doesn't take, as guest or memb
           asked.push(request.url);
           return Response.json({ scope });
         };
-        const body = call(upload, args).replace("game_media_send", name);
+        const body = call(upload, args).replace("play_media_send", name);
         const request = new Request(`${WORLD}/mcp`, {
           method: "POST",
           headers: {
@@ -192,9 +195,7 @@ it("records no yes or no for arguments their tool doesn't take, as guest or memb
             ? memberFileTools({ fetch } as WorldMcpReadApplication, "member", async () => {
                 asked.push("charged");
               })
-            : guestFileTools(fetch as never, () =>
-                sharedPlay({ games: fetch, runtime: fetch }, WORLD, EXCHANGE),
-              );
+            : guestFileTools(() => sharedPlay({ games: fetch, runtime: fetch }, WORLD, EXCHANGE));
         await readMcpExchange(request, EXCHANGE, {
           ...files,
           runs: (...tried) => runsTool(request, ...tried),
@@ -223,7 +224,7 @@ it("takes a member's file only from a POST, and reads nothing of any other reque
           "content-type": "application/json",
           accept: "application/json, text/event-stream",
         },
-        body: call(file.toString("base64"), args).replace("game_media_send", "media_send"),
+        body: call(file.toString("base64"), args).replace("play_media_send", "media_send"),
       });
       const answer = await handleAdmittedWorldMcpRequest(
         { fetch } as unknown as Parameters<typeof handleAdmittedWorldMcpRequest>[0],

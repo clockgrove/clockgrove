@@ -20,7 +20,7 @@ import {
   decodeOpaqueId,
   decodePrivacyCeiling,
 } from "@clockgrove/contracts";
-import { CONSOLIDATION_PAGE, sha256Hex } from "@clockgrove/kernel";
+import { CONSOLIDATION_PAGE } from "@clockgrove/kernel";
 import {
   PostgreSqlManagementReaders,
   PostgreSqlWorldAuthorizationReader,
@@ -28,13 +28,7 @@ import {
   type R2BucketLike,
   type R2ObjectEraser,
 } from "@clockgrove/persistence";
-import { createSimulatorPackPorts } from "@clockgrove/simulator";
-import {
-  decodeResource,
-  parseVisitorPolicy,
-  VISITOR_POLICY_TYPE,
-  validateWorldPack,
-} from "@clockgrove/world-pack-sdk";
+import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { pictureSettings } from "../../../infra/media-factory.js";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
@@ -45,12 +39,9 @@ import {
   HyperdrivePostgreSqlClient,
   withHyperdrivePostgreSqlClient,
 } from "../src/hyperdrive-postgres.js";
-import type { IssuedToken, TrustedIssuerSetting } from "../src/trusted-issuers.js";
+import type { TrustedIssuerSetting } from "../src/trusted-issuers.js";
 import type { WorldMedia } from "../src/world-media.js";
-import { worldMediaStore } from "../src/world-media-store.js";
 import { playerStay } from "../src/world-passes.js";
-import { caveDecisions } from "./cave-decisions.js";
-import { characterTalk } from "./character-talk.js";
 import {
   literal,
   localWorldPrincipalRows,
@@ -63,21 +54,15 @@ import { LAUNCHER_HEADER } from "./launcher.js";
 import { openLocalSave } from "./local-save.js";
 import { mcpFixtureEndpoints } from "./mcp-fixture.js";
 import { localCheck, localMedia } from "./media.js";
-import type { openPrivateGames } from "./private-games.js";
-import {
-  hintDecisions,
-  type RefereeScript,
-  refereeDecisions,
-  scriptedReferee,
-} from "./referee-decisions.js";
+import type { RefereeScript } from "./referee-decisions.js";
 import { readScenario, runScenario } from "./scenario.js";
 import { localSpend } from "./spend.js";
 import { createTestIssuer } from "./test-issuer.js";
 import {
+  guestDefinition,
   isReferenceShowcase,
   localWorldBirth,
   localWorldSource,
-  packInput,
   packMediaFiles,
   standalone,
 } from "./world-pack.js";
@@ -158,19 +143,17 @@ export interface LocalWorldOptions {
   readonly reuseSessions?: boolean;
   /** The pack directory. */
   readonly pack: string;
-  /** Persistent root for private games, independent of the disposable shared database. */
-  readonly privateGameDirectory?: string;
-  /** Exact attempt text to private and shared rulings, overriding the referee gateway. */
+  /** Persistent root for guest credentials, independent of the disposable shared database. */
+  readonly guestDirectory?: string;
+  /** Exact attempt text to recorded rulings, overriding the referee gateway. */
   readonly refereeScript?: RefereeScript;
   /** Test journeys: awaited at each step of a guest's keyed shared action, to force an overlap. */
   readonly onGuestAction?: (
     step: "claim" | "bytes" | "check" | "answer" | "wait",
     key: string,
   ) => unknown;
-  /** Wall time in milliseconds for private game retention, independent of simulated turns. */
-  readonly privateGameNow?: () => number;
-  /** Restrict owner inspection even when membership permits conversation. */
-  readonly privateGameOwnerConversation?: boolean;
+  /** Wall time in milliseconds for guest credentials, independent of simulated turns. */
+  readonly guestNow?: () => number;
   /** Reseeds every random stream the pack declares; the pack's own seeds when absent. */
   readonly seed?: string | undefined;
   /** The pack's local scenario (`local-scenarios/<name>.json`) run before the world is ready. */
@@ -463,7 +446,7 @@ export async function runLocalWorld(
   if (process.env.MEDIA_DESK_SIGNING_JWK?.trim())
     throw new Error("Remove MEDIA_DESK_SIGNING_JWK before starting a local world");
   const key = gatewayKey?.trim();
-  const recorded = options.refereeScript && scriptedReferee(options.refereeScript);
+  const recorded = options.refereeScript;
   const cap = options.spendCapMicrousd;
   if (key && (cap === undefined || !Number.isSafeInteger(cap) || cap <= 0))
     throw new Error("VERCEL_AI_GATEWAY_API_KEY requires --spend-cap <dollars>");
@@ -475,13 +458,9 @@ export async function runLocalWorld(
   const testOwner = options.testOwner;
   let save: Awaited<ReturnType<typeof openLocalSave>> | undefined;
   let memberPlay = false;
-  let privateMedia: WorldMedia | undefined;
-  const settling = new Set<Promise<unknown>>();
   let guests: ReturnType<typeof import("./living-guests.js").localGuests> | undefined;
-  let games: ReturnType<typeof openPrivateGames> | undefined;
-  // The private-game store lives in this launcher, outside the Worker.
   let wallOffsetMs = 0;
-  const platformNow = options.privateGameNow ?? Date.now;
+  const platformNow = options.guestNow ?? Date.now;
   const owner = await mkdtemp(path.join(tmpdir(), "clockgrove-world-"));
   const script =
     options.workerScript ??
@@ -517,19 +496,7 @@ export async function runLocalWorld(
             })
           : new Response(null, { status: 404 });
       });
-    // Miniflare starts a proxy worker on bucket access. A game may still need to
-    // erase an earlier upload after intake stops, so defer access until actual I/O.
-    let openPlayerBucket: () => Promise<R2BucketLike & R2ObjectEraser>;
-    const playerStorage: R2BucketLike & R2ObjectEraser = files?.bucket ?? {
-      get: async (key) => (await openPlayerBucket()).get(key),
-      put: async (key, value, options) => (await openPlayerBucket()).put(key, value, options),
-      delete: async (key) => (await openPlayerBucket()).delete(key),
-    };
     let playerConnection = "";
-    const allowanceMicrousd =
-      (typeof options.mediaFactory === "object"
-        ? options.mediaFactory.paid?.allowanceMicrousd
-        : undefined) ?? files?.settings.allowanceMicrousd;
 
     const showcase = await isReferenceShowcase(pack, options.scenario);
     const source = await localWorldSource(pack, options.seed, options.scenario);
@@ -559,110 +526,39 @@ export async function runLocalWorld(
       issuers.push({ kind: "shared-key", ...testOwner.issuer });
       keys[testOwner.issuer.issuer] = testOwner.key;
     }
-    for (const resource of birth.resources) {
-      if (resource.kind !== "policies") continue;
-      const policy = decodeResource(resource.bytes, resource.path);
-      if (
-        !policy ||
-        typeof policy !== "object" ||
-        !("type" in policy) ||
-        policy.type !== VISITOR_POLICY_TYPE
-      )
-        continue;
-      const validated = await validateWorldPack(
-        packInput(source),
-        createSimulatorPackPorts({
-          sha256: async (bytes) => sha256Hex(bytes),
-        }),
-      );
-      if (!validated.ok) throw new Error(validated.error.code);
+    const published = await guestDefinition(source, birth);
+    if (published) {
       const root =
-        options.privateGameDirectory ??
+        options.guestDirectory ??
         (options.storage ? path.join(save?.root ?? owner, "guests") : undefined) ??
         path.join(
           process.env.XDG_STATE_HOME || path.join(homedir(), ".local", "state"),
           "clockgrove",
-          "private-games",
+          "guests",
         );
-      const scopeKey = createHash("sha256")
-        .update(JSON.stringify([pack, artifact.contentHash, options.seed]))
-        .digest("hex");
-      const settings = {
-        definition: {
-          state: birth.state,
-          policy: {
-            ...parseVisitorPolicy(policy),
-            spaceDefinitions: validated.value.spaces,
-            ...(validated.value.facts ? { facts: validated.value.facts } : {}),
-            ...(validated.value.elementClasses
-              ? { elementClasses: validated.value.elementClasses }
-              : {}),
-          },
-        },
-        directory: path.join(root, scopeKey),
-        now: () => platformNow() + wallOffsetMs,
-        issuers,
-        keys,
-      };
-      const { openPrivateGames } = await import("./private-games.js");
-      const { cappedPlayerMedia } = await import("../src/player-media-intake.js");
-      // A standalone private game has no living play tools for the local player.
-      const visitors = settings.definition.policy;
-      memberPlay =
-        !visitors.game ||
-        !!(
-          visitors.livingOnly ||
-          visitors.sharedGuests ||
-          visitors.privateGuests ||
-          visitors.games
-        );
+      memberPlay = true;
       const { localGuests } = await import("./living-guests.js");
       const installation = createHash("sha256")
         .update(JSON.stringify([pack, artifact.packId, options.seed]))
         .digest("hex");
-      guests = localGuests(path.join(root, "visitors", installation), settings.now, {
-        scope,
-        spaces,
-        policy: visitors,
-        issuers,
-        keys,
-      });
-      games = openPrivateGames({
-        ledger: guests.ledger,
-        playerStay: (guest, scope) =>
-          playerStay((run) => withHyperdrivePostgreSqlClient(playerConnection, run), guest, scope),
-        worldMedia: () => privateMedia,
-        cleanup: () =>
-          playerConnection
-            ? {
-                bucket: playerStorage,
-                connect: (run) => withHyperdrivePostgreSqlClient(playerConnection, run),
-              }
-            : undefined,
-        ...settings,
-        scope,
-        spaces,
-        telemetry,
-        worldId: scope.worldId,
-        ...(files &&
-          check && {
-            playerMedia: cappedPlayerMedia(
-              {},
-              {
-                asset,
-                intake: {
-                  ...files.settings,
-                  allowanceMicrousd: allowanceMicrousd!,
-                  slot: () => check,
-                  connect: (run) => withHyperdrivePostgreSqlClient(playerConnection, run),
-                  bucket: playerStorage,
-                },
-              },
+      guests = localGuests(
+        path.join(root, "visitors", installation),
+        () => platformNow() + wallOffsetMs,
+        {
+          scope,
+          spaces,
+          policy: published.definition.policy,
+          issuers,
+          keys,
+          playerStay: (guest, scope) =>
+            playerStay(
+              (run) => withHyperdrivePostgreSqlClient(playerConnection, run),
+              guest,
+              scope,
             ),
-          }),
-        ...(options.onGuestAction && { onGuestAction: options.onGuestAction }),
-      });
-      break;
+          ...(options.onGuestAction && { onGuestAction: options.onGuestAction }),
+        },
+      );
     }
     const lifetime = { expiresIn: Math.ceil(options.sessionMs / 1000) };
     // The owner's token carries a verified age and the player's does not, so a world started with
@@ -790,98 +686,12 @@ export async function runLocalWorld(
             }
           : options.paintings && { ...options.paintings.settings, shippedOnly: true };
         const serve = async (port: number) => {
-          if (media && options.mediaFactory) {
-            const settings = mediaSettings!;
-            // Node can use the runtime login directly, without the Worker loopback bridge.
-            const url = adminConnection(fixture.environment);
-            const soundCache: import("../src/sound-shelf.js").SoundCache = new Map();
-            privateMedia = {
-              settings,
-              service: { fetch: (input, init) => media(new Request(input, init)) },
-              store: (target) =>
-                worldMediaStore(
-                  (run) => withHyperdrivePostgreSqlClient(url, run),
-                  target,
-                  settings.paid?.allowanceMicrousd ?? 0,
-                  soundCache,
-                  { scope: target, usageSecret: () => usageSecret },
-                ),
-              retain(job) {
-                settling.add(job);
-                void job.finally(() => settling.delete(job));
-              },
-            };
-          }
           const managementUrl = connection(
             fixture.environment,
             port,
             "clockgrove_management_reader",
           );
           const worldUrl = connection(fixture.environment, port, "clockgrove_world_reader");
-          function management<T>(read: (reader: PostgreSqlManagementReaders) => Promise<T>) {
-            return withHyperdrivePostgreSqlClient(managementUrl, (client) =>
-              read(new PostgreSqlManagementReaders(client)),
-            );
-          }
-          const ownerPrincipal = (token: IssuedToken) =>
-            token.issuer === issuer.issuer && token.subject === "local-owner"
-              ? "principal-runtime"
-              : token.issuer === testOwner?.issuer.issuer && token.subject === testOwner.subject
-                ? TEST_OWNER_PRINCIPAL
-                : undefined;
-          // Cave characters choose live only within the local spending cap.
-          const choices =
-            spend && cap !== undefined
-              ? caveDecisions(scope, spend, cap, options.onRuntimeLog)
-              : undefined;
-          const privateGames = games?.bind(
-            (provider, subject) =>
-              management((reader) => reader.resolveIdentity(provider, subject)),
-            async (identity, token) => {
-              const expected = ownerPrincipal(token);
-              if (!expected || spaces.length === 0) return undefined;
-              const principal = await management((reader) => reader.resolvePrincipal(identity));
-              if (!principal || principal !== expected) return undefined;
-              // A game spans the entire pack. A grant limited to one room cannot inspect it.
-              return withHyperdrivePostgreSqlClient(worldUrl, async (client) => {
-                const memberships = new PostgreSqlWorldAuthorizationReader(client);
-                let conversation = options.privateGameOwnerConversation !== false;
-                let privateCognition = true;
-                for (const spaceId of spaces) {
-                  const membership = await memberships.resolveWorld(principal, {
-                    tenantId: decodeOpaqueId(scope.tenantId, "TenantId"),
-                    worldId: decodeOpaqueId(scope.worldId, "WorldId"),
-                    timelineId: decodeOpaqueId(scope.timelineId, "TimelineId"),
-                    spaceId: decodeOpaqueId(spaceId, "SpaceId"),
-                  });
-                  if (
-                    !membership ||
-                    membership.banned ||
-                    !membership.grants.some((grant) => grant === "runtime:world-inspect") ||
-                    !membership.privacyCeiling.allowedCategories.includes("operator_evidence")
-                  )
-                    return undefined;
-                  conversation &&=
-                    membership.privacyCeiling.allowedCategories.includes("conversation");
-                  privateCognition &&=
-                    membership.privacyCeiling.allowedCategories.includes("private_cognition");
-                }
-                return { principalId: principal, conversation, privateCognition };
-              });
-            },
-            choices,
-            recorded ??
-              (spend && cap !== undefined
-                ? refereeDecisions(scope, spend, cap, options.onRuntimeLog)
-                : undefined),
-            spend && cap !== undefined
-              ? hintDecisions(scope, spend, cap, options.onRuntimeLog)
-              : undefined,
-            // Characters in an ordinary game speak only within the local spending cap.
-            spend && cap !== undefined
-              ? characterTalk(scope, spend, cap, options.onRuntimeLog)
-              : undefined,
-          );
           // Miniflare resolves port zero only after startup. Never trust the request Host as our origin.
           let origin: string;
           const resumed =
@@ -944,7 +754,6 @@ export async function runLocalWorld(
                     runtime.listDurableObjectIds("ActorAgentDO"),
                   ]);
                   wallOffsetMs = Number(await request.text());
-                  await games?.sweep();
                   return Response.json({ spaces, actors });
                 },
                 ...(media ? { MEDIA_FACTORY: media } : {}),
@@ -974,39 +783,6 @@ export async function runLocalWorld(
                 }),
                 ...(spend ? { LOCAL_SPEND: spend } : {}),
                 ...(guests && { LIVING_GUESTS: guests.fetch }),
-                ...(privateGames
-                  ? {
-                      PRIVATE_GAMES: async (request: Request) => {
-                        if (!new URL(request.url).pathname.endsWith("/media/send"))
-                          return privateGames.fetch(request);
-                        // A file refused unread is left where it is: Miniflare throws when its
-                        // stream is cancelled, and a connection that still holds a file would
-                        // stall the next request on it.
-                        const reader = request.body?.getReader();
-                        const file = new ReadableStream<Uint8Array>({
-                          async pull(controller) {
-                            const { value, done } = (await reader?.read()) ?? { done: true };
-                            if (done || value === undefined) controller.close();
-                            else controller.enqueue(value);
-                          },
-                        });
-                        const { url, headers } = request;
-                        const init = {
-                          method: request.method,
-                          headers,
-                          body: file,
-                          duplex: "half",
-                        };
-                        const answer = await privateGames.fetch(
-                          new Request(url, init as RequestInit),
-                        );
-                        answer.headers.set("connection", "close");
-                        return answer;
-                      },
-                      PRIVATE_LEDGER_ACCESS: (request: Request) =>
-                        privateGames.ledger(request, ownerPrincipal),
-                    }
-                  : {}),
                 PROVISIONING_ENTRY: {
                   name: "clockgrove-world",
                   entrypoint: "WorldProvisioningEntrypoint",
@@ -1138,9 +914,6 @@ export async function runLocalWorld(
               const assets = await runtime.getR2Bucket("ASSETS_BUCKET");
               for (const { key, bytes } of options.paintings.objects) await assets.put(key, bytes);
             }
-            let bucket: (R2BucketLike & R2ObjectEraser) | undefined;
-            openPlayerBucket = async () =>
-              (bucket ??= await runtime.getR2Bucket("ARTIFACTS_BUCKET"));
             playerConnection = adminConnection(fixture.environment);
             provided?.onArtifactBucket?.(await runtime.getR2Bucket("ARTIFACTS_BUCKET"));
             const recover = async () => {
@@ -1280,7 +1053,6 @@ export async function runLocalWorld(
             clearInterval(catchUp);
             await syncing;
           } finally {
-            await Promise.allSettled(settling);
             await Promise.all([runtime.dispose(), ...clients.map((client) => client.close())]);
           }
         };
@@ -1295,7 +1067,6 @@ export async function runLocalWorld(
   } finally {
     try {
       guests?.close();
-      await games?.close();
     } finally {
       await save?.close();
     }

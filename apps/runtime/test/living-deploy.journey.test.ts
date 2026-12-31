@@ -11,18 +11,18 @@ import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { bundleLocalWorker } from "../local/world.js";
 import {
+  guestDefinition,
   localWorldSource,
-  privateGameDefinition,
-  serializePrivateGameDefinition,
+  serializeGuestDefinition,
 } from "../local/world-pack.js";
-import { privateGameDefinitionKey } from "../src/hosted-private-games.js";
+import { guestDefinitionKey } from "../src/living-guests.js";
 
 const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = createRequire(
   require.resolve("wrangler/package.json"),
 )("miniflare");
 const origin = "https://living.example";
-const url = origin + "/v1/private-games/guest";
+const url = origin + "/v1/guests/guest";
 let root: string;
 let script: string;
 beforeAll(async () => {
@@ -43,13 +43,13 @@ async function deploy(
     action: (token: string, step: string) => Promise<unknown>,
   ) => Promise<void>,
 ) {
-  const published = await privateGameDefinition(
+  const published = await guestDefinition(
     await localWorldSource(path.resolve(import.meta.dirname, "../../../worlds/fixture")),
   );
   if (!published) throw new Error("missing visitor policy");
   const { definition } = published;
   const policy = { ...definition.policy, opening, sharedGuests: true, livingOnly: true };
-  const bytes = serializePrivateGameDefinition({ ...definition, policy });
+  const bytes = serializeGuestDefinition({ ...definition, policy });
   const digest = createHash("sha256").update(bytes).digest("hex");
   const worker = new Miniflare(
     convertV4MiniflareOptions({
@@ -63,27 +63,27 @@ async function deploy(
       compatibilityFlags: ["nodejs_compat"],
       cf: false,
       resourcePersistencePath: path.join(root, name),
-      durableObjects: { PRIVATE_GAME_DO: { className: "PrivateGameDO", useSQLite: true } },
+      durableObjects: { GUEST_DO: { className: "GuestDO", useSQLite: true } },
       r2Buckets: ["ASSETS_BUCKET"],
       bindings: {
         RUNTIME_ORIGIN: origin,
         PROVIDER_ENVIRONMENT: "local",
-        PRIVATE_GAME_DEFINITION: digest,
+        GUEST_DEFINITION: digest,
       },
     }),
   );
   try {
-    await (await worker.getR2Bucket("ASSETS_BUCKET")).put(privateGameDefinitionKey(digest), bytes);
+    await (await worker.getR2Bucket("ASSETS_BUCKET")).put(guestDefinitionKey(digest), bytes);
     await run(
       (init) => worker.dispatchFetch(url, init),
       async (token, step) => {
-        const objects = await worker.getDurableObjectNamespace("PRIVATE_GAME_DO");
-        const store = objects.get(objects.idFromName(digest));
+        const objects = await worker.getDurableObjectNamespace("GUEST_DO");
+        const store = objects.get(objects.idFromName("living-guests"));
         const response = await store.fetch(origin + "/internal/guest-actions", {
           method: "POST",
           headers: {
             authorization: "Bearer " + token,
-            "clockgrove-private-game-digest": digest,
+            "clockgrove-guest-digest": digest,
             "clockgrove-request-admitted": "1",
           },
           body: JSON.stringify({

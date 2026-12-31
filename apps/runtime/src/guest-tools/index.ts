@@ -1,18 +1,5 @@
 // Each line registers one guest tool; their order here is the order tools/list shows them in.
-import "./start-game.js";
-import "./resume-game.js";
-import "./join-game.js";
-import "./invite.js";
-import "./leave.js";
 import "./news.js";
-import "./wait-for-perceptions.js";
-import "./look.js";
-import "./act.js";
-import "./why.js";
-import "./recap.js";
-import "./hint.js";
-import "./game-media.js";
-import "./turn-media.js";
 import "./gazette.js";
 import "./shared-look.js";
 import "./shared-notebook.js";

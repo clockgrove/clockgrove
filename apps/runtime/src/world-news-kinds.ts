@@ -229,7 +229,7 @@ export function parseNewsChange(text: string, kinds: object): NewsChange | undef
 
 /**
  * `agreement` with `change` made, or the plain reason it cannot be; `used` signals are spent or held
- * `here`, a private game or a world.
+ * `here`, the current world.
  */
 export function changedNews(
   agreement: NewsAgreement,

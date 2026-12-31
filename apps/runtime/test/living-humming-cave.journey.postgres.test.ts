@@ -23,10 +23,6 @@ it("wins Humming Cave by putting the stone found in darkness on the shelf", asyn
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(fixture, worker, pack, join(work, "games"));
     await serve("provision", async (_world, call) => {
-      expect(await call("start_game")).toMatchObject({
-        error: true,
-        value: { error: "living-only" },
-      });
       for (const together of [false, true]) {
         const start = await call("play_start");
         expect(start).toMatchObject({ error: false, value: { time: { moves: "play" } } });

@@ -1,7 +1,7 @@
 # Scene protocol specification
 
 - Server design: [realtime projection](realtime-projection.md).
-- TypeScript client: [`@clockgrove/client`](../../packages/client/README.md), includes `packages/contracts/src/client.ts`.
+- TypeScript client: [`@clockgrove/client`](../../packages/client/README.md), includes `packages/contracts/src/client.ts`. HTTP refusals use `ApiRefusal` with status and reason. They carry no turn sequence.
 - Recorded frames: [`scene-messages.json`](../../packages/client/test/fixtures/scene-messages.json).
 - [Resident histories](resident-history.md). Pinned sources prevail.
 

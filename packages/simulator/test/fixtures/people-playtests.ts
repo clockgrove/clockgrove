@@ -1,16 +1,10 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import type { GameAction } from "../../src/index.js";
-
-// What the players of two playtests did, in order, by a name for each act. The private game and the
-// living world are both played with these, so neither may be given others.
 
 const thing = (id: string) => decodeOpaqueId(id, "ObjectId");
 const ADA = "visitor-person-1";
 const BO = "visitor-person-2";
 const chest = thing("beacon.chest");
 const hammer = thing("beacon.hammer");
-
-type Playtest = Readonly<Record<string, readonly [player: string, action: GameAction]>>;
 
 /** Two lift a chest too heavy for one, carry it through two ways, and one lets go. */
 export const LIFT_PLAYTEST = {
@@ -22,7 +16,7 @@ export const LIFT_PLAYTEST = {
   letGo: ["bo", { kind: "let-go" }],
   down: ["ada", { kind: "move", exit: "down" }],
   letGoAgain: ["bo", { kind: "let-go" }],
-} as const satisfies Playtest;
+} as const;
 
 /** One reads and works out what they know, and it is taught on, to a visitor and to the pilot. */
 export const KNOW_HOW_PLAYTEST = {
@@ -41,4 +35,4 @@ export const KNOW_HOW_PLAYTEST = {
   fromPilotEarly: ["bo", { kind: "learn", knowHow: "glass-cutting", from: "beacon.pilot" }],
   toPilot: ["ana", { kind: "teach", knowHow: "glass-cutting", to: "beacon.pilot" }],
   fromPilot: ["bo", { kind: "learn", knowHow: "glass-cutting", from: "beacon.pilot" }],
-} as const satisfies Playtest;
+} as const;

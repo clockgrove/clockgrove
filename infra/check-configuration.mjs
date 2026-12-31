@@ -131,8 +131,14 @@ function requireBindings(config, runtime, objects, queues, migrations, configPat
     missing.push("binding QUALIFICATION_VERSION");
   for (const name of runtime.variables)
     if (!Object.hasOwn(config.vars ?? {}, name)) missing.push(`variable ${name}`);
-  for (const [index, { tag, new_sqlite_classes }] of migrations.entries()) {
+  for (const [index, { tag, new_sqlite_classes, renamed_classes }] of migrations.entries()) {
     const actual = config.migrations?.[index];
+    if (renamed_classes) {
+      for (const { from, to } of renamed_classes)
+        if (actual?.tag !== tag || !actual.renamed_classes?.some((item) => item.from === from && item.to === to))
+          missing.push(`Durable Object migrations ${tag} renamed_classes [${from} to ${to}]`);
+      continue;
+    }
     const absent = new_sqlite_classes.filter(
       (name) => actual?.tag !== tag || !actual.new_sqlite_classes?.includes(name),
     );
@@ -199,13 +205,15 @@ export function verifyWrangler(config, manifest, surface, root, configPath, visi
     manifest.environment === "local" || stagedMcp ? surface.manifest.localDurableObjects : {};
   const optionalObjects = optionalDurableObjects(config, surface.manifest);
   if (visitors)
-    optionalObjects.PRIVATE_GAME_DO = surface.manifest.optionalDurableObjects.PRIVATE_GAME_DO;
+    optionalObjects.GUEST_DO = surface.manifest.optionalDurableObjects.GUEST_DO;
   const objects = { ...surface.manifest.durableObjects, ...ownerObjects, ...optionalObjects };
   const classes = Object.values(surface.manifest.durableObjects);
   // Each later group of classes is created by its own migration, appended after the tags before it.
-  const migrations = [classes, Object.values(ownerObjects), Object.values(optionalObjects)]
+  const migrations = [classes, Object.values(ownerObjects), optionalObjects.GUEST_DO ? ["PrivateGameDO"] : []]
     .filter((group) => group.length > 0)
     .map((group, index) => ({ tag: `v${index + 1}`, new_sqlite_classes: group }));
+  if (optionalObjects.GUEST_DO)
+    migrations.push({ tag: `v${migrations.length + 1}`, renamed_classes: [{from:"PrivateGameDO",to:optionalObjects.GUEST_DO}] });
   const queues = Object.values(manifest.resources.queues);
   requireBindings(config, surface.manifest, objects, queues, migrations, configPath, fixtureStaging);
   if (fixtureStaging) assert.deepEqual(config.version_metadata, { binding: "QUALIFICATION_VERSION" });

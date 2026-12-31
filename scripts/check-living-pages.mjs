@@ -14,30 +14,6 @@ export async function checkFeatures(root) {
   await checkSimulatorActs(root);
 }
 
-// Only these registrations require the separate game engine. New tools need a page by default.
-const gameOnly = new Set([
-  "act",
-  "game_media",
-  "game_media_appeal",
-  "game_media_appeal_status",
-  "game_media_bring",
-  "game_media_delete",
-  "game_media_send",
-  "hint",
-  "invite",
-  "join_game",
-  "leave_game",
-  "look",
-  "recap",
-  "remove_visitor",
-  "resume_game",
-  "start_game",
-  "turn_media",
-  "wait_for_perceptions",
-  "why",
-  "withdraw_invitation",
-]);
-
 function sections(tokens) {
   const entries = new Map();
   let title;
@@ -128,7 +104,6 @@ function serviceRefusals(root) {
     ts.forEachChild(node, visit);
   }
   const handlers = new Map([
-    ["private-games.ts", ["carryRequest"]],
     [
       "worker.ts",
       [
@@ -247,7 +222,7 @@ async function checkLivingPages(root) {
   }
   const shared = sections(protocol("mcp/shared").tokens);
   for (const name of tools)
-    if (!gameOnly.has(name) && !name.startsWith("play_"))
+    if (!name.startsWith("play_"))
       assert(shared.get(name), `Missing shared.md instructions for ${name}`);
   const world = protocol("mcp/world-tools")
     .tokens.map((t) => t.raw)
@@ -266,8 +241,8 @@ async function checkLivingPages(root) {
     "POST " + MEDIA_OWNER_ROUTE,
     "GET " + GUEST_PATH,
     "POST " + GUEST_PATH,
-    "POST /v1/private-games/passes",
-    "POST /v1/private-games/carry-on",
+    "POST /v1/guests/passes",
+    "POST /v1/guests/carry-on",
   );
   assert.deepEqual(
     [...http.keys()].sort(),

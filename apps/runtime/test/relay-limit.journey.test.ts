@@ -6,17 +6,20 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { sha256Hex } from "@clockgrove/kernel";
 import { SignJWT } from "jose";
 import { expect, it, onTestFinished } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { requestLimits } from "../../../scripts/ci/deployment-authority.mjs";
 import { bundleLocalWorker } from "../local/world.js";
+import { serializeGuestDefinition } from "../local/world-pack.js";
+import { guestDefinitionKey } from "../src/living-guests.js";
 
 const require = createRequire(import.meta.url);
 const runtimeRequire = createRequire(require.resolve("wrangler/package.json"));
 const { Miniflare, convertV4MiniflareOptions } = runtimeRequire("miniflare");
 
-it("raises only the verified relay's budget across private games and runtime routes", async () => {
+it("raises only the verified relay's budget across guest and runtime routes", async () => {
   const rootPath = await mkdtemp(path.join(tmpdir(), "relay-limit-"));
   onTestFinished(() => rm(rootPath, { recursive: true, force: true }));
   const scriptPath = await bundleLocalWorker(
@@ -32,6 +35,11 @@ it("raises only the verified relay's budget across private games and runtime rou
     { world: "harbour", environment: "development" },
   );
   const origin = "https://world.example";
+  const definition = serializeGuestDefinition({
+    state: { tenantId: "tenant", worldId: "town", timelineId: "live" },
+    policy: { sharedGuests: true, spaceDefinitions: [{ id: "here" }] },
+  });
+  const digest = sha256Hex(definition);
   const options = (guest: boolean) =>
     convertV4MiniflareOptions({
       name: "relay-limit",
@@ -44,14 +52,15 @@ it("raises only the verified relay's budget across private games and runtime rou
       compatibilityFlags: ["nodejs_compat"],
       cf: false,
       ...(guest && {
-        durableObjects: { PRIVATE_GAME_DO: { className: "PrivateGameDO", useSQLite: true } },
+        r2Buckets: ["ASSETS_BUCKET"],
+        durableObjects: { GUEST_DO: { className: "GuestDO", useSQLite: true } },
       }),
       ratelimits: Object.fromEntries(
         ratelimits.map(({ name, ...limit }: { name: string }) => [name, limit]),
       ),
       bindings: {
         ...vars,
-        ...(guest && { PRIVATE_GAME_DEFINITION: "a".repeat(64) }),
+        ...(guest && { GUEST_DEFINITION: digest }),
         RUNTIME_ORIGIN: origin,
         PROVIDER_ENVIRONMENT: "development",
         TRUSTED_ISSUERS: JSON.stringify(
@@ -83,7 +92,12 @@ it("raises only the verified relay's budget across private games and runtime rou
       const worker = new Miniflare(options(guest));
       try {
         await worker.ready;
-        const call = async (token?: string, route = "/v1/private-games") => {
+        if (guest)
+          await (await worker.getR2Bucket("ASSETS_BUCKET")).put(
+            guestDefinitionKey(digest),
+            definition,
+          );
+        const call = async (token?: string, route = "/v1/guests/guest") => {
           const response = await worker.dispatchFetch(origin + route, {
             method: "POST",
             headers: {
@@ -110,7 +124,7 @@ it("raises only the verified relay's budget across private games and runtime rou
             const body = await response.json();
             return (
               body.error ??
-              body.result.tools.some(({ name }: { name: string }) => name === "resume_game")
+              body.result.tools.some(({ name }: { name: string }) => name === "play_join")
             );
           };
           const answers = [
@@ -144,7 +158,7 @@ it("raises only the verified relay's budget across private games and runtime rou
           await call(token),
         ];
         if (attempt === 0 && minute() !== start) continue;
-        const admitted = "private-games-not-served";
+        const admitted = "guests-not-served";
         expect(answers).toEqual([
           admitted,
           admitted,

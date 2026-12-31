@@ -30,8 +30,8 @@
         "class_name": "McpOperatorDO"
       },
       {
-        "name": "PRIVATE_GAME_DO",
-        "class_name": "PrivateGameDO"
+        "name": "GUEST_DO",
+        "class_name": "GuestDO"
       }
     ]
   },
@@ -47,8 +47,8 @@
     {
       "tag": "v3",
       "new_sqlite_classes": ["PrivateGameDO"]
-    }
-  ],
+    },
+{"tag": "v4", "renamed_classes": [{"from": "PrivateGameDO", "to": "GuestDO"}]}],
   "workflows": [
     {
       "binding": "WORLD_PROVISIONING_WORKFLOW",

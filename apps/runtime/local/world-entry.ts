@@ -1,5 +1,4 @@
 import { withGuestCitations } from "../src/guest-citations.js";
-import { isGuestRoute } from "../src/guest-shared.js";
 // The Worker entry of the local world behind `pnpm dev:world` (issue 670): the production entry with
 // the remote MCP installation operator composed, as the trusted local composition of
 // docs/protocols/mcp/installations.md describes, and governed research over it (issue 674), so an actor's turn
@@ -10,13 +9,7 @@ import { isGuestRoute } from "../src/guest-shared.js";
 
 import { env as workerEnv } from "cloudflare:workers";
 import { isDeepStrictEqual } from "node:util";
-import { AuthorizationRefusedError } from "@clockgrove/application";
-import {
-  ContractDecodeError,
-  decodeOpaqueId,
-  decodeRunWalk,
-  type RunInspectRequest,
-} from "@clockgrove/contracts";
+import { decodeOpaqueId } from "@clockgrove/contracts";
 import {
   createModelGateway,
   type DecisionAdapter,
@@ -52,7 +45,6 @@ import worker, {
   verifyCaller,
 } from "../src/cloudflare-entry.js";
 import { clientOrigins, withCors } from "../src/cors.js";
-import { type CostTotals, mergeCostTotals } from "../src/cost-totals.js";
 import { handleGuestMcpRequest, PROGRAM_HEADER } from "../src/guest-mcp.js";
 import { withHyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
 import {
@@ -63,10 +55,8 @@ import {
   type LocalClockAdvance,
 } from "../src/local-clock.js";
 import { enableLocalModelLog } from "../src/local-model-log.js";
-import type { ModelCostResult } from "../src/model-costs.js";
 import { admitRequest } from "../src/request-admission.js";
 import { researchArtifactStore } from "../src/research.js";
-import { RunNotFoundError } from "../src/runs.js";
 import { decisionWords, installLocalReferee } from "../src/visitor-referee.js";
 import { isWorldMcpRoute } from "../src/world-mcp-endpoint.js";
 import { LAUNCHER_HEADER } from "./launcher.js";
@@ -242,12 +232,10 @@ type LocalEnvironment = RuntimeEnvironment & {
   readonly LOCAL_LAUNCHER: string;
   readonly LOCAL_WALL_CLOCK: { fetch(request: Request): Promise<Response> };
   readonly LOCAL_ORIGIN: { fetch(url: string): Promise<Response> };
-  readonly PRIVATE_LEDGER_ACCESS?: { fetch(request: Request): Promise<Response> };
   readonly LOCAL_SPEND?: SpendBinding;
   /** Keeps guest play for the author (`world dev --record`). */
   readonly LOCAL_RECORD?: { fetch(url: string, init: RequestInit): Promise<Response> };
   readonly LIVING_GUESTS?: { fetch(request: Request): Promise<Response> };
-  readonly PRIVATE_GAMES?: { fetch(request: Request): Promise<Response> };
   /** A direct connection under the `clockgrove_mcp_secrets` role; never the runtime's Hyperdrive. */
   readonly MCP_SECRET_DATABASE_URL: string;
   /** The per-run AES-256 credential key, base64url. */
@@ -280,32 +268,10 @@ function compose(env: LocalEnvironment): Promise<void> {
     ])
     .then((key) => {
       const supplied = composeRuntime(env);
-      const games = env.PRIVATE_GAMES;
       const keyring = WebCryptoKeyring.fromJson(env.ARTIFACT_KEYRING ?? "");
       injectRuntimeComposition(() => ({
         ...supplied,
         worldMcpOwner: decodeOpaqueId("principal-runtime", "PrincipalId"),
-        ...(games && {
-          async privateRun(request: Request, { scope, entry }: RunInspectRequest) {
-            const response = await games.fetch(
-              new Request(request.url, {
-                method: "POST",
-                headers: {
-                  authorization: request.headers.get("authorization") ?? "",
-                  "content-type": "application/json",
-                },
-                body: JSON.stringify({ version: 1, ...scope, ...entry }),
-              }),
-            );
-            if (response.status === 403)
-              throw new AuthorizationRefusedError("private game owner required");
-            if (response.status === 404) throw new RunNotFoundError();
-            if (response.status === 400)
-              throw new ContractDecodeError("runId", "invalid private call");
-            if (response.status !== 200) throw new Error("Private game inspection failed");
-            return decodeRunWalk(await response.json());
-          },
-        }),
         mcpConfiguration: {
           secretDatabaseUrl: env.MCP_SECRET_DATABASE_URL,
           credentialKeyring: { activeVersion: "local-run", keys: new Map([["local-run", key]]) },
@@ -404,19 +370,6 @@ export class McpOperatorDO extends ProductionMcpOperatorDO {
   }
 }
 
-// Run inspection includes model attempts, prompt artifacts and their costs.
-const ledgerReads = new Set([
-  "/v1/runtime/journal",
-  "/v1/runtime/causal-chain",
-  "/v1/runtime/why/counterfactual",
-  "/v1/runtime/runs/inspect",
-  "/v1/runtime/runs/search",
-  "/v1/runtime/context/inspect",
-  "/v1/runtime/decision-cognition",
-  "/v1/runtime/usage/query",
-  "/v1/runtime/model-costs/query",
-]);
-
 interface AlarmOwners {
   idFromString(id: string): unknown;
   get(id: unknown): { advanceWallClock(spanMs: number): Promise<void> };
@@ -474,32 +427,7 @@ export default {
     const { REQUEST_LIMIT: _limit, ...admitted } = env;
     if (request.headers.get(LAUNCHER_HEADER) === env.LOCAL_LAUNCHER) env = admitted;
     const spend = pathname === "/v1/runtime/spend" ? env.LOCAL_SPEND : undefined;
-    const games = env.LIVING_GUESTS
-      ? {
-          fetch: (inner: Request) =>
-            isGuestRoute(new URL(inner.url).pathname)
-              ? env.LIVING_GUESTS!.fetch(inner)
-              : (env.PRIVATE_GAMES?.fetch(inner) ??
-                Promise.resolve(new Response(null, { status: 404 }))),
-        }
-      : env.PRIVATE_GAMES;
-    const ledger = env.PRIVATE_LEDGER_ACCESS;
-    if (
-      ledger &&
-      ((request.method === "GET" && spend) ||
-        (request.method === "POST" && ledgerReads.has(pathname)))
-    ) {
-      const authorization = request.headers.get("authorization");
-      if (authorization) {
-        const access = await ledger.fetch(new Request(request.url, { headers: { authorization } }));
-        if (access.status !== 204) {
-          // Guests lack a runtime principal. Record the call-specific denial in their game too.
-          if (games && access.status === 403 && pathname === "/v1/runtime/runs/inspect")
-            await games.fetch(request);
-          return withCors(request, clientOrigins(env.CLIENT_ORIGINS), async () => access);
-        }
-      }
-    }
+    const games = env.LIVING_GUESTS;
     if (spend)
       return withCors(request, clientOrigins(env.CLIENT_ORIGINS), () =>
         request.method === "GET"
@@ -512,7 +440,7 @@ export default {
             )
           : Promise.resolve(new Response(null, { status: 405 })),
       );
-    if (games && /^\/v1\/private-games(?:\/|$)/u.test(pathname)) {
+    if (games && /^\/v1\/guests(?:\/|$)/u.test(pathname)) {
       const response = await withCors(
         request,
         clientOrigins(env.CLIENT_ORIGINS),
@@ -535,25 +463,8 @@ export default {
           advanceWall: (spanMs) => advanceWall(env, spanMs),
         }),
       );
-    if (games && request.method === "POST" && pathname === "/v1/runtime/model-costs/query") {
-      const privateRequest = request.clone();
-      const engine = await worker.fetch(request, env);
-      if (!engine.ok) return engine;
-      // Only the town owns the local game ledger. A private world's costs are all in PostgreSQL.
-      const query = (await privateRequest.clone().json()) as { worldId: string };
-      if (query.worldId !== env.LOCAL_TOWN_WORLD_ID) return engine;
-      const clients = await games.fetch(privateRequest);
-      if (!clients.ok)
-        return withCors(request, clientOrigins(env.CLIENT_ORIGINS), async () => clients);
-      const result = (await engine.json()) as ModelCostResult;
-      const totals = mergeCostTotals(result, (await clients.json()) as CostTotals);
-      const headers = new Headers(engine.headers);
-      headers.delete("content-length");
-      return Response.json({ ...totals, clientReports: result.clientReports }, { headers });
-    }
     if (isWorldMcpRoute(pathname)) {
       const origin = await (await env.LOCAL_ORIGIN.fetch("https://local/origin")).text();
-      // A world with no private games still answers a guest's shared_* call with its refusal.
       if (
         pathname === "/mcp" &&
         request.method !== "OPTIONS" &&

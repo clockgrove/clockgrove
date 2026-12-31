@@ -70,7 +70,7 @@ it("keeps private play, invitations, passes and page reloads outside town", asyn
   expect(await guestScope(world.origin, watching.token)).toEqual(scope);
   expect((await call("play_look", { token: original })).error).toBe(true);
   expect((await call("play_act", { token: watching.token, action })).error).toBe(true);
-  const town = await poster(world.origin)("/v1/private-games/guest", { world: world.scope }, token);
+  const town = await poster(world.origin)("/v1/guests/guest", { world: world.scope }, token);
   const back = (await town.json()) as { token: string };
   expect(await call("play_join", { token: back.token })).toMatchObject(closed);
   expect((await call("play_look", { token: back.token })).error).toBe(true);

@@ -33,7 +33,7 @@ it("lets a guest with no account join an opted-in world's shared space, hear arr
     call("play_join"),
     open.feed.list(),
   ]);
-  expect(catalog.find(({ name }) => name === "game.perception")?.delivery).toEqual(["push"]);
+  expect(catalog.map(({ name }) => name)).not.toContain("game.perception");
   for (const type of ["speech", "arrived", "left", "place", "outcome"]) {
     const descriptor = catalog.find(({ name }) => name === `visitor.${type}`);
     expect(descriptor?.delivery.toSorted()).toEqual(["poll", "push"]);

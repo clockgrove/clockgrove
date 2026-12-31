@@ -109,18 +109,18 @@ export async function admitRequest(
 }
 
 /**
- * Set by the entry on a private-game request it has already charged. The entry removes any copy the
+ * Set by the entry on a guest request it has already charged. The entry removes any copy the
  * client sent, so only the entry's own mark reaches the game's Durable Object.
  */
 export const ADMITTED_HEADER = "clockgrove-request-admitted";
 
 /**
- * A private-game request at the entry. Guest tokens are signed with the game store's key, which only
+ * A guest request at the entry. Guest tokens are signed with the guest issuer's key, which only
  * its Durable Object holds, so a bearer the world's trusted issuers do not accept is left uncharged
  * and unmarked for the object (`admitDeferred`), which verifies it as the game does. Anything else
  * is charged here and marked. Returns the refusal, or the request to forward.
  */
-export async function admitPrivateGameRequest(
+export async function admitGuestRequest(
   request: Request,
   env: RequestAdmissionEnvironment,
   verify: CallerVerifier,
@@ -142,9 +142,9 @@ export async function admitPrivateGameRequest(
 }
 
 /**
- * Charges a private-game request the entry left unmarked: in its game's Durable Object, to its
- * verified guest or player (the game's own verifier, guest issuer included), else to the client IP;
- * with no verifier, where the request is answered before it reaches one (no game served, its
+ * Charges a guest request the entry left unmarked: in its issuer's Durable Object, to its
+ * verified guest or player, else to the client IP;
+ * with no verifier, where the request is answered before it reaches one (no issuer served, its
  * definition not loaded), to the client IP.
  */
 export function admitDeferred(

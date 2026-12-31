@@ -125,7 +125,7 @@ it("claim 5 refuses a guest of another installation, and an address past its bud
   const answers = [];
   for (let sent = 0; sent < 5; sent++)
     answers.push(
-      await fetch(`${second.world.origin}/v1/private-games/guest`, { method: "POST", body: "{}" }),
+      await fetch(`${second.world.origin}/v1/guests/guest`, { method: "POST", body: "{}" }),
     );
   const over = answers.find(({ status }) => status !== 201);
   expect([over?.status, over?.headers.get("retry-after"), await over?.json()]).toEqual([

@@ -1,6 +1,6 @@
 // test-tier: 1 (30s)
-// test-reason: Starts a server
-// test-seconds: 8
+// test-reason: Starts a server and a database
+// test-seconds: 17.5
 // test-claim: A world whose settings name an MCP App package lists, serves and links the app on its
 //   guest /mcp with only the access its owner allows; the app plays as the player and no more; a
 //   world that names none answers as before; and an app the world cannot serve, or one that would
@@ -17,9 +17,10 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { mcpAppsSetting } from "../../../infra/mcp-apps-schema.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import * as deploy from "../../../scripts/ci/mcp-apps-deploy.mjs";
-import { hostedPrivateGameDefinition } from "../local/hosted-fixture.js";
+import { hostedGuestDefinition } from "../local/hosted-fixture.js";
 import { bundleLocalWorker } from "../local/world.js";
-import { privateGameDefinitionKey } from "../src/hosted-private-games.js";
+import { guestDefinitionKey } from "../src/living-guests.js";
+import { guestWorlds } from "./guest-shared-world.js";
 import { guestSurfaceGolden } from "./guest-surface-golden.js";
 
 const require = createRequire(import.meta.url);
@@ -29,7 +30,7 @@ const { Miniflare, convertV4MiniflareOptions } = createRequire(
 const ORIGIN = "https://cave.example";
 const URI = "ui://example/where-am-i/1.2.0/app.html";
 const fixture = path.join(import.meta.dirname, "fixtures/mcp-app");
-const wrangler = { durable_objects: { bindings: [{ name: "PRIVATE_GAME_DO" }] } };
+const wrangler = { durable_objects: { bindings: [{ name: "GUEST_DO" }] } };
 const named = { package: "@example/where-am-i", version: "1.2.0" };
 const settings = (...apps: object[]) => ({ mcpApps: mcpAppsSetting.parse(apps) });
 
@@ -89,7 +90,7 @@ afterAll(async () => {
 /** The Worker the deploy would publish for `config`, and a player's MCP client on its `/mcp`. */
 async function serve(config: object) {
   const apps = await deploy.readMcpApps(config, world, wrangler);
-  const definition = (await hostedPrivateGameDefinition(world))!;
+  const definition = (await hostedGuestDefinition(world))!;
   const worker = new Miniflare(
     convertV4MiniflareOptions({
       name: "mcp-apps",
@@ -100,21 +101,21 @@ async function serve(config: object) {
       compatibilityDate: "2026-10-01",
       compatibilityFlags: ["nodejs_compat"],
       cf: false,
-      durableObjects: { PRIVATE_GAME_DO: { className: "PrivateGameDO", useSQLite: true } },
+      durableObjects: { GUEST_DO: { className: "GuestDO", useSQLite: true } },
       r2Buckets: ["ASSETS_BUCKET"],
       bindings: {
         RUNTIME_ORIGIN: ORIGIN,
         CLIENT_ORIGINS: "[]",
         TRUSTED_ISSUERS: "[]",
         PROVIDER_ENVIRONMENT: "local",
-        PRIVATE_GAME_DEFINITION: definition.digest,
+        GUEST_DEFINITION: definition.digest,
         ...deploy.mcpAppVariables(apps),
       },
     }),
   );
   running.push(worker);
   const bucket = await worker.getR2Bucket("ASSETS_BUCKET");
-  await bucket.put(privateGameDefinitionKey(definition.digest), definition.bytes);
+  await bucket.put(guestDefinitionKey(definition.digest), definition.bytes);
   // Wrangler's own `r2 object put`, with the arguments the deploy gives it.
   const put = async (_name: string, _wrangler: string, args: string[]) =>
     bucket.put(args[3]!.replace("published/", ""), await readFile(args[5]!));
@@ -150,7 +151,7 @@ async function serve(config: object) {
   return { apps, client, raw };
 }
 
-/** Runs the served page's own script as a chat app shows it, for a `look` with `player`. */
+/** Runs the served page's own script as a chat app shows it, for a `play_look` with `player`. */
 async function show(client: Client, page: string, player: Record<string, unknown>) {
   const listeners: ((event: object) => void)[] = [];
   const parent = { postMessage: (data: never) => transport.onmessage?.(data) };
@@ -181,7 +182,9 @@ async function show(client: Client, page: string, player: Record<string, unknown
   return shown.title;
 }
 
-it("serves the app a world names, with the access its owner allows, as the player and no more", async () => {
+it("serves the app a world names, with the access its owner allows, as the player and no more", async ({
+  onTestFinished,
+}) => {
   await pack();
   const allow = {
     csp: { connectDomains: ["https://uploads.example.com"] },
@@ -203,23 +206,23 @@ it("serves the app a world names, with the access its owner allows, as the playe
   const { contents } = await client.readResource({ uri: URI });
   expect(contents).toEqual([{ uri: URI, mimeType, text: html, _meta: { ui } }]);
 
-  // Entry 5: but for the link on `look`, the list is what main served, words and order included.
+  // Entry 5: but for the link on `play_look`, the list is what main served, words and order included.
   const golden = (await guestSurfaceGolden(["undoing"])).current["tools/list"];
   const link = { ui: { resourceUri: URI }, "ui/resourceUri": URI };
   expect(raw["tools/list"]!.tools).toEqual(
     (golden.tools as { name: string }[]).map((tool) =>
-      tool.name === "look" ? { ...tool, _meta: link } : tool,
+      tool.name === "play_look" ? { ...tool, _meta: link } : tool,
     ),
   );
 
   // Entry 3: through the chat app's connection the app sees what its player sees, and nothing
   // without that player's token.
-  const started = await client.callTool({ name: "start_game", arguments: {} });
-  const { gameId, token } = JSON.parse((started.content[0] as { text: string }).text);
-  const looked = await client.callTool({ name: "look", arguments: { gameId, token } });
-  const { place } = JSON.parse((looked.content[0] as { text: string }).text);
-  expect(await show(client, html, { gameId, token })).toBe(`You are in ${place.name}`);
-  expect(await show(client, html, { gameId, token: "none" })).toMatch(/^Refused: /u);
+  const launch = await guestWorlds(onTestFinished);
+  const { client: player, call } = await launch("player", true);
+  const { token } = (await call("play_start")).value;
+  const { look } = (await call("play_look", { token })).value;
+  expect(await show(player, html, { token })).toBe(`You are in ${look.place.name}`);
+  expect(await show(player, html, { token: "none" })).toMatch(/^Refused: /u);
 
   // Entry 4: an app whose owner allows nothing gets nothing.
   const [quiet] = await deploy.readMcpApps(settings(named), world, wrangler);
@@ -236,12 +239,12 @@ it("serves the app a world names, with the access its owner allows, as the playe
 
 it("refuses at deploy, by name, an app the world cannot serve", async () => {
   const read = (bindings = wrangler) => deploy.readMcpApps(settings(named), world, bindings);
-  await pack({ tools: ["look", "fly"] });
+  await pack({ tools: ["play_look", "fly"] });
   await expect(read()).rejects.toThrow(
     "mcp app @example/where-am-i: it names the tool fly, which this world has not",
   );
   await pack();
-  await expect(read({ durable_objects: { bindings: [] } })).rejects.toThrow("the tool look");
+  await expect(read({ durable_objects: { bindings: [] } })).rejects.toThrow("the tool play_look");
   await pack({ permissions: { geolocation: {} } });
   await expect(read()).rejects.toThrow("mcpApp.permissions: Unrecognized key");
   const absent = settings({ ...named, version: "9.9.9" });

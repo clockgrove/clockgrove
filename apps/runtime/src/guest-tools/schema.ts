@@ -22,10 +22,6 @@ export function object(
 }
 export const kind = (...kinds: string[]): JsonSchemaType =>
   kinds.length === 1 ? { type: "string", const: kinds[0] } : { type: "string", enum: kinds };
-export const game = {
-  gameId: { type: "string", pattern: "^[a-f0-9-]{36}$" },
-  token: text,
-} as const;
 export const appOnly = { ui: { visibility: ["app"] } };
 
 export const message = (body: unknown) =>

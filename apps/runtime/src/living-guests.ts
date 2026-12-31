@@ -62,21 +62,21 @@ export async function tokenDigest(token: string) {
 
 /**
  * Where `scripts/ci/deploy.mjs` publishes a definition in `ASSETS_BUCKET`: by its sha256, so each
- * Worker version reads the one its own `PRIVATE_GAME_DEFINITION` names, and a rollback to an earlier
- * version restores that version's game with it.
+ * Worker version reads the one its own `GUEST_DEFINITION` names, and a rollback to an earlier
+ * version restores that version’s visitor policy.
  */
-export const privateGameDefinitionKey = (digest: string) => `private-games/${digest}.json`;
-export const DIGEST_HEADER = "clockgrove-private-game-digest";
+export const guestDefinitionKey = (digest: string) => `guests/${digest}.json`;
+export const DIGEST_HEADER = "clockgrove-guest-digest";
 
-export interface PrivateGameBucket {
+export interface GuestBucket {
   get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
 }
 
 export interface GuestEnvironment extends RequestAdmissionEnvironment {
   readonly RUNTIME_ORIGIN?: string;
-  readonly ASSETS_BUCKET?: PrivateGameBucket;
+  readonly ASSETS_BUCKET?: GuestBucket;
   /** The digest of the definition this Worker version serves; unset, it serves none. */
-  readonly PRIVATE_GAME_DEFINITION?: string;
+  readonly GUEST_DEFINITION?: string;
   readonly TRUSTED_ISSUERS?: string;
   readonly TRUSTED_ISSUER_KEYS?: string;
   readonly PROVIDER_ENVIRONMENT?: string;
@@ -96,11 +96,10 @@ export async function readGuestDefinition<Definition>(
   digest: string,
 ): Promise<Definition | Response> {
   const origin = env.RUNTIME_ORIGIN;
-  const object = await env.ASSETS_BUCKET?.get(privateGameDefinitionKey(digest));
-  if (!origin || !object) return json({ error: "private-games-not-served" }, 404);
+  const object = await env.ASSETS_BUCKET?.get(guestDefinitionKey(digest));
+  if (!origin || !object) return json({ error: "guests-not-served" }, 404);
   const bytes = await object.arrayBuffer();
-  if ((await sha256Hex(bytes)) !== digest)
-    return json({ error: "private-game-definition-mismatch" }, 503);
+  if ((await sha256Hex(bytes)) !== digest) return json({ error: "guest-definition-mismatch" }, 503);
   const definition = decodeCanonicalNode(JSON.parse(new TextDecoder().decode(bytes))) as Definition;
 
   return definition;
@@ -135,18 +134,12 @@ const spokenWords = (pass: string) =>
     ?.join(" ") ?? "";
 
 /** Run each change in the same transaction as the destination's membership check. */
-export function openGuestPasses(
-  db: VisitorSql,
-  access: <T>(run: (time: number) => T) => T,
-  canIssue: (time: number, id: string, viewer: string) => boolean,
-) {
+export function openGuestPasses(db: VisitorSql, access: <T>(run: (time: number) => T) => T) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS guest_passes (
       viewer TEXT PRIMARY KEY, digest TEXT NOT NULL UNIQUE, subject TEXT NOT NULL,
-      game_id TEXT REFERENCES games(id) ON DELETE CASCADE,
       token TEXT NOT NULL, token_expires_at INTEGER NOT NULL, expires_at INTEGER NOT NULL
     ) STRICT;
-    CREATE INDEX IF NOT EXISTS guest_passes_game ON guest_passes(game_id);
     CREATE INDEX IF NOT EXISTS guest_passes_expiry ON guest_passes(expires_at);
     CREATE TABLE IF NOT EXISTS ended_tokens (
       digest TEXT PRIMARY KEY, expires_at INTEGER NOT NULL
@@ -172,20 +165,18 @@ export function openGuestPasses(
     retirePasses(belongs: (subject: string) => boolean) {
       passAccess(() => {
         // The only candidates are unused living passes from the last ten minutes.
-        for (const row of db.query(
-          "SELECT subject, digest FROM guest_passes WHERE game_id IS NULL",
-        ))
+        for (const row of db.query("SELECT subject, digest FROM guest_passes"))
           if (belongs(String(row.subject))) forgetPass(String(row.digest));
       });
     },
     /**
      * Issues the guest `viewer` a pass, valid for `PASS_MS`: words that carry them, `subject` of
-     * the guest issuer, into another app, in game `id` or (null) the shared space. A new pass
+     * the guest issuer, into another app, in the same world. A new pass
      * replaces their last. Only digests are kept, of the words and of the `token` that asked.
-     * Undefined when they are not in that game, or their token ended meanwhile.
+     * Undefined when their token ended meanwhile.
      */
     async issuePass(
-      { viewer, subject, id }: { viewer: string; subject: string; id: string | null },
+      { viewer, subject }: { viewer: string; subject: string },
       token: { credential: string; expiresAt: number },
     ): Promise<{ pass: string; expiresAt: number } | undefined> {
       const pass = passWords();
@@ -196,14 +187,12 @@ export function openGuestPasses(
       return passAccess((time) => {
         if (ended(asking)) return undefined;
 
-        if (id !== null && !canIssue(time, id, viewer)) return undefined;
         const expiresAt = time + PASS_MS;
         db.query(
-          "INSERT OR REPLACE INTO guest_passes VALUES (?, ?, ?, ?, ?, ?, ?)",
+          "INSERT OR REPLACE INTO guest_passes VALUES (?, ?, ?, ?, ?, ?)",
           viewer,
           digest,
           subject,
-          id,
           asking,
           token.expiresAt,
           expiresAt,
@@ -211,28 +200,22 @@ export function openGuestPasses(
         return { pass, expiresAt };
       });
     },
-    /** The guest an unused, unexpired pass carries, and into which game; using nothing. */
-    async passHolder(
-      pass: string,
-    ): Promise<{ subject: string; viewer: string; id: string | null } | undefined> {
+    /** The guest an unused, unexpired pass carries, using nothing. */
+    async passHolder(pass: string): Promise<{ subject: string; viewer: string } | undefined> {
       const digest = await secretDigest(spokenWords(pass));
       return passAccess(() => {
         const row = passOf(digest);
         if (!row) return undefined;
-        const id = row.game_id === null ? null : String(row.game_id);
-        return { subject: String(row.subject), viewer: String(row.viewer), id };
+        return { subject: String(row.subject), viewer: String(row.viewer) };
       });
     },
     /**
-     * Consumes a pass once. For living transfers the caller must finish any requested token
-     * revocation after writing the receipt. Game transfers finish in this transaction.
-     * A game's pass is answered by `run` from its visitor's own view, logged as their call. A used,
-     * expired or unknown pass, or one to a game its visitor is no longer in, is undefined.
+     * Consumes a pass once. Finish any requested token revocation after writing the receipt.
      */
     async usePass(
       pass: string,
       endOld: boolean,
-      run: (time: number, id: string | undefined, viewer: string) => Response | undefined,
+      run: (time: number, viewer: string) => Response | undefined,
     ): Promise<
       | {
           response: Response;
@@ -246,9 +229,8 @@ export function openGuestPasses(
         const row = passOf(digest);
         if (!row) return undefined;
         const viewer = String(row.viewer);
-        const id = row.game_id === null ? undefined : String(row.game_id);
 
-        const response = run(time, id, viewer);
+        const response = run(time, viewer);
         if (!response) return undefined;
         forgetPass(digest);
         const revoked = endOld
@@ -260,15 +242,12 @@ export function openGuestPasses(
             row.token!,
             row.token_expires_at!,
           );
-        if (id === undefined) {
-          return {
-            response,
-            ...revoked,
-            ...(endOld && { endAfterReceipt: () => passAccess(end) }),
-          };
-        }
-        if (endOld) end();
-        return { ...revoked, response };
+
+        return {
+          response,
+          ...revoked,
+          ...(endOld && { endAfterReceipt: () => passAccess(end) }),
+        };
       });
     },
     /** Whether its visitor ended this guest token as they carried on in another app. */

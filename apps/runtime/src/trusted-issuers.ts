@@ -630,7 +630,7 @@ export function composeTrustedIssuers(
   },
   identityLinks: IdentityLinkResolver | undefined,
   options: IssuerOptions & {
-    /** The world's own private-game guest issuer, when it lets guests into its shared space. */
+    /** The world's own guest issuer, when it lets guests into its shared space. */
     readonly guest?: TrustedIssuerPort | undefined;
     readonly worldGone?: TokenVerifierPort["worldGone"];
   } = {},
@@ -638,7 +638,7 @@ export function composeTrustedIssuers(
   try {
     const { guest } = options;
     const issuers = [
-      // The guest issuer's name is reserved, as in the private games: a configured issuer of that
+      // The guest issuer's name is reserved: a configured issuer of that
       // name is not trusted.
       ...trustedIssuersFromSettings(
         env.TRUSTED_ISSUERS,

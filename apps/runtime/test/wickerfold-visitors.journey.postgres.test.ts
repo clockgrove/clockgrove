@@ -45,7 +45,7 @@ it("lets Wickerfold guests find, claim, water, share and plant again an open plo
           database: { fixture, mode },
           workerScript,
           pack: await pack,
-          privateGameDirectory: path.join(directory, "games"),
+          guestDirectory: path.join(directory, "games"),
           refereeScript: {},
           reuseSessions: true,
           port: 0,

@@ -134,7 +134,7 @@ export async function startWorld(
     recipes?: readonly object[];
     onRuntimeLog?: LocalWorldOptions["onRuntimeLog"];
     onGuestAction?: LocalWorldOptions["onGuestAction"];
-    privateGameNow?: () => number;
+    guestNow?: () => number;
     requestsPerMinute?: number;
     modelsOff?: true;
     database?: LocalWorldOptions["database"];
@@ -268,9 +268,9 @@ export async function startWorld(
       reuseSessions: true,
       port: 0,
       requestsPerMinute: extra.requestsPerMinute,
-      privateGameDirectory: state,
+      guestDirectory: state,
       ...(extra.onGuestAction && { onGuestAction: extra.onGuestAction }),
-      ...(extra.privateGameNow && { privateGameNow: extra.privateGameNow }),
+      ...(extra.guestNow && { guestNow: extra.guestNow }),
       ...(extra.clientOrigins && { clientOrigins: extra.clientOrigins }),
       ...(extra.outbound && { outbound: extra.outbound }),
       sessionMs: 5 * 60_000,
@@ -366,7 +366,7 @@ export async function guestWorlds(onTestFinished: (handler: OnTestFinishedHandle
 
 /** The joined guest's shared-space scope, as the world's guest route names it. */
 export async function guestScope(origin: string, token: string) {
-  const issued = await fetch(`${origin}/v1/private-games/guest`, {
+  const issued = await fetch(`${origin}/v1/guests/guest`, {
     headers: { authorization: `Bearer ${token}` },
   });
   return ((await issued.json()) as { scope: Record<string, string> }).scope;

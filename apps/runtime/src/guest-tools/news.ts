@@ -1,8 +1,7 @@
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
-import { NEWS_KINDS } from "../private-game-news.js";
 import { MAX_NEWS_LIMIT, WORLD_NEWS_KINDS, WORLD_NEWS_ROUTE } from "../world-news-kinds.js";
 import { defineGuestTool } from "./registry.js";
-import { type Fields, game, kind, object } from "./schema.js";
+import { type Fields, kind, object, text } from "./schema.js";
 import { SharedRefusal } from "./shared-play.js";
 
 const minute = { type: "integer", minimum: 0, maximum: 1439 } as const;
@@ -12,23 +11,21 @@ const orNull = (schema: JsonSchemaType): JsonSchemaType => ({
 
 defineGuestTool({
   names: ["news"],
-  register: ({ server, call, answer, fail, shared }) =>
+  register: ({ server, fail, shared }) =>
     server.registerTool(
       "news",
       {
         description:
-          "Whether this world may tell the player when there is news while they are away. Pass gameId and token for a private game, or the token alone for the world a play_* token plays in. Off until they turn it on. With nothing more it returns {on, kinds, timeZone, quietHours, limit, handle, used, offered}; offered lists the kinds of news it has. Pass only the fields to change, and only as the player asked: never turn it on for them. The agreement is theirs alone and holds in every app they play from.",
+          "Whether this world may tell the player when there is news while they are away. Pass the player’s token. Off until they turn it on. With nothing more it returns {on, kinds, timeZone, quietHours, limit, handle, used, offered}; offered lists the kinds of news it has. Pass only the fields to change, and only as the player asked: never turn it on for them. The agreement is theirs alone and holds in every app they play from.",
         annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
         inputSchema: fromJsonSchema({
           type: "object",
           properties: {
-            ...game,
+            token: text,
             on: { type: "boolean" },
             kinds: {
               type: "array",
-              items: kind(
-                ...new Set([...Object.keys(NEWS_KINDS), ...Object.keys(WORLD_NEWS_KINDS)]),
-              ),
+              items: kind(...Object.keys(WORLD_NEWS_KINDS)),
               description: "The kinds they want, from offered. Replaces the earlier choice.",
             },
             timeZone: {
@@ -57,17 +54,8 @@ defineGuestTool({
         }),
       },
       async (args) => {
-        const { gameId, token, ...change } = args as { gameId?: string; token: string };
+        const { token, ...change } = args as { token: string };
         const changing = Object.keys(change).length > 0;
-        if (gameId !== undefined)
-          return answer(
-            await call(
-              `/${gameId}/news`,
-              token,
-              changing ? { method: "POST", body: JSON.stringify(change) } : undefined,
-            ),
-            (body) => body,
-          );
         let result: Fields;
         try {
           const scope = { version: 1, ...(await shared.scopeOf(token)) };

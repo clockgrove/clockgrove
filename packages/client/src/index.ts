@@ -26,8 +26,6 @@ export { type HearingRequest, memoryRequest, reviewRequest } from "./media-radio
 export { RETURN_AFTER_MS, SoundVisits } from "./media-sounds.js";
 export * from "./picture-alt.js";
 export * from "./picture-view.js";
-export * from "./private-game-turn.js";
-export * from "./private-games.js";
 export * from "./reruns.js";
 export { applyScenePatch, livingSceneOf, sameSceneScope } from "./scene-patch.js";
 export {
@@ -52,15 +50,15 @@ export {
   decodeHeardSound,
   decodeMixDistance,
   decodePerformed,
-  decodePrivateGameLight,
   decodeRefereeRuling,
   decodeTurnAnswer,
+  decodeTurnLight,
   decodeTurnPerson,
   decodeTurnSpeech,
   type HeardSound,
-  type PrivateGameLight,
   type RefereeRuling,
   type TurnAnswer,
+  type TurnLight,
   type TurnPerson,
   type TurnSpeech,
 } from "./turn-answer.js";

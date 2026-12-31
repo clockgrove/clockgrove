@@ -306,7 +306,7 @@ export function buildView(
     return ({ id }: { id: string }) => ids.has(id);
   };
   const not = (test: (entry: { id: string }) => boolean) => (entry: { id: string }) => !test(entry);
-  // In the dark every place is named alike, so a private game's count of moves decides.
+  // In the dark every place is named alike, so the player's count of moves decides.
   const moved =
     last.moves !== undefined && current.moves !== undefined
       ? last.moves !== current.moves

@@ -100,7 +100,7 @@ export async function planOwnerReplacement(
 
 /**
  * The request's own world and space by their names, so that an owner that never measured itself can
- * be replaced too; an actor or a private game of the timeline by its record. Another space's owner is not found: it is
+ * be replaced too; an actor of the timeline by its record. Another space's owner is not found: it is
  * replaced by a request in that space, whose operator its own grants decide.
  */
 async function replaceableKind(
@@ -111,5 +111,5 @@ async function replaceableKind(
   if (route === (await runtimeRouteName("world", scope))) return "world";
   if (route === (await runtimeRouteName("space", scope))) return "space";
   const kind = (await ports.recorded(route))?.kind;
-  return kind === "actor-agent" || kind === "private-game" ? kind : undefined;
+  return kind === "actor-agent" ? kind : undefined;
 }

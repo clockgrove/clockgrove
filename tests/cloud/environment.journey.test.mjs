@@ -26,9 +26,9 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { mintTestOwnerToken } from "../../apps/runtime/local/hosted-fixture.ts";
 import {
+  guestDefinition,
   localWorldBirth,
   localWorldSource,
-  privateGameDefinition,
   worldScope,
 } from "../../apps/runtime/local/world-pack.ts";
 import { guestWorldProbe } from "../../apps/runtime/test/guest-world-probe.ts";
@@ -119,22 +119,21 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
   });
 
   // Guest credentials need both the visitor policy and the issuer binding.
-  const guestDefinition = async () => {
+  const deployedGuests = async () => {
     const { wrangler } = await readWorldEnvironment(world, target);
     const bound = (wrangler.durable_objects?.bindings ?? []).some(
-      ({ name }) => name === "PRIVATE_GAME_DO",
+      ({ name }) => name === "GUEST_DO",
     );
-    return bound ? privateGameDefinition(await localWorldSource(world.directory)) : undefined;
+    return bound ? guestDefinition(await localWorldSource(world.directory)) : undefined;
   };
 
   // Before any token: a credential that is no token. A runtime that trusts an issuer reads it and
-  // refuses it as `malformed-token`; private games are their guests' issuer. One that trusts no
+  // refuses it as `malformed-token`; the world issues guest credentials. One that trusts no
   // issuer answers `unknown-issuer` to everything. Where an issuer is declared, that answer means
   // its `identity_configuration_unavailable` record in Workers Logs names the cause.
   it("has the identity configuration its world declares: a credential that is no token is refused", async () => {
     const trustsNobody =
-      config?.authentication.trustedIssuers?.length === 0 &&
-      (await guestDefinition()) === undefined;
+      config?.authentication.trustedIssuers?.length === 0 && (await deployedGuests()) === undefined;
     const response = await fetch(new URL("/v1/runtime/world-directory", origin), {
       method: "POST",
       headers: { authorization: "Bearer not-a-token", "content-type": "application/json" },
@@ -154,7 +153,7 @@ describe.runIf(!zeroResource(target))(`deployed ${target} runtime`, () => {
   });
 
   it("plays, resumes and gives up a guest private world or verifies disabled private entry", async () => {
-    const guests = await guestDefinition();
+    const guests = await deployedGuests();
     const policy = guests?.definition.policy;
     if (world.id === "clockgrove.test-world") expect(policy?.privateGuests).toBe(true);
     await guestWorldProbe(origin, policy, {

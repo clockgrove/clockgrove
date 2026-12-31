@@ -9,7 +9,7 @@ import {
   registerAppResource,
 } from "@modelcontextprotocol/ext-apps/server";
 import type { ServerExtension } from "@modelcontextprotocol/server";
-import type { PrivateGameBucket } from "./hosted-private-games.js";
+import type { GuestBucket } from "./living-guests.js";
 
 /** One entry of `MCP_APPS`, as `scripts/ci/mcp-apps-deploy.mjs` writes it. */
 interface McpApp {
@@ -31,7 +31,7 @@ const mcpAppKey = (digest: string) => `mcp-apps/${digest}.html`;
 /** The official MCP Apps extension over the apps `setting` lists; undefined when it lists none. */
 export function mcpApps(
   setting: string | undefined,
-  bucket: PrivateGameBucket | undefined,
+  bucket: GuestBucket | undefined,
 ): ServerExtension | undefined {
   if (!setting) return undefined;
   const apps = JSON.parse(setting) as readonly McpApp[];

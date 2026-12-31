@@ -23,7 +23,6 @@ import {
 import { checkFaultMatrix } from "./check-fault-matrix.mjs";
 import { checkFeatureModules } from "./check-feature-modules.mjs";
 import { checkGameSubjects } from "./check-game-subjects.mjs";
-import { checkPrivateGameEngine } from "./check-private-game-engine.mjs";
 import { checkRouteGroups } from "./check-route-groups.mjs";
 import { checkRuntimeClock } from "./check-runtime-clock.mjs";
 import { checkTestFileLimit } from "./check-test-file-limit.mjs";
@@ -1343,7 +1342,6 @@ const checks = {
     await checkVisitorFamilies(repositoryRoot);
     await checkFeatureModules(repositoryRoot);
     await checkRouteGroups(repositoryRoot);
-    await checkPrivateGameEngine(repositoryRoot);
     await assertCloudflareBoundaries();
     await assertPostgresBoundaries();
     await assertAuthenticationBoundaries();

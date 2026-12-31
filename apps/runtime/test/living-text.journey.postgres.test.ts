@@ -36,10 +36,6 @@ it("wins the text guide through private play", async ({ onTestFinished }) => {
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(fixture, worker, pack, join(work, "games"));
     await serve("provision", async (_world, call) => {
-      expect(await call("start_game")).toMatchObject({
-        error: true,
-        value: { error: "living-only" },
-      });
       const start = await call("play_start", { entry: "one" });
       expect(start).toMatchObject({
         error: false,

@@ -117,7 +117,7 @@ for (const scenario of ["local", "deployed", "sleep", "private"]) {
         const running = runLocalWorld(
           {
             pack: join(work, "lighthouse"),
-            privateGameDirectory: join(work, "state"),
+            guestDirectory: join(work, "state"),
             port: 0,
             sessionMs: 60_000,
             workerScript,

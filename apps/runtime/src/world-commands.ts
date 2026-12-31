@@ -2190,7 +2190,7 @@ export class PostgreSqlCommandOwner {
         input.scope.worldId,
         input.scope.timelineId,
         roots,
-        "preview-boundary:" + sha256Hex(canonicalBytes(input.command.commandId)) + ":%",
+        `preview-boundary:${sha256Hex(canonicalBytes(input.command.commandId))}:%`,
       ],
     );
     return (result.rows[0] as { count: number }).count;
@@ -4138,8 +4138,7 @@ export class PostgreSqlCommandOwner {
   }
   /**
    * Asks the space's mode and budgets, and finds its hook, before a call outside any turn: the
-   * personal-details judge's, or a private game's character's (`private_character`) or referee's
-   * (`private_referee`).
+   * personal-details judge's or referee's.
    */
   async personalDetailsAdmission(
     authorization: RuntimeAuthorizationContext,

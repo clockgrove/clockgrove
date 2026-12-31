@@ -235,7 +235,7 @@ export async function lighthouseWorld(
         port: 0,
         seed: effects ? "portable-lamp" : undefined,
         sessionMs: 5 * 60_000,
-        privateGameDirectory: games,
+        guestDirectory: games,
         ...(onGuestFixture && { onGuestFixture }),
         ...(testOwner && { testOwner }),
         onRuntimeLog: (line) => logged.push(line),

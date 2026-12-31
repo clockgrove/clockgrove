@@ -51,11 +51,6 @@ const refusal = (category: string) => ({
   category,
   reason: expect.any(String),
 });
-const note = (words: string) =>
-  Buffer.from(JSON.stringify({ tool: "act", app: "text", version: "1", words })).toString(
-    "base64url",
-  );
-
 async function filesUnder(directory: string): Promise<{ path: string; bytes: Buffer }[]> {
   const files: { path: string; bytes: Buffer }[] = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
@@ -175,34 +170,6 @@ it("refuses card numbers, bank accounts, keys and API keys on every visitor door
       ),
     });
   expect(await say(`My card is ${card}.`)).toEqual({ status: 422, body: refusal("payment-card") });
-
-  // Game-only fields are screened before lookup, even without a game to read or act in.
-  const game = "/v1/private-games/absent";
-  const act = (action: object, headers: Record<string, string> = {}) =>
-    send(`${game}/act`, {
-      method: "POST",
-      headers: bearer(world.player.credential, headers),
-      body: JSON.stringify(action),
-    });
-  const privateHttp = [
-    [await act({ kind: "say", text: `My card is ${card}.` }), "payment-card"],
-    [
-      await act({ kind: "talk", characterId: "beacon.desk", topic: `Pay ${iban.join(" ")}` }),
-      "bank-account",
-    ],
-    [await act({ kind: "referee", action: `Write ${aws} on the desk.` }), "api-key"],
-    [await act({ kind: "wait" }, { "Clockgrove-Call": note(privateKey) }), "private-key"],
-    [
-      await send(`${game}/way-back?place=${encodeURIComponent(cardDigits.join("-"))}`, {
-        headers: bearer(world.player.credential),
-      }),
-      "payment-card",
-    ],
-  ] as const;
-  for (const [response, category] of privateHttp) {
-    expect(response).toEqual({ status: 422, body: refusal(category) });
-  }
-  expect(await snapshot()).toEqual(before);
 
   const attempt = await tool("play_act", { token, words: `Carve ${github} into the desk.` });
   const speak = await tool("play_act", {

@@ -1,7 +1,7 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
 // test-seconds: 17
-// test-claim: A signed-in player resumes private games and reads the same journal and personal
+// test-claim: A signed-in player reads the same journal and personal
 //   cursor after a deploy upgrades a populated database.
 import { randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -25,7 +25,6 @@ import {
   type LocalWorldReady,
   runLocalWorld,
 } from "../local/world.js";
-import { call } from "./private-game-http.js";
 
 database.needsOwnDatabaseServer("installs a released schema and enables the deploy migrator login");
 
@@ -43,20 +42,14 @@ async function post(
   return JSON.parse(await response.text());
 }
 
-async function snapshot(world: LocalWorldReady, ids: string[]) {
-  const games = [];
-  for (const id of ids) {
-    const read = (suffix: string) => call(world.origin, `/${id}${suffix}`, world.player.credential);
-    games.push({ current: await read(""), journal: await read("/journal") });
-  }
+async function snapshot(world: LocalWorldReady) {
   return {
-    games,
     feed: (await post(world, "world-status")).feed,
     summary: await post(world, "away-summary"),
   };
 }
 
-it("preserves signed-in games, journal entries and the player's read cursor across a deploy upgrade", async ({
+it("preserves journal entries and the player's read cursor across a deploy upgrade", async ({
   onTestFinished,
 }) => {
   const directory = await mkdtemp(path.join(tmpdir(), "upgrade-world-"));
@@ -75,7 +68,7 @@ it("preserves signed-in games, journal entries and the player's read cursor acro
         database: { fixture, mode },
         workerScript,
         pack,
-        privateGameDirectory: path.join(directory, "games"),
+        guestDirectory: path.join(directory, "games"),
         port: 0,
         sessionMs: 5 * 60_000,
       },
@@ -99,11 +92,7 @@ it("preserves signed-in games, journal entries and the player's read cursor acro
   };
   const provision = (fixture: LocalDatabaseFixture) =>
     serve(fixture, "provision", async (world) => {
-      const { scope, origin, player } = world;
-      const start = async () => (await call(origin, "", player.credential, {})).answer.gameId;
-      const ids = [await start(), await start()];
-      expect(ids[0]).not.toBe(ids[1]);
-      await call(origin, `/${ids[0]}/act`, player.credential, { kind: "move", exit: "north" });
+      const { scope, player } = world;
       const commandId = "upgrade-rain";
       const result = await post(world, "commands", {
         schemaVersion: 1,
@@ -133,14 +122,12 @@ it("preserves signed-in games, journal entries and the player's read cursor acro
       const readThroughEventId = `${commandId}:event:2`;
       expect((await post(world, "away-summary")).readThroughEventId).toBe(readThroughEventId);
       await post(world, "away-summary/read", { version: 1, ...scope, readThroughEventId });
-      const before = await snapshot(world, ids);
+      const before = await snapshot(world);
       expect(before.summary.items).toEqual([]);
       expect(before.feed).toMatchObject([
         { sourceEventIds: [readThroughEventId], text: "It is raining." },
       ]);
-      expect(before.games[0]?.journal.journal.length).toBeGreaterThan(1);
-      expect(before.games[0]?.current.turn).toBe(1);
-      return { ids, before };
+      return { before };
     });
   const { stamp: current, upgrades } = await database.schemaBaseline();
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
@@ -160,7 +147,7 @@ it("preserves signed-in games, journal entries and the player's read cursor acro
     const renamed = changes(/^ALTER TABLE (clockgrove\w*)\.(\w+) RENAME TO (\w+);/gmu);
     // This Worker cannot play without a table that its own upgrade adds. The world is then played on
     // this checkout's schema, and every row the older schema has a table for is copied into it.
-    const { ids, before } = await (added.length === 0
+    const { before } = await (added.length === 0
       ? provision(fixture)
       : database.withDisposableDatabase(async (played: LocalDatabaseFixture) => {
           await database.applyMigrations(played.tools, played.environment);
@@ -261,6 +248,6 @@ it("preserves signed-in games, journal entries and the player's read cursor acro
     expect(await query("SELECT name FROM clockgrove_release.named_upgrades ORDER BY name")).toBe(
       upgrades.map(([name]: [string]) => name).join("\n"),
     );
-    expect(await serve(fixture, "resume", (world) => snapshot(world, ids))).toEqual(before);
+    expect(await serve(fixture, "resume", (world) => snapshot(world))).toEqual(before);
   });
 });

@@ -1,5 +1,3 @@
-// The personal-details judge's model call, apart from the door so the private-games handler,
-// which the world toolchain also compiles, takes no model gateway with the door.
 import type { PersonalDetailsPolicy, ShadowDecider } from "@clockgrove/application";
 import {
   AiSdkDecisionAdapter,

@@ -1,6 +1,6 @@
-// The tools that play any world (issue 2187): a town, a private world and a game in either. Each does
-// its work with the code of the shared tools before it, and says in every answer how time moves in
-// the world and what the player may do there. The older tools go with the old private-game engine.
+// The tools that play any world (issue 2187): a town, a private world and a game in either. Each
+// says in every answer how time moves in
+// the world and what the player may do there.
 import type { LivingInputs } from "@clockgrove/contracts/client";
 import { PLAYER_NAME_LIMIT, playerNameSchema } from "@clockgrove/domain";
 import type { deletionReceipt } from "../player-history.js";

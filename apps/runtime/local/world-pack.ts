@@ -6,11 +6,7 @@ import { readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { encodeCanonicalNode } from "@clockgrove/contracts";
 import { initializeNamedRandomStreams, sha256Hex } from "@clockgrove/kernel";
-import {
-  createSimulatorPackPorts,
-  type PrivateGameDefinition,
-  previewSeedProjection,
-} from "@clockgrove/simulator";
+import { createSimulatorPackPorts, previewSeedProjection } from "@clockgrove/simulator";
 import {
   buildWorldPack,
   decodeResource,
@@ -150,21 +146,33 @@ export async function localWorldBirth(source: PackSource) {
 type WorldBirth = Awaited<ReturnType<typeof localWorldBirth>>["birth"];
 
 /**
- * The bytes a private game definition is published and verified as: the JSON of its canonical node,
+ * The bytes a guest definition is published and verified as: the JSON of its canonical node,
  * since its genesis state holds bigints. `decodeCanonicalNode(JSON.parse(text))` reads it back.
  */
-export const serializePrivateGameDefinition = (definition: PrivateGameDefinition): Uint8Array =>
+export const serializeGuestDefinition = (definition: unknown): Uint8Array =>
   new TextEncoder().encode(JSON.stringify(encodeCanonicalNode(definition)));
 
 /**
- * The private game a pack's visitor policy defines, over its genesis state, and the sha256 hex of
+ * The visitor policy, over its genesis state, and the sha256 hex of
  * its serialized bytes; undefined when the pack declares no visitor policy. `birth` is the
  * source's genesis birth when the caller has already seeded it.
  */
-export async function privateGameDefinition(
+export async function guestDefinition(
   source: PackSource,
   birth?: WorldBirth,
-): Promise<{ readonly definition: PrivateGameDefinition; readonly digest: string } | undefined> {
+): Promise<
+  | {
+      definition: {
+        state: WorldBirth["state"];
+        policy: ReturnType<typeof parseVisitorPolicy> & {
+          sharedFeatures: readonly string[];
+          spaceDefinitions: readonly { id: string }[];
+        };
+      };
+      digest: string;
+    }
+  | undefined
+> {
   const seeded = birth ?? (await localWorldBirth(source)).birth;
   for (const resource of seeded.resources) {
     if (resource.kind !== "policies") continue;
@@ -182,10 +190,8 @@ export async function privateGameDefinition(
     );
     if (!validated.ok) throw new WorldRefusal(`the pack is invalid: ${validated.error.code}`);
     const parsed = parseVisitorPolicy(policy);
-    const definition: PrivateGameDefinition & { policy: { sharedFeatures: readonly string[] } } = {
+    const definition = {
       state: seeded.state,
-      // Only a game with holdings deals from the recorded state, so only its digest names it.
-      ...(parsed.game?.holdings && { randomState: seeded.randomState }),
       policy: {
         ...parsed,
         sharedFeatures: sharedFeatures(
@@ -201,7 +207,7 @@ export async function privateGameDefinition(
           : {}),
       },
     };
-    return { definition, digest: sha256Hex(serializePrivateGameDefinition(definition)) };
+    return { definition, digest: sha256Hex(serializeGuestDefinition(definition)) };
   }
   return undefined;
 }

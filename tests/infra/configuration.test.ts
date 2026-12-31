@@ -30,9 +30,9 @@ import {
   demoGatewayKey,
   deploymentBounds,
   failedDeploymentStatus,
+  guestVariables,
   mcpFixtureWorker,
   modelGatewaySecrets,
-  privateGameVariables,
   providerMessage,
   provisionOptions,
   publishWorker,
@@ -283,22 +283,22 @@ it("publishes the personal-details setting always and clears a removed judge", a
   });
 });
 
-it("always writes the private game definition, empty when the pack declares no visitor policy", () => {
+it("always writes the guest definition, empty when the pack declares no visitor policy", () => {
   const digest = "a".repeat(64);
-  expect(privateGameVariables({ OTHER: "kept" }, digest)).toEqual({
+  expect(guestVariables({ OTHER: "kept" }, digest)).toEqual({
     OTHER: "kept",
-    PRIVATE_GAME_DEFINITION: digest,
+    GUEST_DEFINITION: digest,
   });
   // A world file with keep_vars: true keeps any var the deploy leaves out, so an earlier digest is
   // overwritten rather than omitted.
-  expect(privateGameVariables({ PRIVATE_GAME_DEFINITION: digest }, undefined)).toEqual({
-    PRIVATE_GAME_DEFINITION: "",
+  expect(guestVariables({ GUEST_DEFINITION: digest }, undefined)).toEqual({
+    GUEST_DEFINITION: "",
   });
 });
 
-it("refuses a pack that lets guests into its shared space when the Worker binds no private games", () => {
-  const bound = { durable_objects: { bindings: [{ name: "PRIVATE_GAME_DO" }] } };
-  expect(() => assertSharedGuestsServed(true, {})).toThrow(/sharedGuests.*PRIVATE_GAME_DO/u);
+it("refuses a pack that lets guests into its shared space when the Worker binds no guest play", () => {
+  const bound = { durable_objects: { bindings: [{ name: "GUEST_DO" }] } };
+  expect(() => assertSharedGuestsServed(true, {})).toThrow(/sharedGuests.*GUEST_DO/u);
   expect(() => assertSharedGuestsServed(true, bound)).not.toThrow();
   expect(() => assertSharedGuestsServed(false, {})).not.toThrow();
 });
@@ -528,7 +528,7 @@ describe("infrastructure validator", () => {
         authentication: { ...base.authentication, trustedIssuers: [{ ...issuer, callerKind }] },
       }).success;
     expect([kind("service"), kind("system")]).toEqual([true, false]);
-    // The world's private-game guest issuer takes its name; no trusted issuer may.
+    // The world's guest issuer takes its name; no trusted issuer may.
     expect(() =>
       fixtureSchema.parse({
         ...base,
@@ -537,7 +537,7 @@ describe("infrastructure validator", () => {
           trustedIssuers: [{ ...issuer, issuer: `https://${base.domains.runtime}/private-games` }],
         },
       }),
-    ).toThrow(/private-game guest issuer/u);
+    ).toThrow(/guest issuer/u);
     // The test owner's issuer must be a shared-key issuer the world trusts.
     const owner = (trustedIssuers: unknown[]) =>
       fixtureSchema.safeParse({
@@ -612,16 +612,20 @@ describe("infrastructure validator", () => {
     const stagedManifest = await readJson(root, hosted("staging"));
     const checkStaged = () => verifyWrangler(staged, stagedManifest, surface, root, stagedFile);
     expect(staged.compatibility_flags).toEqual(["nodejs_compat", "global_fetch_strictly_public"]);
-    // The optional private-game object comes last, after the staged owner's; without it the file
+    // The optional guest object comes last, after the staged owner's; without it the file
     // still passes.
     expect(staged.durable_objects.bindings.at(-1)).toEqual({
-      name: "PRIVATE_GAME_DO",
-      class_name: "PrivateGameDO",
+      name: "GUEST_DO",
+      class_name: "GuestDO",
     });
-    expect(staged.migrations.at(-1)).toEqual({ tag: "v3", new_sqlite_classes: ["PrivateGameDO"] });
+    expect(staged.migrations.at(-1)).toEqual({
+      tag: "v4",
+      renamed_classes: [{ from: "PrivateGameDO", to: "GuestDO" }],
+    });
+    expect(staged.migrations.at(-2)).toEqual({ tag: "v3", new_sqlite_classes: ["PrivateGameDO"] });
     expect(checkStaged).not.toThrow();
     staged.durable_objects.bindings.pop();
-    staged.migrations.pop();
+    staged.migrations.splice(-2);
     expect(staged.durable_objects.bindings.at(-1)).toEqual({
       name: "MCP_OPERATOR_DO",
       class_name: "McpOperatorDO",

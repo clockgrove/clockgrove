@@ -1,23 +1,13 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
 // test-seconds: 14.2
-// test-claim: A guest's keyed act and shared say and attempt repeated, concurrently or after a
+// test-claim: A guest's keyed say and attempt repeated, concurrently or after a
 //   restart, answer as the first did with the world acting and the referee consulted once, and the
 //   key with another action is refused as reused; one shared keyed call runs at a time, a forced
 //   overlapping repeat waiting for its answer, a paused refusal kept, a lost holder taken over,
 //   and a move the world outran sent anew
 import { expect, it } from "vitest";
-import {
-  gold,
-  guestWorlds,
-  line,
-  mark,
-  moveNorth,
-  pair,
-  poster,
-  privateOnce,
-  sharedOnce,
-} from "./guest-shared-world.js";
+import { guestWorlds, line, mark, poster, sharedOnce } from "./guest-shared-world.js";
 
 const reused = {
   ok: false,
@@ -25,73 +15,6 @@ const reused = {
   error: "key-reused",
   reason: "This key was already used for a different action; send a new key for a new action.",
 };
-// In a private game, no act fits: a plain answer, and no turn spent.
-const noAct = {
-  code: "no-effect",
-  reason: "Nothing you can do here matches that. Try one of the actions look lists.",
-};
-
-it("answers a private game's keyed act once, across concurrent repeats and a restart, and refuses its key for another action", {
-  timeout: 240_000,
-}, async ({ onTestFinished }) => {
-  const start = await guestWorlds(onTestFinished);
-  const first = await start("keys", true);
-  const { gameId, token } = (await first.call("start_game")).value;
-  const act = (call: typeof first.call, action: Record<string, string>, key?: string) =>
-    call("act", { gameId, token, action, ...(key !== undefined && { key }) });
-  const recap = (call: typeof first.call) => call("recap", { gameId, token });
-
-  // Answers given before the game acts bind the key too: a read, an unknown id, an invalid action.
-  const examine = { kind: "examine", objectId: "beacon.desk" };
-  const looked = await act(first.call, examine, "desk-1");
-  expect(looked.error).toBeFalsy();
-  const missing = { kind: "pickup", objectId: "beacon.nothing" };
-  const unknown = await act(first.call, missing, "nothing-1");
-  expect(unknown).toMatchObject({ error: true, value: { error: "unknown-id" } });
-  expect(await act(first.call, missing, "nothing-1")).toEqual(unknown);
-  const long = { kind: "attempt", text: "x".repeat(513) };
-  const invalid = await act(first.call, long, "long-1");
-  expect(invalid).toMatchObject({ error: true });
-  expect(await act(first.call, long, "long-1")).toEqual(invalid);
-  const opening = (await recap(first.call)).value;
-  for (const used of ["nothing-1", "long-1"])
-    expect(await act(first.call, { kind: "wait" }, used)).toMatchObject({
-      error: true,
-      value: reused,
-    });
-  expect((await recap(first.call)).value).toEqual(opening);
-
-  const attempt = { kind: "attempt", text: privateOnce };
-  const [one, two] = await Promise.all([
-    act(first.call, attempt, "notch"),
-    act(first.call, attempt, "notch"),
-  ]);
-  expect(two).toEqual(one);
-  expect(one.structured).toMatchObject({ turn: 1, ruling: { ...mark, ...pair } });
-  const unkeyed = await act(first.call, attempt);
-  expect(unkeyed.structured).toMatchObject({ turn: 1, refusal: noAct });
-
-  const golden = { kind: "attempt", text: gold };
-  const ruled = await act(first.call, golden, "gold-1");
-  expect(ruled.structured).toMatchObject({ turn: 1 });
-  const settled = (await recap(first.call)).value;
-  await first.close();
-  const second = await start("keys", true);
-  expect(await act(second.call, golden, "gold-1")).toEqual(ruled);
-  expect((await recap(second.call)).value).toEqual(settled);
-
-  const moved = await act(second.call, moveNorth, "north-1");
-  expect(moved.structured).toMatchObject({ turn: 2 });
-  const after = (await recap(second.call)).value;
-  const again = await act(second.call, moveNorth, "north-1");
-  expect(again).toEqual(moved);
-  expect((await recap(second.call)).value).toEqual(after);
-  const other = await act(second.call, { kind: "wait" }, "north-1");
-  expect(other).toMatchObject({ error: true, value: reused });
-  expect((await recap(second.call)).value).toEqual(after);
-  expect(await act(second.call, examine, "desk-1")).toEqual(looked);
-});
-
 it("answers a shared guest's keyed say and attempt once, heard once, and refuses its key for another action", {
   timeout: 120_000,
 }, async ({ onTestFinished }) => {
@@ -167,7 +90,7 @@ it("runs one shared keyed call at a time: an overlapping repeat waits for its an
       gate.reached.resolve();
       await held;
     },
-    privateGameNow: () => Date.now() + skew,
+    guestNow: () => Date.now() + skew,
   });
   const [a, b, c] = [
     (await call("play_join")).value,

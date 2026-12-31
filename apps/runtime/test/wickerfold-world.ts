@@ -99,7 +99,7 @@ export function serving(
   fixture: LocalDatabaseFixture,
   workerScript: Promise<string>,
   pack: string,
-  privateGameDirectory: string,
+  guestDirectory: string,
   /** The loopback model gateway of a test that stubs the model; without one, models are off. */
   gatewayOrigin?: string,
   refereeScript: NonNullable<Parameters<typeof runLocalWorld>[0]["refereeScript"]> = {},
@@ -127,7 +127,7 @@ export function serving(
         database: { ...options, fixture, mode },
         workerScript,
         pack,
-        privateGameDirectory,
+        guestDirectory,
         refereeScript,
         reuseSessions: true,
         port: 0,

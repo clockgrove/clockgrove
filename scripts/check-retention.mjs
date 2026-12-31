@@ -126,7 +126,7 @@ export async function checkRetention(root) {
     if (typeof registry[table] !== "string" || registry[table].trim() === "")
       problems.push(`${table} is append-only but has no retention statement in db/retention.json`);
   const stores = await Promise.all(
-    ["guest-actions.ts", "living-guests.ts", "private-game-store.ts"].map((file) =>
+    ["guest-actions.ts", "living-guests.ts"].map((file) =>
       readFile(path.join(root, "apps/runtime/src", file), "utf8"),
     ),
   );

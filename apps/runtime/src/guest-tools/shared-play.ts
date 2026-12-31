@@ -125,7 +125,7 @@ export function sharedScope(value: unknown): Fields {
   return { tenantId, worldId, timelineId, spaceId };
 }
 
-/** A shared refusal for a world that does not let guests in: no private games, or no opt-in. */
+/** A shared refusal for a world that does not let guests in: no issuer, or no opt-in. */
 export const NOT_SHARED = {
   ok: false,
   status: 403,
@@ -250,7 +250,7 @@ export interface SharedGuest {
 }
 
 /**
- * Shared play: the guest token is the private-game guest identity of a world that lets guests into
+ * Shared play: the guest token is the guest identity of a world that lets guests into
  * its shared space, and every move is the runtime's own visitor command for that identity. Each
  * call is charged to the guest's own MCP budgets (`charge`, `bodyBytes` of this exchange).
  */

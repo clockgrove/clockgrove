@@ -83,9 +83,8 @@ export async function worldCloudCheck(world, environment) {
       modelMonthlyUsd: budgets.modelMonthlyUsd,
     },
     // Served only where the Wrangler file binds the private-game Durable Object.
-    privateGames: {
-      binding:
-        "PRIVATE_GAME_DO" in optionalDurableObjects(wrangler, manifest) ? "PRIVATE_GAME_DO" : null,
+    guests: {
+      binding: "GUEST_DO" in optionalDurableObjects(wrangler, manifest) ? "GUEST_DO" : null,
     },
   };
 }

@@ -1,5 +1,4 @@
-// What a visitor's senses give in a private game and in the shared space alike. It imports neither
-// client, so both can build their decoders from it whichever of them loads first.
+// Senses shared by turn and look decoders.
 import {
   ContractDecodeError,
   integer,
@@ -8,7 +7,7 @@ import {
 } from "@clockgrove/contracts/client";
 import { choice, fieldsAt, list, yes } from "./decode.js";
 
-const fields = fieldsAt("privateGame");
+const fields = fieldsAt("turn");
 
 export function positiveInteger(value: unknown, path: string) {
   const n = nonNegativeInteger(value, path);
@@ -34,10 +33,10 @@ export const decodeVisibleFacts = list(
 );
 
 const light = choice("daylight", "lantern", "dark");
-export function decodePrivateGameLight(value: unknown, path = "light") {
+export function decodeTurnLight(value: unknown, path = "light") {
   return light(value, path);
 }
-export type PrivateGameLight = ReturnType<typeof decodePrivateGameLight>;
+export type TurnLight = ReturnType<typeof decodeTurnLight>;
 
 export const decodeTurnPerson = fields(
   { id: string, name: string, kind: choice("visitor", "inhabitant") },

@@ -43,7 +43,7 @@ it("gives the author's picture or sound with its words to whoever viewed or play
         pack,
         port: 0,
         sessionMs: 5 * 60_000,
-        privateGameDirectory: games,
+        guestDirectory: games,
         onRuntimeLog: () => {},
         playerMedia: {
           settings: { providers: { judge: {} }, limitMicrousd: 1, allowanceMicrousd: 1 },

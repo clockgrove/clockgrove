@@ -65,7 +65,7 @@ it("leaves later speech for the next act after takeover of a wait or talk", asyn
   const { call, state } = await (await guestWorlds(onTestFinished))("takeover", true, undefined, {
     tellDeeds: true,
     refereeScript: { [words]: { kind: "act", act: { kind: "say" } } },
-    privateGameNow: () => Date.now() + skew,
+    guestNow: () => Date.now() + skew,
     onGuestAction(step, key) {
       if (key === "speech" ? step !== "bytes" || ++saves !== 2 : step !== "claim") return;
       const held = pause;

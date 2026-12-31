@@ -62,14 +62,12 @@ import {
   decodeQueueEnvelope,
   type PrincipalId,
   type QueueEnvelope,
-  type RunInspectRequest,
-  type RunWalk,
   type SpaceId,
 } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import { isBuiltInKind } from "@clockgrove/domain";
 import { sha256Hex, visitorsOf } from "@clockgrove/kernel";
-import type { DecisionAdapter, RouteAdapter } from "@clockgrove/model-gateway";
+import type { DecisionAdapter } from "@clockgrove/model-gateway";
 import {
   AiSdkEmbeddingAdapter,
   AiSdkTranscriptionAdapter,
@@ -95,9 +93,7 @@ import {
   freshTraceId,
   hintHistory,
   ingestionArtifactStore,
-  type OwnerMeasurement,
   openedMedia,
-  type PlacedOwner,
   type PlacedOwnerKind,
   PostgreSqlActivations,
   PostgreSqlActorMutes,
@@ -142,7 +138,6 @@ import {
   withClientTransaction,
   withTrace,
 } from "@clockgrove/persistence";
-import type { PrivateGameDefinition } from "@clockgrove/simulator";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import type { ActivationOwners } from "./activation-routes.js";
 import { PostgreSqlActorHouseholdInspector } from "./actor-household.js";
@@ -164,8 +159,7 @@ import {
   type CanonicalRuntimeStateSource,
   PostgreSqlCanonicalRuntimeStateSource,
 } from "./canonical-state.js";
-import { hostedCharacterTalk } from "./character-talk.js";
-import { now, nowDate, toPlatform } from "./clock.js";
+import { now, nowDate } from "./clock.js";
 import type { ActorAgentDO, DurableObjectState, SpaceDO, WorldDO } from "./cloudflare-adapters.js";
 import {
   consoleRuntimeLogger,
@@ -183,7 +177,6 @@ import { connectionTicketCaller } from "./connection-tickets.js";
 import type { ConsolidationConnection, ConsolidationWorkflowBinding } from "./consolidation.js";
 import type { ConversationStores, TurnOwners } from "./conversations.js";
 import { clientOrigins, withCors } from "./cors.js";
-import type { TalkUsage } from "./cost-totals.js";
 import { databaseRoundTrip } from "./database-distance.js";
 import { PostgreSqlDecisionCognitionInspector } from "./decision-cognition.js";
 import type { UtilityDriver } from "./decision-shadow.js";
@@ -200,22 +193,16 @@ import {
   runSourceGraphExtraction,
 } from "./graph-extraction.js";
 import { PostgreSqlGraphInspector } from "./graph-inspector.js";
-import type { GuestActions, VisitorSql } from "./guest-actions.js";
+import type { VisitorSql } from "./guest-actions.js";
 import { withGuestCitations } from "./guest-citations.js";
 import { handleGuestMcpRequest, PROGRAM_HEADER } from "./guest-mcp.js";
 import { readGuestPerceptions, readVisitorPage } from "./guest-perceptions.js";
-import {
-  type GuestEnvironment,
-  guestIssuerPort,
-  isGuestRoute,
-  verifiedPrivateWorld,
-} from "./guest-shared.js";
+import { type GuestEnvironment, guestIssuerPort, verifiedPrivateWorld } from "./guest-shared.js";
 import { readPlainLine } from "./guest-talk.js";
 import type { SharedGuest } from "./guest-tools/shared-play.js";
 import { heldWordsId } from "./held-words.js";
-import { GUEST_OWNER, hostedGuests, isVisitorRoute, serveVisitors } from "./hosted-guests.js";
+import { hostedGuests, isVisitorRoute, serveVisitors } from "./hosted-guests.js";
 import { createHostedMcpNetwork, isHostedMcpNetwork } from "./hosted-mcp.js";
-import { type PrivateGameBucket, PrivateGameHost } from "./hosted-private-games.js";
 import {
   HyperdrivePostgreSqlClient,
   withHyperdrivePostgreSqlClient,
@@ -224,13 +211,13 @@ import { ingestionDeletionPort, ingestionPort } from "./ingestion.js";
 import { scriptedVoiceMemo, validateIngestionAudio } from "./ingestion-audio.js";
 import { unpdfExtractor } from "./ingestion-pdf.js";
 import {
-  OPERATE_GRANT,
   PostgreSqlCausalInspector,
   PostgreSqlRuntimeOperator,
   PostgreSqlRuntimeStateInspector,
   type RuntimeStatePorts,
 } from "./inspector.js";
 import { journalReplayPorts, PostgreSqlJournalInspector } from "./journal-inspector.js";
+import type { GuestBucket } from "./living-guests.js";
 import { storeLivingReport } from "./living-reports.js";
 import {
   handleLocalClockAdvance,
@@ -244,11 +231,7 @@ import { finishDue, type MediaGonePorts, resumeWithdrawals } from "./media-gone.
 import { mediaSearchIndex } from "./media-search-index.js";
 import { hasMemberPlay } from "./member-play-bindings.js";
 import { type MemorySelectionAdmission, memorySelector } from "./memory-selection.js";
-import {
-  featureAccounting,
-  recordModelCost,
-  shadowAccountingConnection,
-} from "./model-accounting.js";
+import { recordModelCost } from "./model-accounting.js";
 import { worldModelGateway } from "./model-gateway-choice.js";
 import { modelPlayers, privateDecision } from "./model-players.js";
 import { principalSafetyIdentifier, principalTranscription } from "./model-safety-identifier.js";
@@ -272,9 +255,8 @@ import {
   ownerLocationHint,
   runsBesideDatabase,
 } from "./owner-creation.js";
-import { movableOwner, OWNER_SEAT_HEADER, OwnerMovedError } from "./owner-object.js";
+import { movableOwner } from "./owner-object.js";
 import { planOwnerReplacement, type ReplaceableOwner } from "./owner-replacement.js";
-import { measuresOwners, moveTo, OwnerSeat } from "./owner-seat.js";
 import type { SpaceDO as PortableSpaceDO } from "./owners.js";
 import {
   hintPassDeadline,
@@ -309,11 +291,8 @@ import {
 import { PostgreSqlPreviewComparison } from "./preview-comparison.js";
 import { preparePreviewExperiment } from "./preview-experiment.js";
 import { fastForwardPreviewPair } from "./preview-fast-forward.js";
-import { hostedReferee } from "./private-game-referee.js";
-import { privateGamePersonalDetailsWorld } from "./private-games.js";
 import { privateWorldsPort } from "./private-worlds.js";
 import {
-  observePlacement,
   type ProbeBinding,
   qualificationFailure,
   qualificationOwner,
@@ -345,7 +324,7 @@ import {
 } from "./queues.js";
 import {
   ADMITTED_HEADER,
-  admitPrivateGameRequest,
+  admitGuestRequest,
   admitRequest,
   type CallerVerifier,
   type RequestAdmissionEnvironment,
@@ -380,14 +359,6 @@ import { recordSalienceScores, type SalienceScoringRoute } from "./salience-scor
 import { SCENE_JOIN_HEADER, signSceneJoin } from "./scene-connections.js";
 import { countedCall, type SpaceCaller, UsageRefused } from "./space-spend.js";
 import { stanceReader } from "./stance-hearing.js";
-import {
-  type CopiedStorage,
-  dropTables,
-  holdsTables,
-  type StorageCopyPart,
-  storageCopy,
-  takeStorageCopy,
-} from "./storage-copy.js";
 import {
   authenticationRefusalBody,
   authenticationRefusalStatus,
@@ -861,23 +832,20 @@ export async function sweepDeletedMedia(env: RuntimeEnvironment) {
 }
 
 /** Internal requests go to the same definition store as the players' MCP calls. */
-function internalGames(env: RuntimeEnvironment, member = false, definition?: string) {
-  const games = env.PRIVATE_GAME_DO;
-  const local = (env as { PRIVATE_GAMES?: { fetch(request: Request): Promise<Response> } })
-    .PRIVATE_GAMES;
-  const living = (env as { LIVING_GUESTS?: typeof local }).LIVING_GUESTS;
-  return (local || living) && (!member || hasMemberPlay(env))
-    ? (inner: Request) =>
-        (isGuestRoute(new URL(inner.url).pathname) ? living : local)?.fetch(inner) ??
-        Promise.resolve(new Response(null, { status: 404 }))
-    : games && (definition || (env as GuestEnvironment).PRIVATE_GAME_DEFINITION)
+function internalGuests(env: RuntimeEnvironment, member = false, definition?: string) {
+  const games = env.GUEST_DO;
+  const local = (env as { LIVING_GUESTS?: { fetch(request: Request): Promise<Response> } })
+    .LIVING_GUESTS;
+  return local && (!member || hasMemberPlay(env))
+    ? (inner: Request) => local.fetch(inner)
+    : games && (definition || (env as GuestEnvironment).GUEST_DEFINITION)
       ? (inner: Request) => {
           const headers = new Headers(inner.headers);
           headers.set(ADMITTED_HEADER, "1");
           return serveVisitors(
             new Request(inner, { headers }),
-            definition ? { ...env, PRIVATE_GAME_DEFINITION: definition } : env,
-            (digest) => ownerObject(env, games, digest),
+            definition ? { ...env, GUEST_DEFINITION: definition } : env,
+            (digest) => durableObject(env, games, digest),
           );
         }
       : undefined;
@@ -931,9 +899,9 @@ async function drainExpiredOwners(env: RuntimeEnvironment, client: PostgreSqlCli
   });
 }
 
-/** Clears the games of worlds that have expired. */
+/** Clears guest receipts and passes for expired worlds. */
 async function drainExpiredPlay(env: RuntimeEnvironment, client: PostgreSqlClient): Promise<void> {
-  if (!env.PRIVATE_GAME_DO && !internalGames(env)) return;
+  if (!env.GUEST_DO && !internalGuests(env)) return;
   await withClientTransaction(client, {}, async () => {
     const { rows } = await client.query("SELECT * FROM clockgrove.take_expired_play(20)");
     const batches = Map.groupBy(
@@ -941,7 +909,7 @@ async function drainExpiredPlay(env: RuntimeEnvironment, client: PostgreSqlClien
       (row) => row.definition,
     );
     for (const [definition, batch] of batches) {
-      const games = internalGames(env, false, definition);
+      const games = internalGuests(env, false, definition);
       if (!games) throw new Error("World play store unavailable");
       const response = await games(
         new Request("https://games/internal/retire-worlds", {
@@ -989,127 +957,6 @@ const sharedPersonalDetailsPort = (env: RuntimeEnvironment) =>
       ),
     (_scope, context) => worldAuthorization(context),
   );
-
-/**
- * A private game's door (issue 1939): its players are invited and its names are the published
- * definition's. A guest is no world member, so the world's system principal asks admission for them.
- */
-const privateGamePersonalDetailsPort =
-  (env: RuntimeEnvironment) => (definition: PrivateGameDefinition) =>
-    personalDetailsPort<{ readonly principalId: string }>(
-      env,
-      async () => privateGamePersonalDetailsWorld(definition),
-      (scope) => ({
-        tenantId: scope.tenantId,
-        principalId: decodeOpaqueId(`system:world:${scope.worldId}`, "PrincipalId"),
-        privacyCeiling: { version: 1, allowedCategories: ["public_scene"] },
-      }),
-    );
-
-/**
- * One private-game definition's model calls under `source`: usage-admitted and settled in the
- * world's PostgreSQL as the world's system principal, in the definition's first space, as the
- * personal-details door's, and accounted under `feature`.
- */
-function privateGameUsage(
-  env: RuntimeEnvironment,
-  definition: PrivateGameDefinition,
-  source: "private_character" | "private_referee",
-  feature: string,
-) {
-  const { tenantId, worldId, timelineId } = definition.state;
-  const scope = decodeBrowserScope({
-    tenantId,
-    worldId,
-    timelineId,
-    spaceId: definition.policy.spaceDefinitions[0]?.id ?? "",
-  }) as RuntimeScope;
-  const world = {
-    tenantId: scope.tenantId,
-    principalId: decodeOpaqueId(`system:world:${scope.worldId}`, "PrincipalId"),
-    privacyCeiling: { version: 1 as const, allowedCategories: ["public_scene" as const] },
-  };
-  const owner = <T>(run: (owner: PostgreSqlCommandOwner) => Promise<T>) =>
-    withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", run);
-  const connect = shadowAccountingConnection(runtimeConnection(env), (write) => {
-    waitUntil(
-      write.catch(() => {
-        console.error(JSON.stringify({ event: `${feature}-accounting-failed` }));
-      }),
-    );
-  });
-  return {
-    scope,
-    gateway: worldModelGateway(env),
-    accounting: featureAccounting(connect, scope, feature),
-    admit: async (call: string) =>
-      admitSpaceSpend(
-        await owner((it) => it.personalDetailsAdmission(world, scope, call, source)),
-        globalThis.fetch,
-        () => env.USAGE_WEBHOOK_SECRET,
-      ),
-    // Settlement is idempotent by call, so a failed one is retried under the same call; one that
-    // still fails is logged for recovery before its hold expires.
-    settle: (call: string, usage: TalkUsage) =>
-      waitUntil(
-        settleWithRetry(
-          () => owner((it) => it.settlePersonalDetailsUsage(world, scope, call, usage, source)),
-          { tenantId: scope.tenantId, worldId: scope.worldId, call, usage },
-          undefined,
-          feature,
-        ),
-      ),
-  };
-}
-
-/**
- * A private game's characters' words (issue 1925): through the world's model gateway, each call
- * usage-admitted and settled under `private_character`. Without the gateway's key, models are off.
- */
-export const privateGameTalkPort =
-  (env: RuntimeEnvironment, adapter?: RouteAdapter) => (definition: PrivateGameDefinition) =>
-    hostedCharacterTalk({
-      ...privateGameUsage(env, definition, "private_character", "private-character"),
-      ...(adapter ? { adapter } : {}),
-    });
-
-/**
- * A private game's referee for the player's own words (issue 1952): through the world's model
- * gateway, each call usage-admitted and settled under `private_referee`. Without the gateway's key,
- * models are off and referee actions are refused `referee-off`.
- */
-export const privateGameRefereePort =
-  (env: RuntimeEnvironment, adapter?: DecisionAdapter) => (definition: PrivateGameDefinition) =>
-    hostedReferee({
-      ...privateGameUsage(env, definition, "private_referee", "private-referee"),
-      ...(adapter ? { adapter } : {}),
-    });
-
-/** Retries a private game's settlement under its call, then logs what is left unsettled. */
-export async function settleWithRetry(
-  settle: () => Promise<void>,
-  record: {
-    readonly tenantId: string;
-    readonly worldId: string;
-    readonly call: string;
-    readonly usage: TalkUsage;
-  },
-  delays: readonly number[] = [250, 1_000, 4_000],
-  feature = "private-character",
-): Promise<void> {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await settle();
-    } catch {
-      const delay = delays[attempt];
-      if (delay === undefined) {
-        console.error(JSON.stringify({ event: `${feature}-settle-failed`, ...record }));
-        return;
-      }
-      await new Promise((resolve) => setTimeout(resolve, delay));
-    }
-  }
-}
 
 /** Open an independent Hyperdrive connection for each database operation. */
 export function runtimeConnection(
@@ -2365,7 +2212,6 @@ export function composeRunInspector(
     | "HYPERDRIVE"
   > &
     RerunEnvironment,
-  privateWalk?: Parameters<PostgreSqlRunInspector["walk"]>[2],
 ): RuntimeOwnerBindings["runs"] {
   const session = artifactSession(env);
   if (session === undefined) return undefined;
@@ -2389,7 +2235,7 @@ export function composeRunInspector(
   };
   return {
     walk: {
-      inspect: (input, context) => inspector((runs) => runs.walk(input, context, privateWalk)),
+      inspect: (input, context) => inspector((runs) => runs.walk(input, context)),
       deny,
     },
     counterfactual: {
@@ -2754,7 +2600,7 @@ export interface RuntimeEnvironment extends RequestAdmissionEnvironment {
   /** `resources.buckets.artifacts` of the environment; without it, spilling artifacts fail closed. */
   readonly ARTIFACTS_BUCKET?: R2BucketBinding;
   /** `resources.buckets.assets`: deployment owns what it holds; the runtime never writes it. */
-  readonly ASSETS_BUCKET?: R2BucketBinding & PrivateGameBucket;
+  readonly ASSETS_BUCKET?: R2BucketBinding & GuestBucket;
   /**
    * The versioned KEK secret `WebCryptoKeyring` reads. Conversations are stored only under it:
    * without it every conversation route answers `503 conversation_unavailable`.
@@ -2821,18 +2667,7 @@ export interface RuntimeEnvironment extends RequestAdmissionEnvironment {
       > &
       Partial<ReplaceableOwner>
   >;
-  /** The published private game's guest play (`hosted-private-games.ts`); unbound, none is served. */
-  readonly PRIVATE_GAME_DO?: DurableObjectNamespace<
-    Pick<PrivateGameDO, "fetch"> &
-      Partial<
-        Pick<
-          PrivateGameDO,
-          "issuerKey" | "endGuest" | "guestEnded" | "guestAction" | "retireActions"
-        >
-      > &
-      Partial<Pick<PrivateGameDO, "takeGames" | "takeOver" | "gamesSeat">> &
-      Partial<ReplaceableOwner>
-  >;
+  readonly GUEST_DO?: DurableObjectNamespace<Pick<GuestDO, "fetch">>;
   /** Exact deployment-approved HTTPS callback for owner Events. */
   readonly MCP_EVENT_WEBHOOK_URL?: string;
   /** Retained credential owner; never exposed as a public route. */
@@ -2912,7 +2747,7 @@ export const runtimeBindingManifest = {
   },
   localDurableObjects: { MCP_OPERATOR_DO: "McpOperatorDO" },
   /** A world's Wrangler file may bind these; one that does not serves none of what they host. */
-  optionalDurableObjects: { PRIVATE_GAME_DO: "PrivateGameDO" },
+  optionalDurableObjects: { GUEST_DO: "GuestDO" },
   queues: ["WORLD_REACTIONS_QUEUE", "COGNITIVE_INDEXING_QUEUE", "EXTERNAL_EFFECTS_QUEUE"],
   deadLetterQueues: ["WORLD_REACTIONS_DLQ", "COGNITIVE_INDEXING_DLQ", "EXTERNAL_EFFECTS_DLQ"],
   workflows: {
@@ -2964,7 +2799,6 @@ export interface RuntimeComposition {
   readonly worldMcpResourceURL?: string | undefined;
   /** Local worlds restrict the entire endpoint to their owner. */
   readonly worldMcpOwner?: PrincipalId;
-  readonly privateRun?: (request: Request, input: RunInspectRequest) => Promise<RunWalk>;
   /** Management's identity links; absent, `IDENTITY_LINK_ROUTE` answers 503. */
   readonly identityLinking?: IdentityLinkPort | undefined;
   readonly journal: Journal;
@@ -3017,16 +2851,16 @@ export function guestIssuer(env: RuntimeEnvironment): TrustedIssuerPort | undefi
     .LIVING_GUESTS;
   if (local)
     return guestIssuerPort("urn:clockgrove:private-games", (r) => local.fetch(r), "https://local");
-  const games = env.PRIVATE_GAME_DO;
+  const games = env.GUEST_DO;
   const origin = env.RUNTIME_ORIGIN;
-  if (!games || !origin || !(env as GuestEnvironment).PRIVATE_GAME_DEFINITION) return undefined;
+  if (!games || !origin || !(env as GuestEnvironment).GUEST_DEFINITION) return undefined;
   return guestIssuerPort(
     `${origin}/private-games`,
     (request) => {
       const headers = new Headers(request.headers);
       headers.set(ADMITTED_HEADER, "1");
       return serveVisitors(new Request(request, { headers }), env, (digest) =>
-        ownerObject(env, games, digest),
+        durableObject(env, games, digest),
       );
     },
     origin,
@@ -3447,272 +3281,45 @@ function composeGuardedMcpOperator(
   };
 }
 
-/** Set while a copy of the games waits to be told that it is the owner's: the seat it came from. */
-const GAME_COPY_KEY = "game-copy";
-/** Decision: far longer than any hand-over; a copy whose hand-over died is then deleted. */
-const GAME_COPY_CHECK_MS = 60 * 60 * 1000;
-/** Decision: a character's answer takes seconds; a guest's request behind it waits as long at most. */
-const GAME_DRAIN_MS = 10_000;
-/** Decision: as long again for the copy. Games that take longer stay where they are. */
-const GAME_COPY_MS = 10_000;
-/** Decision: outlasts a healthy hand-over, and bounds a broken one's delay to about this. */
-const GAME_HAND_OVER_RETRY_MS = 5_000;
-
-/**
- * The namespace hosts a fixed living issuer and one game object per definition digest. Game
- * SQLite storage is the games' only record, so a replaced owner copies it to the new one first
- * (`storage-copy.ts`); `owner_placements` decides who the owner is, as for the world's others.
- */
-class PrivateGameDO extends DurableObject<RuntimeEnvironment> implements ReplaceableOwner {
-  private openedHost?: PrivateGameHost;
-  private readonly guests?: ReturnType<typeof hostedGuests>;
-  private readonly seat: OwnerSeat;
-
+class GuestDO extends DurableObject<RuntimeEnvironment> {
+  readonly #guests: ReturnType<typeof hostedGuests>;
   constructor(
-    private readonly state: ConstructorParameters<typeof PrivateGameHost>[0] &
-      Pick<DurableObjectState, "id"> & {
-        readonly storage: DurableObjectState["storage"] & CopiedStorage;
-      },
-    private readonly environment: RuntimeEnvironment,
-  ) {
-    super(state, environment);
-    this.seat = new OwnerSeat({
-      kind: "private-game",
-      name: state.id.name,
-      storage: state.storage,
-      connect: (work) => runtimeConnection(environment)(work),
-      metrics: () => analyticsEngineMetrics(environment.METRICS),
-      logger: () => runtimeLogger(environment),
-      keepAlive: waitUntil,
-      measures: () => environment.HYPERDRIVE !== undefined && measuresOwners(environment),
-      colo: () => this.dataCenter(),
-      roundTrip: () => runtimeConnection(environment)((client) => databaseRoundTrip(client)),
-      passOn: (_scope, seat) => this.passOn(seat),
-    });
-    if (state.id.name === GUEST_OWNER)
-      this.guests = hostedGuests(
-        {
-          exec: (sql) => void state.storage.sql.exec(sql).toArray(),
-          query: (sql, ...args) =>
-            state.storage.sql.exec(sql, ...args).toArray() as ReturnType<VisitorSql["query"]>,
-          transaction: (run) => state.storage.transactionSync(run),
-        },
-        environment,
-      );
-  }
-
-  // Only the internal namespace can call these methods. Game consumers share the
-  // issuer, while credential traffic never opens a game's database.
-  guestAction(...args: Parameters<GuestActions["guestAction"]>) {
-    return this.guests!.ledger.guestAction(...args);
-  }
-  retireActions(digests: string[]) {
-    return this.guests!.ledger.retireActions(digests);
-  }
-  issuerKey() {
-    return this.guests!.ledger.key;
-  }
-  endGuest(digest: string, expires: number) {
-    return this.guests!.ledger.end(digest, expires);
-  }
-  guestEnded(digest: string) {
-    return this.guests!.ledger.ended(digest);
-  }
-  private get host() {
-    const { state, environment } = this;
-    return (this.openedHost ??= new PrivateGameHost(
-      state,
-      environment,
-      privateGamePersonalDetailsPort(environment),
-      privateGameTalkPort(environment),
-      privateGameRefereePort(environment),
-      worldFactory(environment),
-      environment.HYPERDRIVE ? runtimeConnection(environment) : undefined,
-      playerCheckSlot(environment),
-      (guest, scope) =>
-        playerStay(
-          environment.HYPERDRIVE ? runtimeConnection(environment) : undefined,
-          guest,
-          scope,
-        ),
-      async () => {
-        const owner = () => durableObject(environment, environment.PRIVATE_GAME_DO!, GUEST_OWNER);
-        return {
-          key: await owner().issuerKey!(),
-          guestAction: (...args) => owner().guestAction!(...args),
-          retireActions: (digests) => owner().retireActions!(digests),
-          homes: () => [],
-          ended: (digest) => owner().guestEnded!(digest),
-          end: (digest, expires) => owner().endGuest!(digest, expires),
+    state: DurableObjectState & {
+      storage: {
+        sql: {
+          exec(query: string, ...bindings: unknown[]): { toArray(): Record<string, unknown>[] };
         };
+        transactionSync<T>(run: () => T): T;
+      };
+    },
+    env: RuntimeEnvironment,
+  ) {
+    super(state, env);
+    const connect = env.HYPERDRIVE ? runtimeConnection(env) : undefined;
+    this.#guests = hostedGuests(
+      {
+        exec: (sql) => void state.storage.sql.exec(sql).toArray(),
+        query: (sql, ...args) =>
+          state.storage.sql.exec(sql, ...args).toArray() as ReturnType<VisitorSql["query"]>,
+        transaction: (run) => state.storage.transactionSync(run),
       },
-    ));
-  }
-
-  async fetch(request: Request): Promise<Response> {
-    if (this.guests) return this.guests.fetch(request);
-    let leave: () => void;
-    try {
-      leave = await this.seat.enter();
-    } catch (error) {
-      const moved = OwnerMovedError.read(error);
-      if (moved === undefined) throw error;
-      return new Response(null, { status: 421, headers: { [OWNER_SEAT_HEADER]: moved.seat } });
-    }
-    try {
-      const response = await this.host.fetch(request);
-      if (this.host.world !== undefined)
-        this.seat.watch(this.host.world as PlacedOwner["scope"], this.seat.route ?? null);
-      return response;
-    } finally {
-      leave();
-    }
-  }
-
-  async alarm(): Promise<void> {
-    let leave: () => void;
-    try {
-      leave = await this.seat.enter();
-    } catch (error) {
-      if (OwnerMovedError.read(error) === undefined) throw error;
-      if (!this.seat.retired) await this.wakeIn(GAME_HAND_OVER_RETRY_MS);
-      return;
-    }
-    try {
-      if (await this.isOwner()) await this.host.alarm();
-    } finally {
-      leave();
-    }
-  }
-
-  protected dataCenter(): Promise<string> {
-    return observePlacement();
-  }
-
-  private wakeIn(ms: number): Promise<void> {
-    return this.state.storage.setAlarm(toPlatform(now() + ms));
-  }
-
-  private object(seat: string | null) {
-    const games = this.environment.PRIVATE_GAME_DO;
-    if (games === undefined) throw new Error("private game hand-over unavailable");
-    return durableObject(this.environment, games, ownerObjectName(this.seat.route ?? "", seat));
-  }
-
-  async measureOwner(scope: RuntimeScope, context: TrustedContext) {
-    assertWorldCommandContext(context, scope, OPERATE_GRANT);
-    await this.seat.held();
-    return this.seat.measure();
-  }
-
-  /**
-   * Gives these games to the new owner in `next` (issue 2072). Every request before it is answered
-   * here and every request behind it waits, so the copy is whole and nothing is played twice.
-   */
-  async handOver(
-    scope: RuntimeScope,
-    context: TrustedContext,
-    from: string | null,
-    next: string,
-    measurement: OwnerMeasurement,
-  ): Promise<"replaced" | "busy"> {
-    assertWorldCommandContext(context, scope, OPERATE_GRANT);
-    await this.seat.held();
-    if (this.seat.seat !== from) return "busy";
-    const to = moveTo(scope, context, next, measurement);
-    await this.host.pause(true);
-    try {
-      return await this.seat.give(
-        scope,
-        to,
-        async (placements, authorization) => {
-          const { route } = this.seat;
-          const placed = await placements.find(authorization, scope, route ?? "");
-          if (route === undefined || placed?.kind !== "private-game")
-            throw new Error("private game owner placement unavailable");
-          await placements.replace(authorization, this.seat.owner(scope, route), to);
+      env,
+      (digest) => ({
+        playerStay: (guest, scope) => playerStay(connect, guest, scope),
+        registerPlay: async (destination, tenant) => {
+          await connect?.((client) =>
+            client.query("SELECT clockgrove.register_world_play($1,$2,$3)", [
+              tenant,
+              destination,
+              digest,
+            ]),
+          );
         },
-        { drainMs: GAME_DRAIN_MS, ready: () => this.copyTo(next) },
-      );
-    } finally {
-      await this.host.pause(false);
-    }
+      }),
+    );
   }
-
-  /** Copies the whole store to the new object; false when that takes too long. */
-  private async copyTo(next: string): Promise<boolean> {
-    const target = this.object(next);
-    if (target.takeGames === undefined) throw new Error("private game hand-over unavailable");
-    const until = now() + GAME_COPY_MS;
-    for (const part of storageCopy(this.state.storage)) {
-      if (now() > until) return false;
-      await target.takeGames(part, this.seat.seat);
-    }
-    // Should this object die from here on, its alarm asks whose the seat is and passes the rest on.
-    await this.wakeIn(GAME_HAND_OVER_RETRY_MS);
-    return true;
-  }
-
-  /** One part of the copy, in a new object. Until the seat is known to be its own, it does no work. */
-  async takeGames(part: StorageCopyPart, from: string | null): Promise<void> {
-    const { storage } = this.state;
-    if (part.kind === "schema") {
-      if (holdsTables(storage)) throw new Error("a private game's copy needs an empty store");
-      await storage.put(GAME_COPY_KEY, { from });
-      await this.wakeIn(GAME_COPY_CHECK_MS);
-    }
-    takeStorageCopy(storage, part);
-  }
-
-  /** The new owner's first work: the old one has given its seat, and drops its games after this. */
-  async takeOver(): Promise<void> {
-    const leave = await this.seat.enter();
-    try {
-      await this.state.storage.delete(GAME_COPY_KEY);
-      await this.host.schedule();
-    } finally {
-      leave();
-    }
-  }
-
-  /** The seat of these games' owner, as this object knows it. */
-  async gamesSeat(): Promise<string | null> {
-    try {
-      await this.seat.held();
-      return this.seat.seat;
-    } catch (error) {
-      const moved = OwnerMovedError.read(error);
-      if (moved === undefined) throw error;
-      return moved.seat;
-    }
-  }
-
-  /** Whether the games here are the owner's. A copy whose hand-over never ended is deleted. */
-  private async isOwner(): Promise<boolean> {
-    const { storage } = this.state;
-    const copy = await storage.get<{ readonly from: string | null }>(GAME_COPY_KEY);
-    if (copy === undefined) return true;
-    let seat: string | null | undefined;
-    try {
-      seat = await this.object(copy.from).gamesSeat?.();
-    } catch {
-      /* Asked again at the next alarm. */
-    }
-    if (seat === undefined) {
-      await this.wakeIn(GAME_COPY_CHECK_MS);
-      return false;
-    }
-    if (seat !== this.seat.seat) dropTables(storage);
-    await storage.delete(GAME_COPY_KEY);
-    return seat === this.seat.seat;
-  }
-
-  private async passOn(seat: string): Promise<void> {
-    const next = this.object(seat);
-    if (next.takeOver === undefined) throw new Error("private game hand-over unavailable");
-    await next.takeOver();
-    dropTables(this.state.storage);
-    await this.state.storage.deleteAlarm();
+  fetch(request: Request) {
+    return this.#guests.fetch(request);
   }
 }
 
@@ -3866,7 +3473,7 @@ class McpOperatorDO extends DurableObject<RuntimeEnvironment> {
   }
 }
 
-export { McpOperatorDO, PrivateGameDO };
+export { GuestDO, McpOperatorDO };
 
 function composeOwnedMcpOperator(
   env: RuntimeEnvironment,
@@ -4431,8 +4038,8 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
     return bringing && capBringing(bringing, cap);
   });
   const conversations = composeConversations(env);
-  const { privateRun } = dependencies;
-  const runs = composeRunInspector(env, privateRun && ((input) => privateRun(request, input)));
+
+  const runs = composeRunInspector(env);
   const usage = composeUsageInspector(env);
   const journalPages = composeJournalInspector(env);
   const graphTraversal = composeGraphInspector(env);
@@ -4474,10 +4081,9 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               world: env.WORLD_DO,
               space: env.SPACE_DO,
               "actor-agent": env.ACTOR_AGENT_DO,
-              "private-game": env.PRIVATE_GAME_DO,
             };
             const replaceable = (kind: PlacedOwnerKind) => {
-              const namespace = namespaces[kind];
+              const namespace = namespaces[kind as keyof typeof namespaces];
               if (namespace === undefined) throw new Error("owner replacement unavailable");
               return namespace as DurableObjectNamespace<Partial<ReplaceableOwner>>;
             };
@@ -4584,7 +4190,6 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           playerMedia && playerMedia !== "invalid"
             ? await findersNotice(
                 await playerMedia.bringing(scope, context),
-                playerMedia.expires,
                 await playerMedia.searchable?.(scope, context),
                 await playerMedia.expiresWithWorld?.(scope, context),
               )
@@ -5353,7 +4958,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       return Response.json({ error: "mcp_unavailable" }, { status: 503 });
     const authentication = dependencies.authentication.provider;
     const owners = env.MCP_OPERATOR_DO;
-    const playGames = internalGames(env, true);
+    const playGames = internalGuests(env, true);
     return handleWorldMcpEndpoint(request, {
       resourceURL,
       authentication,
@@ -5414,23 +5019,26 @@ export default {
   fetch: withGuestCitations(async (request: Request, env: RuntimeEnvironment) => {
     runsBesideDatabase();
     const url = new URL(request.url);
-    const games = env.PRIVATE_GAME_DO;
+    const games = env.GUEST_DO;
     // A caller with no credential plays as a guest; a preflight is answered by CORS below.
     const guestMcp =
       url.pathname === "/mcp" &&
       request.method !== "OPTIONS" &&
       !request.headers.has("authorization");
-    // A world with no private games (no visitor policy) still refuses guest shared play plainly.
-    const guestGames =
-      games !== undefined && Boolean((env as GuestEnvironment).PRIVATE_GAME_DEFINITION);
+    // A world with no guests (no visitor policy) still refuses guest shared play plainly.
+    const guestGames = games !== undefined && Boolean((env as GuestEnvironment).GUEST_DEFINITION);
     // Defer the guest budget to the object that verifies the credential.
     if (isVisitorRoute(url.pathname)) {
       return (async () => {
         const refused = refusePlainHttp(request, env);
         if (refused !== undefined) return refused;
-        const admitted = await admitPrivateGameRequest(request, env, verifyCaller(env));
+        const admitted = await admitGuestRequest(request, env, verifyCaller(env));
         if (admitted instanceof Response) return admitted;
-        return serveVisitors(admitted, env, games && ((digest) => ownerObject(env, games, digest)));
+        return serveVisitors(
+          admitted,
+          env,
+          games && ((digest) => durableObject(env, games, digest)),
+        );
       })();
     }
     return withRequestTrace(
@@ -5475,14 +5083,14 @@ export default {
             return guest instanceof Response ? guest : runtimeFetch(guest, env);
           }
           // Charged here once for the whole exchange, an owner tool's fallback included.
-          const admitted = await admitPrivateGameRequest(request, env, verifyCaller(env), program);
+          const admitted = await admitGuestRequest(request, env, verifyCaller(env), program);
           if (admitted instanceof Response) return admitted;
           const guest = await handleGuestMcpRequest(admitted, {
             games: (inner) => {
               const headers = new Headers(inner.headers);
               headers.set(ADMITTED_HEADER, "1");
               return serveVisitors(new Request(inner, { headers }), env, (digest) =>
-                ownerObject(env, games, digest),
+                durableObject(env, games, digest),
               );
             },
             // Shared play's runtime calls, admitted above with the rest of the exchange; each

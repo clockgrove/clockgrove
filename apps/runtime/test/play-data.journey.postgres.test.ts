@@ -27,7 +27,7 @@ it("lists and commits plain acts in an app and a text program with models off", 
   let skew = 0;
   const start = await guestWorlds(onTestFinished);
   const { world, call } = await start("data", true, undefined, {
-    privateGameNow: () => Date.now() + skew,
+    guestNow: () => Date.now() + skew,
     onGuestAction: async (step, key) => {
       if (step === "answer" && key === "writing-1" && !skew) {
         saving.resolve();

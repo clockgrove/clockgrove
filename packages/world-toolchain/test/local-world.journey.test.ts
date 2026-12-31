@@ -152,24 +152,6 @@ async function prepareShowcase(reference: string, sample: string) {
   await writeFile(manifestPath, JSON.stringify(manifest));
 }
 
-const playGame = `
-  import { readFileSync } from "node:fs";
-  import { PrivateGameClient } from "@clockgrove/client";
-  const { origin } = JSON.parse(readFileSync(0, "utf8"));
-  const game = (tool, words, traceId) => new PrivateGameClient(origin, (url, init) => {
-    const headers = new Headers(init.headers);
-    const note = { app: "journey", version: "1", tool, words };
-    headers.set("Clockgrove-Call", Buffer.from(JSON.stringify(note)).toString("base64url"));
-    headers.set("traceparent", "00-" + traceId + "-123456789abcdef0-01");
-    return fetch(url, { ...init, headers });
-  });
-  const { answer, token } = await game("begin", "Play", "1".repeat(32)).start();
-  const move = (exit, trace) => game("walk", "Go " + exit, trace).act(answer.gameId, token, { kind: "move", exit });
-  const north = await move("north", "2".repeat(32));
-  const up = await move("up", "3".repeat(32));
-  console.log(JSON.stringify({ answer, north, up }));
-`;
-
 // Only replace the external provider. The installed gateway must still meter and record the turn.
 const gateway = `
   const local = globalThis.fetch;
@@ -329,83 +311,31 @@ it("plays the installed local world through the packed client and shuts down cle
       const ready = JSON.parse(value);
       const edited = args.includes("--pack");
       const read = await inspection(value);
-      const game = Promise.resolve().then(async () => {
-        if (!edited) return;
-        const result = await runClient(playGame, value);
-        const { answer, north, up } = JSON.parse(result);
-        expect(answer.turn).toBe(0);
-        expect(north).toMatchObject({ turn: 1, outcome: "playing", look: { name: "Store" } });
-        expect(up).toMatchObject({
-          turn: 2,
-          outcome: "won",
-          look: { name: "Neighborhood" },
-        });
-        const note = { app: "journey", version: "1" };
-        const calls = await fetch(`${ready.origin}/v1/private-games/${answer.gameId}/calls`, {
-          headers: { authorization: `Bearer ${ready.owner.credential}` },
-        });
-        expect(calls.status).toBe(200);
-        expect(await calls.json()).toMatchObject({
-          calls: [
-            {
-              ...note,
-              sequence: 1,
-              tool: "begin",
-              words: "Play",
-              traceId: "1".repeat(32),
-              outcome: "started",
-              journalPosition: 1,
-            },
-            {
-              ...note,
-              sequence: 2,
-              tool: "walk",
-              words: "Go north",
-              traceId: "2".repeat(32),
-              outcome: "ok",
-              journalPosition: 2,
-              commandId: "2",
-            },
-            {
-              ...note,
-              sequence: 3,
-              tool: "walk",
-              words: "Go up",
-              traceId: "3".repeat(32),
-              outcome: "won",
-              journalPosition: 3,
-              commandId: "3",
-              rule: "win",
-            },
-          ],
-        });
-      });
-      const showcase = Promise.resolve().then(async () => {
-        expect(ready.event).toBe("clockgrove.world.ready");
-        expect(ready.pack.id).toBe("clockgrove.fixture-hall");
-        expect(ready.scenario).toBe("showcase");
-        for (const role of ["author", "guide", "investigator"]) {
-          if (edited) {
-            expect(ready[role] === undefined, role).toBe(true);
-          } else {
-            expect(ready[role]?.principalId).toBe(`principal-product-${role}`);
-            expect(typeof ready[role].credential).toBe("string");
-            expect(ready[role].credential.length).toBeGreaterThan(0);
-          }
+      expect(ready.event).toBe("clockgrove.world.ready");
+      expect(ready.pack.id).toBe("clockgrove.fixture-hall");
+      expect(ready.scenario).toBe("showcase");
+      for (const role of ["author", "guide", "investigator"]) {
+        if (edited) {
+          expect(ready[role] === undefined, role).toBe(true);
+        } else {
+          expect(ready[role]?.principalId).toBe(`principal-product-${role}`);
+          expect(typeof ready[role].credential).toBe("string");
+          expect(ready[role].credential.length).toBeGreaterThan(0);
         }
-        const result = JSON.parse(await runClient(play, value));
-        expect(result).toMatchObject({
-          spaceId: "fixture.neighborhood",
-          receipt: {
-            type: "public_say",
-            speech: {
-              speakerId: "fixture.keeper",
-              text: "Chitters aloud (scripted fixture line).",
-            },
-            attribution: { principalId: "principal-player" },
+      }
+      const result = JSON.parse(await runClient(play, value));
+      expect(result).toMatchObject({
+        spaceId: "fixture.neighborhood",
+        receipt: {
+          type: "public_say",
+          speech: {
+            speakerId: "fixture.keeper",
+            text: "Chitters aloud (scripted fixture line).",
           },
-        });
-        if (!edited) return;
+          attribution: { principalId: "principal-player" },
+        },
+      });
+      if (edited) {
         const { tenantId, worldId, timelineId } = ready.scope;
         const grants = logs()
           .split("\n")
@@ -558,9 +488,6 @@ it("plays the installed local world through the packed client and shuts down cle
         expect(await read("event_why", { ...scope, eventId: event.eventId })).toMatchObject({
           commandId: event.commandId,
         });
-      });
-      for (const visit of await Promise.allSettled([showcase, game])) {
-        if (visit.status === "rejected") throw visit.reason;
       }
     } finally {
       code = await stop();

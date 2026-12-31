@@ -374,8 +374,8 @@ error arrived. Check the status and any retry hint before trying again.
 | `principal_rate_limited` | The guest reached the hourly turn limit under a warning or rate limit | Pause and let the guest try again when capacity returns |
 | `principal_suspended` | The operator suspended the guest from talking with residents | Stop sending turns until the operator lifts the suspension |
 | `principal_warned` | The operator warned the guest and the resident did not answer this turn | Show the warning and let the guest revise their wording in a new turn. Retrying this turn repeats the warning |
-| `private-game-definition-mismatch` | Published definition failed verification | Have the operator verify the deployed pack |
-| `private-games-not-served` | Guest definition unavailable on this deployment | Check the deployment and whether it serves guests |
+| `guest-definition-mismatch` | Published definition failed verification | Have the operator verify the deployed pack |
+| `guests-not-served` | Guest definition unavailable on this deployment | Check the deployment and whether it serves guests |
 | `rate_limited` | The caller has exhausted the request allowance | Wait for the interval in `Retry-After` before sending more requests |
 | `read_rate_limited` | Read allowance reached | Space out reads |
 | `read_refused` | Read rejected | Check scope and selection |

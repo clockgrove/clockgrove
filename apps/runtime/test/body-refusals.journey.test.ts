@@ -55,7 +55,7 @@ it("distinguishes oversized bodies from malformed JSON and UTF-8 before play", a
     },
   }).bind();
   for (const [path, max, invalid] of [
-    ["/v1/private-games/guest", 8192, "invalid-body"],
+    ["/v1/guests/guest", 8192, "invalid-body"],
     ["/v1/runtime/private-worlds/start", 4096, "invalid_world_command"],
     ["/v1/runtime/commands", 131072, "invalid_world_command"],
     ["/v1/runtime/guests/join", 2048, "invalid_guest_join_request"],
@@ -63,7 +63,7 @@ it("distinguishes oversized bodies from malformed JSON and UTF-8 before play", a
     ["/v1/runtime/guests/talk", 131072, "invalid_inspection_request"],
     ["/v1/runtime/world-directory", 131072, "invalid_inspection_request"],
   ] as const) {
-    const mint = path === "/v1/private-games/guest";
+    const mint = path === "/v1/guests/guest";
     for (const [body, status, error] of [
       [malformed, 400, invalid],
       ["{".padEnd(max), 400, invalid],

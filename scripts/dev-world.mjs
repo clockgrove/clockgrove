@@ -50,7 +50,7 @@ const usage = `Usage: ${standalone ? "clockgrove world dev (--pack <pack-directo
   --media-file
               read local media settings (look, base64 files, optional paid) from JSON instead of WORLD_MEDIA
   --referee-script
-              private-game rulings keyed by exact attempt text in a JSON file; no key needed;
+              referee rulings keyed by exact attempt text in a JSON file; no key needed;
               a list of rulings answers repeats of that text in order, its last repeating
   --record    keeps every guest's play_* calls in this file, without their tokens, so that a win
               can be kept with \`world playtest save\`; it replaces the file

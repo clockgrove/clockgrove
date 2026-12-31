@@ -2,8 +2,7 @@ import type { BrowserScope } from "@clockgrove/contracts";
 import type { ServerExtension } from "@modelcontextprotocol/server";
 import type { GuestEdition, PublishedCitations } from "./gazette.js";
 import { guestTools } from "./guest-tools/index.js";
-import { privateAnswers } from "./guest-tools/private-play.js";
-import { game, message, object } from "./guest-tools/schema.js";
+import { message } from "./guest-tools/schema.js";
 import { guestFileTools } from "./guest-tools/send-file.js";
 import { listedFeatures } from "./guest-tools/shared-features.js";
 import { NOT_SHARED, type SharedGuest, sharedPlay } from "./guest-tools/shared-play.js";
@@ -29,8 +28,7 @@ const SHARED_TOOLS = GUEST_MCP_TOOLS.filter((name) => /^(?:play|shared)_/u.test(
 
 export interface GuestMcp {
   /**
-   * Serves one `/v1/private-games*` or internal narrator request on this world. Absent (a world with no private games),
-   * only a `play_*` or `shared_*` call is answered, with the world's refusal; every other request is handed back.
+   * The world’s guest issuer, when guest entry is enabled.
    */
   readonly games?: (request: Request) => Promise<Response>;
   /** Serves one `/v1/runtime/*` request on this world, for shared play; absent, shared play is off. */
@@ -61,7 +59,7 @@ export interface GuestMcp {
 }
 
 /**
- * A world's `/mcp` for a caller with no credential: guest play of the world's private games, with
+ * A world's `/mcp` for a caller with no credential: guest play, with
  * no session and never an authorization challenge. A call to any other tool is handed back as a
  * fresh request for the owner endpoint, which refuses it exactly as before.
  */
@@ -70,7 +68,7 @@ export async function handleGuestMcpRequest(
   guest: GuestMcp,
 ): Promise<Response | Request> {
   if (guest.games === undefined) {
-    // No private games here: hand back everything but a play_* or shared_* call, for today's path.
+    // No guest issuer here: hand back everything but a play_* or shared_* call, for today's path.
     if (request.method !== "POST") return request;
     let named: unknown;
     try {
@@ -85,7 +83,7 @@ export async function handleGuestMcpRequest(
   // No GET stream, and no 401: a challenge would make the client begin OAuth.
   if (request.method !== "POST") return new Response(null, { status: 405 });
   const { origin: world } = new URL(request.url);
-  const base = `${world}/v1/private-games`;
+  const base = `${world}/v1/guests`;
   const call = (path: string, token: string | undefined, init: RequestInit = {}) => {
     // A tool's own headers (a personal-details ticket) go with the call.
     const headers = new Headers(init.headers);
@@ -98,7 +96,7 @@ export async function handleGuestMcpRequest(
   let exchange: McpExchange | Response;
   try {
     exchange = await readMcpExchange(request, WORLD_MCP_MAX_REQUEST_BYTES, {
-      ...guestFileTools(call, () => sharedPlay(guest, world, WORLD_MCP_MAX_REQUEST_BYTES)),
+      ...guestFileTools(() => sharedPlay(guest, world, WORLD_MCP_MAX_REQUEST_BYTES)),
       runs: (...tried) => runsTool(request, ...tried),
     });
   } catch (error) {
@@ -135,8 +133,6 @@ export async function handleGuestMcpRequest(
       ));
   const program = asProgram
     ? {
-        start: (body: string) => asProgram("program-games", body),
-        resume: (gameId: string) => asProgram(`program-games/${gameId}/resume`, "{}"),
         guest: (name?: string) => asProgram("program-guests", JSON.stringify({ name })),
       }
     : undefined;
@@ -182,7 +178,6 @@ export async function handleGuestMcpRequest(
         gazette,
         cited,
         sent,
-        ...privateAnswers(fail),
       };
       for (const tool of tools) tool.register(context);
     },
@@ -190,7 +185,7 @@ export async function handleGuestMcpRequest(
       name: "clockgrove-world-guest",
       apps: guest.apps,
       events: ({ method, arguments: args }) =>
-        guestEvents(guest.games, base, guest.runtime, shared.eventScope, object(game), call, {
+        guestEvents(guest.runtime, shared.eventScope, {
           method,
           token: message(args)?.token,
           sending: { clientOrigins: guest.clientOrigins, readBody: boundedWorldMcpBody },

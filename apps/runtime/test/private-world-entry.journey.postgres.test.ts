@@ -38,7 +38,7 @@ it("starts a world by /mcp and HTTP, and lets in only whom its entry says", asyn
   // Only the invited come in: neither the world's ID nor a token that names it is enough.
   const stranger = await call("play_join", { worldId: named.worldId });
   expect(stranger).toMatchObject({ error: true, value: { error: "not-invited" } });
-  const forged = await post("/v1/private-games/guest", { world: named }, stranger.value.token);
+  const forged = await post("/v1/guests/guest", { world: named }, stranger.value.token);
   const { token: bound } = (await forged.json()) as { token: string };
   expect(await call("play_join", { token: bound })).toMatchObject({
     error: true,
@@ -64,7 +64,7 @@ it("starts a world by /mcp and HTTP, and lets in only whom its entry says", asyn
   const words = { text: "The same words.", key: "same" };
   const inMine = (await call("play_join", { token, worldId: named.worldId })).value.token;
   const townToken = (
-    (await (await post("/v1/private-games/guest", { world: world.scope }, token)).json()) as {
+    (await (await post("/v1/guests/guest", { world: world.scope }, token)).json()) as {
       token: string;
     }
   ).token;

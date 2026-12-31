@@ -1,5 +1,4 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import type { GameAction } from "../../src/index.js";
 
 const hammer = decodeOpaqueId("beacon.hammer", "ObjectId");
 const desk = decodeOpaqueId("beacon.desk", "ObjectId");
@@ -8,11 +7,11 @@ export const north = { kind: "move", exit: "north" } as const;
 export const claim = (
   result: "good" | "fair" | "poor",
   action: typeof swing = swing,
-): GameAction => ({
+) => ({
   kind: "try",
   result,
   action,
-});
+} as const);
 
 /** A hammer swung at the desk: a good swing rings true, a poor one glances off and does nothing. */
 export const swingTest = {
@@ -24,7 +23,7 @@ export const swingTest = {
   poor: { happens: false, words: "The hammer glances off." },
 };
 
-/** What one player sent, in order: the old engine and the living path both play exactly this. */
+/** What one player sent, in order. */
 export const RECORDED_TRIES = [
   claim("poor"),
   claim("good"),
@@ -32,4 +31,4 @@ export const RECORDED_TRIES = [
   { kind: "try", result: "perfect", action: swing } as never,
   north,
   claim("good"),
-] as const satisfies readonly GameAction[];
+] as const;

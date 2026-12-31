@@ -30,7 +30,7 @@ it.each(["staging", "development"])("worlds/fixture %s passes the cloud check", 
     namespace_id: { staging: "816285449", development: "924139710" }[name],
     simple: { limit: 60, period: 60 },
   });
-  expect(report.privateGames).toEqual({ binding: "PRIVATE_GAME_DO" });
+  expect(report.guests).toEqual({ binding: "GUEST_DO" });
 });
 
 it("gives each fixture environment its own rate-limiting namespace", async () => {
@@ -67,16 +67,16 @@ async function changedWorld(name, change) {
 
 const unbound = ({ wrangler }) => {
   wrangler.durable_objects.bindings = wrangler.durable_objects.bindings.filter(
-    ({ name }) => name !== "PRIVATE_GAME_DO",
+    ({ name }) => name !== "GUEST_DO",
   );
 };
 
-it("passes a world environment that binds no private games, and reports none served", async () => {
+it("passes a world environment that binds no guest play, and reports none served", async () => {
   const world = await changedWorld("unbound", (files) => {
     unbound(files);
-    files.wrangler.migrations.pop();
+    files.wrangler.migrations.splice(-2);
   });
-  expect((await worldCloudCheck(world, "staging")).privateGames).toEqual({ binding: null });
+  expect((await worldCloudCheck(world, "staging")).guests).toEqual({ binding: null });
 });
 
 it("names every missing binding and migration for a guest pack in configuration and deploy --plan", async () => {
@@ -101,10 +101,10 @@ it("names every missing binding and migration for a guest pack in configuration 
   await writeFile(development, JSON.stringify(wrangler));
 
   const staging =
-    'deploy/wrangler/staging.json: missing binding WORLD_DO (WorldDO), binding PRIVATE_GAME_DO (PrivateGameDO), binding WORLD_PROVISIONING_WORKFLOW (WorldProvisioningWorkflow), binding ASSETS_BUCKET, Durable Object migrations v1 new_sqlite_classes [WorldDO], Durable Object migrations v3 new_sqlite_classes [PrivateGameDO], cron trigger "*/5 * * * *", queue consumer clockgrove-clockgrove-test-world--staging--effects';
+    'deploy/wrangler/staging.json: missing binding WORLD_DO (WorldDO), binding GUEST_DO (GuestDO), binding WORLD_PROVISIONING_WORKFLOW (WorldProvisioningWorkflow), binding ASSETS_BUCKET, Durable Object migrations v1 new_sqlite_classes [WorldDO], Durable Object migrations v4 renamed_classes [PrivateGameDO to GuestDO], cron trigger "*/5 * * * *", queue consumer clockgrove-clockgrove-test-world--staging--effects';
   const failure = await checkInfrastructure(root, directory).catch((error) => error);
   expect(failure.message).toContain(
-    'deploy/wrangler/development.json: missing binding PRIVATE_GAME_DO (PrivateGameDO), Durable Object migrations v2 new_sqlite_classes [PrivateGameDO], cron trigger "*/5 * * * *", cron trigger "2,7,12,17,22,27,32,37,42,47,52,57 * * * *"',
+    'deploy/wrangler/development.json: missing binding GUEST_DO (GuestDO), Durable Object migrations v3 renamed_classes [PrivateGameDO to GuestDO], cron trigger "*/5 * * * *", cron trigger "2,7,12,17,22,27,32,37,42,47,52,57 * * * *"',
   );
   expect(failure.message).toContain(staging);
   const plan = spawnSync(
@@ -126,7 +126,7 @@ it.each([
       unbound(files);
     },
   ],
-])("refuses a private-game Durable Object migration %s", async (name, change) => {
+])("refuses a guest Durable Object migration %s", async (name, change) => {
   await expect(worldCloudCheck(await changedWorld(name, change), "staging")).rejects.toThrow(
     "Durable Object migrations",
   );

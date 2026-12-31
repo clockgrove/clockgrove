@@ -1,20 +1,6 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
-import { registerHooks } from "node:module";
-import { join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
-import engine from "../../../scripts/private-game-engine.json" with { type: "json" };
-
-registerHooks({
-  resolve(specifier, context, next) {
-    const result = next(specifier, context);
-    if (result.url.startsWith("file:")) {
-      const name = relative(process.cwd(), fileURLToPath(result.url)).replaceAll("\\", "/");
-      assert(!Object.hasOwn(engine, name), "Loaded " + name + " from " + context.parentURL);
-    }
-    return result;
-  },
-});
+import { join } from "node:path";
 
 const { runCommand } = await import("../../simulator/cli/args.ts");
 const { COMMANDS } = await import("../../simulator/cli/commands/index.ts");

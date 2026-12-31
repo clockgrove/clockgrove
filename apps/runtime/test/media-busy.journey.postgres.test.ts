@@ -48,7 +48,6 @@ it("reports busy with a retry time for ambience, radio and collection without co
       for (const scope of [owner.scope, personal.scope]) {
         const turn: Parameters<typeof worldTurn>[1] = {
           scope: scope as RuntimeScope,
-          privateGame: scope === personal.scope,
           holder: "alice",
           answer: ambience.answer,
           presents: "sound",

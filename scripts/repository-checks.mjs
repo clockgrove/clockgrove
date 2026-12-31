@@ -131,7 +131,6 @@ const tasks = {
       schema,
       "scripts/check-feature-lists.mjs",
       "scripts/check-simulator-acts.mjs",
-      "scripts/private-game-engine.json",
       "scripts/boundary-run.mjs",
       "docs/protocols/**/*.md",
       "packages/kernel/docs/commons.md",
@@ -194,7 +193,6 @@ const tasks = {
       "db/retention.json",
       "apps/runtime/src/guest-actions.ts",
       "apps/runtime/src/living-guests.ts",
-      "apps/runtime/src/private-game-store.ts",
     ],
   ],
   scene: [
