@@ -1,4 +1,4 @@
-import { ownerOf, parseStallFact, sameOwner } from "@clockgrove/domain";
+import { ownerOf, parseStallFact, sameOwner, shopAllowance } from "@clockgrove/domain";
 import {
   applyStallFact,
   decideStall,
@@ -124,12 +124,14 @@ export const shopsFamily: VisitorFamily<"shops"> = {
             ...fields,
             "stall-post": [
               ...fields["stall-post"],
-              ...["fee", "renewFee", "purseId"].filter((key) => Object.hasOwn(action, key)),
+              ...["fee", "renewFee", "purseId", "limit"].filter((key) =>
+                Object.hasOwn(action, key),
+              ),
             ],
           }
         : fields;
     const stall = decodeAction<StallAction>(accepted, action, (key, value) =>
-      key === "unitPrice" || key === "fee" || key === "renewFee"
+      key === "limit" || key === "unitPrice" || key === "fee" || key === "renewFee"
         ? Number.isSafeInteger(value) && Number(value) > 0
         : typeof value === "string" && value.length > 0,
     );
@@ -138,6 +140,13 @@ export const shopsFamily: VisitorFamily<"shops"> = {
   offers: offersFrom(({ act, things, behavior, state, personaId }) => {
     if (!behavior.shops) return [];
     const { money } = behavior.shops;
+    const shops = behavior.shops;
+    const detail = (target: Parameters<typeof shopAllowance>[3]) => {
+      const allowance = shopAllowance(state, shops, { personaId }, target);
+      return allowance
+        ? ` (${allowance.remaining} left, renews at simulation time ${allowance.renewsAt} ms)`
+        : "";
+    };
     const offers: VisitorOffer[] = [];
     if (
       state.stalls?.some(
@@ -216,9 +225,14 @@ export const shopsFamily: VisitorFamily<"shops"> = {
           }
           if (decide(act, action).ok) {
             offers.push(
-              offer(action, `${says} for ${action.unitPrice} ${money}`, VISITOR_COMMONS, {
+              offer(
                 action,
-              }),
+                `${says} for ${action.unitPrice} ${money}${detail("stockId" in terms ? terms : { offerId: terms.id })}`,
+                VISITOR_COMMONS,
+                {
+                  action,
+                },
+              ),
             );
             break payment;
           }
@@ -281,7 +295,7 @@ export const shopsFamily: VisitorFamily<"shops"> = {
             offers.push(
               offer(
                 action,
-                `buy one ${row.kind} from ${stock.name} for ${row.unitPrice} ${money} from ${purse.name} into ${receive.name}`,
+                `buy one ${row.kind} from ${stock.name} for ${row.unitPrice} ${money} from ${purse.name} into ${receive.name}${detail({ stall: row })}`,
                 VISITOR_COMMONS,
                 { action },
               ),

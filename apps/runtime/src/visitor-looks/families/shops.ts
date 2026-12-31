@@ -1,4 +1,4 @@
-import { amountKind } from "@clockgrove/domain";
+import { amountKind, shopAllowance } from "@clockgrove/domain";
 import {
   isSightless,
   knownVisitorItem,
@@ -13,30 +13,33 @@ import {
 } from "@clockgrove/kernel";
 import { actsOf, type LookFamily } from "../family.js";
 
+interface Price {
+  money: string;
+  unitPrice: number;
+  remaining?: number;
+  renewsAt?: string;
+}
+
 declare module "../family.js" {
   interface LookFamilies {
     shops: true;
   }
   interface LookFields {
-    readonly shopOffers: readonly {
+    readonly shopOffers: readonly (Price & {
       offerId: string;
       residentId: string;
       purpose: string;
       name: string;
-      unitPrice: number;
-      money: string;
       goods?: string;
       service?: string;
       targetId?: string;
-    }[];
+    })[];
     readonly saleStories: readonly { id: string; words: string }[];
-    readonly quotes: readonly {
+    readonly quotes: readonly (Price & {
       stockTag?: string;
       stockId: string;
-      money: string;
-      unitPrice: number;
       speakers: readonly { id: string; reason: string }[];
-    }[];
+    })[];
     readonly stallFee: {
       amount: number;
       money: string;
@@ -45,7 +48,7 @@ declare module "../family.js" {
       until?: string;
       notice?: string;
     };
-    readonly stalls: readonly { stockId: string; money: string; unitPrice: number }[];
+    readonly stalls: readonly (Price & { stockId: string })[];
   }
 }
 export const shopsLookFamily: LookFamily<"shops"> = {
@@ -130,6 +133,10 @@ export const shopsLookFamily: LookFamily<"shops"> = {
               ]
             : [];
         });
+        const allowance = (target: Parameters<typeof shopAllowance>[3]) => {
+          const limit = shops && shopAllowance(state, shops, { personaId }, target);
+          return limit && { remaining: limit.remaining, renewsAt: limit.renewsAt };
+        };
         const shopOffers = shops?.playerOffers?.flatMap((row) => {
           const residentId = known(row.actorId);
           if (!residentId) return [];
@@ -150,6 +157,7 @@ export const shopsLookFamily: LookFamily<"shops"> = {
               name: row.name,
               money: shops.money,
               unitPrice: shopAmount(state, row),
+              ...(row.purpose === "purchase" && allowance({ offerId: row.id })),
               ...(when && { service: when.is === "acted" ? when.act : row.name }),
               ...(targetId && { targetId }),
               ...(goods && { goods }),
@@ -181,6 +189,7 @@ export const shopsLookFamily: LookFamily<"shops"> = {
               }),
               money: shops.money,
               unitPrice: quote.unitPrice,
+              ...allowance({ stockId: listing.stockId }),
               speakers,
             },
           ];
@@ -195,7 +204,15 @@ export const shopsLookFamily: LookFamily<"shops"> = {
             return [];
           const item = visitorItemById(policy, row.stockId);
           const seen = item && knownVisitorItem(policy, observer, item);
-          return seen ? [{ stockId: seen.id, money: row.money, unitPrice: row.unitPrice }] : [];
+          if (!seen) return [];
+          return [
+            {
+              stockId: seen.id,
+              money: row.money,
+              unitPrice: row.unitPrice,
+              ...allowance({ stall: row }),
+            },
+          ];
         });
         return {
           ...fee,

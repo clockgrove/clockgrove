@@ -9,8 +9,10 @@ import {
   type GamePerson,
   MAX_STALLS,
   ownerOf,
+  recordLimitUse,
   type StallFact,
   sameOwner,
+  shopAllowance,
   type VisitorIdentity,
   type WorldBehaviorPolicy,
   type WorldEntity,
@@ -51,6 +53,7 @@ export type StallAction =
   | PlayerPayment
   | {
       kind: "stall-post";
+      limit?: number;
       stockId: string;
       tillId: string;
       unitPrice: number;
@@ -123,6 +126,13 @@ function openStalls(state: WorldState) {
 }
 
 export function applyStallFact(state: WorldState, fact: StallFact): WorldState {
+  if ("charge" in fact && fact.charge)
+    state = recordLimitUse(
+      state,
+      { personaId: fact.action === "stall-buy" ? fact.buyerId : fact.personaId },
+      fact.charge,
+      1,
+    );
   const { stalls: _rows, ...rest } = state;
   const stalls = openStalls(state);
   const without = (who: string) => stalls.filter((row) => row.personaId !== who);
@@ -192,6 +202,7 @@ export function applyStallFact(state: WorldState, fact: StallFact): WorldState {
         (row) =>
           row.personaId === stall.personaId &&
           row.stockId === stall.stockId &&
+          row.limit === stall.limit &&
           row.unitPrice === stall.unitPrice &&
           row.tillId === stall.tillId &&
           row.kind === stall.kind &&
@@ -363,6 +374,23 @@ function settlePayment(
   fact: PaymentFact | Extract<StallFact, { action: "stall-buy" }>,
 ) {
   const { state } = current;
+  if (
+    policy.shops &&
+    (fact.action === "shop-buy" || fact.action === "shop-sell" || fact.action === "stall-buy")
+  ) {
+    const target =
+      fact.action === "shop-buy"
+        ? { stockId: fact.residentGoodsId }
+        : fact.action === "stall-buy"
+          ? { stall: fact.stall }
+          : { offerId: fact.offerId };
+    const allowance = shopAllowance(state, policy.shops, { personaId }, target);
+    if (allowance) {
+      if (!allowance.remaining)
+        return refuse(`Your limit renews at ${allowance.renewsAt} world milliseconds.`);
+      fact = { ...fact, charge: allowance.charge };
+    }
+  }
   for (const move of legs(fact)) {
     if (!canTransfer(policy, state, move))
       return refuse("The goods or payment cannot be transferred.");
@@ -487,7 +515,14 @@ export function decideStall(
       shops.listings.some((row) => row.stockId === stockId)
     )
       return refuse("Choose a divisible pile of goods.");
+    const limit = action.limit;
+    if (limit !== undefined) {
+      const cap = shops.stallLimits?.find((row) => row.kind === kind);
+      if (!cap || !Number.isSafeInteger(limit) || limit < 1 || limit > cap.units)
+        return refuse("Choose a positive limit within the pack limit for these goods.");
+    }
     const stall = {
+      ...(limit !== undefined && { limit }),
       personaId,
       spaceId,
       stockId,
