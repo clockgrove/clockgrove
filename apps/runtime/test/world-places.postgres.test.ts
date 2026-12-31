@@ -1018,7 +1018,7 @@ async function undoAcrossPlaces(alreadyHome: boolean) {
       scoreChanges: [{ act: "undo", commandId: "agree", worth: -2, says: "Visits" }],
       undone: {
         players: ["other-0-persona", "me-0-persona"],
-        kept: ["Visits: 1 on Visits"],
+        kept: ["1 on Visits"],
         ...(alreadyHome ? {} : { spaceId: room(2) }),
       },
     });

@@ -63,7 +63,10 @@ SET search_path TO pg_catalog, clockgrove AS $$
       'recent', 'space:'||(seen->>'spaceId'),
       CASE c.payload->>'sourceEventType' WHEN 'VisitorTransition' THEN 'passage'
         WHEN 'VisitorSpeech' THEN 'speech' WHEN 'order.told' THEN 'speech' WHEN 'visitor.quiet' THEN 'quiet'
-        WHEN 'visitor.commons' THEN CASE WHEN seen ? 'handling' THEN 'handling' ELSE 'speech' END
+        -- Of the commons' events only one with words is a heard line.
+        WHEN 'visitor.commons' THEN CASE WHEN seen ? 'handling' THEN 'handling'
+          WHEN (SELECT said.payload#>>'{fact,says}' FROM clockgrove.events said
+            WHERE said.tenant_id=c.tenant_id AND said.event_id=c.payload->>'sourceEventId') IS NOT NULL THEN 'speech' END
         ELSE CASE WHEN seen ? 'handling' THEN 'handling' END END,
       'id:'||(seen->>'actorId'), 'id:'||(seen->>'recognizedId'),
       CASE WHEN NOT seen ? 'handling' THEN 'id:'||(seen->>'targetId') END,

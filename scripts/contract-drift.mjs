@@ -61,7 +61,8 @@ export function contractDigest(name, text) {
       if (kind >= SyntaxKind.FirstJSDocNode && kind <= SyntaxKind.LastJSDocNode) continue;
       if (arrow && (kind === SyntaxKind.OpenParenToken || kind === SyntaxKind.CloseParenToken))
         continue;
-      if (last && kind === SyntaxKind.SemicolonToken && !list) continue;
+      if (kind === SyntaxKind.SemicolonToken && ((last && !list) || ts.isMappedTypeNode(node)))
+        continue;
       if (kind === SyntaxKind.CommaToken && (named || (last && (list || typeElement)))) continue;
       if (union && (kind === SyntaxKind.BarToken || kind === SyntaxKind.AmpersandToken)) continue;
       const text = serialize(child);

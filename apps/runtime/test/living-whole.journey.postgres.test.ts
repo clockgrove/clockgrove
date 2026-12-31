@@ -54,7 +54,7 @@ it("plays the whole at once", async ({ onTestFinished }) => {
       environment: {
         schemaVersion: 1,
         dayLengthMs: 86400000n,
-        phases: [{ name: "day", startMs: 0n, lightBand: "bright" }],
+        phases: [{ name: "day", startMs: 0n, lightBand: "bright", drying: true }],
         wetThreshold: 3000,
         discomfortThreshold: 6000,
         weatherSegments: [

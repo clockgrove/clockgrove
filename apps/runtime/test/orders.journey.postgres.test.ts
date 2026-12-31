@@ -124,15 +124,11 @@ it("tells of one order and is silent of the one whose carrier was stopped", asyn
       { text: "A visitor teaches you tying knots.", about: [teacher, place] },
     ]);
 
-    const asked = async (commandId: string, who?: string) => {
-      const answer = await post("why", { commandId }, who);
+    const why = async (commandId: string) => {
+      const answer = await post("why", { commandId });
       expect(answer.status, JSON.stringify(answer.body)).toBe(200);
-      return {
-        orderSteps: decodeRecordedWhy(answer.body).orderSteps,
-        text: JSON.stringify(answer.body),
-      };
+      return decodeRecordedWhy(answer.body).orderSteps!;
     };
-    const why = async (commandId: string) => (await asked(commandId)).orderSteps!;
     const lost = await why(stopped.commandId);
     expect(lost.map(({ step }) => step)).not.toContain("tried");
     expect(lost.at(-1)).toMatchObject({
@@ -141,13 +137,12 @@ it("tells of one order and is silent of the one whose carrier was stopped", asyn
       objectId: KEEPER,
       spaceId: "beacon.gallery",
     });
-    // Who gave them has only an observer's Why, which says no more of an order than the word that came.
-    for (const { commandId } of [stopped, heard]) {
-      const steps = await why(commandId);
-      const told = await asked(commandId, PERSON);
-      expect(told.orderSteps).toBeUndefined();
-      for (const { eventId } of steps.slice(1)) expect(told.text).not.toContain(eventId);
-    }
+    // Who gave them has no recorded Why, so learns no more of an order than the word that came.
+    for (const { commandId } of [stopped, heard])
+      expect(await post("why", { commandId }, PERSON)).toEqual({
+        status: 403,
+        body: { error: "authorization_refused" },
+      });
     expect((await why(heard.commandId)).map(({ step }) => step)).toEqual([
       "given",
       "moved",
@@ -186,7 +181,10 @@ it("tells of one order and is silent of the one whose carrier was stopped", asyn
       { timelineId },
     );
     expect(moved.status, JSON.stringify(moved.body)).toBe(200);
-    expect(await noted(timelineId)).toEqual(["preview-north:event:0"]);
-    expect(await noted(town.scope.timelineId)).toEqual(["town-1:event:0"]);
+    // Each has its one act, cited by a mark that hides the journal's own key.
+    const mark = expect.stringMatching(/^perceived:[0-9a-f]{64}$/u);
+    const [preview, lived] = [await noted(timelineId), await noted(town.scope.timelineId)];
+    expect([preview, lived]).toEqual([[mark], [mark]]);
+    expect(preview).not.toEqual(lived);
   });
 }, 90_000);

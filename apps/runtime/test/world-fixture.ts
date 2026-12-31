@@ -551,7 +551,7 @@ const PACK_VARIANTS: Readonly<Record<string, PackVariant>> = {
     },
   },
   "fixture+short-day": {
-    expectedSeedProjectionHash: "8f8716e6cb50c7a601f694c14fe400c8a8157e2b7fa26b8b75ebd684ce482e18",
+    expectedSeedProjectionHash: "4edbffab2324dc6b0f5e25e3372339ddda053b8239cdeb8852e7b714dfaa4a44",
     base: "fixture",
     rewrites: {
       "policies/behavior.json": (resource) => {

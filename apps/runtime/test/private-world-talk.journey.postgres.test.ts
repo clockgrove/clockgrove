@@ -23,14 +23,18 @@ it("answers, explains and shows a private world by the town's own routes", async
       const heard = await talk("beacon.master", question, PERSON);
       expect(heard.session.scope).toEqual(scope);
       expect(heard.turn).toMatchObject({ model: "scripted-fixture-v1", state: "completed" });
-      expect(heard.reply.text).toContain("episode visitor.media beacon.chest in beacon.gallery");
+      expect(heard.reply.text).toContain(
+        "episode visitor.media photo photograph picture film recording beacon.chest in beacon.gallery",
+      );
       expect(heard.reply.text).toContain(JSON.stringify(RECORDING));
       const unheard = (await talk("beacon.pilot", question, PERSON)).reply.text;
       expect(unheard).toContain("I saw a visitor arrive.");
       expect(unheard).not.toContain("visitor.media");
       expect(unheard).not.toContain(JSON.stringify(RECORDING));
 
-      const why = decodeRecordedWhy((await post("why", { commandId: played }, PERSON)).body);
+      // The recorded Why is the owner's view. Its players read why through what they perceived.
+      expect((await post("why", { commandId: played }, PERSON)).status).toBe(403);
+      const why = decodeRecordedWhy((await post("why", { commandId: played })).body);
       expect(why).toMatchObject({ ...scope, receiptStatus: "committed" });
       expect(why.grounding.citations).toMatchObject([{ eventId: `${played}:event:0` }]);
 
