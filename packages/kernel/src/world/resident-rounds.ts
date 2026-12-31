@@ -45,6 +45,22 @@ interface Due {
   retry: boolean;
   at: SimTimeMs;
 }
+export function scheduledRoundAt(
+  state: WorldState,
+  actorId: ObjectId,
+  round: ResidentRound | undefined,
+  cursor: NonNullable<WorldState["residentRounds"]>[number] | undefined,
+) {
+  const site = round?.learnFromDrops
+    ? state.entities.find((entity) => entity.objectId === actorId)?.dropSite
+    : undefined;
+  if (round?.learnFromDrops && (site?.spaceId !== round.startSpaceId || !site.learnedAt))
+    return undefined;
+  return cursor
+    ? roundDeadline(cursor)
+    : round && BigInt(round.intervalMs) + BigInt(site?.learnedAt ?? 0);
+}
+
 export function nextRound(
   state: WorldState,
   map: InstalledMap | undefined,
@@ -63,14 +79,7 @@ export function nextRound(
   for (const id of cursors.keys()) if (!rounds.has(id)) rounds.set(id, undefined);
   for (const [actorId, round] of rounds) {
     const cursor = cursors.get(actorId);
-    const site = round?.learnFromDrops
-      ? state.entities.find((entity) => entity.objectId === actorId)?.dropSite
-      : undefined;
-    if (round?.learnFromDrops && (site?.spaceId !== round.startSpaceId || !site.learnedAt))
-      continue;
-    let at = cursor
-      ? roundDeadline(cursor)
-      : round && BigInt(round.intervalMs) + BigInt(site?.learnedAt ?? 0);
+    let at = scheduledRoundAt(state, actorId, round, cursor);
     if (at == null || at > through) continue;
     const last = blocked.get(actorId);
     if (last?.revision === state.revision) continue;

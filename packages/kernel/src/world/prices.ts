@@ -4,6 +4,7 @@ import { holdsDeed, type RegardInput, regardFor } from "../cognition/regard.js";
 import { DEFAULT_RELATIONSHIP_POLICY } from "../cognition/relationships.js";
 import { effectiveCognition } from "../systems/utility/score.js";
 import { isAsh } from "../visitor/ash.js";
+import { saleQuantity } from "./delivery-reserve.js";
 import { active, availableForExchange } from "./things.js";
 
 type Shops = NonNullable<WorldBehaviorPolicy["shops"]>;
@@ -119,7 +120,12 @@ function standingPrice(policy: Policy, state: WorldState, stockId: string) {
   const stock = state.entities.find((row) => row.objectId === stockId);
   if (!seller || !active(seller) || !stock?.resource || !availableForExchange(stock))
     return undefined;
-  const terms = { actorId, stockId, available: stock.resource.quantity, unitPrice };
+  const terms = {
+    actorId,
+    stockId,
+    available: saleQuantity(policy, state, actorId, stockId, stock.resource.quantity),
+    unitPrice,
+  };
   if (!pricing) return { ...terms, reason: "That is my posted price." };
   const input = state.entities.find((row) => row.objectId === pricing.inputId);
   if (!input?.resource || isAsh(state, pricing.inputId) || !active(input)) return undefined;

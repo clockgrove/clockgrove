@@ -162,6 +162,7 @@ import { withheldFromCharacter } from "./ownership.js";
 import { commandRefusal, processCommandId, processWorldIdentity } from "./processes.js";
 import { afterSearch, characterWalk, nextPursuit, searchMove } from "./pursuit.js";
 import { type ExposureChange, residentDangers } from "./resident-danger.js";
+import { residentDelivery } from "./resident-deliveries.js";
 import { nextRound, roundStep } from "./resident-rounds.js";
 import { residentBallots } from "./resident-votes.js";
 import { withoutHoldings } from "./results.js";
@@ -2466,6 +2467,7 @@ export function runWorld(
     shelterChanged = false;
     let engine = run;
     let drained: EnvironmentRun | undefined;
+    let checkedDelivery: bigint | undefined;
     const canPropose = input.voting?.map.commons?.voters?.some((v) => v.proposeAt !== undefined);
     while (true) {
       if (input.voting) {
@@ -2481,6 +2483,23 @@ export function runWorld(
       if (tradesEnd() && !fireTrades(current().simulationTime)) {
         complete = false;
         break;
+      }
+      if (current().deliveries && checkedDelivery !== current().revision) {
+        checkedDelivery = current().revision;
+        const gift = residentDelivery(current(), policy, input.search?.map, busy);
+        if (gift) {
+          if (context.eventCount() >= payload.maxEvents) {
+            complete = false;
+            break;
+          }
+          const planned = event("delivery.given", current().simulationTime, gift);
+          emit({
+            ...planned,
+            attribution: { ...planned.attribution, effectiveActorId: gift.actorId },
+          });
+          engine = run = buildRun();
+          continue;
+        }
       }
       // One engine call over the real queue; decisions a threshold brings forward are single
       // upserts, after which the same saved system states are drained again.

@@ -606,6 +606,34 @@ export function commonSeeds(input: WorldKernelInput, seeds: PlaceSeeds): PlaceSe
   if (input.byCharacter) referenced.push(...sender(input));
   const steps = input.search?.map.playerNeeds?.harmSteps;
   if (steps?.deepWater || steps?.collapse) seeds = { ...seeds, allVisitors: true };
+  // A resident can give on any advance, even when no scheduled decision falls due.
+  // Shop and barter checks also need the other piles across which they reserve stock.
+  const debts = input.partition?.state.deliveries?.filter(
+    (d) => d.acceptedAt !== undefined && d.debtor.kind === "character",
+  );
+  if (debts?.length) {
+    const parties = debts.flatMap((d) => [d.debtor, d.creditor]);
+    const sellers = new Set<string>(
+      debts.flatMap(({ debtor }) => (debtor.kind === "character" ? [debtor.objectId] : [])),
+    );
+    seeds = {
+      ...seeds,
+      things: [
+        ...(seeds.things ?? []),
+        ...parties.flatMap((who) => (who.kind === "character" ? [who.objectId] : [])),
+      ],
+      personas: [
+        ...(seeds.personas ?? []),
+        ...parties.flatMap((who) => (who.kind === "persona" ? [who.personaId] : [])),
+      ],
+      named: [
+        ...(seeds.named ?? []),
+        ...(policy.shops?.listings ?? []).flatMap((row) =>
+          sellers.has(row.actorId) ? [row.stockId] : [],
+        ),
+      ],
+    };
+  }
   if (seeds.timed !== true) return { ...seeds, referenced };
   // A joint load occupies its bearers only while everyone is still there.
   // visitorStops supplies only the schedule and policy.

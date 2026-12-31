@@ -1,0 +1,2 @@
+event delivery.given 1
+reducer delivery.given 1

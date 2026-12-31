@@ -1,4 +1,4 @@
-import type { WorldBehaviorPolicy } from "@clockgrove/domain";
+import type { WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
 import { settledContinuation, shopPrice } from "@clockgrove/kernel";
 import { JOURNAL_EVENT_REGISTRY } from "../event-registry.js";
 import type { JournalExecuteRequest } from "../journal.js";
@@ -15,11 +15,23 @@ export function watchQuotes(locked: LockedPartitionState, shops: WorldBehaviorPo
   const referenced = shops.listings.flatMap(({ stockId, actorId, pricing }) =>
     pricing ? [stockId, actorId, pricing.inputId] : [stockId, actorId],
   );
-  const before = locked.live?.glance({ referenced }) ?? locked.document.state;
+  // A listed pile shares the seller's reserve with goods they carry.
+  const seeds = (state: WorldState) => ({
+    referenced,
+    things:
+      state.deliveries?.flatMap(({ debtor, acceptedAt }) =>
+        acceptedAt !== undefined &&
+        debtor.kind === "character" &&
+        shops.listings.some((row) => row.actorId === debtor.objectId)
+          ? [debtor.objectId]
+          : [],
+      ) ?? [],
+  });
+  const before = locked.live?.glance(seeds(locked.live.head)) ?? locked.document.state;
   return (request: JournalExecuteRequest, act: WorldCommandAppend): WorldCommandAppend => {
     if (act.outcome !== "committed" || !act.state || !act.events.length) return act;
     const live = act.rowChanges && locked.live;
-    const state = live?.glance({ referenced }) ?? act.after?.state ?? live?.head;
+    const state = live?.glance(seeds(live.head)) ?? act.after?.state ?? live?.head;
     if (!state) throw new TypeError("Missing state for shop quotes");
     const revisions = new Map(state.quoteRevisions?.map((row) => [row.stockId, row.revision]));
     let changed = false;

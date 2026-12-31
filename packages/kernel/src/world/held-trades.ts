@@ -164,6 +164,7 @@ export interface HandsRefusal {
 }
 
 interface Exchange {
+  readonly gift?: boolean;
   readonly recipientKey?: string | undefined;
   readonly policy: WorldBehaviorPolicy;
   readonly state: WorldState;
@@ -273,7 +274,7 @@ interface ExchangeSide {
   learn?: string | undefined;
 }
 
-/** Immediate consideration is a single leg of the same exchange, never a gift. */
+/** A single leg moves either immediate consideration or a resident’s promised gift. */
 export function settleReturn(
   asked: Exchange & {
     self: Holder;
@@ -427,7 +428,7 @@ function settleExchange(
   }
   // What was each side's own is the other's now, by the trade.
   const passes = given.flatMap(({ objectId, from, to }) =>
-    passedAlong(at, policy.ownership, objectId, from, to, "trade"),
+    passedAlong(at, policy.ownership, objectId, from, to, asked.gift ? "gift" : "trade"),
   );
   passes.push(...receipts);
   const moves: TradeMoves = {

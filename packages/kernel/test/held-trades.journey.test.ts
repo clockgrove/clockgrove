@@ -1,11 +1,13 @@
 // test-tier: 0
 // test-seconds: 1
 // test-claim: Players and residents, in any pairing, trade any whole thing or amount they hold as one
-//   conserved event or not at all, and an offer ends by the world's time or once its goods are gone,
-//   which the residents it was between are told of. Trade and division count committed hands as pickup does.
+//   conserved event or not at all, and an offer ends by the world's time or once its goods are gone.
+//   Residents keep promised stock back and give it in the room.
+//   Both residents learn of lapsed offers. Trade and division count committed hands as pickup does.
 
 import type { ObjectId, SimTimeMs, WorldPersonaId } from "@clockgrove/contracts";
 import {
+  answerDelivery,
   applyDeliveryFact,
   applyGameFact,
   createWorldState,
@@ -13,6 +15,7 @@ import {
   endPlotClaim,
   type Holder,
   OFFER_STANDS_MS,
+  offerDelivery,
   parseDeliveryFact,
   parseVisitorAmountFact,
   reduceWorldEvent,
@@ -21,6 +24,7 @@ import {
   validateTradingPolicy,
   visitorKey,
   type WorldState,
+  withDeliveries,
 } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import {
@@ -1037,3 +1041,117 @@ it.each(["water", "hat"])(
     }
   },
 );
+
+it("sets aside named goods and outstanding units before a resident trades", async () => {
+  for (const other of [BEN, PEER]) {
+    const room = await roomOf(ANN, other);
+    const at = room.state.simulationTime;
+    const terms = { debtor: ANN, creditor: ADA, deadline: (at + 1000000n) as SimTimeMs };
+    const pending = offerDelivery([], { ...terms, deliveryId: "first", give: DRUM }, ANN, at)!;
+    const open = offered(
+      { ...room, state: withDeliveries(room.state, pending) },
+      ANN,
+      other,
+      DRUM,
+      HAT,
+    );
+    expect(open.events).toEqual(["trade.offered"]);
+    const accepted = answerDelivery(pending, "first", ADA, "accept", at)!;
+    const take = { kind: "trade-accept", tradeId: "swap" };
+    expect(act(room, withDeliveries(open.state!, accepted), other, take).refused).toBe(
+      other.kind === "persona" ? "short" : "trade.quantity@1",
+    );
+    const released = answerDelivery(accepted, "first", ADA, "release", at)!;
+    expect(act(room, withDeliveries(open.state!, released), other, take).state?.trades).toEqual([]);
+    const logs = offerDelivery(
+      accepted,
+      { ...terms, deliveryId: "second", give: { kind: "log", quantity: 13 } },
+      ANN,
+      at,
+    )!;
+    const state = withDeliveries(room.state, answerDelivery(logs, "second", ADA, "accept", at)!);
+    expect(offered({ ...room, state }, ANN, other, DRUM, HAT).refused).toBe("trade.quantity@1");
+    expect(offered({ ...room, state }, ANN, other, LOGS, HAT).refused).toBe("trade.quantity@1");
+    const surplus = offered({ ...room, state }, ANN, other, { ...LOGS, quantity: 7 }, HAT);
+    const done = act(room, surplus.state!, other, take);
+    expect(inHand(done.state!, ANN)).toEqual(["13 log", "drum", "hat"]);
+    expect(done.state!.deliveries).toEqual(state.deliveries);
+  }
+});
+
+it("hands over promised goods in the room and replays the exact balance", async () => {
+  const room = await roomOf(ANN, PEER);
+  const at = room.state.simulationTime;
+  const common = { debtor: ANN, creditor: PEER, deadline: (at + 1000n) as SimTimeMs };
+  const named = offerDelivery([], { ...common, deliveryId: "drum", give: DRUM }, ANN, at)!;
+  const logs = offerDelivery(
+    answerDelivery(named, "drum", PEER, "accept", at)!,
+    { ...common, deliveryId: "logs", give: { kind: "log", quantity: 7 } },
+    ANN,
+    at,
+  )!;
+  const food = offerDelivery(
+    answerDelivery(logs, "logs", PEER, "accept", at)!,
+    { ...common, deliveryId: "food", give: { kind: "food", quantity: 4 } },
+    ANN,
+    at,
+  )!;
+  const before = withDeliveries(
+    storing(room.state),
+    answerDelivery(food, "food", PEER, "accept", at)!,
+  );
+  const result = pass(room, before, (at + 10n) as SimTimeMs);
+  expect(result.events.filter((e) => e.type === "delivery.given")).toHaveLength(3);
+  expect(stores.map(({ objectId }) => holds(result.state, objectId))).toEqual([5, 1, 5, 9]);
+  expect(inHand(result.state, ANN)).toEqual(["13 log"]);
+  expect(inHand(result.state, PEER)).toEqual(["12 coin", "7 log", "drum", "hat"]);
+  expect(result.state.deliveries).toBeUndefined();
+  expect(result.events.reduce(reduceWorldEvent, before)).toEqual(result.state);
+});
+
+it("hands over promised units only when the player is present, leaving the rest due", async () => {
+  const room = await roomOf(ANN, BEN);
+  const at = room.state.simulationTime;
+  const pending = offerDelivery(
+    [],
+    {
+      debtor: ANN,
+      creditor: BEN,
+      deadline: (at + 1000n) as SimTimeMs,
+      deliveryId: "logs",
+      give: { kind: "log", quantity: 25 },
+    },
+    BEN,
+    at,
+  )!;
+  const before = withDeliveries(room.state, answerDelivery(pending, "logs", ANN, "accept", at)!);
+  const away = pass(room, before, (at + 10n) as SimTimeMs);
+  expect(away.state.deliveries?.[0]?.remaining).toBe(25);
+  const present = having(away.state, [], {
+    visitors: [
+      {
+        principalId: "ben",
+        worldMembershipId: "member",
+        personaId: "ben",
+        spaceId: body.spaceId,
+        placedBy: "joined",
+        turn: 1,
+        discoveries: [],
+        crossings: [],
+      },
+    ],
+  });
+  const live = LiveWorld.from(present);
+  const world = { template: room.input, state: live.state, schedules: away.schedules };
+  const result = executeWorldKernel(advanceInput(world as never, "return", at + 20n), {
+    mode: "test",
+    live,
+  });
+  if (!result.ok) throw Error(JSON.stringify(result.error));
+  const replay = LiveWorld.from(present);
+  for (const e of result.result.events) replay.replay(e);
+  for (const { state } of [live, replay]) {
+    expect(holderOf(state, "logs")).toEqual(BEN);
+    expect(state.deliveries?.[0]?.remaining).toBe(5);
+  }
+});

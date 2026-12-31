@@ -28,6 +28,7 @@ export const WORLD_TIME_TYPES: readonly string[] = Object.freeze([
   "social.promise-expired",
   "claim.lapsed",
   "delivery.due",
+  "delivery.given",
   "trade.lapsed",
   ...ORDER_STEP_TYPES,
   "pursuit.found",
@@ -87,6 +88,7 @@ export const WORLD_COMMAND_AUTHORITY_EVENTS: readonly string[] = Object.freeze([
   "social.promise-expired",
   "claim.lapsed",
   "delivery.due",
+  "delivery.given",
   "trade.lapsed",
   ...ORDER_STEP_TYPES,
   "pursuit.found",
@@ -200,7 +202,7 @@ export function pouredBy(
     return event.payload.purpose === "sale"
       ? [event.payload.money, event.payload.goods]
       : [event.payload.money];
-  if (event.type !== "trade.settled") return [];
+  if (event.type !== "trade.settled" && event.type !== "delivery.given") return [];
   return (event.payload.moves?.changes ?? []).flatMap((change) =>
     change.type === "resource.transferred" ? [change.payload] : [],
   );
