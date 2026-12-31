@@ -22,9 +22,14 @@ async function townGuest(context: Player, resume?: string, destination?: Fields)
   let token = resume ?? String(identity.token);
   const town = destination ?? sharedScope(identity.town ?? identity.scope);
   const scope = sharedScope(identity.scope);
-  if (town.tenantId !== scope.tenantId) token = await inWorld(context, token, { world: town });
+  const sameTown = town.tenantId === scope.tenantId && town.worldId === scope.worldId;
+  if (
+    town.tenantId !== scope.tenantId ||
+    (sameTown && (town.timelineId !== scope.timelineId || town.spaceId !== scope.spaceId))
+  )
+    token = await inWorld(context, token, { world: town });
   // A private token in the target tenant already has town membership.
-  if (town.tenantId !== scope.tenantId || town.worldId === scope.worldId)
+  if (town.tenantId !== scope.tenantId || sameTown)
     await required("runtime", GUEST_JOIN_ROUTE, token, { ...town, privateEntry: true });
   await charge(token);
   return { token, town };
@@ -51,7 +56,8 @@ type Entry = {
 
 async function entryTown(
   { shared, entryHome }: GuestToolContext,
-  { invitation, worldId }: { invitation: string | undefined; worldId: string | undefined },
+  invitation?: string,
+  worldId?: string,
 ) {
   if (!entryHome || (invitation === undefined && worldId === undefined)) return;
   const { homes } = await shared.required("games", "/internal/guest-scope");
@@ -77,7 +83,7 @@ export async function enterWorld(
   const { token, town } =
     selected && resume
       ? { token: resume, town: sharedScope(selected.home) }
-      : await townGuest(context, resume, await entryTown(context, { invitation, worldId }));
+      : await townGuest(context, resume, await entryTown(context, invitation, worldId));
   return carrying(token, async () => {
     const entered = await shared.required("runtime", "/v1/runtime/private-worlds/enter", token, {
       version: 1,
@@ -85,7 +91,7 @@ export async function enterWorld(
       ...(invitation !== undefined && { invitation }),
       ...(worldId !== undefined && { privateWorldId: worldId }),
     });
-    if (worldId && entered.as === "play") {
+    if (resume && worldId && entered.as === "play") {
       const current =
         selected ??
         (await playerWorlds(context, token, town)).find((world) => world.worldId === worldId);
