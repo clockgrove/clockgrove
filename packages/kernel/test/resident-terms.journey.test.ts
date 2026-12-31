@@ -108,6 +108,7 @@ it("buys fuel at the dock rate and declines even a favourable swap under refusal
       () => true,
       false,
       undefined,
+      new Map(),
     ).map((option) => option.command);
   }
   const buys = options(state);
@@ -128,7 +129,7 @@ it("buys fuel at the dock rate and declines even a favourable swap under refusal
     ...state,
     trades: [{ ...offer, deadline: 1000n as WorldState["simulationTime"] }],
   };
-  expect(options(open).map((c) => c.type)).toContain("trade.accept");
+  expect(options(open)).toContainEqual(expect.objectContaining({ type: "trade.accept" }));
   expect(options(open, buyerRefuses)).toMatchObject([
     { type: "trade.decline", payload: { tradeId: "swap" } },
   ]);
