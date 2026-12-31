@@ -14,10 +14,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { RefereeRuling } from "@clockgrove/simulator";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
-import {
-  decodePrivateGameAnswer,
-  decodePrivateGameJournal,
-} from "../../../packages/client/src/index.js";
+import { decodePrivateGameJournal, decodeTurnAnswer } from "../../../packages/client/src/index.js";
 import { buildVisitorWorldSource } from "../../../packages/simulator/test/fixtures/visitor-world.js";
 import { writeLighthouseGame } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { createTestIssuer, type TestIssuer } from "../local/test-issuer.js";
@@ -491,7 +488,7 @@ it("lets a guest show, pass and play a piece over the act route and MCP, telling
   const id = `/${ada.answer.gameId}`;
   const { invitation } = (await call(`${id}/invitations`, ada.token, {})).body;
   const bo = (await call("/join", undefined, { invitation, name: "Bo" })).body;
-  const answerOf = (body: { answer: unknown }) => decodePrivateGameAnswer(body.answer);
+  const answerOf = (body: { answer: unknown }) => decodeTurnAnswer(body.answer);
   const [first, second] = answerOf(ada).holding!.pieces;
   const own = answerOf(bo).holding!;
   expect([first, second, ...own.pieces].map((piece) => piece!.private)).toEqual(

@@ -1,4 +1,4 @@
-import { type PrivateGameAnswer } from "@clockgrove/client";
+import { type TurnAnswer } from "@clockgrove/client";
 import {
   type PaintingScene,
   type PictureArt,
@@ -39,10 +39,10 @@ export function actSubjects(act: object): string[] {
 
 /** Select on public handles, then let paintingScene group, anonymise and order the result as usual. */
 export function paintingSubject(
-  answer: PrivateGameAnswer,
+  answer: TurnAnswer,
   art: PictureArt & { paintingLayout?: PaintingLayout },
   focus: readonly string[] = [],
-): { scene: PaintingScene; part?: PrivateGameAnswer } | undefined {
+): { scene: PaintingScene; part?: TurnAnswer } | undefined {
   const { look } = answer;
   const whole = paintingScene(answer, art);
   if (!look.ok || !whole) return;
@@ -109,7 +109,7 @@ export function paintingSubject(
       ),
     }),
   });
-  let chosen: { scene: PaintingScene; part: PrivateGameAnswer } | undefined;
+  let chosen: { scene: PaintingScene; part: TurnAnswer } | undefined;
   const accept = () => {
     const part = subset();
     const scene = paintingScene(part, art);

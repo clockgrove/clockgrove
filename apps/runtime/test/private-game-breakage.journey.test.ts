@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
-import { type PrivateGameAnswer, PrivateGameClient } from "../../../packages/client/src/index.js";
+import { PrivateGameClient, type TurnAnswer } from "../../../packages/client/src/index.js";
 import { writeLighthouseGame } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { createTestIssuer } from "../local/test-issuer.js";
 import { localWorldSource, privateGameDefinition } from "../local/world-pack.js";
@@ -65,9 +65,9 @@ function storage() {
   };
 }
 
-const said = (answer: PrivateGameAnswer, subject: string) =>
+const said = (answer: TurnAnswer, subject: string) =>
   answer.facts?.find((known) => known.subject === subject && known.fact === "condition")?.words;
-const here = (answer: PrivateGameAnswer) =>
+const here = (answer: TurnAnswer) =>
   answer.look.ok ? answer.look.entities.map((entity) => entity.id) : [];
 
 it("plays damage over HTTP: agreed harm, claims, mending, the history each visitor may read and restore", async ({

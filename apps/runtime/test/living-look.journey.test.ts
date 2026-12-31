@@ -5,7 +5,7 @@ import "../src/world-commands.js";
 import { emptyVisitorSenses, lookAsVisitor } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
 import {
-  decodePrivateGameAnswer,
+  decodeTurnAnswer,
   decodeWorldLook,
   worldTurnRecord,
 } from "../../../packages/client/src/index.js";
@@ -174,7 +174,7 @@ async function around(options?: Parameters<typeof visitorRead>[0]) {
   );
   fields.push(await commonsLookFamily.looks![1]!.show(look));
   const raw = { ...view, ...Object.assign({}, ...fields) };
-  return { raw, app: decodeWorldLook(raw), desk: decodePrivateGameAnswer(turn.answer) };
+  return { raw, app: decodeWorldLook(raw), desk: decodeTurnAnswer(turn.answer) };
 }
 it("isolates discovered, shown, brought and made things without sending the shelf record", async () => {
   async function privacy(options: Parameters<typeof visitorRead>[0]) {

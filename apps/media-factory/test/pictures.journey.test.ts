@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { AnswerHistory, decodePrivateGameAnswer } from "@clockgrove/client";
+import { AnswerHistory, decodeTurnAnswer } from "@clockgrove/client";
 import { paintingScene } from "@clockgrove/contracts";
 import {
   createPaintings,
@@ -148,7 +148,7 @@ describe("pictures of what a visitor perceives", () => {
   });
 
   it("never lets another visitor's or game's answer before into what this visitor is known to have seen", async () => {
-    const [ada, laterAda, bo] = [ada0, ada2, bo1].map((answer) => decodePrivateGameAnswer(answer));
+    const [ada, laterAda, bo] = [ada0, ada2, bo1].map((answer) => decodeTurnAnswer(answer));
     if (!ada || !laterAda || !bo) throw new Error("no answers");
     for (const foreign of [bo, { ...bo, guestId: ada.guestId, gameId: "game-2" }]) {
       const history = new AnswerHistory();
@@ -250,7 +250,7 @@ describe("pictures of what a visitor perceives", () => {
   });
 
   it("names only perceived light in a living picture and its painting request", async () => {
-    const answer = decodePrivateGameAnswer(bo3);
+    const answer = decodeTurnAnswer(bo3);
     if (!answer.look.ok) throw new Error("Expected the hall");
     const source = { ...answer.inventory[0]!, name: "EmberGlass", article: "the" };
     for (const [inventory, entities, words] of [
@@ -258,7 +258,7 @@ describe("pictures of what a visitor perceives", () => {
       [[], [{ ...source, name: "OpalFlame", article: "an" }], "by the light of an OpalFlame"],
       [[{ ...source, lit: false }], [], "in the light"],
     ] as const) {
-      const turn = decodePrivateGameAnswer({
+      const turn = decodeTurnAnswer({
         ...answer,
         living: true,
         light: "illuminated",
@@ -293,8 +293,8 @@ describe("pictures of what a visitor perceives", () => {
       words: "There is deep water.",
       senses: ["sight"],
     };
-    const turn = decodePrivateGameAnswer({
-      ...decodePrivateGameAnswer(bo3),
+    const turn = decodeTurnAnswer({
+      ...decodeTurnAnswer(bo3),
       living: true,
       light: "ambient",
       lightWords: "under a pale sky",

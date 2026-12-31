@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
-import { type PrivateGameAnswer, PrivateGameClient } from "../../../packages/client/src/index.js";
+import { PrivateGameClient, type TurnAnswer } from "../../../packages/client/src/index.js";
 import { writeLighthouseGame } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { localWorldSource, privateGameDefinition } from "../local/world-pack.js";
 import { handleGuestMcpRequest } from "../src/guest-mcp.js";
@@ -46,7 +46,7 @@ function storage() {
   };
 }
 
-const held = (answer: PrivateGameAnswer) =>
+const held = (answer: TurnAnswer) =>
   answer.look.ok ? answer.look.entities.find(({ id }) => id === "beacon.hammer") : undefined;
 
 it("shows a thing put in the open chest with its holder over HTTP and /mcp, to one player or two", async ({
@@ -111,6 +111,6 @@ it("shows a thing put in the open chest with its holder over HTTP and /mcp, to o
   const seat = { gameId: started.gameId, token: started.token };
   await call("act", { ...seat, action: pickup });
   const acted = await call("act", { ...seat, action: put });
-  expect(held(acted as PrivateGameAnswer)?.container).toEqual(inChest);
+  expect(held(acted as TurnAnswer)?.container).toEqual(inChest);
   expect(held((await call("look", seat)).answer)?.container).toEqual(inChest);
 });

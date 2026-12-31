@@ -11,11 +11,11 @@ import { connectionTicket } from "../src/credentials.js";
 import { LivingWorldClient } from "../src/living-world.js";
 import {
   decodePrivateGameAction,
-  decodePrivateGameAnswer,
   decodePrivateGameJournal,
   decodePrivateGamePerceptions,
   PrivateGameClient,
 } from "../src/private-games.js";
+import { decodeTurnAnswer } from "../src/turn-answer.js";
 import { ConversationTurns, memoryTurnStore } from "../src/turns.js";
 import { ApiRefusal, type WorldAccess, WorldClient } from "../src/world-client.js";
 
@@ -567,7 +567,7 @@ it("decodes a refusal code newer than the client, the light and a carried thing 
     people: [],
   };
   const lit = { ...base, light: "lantern" };
-  const answer = decodePrivateGameAnswer({
+  const answer = decodeTurnAnswer({
     ...lit,
     inventory: [hammer],
     refusal: { code: "newer-than-client", reason },
@@ -575,13 +575,11 @@ it("decodes a refusal code newer than the client, the light and a carried thing 
   expect(answer.refusal).toEqual({ code: "newer-than-client", reason, unknownCode: true });
   expect(answer.inventory).toEqual([hammer]);
   expect(answer.light).toBe("lantern");
-  expect(() => decodePrivateGameAnswer({ ...lit, inventory: ["beacon.hammer"] })).toThrow(
+  expect(() => decodeTurnAnswer({ ...lit, inventory: ["beacon.hammer"] })).toThrow(
     ContractDecodeError,
   );
   for (const light of ["torch", undefined])
-    expect(() => decodePrivateGameAnswer({ ...base, light, inventory: [] })).toThrow(
-      ContractDecodeError,
-    );
+    expect(() => decodeTurnAnswer({ ...base, light, inventory: [] })).toThrow(ContractDecodeError);
   const lamp = { ...hammer, id: "lamp", lit: true };
   const lamps = {
     ...lit,
@@ -589,10 +587,10 @@ it("decodes a refusal code newer than the client, the light and a carried thing 
     inventory: [lamp],
   };
   const unchanged = { code: "light-unchanged", reason: "The lamp is already lit." };
-  const lamped = decodePrivateGameAnswer({ ...lamps, refusal: unchanged });
+  const lamped = decodeTurnAnswer({ ...lamps, refusal: unchanged });
   expect([lamped.inventory, lamped.look]).toMatchObject([[lamp], { entities: [{ lit: false }] }]);
   expect(lamped.refusal).toEqual(unchanged);
-  expect(() => decodePrivateGameAnswer({ ...lit, inventory: [{ ...lamp, lit: "yes" }] })).toThrow(
+  expect(() => decodeTurnAnswer({ ...lit, inventory: [{ ...lamp, lit: "yes" }] })).toThrow(
     ContractDecodeError,
   );
   for (const action of [
@@ -632,7 +630,7 @@ it("decodes how each name reads: proper, with an article, or undeclared", () => 
   const exit = { name: "north", destination: "Bell Hall", destinationArticle: "the" };
   const look = { ok: true, name: "Cave", description: "Dark.", exits: [exit], entities: [lamp] };
   const base = { gameId: "game", guestId: "guest", score: 0, turn: 1, outcome: "playing" };
-  const answer = decodePrivateGameAnswer({
+  const answer = decodeTurnAnswer({
     ...{ ...base, look: { ...look, proper: true }, light: "lantern", people: [marta] },
     ...{ inventory: [rope, lamp], found: [{ id: "rope", name: "rope" }] },
   });
@@ -651,7 +649,7 @@ it("decodes how each name reads: proper, with an article, or undeclared", () => 
   });
   for (const wrong of [{ proper: false }, { article: 1 }])
     expect(() =>
-      decodePrivateGameAnswer(people({ id: "marta", name: "Marta", kind: "inhabitant", ...wrong })),
+      decodeTurnAnswer(people({ id: "marta", name: "Marta", kind: "inhabitant", ...wrong })),
     ).toThrow(ContractDecodeError);
 });
 
@@ -663,10 +661,10 @@ it("decodes the traces an ordinary game's lit place shows", () => {
     { kind: "prints", text: "Prints cross the soft ground here, of someone tall." },
   ];
   const answer = { ...base, light: "daylight", inventory: [], people: [] };
-  expect(decodePrivateGameAnswer({ ...answer, traces }).traces).toEqual(traces);
-  expect(() =>
-    decodePrivateGameAnswer({ ...answer, traces: [{ kind: "blood", text: "Red." }] }),
-  ).toThrow(ContractDecodeError);
+  expect(decodeTurnAnswer({ ...answer, traces }).traces).toEqual(traces);
+  expect(() => decodeTurnAnswer({ ...answer, traces: [{ kind: "blood", text: "Red." }] })).toThrow(
+    ContractDecodeError,
+  );
 });
 
 it("decodes a cave's deposit and recall and an assisted game's perception feed", () => {

@@ -12,10 +12,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import {
-  decodePrivateGameAction,
-  decodePrivateGameAnswer,
-} from "../../../packages/client/src/index.js";
+import { decodePrivateGameAction, decodeTurnAnswer } from "../../../packages/client/src/index.js";
 import { engineFixture } from "../../../packages/simulator/test/engine-fixture.js";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { bundleLocalWorker } from "../local/world.js";
@@ -286,7 +283,7 @@ it("tells a guest of a points game what earns points, with no engine codes", asy
   expect((await send({ kind: "move", exit: "north" })).refusal?.code).toBe("fastened");
   expect((await send({ kind: "unfasten", target: "north" })).refusal).toBeUndefined();
   // As the route sends it: JSON, without the fields left undefined.
-  const open = decodePrivateGameAnswer((await guest.call("look")).value.answer);
+  const open = decodeTurnAnswer((await guest.call("look")).value.answer);
   expect(open.fastenings).toEqual([
     {
       target: "north",

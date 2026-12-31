@@ -3,7 +3,7 @@
 // exactly the record; otherwise the drawn picture is sent. Every call goes through the factory's making,
 // so it spends from the owner's one budget.
 
-import { AnswerHistory, describeBand, LIGHT, type PrivateGameAnswer } from "@clockgrove/client";
+import { AnswerHistory, describeBand, LIGHT, type TurnAnswer } from "@clockgrove/client";
 import { type PaintingScene, paintingKey, paintingScene } from "@clockgrove/contracts";
 import { picturePieces } from "../../../../infra/media-factory.js";
 import type { MakingJobs, PassHolder } from "../making.js";
@@ -99,7 +99,7 @@ export interface PaintingsDeps {
 }
 
 /** Something of the visitor's changed since the answer before, or the game says it did. */
-function changed(view: View, answer: PrivateGameAnswer): boolean {
+function changed(view: View, answer: TurnAnswer): boolean {
   if ((answer.changes?.length ?? 0) > 0) return true;
   const since = view.since;
   if (since === undefined) return true;
@@ -140,7 +140,7 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
 
   async function moment(
     holder: PassHolder,
-    answer: PrivateGameAnswer,
+    answer: TurnAnswer,
     view: View,
     signal: AbortSignal,
   ): Promise<Shown> {
@@ -196,7 +196,7 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
 
   return {
     async paint(holder, body, signal) {
-      let answer: PrivateGameAnswer;
+      let answer: TurnAnswer;
       let view: View | undefined;
       try {
         if (body.asked !== "look" && body.asked !== "return") return "invalid";
@@ -245,7 +245,7 @@ export function stripMoments(
   body: { panels: unknown; before?: unknown },
   facts?: readonly string[],
 ) {
-  const moments: { answer: PrivateGameAnswer; view: View }[] = [];
+  const moments: { answer: TurnAnswer; view: View }[] = [];
   try {
     if (!Array.isArray(body.panels) || body.panels.length < 1 || body.panels.length > MAX_PANELS)
       return "invalid";

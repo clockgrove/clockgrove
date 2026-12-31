@@ -15,7 +15,7 @@ import { choice, type Decode, type Fields, fieldsAt, list, yes } from "./decode.
 import {
   decodeHeardSound,
   decodeMixDistance,
-  decodePrivateGamePerson,
+  decodeTurnPerson,
   decodeVisibleFacts,
 } from "./perceived.js";
 import {
@@ -151,7 +151,7 @@ const look = lenient(
       { others: list(lenient({ id: string, name: string, count: integer })) },
     ),
     /** The visitors this player recognises. */
-    people: list(known(["id", "name", "kind", "article", "proper"], decodePrivateGamePerson)),
+    people: list(known(["id", "name", "kind", "article", "proper"], decodeTurnPerson)),
     /** Whoever lives here and is in sight. The player can talk with all but the `silent`. */
     residents: list(
       lenient(
@@ -209,7 +209,7 @@ export function decodeWorldLook(value: unknown): WorldLook {
 
 // `private` marks what this visitor alone perceived: nobody else there could.
 const speech = lenient(
-  { speaker: decodePrivateGamePerson, kind: choice("say", "emote", "whisper"), text: string },
+  { speaker: decodeTurnPerson, kind: choice("say", "emote", "whisper"), text: string },
   { private: yes },
 );
 const perception = lenient(

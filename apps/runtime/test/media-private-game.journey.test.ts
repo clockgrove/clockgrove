@@ -12,10 +12,10 @@ import type { CharacterTalkRequest, PrivateGameDefinition } from "@clockgrove/si
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { afterAll, beforeAll, expect, it, onTestFinished } from "vitest";
 import {
-  decodePrivateGameAnswer,
   decodePrivateGameJournal,
   decodePrivateGamePerceptions,
 } from "../../../packages/client/src/private-games.js";
+import { decodeTurnAnswer } from "../../../packages/client/src/turn-answer.js";
 import { writeLighthouseGame } from "../../../packages/simulator/test/fixtures/winnability.js";
 // @ts-expect-error -- repository-local database runner has no declarations.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
@@ -317,7 +317,7 @@ it("brings, plays, gives and deletes a photo over /mcp and HTTP in a deployed wo
     objectId: thing,
   });
   expect(taken.refusal).toBeUndefined();
-  expect(decodePrivateGameAnswer(taken).inventory.map(({ name }) => name)).toContain("Print");
+  expect(decodeTurnAnswer(taken).inventory.map(({ name }) => name)).toContain("Print");
   const erase = { version: 1, thing };
   expect(await call(`${id}/media/erase`, bo, erase, 404)).toEqual({
     error: "media_item_not_found",

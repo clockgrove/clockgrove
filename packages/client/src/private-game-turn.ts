@@ -1,8 +1,5 @@
-import {
-  type PrivateGameAction,
-  type PrivateGameAnswer,
-  PrivateGameClient,
-} from "./private-games.js";
+import { type PrivateGameAction, PrivateGameClient } from "./private-games.js";
+import type { TurnAnswer } from "./turn-answer.js";
 import { refusalFrom } from "./world-client.js";
 
 interface Usage {
@@ -35,7 +32,7 @@ export interface PrivateGameTurn {
     readonly words: string;
   };
   readonly decide: (call: PrivateGameModelCall) => Promise<PrivateGameAction>;
-  readonly answer: (answer: PrivateGameAnswer, call: PrivateGameModelCall) => Promise<string>;
+  readonly answer: (answer: TurnAnswer, call: PrivateGameModelCall) => Promise<string>;
   readonly fetch?: typeof globalThis.fetch;
 }
 
@@ -45,7 +42,7 @@ const bytes = (text: string) => encoder.encode(text).length;
 /** Await each model in order. Its adapter receives exactly the text retained for inspection. */
 export async function playPrivateGameTurn(
   turn: PrivateGameTurn,
-): Promise<{ answer: PrivateGameAnswer; text: string }> {
+): Promise<{ answer: TurnAnswer; text: string }> {
   const { origin, gameId, token, fetch = globalThis.fetch } = turn;
   const { tool, app, version, words } = turn.note;
   if (!tool.trim() || !app.trim() || !version.trim() || typeof words !== "string" || !token.trim())

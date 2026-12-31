@@ -74,7 +74,6 @@ import {
   type WorldStatus,
 } from "@clockgrove/contracts/client";
 import type { CredentialProvider } from "./credentials.js";
-import { decodePrivateGameAnswer } from "./private-games.js";
 import { sameSceneScope } from "./scene-patch.js";
 import { type ClientTelemetry, record } from "./telemetry.js";
 import {
@@ -685,7 +684,7 @@ export class WorldClient {
         credential,
         { scope: { version: 1, ...scope }, ...turnRequest(request) },
         signal,
-        turnDecoder(request, decodePrivateGameAnswer),
+        turnDecoder(request),
         trace,
       ),
     );

@@ -6,11 +6,11 @@ import {
   record,
   string,
 } from "@clockgrove/contracts/client";
-import { choice, type Decode, fieldsAt, list } from "./decode.js";
+import { choice, fieldsAt, list } from "./decode.js";
 import { type BoardRequest, image } from "./media-pictures.js";
 import { clip, type HearingRequest } from "./media-radio.js";
 import { audio } from "./media-sounds.js";
-import type { PrivateGameAnswer } from "./private-games.js";
+import { decodeTurnAnswer as answer, type TurnAnswer } from "./turn-answer.js";
 
 const form = choice("pictures", "painting", "strip", "sound", "radio");
 export type TurnMediaForm = ReturnType<typeof form>;
@@ -68,7 +68,7 @@ export interface TurnMediaResult {
   readonly version: 1;
   readonly content: readonly ReturnType<typeof part>[];
   readonly available?: readonly TurnMediaForm[];
-  readonly answer?: PrivateGameAnswer;
+  readonly answer?: TurnAnswer;
   readonly clip?: string;
 }
 
@@ -101,10 +101,7 @@ export function turnRequest(request: VisitorMediaRequest) {
   };
 }
 
-export function turnDecoder(
-  request: VisitorMediaRequest,
-  answer: Decode<PrivateGameAnswer>,
-): (value: unknown) => TurnMediaResult {
+export function turnDecoder(request: VisitorMediaRequest): (value: unknown) => TurnMediaResult {
   if (request.turnMedia === "preferred") {
     const preferred = fields({ content }, { version, answer });
     // With nothing kept on, the world answers content alone.
