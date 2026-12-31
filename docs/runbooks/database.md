@@ -43,7 +43,7 @@ Roles, `pg_stat_activity`, `pg_locks`, server lifetime, database names and trans
 
 Call `needsOwnDatabaseServer("<why>")` at file scope for server restarts/stops, role session changes/counts, relation-specific `pg_locks` queries or fixed database names. Server `settings` and standalone runs (Node, long-run, load-curve) also isolate clusters. Spawned developer commands (`pnpm dev:world`, `pnpm playground`) drop `CLOCKGROVE_TEST_DATABASE_SERVER` for independent clusters.
 
-The shared cluster allows 500 connections, with `fsync`, `synchronous_commit` and `full_page_writes` off.
+The shared cluster allows 500 connections, with `fsync`, `synchronous_commit`, `full_page_writes` and `jit` off (a backend compiling a query ignores termination, so a forced drop can time out).
 
 ### Fixture transport: `socket` or `loopback`
 

@@ -165,6 +165,7 @@ it("follows private play once across undo, resumed delivery and a full town", as
       {
         tenantId: town.tenantId,
         principalId: world.owner.principalId,
+        roles: ["world-member", "owner"],
         privacyCeiling: decodePrivacyCeiling({
           version: 1,
           allowedCategories: ["public_scene", "operator_evidence"],

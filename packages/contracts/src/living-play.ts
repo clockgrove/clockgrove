@@ -275,6 +275,11 @@ const tradeSide = fields({
   kind: maybe(string),
   quantity: maybe(integer),
 });
+const deliveryGoods = fields({
+  objectId: maybe(string),
+  kind: maybe(string),
+  quantity: maybe(integer),
+});
 const land = fields({
   open: maybe(list(fields({ id: string, name: string, placeId: string, free: flag }))),
   growers: maybe(list(fields({ id: string, name: string, placeId: string, growerId: string }))),
@@ -567,6 +572,28 @@ const look = fields({
         givenAt: string,
         word: nullable(fields({ says: string, heardAt: string })),
         waiting: maybe(flag),
+      }),
+    ),
+  ),
+  deliveries: maybe(
+    list(
+      fields({
+        private: flag,
+        deliveryId: string,
+        role: choice("debtor", "creditor"),
+        other: fields({
+          kind: choice("persona", "character"),
+          personaId: maybe(string),
+          objectId: maybe(string),
+        }),
+        promised: deliveryGoods,
+        inReturn: maybe(deliveryGoods),
+        storeId: maybe(string),
+        deadline: string,
+        status: choice("offered", "accepted"),
+        offeredBy: maybe(choice("debtor", "creditor")),
+        remaining: maybe(integer),
+        dueSoon: maybe(flag),
       }),
     ),
   ),
