@@ -27,7 +27,7 @@ import { ALTERED } from "./thing-readings.js";
 import { type Item, visitorHandle, visitorItemById } from "./things.js";
 
 type Policy = CarryingMap &
-  Pick<WorldBehaviorPolicy, "ecology" | "lifecycle" | "plots"> & {
+  Pick<WorldBehaviorPolicy, "ecology" | "lifecycle" | "plots" | "utility"> & {
     growthPolicy?: WorldBehaviorPolicy;
   };
 type Reading = {
@@ -39,6 +39,19 @@ type Reading = {
 };
 type View = { scene: LivingScene; observer: VisitorObserver; subject: string };
 type Vocabulary = Record<string, readonly string[]>;
+
+/** Names and public descriptions available to each resident, independent of today's selection. */
+export function residentActivities(policy: Policy, id: string) {
+  const utility = policy.utility;
+  const tasks = utility?.work?.residents.find((r) => r.actorId === id)?.tasks;
+  return [
+    ...(utility?.repertoire?.routines ?? []),
+    ...(utility?.familySafety ?? []).filter(
+      (group) => !group.members || group.members.some((member) => member === id),
+    ),
+    ...(utility?.work?.kinds.filter((job) => tasks?.includes(job.kind)) ?? []),
+  ].map(({ kind, words }) => ({ kind, words }));
+}
 
 // The glance bands of countInWords repeat above a hundred.
 const counts = [...new Set(Array.from({ length: 101 }, (_, n) => countInWords(n)))];
@@ -193,13 +206,21 @@ function states(
   if (isCharacter(thing)) {
     for (const trait of visibleTraits(policy, thing.archetypeId))
       tell(trait.fact, [trait.value], trait.value, trait.words);
-    const activity =
-      thing.movement?.status === "active"
-        ? "walking"
-        : thing.selectedAction?.kind === "rest"
+    const action = thing.selectedAction;
+    const walking = thing.movement?.status === "active";
+    const seen =
+      action?.words && (!action.targetObjectId || view?.scene.shown.has(action.targetObjectId));
+    const activity = walking
+      ? "walking"
+      : seen
+        ? action.kind
+        : action?.kind === "rest"
           ? "resting"
           : undefined;
-    tell("activity", ["walking", "resting"], activity, `They are ${activity}.`);
+    const values = view
+      ? []
+      : ["walking", "resting", ...residentActivities(policy, id).map((a) => a.kind)];
+    tell("activity", values, activity, !walking && seen ? action.words : `They are ${activity}.`);
   }
   const life = policy.lifecycle && lifecycleForKind(policy.lifecycle, thing.archetypeId);
   const stages = plant?.stages ?? life?.stages;

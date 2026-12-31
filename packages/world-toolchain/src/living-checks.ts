@@ -3,7 +3,11 @@ import { AGREED, GAVE_UP, GUEST_PLAYER_ROLES } from "../../domain/src/index.js";
 import { ceilingOf } from "../../kernel/src/index.js";
 import { availableStarts } from "../../kernel/src/visitor/game-starts.js";
 import { placeVocabulary } from "../../kernel/src/visitor/visible-place.js";
-import { thingVocabulary, visitorVocabulary } from "../../kernel/src/visitor/visible-things.js";
+import {
+  residentActivities,
+  thingVocabulary,
+  visitorVocabulary,
+} from "../../kernel/src/visitor/visible-things.js";
 import { type CommandSpec, type Options, optionValue } from "../../simulator/cli/args.js";
 import { make } from "../../simulator/cli/commands/make.js";
 import { failed, type Outcome, succeed, usage } from "../../simulator/cli/envelope.js";
@@ -862,9 +866,18 @@ export function livingCommands(commands: Map<string, CommandSpec>, playSteps: Pl
     run: (options) =>
       readingOption("--pack", async () => {
         const { policy, state, environment } = await visitorPack(optionValue(options, "--pack"));
+        const things = thingVocabulary(policy, state);
+        const activities = Object.fromEntries(
+          Object.entries(things).flatMap(([id, facts]) => {
+            if (!facts.activity) return [];
+            const options = residentActivities(policy, id);
+            return options.length ? [[id, options]] : [];
+          }),
+        );
         const visible = {
+          ...(Object.keys(activities).length && { activities }),
           visitor: visitorVocabulary(policy),
-          things: thingVocabulary(policy, state),
+          things,
           places: placeVocabulary(policy, state, environment),
         };
         const file = options["--look"];

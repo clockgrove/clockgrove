@@ -272,7 +272,7 @@ it("offers a visitor only what it can keep to: within its reserve, its space and
       ...policy.utility!,
       work: {
         ...policy.utility!.work!,
-        residents: [{ actorId: SORREL, tasks: ["draw", "trade"] }],
+        residents: [{ actorId: SORREL, tasks: ["draw-water", "trade"] }],
       },
     },
   } as unknown as WorldBehaviorPolicy;

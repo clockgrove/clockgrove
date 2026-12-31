@@ -328,6 +328,10 @@ replaces the kind token for the person with ID `keeper`. Keep the common pieces
 for other scenes. Changing a file changes the picture look. Run `clockgrove media scenes`
 with a zero limit to list outdated paintings.
 
+With authored activities, `clockgrove pack visible --pack pack` lists each resident's
+`kind` and `words` under `activities`. A look reports the activity by sight. While the
+resident walks it reports walking, keeping the intended task private.
+
 Run `clockgrove pack visible --pack pack --look picture/look.json` to check piece
 selection offline. For each fact listed in `facts`, `result.coverage` shows every
 value in the pack's visible vocabulary by subject, including states absent at

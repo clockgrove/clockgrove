@@ -51,7 +51,9 @@ it("sets the pack, sets and clears routes, and removes an entity with its intera
 });
 
 it("sets activities whole and keeps them to projected actors", () => {
-  const activities = [{ objectId: "keeper", action: "tend", atTarget: true }];
+  const activities = [
+    { objectId: "keeper", action: "tend", words: "checking the reactor", atTarget: true },
+  ];
   const busy = step(projection, [{ op: "set_activities", activities }]);
   expect(busy.activities).toEqual(activities);
   // The keeper leaves: its activity goes with it, and an empty list leaves the field out.

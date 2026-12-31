@@ -617,7 +617,9 @@ export function commonSeeds(input: WorldKernelInput, seeds: PlaceSeeds): PlaceSe
       const { objectId, perObjectId } = command.payload;
       referenced.push(objectId, ...strings([perObjectId]));
     } else referenced.push(command.payload.fromObjectId, command.payload.toObjectId);
-  const refuge = policy.utility?.familySafety?.refugeObjectId;
-  if (refuge !== undefined) referenced.push(refuge);
+  const groups = policy.utility?.familySafety ?? [];
+  for (const group of groups) referenced.push(group.refugeObjectId);
+  for (const { when } of [...groups, ...(policy.utility?.work?.kinds ?? [])])
+    if (typeof when?.source === "object") referenced.push(when.source.objectId);
   return { ...seeds, referenced };
 }

@@ -804,7 +804,7 @@ it("takes what is inside a character along, now or later, and a dog only while i
   );
   expect(emptyHanded.refusal).toEqual(["declined", "keeper cannot go there now."]);
   for (const watched of [
-    going({ kind: "investigate", targetObjectId: "rope" }),
+    going({ kind: "inspect", habit: true, words: "Inspecting the rope", targetObjectId: "rope" }),
     going({ ...seeks, targetObjectId: "rope" }),
   ])
     expect(await kept(watched(promised.state))).toEqual([

@@ -3,7 +3,7 @@ export interface ResidentRound {
   readonly startSpaceId: string;
   readonly intervalMs: number;
   readonly repeat?: boolean;
-  readonly learnFromDrops?: boolean;
+  readonly learnFromDrops?: number;
   readonly attendAtConfidence?: number;
   readonly steps: readonly (
     | { readonly kind: "inspect" }

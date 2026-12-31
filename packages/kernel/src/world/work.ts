@@ -1,14 +1,20 @@
-import { isWorkAction, type WorkActionKind, type WorldEvent } from "@clockgrove/domain";
+import type { WorldEvent } from "@clockgrove/domain";
+import type { WorkCommand } from "../systems/utility/work.js";
 
-/** The ordinary events each kind of work may journal, after its `routine.selected`. */
-const WORK_EVENT_TYPES: Readonly<Record<WorkActionKind, readonly string[]>> = Object.freeze({
-  "clear-plot": ["growth.integrated", "plot.cleared", "claim.tended"],
-  "draw-water": ["resource.transferred"],
-  "harvest-plot": ["resource.transferred", "plot.seeds-gathered", "claim.tended"],
-  "plant-plot": ["growth.integrated", "plot.planted", "claim.tended"],
-  "store-food": ["resource.transferred"],
-  trade: ["trade.settled", "trade.declined", "trade.offered", "trade.withdrawn"],
-  "water-plot": ["growth.integrated", "plot.watered", "claim.tended"],
+/** Ordinary commands may only emit their own events in the selecting decision. */
+const WORK_EVENT_TYPES: Readonly<Record<WorkCommand["type"], readonly string[]>> = Object.freeze({
+  "amount.make": ["amount.made"],
+  "plot.claim": ["plot.claimed", "claim.tended"],
+  "trade.accept": ["trade.settled"],
+  "trade.decline": ["trade.declined"],
+  "trade.offer": ["trade.offered"],
+  "trade.withdraw": ["trade.withdrawn"],
+  "plot.clear": ["growth.integrated", "plot.cleared", "claim.tended"],
+  "water.draw": ["resource.transferred"],
+  "plot.harvest": ["resource.transferred", "plot.seeds-gathered", "claim.tended"],
+  "plot.plant": ["growth.integrated", "plot.planted", "claim.tended"],
+  "resource.transfer": ["resource.transferred"],
+  "plot.water": ["growth.integrated", "plot.watered", "claim.tended"],
 });
 /** The most events one act of work journals: a harvest's transfer, seed and tending. */
 export const MAX_WORK_EVENTS = 3;
@@ -28,9 +34,14 @@ export function isWorkEvent(events: readonly WorldEvent[], index: number): boole
     chosen.payload.objectId !== event.attribution.effectiveActorId
   )
     return false;
-  const { kind, targetObjectId } = chosen.payload.action;
-  if (!isWorkAction(kind) || !WORK_EVENT_TYPES[kind].includes(event.type)) return false;
+  const { workAct: kind, targetObjectId } = chosen.payload.action;
+  if (
+    !kind ||
+    !Object.hasOwn(WORK_EVENT_TYPES, kind) ||
+    !WORK_EVENT_TYPES[kind as WorkCommand["type"]].includes(event.type)
+  )
+    return false;
   if (event.type !== "resource.transferred") return true;
   const { fromObjectId, toObjectId } = event.payload;
-  return (kind === "store-food" ? toObjectId : fromObjectId) === targetObjectId;
+  return (kind === "resource.transfer" ? toObjectId : fromObjectId) === targetObjectId;
 }

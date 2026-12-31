@@ -110,9 +110,16 @@ applies the answer or fixed choice. The application owns model admission and the
 
 `UtilityPolicy.repertoire` optionally declares:
 `{schemaVersion: 1, choiceStream, timingStream, timingJitterMs, routines}`.
-`routines` contains exactly six ordered entries: `groom`, `investigate`, `leave-den`,
-`play`, `rest`, `return-den`. Each entry is exactly `{kind, weight, durationMs}`;
-`weight` is integer basis points 1..10000 and `durationMs` a positive signed-64-bit bigint.
+Omit the repertoire when there are no idle habits. Otherwise `routines` has 1..64
+entries in unique ascending `kind` order. Each declares a name `kind`, public `words`,
+a relative integer `weight` (1..10000), positive signed-64-bit `durationMs` and `where`.
+A habit can happen `here`, at a preferred `shelter`, at a known non-shelter `place`,
+`outside` the current shelter, or at a known `{objectId}`. Authored names are distinct
+from intrinsic actions except that a habit named `rest` at `here` invokes ordinary rest
+relief with the pack’s words, weight and duration. Without that habit, positive rest
+demand still supplies an independent candidate. Uncomfortable residents always
+score positive rest demand separately. The same 64-entry decision input bound used for scripted
+evidence limits both routine and safety lists.
 `timingJitterMs`: nonnegative signed-64-bit bigint. Distinct stream names: 1..128
 characters, declared in pack `randomStreams`. Durations and decision interval plus jitter
 must fit signed-64-bit time.
@@ -123,7 +130,18 @@ refuse without invocation. SDK refuses undeclared streams.
 `decodeWorldScenario` reads `timingJitterMs` and each `durationMs` as canonical decimal strings.
 Declared routines extend `RoutineAction`; selection uses named choice/timing draws.
 
-Optional `utility.familySafety` requires repertoire and lifecycle: `{dependentStages,
-maxParentDistance, refugeObjectId, rainIntensityAtLeast}`. Stages are nonempty, sorted, unique
-lifecycle stage names. Distance is a nonnegative fixed-point bigint; refuge an ObjectId;
-rain threshold integer basis points 1..10000. The decoder reads distance as a decimal string.
+Optional `utility.familySafety` lists groups in priority order. Each declares `kind`,
+`words`, `refugeObjectId`, and either explicit `members` (actor IDs) or `dependentStages`
+(sorted lifecycle stage names selecting living dependents and parents). Combining
+both narrows family membership. It works independently of idle habits. A family may
+trigger on separation beyond `maxParentDistance` (nonnegative fixed-point bigint,
+decimal string in scenarios) or unprotected rain at `rainIntensityAtLeast` (1..10000
+basis points, requires a rain-protecting refuge).
+
+Any group can trigger on `when`, the same physical condition as work. Supply a
+`source` of `world`, `actor`, `target` (the refuge) or `{objectId}`, a `path` of
+field names or decimal array positions, an `op` of `eq`, `ne`, `lt`, `lte`, `gt` or
+`gte`, and a scalar `value`. Bigints compare against canonical decimal strings.
+For example, `{"source":{"objectId":"reactor"},"path":["resource","quantity"],"op":"lt","value":10}`
+sends the group to its refuge when reactor reserves fall below ten. Missing facts
+and private cognition never satisfy a condition. Any one trigger suffices.

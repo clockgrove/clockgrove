@@ -162,13 +162,30 @@ function sensoryState(state: WorldState, { entities, publicIds }: SensoryProject
     ...state,
     entities: entities.map((entity) => {
       if (entity.selectedAction === undefined) return entity;
+      if (
+        entity.selectedAction.words &&
+        (entity.movement?.status === "active" ||
+          (entity.selectedAction.targetObjectId &&
+            !publicIds.has(entity.selectedAction.targetObjectId)))
+      ) {
+        const { selectedAction: _intent, ...visible } = entity;
+        return visible;
+      }
       // What the choice was about, and the belief behind it, stay the character's own.
-      const { thingId: _thing, beliefRef: _belief, ...action } = entity.selectedAction;
+      const {
+        thingId: _thing,
+        beliefRef: _belief,
+        habit: _habit,
+        workAct: _act,
+        ...action
+      } = entity.selectedAction;
       if (!action.targetObjectId) return { ...entity, selectedAction: action };
       const targetObjectId = publicIds.get(action.targetObjectId);
       return {
         ...entity,
-        selectedAction: targetObjectId ? { ...action, targetObjectId } : { kind: action.kind },
+        selectedAction: targetObjectId
+          ? { ...action, targetObjectId }
+          : { kind: action.kind, ...(action.words && { words: action.words }) },
       };
     }),
     ...(state.ecology && {
@@ -1401,12 +1418,19 @@ export function sceneActivities(
   return entities.flatMap((entity) => {
     const action = entity.selectedAction;
     if (action === undefined || !projected.has(entity.objectId)) return [];
+    if (
+      action.words &&
+      (entity.movement?.status === "active" ||
+        (action.targetObjectId && !projected.has(action.targetObjectId)))
+    )
+      return [];
     const target =
       action.targetObjectId === undefined ? undefined : byId.get(action.targetObjectId);
     return [
       {
         objectId: entity.objectId,
         action: action.kind,
+        ...(action.words && { words: action.words }),
         ...(atTarget(entity, target) ? { atTarget: true as const } : {}),
       },
     ];
@@ -1886,6 +1910,7 @@ export class PostgreSqlEntitySelectionReader {
             ? null
             : {
                 kind: entity.selectedAction.kind,
+                ...(entity.selectedAction.words && { words: entity.selectedAction.words }),
                 targetObjectId: entity.selectedAction.targetObjectId ?? null,
               },
         lifecycle: entity.lifecycle?.status ?? null,

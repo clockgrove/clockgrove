@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 20
-// test-claim: Two witnessed drops start inspections and local witnesses learn why the resident checks, passes and trades.
+// test-claim: Three witnessed drops start inspections and local witnesses learn why the resident checks, passes and trades.
 // test-reason: Guest commands, scheduled rounds and each player's scene history cross the runtime and PostgreSQL.
 import { expect, it } from "vitest";
 import { guestWorlds, pair } from "./guest-shared-world.js";
@@ -42,7 +42,7 @@ it("learns from repeated drops and shows the reasons for a round only to witness
           startSpaceId: "beacon.hall",
           intervalMs: 10000,
           repeat: true,
-          learnFromDrops: true,
+          learnFromDrops: 3,
           steps: [
             { kind: "inspect" },
             { kind: "swap", objectId: axe, leaveId: hammer },
@@ -79,6 +79,7 @@ it("learns from repeated drops and shows the reasons for a round only to witness
     sql("SELECT count(*) FROM clockgrove.events WHERE event_type='resident.stepped'");
   await play({ kind: "go", exit: "north" }, ben.token);
   await leave();
+  await leave();
   await play(rest);
   expect(await steps()).toBe("0");
   await leave();
@@ -95,7 +96,7 @@ it("learns from repeated drops and shows the reasons for a round only to witness
     steps: await steps(),
     completed: state.residentRounds?.[0]?.completedLap,
   }).toEqual({
-    site: { spaceId: "beacon.hall", learnedAt: "160000" },
+    site: { spaceId: "beacon.hall", sightings: 3, learnedAt: "160000" },
     room: "beacon.hall",
     time: 220000n,
     steps: "6",

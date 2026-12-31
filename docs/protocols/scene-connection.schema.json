@@ -1108,6 +1108,9 @@
         "action": {
           "$ref": "#/$defs/__schema17"
         },
+        "words": {
+          "$ref": "#/$defs/__schema17"
+        },
         "atTarget": {
           "type": "boolean",
           "const": true

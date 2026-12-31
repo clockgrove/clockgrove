@@ -23,7 +23,6 @@ import {
   isBeliefAct,
   isCharacter,
   isRegionCrossing,
-  isWorkAction,
   lifecycleForKind,
   lostWith,
   type MovementRecord,
@@ -37,7 +36,6 @@ import {
   planSurfaceTraffic,
   plantStageIndex,
   positionAt,
-  ROUTINE_REPERTOIRE_KINDS,
   reduceSurfaceTraffic,
   regionsContaining,
   removableLifecycleDead,
@@ -1020,7 +1018,7 @@ export function runWorld(
     baseline: Derived["comfort"] | undefined,
     held: ReadonlyMap<string, number>,
     moved: boolean,
-    selectedKind: string | undefined = actor.selectedAction?.kind,
+    selection = actor.selectedAction,
     allocation?: number,
   ): ArrivalPlan {
     const target = targetId === undefined ? undefined : objectsOf(state, targetId);
@@ -1040,7 +1038,8 @@ export function runWorld(
       return {};
     const was = actor.locationId ?? null;
     const location =
-      selectedKind === "return-den" &&
+      selection?.habit &&
+      target.shelter !== undefined &&
       isProtectiveFamilyRefuge(policy, actor, target, target.pose.coordinates)
         ? target.objectId
         : moved
@@ -1049,11 +1048,12 @@ export function runWorld(
             ? target.objectId
             : was;
     const located = location === was ? {} : { location };
-    if (isBeliefAct(selectedKind)) return { ...located, acts: true };
+    if (isBeliefAct(selection?.kind)) return { ...located, acts: true };
     const resource = usableResource(state, target);
     if (
-      !ROUTINE_REPERTOIRE_KINDS.some((kind) => kind === selectedKind) &&
-      !isWorkAction(selectedKind) &&
+      selection?.kind !== "confront" &&
+      !selection?.habit &&
+      selection?.workAct === undefined &&
       resource !== undefined &&
       (resource.kind === "food" || resource.kind === "water")
     ) {
@@ -1314,9 +1314,9 @@ export function runWorld(
   function planDecision(
     state: WorldState,
     actor: WorldEntity,
-    selected: { readonly kind: string; readonly targetObjectId?: string },
+    selected: NonNullable<WorldEntity["selectedAction"]>,
     target: WorldEntity | undefined,
-    priorAction: { readonly kind: string; readonly targetObjectId?: string } | undefined,
+    priorAction: WorldEntity["selectedAction"],
     t: SimTimeMs,
     commandId: string,
   ): DecisionPlan {
@@ -1366,7 +1366,7 @@ export function runWorld(
         selected.kind,
         target,
         position,
-        selected.kind === "return-den" && isProtectiveFamilyRefuge(policy, actor, target, position),
+        selected.habit === true && isProtectiveFamilyRefuge(policy, actor, target, position),
       )
     ) {
       if (prior !== undefined) {
@@ -1386,7 +1386,7 @@ export function runWorld(
         undefined,
         new Map(),
         walked,
-        selected.kind,
+        selected,
       );
       steps.push({ kind: "arrive", events: arrivalEventCount(live), walked });
       links.push(planId);

@@ -1,68 +1,79 @@
 # Work
 
-A pack gives a resident a day of work with optional `UtilityPolicy.work` (`WorkPolicy`): it tends its
-plot, draws water, stores food, helps a visitor and trades. The choice is part of the ordinary
-[utility decision](../../kernel/docs/utility-decisions.md#work); no model is asked. It needs
-[plots](plots.md).
+A pack assigns named work through `policy.utility.work`. At each
+[utility decision](../../kernel/docs/utility-decisions.md#work), the resident weighs
+eligible acts, walks to a target if needed and attempts the ordinary command as
+itself. The command still has to pass its own checks.
 
 ## Policy
 
-| Field | Contract |
-| --- | --- |
-| `schemaVersion` | `1` |
-| `weight` | basis points, 1 to 10000: weighs a task's need as a meter weight weighs its need |
-| `hours` | `{startMs, endMs}`, the working day as times of day, within the day |
-| `turnMs`, `restMs` | how long one act takes; how far apart, from the start of work, the times are when a resident with nothing to do looks again |
-| `reach` | positive spatial units: how near it works a thing. Drawing also keeps `plots.water.reach` |
-| `watering` | `{below, to, unlessRain}` in basis points: a crop drier than `below` is watered up to `to`, unless rain is at `unlessRain` or more |
-| `goods` | `{worth: {food, water}, keeps: {food, water}}`: what a unit is worth, and what a resident keeps |
-| `market` | optional `{startMs, endMs}` within `hours`: when residents look for a trade. Without it they only answer. Needs `trading` |
-| `residents` | at most 64 `{actorId, tasks, helps?, storeObjectId?, goods?}`, sorted by actor id |
+- Use `schemaVersion: 1`, a positive `weight` in basis points and positive `reach`
+  in spatial units. Set `turnMs` for one act and `restMs` for the interval between
+  idle looks. Both are simulation durations.
+- List `kinds` by unique `kind` and `residents` by unique `actorId`. Each resident
+  names its work in a sorted, unique `tasks` list. Each list has the resident
+  limit of 64 to bound the work examined at a decision.
+- Each kind supplies a name (`kind`), public `words`, `urgency` (1–10000 basis points),
+  an `act` and its bindings below. Two kinds can use the same act. An optional
+  [`when` condition](utility.md) tests a physical fact at decision time.
+- Both work and individual kinds may specify `hours` as `{startMs, endMs}`
+  within a day, start inclusive and end exclusive. A kind's hours must fit the
+  working day. A kind can instead set `hours` to `"after-market"` to start at the
+  declared market’s closing time and continue until the working day ends.
+  This requires a `market` window. Without hours a resident can work at any time. Omit all time
+  windows in a world with no day cycle.
 
-- `tasks` is a nonempty, sorted list of `clear`, `draw`, `harvest`, `plant`, `store`, `trade` and
-  `water`. `draw` needs `plots.water` and `trade` needs `trading`.
-- `storeObjectId` goes with `store`, and with nothing else.
-- `helps` lists the plot uses it will put to an [open plot](plots.md#open-plots-and-visitors) whose
-  holder asks. `goods` replaces the policy's for this resident.
-- `validateWorkPolicy` throws at `policy.utility.work...`. At genesis `workDisagreement` names a
-  resident that is no actor, or a store that is no food holder, or is an actor or a plant.
+For example, a baker assigned `bake` can replenish bread while the shelf holds
+less than four loaves. The flour and shelf must be at hand under the recipe rules.
 
-Durations and times are decimal strings in pack JSON.
+```json
+{
+  "kind": "bake",
+  "words": "baking bread",
+  "urgency": 7000,
+  "act": "amount.make",
+  "targetObjectId": "shelf",
+  "recipeId": "bread",
+  "fromObjectIds": ["flour"],
+  "intoObjectId": "shelf",
+  "times": 1,
+  "when": {"source": "target", "path": ["resource", "quantity"], "op": "lt", "value": 4}
+}
+```
 
-## What a resident does
+## Binding ordinary commands
 
-Work adds seven `RoutineAction` kinds: `clear-plot`, `draw-water`, `harvest-plot`, `plant-plot`,
-`store-food` and `water-plot`, each with a `targetObjectId`, and `trade`, which has none. Each act is
-an ordinary command, so every rule for that command holds and a task it would refuse is no option.
-
-| Task | When | Need |
-| --- | --- | --- |
-| harvest | the crop holds food | 9500 |
-| plant | the plot is `fallow` with seed in store | 9000 |
-| clear | the crop is spent and there is seed to plant | 8500 |
-| answer an offer, or withdraw its own | see below | 8000 |
-| water | the crop is below `watering.below`, the can holds water and it is not raining | 4000, to 7500 when bone dry |
-| draw | the can is half empty, or an offer waits for water | 1500, to 3000 when empty |
-| store | food above `keeps`, once the market has ended | 1000 |
-| offer | within `market` | 500 |
-
-On a visitor's plot a need counts half, so its own plot comes first. There it uses the plot's own can
-and basket.
-
-It draws at the nearest source that holds water, that the draw's own rules allow and that it can walk to.
+- `amount.make` runs a declared [recipe](amounts.md) at `targetObjectId`, using
+  `recipeId`, `times`, `fromObjectIds` and optional `intoObjectId`.
+- `resource.transfer` carries a `good` to `targetObjectId` or the resident's
+  `storeObjectId`. Specify `quantity` or transfer everything above reserves and
+  promises.
+- `plot.claim`, `plot.harvest`, `plot.clear`, `plot.plant` and `plot.water` can
+  specify `plotId` or consider all [plots](plots.md). A resident may help on a
+  visitor's plot for uses in both the holder's grant and the resident's `helps`,
+  at half urgency and with that plot's stores. Watering below `below` aims for
+  wetness `to` unless rain reaches `unlessRain`. Urgency increases linearly
+  with the shortfall up to `dryBonus`.
+- `water.draw` fills a vessel at or below `atMost` basis points of capacity
+  or to cover a waiting offer. It uses `sourceObjectId` if supplied, otherwise
+  the nearest reachable permitted source. An empty vessel adds `emptyBonus`
+  to urgency, scaled by the empty fraction. Bonuses must keep urgency at most 10000.
+- `trade.accept` authorizes weighing incoming offers and making the corresponding
+  ordinary response, including decline. It needs [trading](trades.md) and `goods`.
 
 ## Trading
 
-- It accepts an offer when what it gets is worth at least what it pays, and it can pay from what it
-  neither `keep`s nor has promised in an open offer of its own. A good it holds less of than it keeps is worth double to it.
-- It deals in food and water alone: it declines an offer of a whole thing or a [declared kind](amounts.md) on either
-  side, and leaves standing one it made in talk.
-- It lets an offer wait while only water is lacking and it can still draw some that day. It declines
-  any other, and one whose goods have moved.
-- Within the market, a resident short of one good and with the other to spare offers a visitor an even
-  swap by its own worths. It has one offer open at a time, and a visitor one resident's offer at a
-  time, and only to one whose plot grows in its own space. It spends nothing it has offered, on its
-  plot or otherwise, and withdraws an offer it can no longer keep from its spare goods, no longer
-  needs, or whose visitor's goods are no longer in its space. The offer's id is
-  `resident-offer-<32 hex digits>`, a hash of the resident and the time, so it never shows a resident's id.
-- An offer is answered at the resident's next look: at most `restMs` after its last one, in `hours`.
+`goods` on a resident replaces the work policy's `goods`. Map the same amount
+kinds to positive unit values in `worth` and nonnegative reserves in `keeps`.
+For whole objects, add a sorted list of `{archetypeId, worth, keeps}` to
+`goods.things`, using pinned archetype IDs. Each whole object counts once.
+The resident accepts when the goods received are worth at least what it pays
+and it can pay without spending reserves or promised stock. A good below its
+reserve counts double. It counts stock across carried stores and things
+in hand, and declines unpriced goods. Water must fit a declared vessel when one is in use.
+A resident may wait for a draw if only water is lacking.
+
+To initiate offers to visiting plot holders, set a `market` window within
+the working day and `offerUrgency` on the trade kind. A resident short of
+one good offers another it can spare at its own exchange rate. It withdraws
+an offer it can no longer keep or no longer needs.

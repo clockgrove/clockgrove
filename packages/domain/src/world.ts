@@ -23,7 +23,6 @@ import { afterPour, withoutSpent, withResourceQuantity } from "./amounts.js";
 import {
   applyBeliefAct,
   type BeliefActEventData,
-  type BeliefActKind,
   beliefActDisagreement,
   isBeliefAct,
 } from "./belief-acts.js";
@@ -78,6 +77,7 @@ import { footprintsAfter } from "./footprints.js";
 import { remainingGifts } from "./gifts.js";
 import { type HarmChange, replayHarm } from "./harm.js";
 import { remainingHolds } from "./holding-for.js";
+import { isIntrinsicAction } from "./intrinsic-action.js";
 import { type Elsewhere, NOTHING_ELSEWHERE } from "./lifecycle/lifecycle.js";
 import { isSealedLifecycleLineage, sealLifecycleLineage } from "./lifecycle/sealed-lineage.js";
 import { validateOrdersAt } from "./orders.js";
@@ -142,7 +142,6 @@ import {
 } from "./surface.js";
 import { type UtilityEventData } from "./utility/utility.js";
 import { applyVitals, type PlayerVitals } from "./visitor-body.js";
-import { isWorkAction, type WorkActionKind } from "./work.js";
 
 /** First physical-behavior capability; this is not the complete World Pack manifest. */
 export interface WorldBehaviorPack {
@@ -165,19 +164,11 @@ export interface WorldBehaviorPolicy {
 }
 
 export interface RoutineAction {
-  readonly kind:
-    | "stay"
-    | "seek-food"
-    | "seek-shelter"
-    | "seek-water"
-    | "rest"
-    | "groom"
-    | "play"
-    | "investigate"
-    | "leave-den"
-    | "return-den"
-    | BeliefActKind
-    | WorkActionKind;
+  readonly kind: string;
+  /** Public description supplied by the pack for a habit or an act of work. */
+  readonly words?: string;
+  readonly habit?: true;
+  readonly workAct?: string;
   readonly targetObjectId?: ObjectId;
   /** Exactly with a belief act: the thing it is done to. The target is the place. */
   readonly thingId?: ObjectId;
@@ -1540,7 +1531,32 @@ function validateAction(state: WorldState, entity: WorldEntity, action: RoutineA
   for (const field of ["thingId", "beliefRef"] as const)
     if ((action[field] !== undefined) !== onBelief)
       throw new DomainValidationError(`action.${field}`, "belongs exactly to an act on a belief");
-  if (action.kind === "seek-shelter" || action.kind === "return-den") {
+  if (action.habit || action.workAct !== undefined) {
+    requireName(action.kind, "action.kind");
+    requireName(action.words!, "action.words");
+    const restingHere =
+      action.habit && action.kind === "rest" && action.targetObjectId === undefined;
+    if (
+      (!restingHere && isIntrinsicAction(action.kind)) ||
+      (action.habit && action.workAct !== undefined)
+    )
+      throw new DomainValidationError("action.kind", "conflicting activity");
+    if (action.workAct !== undefined) requireName(action.workAct, "action.workAct");
+    if (action.targetObjectId !== undefined) {
+      const target = requireEntity(state, action.targetObjectId);
+      if (
+        target.spaceId !== entity.spaceId ||
+        target.pose.frameId !== entity.pose.frameId ||
+        target.pose.frameVersion !== entity.pose.frameVersion
+      )
+        throw new DomainValidationError(
+          "action.targetObjectId",
+          "activity needs a target in the same frame",
+        );
+    }
+  } else if (action.words !== undefined) {
+    throw new DomainValidationError("action.words", "only authored activities supply words");
+  } else if (action.kind === "seek-shelter") {
     if (action.targetObjectId === undefined)
       throw new DomainValidationError("action.targetObjectId", "shelter intent requires a target");
     requireShelter(state, entity, action.targetObjectId);
@@ -1571,40 +1587,22 @@ function validateAction(state: WorldState, entity: WorldEntity, action: RoutineA
         "action.targetObjectId",
         "an act on a belief needs a place, apart from the thing, in the same frame",
       );
-  } else if (action.kind === "investigate" || action.kind === "leave-den") {
-    if (action.targetObjectId === undefined)
-      throw new DomainValidationError(
-        "action.targetObjectId",
-        "routine movement requires a target",
-      );
+  } else if (action.kind === "confront") {
+    if (!action.targetObjectId)
+      throw new DomainValidationError("action.targetObjectId", "confrontation requires a target");
     const target = requireEntity(state, action.targetObjectId);
     if (
-      target.objectId === entity.objectId ||
-      target.actor !== undefined ||
-      target.shelter !== undefined ||
+      target.actor ||
+      target.shelter ||
       target.spaceId !== entity.spaceId ||
       target.pose.frameId !== entity.pose.frameId ||
       target.pose.frameVersion !== entity.pose.frameVersion
     )
       throw new DomainValidationError(
         "action.targetObjectId",
-        "routine destination must be a non-actor object in the same frame",
+        "confrontation needs a place in the same frame",
       );
-  } else if (isWorkAction(action.kind) && action.kind !== "trade") {
-    if (action.targetObjectId === undefined)
-      throw new DomainValidationError("action.targetObjectId", "work names what it is done to");
-    const target = requireEntity(state, action.targetObjectId);
-    const kind = action.kind === "draw-water" ? "water" : "food";
-    if (
-      target.actor !== undefined ||
-      target.spaceId !== entity.spaceId ||
-      target.resource?.kind !== kind
-    )
-      throw new DomainValidationError(
-        "action.targetObjectId",
-        `${action.kind} must reference a ${kind} holder in the same space`,
-      );
-  } else if (["stay", "rest", "groom", "play", "trade"].includes(action.kind)) {
+  } else if (action.kind === "stay" || action.kind === "rest") {
     if (action.targetObjectId !== undefined)
       throw new DomainValidationError(
         "action.targetObjectId",

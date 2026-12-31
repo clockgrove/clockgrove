@@ -246,12 +246,19 @@ function sceneActivities(
   return entities.flatMap((entity) => {
     const action = entity.selectedAction;
     if (action === undefined || !projected.has(entity.objectId)) return [];
+    if (
+      action.words !== undefined &&
+      (entity.movement?.status === "active" ||
+        (action.targetObjectId !== undefined && !projected.has(action.targetObjectId)))
+    )
+      return [];
     const target =
       action.targetObjectId === undefined ? undefined : byId.get(action.targetObjectId);
     return [
       {
         objectId: entity.objectId,
         action: action.kind,
+        ...(action.words !== undefined && { words: action.words }),
         ...(atTarget(entity, target) ? { atTarget: true as const } : {}),
       },
     ];

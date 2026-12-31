@@ -14,7 +14,7 @@ export async function visitorPack(directory: string): Promise<{
   environment: WorldBehaviorPolicy["environment"];
   policy: ReturnType<typeof parseVisitorPolicy> &
     CarryingMap &
-    Pick<WorldBehaviorPolicy, "ecology" | "lifecycle" | "plots"> & {
+    Pick<WorldBehaviorPolicy, "ecology" | "lifecycle" | "plots" | "utility"> & {
       growthPolicy?: WorldBehaviorPolicy;
     };
 }> {
@@ -43,6 +43,7 @@ export async function visitorPack(directory: string): Promise<{
             ecology: behavior.ecology,
             growthPolicy: behavior,
           }),
+          ...(behavior?.utility && { utility: behavior.utility }),
           ...(behavior?.plots && { plots: behavior.plots }),
           ...(behavior?.lifecycle && { lifecycle: behavior.lifecycle }),
         },

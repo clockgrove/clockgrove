@@ -270,3 +270,46 @@ it("keeps standing conditions separate from band changes", async () => {
     first + " Since your last look: nothing changed.",
   );
 });
+
+it("lists a grower's activities and shows only the work in sight", async () => {
+  const directory = resolve(import.meta.dirname, "../../../worlds/wickerfold");
+  const { state, policy } = await visitorPack(directory);
+  const commands = livingCommands(new Map(), async () => {
+    throw Error("unexpected walkthrough");
+  });
+  const visible = (await runCommand(["pack", "visible", "--pack", directory], commands)).result;
+  const activity = { kind: "clear-plot", words: "clearing a plot" };
+  expect(visible).toMatchObject({
+    things: { "wick.ansel": { activity: expect.arrayContaining(["clear-plot"]) } },
+    activities: { "wick.ansel": expect.arrayContaining([activity]) },
+  });
+  const atWork = {
+    ...state,
+    entities: state.entities.map((entity) =>
+      entity.objectId === "wick.ansel"
+        ? { ...entity, selectedAction: { ...activity, workAct: "plot.clear" } }
+        : entity,
+    ),
+  };
+  const facts = look({ policy, state: atWork }, "wick.village").visibleFacts;
+  expect(facts).toContainEqual({
+    subject: "wick.ansel",
+    fact: "activity",
+    value: "clear-plot",
+    words: "clearing a plot",
+    senses: ["sight"],
+  });
+  const hidden = look(
+    {
+      policy: {
+        ...policy,
+        facts: [{ subject: "wick.ansel", fact: "activity", value: "clear-plot", secret: true }],
+      },
+      state: atWork,
+    },
+    "wick.village",
+  );
+  expect(
+    hidden.visibleFacts?.filter((f) => f.subject === "wick.ansel" && f.fact === "activity"),
+  ).toEqual([]);
+});

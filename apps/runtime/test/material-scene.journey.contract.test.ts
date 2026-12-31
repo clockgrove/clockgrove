@@ -146,7 +146,7 @@ it("tells each projected actor's activity and whether it stands on its target's 
   const entity = (
     objectId: string,
     at: ReturnType<typeof pose>,
-    selectedAction?: { kind: string; targetObjectId?: string },
+    selectedAction?: { kind: string; targetObjectId?: string; words?: string },
   ) =>
     ({ objectId, pose: at, ...(selectedAction === undefined ? {} : { selectedAction }) }) as never;
   const entities = [
@@ -155,16 +155,47 @@ it("tells each projected actor's activity and whether it stands on its target's 
     entity("seeks-hidden", pose(5n, 5n), { kind: "seek-water", targetObjectId: "well" }),
     entity("unprojected", pose(2n, 3n), { kind: "seek-food", targetObjectId: "pantry" }),
     entity("stays", pose(0n, 0n), { kind: "stay" }),
+    entity("baker", pose(2n, 3n), {
+      kind: "open-shop",
+      words: "raising the shutters",
+      targetObjectId: "pantry",
+    }),
+    entity("hidden-task", pose(5n, 5n), {
+      kind: "draw",
+      words: "filling a jug",
+      targetObjectId: "well",
+    }),
+    {
+      objectId: "walking",
+      pose: pose(1n, 1n),
+      movement: { status: "active" },
+      selectedAction: {
+        kind: "open-shop",
+        words: "raising the shutters",
+        targetObjectId: "pantry",
+      },
+    } as never,
     entity("idle", pose(1n, 1n)),
     entity("pantry", pose(2n, 3n)),
     entity("well", pose(5n, 5n)),
   ];
-  const projected = new Set(["arrived", "short", "seeks-hidden", "stays", "idle", "pantry"]);
+  const projected = new Set([
+    "arrived",
+    "short",
+    "seeks-hidden",
+    "stays",
+    "idle",
+    "pantry",
+    "baker",
+    "hidden-task",
+    "walking",
+  ]);
   expect(sceneActivities(entities, projected as never)).toEqual([
     { objectId: "arrived", action: "seek-food", atTarget: true },
     { objectId: "short", action: "seek-food" },
     { objectId: "seeks-hidden", action: "seek-water", atTarget: true },
     { objectId: "stays", action: "stay" },
+    { objectId: "baker", action: "open-shop", words: "raising the shutters", atTarget: true },
   ]);
 });
 

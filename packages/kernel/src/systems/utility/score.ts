@@ -6,12 +6,14 @@ import {
   entityIsActive,
   findLifecycleLife,
   foodFreshnessBasisPoints,
+  type GroupSafety,
   isBeliefAct,
   type LearnedCognition,
   lifecycleForKind,
   MAX_SCRIPTED_ENTRIES,
   type MovementDestination,
   type MovementRecord,
+  meetsActivityCondition,
   movementCompletionTime,
   type NamedRandomState,
   positionAt,
@@ -49,7 +51,7 @@ export function reachedInPlace(
   return (
     sameCoordinates(position, target.pose.coordinates) ||
     (!requireShelterAnchor &&
-      (kind === "seek-shelter" || kind === "return-den") &&
+      (kind === "seek-shelter" || target.shelter !== undefined) &&
       shelterMatches(actor, target, position))
   );
 }
@@ -286,23 +288,31 @@ export function isProtectiveFamilyRefuge(
   position: readonly bigint[],
 ): boolean {
   return (
-    target.objectId === policy.utility?.familySafety?.refugeObjectId &&
+    policy.utility?.familySafety?.some(
+      (group) =>
+        target.objectId === group.refugeObjectId &&
+        (!group.members || group.members.includes(actor.objectId)) &&
+        (group.rainIntensityAtLeast === undefined || (target.shelter?.rainProtection ?? 0) > 0),
+    ) === true &&
     entityIsActive(target) &&
     target.movement?.status !== "active" &&
-    (target.shelter?.rainProtection ?? 0) > 0 &&
     sameFrameAs(target, actor, position)
   );
 }
 
 function familySafetyTriggered(
+  safety: GroupSafety,
+  refuge: WorldEntity,
   state: WorldState,
   policy: WorldBehaviorPolicy,
   actor: WorldEntity,
   time: SimTimeMs,
 ): boolean {
-  const safety = policy.utility?.familySafety;
-  if (safety === undefined || policy.lifecycle === undefined || state.lifecycle === undefined)
-    return false;
+  if (safety.members && !safety.members.includes(actor.objectId)) return false;
+  const condition =
+    safety.when !== undefined && meetsActivityCondition(state, actor, refuge, safety.when);
+  if (!safety.dependentStages) return condition;
+  if (policy.lifecycle === undefined || state.lifecycle === undefined) return false;
   const entities = new Map(state.entities.map((entity) => [entity.objectId, entity]));
   for (const life of state.lifecycle.entries) {
     const child = entities.get(life.objectId);
@@ -323,15 +333,20 @@ function familySafetyTriggered(
     });
     if (child.objectId !== actor.objectId && !parents.some((p) => p.objectId === actor.objectId))
       continue;
-    const separated = parents.some((parent) => {
-      const parentPosition = actorPosition(parent, time);
-      const squared = childPosition.reduce((sum, coordinate, index) => {
-        const delta = coordinate - parentPosition[index]!;
-        return sum + delta * delta;
-      }, 0n);
-      return squared > safety.maxParentDistance * safety.maxParentDistance;
-    });
+    if (condition) return true;
+    const maxDistance = safety.maxParentDistance;
+    const separated =
+      maxDistance !== undefined &&
+      parents.some((parent) => {
+        const parentPosition = actorPosition(parent, time);
+        const squared = childPosition.reduce((sum, coordinate, index) => {
+          const delta = coordinate - parentPosition[index]!;
+          return sum + delta * delta;
+        }, 0n);
+        return squared > maxDistance * maxDistance;
+      });
     const exposed =
+      safety.rainIntensityAtLeast !== undefined &&
       state.weather.rainIntensity >= safety.rainIntensityAtLeast &&
       rainProtectionOf(state, child) === 0;
     if (separated || exposed) return true;
@@ -716,6 +731,7 @@ function scoreTicket(
   const randomDraws: DecisionTrace["randomDraws"][number][] = [];
   const repertoire = utility.repertoire;
   let familySafety = false;
+  let jitter = 0n;
   if (repertoire !== undefined) {
     if (randomState === undefined) throw new RangeError("repertoire scoring needs named streams");
     const choice = drawNamedRandomStream(randomState, repertoire.choiceStream);
@@ -723,7 +739,7 @@ function scoreTicket(
     updatedRandom = timing.randomState;
     const unsigned = ticketOverride ?? choice.draw.rawValue + 2147483648n;
     const seededJitter = routineJitter(timing.draw.rawValue, repertoire.timingJitterMs);
-    const jitter = explore
+    jitter = explore
       ? BigInt(
           explore(
             "timing",
@@ -777,14 +793,6 @@ function scoreTicket(
           comparePlaces(a, b) || (a.objectId < b.objectId ? -1 : a.objectId > b.objectId ? 1 : 0),
       );
     const den = shelters[0];
-    const refuge = state.entities.find(
-      (entity) => entity.objectId === utility.familySafety?.refugeObjectId,
-    );
-    const suitableRefuge =
-      refuge !== undefined &&
-      isProtectiveFamilyRefuge(policy, actor, refuge, position) &&
-      (sameCoordinates(position, refuge.pose.coordinates) || movementPlan(refuge) !== undefined);
-
     const places = ordered.filter(
       (target) =>
         target.shelter === undefined &&
@@ -793,27 +801,30 @@ function scoreTicket(
     );
     const authored: { candidate: RoutineCandidate; weight: bigint; duration: bigint }[] = [];
     for (const routine of repertoire.routines) {
+      if (restNeeded && routine.kind === "rest") continue;
       let target: WorldEntity | undefined;
-      if (routine.kind === "rest" && restNeeded) continue;
-      if (routine.kind === "return-den") {
+      const { where } = routine;
+      if (typeof where === "object") {
+        target = ordered.find((entity) => entity.objectId === where.objectId);
+        if (!target) continue;
+      } else if (where === "shelter") {
         if (den === undefined) continue;
         if (
           actor.locationId === den.objectId &&
-          (!suitableRefuge ||
-            den.objectId !== refuge?.objectId ||
+          (!isProtectiveFamilyRefuge(policy, actor, den, position) ||
             reachedInPlace(actor, routine.kind, den, position, true))
         )
           continue;
         target = den;
-      } else if (routine.kind === "leave-den" || routine.kind === "investigate") {
-        if (routine.kind === "leave-den" && actor.locationId === undefined) continue;
+      } else if (where === "outside" || where === "place") {
+        if (where === "outside" && actor.locationId === undefined) continue;
         const currentDen = state.entities.find(
           (place) => place.objectId === actor.locationId && place.shelter !== undefined,
         );
         const reachable = places.filter(
           (place) =>
             !(
-              routine.kind === "leave-den" &&
+              where === "outside" &&
               currentDen !== undefined &&
               shelterMatches(actor, currentDen, place.pose.coordinates)
             ) && movementPlan(place) !== undefined,
@@ -832,7 +843,7 @@ function scoreTicket(
           routine.kind,
           target,
           position,
-          routine.kind === "return-den" && suitableRefuge && target.objectId === refuge?.objectId,
+          isProtectiveFamilyRefuge(policy, actor, target, position),
         )
       ) {
         const plan = movementPlan(target);
@@ -849,6 +860,8 @@ function scoreTicket(
       const candidate: RoutineCandidate = Object.freeze({
         action: Object.freeze({
           kind: routine.kind,
+          words: routine.words,
+          habit: true as const,
           ...(target === undefined ? {} : { targetObjectId: target.objectId }),
         }),
         features: Object.freeze({
@@ -929,67 +942,79 @@ function scoreTicket(
           Object.freeze({ ...item.candidate, excludedReason: "unavailable" }),
         ),
       );
-    const safety = utility.familySafety;
+  }
+  for (const safety of utility.familySafety ?? []) {
+    const refuge = state.entities.find((entity) => entity.objectId === safety.refugeObjectId);
+    if (
+      !refuge ||
+      !isProtectiveFamilyRefuge(policy, actor, refuge, position) ||
+      (safety.rainIntensityAtLeast !== undefined && !refuge.shelter?.rainProtection)
+    )
+      continue;
     const returning =
       actor.movement?.status === "active" &&
-      actor.selectedAction?.kind === "return-den" &&
-      actor.selectedAction.targetObjectId === safety?.refugeObjectId;
-    if (safety !== undefined && (returning || familySafetyTriggered(state, policy, actor, time))) {
-      if (refuge !== undefined && suitableRefuge) {
-        const atRefugeAnchor = reachedInPlace(actor, "return-den", refuge, position, true);
-        const plan = atRefugeAnchor ? undefined : movementPlan(refuge);
-        if (atRefugeAnchor || plan !== undefined) {
-          const action: RoutineCandidate["action"] = atRefugeAnchor
-            ? Object.freeze({ kind: "rest" as const })
-            : Object.freeze({ kind: "return-den" as const, targetObjectId: refuge.objectId });
-          const prior = candidates.find(
-            (candidate) =>
-              candidate.action.kind === action.kind &&
-              candidate.action.targetObjectId === action.targetObjectId,
-          );
-          const effective = targetEvidence(refuge);
-          const perceived = perceivedTarget(refuge);
-          if (perceived)
-            perceptionRefs.set(refuge.objectId, `perceived:${refuge.objectId}@${time}`);
-          for (const item of effective) used.set(item.ref, item.kind);
-          const expectation = effective.reduce((sum, item) => sum + BigInt(item.value), 0n);
-          selected = Object.freeze({
-            action,
-            features: Object.freeze({
-              ...base,
-              ...(atRefugeAnchor
-                ? {}
-                : {
-                    travelMs: movementCompletionTime(plan!.segment) - time,
-                    perceived: perceived ? 10000n : 0n,
-                    remembered: effective.some((item) => item.kind === "memory") ? 10000n : 0n,
-                    expectation: expectation > 10000n ? 10000n : expectation,
-                    ...(actor.personality === undefined
-                      ? {}
-                      : {
-                          personalityPreference: actor.personality.preferences.includes(
-                            refuge.objectId,
-                          )
-                            ? 10000n
-                            : 0n,
-                          personalityAversion: actor.personality.aversions.includes(refuge.objectId)
-                            ? 10000n
-                            : 0n,
-                        }),
-                  }),
-            }),
-            score:
-              candidates.reduce(
-                (best, candidate) => (candidate.score > best ? candidate.score : best),
-                0n,
-              ) + 1n,
-          });
-          if (prior === undefined) candidates.push(selected);
-          else candidates[candidates.indexOf(prior)] = selected;
-          byTarget.set(`return-den:${refuge.objectId}`, refuge);
-          nextDecisionDelay = policy.decisionIntervalMs + jitter;
-          familySafety = true;
-        }
+      actor.selectedAction?.habit &&
+      actor.selectedAction.kind === safety.kind &&
+      actor.selectedAction.targetObjectId === safety.refugeObjectId;
+    if (returning || familySafetyTriggered(safety, refuge, state, policy, actor, time)) {
+      const atRefugeAnchor = reachedInPlace(actor, safety.kind, refuge, position, true);
+      const plan = atRefugeAnchor ? undefined : movementPlan(refuge);
+      if (atRefugeAnchor || plan !== undefined) {
+        const action: RoutineCandidate["action"] = atRefugeAnchor
+          ? Object.freeze({ kind: "rest" as const })
+          : Object.freeze({
+              kind: safety.kind,
+              words: safety.words,
+              habit: true as const,
+              targetObjectId: refuge.objectId,
+            });
+        const prior = candidates.find(
+          (candidate) =>
+            candidate.action.kind === action.kind &&
+            candidate.action.targetObjectId === action.targetObjectId,
+        );
+        const effective = targetEvidence(refuge);
+        const perceived = perceivedTarget(refuge);
+        if (perceived) perceptionRefs.set(refuge.objectId, `perceived:${refuge.objectId}@${time}`);
+        for (const item of effective) used.set(item.ref, item.kind);
+        const expectation = effective.reduce((sum, item) => sum + BigInt(item.value), 0n);
+        selected = Object.freeze({
+          action,
+          features: Object.freeze({
+            ...base,
+            ...(atRefugeAnchor
+              ? {}
+              : {
+                  travelMs: movementCompletionTime(plan!.segment) - time,
+                  perceived: perceived ? 10000n : 0n,
+                  remembered: effective.some((item) => item.kind === "memory") ? 10000n : 0n,
+                  expectation: expectation > 10000n ? 10000n : expectation,
+                  ...(actor.personality === undefined
+                    ? {}
+                    : {
+                        personalityPreference: actor.personality.preferences.includes(
+                          refuge.objectId,
+                        )
+                          ? 10000n
+                          : 0n,
+                        personalityAversion: actor.personality.aversions.includes(refuge.objectId)
+                          ? 10000n
+                          : 0n,
+                      }),
+                }),
+          }),
+          score:
+            candidates.reduce(
+              (best, candidate) => (candidate.score > best ? candidate.score : best),
+              0n,
+            ) + 1n,
+        });
+        if (prior === undefined) candidates.push(selected);
+        else candidates[candidates.indexOf(prior)] = selected;
+        byTarget.set(`${safety.kind}:${refuge.objectId}`, refuge);
+        nextDecisionDelay = policy.decisionIntervalMs + jitter;
+        familySafety = true;
+        break;
       }
     }
   }
@@ -1039,11 +1064,12 @@ function scoreTicket(
       // Standing on a well or a crop is no reason to drink or eat from it.
       if (selected !== undefined && selected.score <= 0n) selected = candidates[0];
       const seeking = selected?.features.travelMs ?? 0n;
-      const rest = selected?.action.kind.startsWith("seek-")
-        ? seeking < 1n
-          ? work.turnMs
-          : seeking
-        : workRest(policy, work, time);
+      const rest =
+        selected && !selected.action.habit && selected.action.kind.startsWith("seek-")
+          ? seeking < 1n
+            ? work.turnMs
+            : seeking
+          : workRest(policy, work, time);
       if (nextDecisionDelay === undefined || rest < nextDecisionDelay) nextDecisionDelay = rest;
     }
   }
@@ -1099,7 +1125,7 @@ function scoreTicket(
         ? undefined
         : movementPlan(target);
       selected = Object.freeze({
-        action: Object.freeze({ kind: "investigate" as const, targetObjectId: target.objectId }),
+        action: Object.freeze({ kind: "confront" as const, targetObjectId: target.objectId }),
         features: Object.freeze({
           ...base,
           travelMs: plan ? movementCompletionTime(plan.segment) - time : 0n,
@@ -1110,7 +1136,7 @@ function scoreTicket(
         score: 1n,
       });
       candidates.push(selected);
-      byTarget.set(`investigate:${target.objectId}`, target);
+      byTarget.set(`confront:${target.objectId}`, target);
       used.set(evidence.ref, "memory");
     }
   }

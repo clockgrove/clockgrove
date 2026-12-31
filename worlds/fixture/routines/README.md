@@ -3,7 +3,7 @@
 A parent starts at `[2000, 0]` and its young child at `[0, 0]`, beyond the pack's
 500-unit parent distance. A second parent and young child share `[0, 0]` in a separate
 household. Their shared refuge is at `[1000, 0]`, provides full rain protection, and
-has no cover radius. The pack declares all six routine kinds and separate named
+has no cover radius. The pack declares six habits and separate named
 choice and timing streams.
 
 `family-distance` advances the separated family's seeded state in dry weather and

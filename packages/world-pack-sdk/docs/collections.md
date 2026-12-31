@@ -256,4 +256,4 @@ thirst for water and `min(10000,wetness+rainIntensity)` for shelter. Zero need r
 ### Routine repertoire
 
 See [routine declarations](../../domain/docs/utility.md#routine-repertoire), including
-`utility.familySafety`: stages, reunion distance, refuge and rain threshold.
+`utility.familySafety` for group membership, physical triggers and refuges.

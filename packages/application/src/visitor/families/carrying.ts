@@ -180,22 +180,25 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
       } = payload as MobilityPayload;
       const { dropWatchers, spaceId, simulationTime } = payload as MobilityPayload;
       if (action.kind === "drop" && dropWatchers?.length) {
-        const watchers = new Map(
-          dropWatchers.map(({ actorId, intervalMs }) => [actorId, intervalMs]),
-        );
+        const watchers = new Map(dropWatchers.map((watcher) => [watcher.actorId, watcher]));
         const rounds = [...(state.residentRounds ?? [])];
         const entities = state.entities.map((actor) => {
-          const interval = watchers.get(actor.objectId);
-          if (interval === undefined) return actor;
-          const again = actor.dropSite?.spaceId === spaceId;
-          if (again && actor.dropSite?.learnedAt !== undefined) return actor;
+          const watcher = watchers.get(actor.objectId);
+          if (watcher === undefined) return actor;
+          const site = actor.dropSite?.spaceId === spaceId ? actor.dropSite : undefined;
+          if (site?.learnedAt !== undefined) return actor;
+          const sightings = (site?.sightings ?? 0) + 1;
+          const learned = sightings >= watcher.threshold;
           // A newly learned inspection can be the only work due while the place sleeps.
-          if (again && !rounds.some((row) => row.actorId === actor.objectId)) {
-            const first = BigInt(simulationTime) + BigInt(interval);
+          if (learned && !rounds.some((row) => row.actorId === actor.objectId)) {
+            const first = BigInt(simulationTime) + BigInt(watcher.intervalMs);
             if (first <= SPATIAL_MAX_TIME)
               rounds.push({ actorId: actor.objectId, index: 0, nextAt: simulationTimeMs(first) });
           }
-          return { ...actor, dropSite: { spaceId, ...(again && { learnedAt: simulationTime }) } };
+          return {
+            ...actor,
+            dropSite: { spaceId, sightings, ...(learned && { learnedAt: simulationTime }) },
+          };
         });
         state = {
           ...state,

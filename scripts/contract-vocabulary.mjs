@@ -150,7 +150,8 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
     SelectionResource: { kind: "string", quantity: "number | string", "unit?": "string" },
     SelectionShelter: { rainProtection: "number" },
     SelectionAction: {
-      kind: "(typeof SELECTION_ACTIONS)[number]",
+      kind: "string",
+      "words?": "string",
       targetObjectId: "ObjectId | null",
     },
     SelectionPhysical: {
@@ -364,7 +365,7 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
       '{ readonly eventId: EventId; readonly reason: string; readonly disclosure: { readonly voiceMode: "interpreted"; readonly text: "AI decision" } } & ( | { readonly changed: false; readonly code?: (typeof refereeRefusalCodes)[number] } | { readonly changed: true; readonly reason: typeof discoveryReason; readonly mark?: never; readonly confirmed?: never } | { readonly changed: true; readonly mark: 1 | 2 | 3; readonly confirmed?: true } | { readonly changed: true; readonly mark?: never; readonly lost: { readonly kind: string; readonly quantity: number }; readonly confirmed?: true } )',
     RecordedWhy:
       'RecordedWhyBase & ( | { readonly privacyClass: "public_scene"; readonly counterfactual?: never } | { readonly privacyClass: "operator_evidence"; readonly opening: readonly OpeningCause[]; readonly counterfactual?: never } | { readonly privacyClass: "private_cognition"; readonly counterfactual: RecordedCounterfactualWhy } )',
-    PolicyWhyOutcome: "(typeof POLICY_WHY_OUTCOMES)[number]",
+    PolicyWhyOutcome: "string",
     RecordedWhyEntry:
       "| { readonly commandId: CommandId } | { readonly eventId: EventId } | { readonly scheduleId: string; readonly idempotencyKey: string }",
     RecordedWhyRequest:
@@ -393,47 +394,6 @@ export function assertProjectionContracts(sources, pinnedVocabularyDigest) {
       return type.literal.text;
     });
     if (JSON.stringify(actual) !== JSON.stringify(expected))
-      throw new Error(`${name}: public vocabulary changed`);
-  }
-  const tuples = {
-    SELECTION_ACTIONS: [
-      '"stay"',
-      '"seek-food"',
-      '"seek-shelter"',
-      '"seek-water"',
-      '"rest"',
-      '"groom"',
-      '"play"',
-      '"investigate"',
-      '"leave-den"',
-      '"return-den"',
-      '"look-for"',
-      '"take-thing"',
-      '"put-thing"',
-      '"clear-plot"',
-      '"draw-water"',
-      '"harvest-plot"',
-      '"plant-plot"',
-      '"store-food"',
-      '"trade"',
-      '"water-plot"',
-    ],
-    POLICY_WHY_OUTCOMES: ["...SELECTION_ACTIONS", '"abstained"', '"invalidated"'],
-  };
-  for (const [name, expected] of Object.entries(tuples)) {
-    const declaration = ast.statements
-      .filter(ts.isVariableStatement)
-      .flatMap((statement) => [...statement.declarationList.declarations])
-      .find((item) => item.name.getText(ast) === name);
-    const init = declaration?.initializer;
-    if (
-      !init ||
-      !ts.isAsExpression(init) ||
-      init.type.getText(ast) !== "const" ||
-      !ts.isArrayLiteralExpression(init.expression) ||
-      JSON.stringify(init.expression.elements.map((item) => item.getText(ast))) !==
-        JSON.stringify(expected)
-    )
       throw new Error(`${name}: public vocabulary changed`);
   }
   const seen = new Set();
@@ -572,13 +532,9 @@ export function vocabularyPinRefusals(sources, pinnedVocabularyDigest) {
       "RecordedWhy: public vocabulary changed",
     ],
     [
-      "added selection action",
-      replaced(
-        "browser-protocol.ts",
-        "const SELECTION_ACTIONS = [",
-        'const SELECTION_ACTIONS = ["other",',
-      ),
-      "SELECTION_ACTIONS: public vocabulary changed",
+      "private selection action detail",
+      widened("SelectionAction", "workAct"),
+      violated("SelectionAction"),
     ],
     ["authority field", widened("WorldDirectoryEntry", "grants"), violated("WorldDirectoryEntry")],
     [
