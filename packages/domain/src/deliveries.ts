@@ -32,6 +32,7 @@ const terms = z.strictObject({
   give: goods,
   storeId: id.optional(),
   inReturn: goods.optional(),
+  learnReturn: z.string().min(1).optional(),
   deadline: time,
 });
 const entry = terms.extend({
@@ -151,10 +152,12 @@ export function answerDelivery(
     const other = d.offeredBy === "debtor" ? d.creditor : d.debtor;
     if (d.acceptedAt !== undefined || !sameHolder(by, action === "withdraw" ? proposer : other))
       return;
-    if (action === "accept")
+    if (action === "accept") {
+      const { learnReturn: _private, ...agreement } = d;
       return list.map((one) =>
-        one === d ? { ...d, acceptedAt: at, nextAt: warning(at, d.deadline) } : one,
+        one === d ? { ...agreement, acceptedAt: at, nextAt: warning(at, d.deadline) } : one,
       );
+    }
   }
   return list.filter((one) => one !== d);
 }
@@ -332,6 +335,7 @@ function matchesReturn(state: WorldState, d: Delivery, moves: TradeMoves) {
     );
   const [hand] = moves.hands;
   if (!hand || moves.hands.length !== 1 || !sameHolder(hand.to, d.debtor)) return false;
+  if (d.offeredBy === "debtor" && hand.learn !== d.learnReturn) return false;
   if ("objectId" in goods) return !change && hand.objectId === goods.objectId;
   if (change && (change.type !== "amount.divided" || change.payload.objectId !== hand.objectId))
     return false;

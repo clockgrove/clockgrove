@@ -26,6 +26,7 @@ import { isAsh, usableResource } from "../ash.js";
 import { visitorsOf } from "../bodies.js";
 import type { VisitorFamily } from "../family.js";
 import type { InstalledMap } from "../possessions.js";
+import { visitorItemById } from "../things.js";
 
 declare module "../family.js" {
   interface VisitorFamilies {
@@ -86,18 +87,29 @@ function usable({ state, policy }: Exchange, terms: DeliveryTerms) {
 
 function payment(ctx: Exchange, d: DeliveryTerms, goods: DeliveryTerms["give"], offerer: Holder) {
   const { state, policy, by, spaceId, map, roles, recipientKey } = ctx;
-  const store = (who: Holder, kind: string) =>
-    carriedStore(state, who, kind)?.objectId ??
-    (who.kind === "persona"
-      ? visitorTradeHolder(policy, state, who.personaId, kind)?.objectId
-      : undefined);
   let side: TradeSide;
   let receiveObjectId: string | undefined;
   if ("kind" in goods) {
-    const objectId = store(d.creditor, goods.kind);
+    const { kind, quantity } = goods;
+    const plot = (who: Holder) =>
+      who.kind === "persona"
+        ? visitorTradeHolder(policy, state, who.personaId, kind)?.objectId
+        : undefined;
+    const objectId =
+      carriedStore(state, d.creditor, kind, (r) => r.quantity >= quantity)?.objectId ??
+      plot(d.creditor);
     if (!objectId) return;
     side = { ...goods, objectId };
-    if (isBuiltInKind(goods.kind)) receiveObjectId = store(d.debtor, goods.kind);
+    if (isBuiltInKind(kind)) {
+      receiveObjectId =
+        carriedStore(
+          state,
+          d.debtor,
+          kind,
+          (r) => r.capacity === undefined || r.capacity - r.quantity >= quantity,
+        )?.objectId ?? plot(d.debtor);
+      if (!receiveObjectId) return;
+    }
   } else side = goods;
   if (
     handedOver(state, side, receiveObjectId).some((id) =>
@@ -112,6 +124,7 @@ function payment(ctx: Exchange, d: DeliveryTerms, goods: DeliveryTerms["give"], 
     self: by,
     offerer,
     payer: d.creditor,
+    learnReturn: d.learnReturn,
     side,
     receiveObjectId,
     map,
@@ -139,7 +152,17 @@ export function decideDelivery(ctx: Exchange, action: DeliveryAction, id: string
     const { role, other, kind, deadline, promised, ...goods } = action;
     const parties =
       role === "debtor" ? { debtor: by, creditor: other } : { debtor: other, creditor: by };
+    const wanted =
+      role === "debtor" &&
+      by.kind === "persona" &&
+      ctx.map &&
+      goods.inReturn &&
+      "objectId" in goods.inReturn
+        ? visitorItemById(ctx.map, goods.inReturn.objectId)
+        : undefined;
     const terms = {
+      ...(ctx.recipientKey &&
+        (wanted?.discoverBy || wanted?.group) && { learnReturn: ctx.recipientKey }),
       ...goods,
       give: promised,
       ...parties,

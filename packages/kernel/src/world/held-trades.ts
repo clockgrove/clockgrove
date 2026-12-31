@@ -102,10 +102,12 @@ export function carriedStore(
   state: WorldState,
   who: Holder,
   kind: string,
+  fits?: (resource: NonNullable<WorldEntity["resource"]>) => boolean,
 ): WorldEntity | undefined {
   if (who.kind === "character" && isBuiltInKind(kind)) {
     const own = carriedHolder(state, who.objectId, kind);
-    if (own !== undefined) return thingIn(state, own);
+    const store = own !== undefined && thingIn(state, own);
+    if (store && store.resource && (!fits || fits(store.resource))) return store;
   }
   const plants = new Set<string>(state.ecology?.plants.map(({ objectId }) => objectId));
   return state.entities
@@ -113,6 +115,7 @@ export function carriedStore(
       (thing) =>
         !isAsh(state, thing.objectId) &&
         thing.resource?.kind === kind &&
+        (!fits || fits(thing.resource)) &&
         thing.individual === undefined &&
         thing.actor === undefined &&
         !plants.has(thing.objectId) &&
@@ -272,7 +275,13 @@ interface ExchangeSide {
 
 /** Immediate consideration is a single leg of the same exchange, never a gift. */
 export function settleReturn(
-  asked: Exchange & { self: Holder; offerer: Holder; side: TradeSide; payer: Holder },
+  asked: Exchange & {
+    self: Holder;
+    offerer: Holder;
+    side: TradeSide;
+    payer: Holder;
+    learnReturn?: string | undefined;
+  },
 ) {
   const { self, offerer, side, payer, receiveObjectId: into } = asked;
   const mine = sameHolder(payer, self);
@@ -284,6 +293,7 @@ export function settleReturn(
         side,
         from: mine ? self : offerer,
         to: mine ? offerer : self,
+        learn: asked.learnReturn,
         into,
       },
     ],

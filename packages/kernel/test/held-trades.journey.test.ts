@@ -973,3 +973,67 @@ it("takes just the promised return at agreement in a crew or between players", a
     expect(decideDelivery({ ...ctx, by: debtor, state: paid.state }, yes, "again").ok).toBe(false);
   }
 });
+
+it.each(["water", "hat"])(
+  "receives delivery payment of %s for the proposing member",
+  async (payment) => {
+    const room = await roomOf(ADA, PEER);
+    const visitors = ["first", "second"].map((principalId, i) => ({
+      principalId,
+      worldMembershipId: "member",
+      personaId: "ada",
+      spaceId: body.spaceId,
+      placedBy: "join",
+      turn: i + 1,
+      discoveries: [],
+      crossings: [],
+    }));
+    const vessel = (objectId: string, heldBy: Holder, quantity: number) => ({
+      ...near,
+      objectId,
+      heldBy,
+      resource: { kind: "water", quantity, capacity: 5 },
+    });
+    const state = having(
+      room.state,
+      [vessel("full", ADA, 5), vessel("spare", ADA, 2), vessel("source", PEER, 4)],
+      { visitors },
+    );
+    const map = {
+      ...CARRYING,
+      entities: [{ id: "hat", name: "hat", description: "hat", discoverBy: "touch" }],
+    } as never;
+    const ctx = { policy, spaceId: body.spaceId, map };
+    const offer = decideDelivery(
+      { ...ctx, state, by: ADA, recipientKey: visitorKey(state.visitors![0]!) },
+      {
+        kind: "delivery-offer",
+        role: "debtor",
+        other: PEER,
+        promised: { kind: "log", quantity: 1 },
+        deadline: "1000000",
+        inReturn: payment === "water" ? { kind: "water", quantity: 3 } : { objectId: "hat" },
+      },
+      "deal",
+    );
+    if (!offer.ok) throw Error(offer.reason);
+    const pending = applyDeliveryFact(
+      state,
+      parseDeliveryFact(JSON.parse(JSON.stringify(offer.fact)))!,
+    );
+    expect(pending).toEqual(offer.state);
+    const paid = decideDelivery(
+      { ...ctx, state: pending, by: PEER },
+      { kind: "delivery-accept", deliveryId: "deal" },
+      "answer",
+    );
+    if (!paid.ok) throw Error(paid.reason);
+    expect(applyDeliveryFact(pending, paid.fact)).toEqual(paid.state);
+    if (payment === "water") {
+      expect(["full", "spare", "source"].map((id) => holds(paid.state, id))).toEqual([5, 5, 1]);
+    } else {
+      expect(holderOf(paid.state, "hat")).toEqual(ADA);
+      expect(paid.state.visitors?.map((b) => b.discoveries)).toEqual([["hat"], []]);
+    }
+  },
+);
