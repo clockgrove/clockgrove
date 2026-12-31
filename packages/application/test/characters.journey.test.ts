@@ -7,7 +7,8 @@
 //   tracks point toward the promised exit when two ways lead to one room;
 //   brought photos and broken pieces follow pack limits on travel and pickup offers;
 //   a talk is finished before a character goes, or broken off and its player told why; and each act
-//   and the world's clock give the same on a live world, putting no whole state together
+//   and the world's clock give the same on a live world, putting no whole state together;
+//   completed gifts and deposits credit agreed deliveries on live and replayed worlds.
 
 import {
   decodeCanonicalNode,
@@ -17,8 +18,10 @@ import {
   type WorldPersonaId,
 } from "@clockgrove/contracts";
 import {
+  answerDelivery,
   applyTradeMoves,
   createWorldState,
+  offerDelivery,
   reduceWorldEvent,
   type WorldEvent,
   type WorldState,
@@ -362,6 +365,56 @@ const with_ = (objectId: string, more: object) =>
 it("gives a held thing to a character, who keeps it or declines by its own wants", async () => {
   expect((await give("glass")).refusal).toBeUndefined();
   expect((await give("stone")).refusal).toEqual(["gift-refused", "keeper does not want stone."]);
+});
+
+it("credits only completed gifts and deposits to the agreed store", async () => {
+  const debtor = { kind: "persona", personaId: visitor.personaId } as const;
+  const creditor = { kind: "character", objectId: "keeper" as ObjectId } as const;
+  const at = world.simulationTime;
+  const offered = offerDelivery(
+    [],
+    {
+      deliveryId: "glass",
+      debtor,
+      creditor,
+      give: { objectId: "glass" },
+      storeId: "stone",
+      deadline: 1000000n as typeof at,
+    },
+    creditor,
+    at,
+  )!;
+  const deliveries = answerDelivery(offered, "glass", debtor, "accept", at)!;
+  const state = createWorldState({ ...world, deliveries });
+  const move = (action: object) =>
+    live("visitor.mobility", { action }, state, ["glass"], {
+      map: {
+        ...policy,
+        mobility: {
+          ...policy.mobility,
+          archetypes: policy.mobility.archetypes.map((a) => ({ ...a, container: { open: true } })),
+          bindings: [
+            { ...policy.mobility.bindings[0], rules: { ...rules, placeInContainer: "allow" } },
+          ],
+        },
+      },
+    });
+  const taken = await live(
+    "visitor.ask",
+    { characterId: "keeper", action: { kind: "take", objectId: "glass" } },
+    state,
+    [],
+  );
+  expect(taken.answer?.outcome).toBe("done");
+  expect(taken.state.deliveries).toEqual(deliveries);
+  const gift = await move({ kind: "give", objectId: "glass", recipient: creditor });
+  expect(gift.refusal).toBeUndefined();
+  expect(gift.state.deliveries).toBeUndefined();
+  for (const containerId of ["ham", "stone"]) {
+    const put = await move({ kind: "placeInContainer", objectId: "glass", containerId });
+    expect(put.refusal).toBeUndefined();
+    expect(put.state.deliveries).toEqual(containerId === "stone" ? undefined : deliveries);
+  }
 });
 
 it("credits a meal to the tired recipient alone", async () => {
@@ -1246,13 +1299,13 @@ it("feeds, gives and asks for what comes in amounts by whole units, and a no div
   }
 
   // The part is a new thing: whoever wants its kind of thing takes it, and the rest stays in hand.
-  const some = (wants: string) => {
+  const some = (wants: string, state = stocked) => {
     const entities = policy.entities.map((entity) =>
       entity.id === "keeper" ? { ...entity, manner: { wants: [wants] } } : entity,
     );
     const action = { kind: "amount-give", objectId: "glass", quantity: 1, to: "keeper" };
     const map = { ...policy, entities } as typeof policy;
-    return act("visitor.commons", { action }, stocked, HELD, map);
+    return act("visitor.commons", { action }, state, HELD, map);
   };
   const unwanted = await some("stone-kind");
   expect(unwanted.refusal).toEqual(["gift-refused", "keeper does not want one ham."]);
@@ -1260,6 +1313,34 @@ it("feeds, gives and asks for what comes in amounts by whole units, and a no div
   const wanted = await some("glass-kind");
   expect(wanted.refusal).toBeUndefined();
   expect(count(wanted.state, "ham")).toEqual([1, 3, 3]);
+
+  const debtor = { kind: "persona", personaId: visitor.personaId } as const;
+  const creditor = { kind: "character", objectId: "keeper" as ObjectId } as const;
+  const at = stocked.simulationTime;
+  const offered = offerDelivery(
+    [],
+    {
+      deliveryId: "ration",
+      debtor,
+      creditor,
+      give: { kind: "ham", quantity: 3 },
+      storeId: "ham",
+      deadline: 1000000n as typeof at,
+    },
+    debtor,
+    at,
+  )!;
+  const deliveries = answerDelivery(offered, "ration", creditor, "accept", at)!;
+  const owing = createWorldState({ ...stocked, deliveries });
+  expect((await some("stone-kind", owing)).state.deliveries).toEqual(deliveries);
+  expect((await some("glass-kind", owing)).state.deliveries).toMatchObject([{ remaining: 2 }]);
+  const topped = await act(
+    "visitor.commons",
+    { action: { kind: "amount-join", objectId: "glass", withObjectId: "ham" } },
+    createWorldState({ ...fed.state, deliveries }),
+    ["ham", "glass"],
+  );
+  expect(topped.state.deliveries).toMatchObject([{ remaining: 2 }]);
 
   // Asked to take them, the keeper takes them all.
   const loose = HELD.filter((id) => id !== "glass");

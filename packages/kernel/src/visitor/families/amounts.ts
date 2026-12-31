@@ -60,6 +60,7 @@ export type VisitorAmountAction =
   | { readonly kind: "amount-make"; readonly recipeId: string; readonly times: number };
 
 interface Asker {
+  readonly resident?: boolean;
   readonly personaId: WorldPersonaId;
   readonly spaceId: SpaceId;
   readonly senses: VisitorSenses;
@@ -178,7 +179,13 @@ export function decideVisitorAmount(
         toObjectId: action.withObjectId,
       });
       if (!joined.ok) return ruled(joined);
-      return carried(amountDecision(current, { personaId, changes: [joined.change] }));
+      return carried(
+        amountDecision(current, {
+          personaId,
+          ...(visitor.resident && { resident: true as const }),
+          changes: [joined.change],
+        }),
+      );
     }
     case "amount-give": {
       const from = atHand(action.objectId, "give");

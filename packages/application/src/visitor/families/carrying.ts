@@ -1,6 +1,8 @@
 import { ContractDecodeError, decodeOpaqueId } from "@clockgrove/contracts";
 import {
+  characterHolder,
   compareUtf16,
+  deliverObject,
   findEntity,
   giftFact,
   heldForSomeone,
@@ -208,6 +210,15 @@ export const carryingFamily: VisitorFamily<"carrying"> = {
           }),
         };
       }
+      const { asked } = payload as MobilityPayload;
+      // An asked pickup is recorded as a gift to the character doing the picking up.
+      if (action.kind === "give" && !action.hold && state.deliveries)
+        state = deliverObject(
+          state,
+          asked ? characterHolder(asked) : actorHolding(payload),
+          action.recipient,
+          action.objectId,
+        );
       const passed = passingFacts(
         holderFacts(state, action.objectId, holder, {
           gift: action.kind === "give" && !!learnedBy,

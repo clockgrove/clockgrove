@@ -2,13 +2,16 @@
 // test-seconds: 3
 // test-claim: Declared kinds divide, join, are given, stored, made into things and sold by whole
 //   units, one leaves a group and joins it again, a group dies with its count told, and a month of rules settles as it is lived
-//   Refills rearm light notices and payment respects the receiving capacity.
+//   A debtor’s deposits reduce the amount due. Refills rearm light notices and payment respects the receiving capacity.
 
 import {
+  answerDelivery,
   createWorldState,
   decodeWorldScenario,
   deriveEnvironmentState,
+  type Holder,
   initialBoundaryExchanges,
+  offerDelivery,
   reduceWorldEvent,
   type WorldState,
 } from "@clockgrove/domain";
@@ -150,6 +153,50 @@ const story = (events: readonly WorldSemanticEvent[]) =>
   events
     .filter(({ type }) => type.startsWith("amount.") || type.startsWith("resource."))
     .map(({ type, payload }) => [type, payload]);
+
+it("credits only the acting debtor for units placed in the agreed store and replays the balance", async () => {
+  let world = await amountsWorld([
+    ["woodpile", "log", 20],
+    ["stack", "log", 4],
+  ]);
+  const debtor = { kind: "character", objectId: "maker" } as Holder;
+  const creditor = { kind: "persona", personaId: "buyer" } as Holder;
+  const at = world.state.simulationTime;
+  const offered = offerDelivery(
+    [],
+    {
+      deliveryId: "logs",
+      debtor,
+      creditor,
+      give: { kind: "log", quantity: 5 },
+      storeId: "stack",
+      deadline: (at + 10000n) as typeof at,
+    },
+    debtor,
+    at,
+  )!;
+  const deliveries = answerDelivery(offered, "logs", creditor, "accept", at)!;
+  const start = createWorldState({ ...world.state, deliveries });
+  world = { ...world, state: start };
+  const transfer = { fromObjectId: "woodpile", toObjectId: "stack", kind: "log", quantity: 2 };
+  const other = applyCommand(world, command(world, "resource.transfer", transfer));
+  expect(other.world.state.deliveries).toEqual(deliveries);
+  const partial = applyCommand(world, command(world, "resource.transfer", transfer, "maker"));
+  expect(partial.world.state.deliveries).toMatchObject([{ remaining: 3 }]);
+  const full = applyCommand(
+    partial.world,
+    command(
+      partial.world,
+      "amount.join",
+      { fromObjectId: "woodpile", toObjectId: "stack" },
+      "maker",
+    ),
+  );
+  expect(full.world.state.deliveries).toBeUndefined();
+  expect([...partial.events, ...full.events].reduce(reduceWorldEvent, start)).toEqual(
+    full.world.state,
+  );
+});
 
 it("divides, joins, gives, makes and sells by whole units, and lets one leave its group and return", async () => {
   let world = await amountsWorld(

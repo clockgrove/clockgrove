@@ -21,3 +21,15 @@ lists and can spend one event per due record. The journal retains the outcomes.
   The clock journals each wake as `delivery.due` before other work at that instant.
 
 Free words and scheduled walks remain in `WorldState.promises`.
+
+## What counts as delivery
+
+A completed gift credits its giver, including a resident acting on request or on a round.
+A player gift offered for acceptance counts only on acceptance. Picking up, holding for
+someone, selling or trading a thing gives no credit. A whole object counts by identity
+or by the units it carries. Giving a split part leaves the original object where it was.
+
+Putting a thing in the agreed container counts, as does pouring units into the agreed
+store by joining amounts. Only the units that fit count. Direct containment and resource
+commands record the acting holder as `handedBy` on the event so replay can distinguish
+the giver from an operator or a scheduled flow. These facts contain no agreement ids.

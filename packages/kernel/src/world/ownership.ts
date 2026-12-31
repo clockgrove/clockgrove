@@ -118,7 +118,10 @@ type Sender = Partial<Pick<WorldKernelInput, "attribution" | "asMember">>;
  * null when they have none: someone nothing here belongs to. Any other acts for the character it names,
  * else for its persona; the world's own authority and its processes act for neither, and are not asked.
  */
-function actorOf(state: WorldState, { attribution, asMember }: Sender): Holder | null | undefined {
+export function actorOf(
+  state: WorldState,
+  { attribution, asMember }: Sender,
+): Holder | null | undefined {
   const { effectiveActorId, personaId } = attribution ?? {};
   if (asMember === true && personaId === undefined) return null;
   if (

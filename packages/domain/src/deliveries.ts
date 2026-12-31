@@ -3,11 +3,14 @@
 import type { SimTimeMs } from "@clockgrove/contracts";
 import { z } from "zod";
 import { DomainValidationError } from "./actor-process.js";
+import { isCharacter } from "./characters.js";
 import { materialQuantitySchema, resourceKindSchema } from "./components/catalog/index.js";
+import { findEntity } from "./entity-list.js";
 import { MAX_ORDERS } from "./orders.js";
 import { sameHolder } from "./people.js";
 import { MAX_SIM_TIME } from "./state-checks.js";
 import { type Holder, holderSchema } from "./visitor-body.js";
+import type { WorldEvent, WorldState } from "./world.js";
 
 // Use the trade name limit for offer and object identifiers.
 const id = z
@@ -188,6 +191,7 @@ export function creditDelivery(list: readonly Delivery[], move: DeliveredGoods, 
     credits.set(d, paid);
   }
   const kept: Delivery[] = [];
+
   const deliveries = list.flatMap((d) => {
     const paid = credits.get(d);
     if (!paid) return [d];
@@ -196,6 +200,57 @@ export function creditDelivery(list: readonly Delivery[], move: DeliveredGoods, 
     return [];
   });
   return { deliveries, kept };
+}
+
+/** Fold an actual handover into the same state as its movement, including on replay. */
+export function settleDelivery(state: WorldState, move: DeliveredGoods): WorldState {
+  if (!state.deliveries) return state;
+  const { deliveries } = creditDelivery(state.deliveries, move, state.simulationTime);
+  const before = state.deliveries;
+  if (deliveries.length === before.length && deliveries.every((d, i) => d === before[i]))
+    return state;
+  const { deliveries: _before, ...rest } = state;
+  return deliveries.length ? { ...rest, deliveries } : rest;
+}
+
+export function deliverObject(
+  state: WorldState,
+  from: Holder,
+  to: DeliveredGoods["to"],
+  wholeObjectId: string,
+): WorldState {
+  if (!state.deliveries) return state;
+  const amount = findEntity(state.entities, wholeObjectId)?.resource;
+  return settleDelivery(state, { from, to, wholeObjectId, ...(amount?.quantity && { amount }) });
+}
+
+/** Direct physical commands only. Automatic flows never carry a giver. */
+export function settleHandover(state: WorldState, from: Holder, event: WorldEvent): WorldState {
+  function destination(id: string): DeliveredGoods["to"] {
+    const target = findEntity(state.entities, id);
+    return isCharacter(target) ? { kind: "character", objectId: target.objectId } : { storeId: id };
+  }
+  switch (event.type) {
+    case "containment.put":
+    case "containment.transferred": {
+      const into =
+        event.type === "containment.transferred"
+          ? event.payload.toContainerId
+          : event.payload.containerId;
+      return deliverObject(state, from, destination(into), event.payload.objectId);
+    }
+    case "amount.joined":
+    case "resource.transferred": {
+      const { toObjectId, kind, quantity } = event.payload;
+      return settleDelivery(state, {
+        from,
+        to: destination(toObjectId),
+        amount: { kind, quantity },
+      });
+    }
+    default:
+      return state;
+  }
 }
 
 export function deliveryDue(d: Delivery): DeliveryEventData["payload"] {
