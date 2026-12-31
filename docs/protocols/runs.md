@@ -73,8 +73,6 @@ run limit is refused before its prompt is stored.
 
 ## Inspector API
 
-Private calls use `runId` and `private_game_call` activation.
-
 POST v1 with tenant, world, timeline, space and a bearer header. Requires `runtime:world-inspect` and
 `operator_evidence` (`403 authorization_refused`). All reads share the inspector limit
 (`429 inspection_rate_limited`) and audit (`inspector_accesses`, subject `agent-runs`).
