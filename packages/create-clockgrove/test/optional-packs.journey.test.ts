@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
+import "./replay-browser.mjs";
 
 it("scaffolds another free world when an add-on is installed only in the first world", async () => {
   const scratch = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "optional-world-"));
@@ -16,13 +17,22 @@ it("scaffolds another free world when an add-on is installed only in the first w
     GIT_CONFIG_GLOBAL: path.join(scratch, "gitconfig"),
     GIT_CONFIG_NOSYSTEM: "1",
   };
-  const run = (command: string, args: string[]) =>
-    execFileSync(command, args, {
-      cwd: scratch,
-      env,
-      encoding: "utf8",
-      timeout: 30_000,
-    });
+  const run = (command: string, args: string[]) => {
+    try {
+      return execFileSync(command, args, {
+        cwd: scratch,
+        env,
+        encoding: "utf8",
+        timeout: 30_000,
+      });
+    } catch (thrown) {
+      const error = thrown as NodeJS.ErrnoException & { stdout: string; stderr: string };
+      // A command killed at its limit names no step: show how far it came.
+      if (error.code === "ETIMEDOUT")
+        error.message += `\nIts output ended:\n${error.stdout.slice(-500)}${error.stderr}`;
+      throw error;
+    }
+  };
   try {
     await mkdir(path.dirname(settings));
     await writeFile(env.GIT_CONFIG_GLOBAL, "");
