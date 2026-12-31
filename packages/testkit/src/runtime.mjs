@@ -13,6 +13,7 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { copyWorldDatabase } from "../../../scripts/database/world-settings.mjs";
 
 export const runtimeBundleVariable = "CLOCKGROVE_RUNTIME_BUNDLE";
 
@@ -288,7 +289,7 @@ export function createWorldDatabase({ execute, template, names }) {
   for (const name of [template, ...names])
     if (!databaseName.test(name)) throw new Error(`not a plain database name: ${name}`);
   const made = (async () => {
-    for (const name of names) await execute(`CREATE DATABASE ${name} TEMPLATE ${template}`);
+    for (const name of names) await copyWorldDatabase(execute, name, template);
   })();
   made.catch(() => {});
   return {

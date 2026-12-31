@@ -43,7 +43,7 @@ Roles, `pg_stat_activity`, `pg_locks`, server lifetime, database names and trans
 
 Call `needsOwnDatabaseServer("<why>")` at file scope for server restarts/stops, role session changes/counts, relation-specific `pg_locks` queries or fixed database names. Server `settings` and standalone runs (Node, long-run, load-curve) also isolate clusters. Spawned developer commands (`pnpm dev:world`, `pnpm playground`) drop `CLOCKGROVE_TEST_DATABASE_SERVER` for independent clusters.
 
-The shared cluster allows 500 connections, with `fsync`, `synchronous_commit`, `full_page_writes` and `jit` off (a backend compiling a query ignores termination, so a forced drop can time out).
+The shared cluster allows 500 connections, with `fsync`, `synchronous_commit` and `full_page_writes` off.
 
 ### Fixture transport: `socket` or `loopback`
 
@@ -97,6 +97,10 @@ The engine stores no sign-in, session or credential; it verifies tokens from the
 - The baseline seeds no participation or ready world.
 
 ### Connections
+
+`applyMigrations` sets `jit=off` on each world database, including upgrades and resumed local saves. PostgreSQL 18 can start compiling short queries as table growth raises their estimated cost. Compilation costs more than it saves for the few rows these queries touch. It can also delay termination during a forced test database drop.
+
+Every new connection inherits the database default, including local admin sessions that switch roles. Check with `SHOW jit` on a fresh connection. Existing Hyperdrive sessions keep their old value until replaced. Test fixtures set the same default on each copy because `CREATE DATABASE … TEMPLATE` omits database settings.
 
 The Hyperdrive adapter uses `pg` 8.23.1 with one connection per operation, closed in `finally`; cleanup rolls back unfinished transactions. A connection error seen during cleanup fails the operation.
 

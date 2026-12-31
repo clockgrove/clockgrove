@@ -20,6 +20,8 @@ import {
   EXPECTED_SEED_PROJECTION_HASHES,
   sha256Hex,
 } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
+// @ts-expect-error -- repository-local JavaScript helper has no declarations.
+import { copyWorldDatabase } from "../../../scripts/database/world-settings.mjs";
 import { runtimeBindingManifest } from "../src/cloudflare-entry.js";
 import { stableWorkflowInstanceId } from "../src/routing.js";
 import * as workflows from "../src/workflows.js";
@@ -140,7 +142,11 @@ async function withNativeBirthOwner(operation: (owner: NativeBirthOwner) => Prom
           const cluster = await open("postgres");
           try {
             await cluster.query(`DROP DATABASE ${database} WITH (FORCE)`);
-            await cluster.query(`CREATE DATABASE ${database} TEMPLATE ${database}_pristine`);
+            await copyWorldDatabase(
+              (sql: string) => cluster.query(sql),
+              database,
+              `${database}_pristine`,
+            );
           } finally {
             await cluster.end();
           }

@@ -2,7 +2,14 @@ import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import { digest } from "../ci/evidence.mjs";
-import { databaseCreateOptions, psql, psqlQuery, run, verifyPgvectorVersion } from "./lib.mjs";
+import {
+  databaseCreateOptions,
+  psql,
+  psqlQuery,
+  run,
+  verifyPgvectorVersion,
+  worldDatabaseSettings,
+} from "./lib.mjs";
 
 /** Each table of `schema` with its rows as text. One psql session reads them all, so the time follows
  * the rows, not one process start per table. */
@@ -83,7 +90,12 @@ export async function withRestoredHistory(fixture, operation) {
     assert.equal(roles, "t|t|t|t", "destination cluster-global accepted roles missing");
     const before = await canonicalSnapshot(tools, environment);
     await run(tools.pg_dump, ["--format=custom", "--file", dump], { environment });
-    await psql(tools, admin, `CREATE DATABASE ${destination.PGDATABASE} ${databaseCreateOptions};`);
+    await psql(
+      tools,
+      admin,
+      `CREATE DATABASE ${destination.PGDATABASE} ${databaseCreateOptions};
+      ${worldDatabaseSettings(destination.PGDATABASE)};`,
+    );
     created = true;
     await run(tools.pg_restore, ["--exit-on-error", "--dbname", destination.PGDATABASE, dump], {
       environment: destination,
