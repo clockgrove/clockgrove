@@ -109,6 +109,7 @@ export function crossPlaces(
         companions: [],
         laden: false,
         jointPersonas: undefined,
+        stopped: undefined,
       }
     : travellingParty(
         { ...act, state: here, current: { ...act.current, state: here } },
@@ -201,7 +202,11 @@ export function crossPlaces(
     // From now on they act by the membership that this room of the other place knows them by.
     receipt: { crossing: { spaceId: member.spaceId } },
   });
-  return party.jointPersonas ? { ...append, jointPersonas: party.jointPersonas } : append;
+  return {
+    ...append,
+    ...(party.jointPersonas && { jointPersonas: party.jointPersonas }),
+    ...(party.stopped?.size && { stoppedFollowers: party.stopped }),
+  };
 }
 
 const identityOf = (

@@ -12,8 +12,9 @@ import {
   type VisitorAmountFact,
   type VisitorIdentity,
 } from "@clockgrove/domain";
-import { actingHolder, knownTo, piecesAsked, visitorsOf } from "@clockgrove/kernel";
+import { actingHolder, characterSeat, knownTo, piecesAsked, visitorsOf } from "@clockgrove/kernel";
 import { refused, type VisitorAct } from "./act.js";
+import { characterHands } from "./bodies.js";
 import {
   VISITOR_COMMONS,
   VISITOR_SENSE,
@@ -97,13 +98,26 @@ function partsOf(judged: JudgedAct): Part[] {
 /** The first requirement of a game that whoever did any part of an act does not meet. */
 export function missingForAct(act: VisitorAct, judged: JudgedAct) {
   const here = act.locked.visitorAnchor ?? act.spaceId;
-  for (const { done, by } of partsOf(judged)) {
+  for (const part of partsOf(judged)) {
+    const { done } = part;
+    // Both a local lift and a party departure start with the same bearers.
+    const by =
+      done.kind === "moved" && !judged.record.beforeDeparture
+        ? borneBy(act.state, actingHolder(act), here)?.bearers
+        : part.by;
     if (!by) {
       const denial = missingRequirement(act, done);
       if (denial) return denial;
       continue;
     }
     const current = { ...act.current, possessions: visitorsOf(act.state).held() };
+    for (const holder of by) {
+      if (holder.kind !== "character") continue;
+      const seat = characterSeat(holder.objectId) as VisitorIdentity;
+      const hands = characterHands(act.state, current.possessions, holder.objectId);
+      const denial = missingRequirement({ ...act, ...seat, current: hands }, done, by);
+      if (denial) return denial;
+    }
     for (const body of act.state.visitors ?? []) {
       const { principalId, worldMembershipId, personaId, spaceId } = body;
       if (spaceId !== here || !by.some((one) => sameHolder(one, personaHolder(personaId))))
@@ -159,6 +173,20 @@ export function missingRequirement(
   done: TestedAct | Discovery | Claim | undefined,
   together: readonly Holder[] = [],
 ) {
+  const reason = unmetNeed(act, done, together);
+  if (reason !== undefined)
+    return {
+      ...refused({ code: "needs-piece", reason, playerReason: reason }),
+      visitorDenial: "policy-denied",
+    };
+  return undefined;
+}
+
+export function unmetNeed(
+  act: VisitorAct,
+  done: TestedAct | Discovery | Claim | undefined,
+  together: readonly Holder[] = [],
+) {
   if (!done) return;
   for (const open of act.state.games?.open ?? []) {
     if (open.since === undefined || (done.kind === "skill" && open.gameId !== done.gameId))
@@ -171,6 +199,8 @@ export function missingRequirement(
       continue;
     let pieces: ReadonlySet<string> | undefined;
     const person = actingHolder(act);
+    // Visitor rules see a seat's hands projected onto its persona.
+    const hands = personaHolder(act.personaId);
     const held = act.current.possessions;
     for (const need of needs) {
       const { when, refusal } = need;
@@ -183,22 +213,19 @@ export function missingRequirement(
         pieces ??= piecesAsked(act.policy.holdings, act.state.privateHoldings)(act, open);
         if (pieces?.has(need.piece)) continue;
       } else if ("tool" in need) {
-        if (held.some((one) => one.objectId === need.tool && sameHolder(one.holder, person)))
+        if (held.some((one) => one.objectId === need.tool && sameHolder(one.holder, hands)))
           continue;
       } else if ("skill" in need) {
         if (knownTo(act.policy, act.state, person).some((one) => one.id === need.skill)) continue;
       } else if ("emptyHanded" in need) {
         if (
-          !held.some((one) => sameHolder(one.holder, person)) &&
+          !held.some((one) => sameHolder(one.holder, hands)) &&
           !borneBy(act.state, person) &&
           !handsOnWays(act.state, person)
         )
           continue;
       } else if (helped(act, open, person, together)) continue;
-      return {
-        ...refused({ code: "needs-piece", reason: refusal }),
-        visitorDenial: "policy-denied",
-      };
+      return refusal;
     }
   }
   return undefined;

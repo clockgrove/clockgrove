@@ -366,6 +366,8 @@ export interface WorldCommandAppend {
   readonly residentWritings?: readonly HeldWords[];
   /** Players who performed a joint physical act, as decided by the kernel. */
   readonly jointPersonas?: readonly string[];
+  /** Private follow endings by visitor key, consumed by standing responses after departure. */
+  readonly stoppedFollowers?: ReadonlyMap<string, string>;
   readonly clockPolicy?: TimelineClockPolicy;
   /**
    * The committed act takes no time, whatever its kind does: an attempt no referee ruled on or that
