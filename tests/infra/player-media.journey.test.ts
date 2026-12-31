@@ -188,7 +188,7 @@ it("publishes only the world with separate containers, checks, and authored medi
         // Cloudflare refuses a container name with the Worker's double dash.
         expect(name).toContain("--");
         for (const container of containers)
-          expect(container.name).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/u);
+          expect(container.name).toMatch(/^[a-z][a-z0-9_]*(-[a-z0-9_]+)*$/u);
         expect(containers).toMatchObject([
           { class_name: "MediaFactoryDO", max_instances: 2 },
           {

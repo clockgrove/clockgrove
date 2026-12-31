@@ -74,7 +74,7 @@ Only `staging` or `"disposableData": true` in `deploy/environments/<name>.json` 
 
 ### Private worlds
 
-`privateWorlds` in `deploy/environments/<name>.json` sets the [rule](../protocols/private-worlds.md) for starting private worlds at every deploy: `worldsPerPerson`, and optionally `guestIdleDays` (14), `personIdleDays` (365) and `guestLimit` (1024). It replaces a rule the owner sent. Without it the owner's rule stays. A pack with `privateGuests` needs it, or a trusted issuer its owner signs in through. The deploy and `--plan` refuse otherwise.
+`privateWorlds` in `deploy/environments/<name>.json` sets the [rule](../protocols/private-worlds.md) for starting private worlds at every deploy: `worldsPerPerson`, and optionally `guestIdleDays` (14), `personIdleDays` (365) and `guestLimit` (1024). It replaces a rule the owner sent. Without it the owner's rule stays. A pack whose [guests](../../packages/world-pack-sdk/docs/visitor-policy/guests.md) may start private worlds, as they may in any open town by default, needs it or a trusted issuer its owner signs in through. The deploy and `--plan` refuse otherwise.
 
 ## Secrets
 

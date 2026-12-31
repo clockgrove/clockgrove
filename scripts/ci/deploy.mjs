@@ -839,7 +839,9 @@ export async function assertProvisionableWorld(directory, config) {
     const { artifact, birth, source } = await packWorld(directory);
     pack = { artifact, world: birth.world, media: await packMediaFiles(directory) };
     const guests = await guestDefinition(source, birth);
-    privateGuests = guests?.definition.policy.privateGuests === true;
+    // As the runtime reads it: an open town offers private worlds too unless the pack says not.
+    const policy = guests?.definition.policy;
+    privateGuests = (policy?.privateGuests ?? policy?.sharedGuests) === true;
   } catch (error) {
     throw new assert.AssertionError({
       message: `world pack cannot be provisioned; ${worldFailureReason(error)}; other sensitive details withheld`,
@@ -852,7 +854,7 @@ export async function assertProvisionableWorld(directory, config) {
       !config ||
       config.privateWorlds ||
       config.authentication.trustedIssuers.length > 0,
-    'the world pack sets privateGuests, but nobody could start a world: set "privateWorlds": { "worldsPerPerson": … } in this environment, or trust an issuer its owner signs in through',
+    'the world pack lets guests start private worlds, but nobody could start one: set "privateWorlds": { "worldsPerPerson": … } in this environment, trust an issuer its owner signs in through, or set the pack\'s privateGuests to false',
   );
   return pack;
 }

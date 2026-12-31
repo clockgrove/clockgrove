@@ -17,9 +17,10 @@ function factoryContainer(root, class_name, max_instances) {
 }
 
 // Wrangler would name the container after the Worker, whose `--` between world and environment
-// Cloudflare refuses in a container's name ("has two consecutive dashes").
+// Cloudflare refuses in a container's name ("has two consecutive dashes"). `_` keeps the pair of
+// world and environment as unique as it is in the Worker's name.
 function bindContainer(wrangler, container) {
-  const name = `${wrangler.name}-${container.class_name}`.toLowerCase().replace(/-+/gu, "-");
+  const name = `${wrangler.name}-${container.class_name}`.toLowerCase().replaceAll("--", "_");
   wrangler.containers = [...(wrangler.containers ?? []), { ...container, name }];
 }
 
