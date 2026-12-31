@@ -230,7 +230,7 @@ import type {
 import type { PrivateWorldsPort } from "./private-worlds.js";
 import { mayHoldPurchaseGrant, PURCHASE_GRANT } from "./purchases.js";
 import { withRequestTrace } from "./request-trace.js";
-import type { GrantRight, RouteBindings } from "./routes/group.js";
+import type { GrantRight, Route, RouteBindings } from "./routes/group.js";
 import { playOperationFor } from "./routes/play.js";
 import { routeFor } from "./routes/registered.js";
 import {
@@ -736,14 +736,17 @@ export class RuntimeWorker {
   }
 
   playOperation(name: string, input: Request) {
-    const action = playOperationFor(name);
-    return this.answer(action.logs, (note) => action.run(this, input, note));
+    return this.dispatch(playOperationFor(name), input);
   }
 
   private async route(request: Request): Promise<Response> {
     countPlay("runtimeRequests");
     const route = routeFor(request.method, new URL(request.url).pathname);
     if (route === undefined) return jsonResponse({ error: "not_found" }, 404);
+    return this.dispatch(route, request);
+  }
+
+  private dispatch(route: Route, request: Request): Promise<Response> {
     if (route.logs === null)
       return route.answer(this, request, { ids: {}, authorization: "not_evaluated" });
     return this.answer(route.logs, async (note) => {

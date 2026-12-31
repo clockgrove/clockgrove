@@ -3940,6 +3940,21 @@ export function visitPlace(
         includeOwnerMetrics(reply);
         return JSON.parse(reply.answer);
       } catch {
+        // The place may have committed before the reply was lost. Only it knows the command bytes.
+        if (call.name === "play_act") {
+          const answer = {
+            outcome: {
+              status: "pending",
+              code: "action-unknown",
+              reason:
+                "The place did not answer. Your action may have happened. Look before trying again; repeating the action could do it twice.",
+            },
+          };
+          return {
+            content: [{ type: "text" as const, text: JSON.stringify(answer) }],
+            structuredContent: answer,
+          };
+        }
         throw new SharedRefusal({
           ok: false,
           status: 503,

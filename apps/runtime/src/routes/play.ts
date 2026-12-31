@@ -1,12 +1,8 @@
 import type { RuntimeLogEvent } from "@clockgrove/application";
-import { type RouteRight, type RouteServer, route } from "./group.js";
+import { type Route, type RouteRight, type RouteServer, route } from "./group.js";
 import type { RequestNote } from "./requests.js";
 
-type Operation = {
-  logs: RuntimeLogEvent;
-  run(server: RouteServer, input: Request, note: RequestNote): Promise<Response>;
-};
-const operations = new Map<string, Operation>();
+const operations = new Map<string, Route>();
 
 /** Bind the same grant and application handler for MCP and HTTP. The MCP input carries
  * the caller, private metadata and exact command bytes. It never goes through fetch. */
@@ -16,11 +12,9 @@ export function playOperation<Right extends RouteRight>(spec: {
   right: Right;
   handle(server: RouteServer, input: Request, note: RequestNote, right: Right): Promise<Response>;
 }) {
-  operations.set(spec.path, {
-    logs: spec.logs,
-    run: (server, input, note) => spec.handle(server, input, note, spec.right),
-  });
-  return route(spec);
+  const operation = route(spec);
+  operations.set(operation.path, operation);
+  return operation;
 }
 
 export function playOperationFor(name: string) {
