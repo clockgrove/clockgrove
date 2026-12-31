@@ -201,12 +201,14 @@ export function openGuestPasses(db: VisitorSql, access: <T>(run: (time: number) 
       });
     },
     /** The guest an unused, unexpired pass carries, using nothing. */
-    async passHolder(pass: string): Promise<{ subject: string; viewer: string } | undefined> {
+    async lookupPass(pass: string) {
       const digest = await secretDigest(spokenWords(pass));
       return passAccess(() => {
         const row = passOf(digest);
-        if (!row) return undefined;
-        return { subject: String(row.subject), viewer: String(row.viewer) };
+        return {
+          digest,
+          holder: row && { subject: String(row.subject), viewer: String(row.viewer) },
+        };
       });
     },
     /**

@@ -23,6 +23,7 @@ export interface GuestToolContext {
   /** Only member play can select another destination without exchanging a guest credential. */
   readonly member?: {
     readonly subject: string;
+    claimPass(pass: string): Promise<Response>;
     home(): Promise<Fields>;
     bind(world: Fields): Promise<string>;
   };

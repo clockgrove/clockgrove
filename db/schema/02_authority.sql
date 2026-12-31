@@ -444,6 +444,22 @@ CREATE TABLE clockgrove_management.guest_places (
 ALTER TABLE clockgrove_management.guest_places ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove_management.guest_places FORCE ROW LEVEL SECURITY;
 
+-- Only the issuer sees pass words. A digest identifies retries even after its
+-- short-lived pass is gone. The binding survives the loss of either membership.
+CREATE TABLE clockgrove_management.guest_claims (
+  tenant_id text NOT NULL,
+  world_id text NOT NULL,
+  guest_id text NOT NULL,
+  account_id text NOT NULL,
+  pass_digest text NOT NULL,
+  claimed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY (tenant_id, world_id, guest_id),
+  UNIQUE (tenant_id, world_id, account_id),
+  FOREIGN KEY (tenant_id, world_id) REFERENCES clockgrove.worlds (tenant_id, world_id) ON DELETE CASCADE
+);
+ALTER TABLE clockgrove_management.guest_claims ENABLE ROW LEVEL SECURITY;
+ALTER TABLE clockgrove_management.guest_claims FORCE ROW LEVEL SECURITY;
+
 -- The public id follows the player through spaces and returns in just this world.
 -- Only the admission functions can derive one from the private principal.
 CREATE FUNCTION clockgrove.world_player_persona(t text, w text, person text, guest boolean) RETURNS text
@@ -550,6 +566,14 @@ BEGIN
     -- Recheck after the previous admission commits, including for returning identities.
     PERFORM pg_advisory_xact_lock(hashtextextended(
       'admit_world_guest' || E'\n' || guest_tenant_id || E'\n' || guest_world_id || E'\n' || guest_timeline_id, 0));
+    IF EXISTS (SELECT FROM clockgrove_management.guest_claims c
+        WHERE (c.tenant_id,c.world_id,c.guest_id)=(guest_tenant_id,guest_world_id,guest)) THEN
+      IF NOT private_entry THEN
+        RAISE EXCEPTION 'guest-signed-in' USING ERRCODE = '42501';
+      END IF;
+      RETURN QUERY SELECT guest, persona;
+      RETURN;
+    END IF;
     SELECT coalesce(max(p.simulation_time), 0) INTO played FROM clockgrove.partition_states p
       WHERE (p.tenant_id, p.world_id, p.timeline_id) = (guest_tenant_id, guest_world_id, guest_timeline_id);
     SELECT g.guest_limit, r.guest_idle_days INTO capacity, idle_days

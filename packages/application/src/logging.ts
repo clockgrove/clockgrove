@@ -115,6 +115,7 @@ export type RuntimeResponseCode =
   | import("./timeline-branches.js").BranchRefusalCode
   | "authentication_refused"
   | "world-gone"
+  | "guest-signed-in"
   | "authorization_refused"
   | "invalid_noop_command"
   | "request_too_large"

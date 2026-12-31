@@ -22,6 +22,7 @@ the original request and key. Never repeat completed steps with fresh keys.
 | `already-asked` | A request is outstanding | Wait for the answer |
 | `already-bound` | Wound already dressed | Check for other injuries |
 | `already-here` | You already occupy another place here | Resume there or leave there first |
+| `already-joined` | Account has already joined this world | Continue as the existing player |
 | `already-known` | Lesson already learned | Use the knowledge or choose another lesson |
 | `already-led` | Someone is leading them | Wait for release |
 | `already-lifting` | Already involved in a lift | Finish or release that lift |
@@ -68,6 +69,7 @@ the original request and key. Never repeat completed steps with fresh keys.
 | `group` | Target names a group | Choose an individual member |
 | `growing` | Crop still maturing | Wait until harvest |
 | `guarded` | A character guards the target | Ask for access |
+| `guest-signed-in` | This person now plays signed in | Use the account that claimed the pass |
 | `guests-not-shared` | World does not admit shared guests | Choose a world open to guests |
 | `has-claim` | Intended holder already has a claim | Use the existing plot |
 | `has-plot` | Grower already holds a plot | Tend that plot |
@@ -198,6 +200,7 @@ the original request and key. Never repeat completed steps with fresh keys.
 | `policy-denied` | Visitor policy prohibits the act | Choose an allowed action |
 | `precondition-failed` | Required state missing | Check the reason and satisfy the prerequisite |
 | `preview_step_budget` | Preview exceeded its simulation allowance | Preview a shorter interval |
+| `private-pass` | Pass belongs to a private world | Use it as a guest |
 | `proposal-open` | Another proposal pending | Resolve it first |
 | `referee-budget` | World exhausted its free-form allowance | Use a named action |
 | `referee-off` | Free-form decisions disabled, as they always are in a copy | Choose from the listed actions |

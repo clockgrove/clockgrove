@@ -19,7 +19,7 @@ import {
 } from "@clockgrove/contracts/trusted";
 
 import type { CallerAuthorityMemory, RememberedAuthority } from "./caller-authority.js";
-import { isGuestPrincipal } from "./guest-shared.js";
+import { isGuestCredentialPrincipal } from "./guest-shared.js";
 import { readBoundedJson } from "./routes/requests.js";
 import { type IssuedToken, identityWorldGone, type TokenVerifierPort } from "./trusted-issuers.js";
 import type { RuntimeRequestAuthenticator } from "./worker.js";
@@ -130,7 +130,7 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
     if (known === undefined) {
       const identified = await this.identifyWith(request, readBody);
       // A guest can end a token (issue 2087), which only its issuer knows: ask it every time.
-      if (!isGuestPrincipal(identified.principalId))
+      if (!isGuestCredentialPrincipal(identified.principalId))
         memory.rememberIdentity(caller, {
           identity: identified.identity,
           principalId: identified.principalId,
@@ -307,7 +307,7 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
     );
     // A still-valid bearer can act without calling join again. Even a cached authorization
     // needs a current place, and refreshing it must never grant another membership.
-    if (isGuestPrincipal(identified.principalId) && this.dependencies.guestActivity) {
+    if (isGuestCredentialPrincipal(identified.principalId) && this.dependencies.guestActivity) {
       const { authentication, tokenSubject } = identified.identity;
       if (!tokenSubject) throw new AuthenticationRefusedError("missing guest subject");
       const place = await this.dependencies.guestActivity(authentication.issuer, tokenSubject, {
@@ -321,6 +321,7 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
             authority.grants.some((grant) => grant === "runtime:world-command")
           ),
       });
+      if (place === "guest-signed-in") throw new TokenRefusedError(place);
       if (typeof place === "string" || place.principalId !== identified.principalId)
         throw new AuthenticationRefusedError("guest place unavailable");
     }
@@ -382,9 +383,11 @@ export const authenticationRefusalStatus = (error: unknown) => (isWorldGone(erro
  * `unknown-issuer`, `membership-banned`...) so a client can tell a stale token from a foreign one.
  */
 export function authenticationRefusalBody(error: unknown): {
-  error: "authentication_refused" | "world-gone";
+  error: "authentication_refused" | "world-gone" | "guest-signed-in";
   reason?: string;
 } {
+  if (error instanceof TokenRefusedError && error.reason === "guest-signed-in")
+    return { error: error.reason, reason: "This person now plays signed in." };
   if (isWorldGone(error)) return { error: "world-gone", reason: WORLD_GONE };
   return error instanceof TokenRefusedError
     ? { error: "authentication_refused", reason: error.reason }

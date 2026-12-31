@@ -175,7 +175,7 @@ import type { CostTotals } from "./cost-totals.js";
 import type { DeliveryStores } from "./delivery-routes.js";
 import type { FlashbackInput } from "./flashback.js";
 import type { GraphTraversalInput } from "./graph-inspector.js";
-import { isGuestPrincipal } from "./guest-shared.js";
+import { isGuestCredentialPrincipal } from "./guest-shared.js";
 import {
   DECLINED_LINE,
   decodeGuestTalkRequest,
@@ -309,6 +309,7 @@ export interface RuntimeOwnerBindings extends RouteBindings {
     scope: RuntimeScope,
     context: TrustedContext,
     interest: SceneInterest,
+    credentialPrincipal: PrincipalId,
   ) => Promise<Response>;
   /** Worlds people start and enter by invitation; absent, their routes answer 503. */
   readonly privateWorlds?: PrivateWorldsPort;
@@ -635,6 +636,7 @@ export class LocalRuntimeOwnerBindings implements RuntimeOwnerBindings {
 const CODE_OUTCOMES: Readonly<Record<RuntimeResponseCode, RuntimeLogOutcome>> = {
   authentication_refused: "refused",
   "world-gone": "refused",
+  "guest-signed-in": "refused",
   authorization_refused: "refused",
   invalid_noop_command: "refused",
   request_too_large: "refused",
@@ -1220,7 +1222,10 @@ export class RuntimeWorker {
       input = decoded.input;
       // A shared guest only ever acts as its own visitor: no other command, and so no command
       // naming another actor, is accepted from it (issue 1761).
-      if (isGuestPrincipal(identified.principalId) && !isVisitorCommand(input.command.type)) {
+      if (
+        isGuestCredentialPrincipal(identified.principalId) &&
+        !isVisitorCommand(input.command.type)
+      ) {
         note.authorization = "denied";
         return refusal(note, "authorization_refused", 403);
       }
@@ -1265,7 +1270,12 @@ export class RuntimeWorker {
       // An owner's read is asked afresh each time, and `prepare` looks up no answer to it: who may not
       // ask it now is refused, and told nothing of a read before it.
       const readsHoldings = input.command.type === READ_HOLDINGS;
-      if (prepared.stored !== undefined && !privateRetry && options.authorizeFirst !== true)
+      if (
+        prepared.stored !== undefined &&
+        !privateRetry &&
+        options.authorizeFirst !== true &&
+        !isGuestCredentialPrincipal(identified.principalId)
+      )
         return answer(prepared.stored, "replayed", decoded.prepared?.storedPersonaId);
       if (!prepared.ready && !readsHoldings) return refusal(note, "world_not_ready", 409);
       let context: TrustedContext;
@@ -1594,7 +1604,7 @@ export class RuntimeWorker {
   async mediaGrant(scope: RuntimeScope, context: TrustedContext) {
     const allowed = (await this.bindings.allowedMedia?.(scope, context)) ?? [];
     // No issuer grants a guest anything: the world's owner does, in the pack.
-    const granted = isGuestPrincipal(context.principalId)
+    const granted = context.roles.some((role) => role === "world-guest")
       ? await this.bindings.guestMedia?.(scope, context)
       : context.facts.media;
     return { allowed, granted };
@@ -1978,9 +1988,9 @@ export class RuntimeWorker {
         };
         const prepared = await this.prepareVisitorCommand(
           built,
-          identified.principalId,
+          built.who.principalId,
           identified.identity.externalIdentityId,
-          await this.screening(request, built.scope, identified.principalId, texts),
+          await this.screening(request, built.scope, built.who.principalId, texts),
         );
         if (prepared.input === undefined)
           throw new AuthorizationRefusedError("tenant membership required");

@@ -77,6 +77,7 @@ export function memberPlay(
     ) {
       for (const tool of guestTools) {
         if (
+          !tool.names.includes("use_pass") &&
           !tool.names.every(
             (name) => name.startsWith("play_") && (playOnly || name !== "play_remove"),
           )
@@ -87,7 +88,19 @@ export function memberPlay(
           sharedFeatures,
           fail,
           shared,
-          member: { home, bind, subject },
+          member: {
+            home,
+            bind,
+            subject,
+            claimPass: (pass) =>
+              port.games(
+                new Request(new URL("/internal/member-pass", origin), {
+                  method: "POST",
+                  headers: { authorization: "Bearer " + credential },
+                  body: JSON.stringify({ account: principal, pass }),
+                }),
+              ),
+          },
           sent,
           program: undefined,
           nextAct: () => shared,

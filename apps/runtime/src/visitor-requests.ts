@@ -62,7 +62,7 @@ export function visitorRequests(
   const { guest, guestScope, tokenScope } = authority;
   const { verifier, fetch } = authority.bind();
   const store = openGuestPasses(db, (run) => db.transaction(() => run(now())));
-  const { issuePass, carryOn, retirePasses } = authority.transfers(store, options);
+  const { issuePass, carryOn, claimPass, retirePasses } = authority.transfers(store, options);
   let authored: ReadonlySet<string> | undefined;
   const authoredValues = () => {
     authored ??= authoredSensitiveValues(definition);
@@ -220,6 +220,8 @@ export function visitorRequests(
         return json({ error: "invalid-body" }, 400);
       }
 
+      if (path === "/internal/member-pass" && request.method === "POST")
+        return claimPass(request, verifier);
       if (isGuestRoute(path)) return fetch(request);
       if (path === "/v1/guests/passes") return issuePass(request, verifier);
       if (path === "/v1/guests/carry-on") {
