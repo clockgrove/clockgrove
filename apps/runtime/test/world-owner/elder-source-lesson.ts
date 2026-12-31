@@ -372,7 +372,7 @@ export async function elderSourceLesson(
       sourceCommandId: "source-lesson-kit-reenters-cover",
       acquisition: "direct-perception",
       evidence: "supports",
-      confidence: 4975,
+      confidence: exposeCedar ? 1225 : 4975,
     });
   if (taughtCover)
     expect(BigInt(revisited.sourcePosition)).toBeGreaterThan(BigInt(taughtCover.sourcePosition));
