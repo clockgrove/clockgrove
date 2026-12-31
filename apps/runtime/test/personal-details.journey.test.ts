@@ -158,6 +158,12 @@ const UNAVAILABLE = {
   reason:
     "The check for personal details did not answer, so nothing was sent or kept. Try again in a moment.",
 };
+/** Trying again soon would not help, so the answer doesn't suggest it. */
+const WITHHELD = {
+  error: "personal-details-unavailable",
+  reason:
+    "This world isn't checking new words right now, so nothing was sent or kept. Acts without words of your own still work.",
+};
 
 /** A visitor command as the client builds it; `edit` changes its JSON (its IDs, say). */
 function visitorCommand(
@@ -507,7 +513,7 @@ describe("personal details at the runtime's doors", () => {
       ],
       ["unreachable", () => Promise.reject(new Error("hook down")), "usage_admission_unavailable"],
     ];
-    for (const [, admit, cause] of refusals) {
+    for (const [name, admit, cause] of refusals) {
       const pick = vi.fn(scripted);
       const count = vi.fn();
       const retained: Promise<unknown>[] = [];
@@ -517,7 +523,10 @@ describe("personal details at the runtime's doors", () => {
         pick,
         retain: (work) => retained.push(work),
       });
-      expect(await door.say(HELLO)).toEqual({ status: 503, body: UNAVAILABLE });
+      expect(await door.say(HELLO)).toEqual({
+        status: 503,
+        body: name === "budget" ? WITHHELD : UNAVAILABLE,
+      });
       // The exact check needs no model and no admission: it refuses with its own code first.
       expect(await door.say(`My card is ${card}.`)).toEqual({
         status: 422,
@@ -564,7 +573,7 @@ describe("personal details at the runtime's doors", () => {
     expect((await paid.say(HELLO)).status).toBe(200);
     const call = admit.mock.calls[0]?.[2];
     expect(call).toMatch(/^personal-details:/u);
-    expect(settle.mock.calls).toEqual([[SCOPE, expect.anything(), call, used]]);
+    expect(settle.mock.calls).toEqual([[SCOPE, expect.anything(), call, used, 0]]);
 
     let grant: (admission: SpendAdmission) => void = () => undefined;
     let asked: () => void = () => undefined;
@@ -605,6 +614,7 @@ describe("personal details at the runtime's doors", () => {
         expect.anything(),
         expect.stringMatching(/^personal-details:/u),
         { calls: 0, inputTokens: 0, outputTokens: 0 },
+        0,
       ],
     ]);
   });

@@ -220,8 +220,13 @@ it("gates a neighbour's watering, harvest and taking until the owner grants each
   ]);
   // A pack that does bind a bare transfer still cannot take from a plot without a harvest grant.
   const source = structuredClone(pack.source);
-  const manifest = source.manifest as { capabilities: { commands: Rec[] }[] };
-  manifest.capabilities[0]!.commands.push({ type: "resource.transfer", version: 1 });
+  const manifest = source.manifest as { capabilities: { id: string; commands: Rec[] }[] };
+  manifest.capabilities
+    .find(({ id }) => id === "wick.tend")!
+    .commands.push({
+      type: "resource.transfer",
+      version: 1,
+    });
   const bound = await execute(
     [
       water("owner-waters", "bettany"),

@@ -92,7 +92,6 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
       delete behavior.policy.environment;
       delete behavior.policy.utility;
       delete behavior.policy.wellbeing;
-      if (scenario !== "changing") behavior.policy.hungerPerInterval = 0;
       if (scenario === "process")
         behavior.policy.processes = [
           {
@@ -114,6 +113,15 @@ it("checks and replays the lighthouse on the living path, including losses, cuto
         ];
       source.resources[path] = encodeResource(behavior);
       source.manifest.policies.find((p: Json) => p.path === path).sha256 = await sha256Hex(
+        source.resources[path],
+      );
+    }
+    if (keeper && scenario !== "changing") {
+      const path = "traits/needs.json";
+      const trait = decodeResource(source.resources[path]!, path) as Json;
+      trait.components["clockgrove.actor"].state.meters = [];
+      source.resources[path] = encodeResource(trait);
+      source.manifest.traits.find((t: Json) => t.path === path).sha256 = await sha256Hex(
         source.resources[path],
       );
     }

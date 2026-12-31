@@ -174,6 +174,15 @@ it("replays personal discoveries and hearing evidence after shared light changes
       sounds,
       heard: heardHere,
       soundChanges: [],
+      abilities: {
+        body: "visitor",
+        hands: 2,
+        strength: "ordinary",
+        reach: "ordinary",
+        senses: ["sight", "touch", "smell", "hearing", "taste"],
+        mends: [],
+        needs: [],
+      },
     };
     expect(await look()).toEqual(dark);
     const map = await owner.request("/v1/runtime/visitors/map", { version: 1, ...owner.scope });

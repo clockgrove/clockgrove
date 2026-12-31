@@ -47,7 +47,7 @@ it("names a loose thing in the dark only while the player's hands know where it 
   expect(await dark()).toEqual(nothing);
   expect(await act({ kind: "touch" })).toMatchObject(found);
   expect(await act({ kind: "examine", target: hammer, sense: "touch" })).toMatchObject({
-    text: "You look closely at Hammer. It is made of steel.",
+    text: "You look closely at Hammer. It is made of steel. It feels damp. It feels cold.",
   });
   expect(await act({ kind: "carry", act: "pickup", thingId: hammer })).toMatchObject({
     status: "committed",
