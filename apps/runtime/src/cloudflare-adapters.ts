@@ -329,7 +329,12 @@ import {
 } from "./qualification-services.js";
 import { REPLY_JUDGE } from "./reply-claims.js";
 import { runningTalkStep, storeTalkSource } from "./rerun-source.js";
-import { readPlanAnswer, readTalkRegard, readVoteAnswer } from "./resident-regard.js";
+import {
+  readPlanAnswer,
+  readPriceAnswer,
+  readTalkRegard,
+  readVoteAnswer,
+} from "./resident-regard.js";
 import { ownerObjectName, runtimeRouteName } from "./routing.js";
 import type { RulePassState, RulePassTarget } from "./rule-firings.js";
 import { type SceneAuthorityFacts, sceneAuthorityFacts } from "./scene-audience.js";
@@ -6415,7 +6420,11 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
           input.referral === undefined &&
           /\b(?:vote[ds]?|voting|ballot)\b/iu.test(input.input) &&
           /\b(?:how|why|what|which|will you|did you|are you|do you)\b/iu.test(input.input);
-        if (heard === undefined && scripted === undefined && !question && !asksVote)
+        const asksPrice =
+          spokenTurn(fiber) &&
+          input.referral === undefined &&
+          /\bwhy\b.*\b(?:price|prices|expensive|dear|cost)\b/iu.test(input.input);
+        if (heard === undefined && scripted === undefined && !question && !asksVote && !asksPrice)
           return undefined;
         const regard =
           input.referral === undefined
@@ -6429,11 +6438,16 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
             regard.promise.includes(scripted ?? ""))
             ? regard.line
             : undefined;
-        if (asksVote && held === undefined) {
+        if ((asksVote || asksPrice) && held === undefined) {
           const context = this.#talkContexts.get(participant);
           if (context) {
             const text = await withActorCapabilityClient(this.environment, (client) =>
-              readVoteAnswer(client, context, fiber.scope as RuntimeScope, actorId),
+              (asksVote ? readVoteAnswer : readPriceAnswer)(
+                client,
+                context,
+                fiber.scope as RuntimeScope,
+                actorId,
+              ),
             );
             if (text)
               return {

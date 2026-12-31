@@ -86,6 +86,8 @@ with public handles and reasons. The seller speaks first. Pricing may include
 `dissent: { actorId, reason }` from another placed resident. That resident speaks only
 when visible and known and the seller adds the belief premium. Private belief references
 stay out of the look.
+When a visitor asks why the price changed, the speaker can repeat a single unambiguous
+reason from those visible quotes. Asking reveals no additional listings.
 
 ## Buying and working for residents
 

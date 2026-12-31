@@ -202,3 +202,18 @@ export async function readVoteAnswer(
     ) ?? "I have no vote to report."
   );
 }
+
+/** Repeat only the reasons this speaker gave in the visitor's current public quotes. */
+export async function readPriceAnswer(
+  client: PostgreSqlClient,
+  context: TrustedExecutionContext,
+  scope: Parameters<PostgreSqlCommandOwner["look"]>[0],
+  residentId: string,
+) {
+  if (!context.personaId || !context.worldMembershipId) return;
+  const { quotes } = await new PostgreSqlCommandOwner(client).look(scope, context);
+  const reasons = new Set(
+    quotes?.flatMap((q) => q.speakers.filter((s) => s.id === residentId).map((s) => s.reason)),
+  );
+  return reasons.size === 1 ? [...reasons][0] : undefined;
+}
