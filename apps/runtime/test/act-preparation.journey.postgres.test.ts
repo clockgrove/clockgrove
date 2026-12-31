@@ -41,7 +41,12 @@ it.skipIf(!isNativeWorldOwnerChild())(
           const { status, body } = await send();
           expect(status, JSON.stringify(body)).toBe(200);
         };
-        const asked = (act: () => Promise<void>) => before(trips, act, "commit_place_batch");
+        // What the act before it left to perceive is written first, so it is not counted here.
+        const passes = `/scene/perception-passes?${new URLSearchParams(owner.scope)}`;
+        const asked = async (act: () => Promise<void>) => {
+          expect((await owner.request(passes, null)).status).toBe(200);
+          return before(trips, act, "commit_place_batch");
+        };
 
         // The first act signs the caller in and loads the place; the next ones repeat it.
         await act();

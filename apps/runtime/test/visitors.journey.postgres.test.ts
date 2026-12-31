@@ -161,6 +161,15 @@ it("visits the lighthouse through authenticated commands and looks after reconne
     ).toBe(1);
     expect((await look()).body).toEqual({
       ok: true,
+      abilities: {
+        body: "visitor",
+        hands: 2,
+        mends: [],
+        needs: [],
+        reach: "ordinary",
+        senses: ["sight", "touch", "smell", "hearing", "taste"],
+        strength: "ordinary",
+      },
       inventory: [],
       spaceId: "beacon.gallery",
       light: "ambient",

@@ -16,6 +16,7 @@ import {
 } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import { BELL_REASON } from "../../../packages/simulator/test/fixtures/visitor-world.js";
+import { runWithGuestCitations } from "../src/guest-citations.js";
 import { readGuestPerceptions } from "../src/guest-perceptions.js";
 import { testPlayerCaller } from "./trusted-context.js";
 import { advanceCommand } from "./world-fixture.js";
@@ -107,14 +108,16 @@ function journey(owner: NativeWorldOwner) {
       codeVersion: "test",
       protocolVersion: 1,
     } as never);
-    return owner.withSqlClient((client) =>
-      readGuestPerceptions(
-        client,
-        new PostgreSqlWorldOwnerReader(client),
-        undefined,
-        owner.scope as never,
-        context,
-        eventIds && { eventIds },
+    return runWithGuestCitations({ RUNTIME_SIGNING_SECRET: "fixture-signing" }, () =>
+      owner.withSqlClient((client) =>
+        readGuestPerceptions(
+          client,
+          new PostgreSqlWorldOwnerReader(client),
+          undefined,
+          owner.scope as never,
+          context,
+          eventIds && { eventIds },
+        ),
       ),
     );
   };

@@ -223,7 +223,7 @@ it("refuses a day feed for a world whose behaviour policy has no day length", as
       {
         base: "fixture",
         expectedSeedProjectionHash:
-          "d29e950e74a98c6eecb3380b64cb4325b04f5dc4ec2482b8b674d7eed7e6c7a7",
+          "50eb94f91710814d68166e83d9c12655f5233237a34fe7aada2474f7e0e19868",
         rewrites: {
           "policies/behavior.json": (resource) => {
             // Remove the clock cycles and keep the dayless fixture free of resident decisions.

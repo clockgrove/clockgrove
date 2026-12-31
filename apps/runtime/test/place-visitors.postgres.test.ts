@@ -97,7 +97,7 @@ function recording(client: PostgreSqlClient) {
 const DESK_ITEM = "11111111-2222-4333-8444-555555555555";
 
 /** Joins, moves, takes, gifts, words, lights and refusals by two visitors in a dark place that hums
- * and weighs what they carry, and a character who boxes the light. `at` marks an act that names the revision it expects. */
+ * and weighs what they carry, and a character who puts the light in a chest and takes it out. `at` marks an act that names the revision it expects. */
 function visit(alice: Visitor) {
   const to = { kind: "persona", personaId: alice.personaId };
   const sense = (kind: string, target?: string) => ({
@@ -158,6 +158,7 @@ function visit(alice: Visitor) {
     { key: "snuff", type: "visitor.sense", input: sense("extinguish", "beacon.hammer") },
     { key: "relight", type: "visitor.sense", input: sense("light", "beacon.hammer") },
     { key: "box", type: "containment.put", input: boxes, at: true, character: true },
+    { key: "unbox", type: "containment.remove", input: boxes, at: true, character: true },
   ] as const satisfies readonly Step[];
 }
 interface Step {
@@ -283,26 +284,18 @@ it("batches visitor acts and what they sense, with the rows today's journal writ
         // joined it before that, gets the same answer.
         const sentAway = Promise.withResolvers<void>();
         held = sentAway.promise;
-        const last = {
-          key: "unbox",
-          type: "containment.remove",
-          at: true,
-          character: true,
+        const douse = {
+          key: "douse",
+          type: "visitor.sense",
+          input: { action: { kind: "extinguish", target: "beacon.hammer" } },
         } as const;
-        const unbox = {
-          ...last,
-          input: { objectId: "beacon.hammer", containerId: "beacon.chest" },
-        };
-        const revision = BigInt(
-          await place.sql("SELECT revision FROM clockgrove.partition_states"),
-        );
         const twice = [];
         for (let caller = 0; caller < 2; caller += 1) {
           const stepped = Promise.withResolvers<void>();
           const answer = run(
             place,
-            unbox,
-            revision,
+            douse,
+            null,
             journal.forAct({ stepped: () => stepped.resolve() }),
           );
           answer.catch(() => undefined);
@@ -314,7 +307,7 @@ it("batches visitor acts and what they sense, with the rows today's journal writ
         const [first, retried] = await Promise.all(twice);
         expect(first!.outcome).not.toBe("rejected");
         expect(untimed(retried)).toBe(untimed(first));
-        expect(await hearers(place, "unbox")).toBe("reader");
+        expect(await hearers(place, "douse")).toBe("reader");
         expect([sent.loads(), sent.lone()]).toEqual([2, 0]);
         // A visitor sent away gets the refusal a lone command gives, and nothing is written.
         await expect(run(place, { key: "alice-back", by: alice }, null, journal)).rejects.toThrow(

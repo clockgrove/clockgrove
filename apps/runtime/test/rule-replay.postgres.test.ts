@@ -96,6 +96,7 @@ it.skipIf(parent)(
           "visitor.brought",
           "visitor.care",
           "visitor.commons",
+          "visitor.ended",
           "visitor.fastening",
           "visitor.mobility",
           "visitor.quiet",

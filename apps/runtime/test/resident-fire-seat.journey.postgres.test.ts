@@ -19,8 +19,12 @@ it("names the keeper acting during another player's pass", (ctx) =>
       resources[path] = encodeResource(pilot);
       manifest.actors.find((a: Json) => a.path === path).sha256 = await sha256Hex(resources[path]);
       const acts = ["fasten", "take", "hold", "pour"];
+      const policy = await fireSetup(source);
+      // Iron, so that the keeper can hold the lamp to it after the desk and set nothing more alight.
+      const iron = { fact: "material", value: "iron", status: "confirmed" } as const;
+      manifest.facts!.splice(-1, 0, { subject: "beacon.chair", ...iron });
       return {
-        ...(await fireSetup(source)),
+        ...policy,
         steppedOutBody: "out",
         games: [
           {
@@ -54,7 +58,7 @@ it("names the keeper acting during another player's pass", (ctx) =>
                   ],
                 },
               ],
-              phases: [{ id: "play", rule: "ordered", end: { count: 5 } }],
+              phases: [{ id: "play", rule: "ordered", end: { count: 6 } }],
             },
             endings: [
               {

@@ -194,6 +194,8 @@ it("npm build stages a new world pin for a deploy-only change and none for docs"
       "vitest.workspace.ts",
       "scripts/test-file-limit.mjs",
       "packages/world-toolchain/src/clockgrove.mjs",
+      "packages/world-toolchain/src/play.ts",
+      "packages/world-toolchain/src/play-api.d.ts",
       "packages/world-toolchain/src/web.mjs",
       "packages/world-toolchain/README.md",
       "packages/simulator/cli/worker.ts",
