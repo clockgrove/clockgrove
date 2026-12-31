@@ -2,7 +2,7 @@
 
 A [player](../world-and-play.md#player) can agree once that a [world](../world-and-play.md#world) may
 tell them when something happens there while they are away. It holds in any world, a town or a
-[private one](private-worlds.md), and is off until they turn it on. In `change`, send only the fields to set (`private-game-news.ts`):
+[private one](private-worlds.md), and is off until they turn it on. In `change`, send only the fields to set (`world-news-kinds.ts`):
 
 - `on` enables news for the chosen `kinds` from `offered`. Turning it off keeps the choices.
 - `timeZone` is an IANA name or null. With a zone, set `quietHours` to

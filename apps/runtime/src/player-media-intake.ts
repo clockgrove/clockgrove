@@ -7,7 +7,7 @@ import {
   type R2BucketLike,
   sha256Hex,
 } from "@clockgrove/persistence";
-import { NO_CALL } from "./character-talk.js";
+import { NO_CALL } from "./cost-totals.js";
 import { checkUpload } from "./media-container.js";
 import type { PlayerMediaAccess } from "./player-media.js";
 import {

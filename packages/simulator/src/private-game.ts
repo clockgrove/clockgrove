@@ -46,6 +46,7 @@ import {
   describeUseCondition,
   doorHold,
   emptyVisitorSenses,
+  examineText,
   type FasteningCondition,
   type FasteningHold,
   fallSteps,
@@ -173,7 +174,7 @@ import {
   observations,
   selectHint,
 } from "./hints.js";
-import { answerFacts, bodySenses, examineText, type KnownFact, triedFacts } from "./plain-facts.js";
+import { answerFacts, bodySenses, type KnownFact, triedFacts } from "./plain-facts.js";
 import {
   CHARACTER_MEMORY_LINES,
   CHARACTER_TEXT_LIMIT,

@@ -19,12 +19,13 @@ import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winn
 // @ts-expect-error -- repository-local JavaScript helpers have no declaration file.
 import { applyMigrations, applySqlFile, psqlQuery, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { privateGameDefinition, serializePrivateGameDefinition } from "../local/world-pack.js";
-import { hostedCharacterTalk, NO_CALL } from "../src/character-talk.js";
+import { hostedCharacterTalk } from "../src/character-talk.js";
 import {
   privateGameTalkPort,
   type RuntimeEnvironment,
   settleWithRetry,
 } from "../src/cloudflare-entry.js";
+import { NO_CALL } from "../src/cost-totals.js";
 import { PrivateGameHost, privateGameDefinitionKey } from "../src/hosted-private-games.js";
 import { worldModelGateway } from "../src/model-gateway-choice.js";
 import { objectStorage } from "./object-storage.js";

@@ -1,7 +1,12 @@
-import { examineText } from "@clockgrove/simulator";
-import type { playerAnswer } from "./private-game-view.js";
+import { examineText } from "@clockgrove/kernel";
 
-type View = ReturnType<typeof playerAnswer>;
+type View = Omit<Parameters<typeof examineText>[0], "inventory"> & {
+  readonly guestId: string;
+  readonly turn: number;
+  readonly score: number;
+  readonly light: string;
+  readonly inventory: readonly (Thing & { readonly name: string; readonly lit?: boolean })[];
+};
 
 /** A thing a look body lists, by the id its actions take. */
 type Thing = { id: string; description: string };

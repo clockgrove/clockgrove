@@ -7,7 +7,6 @@ import {
   inputTokenBound,
   type ModelAccountingSink,
   type ModelAliasDefinition,
-  type ModelCallRecord,
   OPUS_5_5_PRICE,
   type RouteAdapter,
 } from "@clockgrove/model-gateway";
@@ -16,6 +15,7 @@ import {
   type CharacterTalkRequest,
   characterTalkPrompt,
 } from "@clockgrove/simulator";
+import { NO_CALL, type TalkUsage, talkUsage } from "./cost-totals.js";
 import type { WorldModelGateway } from "./model-gateway-choice.js";
 import type { TalkPort } from "./private-games.js";
 import type { SpendAdmission } from "./usage-admission.js";
@@ -64,33 +64,6 @@ export function characterTalkMessages(request: CharacterTalkRequest, limit = INP
 /** A gateway failure code as the game's fallback reason: a spent budget, or any other failure. */
 export const talkRefusal = (code: string): "budget" | "failed" =>
   code === "spend-cap-reached" || code === "budget_exceeded" ? "budget" : "failed";
-
-/** What one call used, as `settle_space_usage` adds it; a quantity a route did not report is unknown. */
-export function talkUsage(record: ModelCallRecord): TalkUsage {
-  const sum = (pick: (attempt: ModelCallRecord["attempts"][number]) => number | null) =>
-    record.attempts.reduce<number | null>((total, attempt) => {
-      const value = pick(attempt);
-      return total === null || value === null ? null : total + value;
-    }, 0);
-  return {
-    // A skipped route or a missing key sends nothing.
-    calls: record.attempts.filter(
-      (attempt) =>
-        attempt.outcome !== "skipped_breaker_open" && attempt.outcome !== "credential_missing",
-    ).length,
-    inputTokens: sum((attempt) => attempt.inputTokens),
-    outputTokens: sum((attempt) => attempt.outputTokens),
-  };
-}
-
-export interface TalkUsage {
-  readonly calls: number | null;
-  readonly inputTokens: number | null;
-  readonly outputTokens: number | null;
-}
-
-/** A call admission let through, or held, but never made. */
-export const NO_CALL: TalkUsage = { calls: 0, inputTokens: 0, outputTokens: 0 };
 
 export interface HostedTalkOptions {
   readonly scope: { readonly tenantId: string; readonly worldId: string };

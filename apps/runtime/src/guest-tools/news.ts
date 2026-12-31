@@ -1,6 +1,6 @@
 import { fromJsonSchema, type JsonSchemaType } from "@modelcontextprotocol/server";
-import { MAX_NEWS_LIMIT, NEWS_KINDS } from "../private-game-news.js";
-import { WORLD_NEWS_KINDS, WORLD_NEWS_ROUTE } from "../world-news-kinds.js";
+import { NEWS_KINDS } from "../private-game-news.js";
+import { MAX_NEWS_LIMIT, WORLD_NEWS_KINDS, WORLD_NEWS_ROUTE } from "../world-news-kinds.js";
 import { defineGuestTool } from "./registry.js";
 import { type Fields, game, kind, object } from "./schema.js";
 import { SharedRefusal } from "./shared-play.js";

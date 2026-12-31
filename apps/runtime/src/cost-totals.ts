@@ -1,3 +1,5 @@
+import type { ModelCallRecord } from "@clockgrove/model-gateway";
+
 type Quantity = number | string;
 
 interface Counts {
@@ -143,3 +145,30 @@ export function microdollars(usd: number) {
   const rounded = places >= 0 ? digits * unit : (digits + unit / 2n) / unit;
   return rounded <= Number.MAX_SAFE_INTEGER ? Number(rounded) : rounded.toString();
 }
+
+/** What one call used, as `settle_space_usage` adds it; a quantity a route did not report is unknown. */
+export function talkUsage(record: ModelCallRecord): TalkUsage {
+  const sum = (pick: (attempt: ModelCallRecord["attempts"][number]) => number | null) =>
+    record.attempts.reduce<number | null>((total, attempt) => {
+      const value = pick(attempt);
+      return total === null || value === null ? null : total + value;
+    }, 0);
+  return {
+    // A skipped route or a missing key sends nothing.
+    calls: record.attempts.filter(
+      (attempt) =>
+        attempt.outcome !== "skipped_breaker_open" && attempt.outcome !== "credential_missing",
+    ).length,
+    inputTokens: sum((attempt) => attempt.inputTokens),
+    outputTokens: sum((attempt) => attempt.outputTokens),
+  };
+}
+
+export interface TalkUsage {
+  readonly calls: number | null;
+  readonly inputTokens: number | null;
+  readonly outputTokens: number | null;
+}
+
+/** A call admission let through, or held, but never made. */
+export const NO_CALL: TalkUsage = { calls: 0, inputTokens: 0, outputTokens: 0 };

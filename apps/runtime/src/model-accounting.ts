@@ -12,7 +12,7 @@ import {
   withClientTransaction,
 } from "@clockgrove/persistence";
 
-import { type TalkUsage, talkUsage } from "./character-talk.js";
+import { type TalkUsage, talkUsage } from "./cost-totals.js";
 import { logModelCall } from "./local-model-log.js";
 
 /** Retry only the idempotent database operation. A lost acknowledgement must never repeat a call. */

@@ -11,7 +11,7 @@ import {
   withClientTransaction,
 } from "@clockgrove/persistence";
 
-import { NO_CALL } from "./character-talk.js";
+import { NO_CALL } from "./cost-totals.js";
 import { type MadeSound, type Recordings, type SoundCache, soundShelf } from "./sound-shelf.js";
 import {
   BOARD_CALLS,

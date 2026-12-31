@@ -1,4 +1,7 @@
+import { DeliveryRefusedError, validateDeliveryConsent } from "@clockgrove/application";
+import { type DeliveryConsent, decodeConversationChannel } from "@clockgrove/contracts";
 import type { GameDeclaration, OpenGame } from "@clockgrove/domain";
+import { z } from "@clockgrove/model-gateway";
 
 export const WORLD_NEWS_ROUTE = "/v1/runtime/visitors/news";
 /** Where a storyteller's registration for a visitor is kept. */
@@ -153,4 +156,107 @@ export function offeredWorldNews(rules: WorldNewsRules): WorldNewsKind[] {
       ? !!(rules.others || rules.residents)
       : rules[where] === true;
   });
+}
+
+/** Signal allowance per agreement (docs/protocols/world-news.md). */
+const DEFAULT_LIMIT = 14;
+
+export const MAX_NEWS_LIMIT = 256;
+
+/** What a member agreed to, kept outside the world journal. */
+export interface NewsAgreement {
+  readonly on: boolean;
+  readonly kinds: readonly string[];
+  readonly timeZone: string | null;
+  readonly quietHours: DeliveryConsent["quietHours"];
+  /** The most signals the member agrees to receive. */
+  readonly limit: number;
+  /** Where the visitor's app wants signals: opaque, and shown to nobody else. */
+  readonly handle: string | null;
+}
+
+export const NO_NEWS: NewsAgreement = {
+  on: false,
+  kinds: [],
+  timeZone: null,
+  quietHours: null,
+  limit: DEFAULT_LIMIT,
+  handle: null,
+};
+
+/** The agreement as the engine's delivery policy reads it, for a signal of `kind`. */
+export function newsConsent(
+  agreement: NewsAgreement,
+  kind: string,
+  version: number,
+  reservedUnits: number,
+): DeliveryConsent {
+  return {
+    enabled: agreement.on && agreement.kinds.includes(kind),
+    // Quiet hours need a zone, so without one the policy never reads this.
+    timezone: agreement.timeZone ?? "UTC",
+    quietHours: agreement.quietHours,
+    budgetLimit: agreement.limit,
+    version,
+    reservedUnits,
+  };
+}
+
+const minute = z.int().min(0).max(1439);
+const newsChange = z
+  .strictObject({
+    on: z.boolean(),
+    kinds: z.array(z.string()),
+    timeZone: z.string().nullable(),
+    quietHours: z.strictObject({ startMinute: minute, endMinute: minute }).nullable(),
+    limit: z.int().min(1).max(MAX_NEWS_LIMIT),
+    handle: z.string().nullable(),
+  })
+  .partial();
+export type NewsChange = z.infer<typeof newsChange>;
+
+/** A `POST /news` body, or undefined when it is not one. */
+export function parseNewsChange(text: string, kinds: object): NewsChange | undefined {
+  try {
+    const change = newsChange.parse(JSON.parse(text || "{}"));
+    if (change.kinds && change.kinds.length > Object.keys(kinds).length) return undefined;
+    if (typeof change.handle === "string") decodeConversationChannel(change.handle, "handle");
+    return change;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * `agreement` with `change` made, or the plain reason it cannot be; `used` signals are spent or held
+ * `here`, a private game or a world.
+ */
+export function changedNews(
+  agreement: NewsAgreement,
+  change: NewsChange,
+  offered: readonly string[],
+  used: number,
+  here: "game" | "world",
+): NewsAgreement | string {
+  const next = {
+    ...agreement,
+    ...Object.fromEntries(Object.entries(change).filter(([, value]) => value !== undefined)),
+  } as NewsAgreement;
+  if (next.on && offered.length === 0)
+    return here === "game"
+      ? "Nothing happens in this game while you are away, so it has no news to send."
+      : "This world has no news to send you while you are away.";
+  if (next.kinds.some((kind) => !offered.includes(kind)))
+    return `This world offers these kinds of news: ${offered.join(", ") || "none"}.`;
+  if (next.on && next.kinds.length === 0) return "Choose at least one kind of news.";
+  if (next.limit < used)
+    return `This ${here} has already sent or is holding ${used} signals, so the limit cannot be lower.`;
+  if (next.quietHours && next.timeZone === null) return "Quiet hours need your time zone.";
+  try {
+    validateDeliveryConsent(newsConsent(next, "", 0, 0));
+  } catch (error) {
+    if (!(error instanceof DeliveryRefusedError)) throw error;
+    return "That is not a time zone this world knows. Use a name such as Europe/Paris.";
+  }
+  return { ...next, kinds: [...new Set(next.kinds)] };
 }

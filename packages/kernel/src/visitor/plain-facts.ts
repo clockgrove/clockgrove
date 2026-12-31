@@ -120,3 +120,61 @@ export function factInWords(
   const words = PLAIN[fact]?.[text] ?? PHRASED[fact]?.(text) ?? `${text}.`;
   return { value, words };
 }
+
+const EXAMINE = { look: "sight", touch: "touch", smell: "smell", listen: "hearing" } as const;
+const NOTHING = {
+  sight: "You see nothing more.",
+  touch: "You feel nothing more.",
+  smell: "You smell nothing.",
+  hearing: "You hear nothing.",
+} as const;
+
+/**
+ * One sense's facts about `subject` (a shown thing, a person, or the place when undefined) in
+ * plain words; looking at a thing or the place starts with its description.
+ */
+export function examineText(
+  answer: {
+    readonly look:
+      | { readonly ok: false }
+      | {
+          readonly ok: true;
+          readonly description: string;
+          readonly entities: readonly { readonly id: string; readonly description: string }[];
+        };
+    readonly facts?: readonly {
+      readonly subject: string;
+      readonly senses: readonly (FactSense | "trying")[];
+      readonly words: string;
+    }[];
+    readonly inventory: readonly { readonly id: string; readonly description: string }[];
+    readonly people: readonly { readonly id: string }[];
+  },
+  subject: string | undefined,
+  sense: "look" | "touch" | "smell" | "listen" = "look",
+  /** The scene's things under its handles, those found in the dark too. */
+  things: readonly { readonly id: string; readonly description: string }[] = [],
+): string | undefined {
+  const target = subject ?? "here";
+  const thing =
+    target === "here"
+      ? undefined
+      : [...things, ...(answer.look.ok ? answer.look.entities : []), ...answer.inventory].find(
+          ({ id }) => id === target,
+        );
+  const person = answer.people.find(({ id }) => id === target);
+  if (target !== "here" && !thing && !person) return;
+  const by = EXAMINE[sense];
+  const words = (answer.facts ?? [])
+    .filter((fact) => fact.subject === target && fact.senses.includes(by))
+    .map((fact) => fact.words);
+  if (sense === "look") {
+    const description = thing
+      ? thing.description
+      : target === "here" && answer.look.ok
+        ? answer.look.description
+        : undefined;
+    if (description !== undefined) return [description, ...words].join(" ");
+  }
+  return words.length ? words.join(" ") : NOTHING[by];
+}

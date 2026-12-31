@@ -11,8 +11,8 @@ import {
   type UsageAdmissionRequestBody,
 } from "@clockgrove/contracts";
 import { Webhook } from "standardwebhooks";
-import type { TalkUsage } from "./character-talk.js";
 import { now } from "./clock.js";
+import type { TalkUsage } from "./cost-totals.js";
 import { observeBudgets } from "./engine-telemetry.js";
 import {
   configuredSigningSecret,
