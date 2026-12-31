@@ -136,6 +136,8 @@ async function friendship(
     "trust",
     {
       ...policy,
+      // A first tie builds on what a stranger is trusted: from nothing, the friend's trust is `trust`.
+      strangerTrust: 0,
       evidence: { ...policy.evidence, presence: { ...policy.evidence.presence, trust } },
     },
     scope,

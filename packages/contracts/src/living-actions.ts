@@ -11,13 +11,7 @@ export type LivingAction =
       thingId: string;
       toId?: string;
     }
-  | {
-      kind: "use";
-      confirm?: string;
-      toolId?: string;
-      targetId: string;
-      use: string;
-    }
+  | { kind: "use"; confirm?: string; toolId?: string; targetId: string; use: string }
   | {
       kind: "ask";
       confirm?: string;
@@ -91,14 +85,27 @@ export type LivingAction =
   | { kind: "trade-decline"; tradeId: string }
   | { kind: "trade-withdraw"; tradeId: string }
   | {
+      kind: "delivery-offer";
+      role: "debtor" | "creditor";
+      other: { kind: "persona"; personaId: string } | { kind: "character"; objectId: string };
+      promised: { objectId: string } | { kind: string; quantity: number };
+      deadline: string;
+      storeId?: string;
+      inReturn?: { objectId: string } | { kind: string; quantity: number };
+    }
+  | { kind: "delivery-accept"; deliveryId: string }
+  | { kind: "delivery-decline"; deliveryId: string }
+  | { kind: "delivery-withdraw"; deliveryId: string }
+  | { kind: "delivery-release"; deliveryId: string }
+  | {
       kind: "stall-post";
-      limit?: number;
       stockId: string;
       tillId: string;
       unitPrice: number;
       purseId?: string;
       fee?: number;
       renewFee?: number;
+      limit?: number;
     }
   | { kind: "stall-buy"; stockId: string; purseId: string; receiveId: string; unitPrice: number }
   | { kind: "stall-withdraw" }

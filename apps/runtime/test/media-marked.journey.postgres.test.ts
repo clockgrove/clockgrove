@@ -189,6 +189,7 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
     const { principalId } = live.owner;
     const queue = await sql(`BEGIN;
       SELECT set_config('app.tenant_id','${tenantId}',true), set_config('app.principal_id','${principalId}',true),
+        set_config('app.caller_kind','person',true), set_config('app.authentication_method','issuer-token',true),
         set_config('app.privacy_ceiling','{"version":1,"allowedCategories":["public_scene","conversation","operator_evidence"]}',true);
       SELECT string_agg(concat_ws(' ', item->>'text', item->>'flagged'), '; ')
         FROM clockgrove.visitor_moderation_queue('${tenantId}','${mine.worldId}',0) AS item;
