@@ -1255,7 +1255,14 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 ...(taken && { takenBack: returned ? { ...taken, returned } : taken }),
                 // The kernel checks the whole of a state it is handed decoded. A visitor's act decides
                 // beside the kernel, so its world opens here, which checks the same.
-                ...(isVisitorCommand(request.command.type) && !standing.length
+                // An exclusion may cause another player's move, which reads the preceding act's document.
+                ...(isVisitorCommand(request.command.type) &&
+                !standing.length &&
+                !(
+                  visiting.visitorRoles &&
+                  (request.command.payload as { action?: { kind?: unknown } })?.action?.kind ===
+                    "exclude"
+                )
                   ? { live: new LivePartition(locked.document) }
                   : {}),
                 ...visiting,

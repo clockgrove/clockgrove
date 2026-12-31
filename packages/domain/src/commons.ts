@@ -1,5 +1,6 @@
 // package-export: *
 
+import { decodeOpaqueId } from "@clockgrove/contracts";
 import { z } from "zod";
 import { DomainValidationError } from "./actor-process.js";
 import {
@@ -85,6 +86,7 @@ export interface CommonsMaterialQuantity {
 export interface CommonsOwner {
   readonly spaceId: string;
   readonly personaIds: readonly string[];
+  readonly excluded?: readonly string[];
 }
 
 export interface CommonsRoom {
@@ -93,6 +95,7 @@ export interface CommonsRoom {
   readonly exit: string;
   readonly returnExit: string;
   readonly name: string;
+  readonly descriptionBy?: string;
   readonly description: string;
   readonly entry: "open" | "invited";
   readonly admitted: readonly string[];
@@ -104,6 +107,7 @@ export interface CommonsObject {
   readonly makerId: string;
   readonly spaceId: string;
   readonly name: string;
+  readonly descriptionBy?: string;
   readonly description: string;
   readonly consumed: readonly CommonsMaterialQuantity[];
 }
@@ -154,6 +158,7 @@ type CommonsAct =
       exit: string;
       returnExit: string;
       name: string;
+      descriptionBy?: string;
       description: string;
       /** Whether building also tends `fromSpaceId`. */
       tends?: true;
@@ -163,6 +168,7 @@ type CommonsAct =
       personaId: string;
       spaceId: string;
       name: string;
+      descriptionBy?: string;
       description: string;
     }>
   | Readonly<{
@@ -170,6 +176,19 @@ type CommonsAct =
       personaId: string;
       spaceId: string;
       sharedWith: string;
+    }>
+  | Readonly<{
+      action: "exclude";
+      entrySpaceId: string;
+      personaId: string;
+      spaceId: string;
+      targetId: string;
+    }>
+  | Readonly<{
+      action: "unexclude";
+      personaId: string;
+      spaceId: string;
+      targetId: string;
     }>
   | Readonly<{
       action: "access";
@@ -193,6 +212,7 @@ type CommonsAct =
       personaId: string;
       objectId: string;
       name: string;
+      descriptionBy?: string;
       description: string;
     }>
   | Readonly<{
@@ -248,6 +268,7 @@ const commonsSchema = z
       z.strictObject({
         spaceId: id,
         personaIds: idList(1, COMMONS_MAX_OWNERS),
+        excluded: idList(1).optional(),
       }),
       (value) => value.spaceId,
     ),
@@ -259,6 +280,7 @@ const commonsSchema = z
         returnExit: id,
         name: text,
         description: text,
+        descriptionBy: id.optional(),
         entry: z.enum(["open", "invited"]),
         admitted: idList(0, COMMONS_MAX_ADMITTED),
       }),
@@ -273,6 +295,7 @@ const commonsSchema = z
         spaceId: id,
         name: text,
         description: text,
+        descriptionBy: id.optional(),
         consumed: inputs,
       }),
       (value) => value.objectId,
@@ -490,6 +513,7 @@ function next(commons: CommonsState, fact: CommonsFact): CommonsState {
         returnExit: fact.returnExit,
         name: fact.name,
         description: fact.description,
+        ...(fact.descriptionBy && { descriptionBy: fact.descriptionBy }),
         entry: "open",
         admitted: [],
       };
@@ -509,23 +533,37 @@ function next(commons: CommonsState, fact: CommonsFact): CommonsState {
         ...commons,
         rooms: upsert(
           commons.rooms,
-          { ...current, name: fact.name, description: fact.description },
+          {
+            ...current,
+            name: fact.name,
+            description: fact.description,
+            ...(fact.descriptionBy && { descriptionBy: fact.descriptionBy }),
+          },
           (entry) => entry.spaceId,
         ),
       };
     }
+    case "exclude":
+    case "unexclude":
     case "share": {
       const owner =
         commons.owners.find((entry) => entry.spaceId === fact.spaceId) ??
         refuse("spaceId", "unowned space");
-      if (owner.personaIds.includes(fact.sharedWith)) refuse("sharedWith", "already an owner");
+      const target = fact.action === "share" ? fact.sharedWith : fact.targetId;
+      if (owner.personaIds.includes(target)) refuse("target", "already an owner");
+      const excluded =
+        fact.action === "exclude"
+          ? sortedUnion(owner.excluded ?? [], target)
+          : owner.excluded?.filter((id) => id !== target);
       return {
         ...commons,
         owners: upsert(
           commons.owners,
           {
             spaceId: owner.spaceId,
-            personaIds: sortedUnion(owner.personaIds, fact.sharedWith),
+            personaIds:
+              fact.action === "share" ? sortedUnion(owner.personaIds, target) : owner.personaIds,
+            ...(excluded?.length && { excluded }),
           },
           (entry) => entry.spaceId,
         ),
@@ -569,7 +607,12 @@ function next(commons: CommonsState, fact: CommonsFact): CommonsState {
         ...commons,
         objects: upsert(
           commons.objects,
-          { ...current, name: fact.name, description: fact.description },
+          {
+            ...current,
+            name: fact.name,
+            description: fact.description,
+            ...(fact.descriptionBy && { descriptionBy: fact.descriptionBy }),
+          },
           (entry) => entry.objectId,
         ),
       };
@@ -655,6 +698,24 @@ export function spaceOccupied(state: WorldState, spaceId: string): boolean {
 export function applyWorldCommonsFact<S extends WorldState>(state: S, fact: CommonsFact): S {
   const commons = applyCommonsFact(state.commons, fact);
   const next = { ...state, commons };
+  // Someone who stepped fully out has no body inside to move. Their next visit
+  // starts at the public entrance instead of restoring them behind the closed door.
+  if (
+    fact.action === "exclude" &&
+    state.visitors?.some(
+      (body) => body.personaId === fact.targetId && body.steppedOut?.returnTo === fact.spaceId,
+    )
+  ) {
+    const returnTo = decodeOpaqueId(fact.entrySpaceId, "SpaceId");
+    return {
+      ...next,
+      visitors: state.visitors.map((body) =>
+        body.personaId === fact.targetId && body.steppedOut?.returnTo === fact.spaceId
+          ? { ...body, steppedOut: { ...body.steppedOut, returnTo } }
+          : body,
+      ),
+    };
+  }
   if (fact.action === "release")
     return commons.owners.some((entry) => entry.spaceId === fact.spaceId)
       ? next

@@ -106,6 +106,10 @@ continues while the helper stays there.
 
 ## Commons, amounts and owners
 
+A holder can send `{kind: "exclude", spaceId, personaId}` to keep someone out even if invited.
+Use the player’s id or unique name. Any co-holder can use `unexclude` with the same fields.
+[Exclusion](../../../../packages/kernel/docs/commons.md#exclusions) leaves public routes open.
+
 Acts [build, make, vote, farm, trade, teach and lift](../../../../packages/kernel/docs/commons.md#on-a-live-world),
 handle [amounts](../../../../packages/domain/docs/amounts.md#visitors), pour and heat
 [materials](../../../../packages/kernel/docs/elements.md), and say

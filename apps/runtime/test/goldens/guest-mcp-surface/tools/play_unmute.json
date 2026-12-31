@@ -1,0 +1,26 @@
+{
+  "name": "play_unmute",
+  "description": "Undo a mute by personId from play_muted. Hear that player's words again everywhere in this world. Keep the returned list private.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "token": {
+        "type": "string",
+        "minLength": 1
+      },
+      "personId": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "required": [
+      "token",
+      "personId"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false
+  }
+}

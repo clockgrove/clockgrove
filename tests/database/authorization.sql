@@ -247,6 +247,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'media_shelf', 'none'),
   ('clockgrove', 'media_shelf_withdrawals', 'none'),
   ('clockgrove', 'media_writings', 'none'),
+  ('clockgrove', 'player_mutes', 'none'),
   ('clockgrove', 'member_news', 'none'),
   ('clockgrove', 'member_news_addresses', 'none'),
   ('clockgrove', 'member_news_places', 'none'),
@@ -7901,6 +7902,10 @@ SELECT set_config('app.tenant_id','tenant-a',true);
 SELECT set_config('app.principal_id','principal-a',true);
 DO $$
 BEGIN
+ IF EXISTS (SELECT FROM clockgrove.my_player_mutes('tenant-a','world-a'))
+    OR EXISTS (SELECT FROM clockgrove.my_player_mutes('tenant-b','world-b')) THEN
+   RAISE EXCEPTION 'player read another listener preferences';
+ END IF;
  IF EXISTS (SELECT 1 FROM clockgrove.member_feed_cursors WHERE principal_id='cursor-peer') THEN
    RAISE EXCEPTION 'member read another member cursor';
  END IF;

@@ -49,6 +49,7 @@ the original request and key. Never repeat completed steps with fresh keys.
 | `confirm` | Act risks a fatal outcome | Explain the risk and ask before confirming |
 | `confirm-fatal` | Fatal harm needs explicit consent | Confirm only if the player accepts that consequence |
 | `confirmation-required` | Act needs confirmation | Show the warning and use the supplied confirmation only on assent |
+| `cuts-passage` | Exclusion would block the only route | Leave the passage open |
 | `declined` | Character declined the request or gift | Respect the answer |
 | `does-not-fit` | Holder cannot accommodate the load | Choose a suitable holder |
 | `ecology-bound` | An ecological limit applies | Reduce the impact or wait for recovery |
@@ -131,6 +132,7 @@ the original request and key. Never repeat completed steps with fresh keys.
 | `no-tool` | Repair tool missing | Find a suitable tool |
 | `no-trading` | Trade restricted | Check the local trade rules |
 | `no-wake-frame` | Recovery has no wake time | Choose a different action |
+| `no-way-out` | A player cannot leave with their belongings | Clear an exit first |
 | `no-word` | No message has arrived | Wait for news |
 | `no-wound` | No wound to bind | Check the patient's condition |
 | `not-a-holder` | Source cannot hold contents | Pour from a container |
@@ -262,6 +264,7 @@ the original request and key. Never repeat completed steps with fresh keys.
 | `unknown-offer` | Offer unrecognized | Check current offers |
 | `unknown-option` | Option unrecognized | Select a listed option |
 | `unknown-party` | Counterparty unavailable or unknown | Check eligible participants |
+| `unknown-player` | No single player matches | Give a player name or id |
 | `unknown-plot` | Plot unrecognized | Check local plots |
 | `unknown-proposal` | Proposal unrecognized | Read the open proposal |
 | `unknown-recipe` | Recipe unrecognized | Choose a known recipe |

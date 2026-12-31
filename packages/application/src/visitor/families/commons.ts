@@ -1,7 +1,13 @@
 import { ContractDecodeError, type SpaceId } from "@clockgrove/contracts";
 import { applyWorldCommonsFact, type CommonsFact, spaceOccupied } from "@clockgrove/domain";
-import { type CommonsAction, decideCommons, visitorRoomSight } from "@clockgrove/kernel";
+import {
+  type CommonsAction,
+  decideCommons,
+  visitorRoomSight,
+  visitorsOf,
+} from "@clockgrove/kernel";
 import { VISITOR_COMMONS } from "../events.js";
+import { namedPlayers } from "../exclusion.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { roomMatches } from "../names.js";
@@ -21,6 +27,8 @@ const COMMONS_ACTION_FIELDS: Readonly<Record<CommonsAction["kind"], readonly str
   build: ["exit", "returnExit", "name", "description"],
   describe: ["spaceId", "name", "description"],
   share: ["spaceId", "personaId"],
+  exclude: ["spaceId", "personaId"],
+  unexclude: ["spaceId", "personaId"],
   access: ["spaceId", "entry"],
   make: ["recipeId"],
   name: ["objectId", "name", "description"],
@@ -55,12 +63,14 @@ const COMMONS_FACT_FIELDS: Readonly<Record<CommonsFact["action"], readonly strin
   claim: ["spaceId"],
   keep: ["spaceId"],
   release: ["spaceId", "standing"],
-  build: ["spaceId", "fromSpaceId", "exit", "returnExit", "name", "description"],
-  describe: ["spaceId", "name", "description"],
+  build: ["spaceId", "fromSpaceId", "exit", "returnExit", "name", "description", "descriptionBy"],
+  describe: ["spaceId", "name", "description", "descriptionBy"],
   share: ["spaceId", "sharedWith"],
+  exclude: ["spaceId", "targetId", "entrySpaceId"],
+  unexclude: ["spaceId", "targetId"],
   access: ["spaceId", "entry", "admitted"],
   make: ["objectId", "recipeId", "spaceId", "name", "description", "consumed"],
-  name: ["objectId", "name", "description"],
+  name: ["objectId", "name", "description", "descriptionBy"],
   propose: ["proposalId", "settingId", "optionId"],
   vote: ["proposalId", "choice", "outcome", "settingId", "optionId"],
 };
@@ -183,6 +193,19 @@ export const commonsFamily: VisitorFamily<"commons"> = {
       ),
       ...owned.flatMap(({ id, name }) => [
         ...open({ kind: "release", spaceId: id }, `give up ${name}, so you own it no longer`),
+        ...others.flatMap((person) =>
+          open(
+            { kind: "exclude", spaceId: id, personaId: person.id },
+            `keep ${person.name} out of ${name} and put them outside if inside`,
+          ),
+        ),
+        ...(state.commons?.owners.find((owner) => owner.spaceId === id)?.excluded ?? []).flatMap(
+          (target) =>
+            open(
+              { kind: "unexclude", spaceId: id, personaId: target },
+              `lift the exclusion of ${people.find((p) => p.id === target)?.name ?? target} from ${name}`,
+            ),
+        ),
         ...people.flatMap((person) =>
           open(
             { kind: "share", spaceId: id, personaId: person.id },
@@ -283,6 +306,7 @@ export const commonsFamily: VisitorFamily<"commons"> = {
   // A room given up is read whole from anywhere: one something lies in does not clear.
   reads({ payload }, place) {
     const { kind, spaceId } = payload.action as Readonly<Record<string, unknown>>;
+    if (kind === "exclude" || kind === "unexclude") return undefined;
     return kind === "release" && typeof spaceId === "string"
       ? { spaces: roomMatches(place, spaceId).map((room) => room.id as SpaceId) }
       : {};
@@ -290,19 +314,37 @@ export const commonsFamily: VisitorFamily<"commons"> = {
   run(act, { commons }) {
     const { policy, state, personaId, spaceId } = act;
     const roles = act.request.authorityDecision.inputs.roles.map(String);
+    const targets =
+      commons.kind === "exclude" || commons.kind === "unexclude"
+        ? namedPlayers(visitorsOf(state), commons.personaId)
+        : [];
+    if (commons.kind === "exclude" || commons.kind === "unexclude") {
+      if (!targets[0])
+        return recordFact(act, {
+          ok: false,
+          code: "unknown-player",
+          reason: "Name one player in this world.",
+        });
+      commons = { ...commons, personaId: targets[0].personaId };
+    }
+    const targetPositions = targets.flatMap(
+      (body) => body.spaceId ?? body.steppedOut?.returnTo ?? [],
+    );
     const decision = decideCommons(
       policy,
       state.commons,
-      { personaId, roles, spaceId, ...(state.games && { games: state.games }) },
+      { personaId, roles, spaceId, targetPositions, ...(state.games && { games: state.games }) },
       commons,
       (id) => spaceOccupied(state, id),
     );
-    return recordFact(
-      act,
-      decision.ok
-        ? { ok: true, state: applyWorldCommonsFact(state, decision.fact), fact: decision.fact }
-        : decision,
-    );
+    if (!decision.ok) return recordFact(act, decision);
+    const { action } = decision.fact;
+    const fact =
+      action === "build" || action === "describe" || action === "name"
+        ? { ...decision.fact, descriptionBy: act.principalId }
+        : decision.fact;
+    const step = recordFact(act, { ok: true, state: applyWorldCommonsFact(state, fact), fact });
+    return commons.kind === "exclude" ? act.putOutside(act, step, targets, commons.spaceId) : step;
   },
   replay: {
     [VISITOR_COMMONS]: (state, payload) =>

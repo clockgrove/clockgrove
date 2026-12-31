@@ -124,6 +124,7 @@ import {
   PostgreSqlWorldOwnerReader,
   PostgreSqlWorldProvisioningStore,
   playerMentions,
+  playerMutes,
   previewMaterialTarget,
   type R2BucketLike,
   type R2ObjectEraser,
@@ -4166,6 +4167,10 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
       mcpStrictlyPublic,
       identityLinking: dependencies.identityLinking,
       privateWorlds,
+      playerMutes: (context, change) =>
+        withHyperdrivePostgreSqlClient(connection, (client) =>
+          playerMutes(client, context, change),
+        ),
       worldNews: worldNews(
         (operation) => withHyperdrivePostgreSqlClient(connection, operation),
         installedPolicies,

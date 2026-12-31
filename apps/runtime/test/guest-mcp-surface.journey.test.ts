@@ -32,6 +32,8 @@ async function surface(
     "build",
     "describe",
     "share",
+    "exclude",
+    "unexclude",
     "access",
     "make",
     "name",
@@ -219,7 +221,7 @@ it("lists only this world's shared acts on play_act", async () => {
     [{ residentRoles: ["scribe"] }, []],
     [
       { claimable: [bridge.id], lots: ["crew.lot"] },
-      ["claim", "keep", "release", "build", "describe", "share", "access"],
+      ["claim", "keep", "release", "build", "describe", "share", "exclude", "unexclude", "access"],
     ],
   ] as const;
   for (const [commons, expected, way] of cases) {

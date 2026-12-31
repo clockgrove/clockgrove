@@ -50,6 +50,8 @@ export const commonsLookFamily: LookFamily<"commons"> = {
       ...mine.flatMap(({ spaceId }) =>
         [
           "release",
+          "exclude",
+          "unexclude",
           ...(builder ? ["share"] : []),
           ...(builder && rooms.has(spaceId) ? ["describe", "access"] : []),
         ].map((kind) => ({ kind, spaceId })),
@@ -92,7 +94,12 @@ export const commonsLookFamily: LookFamily<"commons"> = {
       order: 50,
       show(look) {
         const { made } = livingLook(look);
-        return made.length > 0 ? { made } : {};
+        return {
+          ...(made.length > 0 && { made }),
+          ...(look.state.commons?.rooms.some((room) => room.spaceId === look.view.spaceId) && {
+            description: look.view.description,
+          }),
+        };
       },
     },
     {

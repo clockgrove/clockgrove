@@ -135,6 +135,54 @@
       "properties": {
         "kind": {
           "type": "string",
+          "const": "exclude"
+        },
+        "spaceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "personaId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "spaceId",
+        "personaId"
+      ],
+      "additionalProperties": false,
+      "description": "Keep a player out of a place you hold, even if invited. If inside, they go out with their things. Use their name or id as personaId."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "unexclude"
+        },
+        "spaceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "personaId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "spaceId",
+        "personaId"
+      ],
+      "additionalProperties": false,
+      "description": "Lift the exclusion of a player from a place you share. The usual entry rules apply again."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
           "const": "access"
         },
         "spaceId": {

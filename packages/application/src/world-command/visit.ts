@@ -60,6 +60,7 @@ import { isResidentEvidence, settleVisitorSenses } from "../visitor/senses.js";
 import { afterPractice, afterRest, soundPractice } from "../visitor/working.js";
 import { type AdmittedVisitorAct, admitVisitorAct } from "../visitor-command.js";
 import type { WorldPerceptionPolicy } from "../world-perception.js";
+import { putOutside } from "./acting.js";
 import { checks } from "./checks.list.js";
 import { WorldContinuationPendingError } from "./errors.js";
 import { jointEvidence, performedActs, withActEvidence } from "./game-evidence.js";
@@ -400,6 +401,7 @@ export function runVisit(
     for (const apply of policies) base = apply(base, context);
     const policy = actMap(base, state, actor, spaceId);
     const act: VisitorAct = {
+      putOutside,
       // A family reads its actor's roles here, which are never those of whoever set the act off.
       request: standing
         ? {

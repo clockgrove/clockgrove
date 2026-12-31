@@ -915,6 +915,7 @@ INSERT INTO clockgrove.world_memberships
 VALUES ('tenant-a','world-a','timeline-a','space-a','cursor-peer','cursor-peer-membership','cursor-peer-persona',
  ARRAY['member'],ARRAY['runtime:world-observe'],'{"version":1,"allowedCategories":["public_scene"]}',statement_timestamp());
 INSERT INTO clockgrove.member_feed_cursors VALUES ('tenant-a','world-a','timeline-a','cursor-peer',42);
+INSERT INTO clockgrove.player_mutes VALUES ('tenant-a','world-a','cursor-peer','principal-a','persona-a','Alice');
 
 INSERT INTO clockgrove.worlds (tenant_id,world_id,lifecycle_status) VALUES ('tenant-a','cursor-other-world','ready');
 INSERT INTO clockgrove.timelines (tenant_id,world_id,timeline_id) VALUES ('tenant-a','cursor-other-world','cursor-other-timeline');

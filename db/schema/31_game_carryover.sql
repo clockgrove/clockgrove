@@ -108,7 +108,7 @@ CREATE FUNCTION clockgrove.freeze_game_writings() RETURNS trigger
 LANGUAGE plpgsql SET search_path TO pg_catalog AS $$
 BEGIN
   NEW.game_writings := ARRAY(
-    SELECT jsonb_build_object('destination',g.destination,'words',g.words)
+    SELECT jsonb_build_object('destination',g.destination,'words',g.words,'writer',g.principal_id)
     FROM clockgrove.game_writings g
     JOIN clockgrove_birth.world_birth_states b ON b.tenant_id=g.tenant_id AND b.content_hash=g.pack_hash
     WHERE g.tenant_id=NEW.tenant_id AND g.town=NEW.town_world_id AND b.world_id=NEW.world_id AND g.recent
@@ -127,6 +127,7 @@ RETURNS SETOF text LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_ca
   CROSS JOIN LATERAL unnest(k.game_writings) WITH ORDINALITY AS input(writing,n)
   WHERE k.tenant_id=t AND k.world_id=w AND input.writing->>'destination'=place
     AND clockgrove.runtime_can_access(t,'public_scene') AND clockgrove.place_caller(t,w,tl,s)
+    AND NOT EXISTS (SELECT FROM clockgrove.my_player_mutes(t,w) WHERE muted_id=input.writing->>'writer')
   ORDER BY input.n
 $$;
 REVOKE ALL ON FUNCTION clockgrove.read_game_writings(text,text,text,text,text) FROM PUBLIC;

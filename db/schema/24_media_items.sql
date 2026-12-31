@@ -42,7 +42,7 @@ REVOKE ALL ON FUNCTION clockgrove.place_caller(text,text,text,text) FROM PUBLIC;
 -- What players wrote on it by then comes first (issue 1932). NULL once they were erased.
 CREATE FUNCTION clockgrove.brought_media_words(t text, w text, tl text, played_event text) RETURNS text
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  SELECT clockgrove.played_media_words(t, w, played.event_id)
+  SELECT clockgrove.played_media_words(t, w, played.event_id, clockgrove.runtime_principal_id())
     FROM clockgrove.events AS played
     LEFT JOIN LATERAL clockgrove.public_graph_fork_cut(t, w, tl) AS cut ON cut.partition_id = played.partition_id
    WHERE (played.tenant_id, played.world_id, played.timeline_id, played.event_id) = (t, w, tl, played_event)

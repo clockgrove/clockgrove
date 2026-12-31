@@ -18,7 +18,11 @@ import {
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import type { WorldState } from "@clockgrove/domain";
 import { perceptionPolicyOf, placeAfter, placeBefore, visitorsOf } from "@clockgrove/kernel";
-import type { InstalledWorldResources, PostgreSqlClient } from "@clockgrove/persistence";
+import {
+  type InstalledWorldResources,
+  mutedPlayers,
+  type PostgreSqlClient,
+} from "@clockgrove/persistence";
 import { decodeResource, type VisitorPolicy } from "@clockgrove/world-pack-sdk";
 import { sceneHistory } from "./scene-perception-history.js";
 import {
@@ -79,6 +83,7 @@ export async function awayVisitors(
       event.attribution.personaId,
   );
   if (!visits.length) return lines;
+  const muted = await mutedPlayers(client, context);
   const policy = perceptionPolicyOf(
     installed.resources.map(({ id, version, content, path }) => ({
       id,
@@ -144,7 +149,7 @@ export async function awayVisitors(
         if (!event) continue;
         const { state } = entry;
         const spaceId = visitorsOf(state).body(listener)?.spaceId ?? route.spaceId;
-        const told = lineOf(event, spaceId, listener, visitors, state);
+        const told = lineOf(event, spaceId, listener, visitors, state, muted);
         if (!told) continue;
         const { line, modality, speaker } = told;
         const anchor = {
@@ -180,6 +185,7 @@ function lineOf(
   listener: Parameters<typeof visitorSpeechAt>[2],
   visitors: VisitorPolicy | undefined,
   state: WorldState,
+  muted: ReadonlySet<string>,
 ): ToldLine | undefined {
   const persona = event.attribution.personaId!;
   const nameOf = awayNames(visitors, state);
@@ -190,6 +196,8 @@ function lineOf(
     );
   if (event.type === VISITOR_SPEECH) {
     const speech = decodeVisitorSpeech(event);
+    if (!speech.speakerActorId && event.principalId && muted.has(event.principalId))
+      return undefined;
     if (!visitorSpeechAt(speech, spaceId, listener)) return undefined;
     const { kind, text, speakerActorId: speaker } = speech;
     const line = {

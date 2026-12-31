@@ -49,6 +49,8 @@ const variants = {
     "build",
     "describe",
     "share",
+    "exclude",
+    "unexclude",
     "access",
     "make",
     "name",

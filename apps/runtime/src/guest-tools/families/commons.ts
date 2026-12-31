@@ -93,6 +93,22 @@ export const commonsGuestFamily: GuestFamily<"commons"> = {
       build: { fields: ["exit", "returnExit", "name", "description"] },
       describe: { fields: ["spaceId", "name", "description"] },
       share: { fields: ["spaceId", "personaId"] },
+      exclude: {
+        fields: ["spaceId", "personaId"],
+        played: {
+          kind: "exclude",
+          description:
+            "Keep a player out of a place you hold, even if invited. If inside, they go out with their things. Use their name or id as personaId.",
+        },
+      },
+      unexclude: {
+        fields: ["spaceId", "personaId"],
+        played: {
+          kind: "unexclude",
+          description:
+            "Lift the exclusion of a player from a place you share. The usual entry rules apply again.",
+        },
+      },
       access: { fields: ["spaceId", "entry"], optional: ["admit"] },
       make: { fields: ["recipeId"] },
       name: { fields: ["objectId", "name", "description"] },

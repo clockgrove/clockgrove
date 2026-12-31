@@ -281,6 +281,20 @@ it("resumes room speech, private whispers and drop sounds in order and traces da
       ]);
       expect(twinReplay.perceptions[2]).not.toHaveProperty("speech");
       twinReplay.socket.close();
+      const mute = await owner.request(
+        "/v1/runtime/visitors/mutes",
+        {
+          scope: { version: 1, ...owner.scope },
+          personId: "persona-runtime",
+          muted: true,
+        },
+        guest,
+      );
+      expect(mute.status, JSON.stringify(mute.body)).toBe(200);
+      const quiet = await open(guest, listener.perceptions[0]!.cursor);
+      await expect.poll(() => quiet.perceptions.at(-1)?.description).toBe(drop);
+      expect(quiet.perceptions).toMatchObject([publicFrames[1], { description: drop }]);
+      quiet.socket.close();
       await submit("take-again", "containment.put", contents);
       await submit("drop-again", "containment.remove", contents);
       const resumed = await open(undefined, local.perceptions[3]!.cursor);
@@ -323,6 +337,7 @@ it("resumes room speech, private whispers and drop sounds in order and traces da
       // beyond the door can still hear it. Neither receipt contains the journal delta.
       const here = await open(guest);
       const there = await open(nextDoor);
+      await submit("muted-emote", "visitor.emote", { text: "sweeps the deck" });
       const action = { kind: "hit", toolId: "beacon.hammer", targetId: "beacon.desk" };
       for (const key of ["crack", "break"]) {
         const revision = BigInt(
@@ -364,6 +379,7 @@ it("resumes room speech, private whispers and drop sounds in order and traces da
       await expect
         .poll(() => there.perceptions.map((event) => event.modality))
         .toEqual(["sound", "sound"]);
+      expect(here.perceptions.filter((event) => "speech" in event)).toEqual([]);
       await expectHistoryReplayInert(owner);
     } finally {
       for (const socket of sockets) socket.close();

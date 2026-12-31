@@ -143,6 +143,7 @@ import {
 import {
   broughtMediaWords,
   type InstalledWorldResources,
+  mutedPlayers,
   openedMedia,
   type PostgreSqlClient,
   type PostgreSqlWorldOwnerReader,
@@ -198,6 +199,7 @@ import { sceneSurfaces } from "./scene-surfaces.js";
 import { describeTogether, isTogether } from "./scene-together.js";
 import { describeTradeLapse, tradeSideWords } from "./scene-trades.js";
 import { describeHearing } from "./visitor-hearing.js";
+import { visibleCommons } from "./visitor-look.js";
 import { behaviorPolicyOf, secretElementsOf } from "./visitors.js";
 import { owesMove, skipRequests, turnKey } from "./waiting-news.js";
 import {
@@ -991,6 +993,8 @@ export async function readScenePerceptions(
   const head = stored.coveredHeadSequence;
   const scope = { ...audience, partitionId: stored.partitionId };
   const watching = isWorldWatcher(context);
+  let muted: ReadonlySet<string> | undefined;
+  const mutedAuthors = async () => (muted ??= await mutedPlayers(client, context));
   const visitorScope = { ...scope, worldMembershipId, personaId, watching };
   const identity = { principalId, worldMembershipId, personaId };
   const caller = {
@@ -1164,7 +1168,7 @@ export async function readScenePerceptions(
               bodySenses: await bodySensesOf(),
               ...(visitor && state.games && { gameActor: identity }),
             },
-            state.commons,
+            state.commons && visibleCommons(state.commons, await mutedAuthors()),
             personaId,
             state.simulationTime,
             spaceId,
@@ -2779,6 +2783,7 @@ export async function readScenePerceptions(
         );
         continue;
       }
+      if (event.principalId && (await mutedAuthors()).has(event.principalId)) continue;
       const modality = kind === "emote" ? "sight" : "sound";
       if (dark && modality === "sight") continue;
       if (
@@ -3091,7 +3096,14 @@ export async function readScenePerceptions(
           // As their own look tells it, which knows what a body in this world senses.
           const policy = visitors && { ...visitors, bodySenses: await bodySensesOf() };
           const map =
-            policy && commonsVisitorMap(policy, at.commons, personaId, at.simulationTime, spaceId);
+            policy &&
+            commonsVisitorMap(
+              policy,
+              at.commons && visibleCommons(at.commons, await mutedAuthors()),
+              personaId,
+              at.simulationTime,
+              spaceId,
+            );
           const held = await holdingsIn(at);
           const room = describeRoom(
             at,

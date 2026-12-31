@@ -762,22 +762,34 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     // The command link travels beside the saved answer, never in the guest projection.
     const linked = message(result.outcome);
     if (linked && commandId) withReceipt(linked, {}, commandId);
-    const eventIds = erasable(result).flatMap((item) =>
+    // A private mute can change between an act and a retry with its key. Recheck
+    // speech against the same evidence as play_why without consuming new events.
+    const spoken = list(result.items).filter((item) => "speech" in item);
+    const eventIds = [...erasable(result), ...spoken].flatMap((item) =>
       Array.isArray(item.eventIds) ? item.eventIds.map(String) : [],
     );
     if (eventIds.length === 0) return result;
+    const audible = (events: Fields[]) => {
+      if (!spoken.length) return result;
+      const heard = new Set(events.filter((event) => event.speech).map((event) => event.eventId));
+      const items = list(result.items).filter(
+        ({ speech, eventIds }) =>
+          !speech || (Array.isArray(eventIds) && heard.has(guestCitation(eventIds[0]))),
+      );
+      return { ...result, items, speech: items.flatMap((item) => item.speech ?? []) };
+    };
     try {
       const scope = await authorizedScope(token);
       const { events } = await observe(GUEST_PERCEPTIONS_ROUTE, token, scope, { eventIds });
       const said = new Map(list(events).map(({ eventId, text }) => [eventId, text]));
-      return broughtWords(result, (item) =>
+      return broughtWords(audible(list(events)), (item) =>
         String(
           said.get(Array.isArray(item.eventIds) ? guestCitation(item.eventIds[0]) : undefined) ??
             withheldWords(item),
         ),
       );
     } catch (error) {
-      if (error instanceof SharedRefusal) return result;
+      if (error instanceof SharedRefusal) return audible([]);
       throw error;
     }
   }

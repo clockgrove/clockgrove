@@ -60,6 +60,7 @@ export function actMap<P extends VisitorMap>(
  * every family is passed one, so a family file imports nothing that builds it.
  */
 export interface VisitorAct {
+  readonly putOutside: typeof import("../world-command/acting.js").putOutside;
   readonly request: JournalExecuteRequest;
   readonly locked: LockedPartitionState;
   readonly behavior: WorldBehaviorPack;
