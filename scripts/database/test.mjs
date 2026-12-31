@@ -46,7 +46,6 @@ await withDisposableDatabase(
       "clockgrove_support",
       "clockgrove_backup",
       "clockgrove_management_reader",
-      "clockgrove_world_reader",
       "clockgrove_guest_admission",
       "clockgrove_mcp_secrets",
     ];
@@ -118,7 +117,7 @@ await withDisposableDatabase(
            FROM pg_authid a WHERE rolname IN (${restricted.map((name) => `'${name}'`).join(", ")})`,
         )
       ).trim(),
-      "6|7",
+      "5|6",
     );
     // Each login role's stored SCRAM verifier is the one for its generated password.
     const verifiers = await psqlQuery(
@@ -162,7 +161,6 @@ await withDisposableDatabase(
     );
     for (const [role, key] of [
       ["clockgrove_management_reader", "management"],
-      ["clockgrove_world_reader", "worldAuthorization"],
       ["clockgrove_guest_admission", "guestAdmission"],
     ])
       assertStrict.equal(

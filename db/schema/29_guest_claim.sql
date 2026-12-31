@@ -29,7 +29,6 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
     AND clockgrove.world_is_ready(t,w)
 $$;
 REVOKE ALL ON FUNCTION clockgrove.play_membership(text,text,text,text,text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.play_membership(text,text,text,text,text) TO clockgrove_world_reader;
 
 CREATE FUNCTION clockgrove.claim_guest(t text,w text,tl text,s text,guest text,stay text,digest text)
 RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$

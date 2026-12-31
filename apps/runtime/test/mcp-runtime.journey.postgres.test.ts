@@ -228,7 +228,6 @@ it("authenticates HTTP MCP install, OAuth callback, review, bind, refresh and re
               bindings: {
                 PROVIDER_ENVIRONMENT: "local",
                 MANAGEMENT_DATABASE_URL: connection("clockgrove_management_reader"),
-                WORLD_AUTHORIZATION_DATABASE_URL: connection("clockgrove_world_reader"),
                 TRUSTED_ISSUERS: JSON.stringify([issuer.setting]),
                 SECRET_DATABASE_URL: secret.toString(),
                 FIXTURE_ORIGIN: origin,

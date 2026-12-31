@@ -80,7 +80,7 @@ it("reads a branch member's media entitlements without routing or materializing 
               (client) =>
                 new PostgreSqlWorldAuthorizationReader(client).resolveWorld(principal, scope),
               environment.PGDATABASE,
-              "clockgrove_world_reader",
+              "clockgrove_runtime",
             ),
         },
         mapping,

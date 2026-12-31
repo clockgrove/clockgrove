@@ -91,7 +91,6 @@ describe("native Durable Object PostgreSQL recovery journey", () => {
                   hyperdrives: { HYPERDRIVE: connection("clockgrove_runtime") },
                   bindings: {
                     MANAGEMENT_DATABASE_URL: connection("clockgrove_management_reader"),
-                    WORLD_AUTHORIZATION_DATABASE_URL: connection("clockgrove_world_reader"),
                     TRUSTED_ISSUERS: JSON.stringify([issuer.setting]),
                     PROVIDER_ENVIRONMENT: "local",
                   },
@@ -277,7 +276,7 @@ describe("native Durable Object PostgreSQL recovery journey", () => {
                   await psqlQuery(
                     tools,
                     environment,
-                    "SELECT count(*) FROM pg_stat_activity WHERE usename IN ('clockgrove_runtime','clockgrove_management_reader','clockgrove_world_reader')",
+                    "SELECT count(*) FROM pg_stat_activity WHERE usename IN ('clockgrove_runtime','clockgrove_management_reader')",
                   )
                 ).trim(),
               ).toBe("0");

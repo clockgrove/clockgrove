@@ -1008,10 +1008,13 @@ export function composeResearch(configuration: ResearchConfiguration) {
     )
       throw new Error("Effect retry unavailable");
     const admitRetry = async (client: PostgreSqlClient) => {
+      const members = configuration.withRuntimeClient
+        ? "clockgrove.recovery_operator($1,$2,$3,$4)"
+        : "clockgrove.world_memberships";
       const membership = await client.query(
-        `SELECT persona_id AS "personaId",privacy_ceiling AS "privacyCeiling" FROM clockgrove.world_memberships
-        WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4 AND principal_id=$5 AND revoked_at IS NULL
-        AND committed_at<=clock_timestamp() AND grants @> ARRAY['runtime:world-operate'] AND privacy_ceiling->'allowedCategories' ? 'conversation'`,
+        `SELECT persona_id AS "personaId",privacy_ceiling AS "privacyCeiling" FROM ${members}
+        WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND space_id=$4 AND principal_id=$5
+        ${configuration.withRuntimeClient ? "" : "AND revoked_at IS NULL AND committed_at<=clock_timestamp()"} AND grants @> ARRAY['runtime:world-operate'] AND privacy_ceiling->'allowedCategories' ? 'conversation'`,
         [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, auth.principalId],
       );
       const member = membership.rows[0] as
@@ -1033,7 +1036,7 @@ export function composeResearch(configuration: ResearchConfiguration) {
       const messageId = `effect-retry:${crypto.randomUUID()}`;
       const location = await client.query(
         `SELECT t.kind AS "timelineKind",p.partition_id AS "partitionId",s.stream_id AS "streamId",m.membership_id AS "membershipId",m.grants,m.roles
-        FROM clockgrove.world_memberships m JOIN clockgrove.timeline_partitions p USING(tenant_id,world_id,timeline_id,space_id)
+        FROM ${members} m JOIN clockgrove.timeline_partitions p USING(tenant_id,world_id,timeline_id,space_id)
         JOIN clockgrove.timelines t USING(tenant_id,world_id,timeline_id)
         JOIN clockgrove.streams s USING(tenant_id,world_id,timeline_id,partition_id,space_id)
         WHERE m.tenant_id=$1 AND m.world_id=$2 AND m.timeline_id=$3 AND m.space_id=$4 AND m.principal_id=$5 ORDER BY s.stream_id LIMIT 1`,

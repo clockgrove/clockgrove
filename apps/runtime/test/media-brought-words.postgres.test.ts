@@ -11,18 +11,22 @@ import { randomUUID } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { broughtObjectId, resolveRuntimePrincipal, VISITOR_MEDIA } from "@clockgrove/application";
+import { broughtObjectId, VISITOR_MEDIA } from "@clockgrove/application";
 import type { ContextInspection, RunWalk, TalkReceipt } from "@clockgrove/contracts";
 import { decodeBrowserScope, decodeOpaqueId } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
-import { broughtMediaWords, PostgreSqlWorldOwnerReader } from "@clockgrove/persistence";
+import {
+  broughtMediaWords,
+  checkCaller,
+  PostgreSqlWorldOwnerReader,
+} from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 import { guestIssuerPort } from "../src/guest-shared.js";
 import { PostgreSqlMediaItems } from "../src/player-media.js";
 import { readScenePerceptions } from "../src/scene-perceptions.js";
-import { TrustedIssuers } from "../src/trusted-issuers.js";
+import { checkedCaller, TrustedIssuers } from "../src/trusted-issuers.js";
 import { guestScope, guestWorlds } from "./guest-shared-world.js";
 import { testPlayerCaller } from "./trusted-context.js";
 import { visitorFixture } from "./visitor-fixture.js";
@@ -335,16 +339,17 @@ it("shows a guest a brought thing's words over /mcp, and a repeated key only whi
   const a = (await call("play_join")).value;
   const b = (await call("play_join")).value;
   // The guest's own principal, as the runtime resolves it, sends the photo and later erases it.
-  const { runtime, management } = open.fixture!;
+  const { runtime, authority } = open.fixture!;
   const issuer = guestIssuerPort(
     "urn:clockgrove:private-games",
     (request) => fetch(request),
     open.world.origin,
   );
   const verified = await new TrustedIssuers([issuer], (iss, subject) =>
-    management.resolveIdentity(iss, subject),
+    checkCaller(authority, iss, subject),
   ).authenticate(a.token);
-  const principalId = await resolveRuntimePrincipal(verified, management);
+  const principalId = checkedCaller(verified)?.principalId;
+  if (!principalId) throw new Error("Guest refused");
   const scope = decodeBrowserScope(await guestScope(open.world.origin, a.token));
   const sender = {
     tenantId: scope.tenantId,

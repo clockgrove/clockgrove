@@ -138,23 +138,31 @@ DROP POLICY IF EXISTS research_events_only ON clockgrove.journal_events;
 CREATE POLICY research_events_only ON clockgrove.journal_events AS RESTRICTIVE FOR SELECT TO clockgrove_research_executor
   USING (event_type='McpReadRequested' AND privacy_class='conversation' AND event_id LIKE 'trusted:research:%');
 
--- Human recovery uses the runtime connection. FOR SHARE on membership and FOR UPDATE
--- on uncertainty each require one UPDATE column. Neither lock may change its row.
-GRANT SELECT(tenant_id,world_id,timeline_id,space_id,membership_id,principal_id,persona_id,roles,
-             grants,privacy_ceiling,committed_at,revoked_at), UPDATE(membership_id)
-  ON clockgrove.world_memberships TO clockgrove_runtime;
+-- Human recovery locks only the installed operator's membership, without giving
+-- the runtime direct access to any column, including on previously deployed worlds.
+REVOKE ALL ON clockgrove.world_memberships FROM clockgrove_runtime;
 DROP POLICY IF EXISTS recovery_operator ON clockgrove.world_memberships;
-CREATE POLICY recovery_operator ON clockgrove.world_memberships TO clockgrove_runtime
-  USING (clockgrove.runtime_can_access(tenant_id,'conversation')
-    AND principal_id=clockgrove.runtime_principal_id()
-    AND world_id=current_setting('app.world_id',true)
-    AND timeline_id=current_setting('app.timeline_id',true)
-    AND space_id=current_setting('app.space_id',true)
-    AND committed_at<=statement_timestamp() AND revoked_at IS NULL AND banned_at IS NULL
-    AND principal_id NOT LIKE 'system:%' AND NOT ('actor'=ANY(roles))
-    AND 'runtime:world-operate'=ANY(grants)
-    AND privacy_ceiling->'allowedCategories' ? 'conversation')
-  WITH CHECK (false);
+CREATE OR REPLACE FUNCTION clockgrove.recovery_operator(t text,w text,tl text,s text)
+RETURNS TABLE (tenant_id text,world_id text,timeline_id text,space_id text,membership_id text,
+               principal_id text,persona_id text,roles text[],grants text[],privacy_ceiling jsonb)
+LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT m.tenant_id,m.world_id,m.timeline_id,m.space_id,m.membership_id,
+         m.principal_id,m.persona_id,m.roles,m.grants,m.privacy_ceiling
+    FROM clockgrove.world_memberships m
+   WHERE (m.tenant_id,m.world_id,m.timeline_id,m.space_id)=(t,w,tl,s)
+     AND clockgrove.runtime_can_access(t,'conversation')
+     AND m.principal_id=clockgrove.runtime_principal_id()
+     AND w=current_setting('app.world_id',true)
+     AND tl=current_setting('app.timeline_id',true)
+     AND s=current_setting('app.space_id',true)
+     AND clockgrove.membership_in_force(m)
+     AND m.principal_id NOT LIKE 'system:%' AND NOT ('actor'=ANY(m.roles))
+     AND 'runtime:world-operate'=ANY(m.grants)
+     AND m.privacy_ceiling->'allowedCategories' ? 'conversation'
+   FOR SHARE OF m
+$$;
+REVOKE ALL ON FUNCTION clockgrove.recovery_operator(text,text,text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.recovery_operator(text,text,text,text) TO clockgrove_runtime;
 
 -- The existing attempt policy follows visible intents. The resolution trigger locks
 -- the uncertain intent and verifies that the supplied attempt is also uncertain.
@@ -162,9 +170,8 @@ GRANT UPDATE(effect_id) ON clockgrove.effect_intents TO clockgrove_runtime;
 DROP POLICY IF EXISTS recovery_operator ON clockgrove.effect_intents;
 CREATE POLICY recovery_operator ON clockgrove.effect_intents TO clockgrove_runtime
   USING (disposition='uncertain' AND EXISTS (
-    SELECT 1 FROM clockgrove.world_memberships m
-    WHERE m.tenant_id=effect_intents.tenant_id AND m.world_id=effect_intents.world_id
-      AND m.timeline_id=effect_intents.timeline_id AND m.space_id=effect_intents.space_id))
+    SELECT 1 FROM clockgrove.recovery_operator(effect_intents.tenant_id,effect_intents.world_id,
+      effect_intents.timeline_id,effect_intents.space_id)))
   WITH CHECK (false);
 
 GRANT INSERT(tenant_id,world_id,timeline_id,effect_id,space_id,attempt_id,resolved_by,disposition)
@@ -172,10 +179,8 @@ GRANT INSERT(tenant_id,world_id,timeline_id,effect_id,space_id,attempt_id,resolv
 DROP POLICY IF EXISTS recovery_operator ON clockgrove.effect_resolutions;
 CREATE POLICY recovery_operator ON clockgrove.effect_resolutions TO clockgrove_runtime
   USING (EXISTS (
-    SELECT 1 FROM clockgrove.world_memberships m
-    WHERE m.tenant_id=effect_resolutions.tenant_id AND m.world_id=effect_resolutions.world_id
-      AND m.timeline_id=effect_resolutions.timeline_id AND m.space_id=effect_resolutions.space_id))
+    SELECT 1 FROM clockgrove.recovery_operator(effect_resolutions.tenant_id,effect_resolutions.world_id,
+      effect_resolutions.timeline_id,effect_resolutions.space_id)))
   WITH CHECK (resolved_by=clockgrove.runtime_principal_id() AND EXISTS (
-    SELECT 1 FROM clockgrove.world_memberships m
-    WHERE m.tenant_id=effect_resolutions.tenant_id AND m.world_id=effect_resolutions.world_id
-      AND m.timeline_id=effect_resolutions.timeline_id AND m.space_id=effect_resolutions.space_id));
+    SELECT 1 FROM clockgrove.recovery_operator(effect_resolutions.tenant_id,effect_resolutions.world_id,
+      effect_resolutions.timeline_id,effect_resolutions.space_id)));

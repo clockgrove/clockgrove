@@ -97,7 +97,6 @@ function purchase(
           revision: true,
           priorPrincipal: true,
           correlationId: metadata.correlationId,
-          externalIdentityId: identified.identity.externalIdentityId,
           ...(refund && { needs: { commandId: named("grant"), build: build("grant") } }),
         },
       );

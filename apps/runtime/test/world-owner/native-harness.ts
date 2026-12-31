@@ -174,7 +174,7 @@ const FRESH_SESSIONS: Readonly<Record<string, string>> = {
   "apps/runtime/test/load-curves.long-run.test.ts":
     "its curves measure the runtime with a session per connection up to the bridge's limit",
   "apps/runtime/test/caller-authority.journey.postgres.test.ts":
-    "it counts each reader role's logins per act and turns the world reader's login off",
+    "it counts role logins per act and revokes access to the caller check",
 };
 // One connection per request. workerd closes an idle keep-alive connection after 5 s; a request
 // that reuses it after the test's event loop was blocked longer (an in-process kernel step) races
@@ -515,7 +515,7 @@ export async function runNativeWorldOwnerProcess(
           // None is stranded: a place's write connection and a hint's close a second after their last use.
           await waitForOwnerSql(
             truthOf(fixture),
-            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND usename IN ('clockgrove_runtime','clockgrove_management_reader','clockgrove_world_reader')",
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND usename IN ('clockgrove_runtime','clockgrove_management_reader')",
             "0",
             10_000,
           );
@@ -1116,7 +1116,6 @@ export async function withNativeWorldOwner(
         NATIVE_OWNER_SESSION: ownerSession,
         NATIVE_CLOCK_OFFSET_MS: String(started.clock.offsetMs),
         MANAGEMENT_DATABASE_URL: connection("clockgrove_management_reader"),
-        WORLD_AUTHORIZATION_DATABASE_URL: connection("clockgrove_world_reader"),
         RUNTIME_SIGNING_SECRET: fixtureSecret,
         // A token may claim a role, as a game's own issuer's can.
         TRUSTED_ISSUERS: JSON.stringify([{ ...issuer.setting, claims: { role: "role" } }]),

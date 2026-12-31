@@ -1,8 +1,8 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
 // test-seconds: 9.4
-// test-claim: A repeated world act from one token opens no reader connection, yet a revoke, ban,
-//   unconfirmable change, 30 s or token expiry resolves or refuses it afresh
+// test-claim: Cold and repeated acts use no privileged login and refuse revocation, a ban,
+//   an unavailable caller check or token expiry immediately
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { needsOwnDatabaseServer } from "../../../scripts/database/lib.mjs";
@@ -16,10 +16,10 @@ import {
 } from "./world-owner/native-harness.js";
 
 needsOwnDatabaseServer(
-  "it counts logins per role, preloads pg_stat_statements and turns the world reader's login off",
+  "it counts logins per role, preloads pg_stat_statements and revokes the caller check",
 );
 
-const ROLES = ["clockgrove_management_reader", "clockgrove_world_reader", "clockgrove_runtime"];
+const ROLES = ["clockgrove_management_reader", "clockgrove_guest_admission", "clockgrove_runtime"];
 const READERS = ROLES.slice(0, 2);
 // Every login into the world's database, by role; the world's copy of the database keeps the trigger.
 const COUNT_LOGINS = `CREATE EXTENSION pg_stat_statements;
@@ -27,10 +27,10 @@ const COUNT_LOGINS = `CREATE EXTENSION pg_stat_statements;
   CREATE FUNCTION public.count_login() RETURNS event_trigger LANGUAGE plpgsql SECURITY DEFINER
     SET search_path = pg_catalog AS $$ BEGIN INSERT INTO public.logins VALUES (session_user); END $$;
   CREATE EVENT TRIGGER count_login ON login EXECUTE FUNCTION public.count_login()`;
-/** Per role, `[logins, statements]` in the world's database since the last reset. */
+/** Per role, `[logins, caller statements]` in the world's database since the last reset. */
 const COUNTS = `SELECT json_object_agg(r, json_build_array(
     (SELECT count(*) FROM public.logins WHERE role = r),
-    (SELECT coalesce(sum(calls), 0) FROM pg_stat_statements WHERE userid = r::regrole
+    (SELECT coalesce(sum(calls) FILTER (WHERE query LIKE '%clockgrove.check_caller(%'), 0) FROM pg_stat_statements WHERE userid = r::regrole
       AND dbid = (SELECT oid FROM pg_database WHERE datname = current_database()))))
   FROM unnest(ARRAY['${ROLES.join("','")}']) r`;
 const PLAYER = "WHERE principal_id = 'principal-runtime'";
@@ -51,7 +51,7 @@ it.skipIf(isNativeWorldOwnerChild())(
 );
 
 it.skipIf(!isNativeWorldOwnerChild())(
-  "a world act remembers who is asking only while its membership stamp and token hold",
+  "a world act checks who is asking on every call",
   async () => {
     await withNativeWorldOwner(async (owner) => {
       let acts = 0;
@@ -80,18 +80,19 @@ it.skipIf(!isNativeWorldOwnerChild())(
       const statements = (counts: Record<string, [number, number]>) =>
         ROLES.reduce((sum, role) => sum + (counts[role]?.[1] ?? 0), 0);
 
-      // A fresh token resolves as every act did before (issue 1970); its repeat reads no reader.
+      // Cold and repeated acts resolve the same way.
       const player = await owner.token();
       const cold = await measured(player);
       const warm = await measured(player);
       // Written past the run's console filter: the counts are the change's evidence.
       for (const [name, counts] of Object.entries({ cold, warm }))
         process.stdout.write(
-          `caller-authority [logins, statements] ${name} ${JSON.stringify(counts)}\n`,
+          `caller-authority [logins, caller statements] ${name} ${JSON.stringify(counts)}\n`,
         );
-      expect(logins(cold)).toEqual([3, 1]);
+      expect(logins(cold)).toEqual([0, 0]);
       expect(logins(warm)).toEqual([0, 0]);
-      expect(statements(warm)).toBeLessThan(statements(cold));
+      expect(statements(warm)).toBe(1);
+      expect(statements(cold)).toBe(1);
 
       // Another caller sending the player's very act is answered as itself, never as the player.
       const own = await act(player, "isolated");
@@ -122,16 +123,16 @@ it.skipIf(!isNativeWorldOwnerChild())(
       );
       await accepted(player);
 
-      // A changed membership the world reader cannot confirm is refused as a fresh token is: an
-      // authentication read that fails refuses (`authenticationRead`).
+      // Revoke the right to verify a changed membership. A repeated token fails like a fresh one.
       await accepted(player);
       await owner.sql(
         `UPDATE clockgrove.world_memberships SET grants = array_append(grants, 'runtime:world-observe') ${PLAYER}`,
       );
-      await owner.sql("ALTER ROLE clockgrove_world_reader NOLOGIN");
+      const check = "clockgrove.check_caller(text,text,text,text,text,text,text,text,text)";
+      await owner.sql(`REVOKE EXECUTE ON FUNCTION ${check} FROM clockgrove_runtime`);
       const unconfirmed = await act(player);
       const fresh = await act(await owner.token());
-      await owner.sql("ALTER ROLE clockgrove_world_reader LOGIN");
+      await owner.sql(`GRANT EXECUTE ON FUNCTION ${check} TO clockgrove_runtime`);
       expect(fresh).toEqual({ status: 401, body: { error: "authentication_refused" } });
       expect(unconfirmed).toEqual(fresh);
       await accepted(player);
@@ -148,9 +149,9 @@ it.skipIf(!isNativeWorldOwnerChild())(
         await accepted(await owner.token());
       }
 
-      // Past 30 s the same token resolves afresh; a token past its expiry is refused, not remembered.
+      // Past the former 30 s cache window the token still resolves. An expired token refuses.
       await owner.clock.advance(31_000);
-      expect(logins(await measured(player))).toEqual([3, 1]);
+      expect(logins(await measured(player))).toEqual([0, 0]);
       const short = await (await fixtureIssuer()).mint("local-subject", {
         issuedAt: Math.floor(owner.clock.now() / 1000),
         expiresIn: 5,
@@ -168,7 +169,7 @@ it.skipIf(!isNativeWorldOwnerChild())(
 );
 
 it.skipIf(!isNativeWorldOwnerChild())(
-  "a physical branch command is remembered under the membership its fork inherits",
+  "a physical branch command checks the membership its fork inherits",
   async () => {
     await withNativeWorldOwner(
       async (owner) => {

@@ -20,7 +20,7 @@ import { observationAuthenticator } from "./living-hall-fixture.js";
 import { type DatabaseFixture, truthOf, withClient } from "./world-fixture.js";
 
 // Privacy and authority: the directory lists only the principal's own committed, unrevoked
-// runtime:world-observe memberships in ready worlds, read as the world reader through 0032.
+// runtime:world-observe memberships in ready worlds, read as the runtime through 0032.
 // "Den" sorts before "attic" in byte order, which the directory uses whatever the collation.
 // Each space of a world is listed once, per space: the membership on the oldest live timeline
 // that holds one for that space (issue 671).
@@ -81,14 +81,14 @@ it("lists exactly the authenticated principal's observable scopes in byte order,
           fixture.environment,
           (client) => readWorldDirectory(client, principalId),
           fixture.database,
-          "clockgrove_world_reader",
+          "clockgrove_runtime",
         ),
       worldReadiness: (principalId: typeof observer, scope: BrowserScope) =>
         withClient(
           fixture.environment,
           (client) => readWorldReadiness(client, principalId, scope),
           fixture.database,
-          "clockgrove_world_reader",
+          "clockgrove_runtime",
         ),
       getSpace: () => {
         throw new Error("the directory must not route to an owner");

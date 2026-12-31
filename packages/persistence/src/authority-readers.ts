@@ -4,7 +4,6 @@ import type {
   RuntimeAuthorizationMetadata,
   RuntimeAuthorizationScope,
   VerifiedExternalIdentity,
-  WorkspaceAuthorizationPort,
   WorldAuthorizationPort,
 } from "@clockgrove/application";
 import {
@@ -18,9 +17,7 @@ import type { PostgreSqlClient } from "./postgres-transaction.js";
 import { withClientTransaction } from "./postgres-transaction.js";
 
 /** Management lookup seam: raw SDK subject never enters application/domain contracts. */
-export class PostgreSqlManagementReaders
-  implements PrincipalMappingPort, WorkspaceAuthorizationPort, IdentityLinkPort
-{
+export class PostgreSqlManagementReaders implements PrincipalMappingPort, IdentityLinkPort {
   constructor(private readonly client: PostgreSqlClient) {}
 
   /** Links an unlinked (issuer, subject) pair to a live principal through `link_identity`, recording its linker. */
@@ -50,63 +47,180 @@ export class PostgreSqlManagementReaders
 
   /** Identity is the pair (issuer, subject); a padded or empty half refuses. */
   async resolveIdentity(issuer: string, subject: string) {
-    if (!issuer || !subject || issuer.trim() !== issuer || subject.trim() !== subject)
-      return undefined;
-    return read(this.client, { "lookup.issuer": issuer, "lookup.subject": subject }, async () => {
-      const row = await one(
-        this.client,
-        `SELECT link.external_identity_id FROM clockgrove_management.identity_links link
-        JOIN clockgrove_management.principals principal USING(principal_id)
-        WHERE link.issuer = $1 AND link.subject = $2 AND link.revoked_at IS NULL AND principal.revoked_at IS NULL`,
-        [issuer, subject],
-      );
-      return row === undefined
-        ? undefined
-        : decodeOpaqueId(row.external_identity_id, "ExternalIdentityId");
-    });
+    return (await checkCaller(this.client, issuer, subject))?.externalIdentityId;
   }
 
   async resolvePrincipal(identity: VerifiedExternalIdentity) {
-    return read(this.client, { "lookup.identity": identity.externalIdentityId }, async () => {
-      const row = await one(
-        this.client,
-        `SELECT link.principal_id FROM clockgrove_management.identity_links link
-        JOIN clockgrove_management.principals principal USING(principal_id)
-        WHERE link.external_identity_id = $1 AND link.revoked_at IS NULL AND principal.revoked_at IS NULL`,
-        [identity.externalIdentityId],
-      );
-      return row === undefined ? undefined : decodeOpaqueId(row.principal_id, "PrincipalId");
-    });
-  }
-
-  async resolveWorkspace(
-    principalId: Parameters<WorkspaceAuthorizationPort["resolveWorkspace"]>[0],
-    tenantId: Parameters<WorkspaceAuthorizationPort["resolveWorkspace"]>[1],
-    metadata?: RuntimeAuthorizationMetadata,
-  ) {
-    return read(
+    if (!identity.tokenSubject) return undefined;
+    const caller = await checkCaller(
       this.client,
-      { ...attribution(metadata), "app.principal_id": principalId, "app.tenant_id": tenantId },
-      async () => {
-        const row = await one(
-          this.client,
-          `SELECT membership.* FROM clockgrove_management.workspace_memberships membership
-        JOIN clockgrove_management.principals principal USING(principal_id)
-        WHERE tenant_id = $1 AND membership.principal_id = $2 AND membership.revoked_at IS NULL AND principal.revoked_at IS NULL`,
-          [tenantId, principalId],
-        );
-        if (row === undefined) return undefined;
-        return {
-          principalId: decodeOpaqueId(row.principal_id, "PrincipalId"),
-          tenantId: decodeOpaqueId(row.tenant_id, "TenantId"),
-          membershipId: decodeOpaqueId(row.membership_id, "WorkspaceMembershipId"),
-          roles: ids(row.roles, "RoleId"),
-          grants: ids(row.grants, "GrantRef"),
-        };
-      },
+      identity.authentication.issuer,
+      identity.tokenSubject,
     );
+    return caller?.externalIdentityId === identity.externalIdentityId
+      ? caller.principalId
+      : undefined;
   }
 }
+
+type Row = Record<string, unknown>;
+function workspaceOf(row: Row | null) {
+  if (!row) return undefined;
+  return {
+    principalId: decodeOpaqueId(row.principal_id, "PrincipalId"),
+    tenantId: decodeOpaqueId(row.tenant_id, "TenantId"),
+    membershipId: decodeOpaqueId(row.membership_id, "WorkspaceMembershipId"),
+    roles: ids(row.roles, "RoleId"),
+    grants: ids(row.grants, "GrantRef"),
+  };
+}
+
+function physicalOf(
+  facts: Row | null,
+  principalId: PrincipalId,
+  scope: RuntimeAuthorizationScope,
+  access: "read" | "command",
+) {
+  if (facts == null) return undefined;
+  const grants = ids(facts.grants, "GrantRef").filter(
+    (grant) =>
+      (grant === "runtime:world-observe" || grant === "runtime:world-inspect") ===
+      (access === "read"),
+  );
+  return {
+    ...scope,
+    principalId,
+    membershipId: decodeOpaqueId(facts.membership, "WorldMembershipId"),
+    personaId: decodeOpaqueId(facts.persona, "WorldPersonaId"),
+    roles: ids(facts.roles, "RoleId"),
+    grants,
+    privacyCeiling: decodePrivacyCeiling({
+      version: 1,
+      allowedCategories: access === "read" ? facts.categories : ["public_scene"],
+    }),
+  };
+}
+
+function membershipOf(
+  row: Row | null,
+  metadata?: Pick<RuntimeAuthorizationMetadata, "privateEntry">,
+) {
+  if (!row) return undefined;
+  // Voluntary departure bars re-entry too, but carries no removal notice.
+  if (Array.isArray(row.roles) && row.roles.includes("player-left")) return undefined;
+  const playing = !metadata?.privateEntry;
+  if (
+    (row.banned_at !== null && row.banned_at !== undefined) ||
+    (playing && row.player_banned === true)
+  )
+    return {
+      principalId: decodeOpaqueId(row.principal_id, "PrincipalId"),
+      tenantId: decodeOpaqueId(row.tenant_id, "TenantId"),
+      worldId: decodeOpaqueId(row.world_id, "WorldId"),
+      timelineId: decodeOpaqueId(row.timeline_id, "TimelineId"),
+      spaceId: decodeOpaqueId(row.space_id, "SpaceId"),
+      membershipId: decodeOpaqueId(row.membership_id, "WorldMembershipId"),
+      banned: true as const,
+    };
+  if (playing && !row.player_membership) return undefined;
+  return {
+    principalId: decodeOpaqueId(row.principal_id, "PrincipalId"),
+    ...(playing && row.signed_in === true && { guestSignedIn: true }),
+    ...(playing &&
+      row.player_id !== row.principal_id && {
+        playerPrincipalId: decodeOpaqueId(row.player_id, "PrincipalId"),
+      }),
+    tenantId: decodeOpaqueId(row.tenant_id, "TenantId"),
+    worldId: decodeOpaqueId(row.world_id, "WorldId"),
+    timelineId: decodeOpaqueId(row.timeline_id, "TimelineId"),
+    spaceId: decodeOpaqueId(row.space_id, "SpaceId"),
+    membershipId: decodeOpaqueId(
+      playing ? row.player_membership : row.membership_id,
+      "WorldMembershipId",
+    ),
+    personaId: decodeOpaqueId(playing ? row.player_persona : row.persona_id, "WorldPersonaId"),
+    roles: ids(row.roles, "RoleId"),
+    grants: ids(
+      Array.isArray(row.roles) &&
+        row.roles.includes("owner") &&
+        !row.roles.includes("actor") &&
+        typeof row.principal_id === "string" &&
+        !row.principal_id.startsWith("system:") &&
+        Array.isArray(row.grants)
+        ? [...new Set([...row.grants, ...OWNER_DEFAULT_GRANTS])]
+        : row.grants,
+      "GrantRef",
+    ),
+    privacyCeiling: decodePrivacyCeiling(row.privacy_ceiling),
+  };
+}
+
+export interface CallerTarget {
+  readonly scope: RuntimeAuthorizationScope;
+  readonly requestId?: string | undefined;
+  readonly correlationId?: string | undefined;
+  readonly activity: "play" | "private" | "list";
+}
+
+/** One implicit transaction on the runtime connection. Refusals are data so the statement commits. */
+export async function checkCaller(
+  client: PostgreSqlClient,
+  issuer: string,
+  subject: string,
+  target?: CallerTarget,
+) {
+  if (!issuer || !subject || issuer.trim() !== issuer || subject.trim() !== subject)
+    return undefined;
+  const scope = target?.scope;
+  const row = await one(
+    client,
+    "SELECT clockgrove.check_caller($1,$2,$3,$4,$5,$6,$7,$8,$9) AS facts",
+    [
+      issuer,
+      subject,
+      scope?.tenantId ?? null,
+      scope?.worldId ?? null,
+      scope?.timelineId ?? null,
+      scope?.spaceId ?? null,
+      target?.requestId ?? null,
+      target?.correlationId ?? null,
+      target?.activity ?? null,
+    ],
+  );
+  const facts = row?.facts as Row | undefined;
+  if (!facts?.external_identity_id) return undefined;
+  const principalId = decodeOpaqueId(facts.principal_id, "PrincipalId");
+  return {
+    externalIdentityId: decodeOpaqueId(facts.external_identity_id, "ExternalIdentityId"),
+    principalId,
+    scope,
+    workspace: decodeAuthority(() => workspaceOf(facts.workspace as Row | null)),
+    refusal: facts.refusal,
+    // Select the applicable projection only after the route has chosen its grant and branch use.
+    world(
+      use: "read" | "command" | "conversation" | "recorded-read" | "usage-callback" | undefined,
+      privateEntry: boolean,
+    ) {
+      if (!scope) return undefined;
+      const key =
+        use === "recorded-read"
+          ? "recorded"
+          : use === "conversation" || use === "usage-callback"
+            ? "conversation"
+            : "membership";
+      return decodeAuthority(() => {
+        const own = membershipOf(facts[key] as Row | null, { privateEntry });
+        return (
+          own ??
+          (use === "read" || use === "command"
+            ? physicalOf(facts.physical as Row | null, principalId, scope, use)
+            : undefined)
+        );
+      });
+    },
+  };
+}
+export type CheckedCaller = NonNullable<Awaited<ReturnType<typeof checkCaller>>>;
 
 /**
  * The grants a world's owner holds by default and may delegate: `runtime:mcp-install` (0046) and
@@ -142,24 +256,7 @@ export class PostgreSqlWorldAuthorizationReader implements WorldAuthorizationPor
           [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, principalId],
         );
         const facts = row?.facts as Record<string, unknown> | null | undefined;
-        if (facts == null) return undefined;
-        const grants = ids(facts.grants, "GrantRef").filter(
-          (grant) =>
-            (grant === "runtime:world-observe" || grant === "runtime:world-inspect") ===
-            (access === "read"),
-        );
-        return {
-          ...scope,
-          principalId,
-          membershipId: decodeOpaqueId(facts.membership, "WorldMembershipId"),
-          personaId: decodeOpaqueId(facts.persona, "WorldPersonaId"),
-          roles: ids(facts.roles, "RoleId"),
-          grants,
-          privacyCeiling: decodePrivacyCeiling({
-            version: 1,
-            allowedCategories: access === "read" ? facts.categories : ["public_scene"],
-          }),
-        };
+        return physicalOf(facts ?? null, principalId, scope, access);
       },
     );
   }
@@ -183,15 +280,7 @@ export class PostgreSqlWorldAuthorizationReader implements WorldAuthorizationPor
       async () => {
         const row = await one(
           this.client,
-          `SELECT m.*, p.principal_id AS player_id, p.membership_id AS player_membership,
-          p.persona_id AS player_persona, p.signed_in, p.banned AS player_banned
-        FROM clockgrove.world_memberships m
-        LEFT JOIN clockgrove.play_membership($1,$2,$3,$4,$5) p ON true
-        WHERE tenant_id = $1
-        AND world_id = $2 AND timeline_id = $3 AND space_id = $4 AND m.principal_id = $5
-        AND (revoked_at IS NULL OR banned_at IS NOT NULL) AND committed_at <= statement_timestamp()
-        AND (clockgrove.physical_membership_scope_is_addressable(banned_at IS NOT NULL OR $6::text = 'recorded-read')
-          OR ($6 = 'conversation' AND clockgrove.conversation_membership_scope_is_active()))`,
+          "SELECT clockgrove.scoped_play_membership($1,$2,$3,$4,$5,$6) AS membership",
           [
             scope.tenantId,
             scope.worldId,
@@ -201,57 +290,7 @@ export class PostgreSqlWorldAuthorizationReader implements WorldAuthorizationPor
             inspection ?? null,
           ],
         );
-        if (row === undefined) return undefined;
-        // Voluntary departure bars re-entry too, but carries no removal notice.
-        if (Array.isArray(row.roles) && row.roles.includes("player-left")) return undefined;
-        const playing = !metadata?.privateEntry;
-        if (
-          (row.banned_at !== null && row.banned_at !== undefined) ||
-          (playing && row.player_banned === true)
-        )
-          return {
-            principalId: decodeOpaqueId(row.principal_id, "PrincipalId"),
-            tenantId: decodeOpaqueId(row.tenant_id, "TenantId"),
-            worldId: decodeOpaqueId(row.world_id, "WorldId"),
-            timelineId: decodeOpaqueId(row.timeline_id, "TimelineId"),
-            spaceId: decodeOpaqueId(row.space_id, "SpaceId"),
-            membershipId: decodeOpaqueId(row.membership_id, "WorldMembershipId"),
-            banned: true as const,
-          };
-        if (playing && !row.player_membership) return undefined;
-        return {
-          principalId: decodeOpaqueId(row.principal_id, "PrincipalId"),
-          ...(playing && row.signed_in === true && { guestSignedIn: true }),
-          ...(playing &&
-            row.player_id !== row.principal_id && {
-              playerPrincipalId: decodeOpaqueId(row.player_id, "PrincipalId"),
-            }),
-          tenantId: decodeOpaqueId(row.tenant_id, "TenantId"),
-          worldId: decodeOpaqueId(row.world_id, "WorldId"),
-          timelineId: decodeOpaqueId(row.timeline_id, "TimelineId"),
-          spaceId: decodeOpaqueId(row.space_id, "SpaceId"),
-          membershipId: decodeOpaqueId(
-            playing ? row.player_membership : row.membership_id,
-            "WorldMembershipId",
-          ),
-          personaId: decodeOpaqueId(
-            playing ? row.player_persona : row.persona_id,
-            "WorldPersonaId",
-          ),
-          roles: ids(row.roles, "RoleId"),
-          grants: ids(
-            Array.isArray(row.roles) &&
-              row.roles.includes("owner") &&
-              !row.roles.includes("actor") &&
-              typeof row.principal_id === "string" &&
-              !row.principal_id.startsWith("system:") &&
-              Array.isArray(row.grants)
-              ? [...new Set([...row.grants, ...OWNER_DEFAULT_GRANTS])]
-              : row.grants,
-            "GrantRef",
-          ),
-          privacyCeiling: decodePrivacyCeiling(row.privacy_ceiling),
-        };
+        return membershipOf(row?.membership as Row | null, metadata);
       },
     );
   }
@@ -265,41 +304,36 @@ export class PostgreSqlWorldAuthorizationReader implements WorldAuthorizationPor
 export class PostgreSqlWorldDirectoryReader {
   constructor(private readonly client: PostgreSqlClient) {}
   async observableScopes(principalId: PrincipalId): Promise<readonly RuntimeAuthorizationScope[]> {
-    const scopes = await read(this.client, { "app.principal_id": principalId }, async () => {
-      const { rows } = await this.client.query(
-        `SELECT tenant_id AS "tenantId", world_id AS "worldId", timeline_id AS "timelineId",
-        space_id AS "spaceId" FROM clockgrove.observable_world_scopes()
-        ORDER BY tenant_id COLLATE "C", world_id COLLATE "C", timeline_id COLLATE "C", space_id COLLATE "C"`,
-      );
-      return rows.map(decodeBrowserScope);
-    });
-    if (scopes === undefined) throw new Error("malformed world directory");
-    return scopes;
+    const { rows } = await this.client.query(
+      `WITH caller AS MATERIALIZED (SELECT set_config('app.principal_id',$1,true) AS principal),
+       directory AS (SELECT clockgrove.observable_world_scopes() AS scope FROM caller WHERE principal=$1)
+       SELECT (scope).tenant_id AS "tenantId", (scope).world_id AS "worldId",
+              (scope).timeline_id AS "timelineId", (scope).space_id AS "spaceId"
+       FROM directory
+       ORDER BY (scope).tenant_id COLLATE "C", (scope).world_id COLLATE "C",
+                (scope).timeline_id COLLATE "C", (scope).space_id COLLATE "C"`,
+      [principalId],
+    );
+    return rows.map(decodeBrowserScope);
   }
 
-  /** The scope's arrival readiness through `clockgrove.observable_world_readiness` (0035). */
   async readiness(
     principalId: PrincipalId,
     scope: BrowserScope,
   ): Promise<"ready" | "provisioning" | "failed" | undefined> {
-    const answer = await read(
+    const row = await one(
       this.client,
-      { "app.principal_id": principalId, "app.tenant_id": scope.tenantId },
-      async () => {
-        const { rows } = await this.client.query(
-          `SELECT COALESCE(clockgrove.observable_world_readiness($1,$2,$3,$4),
-           CASE WHEN left($3,7) = 'branch:' AND
-             (clockgrove.physical_branch_member($1,$2,$3,$4,$5)->'grants') ? 'runtime:world-observe'
-             THEN 'ready' END) AS readiness`,
-          [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, principalId],
-        );
-        const value = (rows[0] as { readiness?: unknown } | undefined)?.readiness;
-        if (value === null) return null;
-        if (value === "ready" || value === "provisioning" || value === "failed") return value;
-        throw new Error("malformed world readiness");
-      },
+      `WITH caller AS MATERIALIZED (SELECT set_config('app.principal_id',$5,true), set_config('app.tenant_id',$1,true))
+       SELECT COALESCE(clockgrove.observable_world_readiness($1,$2,$3,$4),
+         CASE WHEN left($3,7) = 'branch:' AND
+           (clockgrove.physical_branch_member($1,$2,$3,$4,$5)->'grants') ? 'runtime:world-observe'
+           THEN 'ready' END) AS readiness FROM caller`,
+      [scope.tenantId, scope.worldId, scope.timelineId, scope.spaceId, principalId],
     );
-    return answer ?? undefined;
+    const value = row?.readiness;
+    if (value === null) return undefined;
+    if (value === "ready" || value === "provisioning" || value === "failed") return value;
+    throw new Error("malformed world readiness");
   }
 }
 
@@ -339,14 +373,26 @@ async function read<T>(
       return operation();
     });
   } catch (error) {
-    // Malformed durable facts refuse; connection failures are handled at composition.
-    if (
-      error instanceof Error &&
-      (error.name === "ContractDecodeError" || error.message === "malformed authority")
-    )
-      return undefined;
-    throw error;
+    return malformedAuthority(error);
   }
+}
+
+function decodeAuthority<T>(decode: () => T) {
+  try {
+    return decode();
+  } catch (error) {
+    return malformedAuthority(error);
+  }
+}
+
+function malformedAuthority(error: unknown): undefined {
+  // Malformed durable facts refuse; connection failures are handled at composition.
+  if (
+    error instanceof Error &&
+    (error.name === "ContractDecodeError" || error.message === "malformed authority")
+  )
+    return undefined;
+  throw error;
 }
 
 /**

@@ -85,7 +85,6 @@ function resourceIntent(
             }),
           {
             correlationId: metadata.correlationId,
-            externalIdentityId: identified.identity.externalIdentityId,
           },
         );
       } catch (error) {

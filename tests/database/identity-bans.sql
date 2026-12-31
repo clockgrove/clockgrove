@@ -1,6 +1,113 @@
--- Bans and identity links (issue 669), as the two reader connections. Runs as the superuser over
--- seed.sql, which authorization.sql cannot: it logs in as the runtime role and may not assume a
--- reader role.
+-- Run as each deployed login over seed.sql, sharing one backend. Standings expire
+-- with their calls, even if settings from another caller are already installed.
+BEGIN;
+SET LOCAL ROLE clockgrove_runtime;
+DO $$
+DECLARE
+  a jsonb;
+  b jsonb;
+  attempt text;
+BEGIN
+  FOREACH attempt IN ARRAY ARRAY[
+    'SELECT * FROM clockgrove_management.identity_links',
+    'SELECT * FROM clockgrove_management.workspace_memberships',
+    'SELECT * FROM clockgrove.world_memberships'
+  ] LOOP
+    BEGIN
+      EXECUTE attempt;
+      RAISE EXCEPTION 'runtime could read authority tables: %', attempt;
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
+  a := clockgrove.check_caller('test','subject-a','tenant-a','world-a','timeline-a','space-a','a','a',NULL);
+  b := clockgrove.check_caller('test','subject-b','tenant-b','world-b','timeline-b','space-b','b','b',NULL);
+  IF (a->>'principal_id', a#>>'{workspace,membership_id}', a#>>'{membership,membership_id}')
+       IS DISTINCT FROM ('principal-a','workspace-membership-a','world-membership-a')
+     OR (b->>'principal_id', b#>>'{workspace,membership_id}', b#>>'{membership,membership_id}')
+       IS DISTINCT FROM ('principal-b','workspace-membership-b','world-membership-b')
+     OR a::text ~ 'issuer|subject|"test"|principal-b' OR b::text ~ 'issuer|subject|"test"|principal-a'
+     OR clockgrove.check_caller('test','subject-b','tenant-a','world-a','timeline-a','space-a','b','b',NULL)
+       IS DISTINCT FROM '{"external_identity_id":"identity-b","principal_id":"principal-b","workspace":null,
+          "membership":null,"recorded":null,"conversation":null,"physical":null,"refusal":null}'::jsonb
+     OR clockgrove.check_caller('test','subject-a',NULL,NULL,NULL,NULL,NULL,NULL,NULL)
+       IS DISTINCT FROM '{"principal_id":"principal-a","external_identity_id":"identity-a"}'::jsonb
+     OR clockgrove.check_caller('other','subject-a',NULL,NULL,NULL,NULL,NULL,NULL,NULL) IS DISTINCT FROM '{}'::jsonb
+     OR clockgrove.check_caller('test',' subject-a',NULL,NULL,NULL,NULL,NULL,NULL,NULL) IS DISTINCT FROM '{}'::jsonb THEN
+    RAISE EXCEPTION 'caller standing was not isolated to the exact pair and scope';
+  END IF;
+END;
+$$;
+ROLLBACK;
+
+BEGIN;
+DO $$
+BEGIN
+  IF clockgrove.runtime_principal_id() IS NOT NULL OR clockgrove.runtime_tenant_id() IS NOT NULL
+     OR current_setting('application_name') IN ('a','b')
+     OR nullif(current_setting('app.request_id',true),'') IS NOT NULL THEN
+    RAISE EXCEPTION 'caller settings escaped the transaction';
+  END IF;
+END;
+$$;
+
+-- Make world-a a shared town. Admission is available here, but check_caller
+-- cannot create the first membership or a link even under this policy.
+DELETE FROM clockgrove_birth.kept_worlds WHERE tenant_id='tenant-a';
+INSERT INTO clockgrove_birth.pack_artifact_resources
+  (tenant_id,pack_id,pack_version,resource_kind,resource_id,resource_version,path,sha256,content)
+SELECT 'tenant-a','pack','1','policies','visitor',1,'visitor.json',encode(sha256(bytes),'hex'),bytes
+FROM (SELECT convert_to('{"type":"clockgrove.visitor-policy","sharedGuests":true}', 'UTF8') AS bytes) policy;
+DO $$
+DECLARE
+  issuer_name CONSTANT text := 'urn:clockgrove:private-games';
+  guest text;
+  answer jsonb;
+  reserved boolean;
+  expected text;
+BEGIN
+  SET LOCAL ROLE clockgrove_runtime;
+  answer := clockgrove.check_caller(issuer_name,'return','tenant-a','world-a','timeline-a','space-a','r','r','play');
+  RESET ROLE;
+  IF answer IS DISTINCT FROM '{}'::jsonb OR EXISTS (SELECT FROM clockgrove_management.identity_links WHERE subject='return')
+      OR EXISTS (SELECT FROM clockgrove_management.guest_places WHERE tenant_id='tenant-a') THEN
+    RAISE EXCEPTION 'caller check admitted a new guest';
+  END IF;
+  SET LOCAL ROLE clockgrove_guest_admission;
+  SELECT admitted_principal_id INTO STRICT guest FROM clockgrove_management.admit_world_guest(
+      issuer_name,'return','tenant-a','world-a','timeline-a');
+  PERFORM clockgrove_management.admit_world_guest(issuer_name,'other','tenant-a','world-a','timeline-a');
+  RESET ROLE;
+  UPDATE clockgrove_management.guest_places SET last_seen=-1 WHERE principal_id=guest;
+  SET LOCAL ROLE clockgrove_runtime;
+  answer := clockgrove.check_caller(issuer_name,'return','tenant-a','world-a','timeline-a','space-a','r','r','play');
+  RESET ROLE;
+  IF answer->>'principal_id' IS DISTINCT FROM guest OR answer->>'refusal' IS NOT NULL OR
+     (SELECT last_seen FROM clockgrove_management.guest_places WHERE principal_id=guest) IS DISTINCT FROM 0 THEN
+    RAISE EXCEPTION 'caller check did not renew the existing guest';
+  END IF;
+  DELETE FROM clockgrove_management.guest_places WHERE principal_id=guest;
+  UPDATE clockgrove_birth.guest_limits SET guest_limit=1 WHERE tenant_id='tenant-a';
+  FOREACH expected IN ARRAY ARRAY['world-full','guest-signed-in'] LOOP
+    IF expected='guest-signed-in' THEN
+      INSERT INTO clockgrove_management.guest_claims(tenant_id,world_id,guest_id,account_id,pass_digest)
+      VALUES ('tenant-a','world-a',guest,'principal-a',repeat('a',64));
+    END IF;
+    DELETE FROM clockgrove.world_mcp_budgets WHERE principal_id=guest;
+    SET LOCAL ROLE clockgrove_runtime;
+    PERFORM set_config('app.principal_id',guest,true);
+    WITH budget AS MATERIALIZED (SELECT clockgrove.reserve_world_mcp_request('exchange',1) AS accepted)
+    SELECT accepted, clockgrove.check_caller(issuer_name,'return','tenant-a','world-a','timeline-a','space-a','r','r','play')
+      INTO STRICT reserved, answer FROM budget;
+    RESET ROLE;
+    IF reserved IS NOT TRUE OR answer->>'refusal' IS DISTINCT FROM expected OR
+       (SELECT calls FROM clockgrove.world_mcp_budgets WHERE principal_id=guest) IS DISTINCT FROM 1 THEN
+      RAISE EXCEPTION '% did not preserve the reservation', expected;
+    END IF;
+  END LOOP;
+END;
+$$;
+ROLLBACK;
+
 BEGIN;
 INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id)
 VALUES ('tenant-a', 'principal-banned'), ('tenant-a', 'principal-revoked');
@@ -27,22 +134,24 @@ BEGIN
 END;
 $$;
 
--- The world reader sees a banned membership, so it can say "banned"; a merely revoked one stays absent.
-SET LOCAL ROLE clockgrove_world_reader;
-SELECT set_config('app.tenant_id', 'tenant-a', true), set_config('app.world_id', 'world-a', true),
-       set_config('app.timeline_id', 'timeline-a', true), set_config('app.space_id', 'space-a', true);
+SAVEPOINT ban_callers;
+INSERT INTO clockgrove_management.principals (principal_id) VALUES ('principal-banned'), ('principal-revoked');
+INSERT INTO clockgrove_management.identity_links (issuer,subject,external_identity_id,principal_id)
+VALUES ('test','banned','identity-banned','principal-banned'), ('test','revoked','identity-revoked','principal-revoked');
+SET LOCAL ROLE clockgrove_runtime;
 DO $$
+DECLARE banned jsonb;
 BEGIN
-  PERFORM set_config('app.principal_id', 'principal-banned', true);
-  IF (SELECT count(*) FROM clockgrove.world_memberships WHERE banned_at IS NOT NULL) <> 1 THEN
-    RAISE EXCEPTION 'the world reader did not see the banned membership';
+  banned := clockgrove.check_caller('test','banned','tenant-a','world-a','timeline-a','space-a',NULL,NULL,NULL)->'membership';
+  IF banned->>'banned_at' IS NULL OR banned ? 'grants' OR banned ? 'roles' THEN
+    RAISE EXCEPTION 'the banned membership must convey only the ban';
   END IF;
   IF EXISTS (SELECT 1 FROM clockgrove.observable_world_scopes()) THEN
     RAISE EXCEPTION 'a banned membership listed an observable world';
   END IF;
-  PERFORM set_config('app.principal_id', 'principal-revoked', true);
-  IF EXISTS (SELECT 1 FROM clockgrove.world_memberships) THEN
-    RAISE EXCEPTION 'the world reader saw a revoked, unbanned membership';
+  IF clockgrove.check_caller('test','revoked','tenant-a','world-a','timeline-a','space-a',NULL,NULL,NULL)->'membership'
+       IS DISTINCT FROM 'null'::jsonb THEN
+    RAISE EXCEPTION 'the runtime saw a revoked, unbanned membership';
   END IF;
   PERFORM set_config('app.principal_id', 'principal-a', true);
   IF (SELECT count(*) FROM clockgrove.observable_world_scopes()) <> 1 THEN
@@ -50,7 +159,7 @@ BEGIN
   END IF;
 END;
 $$;
-RESET ROLE;
+ROLLBACK TO ban_callers;
 
 INSERT INTO clockgrove_management.principals (principal_id, revoked_at)
 VALUES ('principal-gone', now());
@@ -68,12 +177,6 @@ BEGIN
      OR clockgrove_management.link_identity('test', 'subject-b', 'principal-a', 'identity-other', 'test', 'subject-a') THEN
     RAISE EXCEPTION 'link_identity linked other than exactly the new pair';
   END IF;
-  PERFORM set_config('lookup.issuer', 'test', true), set_config('lookup.subject', 'subject-new', true);
-  IF NOT EXISTS (SELECT 1 FROM clockgrove_management.identity_links
-      WHERE subject = 'subject-new' AND linked_by_issuer = 'test' AND linked_by_subject = 'subject-a'
-        AND linked_at IS NOT NULL) THEN
-    RAISE EXCEPTION 'link_identity did not record who linked the pair and when';
-  END IF;
   FOREACH attempt IN ARRAY ARRAY[
     $q$SELECT clockgrove_management.link_identity('test', 'subject-gone', 'principal-gone', 'identity-gone', 'test', 'subject-a')$q$,
     $q$SELECT clockgrove_management.link_identity('test', 'subject-none', 'principal-none', 'identity-none', 'test', 'subject-a')$q$,
@@ -88,12 +191,14 @@ BEGIN
     END;
   END LOOP;
   FOREACH attempt IN ARRAY ARRAY[
+    $q$SELECT * FROM clockgrove_management.identity_links$q$,
+    $q$SELECT * FROM clockgrove_management.workspace_memberships$q$,
     $q$INSERT INTO clockgrove_management.identity_links (issuer, subject, external_identity_id, principal_id) VALUES ('test', 'subject-x', 'identity-x', 'principal-a')$q$,
     $q$UPDATE clockgrove_management.identity_links SET principal_id = 'principal-b'$q$,
     $q$DELETE FROM clockgrove_management.identity_links$q$] LOOP
     BEGIN
       EXECUTE attempt;
-      RAISE EXCEPTION 'the Management connection wrote identity_links directly: %', attempt;
+      RAISE EXCEPTION 'the Management connection accessed authority tables directly: %', attempt;
     EXCEPTION WHEN insufficient_privilege THEN NULL;
     END;
   END LOOP;
@@ -102,9 +207,14 @@ $$;
 RESET ROLE;
 DO $$
 BEGIN
+  IF NOT EXISTS (SELECT 1 FROM clockgrove_management.identity_links
+      WHERE subject = 'subject-new' AND linked_by_issuer = 'test' AND linked_by_subject = 'subject-a'
+        AND linked_at IS NOT NULL) THEN
+    RAISE EXCEPTION 'link_identity did not record who linked the pair and when';
+  END IF;
   IF (SELECT string_agg(subject || '>' || principal_id || '>' || external_identity_id, ','
         ORDER BY subject) FROM clockgrove_management.identity_links)
-     IS DISTINCT FROM 'subject-a>principal-a>identity-a,subject-b>principal-b>identity-b,subject-new>principal-a>identity-new' THEN
+     IS DISTINCT FROM 'subject-a>principal-a>identity-a,subject-b>principal-b>identity-b,subject-later>principal-later>identity-later,subject-new>principal-a>identity-new' THEN
     RAISE EXCEPTION 'identity links changed beyond the one new pair';
   END IF;
 END;
@@ -139,7 +249,7 @@ BEGIN
         WHERE oid = signature::regprocedure AND acl.grantee = 0) THEN
     RAISE EXCEPTION 'a role other than the runtime may read the membership stamp: %', coalesce(stranger, 'PUBLIC');
   END IF;
-  FOREACH stranger IN ARRAY ARRAY['clockgrove_world_reader', 'clockgrove_management_reader'] LOOP
+  FOREACH stranger IN ARRAY ARRAY['clockgrove_guest_admission', 'clockgrove_management_reader'] LOOP
     EXECUTE format('SET LOCAL ROLE %I', stranger);
     BEGIN
       EXECUTE stamp;

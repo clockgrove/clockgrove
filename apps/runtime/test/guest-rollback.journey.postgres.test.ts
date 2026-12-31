@@ -79,7 +79,6 @@ it.each(["rollback", "failed disposable deploy"])(
                 PROVIDER_ENVIRONMENT: "local",
                 TRUSTED_ISSUERS: "[]",
                 MANAGEMENT_DATABASE_URL: connection("clockgrove_management_reader"),
-                WORLD_AUTHORIZATION_DATABASE_URL: connection("clockgrove_world_reader"),
                 GUEST_ADMISSION_DATABASE_URL: connection("clockgrove_guest_admission"),
               },
               digest,

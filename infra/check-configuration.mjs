@@ -364,7 +364,6 @@ export const requiredSecrets = Object.fromEntries([
   ["BACKUP_DATABASE_URL", "database/backup-verification"],
   ["RUNTIME_SIGNING_SECRET", "runtime/signing"],
   ["MANAGEMENT_DATABASE_URL", "runtime/management-readers"],
-  ["WORLD_AUTHORIZATION_DATABASE_URL", "runtime/world-authorization"],
   ["MODEL_PROVIDER_API_KEY", "ai-gateway/provider"],
   ["TURNSTILE_SECRET_KEY", "runtime/turnstile"],
   ["CF_ACCESS_CLIENT_SECRET", "operations/access"],
@@ -398,7 +397,6 @@ export async function checkInfrastructure(root, worldDirectory = path.join(root,
   assert.deepEqual(surface.manifest.secrets, [
     "RUNTIME_SIGNING_SECRET",
     "MANAGEMENT_DATABASE_URL",
-    "WORLD_AUTHORIZATION_DATABASE_URL",
     "ARTIFACT_KEYRING",
   ]);
   const allQueues = [];

@@ -122,16 +122,12 @@ export const BANS = new Map([
     "A current play invitation clears only a prior player removal for this caller, never a moderation ban.",
   ],
   [
-    "scoped_authority_read ON clockgrove.world_memberships:world_memberships",
-    "The world reader's row policy returns a banned membership so the reader can answer 'banned'; the reader returns no roles or grants for it.",
-  ],
-  [
-    "clockgrove.physical_membership_scope_is_addressable(bool):m",
-    "Addresses the scope of the row the world reader has already admitted through scoped_authority_read, banned rows included, so a banned principal is told 'banned'.",
+    "clockgrove.scoped_play_membership(text,text,text,text,text,text):m",
+    "The scoped membership function returns a banned membership so the reader can answer 'banned'; the reader returns no roles or grants for it.",
   ],
   [
     "clockgrove.caller_membership_stamp(text,text,text,text,text,text):m",
-    "Digests the row scoped_authority_read would return to the caller, banned included, so a ban changes the stamp and a remembered authority is re-resolved; it returns only a hash, never roles or grants.",
+    "Digests the row scoped_play_membership would return to the caller, banned included, so a ban changes the stamp; it returns only a hash, never roles or grants.",
   ],
 ]);
 
@@ -503,6 +499,13 @@ const SETTINGS = new Set([
   // checks what each caller may write, once per caller; and the world owner's ceiling and the graph
   // writer around the batch's writes, as `asWorldOwner` and `writeWorldGraphInTransaction` do.
   "app.tenant_id",
+  // Issue 3450: check_caller scopes the read to the verified pair and installs renewal-only guest activity.
+  "app.request_id",
+  "app.world_id",
+  "app.timeline_id",
+  "app.space_id",
+  "app.guest_activity",
+  "app.private_guest_entry",
   "app.principal_id",
   "app.privacy_ceiling",
   "app.caller_kind",

@@ -1535,7 +1535,7 @@ BEGIN
     RAISE EXCEPTION 'autonomous principal escaped exact ready scope';
   END IF;
   FOREACH role_name IN ARRAY ARRAY['clockgrove_support', 'clockgrove_backup',
-      'clockgrove_management_reader', 'clockgrove_world_reader'] LOOP
+      'clockgrove_management_reader', 'clockgrove_guest_admission'] LOOP
     IF has_function_privilege(role_name,
       'clockgrove.resolve_ready_clock_principal(text,text,text,text)', 'EXECUTE') THEN
       RAISE EXCEPTION 'external role can resolve autonomous authority: %', role_name;
@@ -1558,28 +1558,20 @@ END;
 $$;
 ROLLBACK;
 
--- Observer world directory (issue 808, 0032): no other principal's memberships leak. Only the world
--- reader may execute observable_world_scopes, so the runtime and every other external role, whatever
--- principal it installs, can list no principal's memberships, and the function returns the scope
--- columns only. Its row filter is exercised as the world reader in
--- apps/runtime/test/world-directory.journey.postgres.test.ts.
+-- Only runtime can list an observer's scopes. The directory journey checks row filtering.
 BEGIN;
 SELECT pg_temp.act_as('tenant-b', 'principal-b');
 DO $$
 DECLARE role_name text;
 BEGIN
-  BEGIN
-    PERFORM * FROM clockgrove.observable_world_scopes();
-    RAISE EXCEPTION 'runtime listed a principal''s world memberships';
-  EXCEPTION WHEN insufficient_privilege THEN NULL;
-  END;
-  FOREACH role_name IN ARRAY ARRAY['clockgrove_runtime', 'clockgrove_support', 'clockgrove_backup',
+  PERFORM * FROM clockgrove.observable_world_scopes();
+  FOREACH role_name IN ARRAY ARRAY['clockgrove_guest_admission', 'clockgrove_support', 'clockgrove_backup',
       'clockgrove_management_reader'] LOOP
     IF has_function_privilege(role_name, 'clockgrove.observable_world_scopes()', 'EXECUTE') THEN
       RAISE EXCEPTION 'non-reader role can list world memberships: %', role_name;
     END IF;
   END LOOP;
-  IF NOT has_function_privilege('clockgrove_world_reader', 'clockgrove.observable_world_scopes()', 'EXECUTE')
+  IF NOT has_function_privilege('clockgrove_runtime', 'clockgrove.observable_world_scopes()', 'EXECUTE')
      OR (SELECT proargnames FROM pg_proc WHERE oid = 'clockgrove.observable_world_scopes()'::regprocedure)
        IS DISTINCT FROM ARRAY['tenant_id', 'world_id', 'timeline_id', 'space_id'] THEN
     RAISE EXCEPTION 'world directory is not the reader''s scope-only read';
@@ -8140,19 +8132,14 @@ DO $$ BEGIN
 END $$;
 ROLLBACK;
 
--- Ecology authenticator reader (separate login).
+-- Ecology and resident history share the same exact-scope membership check.
 BEGIN;
-SELECT set_config('app.principal_id', 'principal-a', true);
-SELECT set_config('app.tenant_id', 'tenant-a', true);
-SELECT set_config('app.world_id', 'world-a', true);
-SELECT set_config('app.timeline_id', 'timeline-a', true);
-SELECT set_config('app.space_id', 'space-a', true);
--- The real authenticator's PostgreSqlWorldAuthorizationReader reads this forced-RLS membership.
 DO $$
 DECLARE scope text[];
 BEGIN
-  IF (SELECT count(*) FROM clockgrove.world_memberships) <> 1 THEN
-    RAISE EXCEPTION 'ecology membership fixture is not observable';
+  IF clockgrove.check_caller('test','subject-a','tenant-a','world-a','timeline-a','space-a',NULL,NULL,NULL)
+      #>> '{membership,principal_id}' IS DISTINCT FROM 'principal-a' THEN
+    RAISE EXCEPTION 'ecology and resident history membership fixture is not observable';
   END IF;
   FOREACH scope SLICE 1 IN ARRAY ARRAY[
     ARRAY['tenant-b','world-b','timeline-b','space-b'],
@@ -8160,56 +8147,14 @@ BEGIN
     ARRAY['tenant-a','world-a','timeline-b','space-a'],
     ARRAY['tenant-a','world-a','timeline-a','space-b']
   ] LOOP
-    PERFORM set_config('app.tenant_id',scope[1],true),set_config('app.world_id',scope[2],true),
-      set_config('app.timeline_id',scope[3],true),set_config('app.space_id',scope[4],true);
-    IF EXISTS (SELECT FROM clockgrove.world_memberships) THEN
-      RAISE EXCEPTION 'ecology authenticator disclosed a foreign scope';
+    IF clockgrove.check_caller('test','subject-a',scope[1],scope[2],scope[3],scope[4],NULL,NULL,NULL)
+        ->> 'membership' IS NOT NULL THEN
+      RAISE EXCEPTION 'ecology and resident history authenticator disclosed a foreign scope';
     END IF;
   END LOOP;
-END $$;
-ROLLBACK;
-
--- Residents history authenticator reader (separate login).
-BEGIN;
-SELECT set_config('app.principal_id', 'principal-a', true);
-SELECT set_config('app.tenant_id', 'tenant-a', true);
-SELECT set_config('app.world_id', 'world-a', true);
-SELECT set_config('app.timeline_id', 'timeline-a', true);
-SELECT set_config('app.space_id', 'space-a', true);
--- The real authenticator's PostgreSqlWorldAuthorizationReader reads this forced-RLS membership.
-DO $$
-DECLARE scope text[];
-BEGIN
-  IF (SELECT count(*) FROM clockgrove.world_memberships) <> 1 THEN
-    RAISE EXCEPTION 'resident history membership fixture is not observable';
-  END IF;
-  FOREACH scope SLICE 1 IN ARRAY ARRAY[
-    ARRAY['tenant-b','world-b','timeline-b','space-b'],
-    ARRAY['tenant-a','world-b','timeline-a','space-a'],
-    ARRAY['tenant-a','world-a','timeline-b','space-a'],
-    ARRAY['tenant-a','world-a','timeline-a','space-b']
-  ] LOOP
-    PERFORM set_config('app.tenant_id',scope[1],true),set_config('app.world_id',scope[2],true),
-      set_config('app.timeline_id',scope[3],true),set_config('app.space_id',scope[4],true);
-    IF EXISTS (SELECT FROM clockgrove.world_memberships) THEN
-      RAISE EXCEPTION 'resident history authenticator disclosed a foreign scope';
-    END IF;
-  END LOOP;
-END $$;
-ROLLBACK;
-
--- World authority reader: a membership committed in the future (seed.sql's principal-later) is no
--- authority yet, the time rule every database authority function applies (#1204).
-BEGIN;
-SELECT set_config('app.principal_id', 'principal-later', true);
-SELECT set_config('app.tenant_id', 'tenant-a', true);
-SELECT set_config('app.world_id', 'world-a', true);
-SELECT set_config('app.timeline_id', 'timeline-a', true);
-SELECT set_config('app.space_id', 'space-a', true);
-DO $$
-BEGIN
-  IF EXISTS (SELECT FROM clockgrove.world_memberships) THEN
-    RAISE EXCEPTION 'world authority reader admitted a membership committed in the future';
+  IF clockgrove.check_caller('test','subject-later','tenant-a','world-a','timeline-a','space-a',NULL,NULL,NULL)
+      ->> 'membership' IS NOT NULL THEN
+    RAISE EXCEPTION 'caller check admitted a membership committed in the future';
   END IF;
 END $$;
 ROLLBACK;

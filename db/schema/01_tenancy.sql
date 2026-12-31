@@ -398,7 +398,6 @@ ALTER TABLE ONLY clockgrove.world_modes
 ALTER TABLE ONLY clockgrove.worlds
     ADD CONSTRAINT worlds_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES clockgrove.tenants(tenant_id);
 
-CREATE POLICY scoped_authority_read ON clockgrove.world_memberships FOR SELECT TO clockgrove_world_reader USING ((clockgrove.membership_in_force(world_memberships, true) AND (tenant_id = current_setting('app.tenant_id'::text, true)) AND (principal_id = current_setting('app.principal_id'::text, true)) AND (world_id = current_setting('app.world_id'::text, true)) AND (timeline_id = current_setting('app.timeline_id'::text, true)) AND (space_id = current_setting('app.space_id'::text, true)) AND clockgrove.world_is_ready(tenant_id, world_id)));
 
 CREATE POLICY tenant_isolation ON clockgrove.tenants USING (clockgrove.has_runtime_context(tenant_id)) WITH CHECK (clockgrove.has_runtime_context(tenant_id));
 
@@ -425,7 +424,6 @@ ALTER TABLE clockgrove.world_modes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.worlds ENABLE ROW LEVEL SECURITY;
 
 GRANT USAGE ON SCHEMA clockgrove TO clockgrove_runtime;
-GRANT USAGE ON SCHEMA clockgrove TO clockgrove_world_reader;
 
 REVOKE ALL ON FUNCTION clockgrove.has_runtime_context(row_tenant_id text) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.has_runtime_context(row_tenant_id text) TO clockgrove_runtime;
@@ -433,10 +431,10 @@ GRANT ALL ON FUNCTION clockgrove.has_runtime_context(row_tenant_id text) TO cloc
 REVOKE ALL ON FUNCTION clockgrove.install_world_system_principal() FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION clockgrove.observable_world_readiness(tenant_id text, world_id text, timeline_id text, space_id text) FROM PUBLIC;
-GRANT ALL ON FUNCTION clockgrove.observable_world_readiness(tenant_id text, world_id text, timeline_id text, space_id text) TO clockgrove_world_reader;
+GRANT ALL ON FUNCTION clockgrove.observable_world_readiness(tenant_id text, world_id text, timeline_id text, space_id text) TO clockgrove_runtime;
 
 REVOKE ALL ON FUNCTION clockgrove.observable_world_scopes() FROM PUBLIC;
-GRANT ALL ON FUNCTION clockgrove.observable_world_scopes() TO clockgrove_world_reader;
+GRANT ALL ON FUNCTION clockgrove.observable_world_scopes() TO clockgrove_runtime;
 
 GRANT ALL ON FUNCTION clockgrove.privacy_allows(category text) TO clockgrove_runtime;
 
@@ -452,14 +450,11 @@ REVOKE ALL ON FUNCTION clockgrove.set_world_mode(t text, w text, tl text, s text
 GRANT ALL ON FUNCTION clockgrove.set_world_mode(t text, w text, tl text, s text, md text, why text) TO clockgrove_runtime;
 
 REVOKE ALL ON FUNCTION clockgrove.world_is_ready(row_tenant_id text, row_world_id text) FROM PUBLIC;
-GRANT ALL ON FUNCTION clockgrove.world_is_ready(row_tenant_id text, row_world_id text) TO clockgrove_world_reader;
 
 REVOKE ALL ON FUNCTION clockgrove.world_mode(t text, w text, tl text, s text) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.world_mode(t text, w text, tl text, s text) TO clockgrove_runtime;
 
--- The scoped_authority_read policy calls it as the world reader; definer functions as their owner.
 REVOKE ALL ON FUNCTION clockgrove.membership_in_force(m clockgrove.world_memberships, with_bans boolean) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.membership_in_force(m clockgrove.world_memberships, with_bans boolean) TO clockgrove_world_reader;
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE clockgrove.tenant_principals TO clockgrove_runtime;
 
@@ -472,7 +467,5 @@ GRANT SELECT,DELETE ON TABLE clockgrove.timelines TO clockgrove_runtime;
 GRANT INSERT (tenant_id, world_id, timeline_id, kind, state, parent_timeline_id, created_at),
       UPDATE (tenant_id, world_id, timeline_id, kind, state, parent_timeline_id, created_at)
   ON TABLE clockgrove.timelines TO clockgrove_runtime;
-
-GRANT SELECT ON TABLE clockgrove.world_memberships TO clockgrove_world_reader;
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE clockgrove.worlds TO clockgrove_runtime;

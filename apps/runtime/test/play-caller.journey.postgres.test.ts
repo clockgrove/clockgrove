@@ -46,7 +46,7 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
         (await call(name, args)).value;
       const { token: original } = await guest("play_join", { name: "Rue" });
       const sql = (query: string) => adminSql(source.environment, query);
-      const measure = async (ask: typeof guest, token: string, isGuest: boolean) => {
+      const measure = async (ask: typeof guest, token: string) => {
         // Act immediately after joining so the journal and activation hints can reuse connections.
         for (const tool of ["play_act", "play_look", "play_games"]) {
           await sql("UPDATE clockgrove.world_mcp_budgets SET calls=0");
@@ -60,6 +60,13 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
           else expect(value.look).toBeDefined();
           const count = (fragment: string) =>
             trips.filter(({ statement }) => statement.includes(fragment)).length;
+          const checks = trips.filter(({ statement }) =>
+            statement.includes("clockgrove.check_caller("),
+          );
+          expect(checks, tool).toHaveLength(1);
+          // Each caller check stands alone, even when a budget reservation uses the same statement.
+          const session = trips.filter(({ connection }) => connection === checks[0]?.connection);
+          expect(session.map(({ statement }) => statement)).toEqual([checks[0]?.statement]);
           expect(
             {
               identity: count(
@@ -74,11 +81,11 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
             },
             tool,
           ).toEqual({
-            identity: 1,
-            principal: 1,
-            workspace: 1,
-            membership: 1,
-            guest: isGuest ? 1 : 0,
+            identity: 0,
+            principal: 0,
+            workspace: 0,
+            membership: 0,
+            guest: 0,
             reservations: 2,
             played: 1,
           });
@@ -103,7 +110,7 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
           ]);
         }
       };
-      await measure(guest, original, true);
+      await measure(guest, original);
       const transfer = await guest("make_pass", { token: original });
       const { token } = await guest("use_pass", { pass: transfer.pass, endOld: true });
       expect(await guest("play_look", { token: original })).toMatchObject({
@@ -132,7 +139,7 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
       expect(await guest("play_look", { token })).toMatchObject({
         reason: "This person now plays signed in.",
       });
-      await measure(account, signed.token, false);
+      await measure(account, signed.token);
       const look = () => account("play_look", { token: signed.token });
       const update = (fields: string) =>
         sql(

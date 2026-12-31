@@ -2138,24 +2138,6 @@ REVOKE ALL ON FUNCTION clockgrove.pin_fork_members() FROM PUBLIC;
 CREATE TRIGGER fork_manifest_pin_members BEFORE INSERT ON clockgrove.fork_manifests
   FOR EACH ROW EXECUTE FUNCTION clockgrove.pin_fork_members();
 
--- A live timeline may have an opaque ID that starts with "branch:". Only return
--- whether the exact principal membership resolves for the requested branch access.
-CREATE FUNCTION clockgrove.physical_membership_scope_is_addressable(include_branches boolean) RETURNS boolean
-    LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
-  SELECT EXISTS (
-    SELECT 1 FROM clockgrove.world_memberships m
-    JOIN clockgrove.timelines tl USING (tenant_id,world_id,timeline_id)
-    WHERE m.tenant_id=current_setting('app.tenant_id',true)
-      AND m.principal_id=current_setting('app.principal_id',true)
-      AND m.world_id=current_setting('app.world_id',true)
-      AND m.timeline_id=current_setting('app.timeline_id',true)
-      AND m.space_id=current_setting('app.space_id',true)
-      AND clockgrove.membership_in_force(m, true)
-      AND tl.retired_at IS NULL AND (tl.kind='live' OR include_branches))
-$$;
-REVOKE ALL ON FUNCTION clockgrove.physical_membership_scope_is_addressable(include_branches boolean) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.physical_membership_scope_is_addressable(include_branches boolean) TO clockgrove_world_reader;
-
 -- A branch-local revocation withdraws inherited access for both commands and gifts.
 CREATE FUNCTION clockgrove.branch_membership_revoked(t text,w text,tl text,s text,p text) RETURNS boolean
     LANGUAGE sql STABLE SET search_path TO pg_catalog AS $$
@@ -2192,14 +2174,14 @@ CREATE FUNCTION clockgrove.physical_branch_member(t text,w text,tl text,s text,p
 $$;
 REVOKE ALL ON FUNCTION clockgrove.physical_branch_member(text,text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.physical_branch_member(text,text,text,text,text)
-  TO clockgrove_world_reader, clockgrove_runtime;
+  TO clockgrove_runtime;
 
 -- What a world act's remembered caller rests on (issue 1970), for the caller's own tenant and
 -- principal only: the scope's own membership row (on a branch, the live row its fork manifest
 -- inherits), the timeline, readiness, the identity link and principal, and the workspace membership.
 -- Each row enters with its xmin, so an update between a stamp and a later read never brings the
 -- stamp back. NULL, nothing is remembered: for anyone else, for a revoked link or principal, or
--- with no row the world reader could admit.
+-- with no addressable membership.
 CREATE FUNCTION clockgrove.caller_membership_stamp(t text, w text, tl text, s text, p text, e text) RETURNS text
     LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
   SELECT encode(sha256(convert_to(jsonb_build_array(facts.own, facts.inherited, facts.timeline,
@@ -2239,7 +2221,6 @@ CREATE FUNCTION clockgrove.caller_membership_stamp(t text, w text, tl text, s te
 $$;
 REVOKE ALL ON FUNCTION clockgrove.caller_membership_stamp(t text, w text, tl text, s text, p text, e text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.caller_membership_stamp(t text, w text, tl text, s text, p text, e text) TO clockgrove_runtime;
-
 
 -- One row per rule firing of the post-commit rule pass (issue 526). trigger_command_id is the committed
 -- command whose transition fired the rule; command_id is the rule command's request ID, recorded before

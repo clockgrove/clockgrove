@@ -14,8 +14,5 @@ RUNTIME_SIGNING_SECRET=
 # runtime/management-readers: Generated direct PostgreSQL clockgrove_management_reader connection.
 MANAGEMENT_DATABASE_URL=
 
-# runtime/world-authorization: Generated direct PostgreSQL clockgrove_world_reader connection.
-WORLD_AUTHORIZATION_DATABASE_URL=
-
 # runtime/artifact-encryption: Artifact KEKs for private conversations and news registrations.
 ARTIFACT_KEYRING=

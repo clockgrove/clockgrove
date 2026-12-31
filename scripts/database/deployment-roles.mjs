@@ -2,14 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 // Restricted login roles common to every deploy. Fixture staging also supplies mcpSecrets and researchExecutor.
-export const restrictedRoleKeys = [
-  "runtime",
-  "support",
-  "backup",
-  "management",
-  "worldAuthorization",
-  "guestAdmission",
-];
+export const restrictedRoleKeys = ["runtime", "support", "backup", "management", "guestAdmission"];
 
 // psql's standard input for deployment-grants.sql: one `\set password_<key>` line per restricted
 // role, then the reviewed SQL. Only letters and digits are accepted, so a password can neither end

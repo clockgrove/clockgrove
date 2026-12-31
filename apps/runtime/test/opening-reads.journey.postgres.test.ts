@@ -143,11 +143,6 @@ it("keeps the opening behind the witness and the owner's inspectors", async ({
       }
       const env = {
         HYPERDRIVE: { connectionString: connectionString(fixture.environment) },
-        WORLD_AUTHORIZATION_DATABASE_URL: connectionString(
-          fixture.environment,
-          undefined,
-          "clockgrove_world_reader",
-        ),
         PROVIDER_ENVIRONMENT: "local",
       } as RuntimeEnvironment;
       const { authentication } = composeRuntime(env);

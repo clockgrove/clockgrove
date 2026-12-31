@@ -39,10 +39,11 @@ export function wire(trips: RoundTrip[]) {
   };
 }
 
-/** One statement on one connection. */
+/** One fresh caller check followed by one act preparation. */
 export const ONCE = {
-  connections: 1,
+  connections: 2,
   statements: [
+    "SELECT clockgrove.check_caller($1,$2,$3,$4,$5,$6,$7,$8,$9) AS facts",
     "SELECT * FROM clockgrove.prepare_world_act($1, $2, $3, $4, $5, $6, $7, $8::bytea, $9, $10, $11, $12::text[])",
   ],
 };

@@ -225,21 +225,14 @@ Why cites `object.settled`, recording the authenticated persona or, absent one, 
 Tenant nonmembers receive no world data or readiness. Until ready, members receive
 `409 {"error":"world_not_ready"}`.
 
-### Who is asking, remembered
+### Checking the caller
 
-An act (`/v1/runtime/commands`, `/gift`, `/influence`, `/purchases`) remembers who is asking in
-the Worker isolate (`apps/runtime/src/caller-authority.ts`): the token's identity and principal,
-and per scope and branch use the workspace and world facts, keyed by the SHA-256 of the
-databases, issuer settings and keys, and token. An entry lives until the earlier of the token's
-expiry and 30 seconds; an isolate keeps at most 1,000. A provider refusing every token remembers
-nothing.
-
-Each act reads the caller's `clockgrove.caller_membership_stamp`: the scope's
-membership (on a branch, the live one its fork inherits), timeline, readiness, identity link,
-principal and workspace membership, each row with its `xmin`, so a stamp never comes back. Facts
-serve only the same stamp; otherwise the act resolves afresh and maps a remembered identity again,
-so a ban, revocation or changed right refuses the next act. Every grant, ban and scope check still
-runs. Refusals are never remembered; a check that cannot be made refuses, as before.
+The runtime verifies the token on each request. One Hyperdrive statement calls
+`clockgrove.check_caller` for the exact issuer and subject and the requested scope.
+A route that needs the principal before it can read the scope identifies first and
+checks the scope separately. The handler selects the applicable branch facts and checks
+its own grant. Inner play routes may share the same exchange's facts for the same
+caller and scope. Revocation, bans and token expiry apply on the next request.
 
 ### What an act asks first
 
