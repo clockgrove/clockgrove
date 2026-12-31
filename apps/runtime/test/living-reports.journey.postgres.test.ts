@@ -626,7 +626,16 @@ it("reports entry, play and shared tools, appends once, and isolates watcher and
 it("records the referee refusal and rule even when the attempt committed", async ({
   onTestFinished,
 }) => {
-  const { client, world, fixture } = await (await guestWorlds(onTestFinished))("rulings", true);
+  const { client, world, fixture } = await (await guestWorlds(onTestFinished))(
+    "rulings",
+    true,
+    undefined,
+    {
+      refereeScript: {
+        "Make it disappear.": { refused: "referee-unavailable", afterDispatch: true },
+      },
+    },
+  );
   const play = new LivingWorldClient(client);
   const joined = await play.join({});
   if (!joined.ok) throw new Error(joined.reason);
@@ -645,10 +654,29 @@ it("records the referee refusal and rule even when the attempt committed", async
     expect(result).toMatchObject({ value: { outcome: { status: "refused" } } });
   }
   const sql = truthOf(fixture as never);
-  expect(
-    await sql(`SELECT count(*) FROM clockgrove.command_receipts c JOIN clockgrove.journal_events e USING (tenant_id, command_id)
-    WHERE c.status='committed' AND e.event_type='visitor.referee' AND e.payload#>>'{outcome,code}'='unavailable'`),
-  ).toBe("1");
+  const commandId =
+    await sql(`SELECT c.command_id FROM clockgrove.command_receipts c JOIN clockgrove.journal_events e USING (tenant_id, command_id)
+    WHERE c.status='committed' AND e.event_type='visitor.referee' AND e.payload#>>'{outcome,code}'='unavailable'`);
+  expect(commandId).toBeTruthy();
+  const waiting = await poster(world.origin)(
+    "/v1/runtime/guests/model-reports",
+    {
+      scope: world.scope,
+      operation: "play_act",
+      act: "attempt",
+      status: "waiting",
+      commandId,
+      report: {
+        reportId: crypto.randomUUID(),
+        tool: "queued",
+        app: "reader",
+        version: "1",
+        modelCalls: [],
+      },
+    },
+    token,
+  );
+  expect(waiting.status).toBe(200);
   const response = await poster(world.origin)(
     "/v1/runtime/model-calls/search",
     { version: 1, ...world.scope, clientReports: {} },
@@ -657,6 +685,13 @@ it("records the referee refusal and rule even when the attempt committed", async
   expect(await response.json()).toMatchObject({
     clientReports: {
       reports: [
+        {
+          tool: "queued",
+          commandId,
+          outcome: "refused",
+          code: "unavailable",
+          rule: "Local movable object required",
+        },
         {
           act: "attempt",
           outcome: "refused",

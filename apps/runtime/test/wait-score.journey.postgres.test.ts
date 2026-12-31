@@ -55,7 +55,7 @@ it("reports elapsed awards and penalties once even on replay", async ({ onTestFi
       ],
     },
   });
-  const { token } = (await call("play_start", { entry: "one" })).value;
+  const { token, world: scope } = (await call("play_start", { entry: "one" })).value;
   const action = { kind: "stand", instruction: { kind: "task", task: "listen" } };
   expect((await call("play_act", { token, action })).value.outcome.status).toBe("committed");
   const sleep = async (key: string) =>
@@ -106,7 +106,7 @@ it("reports elapsed awards and penalties once even on replay", async ({ onTestFi
   }
   const response = await poster(world.origin)(
     "/v1/runtime/model-calls/search",
-    { version: 1, ...world.scope, clientReports: {} },
+    { version: 1, ...scope, clientReports: {} },
     world.owner.credential,
   );
   const page = (await response.json()) as { clientReports: { reports: unknown[] } };

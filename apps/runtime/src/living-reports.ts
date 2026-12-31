@@ -249,20 +249,19 @@ export async function reportedPage(
     points: { gameId: string; id: string; worth: number }[] | null;
     journalPosition: string | null;
   }[];
-  const waits = new Map<
-    string,
-    {
-      points: NonNullable<(typeof rows)[number]["points"]>;
-      endings: NonNullable<ReturnType<typeof gameEndingFor>>[];
-    }
-  >();
-  const ids = rows
-    .slice(0, limit)
-    .flatMap((row) => (row.linkedId && row.commandStatus === "committed" ? [row.linkedId] : []));
+  type Earnings = {
+    points: NonNullable<(typeof rows)[number]["points"]>;
+    endings: NonNullable<ReturnType<typeof gameEndingFor>>[];
+  };
+  const waits = new Map<string, Earnings>();
+  const page = rows.slice(0, limit);
+  const ids = page.flatMap((row) =>
+    row.linkedId && row.commandStatus === "committed" ? [row.linkedId] : [],
+  );
   for (const event of await reportedWaitFacts(client, scope, ids)) {
     const fact = gameFactOf(event.fact);
     if (!fact) continue;
-    const earned = waits.get(event.commandId) ?? { points: [], endings: [] };
+    const earned: Earnings = waits.get(event.commandId) ?? { points: [], endings: [] };
     if (fact.action === "game-points" && fact.credit)
       earned.points.push({ gameId: fact.gameId, id: fact.points, worth: fact.worth });
     const ending = gameEndingFor(fact, event.player);
@@ -270,84 +269,81 @@ export async function reportedPage(
     waits.set(event.commandId, earned);
   }
   return {
-    reports: rows
-      .slice(0, limit)
-      .map(
-        ({
-          receipt: data,
-          stamp,
-          position,
-          inputs,
-          hasWords,
-          words,
-          linkedId,
-          commandStatus,
-          rule,
-          refusal,
-          won: directWin,
-          points,
-          journalPosition,
-          ...entry
-        }) => {
-          const base = {
-            ...entry,
-            recordedAtMs: Number(stamp),
-            words: hasWords ? (words ?? "redacted") : null,
-            ...(hasWords && words === null && { wordsWithheldReason: restriction ?? "erased" }),
-          };
-          if (entry.operation === "carried-on") return { ...base, reportedBy: "runtime" };
-          const {
-            commandId: _id,
-            status: recorded,
-            code,
-            modelCalls,
-            ...report
-          } = stored.parse(data);
-          const earned = linkedId ? waits.get(linkedId) : undefined;
-          const won = directWin || earned?.endings.some((ending) => ending.result === "win");
-          const status =
-            recorded === "departing"
-              ? (commandStatus ?? "pending")
-              : recorded === "waiting" && commandStatus && commandStatus !== "pending"
-                ? commandStatus
-                : recorded;
-          const refused =
-            refusal || status === "rejected" || status === "failed" || status === "refused";
-          const reason = refusal ?? code;
-          return {
-            ...base,
-            ...report,
-            reportedBy: "client",
-            ...(report.act && {
-              commandId: linkedId,
-              journalPosition,
-              points: [...(points ?? []), ...(earned?.points ?? [])],
-              ...(earned?.endings.length && { endings: earned.endings }),
-              outcome: refused ? "refused" : won ? "won" : status === "committed" ? "done" : status,
-              code: reason ?? null,
-              rule:
-                rule ?? (refused && reason ? (refusalRule(reason) ?? null) : won ? "win" : null),
-            }),
-            modelCalls: modelCalls.map((call, index) => {
-              if (!call.input) return call;
-              const visible =
-                call.input.privacyClass === "conversation" || allowed.includes("private_cognition");
-              const text = visible ? inputs?.[index] : undefined;
-              return {
-                ...call,
-                input: {
-                  ...call.input,
-                  text: text ?? "redacted",
-                  ...(text === undefined && {
-                    withheldReason:
-                      restriction ?? (visible ? "erased" : "private_cognition_required"),
-                  }),
-                },
-              };
-            }),
-          };
-        },
-      ),
+    reports: page.map(
+      ({
+        receipt: data,
+        stamp,
+        position,
+        inputs,
+        hasWords,
+        words,
+        linkedId,
+        commandStatus,
+        rule,
+        refusal,
+        won: directWin,
+        points,
+        journalPosition,
+        ...entry
+      }) => {
+        const base = {
+          ...entry,
+          recordedAtMs: Number(stamp),
+          words: hasWords ? (words ?? "redacted") : null,
+          ...(hasWords && words === null && { wordsWithheldReason: restriction ?? "erased" }),
+        };
+        if (entry.operation === "carried-on") return { ...base, reportedBy: "runtime" };
+        const {
+          commandId: _id,
+          status: recorded,
+          code,
+          modelCalls,
+          ...report
+        } = stored.parse(data);
+        const earned = linkedId ? waits.get(linkedId) : undefined;
+        const won = directWin || earned?.endings.some((ending) => ending.result === "win");
+        const status =
+          recorded === "departing"
+            ? (commandStatus ?? "pending")
+            : recorded === "waiting" && commandStatus && commandStatus !== "pending"
+              ? commandStatus
+              : recorded;
+        const refused =
+          refusal || status === "rejected" || status === "failed" || status === "refused";
+        const reason = refusal ?? code;
+        return {
+          ...base,
+          ...report,
+          reportedBy: "client",
+          ...(report.act && {
+            commandId: linkedId,
+            journalPosition,
+            points: [...(points ?? []), ...(earned?.points ?? [])],
+            ...(earned?.endings.length && { endings: earned.endings }),
+            outcome: refused ? "refused" : won ? "won" : status === "committed" ? "done" : status,
+            code: reason ?? null,
+            rule: rule ?? (refused && reason ? (refusalRule(reason) ?? null) : won ? "win" : null),
+          }),
+          modelCalls: modelCalls.map((call, index) => {
+            if (!call.input) return call;
+            const visible =
+              call.input.privacyClass === "conversation" || allowed.includes("private_cognition");
+            const text = visible ? inputs?.[index] : undefined;
+            return {
+              ...call,
+              input: {
+                ...call.input,
+                text: text ?? "redacted",
+                ...(text === undefined && {
+                  withheldReason:
+                    restriction ?? (visible ? "erased" : "private_cognition_required"),
+                }),
+              },
+            };
+          }),
+        };
+      },
+    ),
     nextBefore: rows.length > limit ? rows[limit - 1]!.position : null,
   };
 }
