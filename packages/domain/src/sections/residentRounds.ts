@@ -1,6 +1,7 @@
 import type { ObjectId, SimTimeMs, SpaceId } from "@clockgrove/contracts";
 import { z } from "zod";
 import { DomainValidationError } from "../actor-process.js";
+import { deliverObject } from "../deliveries.js";
 import { placedMaterials } from "../elements.js";
 import { declare } from "../events/declaration.js";
 import { bracesAfter } from "../fastenings.js";
@@ -184,7 +185,10 @@ export const residentRoundsSection: WorldSection<"residentRounds"> = {
     );
     const after = fitted.elements ? placedMaterials(fitted, moving, holderKey(carrier)) : fitted;
     return event.type === "resident.gave"
-      ? event.payload.passes.reduce(applyOwnershipPass, after)
+      ? event.payload.passes.reduce(
+          applyOwnershipPass,
+          deliverObject(after, characterHolder(actorId), carrier, objectId),
+        )
       : event.payload.damage
         ? replayPhysicalDamage(state, after, event.payload.damage)
         : after;

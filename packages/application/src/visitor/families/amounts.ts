@@ -1,5 +1,6 @@
 import { amountKind, heldForSomeone, parseVisitorAmountFact } from "@clockgrove/domain";
 import {
+  actingHolder,
   applyVisitorAmountFact,
   type ClashAction,
   clashChoices,
@@ -61,6 +62,7 @@ function judging(act: VisitorAct) {
   if (!holdings) throw new TypeError("visitor inventory unavailable");
   const visitor = {
     ...act,
+    resident: actingHolder(act).kind === "character",
     roles: act.request.authorityDecision.inputs.roles,
     presentPersonas: holdings.presentPersonas,
   };

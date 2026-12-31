@@ -54,7 +54,7 @@ import {
   type ResourceState,
   resourceSchema,
 } from "./components/catalog/index.js";
-import { validateDeliveriesAt } from "./deliveries.js";
+import { settleHandover, validateDeliveriesAt } from "./deliveries.js";
 import { settleArrivals } from "./ecology/ecology.js";
 import {
   changesFrom,
@@ -143,7 +143,7 @@ import {
   type SurfaceRainSettlement,
 } from "./surface.js";
 import { type UtilityEventData } from "./utility/utility.js";
-import { applyVitals, type PlayerVitals } from "./visitor-body.js";
+import { applyVitals, type Holder, type PlayerVitals } from "./visitor-body.js";
 
 /** First physical-behavior capability; this is not the complete World Pack manifest. */
 export interface WorldBehaviorPack {
@@ -284,6 +284,7 @@ export interface DecisionTrace {
 }
 
 export interface WorldEventScope {
+  readonly handedBy?: Holder;
   readonly onRound?: true;
   readonly waterHarm?: { readonly changes: readonly HarmChange[]; readonly criticalHealth: number };
   readonly playerVitals?: readonly PlayerVitals[];
@@ -1030,6 +1031,10 @@ export function reducePlaceEvent(
   elsewhere: Elsewhere,
 ): WorldState {
   let next = reduceContact(state, event, elsewhere);
+  if (event.handedBy && next.deliveries) {
+    const settled = settleHandover(next, event.handedBy, event);
+    if (settled !== next) next = nextWorldState(next, settled);
+  }
   const wellbeing = wellbeingAfterMovement(next, event);
   if (wellbeing) next = nextWorldState(next, { ...next, wellbeing });
   return event.waterHarm
