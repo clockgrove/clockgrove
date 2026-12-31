@@ -1136,10 +1136,16 @@ jobs:
           VERIFICATION: ${{ needs.pending.outputs.repairs }}
         run: node scripts/ci/nightly-tier1.mjs report
 
-  # Other nightly failures retain the existing merge-blocking alert.
+  # Other nightly failures retain the existing merge-blocking alert. A red tier 1 has its own, and
+  # fails `runtime` and `qualification` with it, so those two count only while tier 1 is not red.
   report:
-    needs: [tier1, node24, qualification, wave1-long-runs, fixture-soak, wave3-load-curves, visitor-crowd, wave7-local, wave8-local, game-target-replay, browser-host, media-factory-image]
-    if: ${{ failure() && github.event.schedule == '17 10 * * *' && needs.tier1.result != 'failure' }}
+    needs: [tier1, node24, qualification, long-run, wave1-long-runs, fixture-soak, wave3-load-curves, visitor-crowd, wave7-local, wave8-local, game-target-replay, browser-host, media-factory-image]
+    if: >-
+      ${{ !cancelled() && github.event.schedule == '17 10 * * *' &&
+      (needs.tier1.result != 'failure' && failure() || contains(format('{0} {1} {2} {3} {4} {5} {6} {7} {8} {9} {10}',
+      needs.node24.result, needs.long-run.result, needs.wave1-long-runs.result, needs.fixture-soak.result,
+      needs.wave3-load-curves.result, needs.visitor-crowd.result, needs.wave7-local.result, needs.wave8-local.result,
+      needs.game-target-replay.result, needs.browser-host.result, needs.media-factory-image.result), 'failure')) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
@@ -1148,7 +1154,6 @@ jobs:
       contents: read
     steps:
       - name: Open or update the nightly-red issue
-        if: needs.tier1.result != 'failure'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
