@@ -222,6 +222,7 @@ export const livingRefusalCodes = [
   "not-yours",
   "not_a_visitor",
   "not_found",
+  "nothing-given",
   "nothing-rouses",
   "nothing-to-bar",
   "nothing-to-learn",
