@@ -453,7 +453,8 @@ export function runKernel(
     }) as unknown as WorldKernelInput;
   // On a live world, `state` names its version and holds only its own fields until read whole.
   let state = world?.current ?? locked.document.state;
-  const playerClock = (visit?.installed.policy ?? placementPolicy)?.playerNeeds;
+  const playerPolicy = visit?.installed.policy ?? placementPolicy;
+  const playerClock = playerPolicy?.playerNeeds;
   let moved = false;
   if (open === undefined && runAt !== undefined && runAt > state.simulationTime) {
     // A header-only jump would lose exposure before the act and give replay no cause.
@@ -776,7 +777,7 @@ export function runKernel(
           request,
           playerClock,
           residentOffset ?? 0,
-          (visit?.installed.policy ?? placementPolicy)?.bodies,
+          playerPolicy?.bodies,
         )
       : undefined;
   // Retain the kernel's own rows for everything outside the visitor clock.

@@ -2,6 +2,7 @@
 
 import { type EventId, type SpatialFrameId, sentenceName } from "@clockgrove/contracts";
 import {
+  exposed,
   findEntity,
   type Holder,
   isCharacter,
@@ -22,6 +23,7 @@ import { knownTo } from "./know-how.js";
 import type { VisitorObserver } from "./knowledge.js";
 import { lighting } from "./light.js";
 import type { VisitorMap } from "./map.js";
+import { playerProfile } from "./player-profile.js";
 import { recoverPlayer } from "./player-setback.js";
 import type { ExaminedFact } from "./sensed-facts.js";
 import { visitorItem, visitorItemById } from "./things.js";
@@ -48,9 +50,31 @@ export interface PlayerConsent {
   readonly warning?: string;
 }
 
+export function hasTreatment(
+  state: WorldState,
+  map: Pick<VisitorMap, "bodies">,
+  actor: VisitorIdentity,
+  target: VisitorIdentity,
+) {
+  const item = playerProfile(map, state, target)?.mendedBy;
+  if (!item) return true;
+  const thing = findEntity(state.entities, item);
+  if (!thing || isAsh(state, item) || thing.useCondition?.consumed) return false;
+  const person = actingHolder(actor);
+  if (person.kind === "character")
+    return (
+      thing.heldBy?.kind === "character" &&
+      thing.heldBy.objectId === person.objectId &&
+      exposed(thing) &&
+      thing.spaceId === caregiverSpace(state, actor)
+    );
+  const body = visitorsOf(state).body(actor);
+  return !!body && heldAtBody(state, body, item);
+}
+
 export function applyPlayerCare(
   state: WorldState,
-  map: Pick<VisitorMap, "playerNeeds" | "harm">,
+  map: Pick<VisitorMap, "playerNeeds" | "harm" | "bodies">,
   actor: VisitorIdentity,
   target: VisitorIdentity,
   action: PlayerCare,
@@ -69,6 +93,12 @@ export function applyPlayerCare(
     const { illness, illnessSigns: _, injury, ...rest } = needs;
     if (!illness && (!injury || injury.lasting))
       return { ok: false, code: "nothing-to-treat" } as const;
+    if (!hasTreatment(state, map, actor, target))
+      return {
+        ok: false,
+        code: "unusable",
+        reason: "You need to hold the treatment item for this body.",
+      } as const;
     const cleared = { entered: false, at: state.simulationTime };
     return {
       ok: true,

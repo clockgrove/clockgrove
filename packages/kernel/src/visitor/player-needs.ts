@@ -212,7 +212,11 @@ export function playerCondition(
     injured: !!needs.injury,
     thresholds: Object.entries({ ...needs.thresholds, cold: crossing }).flatMap(
       ([need, crossing]) =>
-        crossing ? [{ need, entered: crossing.entered, at: crossing.at.toString() }] : [],
+        crossing &&
+        !(need === "hungry" && profile?.needs?.includes("food") === false) &&
+        !(need === "thirsty" && profile?.needs?.includes("water") === false)
+          ? [{ need, entered: crossing.entered, at: crossing.at.toString() }]
+          : [],
     ),
     warm,
     cold,

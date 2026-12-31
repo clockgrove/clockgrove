@@ -61,19 +61,6 @@ export function decideBodyAction(
       return denied;
     if (action.kind === "observe") return { ok: true, state } as const;
     const target = localPlayer(state, actor, action.personaId);
-    const item = target && "bodies" in policy && playerProfile(policy, state, target)?.mendedBy;
-    if (
-      item &&
-      (!body ||
-        !heldAtBody(state, body, item) ||
-        isAsh(state, item) ||
-        usableCondition(state, findEntity(state.entities, item))?.consumed)
-    )
-      return {
-        ok: false,
-        code: "unusable",
-        reason: "You need to hold the treatment item for this body.",
-      } as const;
     return target ? applyPlayerCare(state, policy, actor, target, action.kind, cause) : denied;
   }
   if (!policy.playerNeeds || !body?.needs || body.needs.diedBy) return denied;
