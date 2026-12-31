@@ -44,6 +44,7 @@ import worker, {
   sweepDeletedMedia,
   syncWithdrawals,
   verifyCaller,
+  visitPlace,
 } from "../src/cloudflare-entry.js";
 import { clientOrigins, withCors } from "../src/cors.js";
 import { handleGuestMcpRequest, PROGRAM_HEADER } from "../src/guest-mcp.js";
@@ -492,6 +493,7 @@ export default {
               runtime: (inner: Request) => worker.fetch(inner, runtimeEnv),
               retrySecret: env.RUNTIME_SIGNING_SECRET,
               newsKeys: newsKeys(env),
+              visit: visitPlace(runtimeEnv),
               charge: guestMcpCharge({ ...env, RUNTIME_ORIGIN: origin }),
               gazette: guestGazette(runtimeEnv),
               entryHome: guestEntryHome(runtimeEnv),

@@ -182,6 +182,7 @@ import {
 import { now as clockNow, fromPlatform, nowDate, toPlatform } from "./clock.js";
 import {
   activationHintNotifier,
+  answerPlaceTurn,
   composeArtifactStore,
   composeConversations,
   composePrivateArtifactStore,
@@ -191,6 +192,7 @@ import {
   hintPerceivers,
   type IngestionWorkflowParams,
   ownerObject,
+  type PlaceTurn,
   perceiveListing,
   perceiveScene,
   previewArtifactStores,
@@ -310,7 +312,7 @@ import { measuresOwners, moveTo, OwnerSeat } from "./owner-seat.js";
 import * as owners from "./owners.js";
 import { placeAnswerFailure } from "./place-messages.js";
 import { PlacePacer } from "./place-pace.js";
-import { bindPlayMetrics, measuredOwner } from "./play-metrics.js";
+import { bindPlayMetrics, countPlay, measuredOwner } from "./play-metrics.js";
 import { POLICY_SHADOW_MODEL, policyShadowDecider, shadowPolicyWake } from "./policy-shadow.js";
 import { evaluatePolicyWake } from "./policy-wakes.js";
 import { seedProvisioningBirth } from "./provisioning-birth.js";
@@ -813,6 +815,44 @@ const STORM_STEPS = 20;
 const SETTLE_PASSES_MS = 5_000;
 
 export class SpaceDO extends OwnerAdapter {
+  // Only consuming reads share a turn, from reading the cursor through advancing it.
+  // Never hold this across a command or a wait for news. PostgreSQL keeps the position.
+  private readonly feeds = new Map<string, Promise<void>>();
+  private async consume<T>(principal: string, read: () => Promise<T>): Promise<T> {
+    const previous = this.feeds.get(principal);
+    const done = Promise.withResolvers<void>();
+    this.feeds.set(principal, done.promise);
+    try {
+      await previous;
+      return await read();
+    } finally {
+      done.resolve();
+      if (this.feeds.get(principal) === done.promise) this.feeds.delete(principal);
+    }
+  }
+
+  private readonly readers = new Set<() => void>();
+
+  async playTurn(turn: PlaceTurn) {
+    await this.assertCommandRoute(
+      "space",
+      turn.home,
+      turn.context,
+      isWorldWatcher(turn.context) ? "runtime:world-observe" : undefined,
+    );
+    const changes = (wake: () => void) => {
+      this.readers.add(wake);
+      return () => this.readers.delete(wake);
+    };
+    return measuredOwner(true, () =>
+      withTrace({ traceId: turn.traceId, spanId: turn.spanId }, () =>
+        answerPlaceTurn(this.environment, this, turn, changes, (read) =>
+          this.consume(turn.context.principalId, read),
+        ),
+      ),
+    );
+  }
+
   protected ownerKind() {
     return "space" as const;
   }
@@ -1239,6 +1279,8 @@ export class SpaceDO extends OwnerAdapter {
   private sceneDirty = false;
   private pendingCues: SceneCueHint[] = [];
   private notifyScene(): void {
+    for (const wake of this.readers) wake();
+    this.readers.clear();
     this.sceneDirty = true;
     if (this.sceneFanout !== undefined) return;
     const work = (async () => {
@@ -3490,8 +3532,8 @@ export class SpaceDO extends OwnerAdapter {
   }
   /**
    * After any due sealed rounds, the look itself reads the place without taking a mailbox turn.
-   * It can record read progress when requested. `rested`: a private world may have been at rest,
-   * so the look is asked again once its time is lived through (`liveThrough`). A town never rests.
+   * It can record read progress when requested. `rested`: a private world must live through its due time
+   * before a look is built. A town never rests.
    */
   async lookAround(
     scope: RuntimeScope,
@@ -3500,7 +3542,7 @@ export class SpaceDO extends OwnerAdapter {
     spanId = currentTrace()?.spanId,
     remember = false,
     measure = false,
-  ): Promise<WorldCommandRpcReply<{ look: VisitorLook; rested: boolean }>> {
+  ): Promise<WorldCommandRpcReply<{ rested: true } | { look: VisitorLook; rested: false }>> {
     return measuredOwner(measure, () =>
       withTrace({ traceId, spanId }, () =>
         worldCommandRpc(this.logger, ownerLogIds(scope, context), async () => {
@@ -3508,16 +3550,17 @@ export class SpaceDO extends OwnerAdapter {
           await this.assertCommandRoute("space", scope, context, grant);
           await this.settleBeforeRead(scope);
           return this.withOwner(async (owner) => {
-            const rested = await this.rested(owner, scope);
+            if (await this.rested(owner, scope)) return { rested: true as const };
+            countPlay("looks");
             return {
               look: await owner.look(
                 scope,
                 context,
                 this.looks,
                 hasMemberPlay(this.environment),
-                remember && !rested ? owner.lookCheckpoint(scope, context) : undefined,
+                remember ? owner.lookCheckpoint(scope, context) : undefined,
               ),
-              rested,
+              rested: false as const,
             };
           });
         }),

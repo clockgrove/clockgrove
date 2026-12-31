@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 9
-// test-claim: Guest and member play calls check their caller once and report the work without player text.
+// test-claim: Guest and member play calls check their caller once, look and act in one visit without HTTP and report the work without player text.
 // test-reason: The Worker must use real PostgreSQL connections through the MCP entry point.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,7 +11,7 @@ import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
 import { member } from "./account-tools.js";
 import { adminSql } from "./admin-sql.js";
-import { startWorld } from "./guest-shared-world.js";
+import { line, startWorld } from "./guest-shared-world.js";
 import { distantDatabase } from "./world-owner/database-distance.js";
 import { type RoundTrip, wire } from "./world-owner/round-trips.js";
 
@@ -55,9 +55,18 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
             token,
             ...(tool === "play_act" && { action: { kind: "sleep", minutes: 1 } }),
           });
-          if (tool === "play_act") expect(value.outcome.status).toBe("committed");
+          if (tool === "play_act")
+            expect(value.outcome?.status, String(value.error)).toBe("committed");
           else if (tool === "play_games") expect(value.playing).toEqual([]);
           else expect(value.look).toBeDefined();
+          if (tool !== "play_games") {
+            expect(value).toMatchObject({
+              look: { place: { id: "beacon.hall" } },
+              items: expect.any(Array),
+              may: { act: expect.any(Array), undo: expect.any(Boolean) },
+              time: expect.anything(),
+            });
+          }
           const count = (fragment: string) =>
             trips.filter(({ statement }) => statement.includes(fragment)).length;
           expect(
@@ -98,12 +107,26 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
               modelMs: 0,
               retryMs: 0,
               totalMs: expect.any(Number),
+              placeVisits: tool === "play_games" ? expect.any(Number) : 1,
+              looks: tool === "play_games" ? expect.any(Number) : 1,
+              runtimeRequests: tool === "play_games" ? expect.any(Number) : 0,
               placeLoaded: expect.any(Boolean),
             },
           ]);
         }
       };
       await measure(guest, original, true);
+      const other = await guest("play_join", {});
+      const text = "Meet me outside.";
+      const say = { token: other.token, key: "invite", action: { kind: "say", text } };
+      const first = await guest("play_act", say);
+      expect(first.outcome?.status).toBe("committed");
+      expect(await guest("play_act", say)).toEqual(first);
+      const news = await Promise.all([
+        guest("play_look", { token: original }),
+        guest("play_look", { token: original }),
+      ]);
+      expect(news.flatMap((answer) => answer.speech)).toEqual([line(other.personaId, text)]);
       const transfer = await guest("make_pass", { token: original });
       const { token } = await guest("use_pass", { pass: transfer.pass, endOld: true });
       expect(await guest("play_look", { token: original })).toMatchObject({
@@ -132,6 +155,7 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
       expect(await guest("play_look", { token })).toMatchObject({
         reason: "This person now plays signed in.",
       });
+      expect(typeof signed.token, String(signed.error)).toBe("string");
       await measure(account, signed.token, false);
       const look = () => account("play_look", { token: signed.token });
       const update = (fields: string) =>

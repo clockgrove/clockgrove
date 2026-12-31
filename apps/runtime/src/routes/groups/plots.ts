@@ -2,7 +2,8 @@ import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/cont
 import type { RuntimeScope } from "../../types.js";
 import type { VisitorPlotQuery } from "../../visitor-plot.js";
 import type { PostgreSqlCommandOwner } from "../../world-commands.js";
-import { type RouteGroup, route } from "../group.js";
+import { type RouteGroup } from "../group.js";
+import { playOperation } from "../play.js";
 import { visitorRead } from "../visitor-read.js";
 
 declare module "../group.js" {
@@ -26,7 +27,7 @@ declare module "../visitor-read.js" {
 export const plotsRoutes: RouteGroup<"plots"> = {
   id: "plots",
   routes: [
-    route({
+    playOperation({
       path: "/v1/runtime/visitors/plot",
       logs: "scene_observation_answered",
       right: { grant: "runtime:world-command", access: "command" },

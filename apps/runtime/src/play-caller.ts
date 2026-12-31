@@ -15,7 +15,7 @@ function once<T>({
   seedAdmission?: boolean;
 } = {}) {
   const answers = new Map<string, Promise<T>>();
-  return (key: readonly unknown[], read: () => Promise<T>) => {
+  const lookup = (key: readonly unknown[], read: () => Promise<T>) => {
     const id = JSON.stringify(key);
     const pending = answers.get(id);
     // Admission seeds the exchange before the tool is known. Other MCP tools
@@ -32,6 +32,13 @@ function once<T>({
     );
     return answer;
   };
+  return Object.assign(lookup, {
+    snapshot: () =>
+      Promise.all([...answers].map(async ([key, value]) => [key, await value] as const)),
+    seed(entries: readonly (readonly [string, T])[]) {
+      for (const [key, value] of entries) answers.set(key, Promise.resolve(value));
+    },
+  });
 }
 
 // Admission precedes parsing the tool name. Hold only reader results, never an authorized
@@ -85,4 +92,38 @@ export function withPlayCalls<E extends { readonly RUNTIME_SIGNING_SECRET?: stri
       }
     });
   };
+}
+
+// Only resolved reader values cross the internal RPC. Each operation still checks its own
+// grant, including on a replay. Never carry promises, HTTP responses or a live cache.
+export async function playAdmission() {
+  const checks = admissionChecks();
+  if (!checks) throw new Error("Missing play exchange");
+  return {
+    token: await checks.token.snapshot(),
+    identity: await checks.identity.snapshot(),
+    principal: await checks.principal.snapshot(),
+    workspace: await checks.workspace.snapshot(),
+    membership: await checks.membership.snapshot(),
+    activity: await checks.activity.snapshot(),
+  };
+}
+
+export async function withPlayAdmission<T>(
+  values: Awaited<ReturnType<typeof playAdmission>>,
+  work: () => Promise<T>,
+) {
+  const checks = new PlayChecks();
+  checks.token.seed(values.token);
+  checks.identity.seed(values.identity);
+  checks.principal.seed(values.principal);
+  checks.workspace.seed(values.workspace);
+  checks.membership.seed(values.membership);
+  checks.activity.seed(values.activity);
+  const call: { checks?: PlayChecks } = { checks };
+  try {
+    return await exchange.run(call, () => playRoute(work));
+  } finally {
+    delete call.checks;
+  }
 }

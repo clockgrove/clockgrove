@@ -219,6 +219,7 @@ import {
   personalDetailsJudged,
   personalDetailsSeen,
 } from "./personal-details.js";
+import { countPlay } from "./play-metrics.js";
 import type { Openable } from "./player-media.js";
 import type {
   PolicyBindingRetirementView,
@@ -230,6 +231,7 @@ import type { PrivateWorldsPort } from "./private-worlds.js";
 import { mayHoldPurchaseGrant, PURCHASE_GRANT } from "./purchases.js";
 import { withRequestTrace } from "./request-trace.js";
 import type { GrantRight, RouteBindings } from "./routes/group.js";
+import { playOperationFor } from "./routes/play.js";
 import { routeFor } from "./routes/registered.js";
 import {
   authenticationRefusal,
@@ -733,7 +735,13 @@ export class RuntimeWorker {
     return withRequestTrace(request, () => this.route(request));
   }
 
+  playOperation(name: string, input: Request) {
+    const action = playOperationFor(name);
+    return this.answer(action.logs, (note) => action.run(this, input, note));
+  }
+
   private async route(request: Request): Promise<Response> {
+    countPlay("runtimeRequests");
     const route = routeFor(request.method, new URL(request.url).pathname);
     if (route === undefined) return jsonResponse({ error: "not_found" }, 404);
     if (route.logs === null)

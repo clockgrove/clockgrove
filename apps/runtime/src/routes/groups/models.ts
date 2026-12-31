@@ -12,6 +12,7 @@ import { WorldOwnerUnavailableError } from "../../world-commands.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../../world-mcp-reads.js";
 import { runRead } from "../audited-reads.js";
 import { type RouteGroup, route } from "../group.js";
+import { playOperation } from "../play.js";
 import { jsonResponse, MAX_REQUEST_BYTES, readBoundedText, readMetadata } from "../requests.js";
 
 import { authorizeVisitor } from "../visitor-read.js";
@@ -32,7 +33,7 @@ declare module "../group.js" {
 export const modelsRoutes: RouteGroup<"models"> = {
   id: "models",
   routes: [
-    route({
+    playOperation({
       path: REPORT_ROUTE,
       logs: "runtime_action_answered",
       right: { grant: "runtime:world-command", access: "command", watchers: true },

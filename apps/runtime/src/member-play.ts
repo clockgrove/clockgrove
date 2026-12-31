@@ -6,13 +6,15 @@ import { jwtVerify, SignJWT } from "jose";
 import type { GuestMcp } from "./guest-mcp.js";
 import { accepted, SharedRefusal } from "./guest-tools/accepted.js";
 import { guestTools } from "./guest-tools/index.js";
+import { placeVisitor } from "./guest-tools/registry.js";
 import type { Fields } from "./guest-tools/schema.js";
 import { listedFeatures } from "./guest-tools/shared-features.js";
 import { retrySubject, sharedPlay, sharedScope } from "./guest-tools/shared-play.js";
 
-export type MemberPlay = Pick<GuestMcp, "apps" | "citations" | "entryHome"> & {
+export type MemberPlay = Pick<GuestMcp, "visit" | "apps" | "citations" | "entryHome"> & {
   games(request: Request): Promise<Response>;
-  runtime(request: Request): Promise<Response>;
+  runtime?(request: Request): Promise<Response>;
+  operation?: NonNullable<import("./guest-tools/shared-play.js").SharedGuest["operation"]>;
   retrySecret: string;
 };
 
@@ -22,9 +24,10 @@ export function memberPlay(
   principal: PrincipalId,
   credential: string,
   origin: string,
+  admitted?: { token: string; scope: Fields; subject: string },
 ) {
   const key = new TextEncoder().encode(port.retrySecret);
-  const subject = retrySubject(principal);
+  const subject = admitted?.subject ?? retrySubject(principal);
   let town: Promise<Fields> | undefined;
   function home() {
     town ??= port
@@ -42,6 +45,7 @@ export function memberPlay(
       .sign(key);
   }
   async function destination(token: string) {
+    if (token === admitted?.token) return admitted.scope;
     if (token === "world") return home();
     try {
       const { payload } = await jwtVerify(token, key, {
@@ -55,7 +59,21 @@ export function memberPlay(
     }
   }
   const shared = sharedPlay({ ...port, member: { credential, destination, subject } }, origin, 0);
+  const member = {
+    home,
+    bind,
+    subject,
+    claimPass: (pass: string) =>
+      port.games(
+        new Request(new URL("/internal/member-pass", origin), {
+          method: "POST",
+          headers: { authorization: `Bearer ${credential}` },
+          body: JSON.stringify({ account: principal, pass }),
+        }),
+      ),
+  };
   return {
+    member,
     shared,
     async discover(body: string) {
       let method: unknown;
@@ -88,20 +106,9 @@ export function memberPlay(
           sharedFeatures,
           fail,
           shared,
+          visit: placeVisitor(port.visit, shared, origin, { credential, subject }),
           entryHome: port.entryHome,
-          member: {
-            home,
-            bind,
-            subject,
-            claimPass: (pass) =>
-              port.games(
-                new Request(new URL("/internal/member-pass", origin), {
-                  method: "POST",
-                  headers: { authorization: "Bearer " + credential },
-                  body: JSON.stringify({ account: principal, pass }),
-                }),
-              ),
-          },
+          member,
           sent,
           program: undefined,
           call: async () => Response.json({ error: "unavailable" }, { status: 404 }),

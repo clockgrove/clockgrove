@@ -2,7 +2,7 @@ import type { BrowserScope } from "@clockgrove/contracts";
 import type { ServerExtension } from "@modelcontextprotocol/server";
 import type { GuestEdition, PublishedCitations } from "./gazette.js";
 import { guestTools } from "./guest-tools/index.js";
-import type { GuestToolContext } from "./guest-tools/registry.js";
+import { type GuestToolContext, placeVisitor } from "./guest-tools/registry.js";
 import { message } from "./guest-tools/schema.js";
 import { guestFileTools } from "./guest-tools/send-file.js";
 import { listedFeatures } from "./guest-tools/shared-features.js";
@@ -27,7 +27,7 @@ export const GUEST_MCP_TOOLS: readonly string[] = guestTools.flatMap(({ names })
 export const PROGRAM_HEADER = "clockgrove-program";
 const PLAY_TOOLS = GUEST_MCP_TOOLS.filter((name) => name.startsWith("play_"));
 
-export interface GuestMcp {
+export interface GuestMcp extends Pick<SharedGuest, "visit"> {
   /**
    * The world’s guest issuer, when guest entry is enabled.
    */
@@ -175,6 +175,7 @@ export async function handleGuestMcpRequest(
         call,
         program,
         shared,
+        visit: placeVisitor(guest.visit, shared, world),
         entryHome: guest.entryHome,
         gazette,
         cited,

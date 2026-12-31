@@ -14,7 +14,8 @@ import { recollection } from "../../turn-recollections.js";
 import type { RuntimeScope } from "../../types.js";
 import { assertWorldCommandContext, type PostgreSqlCommandOwner } from "../../world-commands.js";
 import { availableMedia, shippedPainting, type WorldMedia, worldTurn } from "../../world-media.js";
-import { type RouteGroup, route } from "../group.js";
+import { type RouteGroup } from "../group.js";
+import { playOperation } from "../play.js";
 
 import { visitorRead } from "../visitor-read.js";
 
@@ -53,7 +54,7 @@ declare module "../visitor-read.js" {
 export const turnsRoutes: RouteGroup<"turns"> = {
   id: "turns",
   routes: [
-    route({
+    playOperation({
       path: "/v1/runtime/visitors/turn",
       logs: "scene_observation_answered",
       right: { grant: "runtime:world-command", access: "command", watchers: true },
