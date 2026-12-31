@@ -43,8 +43,10 @@ import {
   type WorldVisitors,
 } from "@clockgrove/kernel";
 import { PartitionStateIntegrityError } from "../partition-state.js";
+import { activityFacts } from "./activity.js";
 import { decodeStayEnded, endStay } from "./ending.js";
 import type { VisitorFactEvent } from "./family.js";
+import { isRecord } from "./reading.js";
 import { decodeVisitorSense } from "./senses.js";
 import { decodeVisitorTransition } from "./transitions.js";
 
@@ -140,6 +142,7 @@ export const senseFacts = (state: WorldState, event: VisitorFactEvent) =>
 /** `visitor.holding`: a private change to a quote, start, hand or piece. */
 export const holdingFacts = (state: WorldState, payload: unknown) =>
   recorded(() => {
+    if (isRecord(payload) && payload.action === "activity") return activityFacts(state, payload);
     const quoteRevisions = quoteChangesOf(payload);
     if (quoteRevisions) return createWorldState({ ...state, quoteRevisions });
     const assignment = assignedStartOf(payload);

@@ -530,7 +530,19 @@ const look = fields({
     list(fields({ settingId: string, name: string, optionId: string, label: string })),
   ),
   proposals: maybe(
-    list(fields({ id: string, settingId: string, optionId: string, yes: integer, no: integer })),
+    list(
+      fields({
+        id: string,
+        settingId: string,
+        optionId: string,
+        yes: integer,
+        no: integer,
+        closesAt: string,
+        needed: integer,
+        eligible: flag,
+        reason: maybe(string),
+      }),
+    ),
   ),
   made: maybe(list(named)),
   counted: maybe(list(fields({ id: string, count: integer, unit: string }))),

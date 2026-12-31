@@ -142,11 +142,27 @@ it("lets two guests in Tallowmere build connected rooms, make and name a lamp an
     settingId: "tallowmere.market-hours",
     optionId: "evening",
   });
-  const open = { settingId: "tallowmere.market-hours", optionId: "evening", yes: 1, no: 0 };
+  const open = {
+    settingId: "tallowmere.market-hours",
+    optionId: "evening",
+    yes: 1,
+    no: 0,
+    needed: 2,
+    eligible: true,
+    closesAt: expect.stringMatching(/^[0-9]+$/u),
+  };
   expect(proposed.look.proposals).toEqual([{ id: expect.any(String), ...open }]);
   // B learns the proposal's id from a look, as any resident would.
   const [proposal] = (await call("scene", { token: b.token })).value.proposals;
   expect(proposal).toEqual(proposed.look.proposals[0]);
+  const late = (await call("play_join")).value;
+  expect(late.look.proposals).toEqual([
+    {
+      ...proposal,
+      eligible: false,
+      reason: "You gained a say after this proposal opened. You can vote on the next one.",
+    },
+  ]);
   const voted = await commons(b.token, { kind: "vote", proposalId: proposal.id, choice: "yes" });
   expect(voted.look.proposals).toBeUndefined();
   expect(voted.outcome).toEqual(done("tallowmere.lot-3"));
@@ -196,8 +212,10 @@ it("lets two guests in Tallowmere build connected rooms, make and name a lamp an
       { material: "tallow", quantity: 1 },
     ],
   });
+  expect(BigInt(proposal.closesAt) - BigInt(String(facts[9]!.at))).toBe(86_400_000n);
   expect(facts[10]).toEqual({
     action: "vote",
+    at: expect.stringMatching(/^[0-9]+$/u),
     personaId: b.personaId,
     proposalId: proposal.id,
     choice: "yes",
@@ -221,7 +239,7 @@ it("lets two guests in Tallowmere build connected rooms, make and name a lamp an
   expect(replay).toMatchObject({
     status: "replayed",
     start: "birth",
-    eventsApplied: 25,
+    eventsApplied: 26,
     revision: "11",
     matchesLive: true,
   });

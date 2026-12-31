@@ -158,6 +158,7 @@ export class ResidentIndex {
       state.promises?.length ||
       state.trades?.length ||
       state.claims?.length ||
+      state.commons?.proposals.length ||
       state.lifts?.length ||
       state.pursuits?.some((p) => p.nextAt !== null && p.nextAt <= target)
     )

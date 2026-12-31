@@ -1,4 +1,9 @@
-import { COMMONS_TENDING, type CommonsPolicy, type CommonsTending } from "@clockgrove/domain";
+import {
+  COMMONS_TENDING,
+  type CommonsPolicy,
+  type CommonsTending,
+  type CommonsTerms,
+} from "@clockgrove/domain";
 import {
   fail,
   isFaulty,
@@ -11,7 +16,7 @@ import {
 import { deepFreeze } from "./validation/collections.js";
 import { exact, isRecord, nonNegativeInteger, text } from "./validation/shape.js";
 
-export type { CommonsPolicy } from "@clockgrove/domain";
+export type { CommonsPolicy, CommonsTerms } from "@clockgrove/domain";
 
 interface CommonsSpace {
   readonly id: string;
@@ -78,6 +83,9 @@ export function parseCommonsPolicy(
           "recipes",
           "settings",
           "quorum",
+          "terms",
+          "votingMs",
+          "cooldownMs",
         ],
         path,
         "INVALID_POLICY",
@@ -137,9 +145,16 @@ export function parseCommonsPolicy(
       );
       if (settings?.length && record.quorum === undefined)
         report("MISSING_FIELD", `${path}.quorum`, "settings need a voting quorum");
-      const quorum = record.quorum === undefined ? 2 : field("quorum", positive);
-      if (quorum !== undefined && quorum < 2)
-        report("INVALID_POLICY", `${path}.quorum`, "expected a quorum of at least 2");
+      const quorum = record.quorum === undefined ? 2 : field("quorum", readQuorum);
+      const votingMs = record.votingMs === undefined ? undefined : field("votingMs", positive);
+      const cooldownMs =
+        record.cooldownMs === undefined
+          ? undefined
+          : field("cooldownMs", (v, at) => nonNegativeInteger(v, at, "INVALID_POLICY"));
+      const terms =
+        record.terms === undefined
+          ? undefined
+          : field("terms", (v, at) => readTerms(v, at, settings));
       const claims = record.claims === undefined ? undefined : field("claims", parseClaims);
       return {
         builderRoles,
@@ -150,6 +165,9 @@ export function parseCommonsPolicy(
         recipes,
         settings,
         quorum,
+        ...(votingMs !== undefined && { votingMs }),
+        ...(cooldownMs !== undefined && { cooldownMs }),
+        ...(terms && { terms }),
         ...(claims && { claims }),
       };
     }),
@@ -157,6 +175,81 @@ export function parseCommonsPolicy(
 }
 
 const words = (value: unknown, path: string) => text(value, path, "INVALID_POLICY");
+
+function readQuorum(value: unknown, at: string): CommonsPolicy["quorum"] {
+  if (!isRecord(value)) return positive(value, at);
+  const raw = exact(value, ["share", "outOf"], [], at, "INVALID_POLICY");
+  const share = positive(raw.share, at + ".share");
+  const outOf = positive(raw.outOf, at + ".outOf");
+  if (share > outOf)
+    fail("INVALID_POLICY", at + ".share", "expected a share no larger than the whole");
+  return { share, outOf };
+}
+
+function readTerms(value: unknown, path: string, settings: CommonsPolicy["settings"] | undefined) {
+  const byAction = new Map<string, string>();
+  const seen = new Map<string, Set<string | undefined>>();
+  return readEach(list(value, path), (item, index): CommonsTerms => {
+    const at = path + "[" + index + "]";
+    const rule = exact(
+      item,
+      ["action"],
+      ["when", "days", "signedIn", "withinMs", "acts", "maxRooms"],
+      at,
+      "INVALID_POLICY",
+    );
+    const { action, signedIn } = rule;
+    if (action !== "vote" && action !== "claim" && action !== "build")
+      fail("INVALID_POLICY", at + ".action", "expected vote, claim or build");
+    if (signedIn !== undefined && typeof signedIn !== "boolean")
+      fail("INVALID_POLICY", at + ".signedIn", "expected a boolean");
+    if (rule.maxRooms !== undefined && action !== "build")
+      fail("INVALID_POLICY", at + ".maxRooms", "only building can limit rooms");
+    let when: CommonsTerms["when"];
+    if (rule.when !== undefined) {
+      const condition = exact(
+        rule.when,
+        ["settingId", "optionId"],
+        [],
+        at + ".when",
+        "INVALID_POLICY",
+      );
+      const settingId = words(condition.settingId, at + ".when.settingId");
+      const optionId = words(condition.optionId, at + ".when.optionId");
+      const setting = settings?.find((s) => s.id === settingId);
+      if (settings && !setting)
+        fail("INVALID_POLICY", at + ".when.settingId", "expected a listed setting");
+      if (setting && !setting.options.some((o) => o.id === optionId))
+        fail("INVALID_POLICY", at + ".when.optionId", "expected a listed option");
+      if (byAction.has(action) && byAction.get(action) !== settingId)
+        fail("INVALID_POLICY", at + ".when.settingId", "only one setting may govern an action");
+      byAction.set(action, settingId);
+      when = { settingId, optionId };
+    }
+    const options = seen.get(action) ?? new Set<string | undefined>();
+    if (options.has(when?.optionId)) fail("INVALID_POLICY", at, "duplicate terms for this action");
+    seen.set(action, options.add(when?.optionId));
+    let acts: CommonsTerms["acts"];
+    if (rule.acts !== undefined) {
+      const required = exact(rule.acts, ["names", "count"], [], at + ".acts", "INVALID_POLICY");
+      acts = {
+        names: names(required.names, at + ".acts.names", true),
+        count: positive(required.count, at + ".acts.count"),
+      };
+    }
+    return {
+      action,
+      ...(when && { when }),
+      ...(acts && { acts }),
+      ...(signedIn !== undefined && { signedIn }),
+      ...(rule.days !== undefined && { days: positive(rule.days, at + ".days") }),
+      ...(rule.withinMs !== undefined && { withinMs: positive(rule.withinMs, at + ".withinMs") }),
+      ...(rule.maxRooms !== undefined && {
+        maxRooms: nonNegativeInteger(rule.maxRooms, at + ".maxRooms", "INVALID_POLICY"),
+      }),
+    };
+  });
+}
 
 function readMaterial(raw: unknown, at: string, ids: Set<string>) {
   return readTogether<CommonsPolicy["materials"][number]>((attempt, report) => {

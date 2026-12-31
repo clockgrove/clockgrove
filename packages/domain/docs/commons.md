@@ -17,7 +17,8 @@ by their key in plain UTF-16 order, and persona lists are sorted and distinct.
 | `consumed` | material totals `{material, quantity}` by `material`; quantities positive; exactly the sum of the objects' `consumed` |
 | `objects` | `{objectId ("made-<n>"), recipeId, makerId, spaceId, name, description, consumed}` by `objectId`; `consumed` nonempty |
 | `settings` | `{settingId, optionId}` by `settingId`; the initial option until a vote changes it |
-| `proposals` | open `{proposalId ("proposal-<n>"), settingId, optionId, proposerId, yes, no}` by `proposalId` |
+| `proposals` | open `{proposalId ("proposal-<n>"), settingId, optionId, proposerId, electorate, needed, closesAt, cooldownMs, yes, no}` by `proposalId` |
+| `cooldowns` | latest decision expiry per setting as `{settingId, until}` in decimal world milliseconds |
 | `made`, `proposed` | nonnegative safe integers: objects made and proposals raised so far |
 | `cleared` | lots a room has cleared from, sorted; absent until the first |
 
@@ -40,8 +41,8 @@ lists) and throws `DomainValidationError` at `path...`; `validateWorldState` cal
 | `access {spaceId, entry, admitted}` | replaces the room's entry and admitted list |
 | `make {objectId, recipeId, spaceId, name, description, consumed}` | increments `made`, adds the object with the maker and adds `consumed` to the totals |
 | `name {objectId, name, description}` | replaces the object's name and description |
-| `propose {proposalId, settingId, optionId}` | increments `proposed` and adds the open proposal with the proposer voting yes |
-| `vote {proposalId, choice, outcome, settingId, optionId}` | `open` adds the voter to `yes` or `no`; `passed` removes the proposal and sets the setting; `failed` removes it |
+| `propose {proposalId, settingId, optionId, at, electorate, needed, closesAt, cooldownMs}` | increments `proposed` and counts the proposer as yes and settles a certain result immediately |
+| `vote {proposalId, at, choice, outcome, settingId, optionId}` | `open` adds the voter to `yes` or `no`; `passed` removes the proposal and sets the setting; `failed` removes it |
 
 `applyCommonsFact(commons, fact)` is pure: it starts from the empty state when `commons` is
 undefined and returns a new deep-frozen state in canonical order. A fact that opens or tends a claim

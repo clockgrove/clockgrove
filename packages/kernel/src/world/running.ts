@@ -678,6 +678,13 @@ export function runWorld(
     }
     return true;
   }
+  function fireProposals(at: SimTimeMs): boolean {
+    if (!current().commons?.proposals.some((proposal) => BigInt(proposal.closesAt) <= at))
+      return true;
+    if (context.eventCount() >= payload.maxEvents) return false;
+    emit(event("time.advanced", at, {}));
+    return true;
+  }
   /** Ends the claims nobody tended in time; a crop that restarts is settled first. */
   function fireClaims(at: SimTimeMs): boolean {
     for (const claim of current().claims ?? []) {
@@ -2431,12 +2438,14 @@ export function runWorld(
             : earliest,
         undefined,
       );
-      // Promises expire, and untended claims and unanswered offers lapse, at their own deadlines.
       let deadlineTime: SimTimeMs | undefined;
       for (const { deadline } of [
         ...(current().promises ?? []),
         ...(current().claims ?? []),
         ...(current().trades ?? []),
+        ...(current().commons?.proposals.map(({ closesAt }) => ({
+          deadline: BigInt(closesAt) as SimTimeMs,
+        })) ?? []),
       ])
         if (deadline <= target && (deadlineTime === undefined || deadline < deadlineTime))
           deadlineTime = deadline;
@@ -2630,7 +2639,10 @@ export function runWorld(
           const held = current().claims;
           const fired =
             goingTime === deadlineTime
-              ? firePromises(goingTime) && fireClaims(goingTime) && fireTrades(goingTime)
+              ? fireProposals(goingTime) &&
+                firePromises(goingTime) &&
+                fireClaims(goingTime) &&
+                fireTrades(goingTime)
               : fireOrders(goingTime) && fireSearches(goingTime) && fireRounds(goingTime);
           if (current().claims !== held) {
             // A crop may have restarted: its growth, and what others chose of its food, changed.
@@ -3314,6 +3326,7 @@ export function runWorld(
       declared.promises?.length ||
       declared.trades?.length ||
       declared.claims?.length ||
+      declared.commons?.proposals.length ||
       schedules.some((item) => isDwellItem(item) || !Object.isFrozen(item.payload))
     )
       return;

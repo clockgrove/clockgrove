@@ -4,12 +4,16 @@ import {
   COMMONS_MAX_OWNERS,
   type CommonsFact,
   type CommonsPolicy,
+  type CommonsProposal,
   type CommonsState,
+  type CommonsTerms,
   claimTerm,
+  commonsOutcome,
   commonsStanding,
   type GamesState,
   onGameSide,
   sideHolding,
+  type VisitorBody,
 } from "@clockgrove/domain";
 import { isSightless } from "../body-senses.js";
 import { commonsVisitorMap, currentOption, empty, ownersOf } from "../commons-map.js";
@@ -51,6 +55,8 @@ export type CommonsAction =
   | { readonly kind: "vote"; readonly proposalId: string; readonly choice: "yes" | "no" };
 
 export interface CommonsActor {
+  readonly now?: bigint;
+  readonly visitors?: readonly Participant[];
   readonly games?: GamesState;
   readonly personaId: string;
   readonly roles: readonly string[];
@@ -58,6 +64,9 @@ export interface CommonsActor {
 }
 
 export type CommonsRefusalCode =
+  | "terms"
+  | "room-limit"
+  | "cooldown"
   | "no-commons"
   | "not-builder"
   | "not-resident"
@@ -136,6 +145,85 @@ function notOwner(policy: VisitorMap, commons: CommonsState, spaceId: string): R
       );
 }
 
+type Participant = {
+  readonly personaId: string;
+  readonly roles?: readonly string[];
+  readonly activity?: VisitorBody["activity"];
+};
+
+function termsFor(rules: CommonsPolicy, commons: CommonsState, action: CommonsTerms["action"]) {
+  const terms = rules.terms?.filter((term) => term.action === action);
+  return (
+    terms?.find(({ when }) => {
+      if (!when) return false;
+      const setting = rules.settings.find((s) => s.id === when.settingId);
+      return setting && currentOption(commons, setting) === when.optionId;
+    }) ?? terms?.find((term) => !term.when)
+  );
+}
+
+function missing(
+  terms: CommonsTerms | undefined,
+  roles: readonly string[],
+  activity: VisitorBody["activity"],
+  now: bigint,
+) {
+  const reasons: string[] = [];
+  if (terms?.signedIn && roles.includes("world-guest")) reasons.push("Sign in to do this.");
+  const days = (terms?.days ?? 0) - (activity?.days ?? 0);
+  if (days > 0) reasons.push(`Be active on ${days} more world ${days === 1 ? "day" : "days"}.`);
+  if (terms?.acts) {
+    const { names, count } = terms.acts;
+    const left =
+      count -
+      (activity?.counts.reduce(
+        (sum, item) => sum + (names.includes(item.act) ? item.count : 0),
+        0,
+      ) ?? 0);
+    if (left > 0)
+      reasons.push(
+        `Complete ${left} more ${left === 1 ? "act" : "acts"} from this list: ${names.join(", ")}.`,
+      );
+  }
+  if (
+    terms?.withinMs !== undefined &&
+    (activity?.lastAt === undefined || now - activity.lastAt > BigInt(terms.withinMs))
+  )
+    reasons.push(`Complete an act within the last ${terms.withinMs} world milliseconds.`);
+  return reasons.join(" ");
+}
+
+/** Only the looker's shortfall is public to them. Membership freezes at proposal time. */
+export function commonsVoteReason(
+  rules: CommonsPolicy,
+  commons: CommonsState,
+  actor: Omit<CommonsActor, "spaceId">,
+  proposal?: CommonsProposal,
+) {
+  if (!actor.roles.some((role) => rules.residentRoles.includes(role)))
+    return "Only residents may do that here.";
+  if (proposal?.electorate.includes(actor.personaId)) return "";
+  const activity = actor.visitors?.find((v) => v.personaId === actor.personaId)?.activity;
+  const reason = missing(termsFor(rules, commons, "vote"), actor.roles, activity, actor.now ?? 0n);
+  return (
+    reason ||
+    (proposal ? "You gained a say after this proposal opened. You can vote on the next one." : "")
+  );
+}
+
+function electorate(rules: CommonsPolicy, commons: CommonsState, actor: CommonsActor) {
+  const voters = new Set([actor.personaId]);
+  const terms = termsFor(rules, commons, "vote");
+  for (const { personaId, activity, roles = activity?.roles } of actor.visitors ?? []) {
+    if (
+      roles?.some((role) => rules.residentRoles.includes(role)) &&
+      !missing(terms, roles, activity, actor.now ?? 0n)
+    )
+      voters.add(personaId);
+  }
+  return [...voters].sort();
+}
+
 function decide(
   policy: VisitorMap,
   rules: CommonsPolicy,
@@ -144,7 +232,36 @@ function decide(
   action: CommonsAction,
   occupied: (spaceId: string) => boolean,
 ): CommonsFact | Refusal {
-  const { personaId } = actor;
+  const { personaId, now = 0n } = actor;
+  if (action.kind === "claim" || action.kind === "build") {
+    const terms = termsFor(rules, commons, action.kind);
+    if (terms) {
+      const reason = missing(
+        terms,
+        actor.roles,
+        actor.visitors?.find((v) => v.personaId === personaId)?.activity,
+        now,
+      );
+      if (reason) return refuse("terms", reason);
+    }
+  }
+  if (
+    action.kind === "build" ||
+    (action.kind === "claim" && commons.rooms.some((room) => room.spaceId === actor.spaceId)) ||
+    (action.kind === "share" && commons.rooms.some((room) => room.spaceId === action.spaceId))
+  ) {
+    const limit = termsFor(rules, commons, "build")?.maxRooms;
+    const recipient = action.kind === "share" ? action.personaId : personaId;
+    if (
+      limit !== undefined &&
+      commons.rooms.filter((room) => ownersOf(commons, room.spaceId).includes(recipient)).length >=
+        limit
+    )
+      return refuse(
+        "room-limit",
+        limit === 0 ? "Building is closed." : `A person may hold at most ${limit} built rooms.`,
+      );
+  }
   const named = (spaceId: string) => capitalized(spaceName(policy, commons, spaceId));
   const held = (spaceId: string) => sideHolding(actor.games, "place", spaceId);
   const owns = (spaceId: string, who = personaId) => {
@@ -295,6 +412,8 @@ function decide(
       return { action: "name", personaId, objectId: made.objectId, name, description };
     }
     case "propose": {
+      const reason = commonsVoteReason(rules, commons, actor);
+      if (reason) return refuse("terms", reason);
       const setting = rules.settings.find((entry) => entry.id === action.settingId);
       if (!setting) return refuse("unknown-setting", "There is no such setting.");
       const option = setting.options.find((entry) => entry.id === action.optionId);
@@ -303,8 +422,25 @@ function decide(
         return refuse("no-change", `${setting.name} is already ${option.label}.`);
       if (commons.proposals.some((entry) => entry.settingId === setting.id))
         return refuse("proposal-open", `A proposal on ${setting.name} is already open.`);
+      const until = commons.cooldowns?.find((c) => c.settingId === setting.id)?.until;
+      if (until && now < BigInt(until))
+        return refuse("cooldown", `The decision stands until world time ${until}.`);
+      const voters = electorate(rules, commons, actor);
+      const { quorum } = rules;
+      const needed =
+        typeof quorum === "number"
+          ? quorum
+          : Number(
+              (BigInt(quorum.share) * BigInt(voters.length) + BigInt(quorum.outOf) - 1n) /
+                BigInt(quorum.outOf),
+            );
       return {
         action: "propose",
+        electorate: voters,
+        needed,
+        at: String(now),
+        closesAt: String(now + BigInt(rules.votingMs ?? 86_400_000)),
+        cooldownMs: rules.cooldownMs ?? 0,
         personaId,
         proposalId: `proposal-${commons.proposed + 1}`,
         settingId: setting.id,
@@ -314,18 +450,18 @@ function decide(
     case "vote": {
       const proposal = commons.proposals.find((entry) => entry.proposalId === action.proposalId);
       if (!proposal) return refuse("unknown-proposal", "There is no such open proposal.");
+      if (now >= BigInt(proposal.closesAt))
+        return refuse("unknown-proposal", "This proposal has closed.");
+      const reason = commonsVoteReason(rules, commons, actor, proposal);
+      if (reason) return refuse("terms", reason);
       if (proposal.yes.includes(personaId) || proposal.no.includes(personaId))
         return refuse("already-voted", "You have already voted on this.");
       const yes = proposal.yes.length + (action.choice === "yes" ? 1 : 0);
       const no = proposal.no.length + (action.choice === "no" ? 1 : 0);
-      const outcome =
-        yes >= rules.quorum && yes > no
-          ? "passed"
-          : no >= rules.quorum && no >= yes
-            ? "failed"
-            : "open";
+      const outcome = commonsOutcome(proposal, yes, no);
       return {
         action: "vote",
+        at: String(now),
         personaId,
         proposalId: proposal.proposalId,
         choice: action.choice,

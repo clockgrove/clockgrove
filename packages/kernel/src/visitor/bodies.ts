@@ -272,6 +272,7 @@ export function placeBody(
         }),
     {
       ...identityOf(visitor),
+      ...(body?.activity && { activity: body.activity }),
       ...(playerName && { playerName }),
       ...(needs && {
         needs: stays

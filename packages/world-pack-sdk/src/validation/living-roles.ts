@@ -401,6 +401,17 @@ export function checkLivingRoles(
         return directed.has(act);
     }
   }
+  function checkActName(act: string, at: string, thing?: string) {
+    if (actKinds && (!acts.has(act) || act === "use"))
+      report(code, at, "expected a living act or declared tool use");
+    if (
+      thing === undefined &&
+      (act === "fasten" || act === "unfasten") &&
+      latchesRead &&
+      !policy.fastenings?.length
+    )
+      report(code, at, "expected a declared fastening");
+  }
   function checkAct(when: GameCondition, at: string) {
     switch (when.is) {
       case "not":
@@ -411,20 +422,16 @@ export function checkLivingRoles(
         when.of.forEach((part, i) => checkAct(part, at + ".of[" + i + "]"));
         break;
       case "acted":
-        if (actKinds && (!acts.has(when.act) || when.act === "use"))
-          report(code, at + ".act", "expected a living act or declared tool use");
-        if (when.thing === undefined) {
-          if (
-            (when.act === "fasten" || when.act === "unfasten") &&
-            latchesRead &&
-            !policy.fastenings?.length
-          )
-            report(code, at + ".act", "expected a declared fastening");
-        } else if (!canTarget(when.act, when.thing))
+        checkActName(when.act, at + ".act", when.thing);
+        if (when.thing !== undefined && !canTarget(when.act, when.thing))
           report(code, at + ".thing", "this act cannot target that subject");
         break;
     }
   }
+  forEachEntry(policy.commons?.terms, (term, i) => {
+    const at = path + ".commons.terms[" + i + "]";
+    term.acts?.names.forEach((act, j) => checkActName(act, at + ".acts.names[" + j + "]"));
+  });
   function goal(when: GameCondition, at: string, ending: boolean, destination?: string) {
     switch (when.is) {
       case "all":
