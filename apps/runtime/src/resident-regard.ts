@@ -9,6 +9,7 @@ import {
   type DeedAnswer,
   deedAnswer,
   regardFor,
+  residentVoteAnswer,
   sensesOf,
   VISITOR_BODY_KIND,
   visitorAudience,
@@ -170,4 +171,34 @@ export async function readPlanAnswer(
     sources: [{ claim, words, how, record }],
     usage,
   };
+}
+
+/** Read this speaker's own ballot or intent from the same world the visitor is in. */
+export async function readVoteAnswer(
+  client: PostgreSqlClient,
+  context: TrustedExecutionContext,
+  scope: Parameters<PostgreSqlCommandOwner["behaviorPorts"]>[1],
+  residentId: string,
+) {
+  const authorization = worldAuthorization(context);
+  const reader = new PostgreSqlWorldOwnerReader(client);
+  const { behavior } = new PostgreSqlCommandOwner(
+    client,
+    undefined,
+    undefined,
+    reader,
+  ).behaviorPorts(authorization, scope);
+  const map = await behavior.visitorPolicyFor();
+  if (!map?.commons?.voters?.some((voter) => voter.residentId === residentId)) return;
+  const { state } = (await reader.hydrate(authorization, scope)).document;
+  if (!state.commons?.proposals.length)
+    return residentVoteAnswer(state, map, residentId) ?? "I have no vote to report.";
+  const { policy } = await behavior.behaviorFor();
+  return (
+    residentVoteAnswer(
+      state,
+      { ...map, ...(policy.ownership && { ownership: policy.ownership }) },
+      residentId,
+    ) ?? "I have no vote to report."
+  );
 }

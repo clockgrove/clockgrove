@@ -12,6 +12,7 @@ import {
   commonsStanding,
   type GamesState,
   onGameSide,
+  residentPersona,
   sideHolding,
   type VisitorBody,
 } from "@clockgrove/domain";
@@ -55,6 +56,7 @@ export type CommonsAction =
   | { readonly kind: "vote"; readonly proposalId: string; readonly choice: "yes" | "no" };
 
 export interface CommonsActor {
+  readonly residentId?: string;
   readonly now?: bigint;
   readonly visitors?: readonly Participant[];
   readonly games?: GamesState;
@@ -200,6 +202,14 @@ export function commonsVoteReason(
   actor: Omit<CommonsActor, "spaceId">,
   proposal?: CommonsProposal,
 ) {
+  if (
+    actor.residentId &&
+    actor.personaId === residentPersona(actor.residentId) &&
+    rules.voters?.some((v) => v.residentId === actor.residentId)
+  )
+    return proposal && !proposal.electorate.includes(actor.personaId)
+      ? "You were not in this vote."
+      : "";
   if (!actor.roles.some((role) => rules.residentRoles.includes(role)))
     return "Only residents may do that here.";
   if (proposal?.electorate.includes(actor.personaId)) return "";
@@ -212,7 +222,10 @@ export function commonsVoteReason(
 }
 
 function electorate(rules: CommonsPolicy, commons: CommonsState, actor: CommonsActor) {
-  const voters = new Set([actor.personaId]);
+  const voters = new Set([
+    actor.personaId,
+    ...(rules.voters ?? []).map((v) => residentPersona(v.residentId)),
+  ]);
   const terms = termsFor(rules, commons, "vote");
   for (const { personaId, activity, roles = activity?.roles } of actor.visitors ?? []) {
     if (
@@ -541,5 +554,6 @@ export const commonsFamily: VisitorFamily<"commons"> = {
     name: 60_000,
     propose: 60_000,
     vote: 60_000,
+    "tell-vote": 60_000,
   },
 };

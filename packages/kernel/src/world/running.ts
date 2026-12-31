@@ -162,6 +162,7 @@ import { commandRefusal, processCommandId, processWorldIdentity } from "./proces
 import { afterSearch, nextPursuit, searchMove } from "./pursuit.js";
 import { type ExposureChange, residentDangers } from "./resident-danger.js";
 import { nextRound, roundStep } from "./resident-rounds.js";
+import { residentBallots } from "./resident-votes.js";
 import { withoutHoldings } from "./results.js";
 import { chooseRoutine, sameAction } from "./routine.js";
 import { decisionSchedule, decisionsOf, dispatchWorldDecision } from "./schedules.js";
@@ -2441,6 +2442,16 @@ export function runWorld(
     let engine = run;
     let drained: EnvironmentRun | undefined;
     while (true) {
+      if (input.voting) {
+        const ballots = residentBallots(current(), input.voting);
+        if (ballots.length) {
+          if (context.eventCount() >= payload.maxEvents) {
+            complete = false;
+            break;
+          }
+          emit(event("time.advanced", current().simulationTime, { ballots }));
+        }
+      }
       if (tradesEnd() && !fireTrades(current().simulationTime)) {
         complete = false;
         break;

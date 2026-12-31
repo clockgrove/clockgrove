@@ -330,7 +330,7 @@ import {
 } from "./qualification-services.js";
 import { REPLY_JUDGE } from "./reply-claims.js";
 import { runningTalkStep, storeTalkSource } from "./rerun-source.js";
-import { readPlanAnswer, readTalkRegard } from "./resident-regard.js";
+import { readPlanAnswer, readTalkRegard, readVoteAnswer } from "./resident-regard.js";
 import { ownerObjectName, runtimeRouteName } from "./routing.js";
 import type { RulePassState, RulePassTarget } from "./rule-firings.js";
 import { type SceneAuthorityFacts, sceneAuthorityFacts } from "./scene-audience.js";
@@ -6415,7 +6415,13 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
         const scripted = this.scriptedAnswer(input.prompt);
         const question =
           spokenTurn(fiber) && input.referral === undefined ? planQuestion(input.input) : undefined;
-        if (heard === undefined && scripted === undefined && !question) return undefined;
+        const asksVote =
+          spokenTurn(fiber) &&
+          input.referral === undefined &&
+          /\b(?:vote[ds]?|voting|ballot)\b/iu.test(input.input) &&
+          /\b(?:how|why|what|which|will you|did you|are you|do you)\b/iu.test(input.input);
+        if (heard === undefined && scripted === undefined && !question && !asksVote)
+          return undefined;
         const regard =
           input.referral === undefined
             ? await this.talkRegard(participant, spokenTurn(fiber), fiber.scope, fiber.actorId)
@@ -6428,6 +6434,20 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
             regard.promise.includes(scripted ?? ""))
             ? regard.line
             : undefined;
+        if (asksVote && held === undefined) {
+          const context = this.#talkContexts.get(participant);
+          if (context) {
+            const text = await withActorCapabilityClient(this.environment, (client) =>
+              readVoteAnswer(client, context, fiber.scope as RuntimeScope, actorId),
+            );
+            if (text)
+              return {
+                text,
+                sources: authoredSources(text, actorId),
+                usage: { inputTokens: 0, outputTokens: 0, costMicrousd: 0, calls: 0 },
+              };
+          }
+        }
         if (heard !== undefined && held === undefined)
           return this.stanceResponse(participant, fiber, heard, input.referral);
         if (question && held === undefined && scripted === undefined) {

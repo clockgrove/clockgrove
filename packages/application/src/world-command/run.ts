@@ -134,7 +134,14 @@ export async function runWorldCommand(
   const decision =
     !!ports.visitors?.policy.residentDecisions?.length &&
     (visit?.family.id === "decisions" || type === "visitor.move" || type === "visitor.join");
-  const seen = decision || family?.perceived === true || family?.perceived?.includes(type) === true;
+  const tellingVote =
+    family?.id === "commons" &&
+    actionOf(visit?.carried?.command.payload ?? command.payload)?.kind === "tell-vote";
+  const seen =
+    tellingVote ||
+    decision ||
+    family?.perceived === true ||
+    family?.perceived?.includes(type) === true;
   const kernel = ports.kernel ?? executeWorldKernel;
   const readsHoldings = command.type === READ_HOLDINGS;
   const behavior =
@@ -310,6 +317,7 @@ export async function runWorldCommand(
     learns &&
     (walkers?.length ||
       type === "social.tell" ||
+      tellingVote ||
       (perception?.deeds &&
         (family?.id === "asking" ||
           perception.deeds.encounters?.some((c) => c === "tell" || c === "warn" || c === "fetch"))))

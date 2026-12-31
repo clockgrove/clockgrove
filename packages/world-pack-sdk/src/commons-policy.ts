@@ -3,6 +3,8 @@ import {
   type CommonsPolicy,
   type CommonsTending,
   type CommonsTerms,
+  type CommonsVoter,
+  type OptionEffect,
 } from "@clockgrove/domain";
 import {
   fail,
@@ -67,6 +69,7 @@ export function parseCommonsPolicy(
   path: string,
   spaces: readonly CommonsSpace[],
   entrySpaceId: string,
+  entityIds?: KnownIds,
 ): CommonsPolicy {
   return deepFreeze(
     readTogether<CommonsPolicy>((attempt, report) => {
@@ -82,6 +85,8 @@ export function parseCommonsPolicy(
           "materials",
           "recipes",
           "settings",
+          "voters",
+          "postingId",
           "quorum",
           "terms",
           "votingMs",
@@ -133,6 +138,14 @@ export function parseCommonsPolicy(
       const recipeIds = new Set<string>();
       const known = materials ? materialIds : writtenIds(record.materials);
       const recipes = each("recipes", (raw, at) => readRecipe(raw, at, recipeIds, known));
+      const voterIds = new Set<string>();
+      const voters =
+        record.voters === undefined
+          ? undefined
+          : each("voters", (raw, at) => readVoter(raw, at, voterIds));
+      const postingId = record.postingId === undefined ? undefined : field("postingId", words);
+      if (postingId && entityIds && !entityIds.has(postingId))
+        report("INVALID_POLICY", path + ".postingId", "expected a visitor entity");
       const settingIds = new Set<string>();
       const settings = each("settings", (raw, at) =>
         readSetting(raw, at, settingIds, (spaceId, where, tell) => {
@@ -165,6 +178,8 @@ export function parseCommonsPolicy(
         recipes,
         settings,
         quorum,
+        ...(voters && { voters }),
+        ...(postingId && { postingId }),
         ...(votingMs !== undefined && { votingMs }),
         ...(cooldownMs !== undefined && { cooldownMs }),
         ...(terms && { terms }),
@@ -290,6 +305,70 @@ function readRecipe(raw: unknown, at: string, ids: Set<string>, materials: Known
   });
 }
 
+const effectKinds = ["goods", "work", "room", "resident", "household"] as const;
+
+function readVoter(value: unknown, at: string, ids: Set<string>): CommonsVoter {
+  return readTogether<CommonsVoter>((attempt, report) => {
+    const row = exact(
+      value,
+      ["residentId", "work", "weights"],
+      ["proposeAt"],
+      at,
+      "INVALID_POLICY",
+      report,
+    );
+    const residentId = attempt(() => unique(row.residentId, at + ".residentId", ids));
+    const work = attempt(() => names(row.work, at + ".work", false));
+    const weights = attempt(() => {
+      const raw = exact(row.weights, [], effectKinds, at + ".weights", "INVALID_POLICY", report);
+      const entries: Partial<Record<OptionEffect["kind"], number>> = {};
+      for (const kind of effectKinds) {
+        if (raw[kind] === undefined) continue;
+        const weight = attempt(() =>
+          nonNegativeInteger(raw[kind], at + ".weights." + kind, "INVALID_POLICY"),
+        );
+        if (weight !== undefined) entries[kind] = weight;
+      }
+      return entries;
+    });
+    const proposeAt =
+      row.proposeAt === undefined
+        ? undefined
+        : attempt(() => positive(row.proposeAt, at + ".proposeAt"));
+    return { residentId, work, weights, ...(proposeAt !== undefined && { proposeAt }) };
+  });
+}
+
+function readEffects(value: unknown, path: string): OptionEffect[] {
+  return readEach(list(value, path), (item, i) =>
+    readTogether<OptionEffect>((attempt, report) => {
+      const at = path + "[" + i + "]";
+      const row = exact(
+        item,
+        ["kind", "target", "amount", "reason"],
+        [],
+        at,
+        "INVALID_POLICY",
+        report,
+      );
+      const kind = effectKinds.find((key) => key === row.kind);
+      if (!kind) report("INVALID_POLICY", at + ".kind", "expected a commons effect kind");
+      const amount = attempt(() => {
+        const value = row.amount;
+        if (typeof value !== "number" || !Number.isSafeInteger(value) || Object.is(value, -0))
+          fail("INVALID_POLICY", at + ".amount", "expected a signed safe integer");
+        return value;
+      });
+      return {
+        kind,
+        target: attempt(() => words(row.target, at + ".target")),
+        amount,
+        reason: attempt(() => words(row.reason, at + ".reason")),
+      };
+    }),
+  );
+}
+
 function readSetting(
   raw: unknown,
   at: string,
@@ -314,14 +393,18 @@ function readSetting(
         report("INVALID_POLICY", `${at}.initial`, "expected a listed option id");
       return options;
     };
+    const effectsOf = (raw: unknown, loc: string) =>
+      raw === undefined ? undefined : attempt(() => readEffects(raw, loc + ".effects"));
     if (!hours) {
       if (setting.kind !== "choice")
         report("INVALID_POLICY", `${at}.kind`, "expected choice or hours");
       const options = optionsOf((item, j) =>
-        readTogether<{ id: string; label: string }>((attempt, report) => {
+        readTogether<Extract<Setting, { kind: "choice" }>["options"][number]>((attempt, report) => {
           const loc = `${at}.options[${j}]`;
-          const option = exact(item, ["id", "label"], [], loc, "INVALID_POLICY", report);
+          const option = exact(item, ["id", "label"], ["effects"], loc, "INVALID_POLICY", report);
+          const effects = effectsOf(option.effects, loc);
           return {
+            ...(effects && { effects }),
             id: attempt(() => unique(option.id, `${loc}.id`, optionIds)),
             label: attempt(() => words(option.label, `${loc}.label`)),
           };
@@ -336,7 +419,7 @@ function readSetting(
       readTogether<Extract<Setting, { kind: "hours" }>["options"][number]>((attempt, report) => {
         const loc = `${at}.options[${j}]`;
         const needed = ["id", "label", "opensAtMs", "closesAtMs"];
-        const option = exact(item, needed, [], loc, "INVALID_POLICY", report);
+        const option = exact(item, needed, ["effects"], loc, "INVALID_POLICY", report);
         const time = (key: "opensAtMs" | "closesAtMs") =>
           attempt(() => nonNegativeInteger(option[key], `${loc}.${key}`, "INVALID_POLICY"));
         const id = attempt(() => unique(option.id, `${loc}.id`, optionIds));
@@ -347,7 +430,8 @@ function readSetting(
           report("INVALID_POLICY", `${loc}.closesAtMs`, "expected closing after opening");
         if (closesAtMs !== undefined && dayLengthMs !== undefined && closesAtMs > dayLengthMs)
           report("INVALID_POLICY", `${loc}.closesAtMs`, "expected closing within the day");
-        return { id, label, opensAtMs, closesAtMs };
+        const effects = effectsOf(option.effects, loc);
+        return { id, label, opensAtMs, closesAtMs, ...(effects && { effects }) };
       });
     const options = optionsOf(readOption);
     const closedReason = line("closedReason");

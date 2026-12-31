@@ -63,6 +63,7 @@ export type LivingAction =
   | { kind: "name"; objectId: string; name: string; description: string }
   | { kind: "propose"; settingId: string; optionId: string }
   | { kind: "vote"; proposalId: string; choice: "yes" | "no" }
+  | { kind: "tell-vote"; characterId: string; proposalId: string; optionId: string }
   | { kind: "plot-claim"; plotId: string }
   | { kind: "plot-release"; plotId: string }
   | {

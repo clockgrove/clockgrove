@@ -111,7 +111,10 @@ export function claimedThing(payload: unknown) {
 }
 
 /** Neither who a room admits nor how anyone votes shows in what they do. */
-type SeenCommons = Exclude<CommonsFact, { action: "access" | "keep" | "propose" | "vote" }>;
+type SeenCommons = Exclude<
+  CommonsFact,
+  { action: "access" | "keep" | "propose" | "vote" | "tell-vote" }
+>;
 const SEEN_COMMONS = new Set<unknown>([
   "claim",
   "release",

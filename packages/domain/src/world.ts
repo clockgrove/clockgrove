@@ -38,7 +38,7 @@ import { type AuthoredMove, applyAuthoredMove } from "./changesets/placement.js"
 import { type AuthoredPortal, applyPortalComponent } from "./changesets/portal.js";
 import type { AuthoredRuleChange } from "./changesets/rule.js";
 import { withoutExchangesOf } from "./characters.js";
-import { closeCommonsProposals } from "./commons.js";
+import { applyCommonsFact, type CommonsFact, closeCommonsProposals } from "./commons.js";
 import {
   type ContainmentState,
   containmentSchema,
@@ -334,7 +334,12 @@ export type CoreWorldEvent = WorldEventScope &
               type: "needs.changed";
               payload: Readonly<{ objectId: ObjectId }> & WorldNeeds;
             }>
-          | Readonly<{ type: "time.advanced"; payload: Readonly<Record<string, never>> }>
+          | Readonly<{
+              type: "time.advanced";
+              payload: {
+                readonly ballots?: readonly Extract<CommonsFact, { action: "vote" | "propose" }>[];
+              };
+            }>
           | Readonly<{
               type: "social.told";
               payload: Readonly<{
@@ -976,14 +981,29 @@ function advancedBy(
     requireName(version, `event.policyVersions.${name}`);
   }
   const advanced = { revision: state.revision + 1n, simulationTime: event.simulationTime };
-  if (event.type === "time.advanced" && state.commons?.proposals.length)
-    return { ...advanced, commons: closeCommonsProposals(state.commons, event.simulationTime) };
+  if (event.type === "time.advanced") {
+    const { ballots } = event.payload;
+    if (
+      Object.keys(event.payload).some((key) => key !== "ballots") ||
+      (ballots !== undefined && (!Array.isArray(ballots) || !ballots.length))
+    )
+      throw new DomainValidationError("event.payload", "invalid clock advance");
+    let commons = state.commons;
+    if (commons?.proposals.length) commons = closeCommonsProposals(commons, event.simulationTime);
+    for (const fact of ballots ?? []) {
+      if (
+        (fact.action !== "propose" && fact.action !== "vote") ||
+        fact.at !== String(event.simulationTime) ||
+        !fact.personaId.startsWith("resident:") ||
+        !fact.answer
+      )
+        throw new DomainValidationError("event.payload.ballots", "invalid resident ballot");
+      commons = applyCommonsFact(commons, fact);
+    }
+    if (commons !== undefined && (ballots || state.commons?.proposals.length))
+      return { ...advanced, commons };
+  }
   return advanced;
-}
-
-function requireNoPayload(event: WorldEvent): void {
-  if (Object.keys(event.payload).length !== 0)
-    throw new DomainValidationError("event.payload", "time advance has no payload fields");
 }
 
 /**
@@ -1006,7 +1026,6 @@ export function advanceWorldClock(
   event: Extract<WorldEvent, { type: "time.advanced" }>,
 ): Pick<WorldState, "revision" | "simulationTime" | "commons"> {
   const advanced = advancedBy(state, event);
-  requireNoPayload(event);
   if (state.deliveries) validateDeliveriesAt(state.deliveries, advanced.simulationTime);
   validatePromisesAt(state.promises ?? [], advanced.simulationTime);
   validateOrdersAt(state.orders ?? [], advanced.simulationTime);
@@ -1253,7 +1272,6 @@ function reduceCoreEvent(
       });
     }
     case "time.advanced":
-      requireNoPayload(event);
       return nextWorldState(state, advanced);
     case "object.created":
       if (
