@@ -362,7 +362,7 @@ export function runVisit(
   if (!decided.ok) {
     const answer = declined(family, decided);
     if (!anchor || standing || decided.code !== "too-dark") return answer;
-    const policy = actMap(installed.policy, state, player.personaId, anchor);
+    const policy = actMap(installed.policy, state, player, anchor);
     return suggestLight(answer, policy, current, { personaId: player.personaId, senses });
   }
   const carried = admitted.carried;
@@ -398,7 +398,7 @@ export function runVisit(
     let base: InstalledVisitorPolicy["policy"] & Pick<InstalledVisitorPolicy, "facts"> =
       installed.facts ? { ...installed.policy, facts: installed.facts } : installed.policy;
     for (const apply of policies) base = apply(base, context);
-    const policy = actMap(base, state, personaId, spaceId);
+    const policy = actMap(base, state, actor, spaceId);
     const act: VisitorAct = {
       // A family reads its actor's roles here, which are never those of whoever set the act off.
       request: standing

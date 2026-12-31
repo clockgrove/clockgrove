@@ -8,7 +8,7 @@ import type {
   WorldMembershipId,
   WorldPersonaId,
 } from "@clockgrove/contracts";
-import type { WorldBehaviorPack, WorldState } from "@clockgrove/domain";
+import type { VisitorIdentity, WorldBehaviorPack, WorldState } from "@clockgrove/domain";
 import {
   attendingCalls,
   cognitionTime,
@@ -43,13 +43,13 @@ type ActMap = VisitorMap & {
 export function actMap<P extends VisitorMap>(
   policy: P,
   state: WorldState,
-  personaId: WorldPersonaId,
+  by: VisitorIdentity,
   spaceId: SpaceId,
 ): P & ActMap {
   return commonsVisitorMap(
-    playerMap(policy, state, policy.gameActor ?? { personaId }),
+    playerMap(policy, state, by),
     state.commons,
-    personaId,
+    by.personaId,
     state.simulationTime,
     spaceId,
   ) as P & ActMap;

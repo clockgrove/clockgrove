@@ -51,10 +51,15 @@ async function altered(change: (policy: string) => string) {
   const manifest = source.manifest as {
     policies: Rec[];
     actors: Rec[];
-    capabilities: { commands: Rec[] }[];
+    capabilities: { id: string; commands: Rec[] }[];
     expectedSeedProjectionHash: string;
   };
-  manifest.capabilities[0]!.commands.push({ type: "resource.transfer", version: 1 });
+  manifest.capabilities
+    .find(({ id }) => id === "wick.tend")!
+    .commands.push({
+      type: "resource.transfer",
+      version: 1,
+    });
   const edit = async (path: string, entries: Rec[], change: (text: string) => string) => {
     const text = change(new TextDecoder().decode(source.resources[path]));
     source.resources[path] = new TextEncoder().encode(text);
@@ -476,6 +481,6 @@ it("replays a month of replanting and refilling", async () => {
   // The run replays its own journal; the committed hash, from an earlier run, pins the state.
   expect(run.replay.matches).toBe(true);
   expect(run.finalStateHash).toBe(
-    "fb938c9ea3e9d02cf90bfebab6ccb703593ef3489a039dfd6178b7e1feb59fe8",
+    "3a1434416356652ddbb545745c721feb324b34974b1b90a24649ccdedc3bc9e1",
   );
 });

@@ -32,7 +32,9 @@ export async function writeQuietWickerfold(
     Object.assign(policy, also.policy);
   });
   if (also.commands) {
-    const [{ commands }] = manifest.capabilities;
+    const { commands } = manifest.capabilities.find(
+      ({ id }: { id: string }) => id === "wick.tend",
+    );
     commands.push(...also.commands.map((type) => ({ actorField: "actorId", type, version: 1 })));
     commands.sort((a: { type: string }, b: { type: string }) => (a.type < b.type ? -1 : 1));
     await change("policies/actor-commands.json", (policy) => {

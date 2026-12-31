@@ -1,5 +1,5 @@
 // package-export: *
-import { samePerson, type WorldState } from "@clockgrove/domain";
+import { gameCharacterSeat, samePerson, type WorldState } from "@clockgrove/domain";
 import type { CarryingFact, CarryingMap } from "./loads.js";
 import type { VisitorMap } from "./map.js";
 import { FACT_SENSES } from "./plain-facts.js";
@@ -29,6 +29,7 @@ export function playerBodyAssignment(state: Games, by: Player) {
   return undefined;
 }
 
+/** The body a player acts with. A character acts with its own, so it has none of these. */
 export function playerProfile(
   policy: Pick<VisitorMap, "bodies" | "gameActor">,
   state: Games,
@@ -36,10 +37,9 @@ export function playerProfile(
 ) {
   if (!policy.bodies) return;
   const actor = policy.gameActor;
-  const assignment = playerBodyAssignment(
-    state,
-    !by.worldMembershipId && actor?.personaId === by.personaId ? actor : by,
-  );
+  const who = !by.worldMembershipId && actor?.personaId === by.personaId ? actor : by;
+  if (who.worldMembershipId === gameCharacterSeat(who.personaId).worldMembershipId) return;
+  const assignment = playerBodyAssignment(state, who);
   if (assignment) return policy.bodies.find((body) => body.id === assignment.start.body);
   return policy.bodies[0];
 }
