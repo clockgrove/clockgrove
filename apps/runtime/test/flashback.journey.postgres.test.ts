@@ -222,13 +222,20 @@ it("replays a past moment read-only from a snapshot, with cited context and caus
           objectId: actorId,
           label: label(actorId),
           needs:
-            entity.needs === undefined
+            entity.actor === undefined
               ? null
-              : { hunger: entity.needs.hunger, wetness: entity.needs.wetness },
+              : {
+                  hunger: entity.actor.meters.find((m) => m.name === "hunger")?.value ?? 0,
+                  wetness: entity.actor.meters.find((m) => m.name === "wetness")?.value ?? 0,
+                },
           wellbeing:
             wellbeing === undefined
               ? null
-              : { thirst: wellbeing.thirst, health: wellbeing.health, comfort: wellbeing.comfort },
+              : {
+                  thirst: entity.actor?.meters.find((m) => m.name === "thirst")?.value ?? 0,
+                  health: wellbeing.health,
+                  comfort: wellbeing.comfort,
+                },
           selectedAction:
             entity.selectedAction === undefined
               ? null
@@ -241,12 +248,19 @@ it("replays a past moment read-only from a snapshot, with cited context and caus
       const minutes = (time % dayLength!) / 60_000n;
       const frameCite = [`frame:${momentFrame.partitionSequence}`];
       const actorState = [
-        ...(entity.needs === undefined
+        ...(entity.actor === undefined
           ? []
-          : [`hunger ${entity.needs.hunger}`, `wetness ${entity.needs.wetness}`]),
+          : [
+              `hunger ${entity.actor.meters.find((m) => m.name === "hunger")?.value ?? 0}`,
+              `wetness ${entity.actor.meters.find((m) => m.name === "wetness")?.value ?? 0}`,
+            ]),
         ...(wellbeing === undefined
           ? []
-          : [`thirst ${wellbeing.thirst}`, `health ${wellbeing.health}`, wellbeing.comfort]),
+          : [
+              `thirst ${entity.actor?.meters.find((m) => m.name === "thirst")?.value ?? 0}`,
+              `health ${wellbeing.health}`,
+              wellbeing.comfort,
+            ]),
       ];
       expect(flashback.summary).toEqual(
         expect.arrayContaining([

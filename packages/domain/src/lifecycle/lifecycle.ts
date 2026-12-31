@@ -685,7 +685,7 @@ export function lifecycleDisagreement(
   const record = state.lifecycle;
   if (declared === undefined) return record === undefined ? undefined : "state.lifecycle";
   if (record === undefined) return "state.lifecycle";
-  const actors = state.entities.filter((entity) => entity.needs !== undefined);
+  const actors = state.entities.filter((entity) => entity.actor !== undefined);
   if (record.entries.length !== actors.length) return "state.lifecycle.entries";
   for (const [index, actor] of actors.entries())
     if (record.entries[index]!.objectId !== actor.objectId) return "state.lifecycle.entries";

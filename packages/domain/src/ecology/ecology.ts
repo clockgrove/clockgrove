@@ -229,7 +229,7 @@ export function validateEcologyPolicy(
       attempt(() => fail(path, "ecology requires an environment record"));
     const bands =
       environment && environmentRead
-        ? new Set(environment.phases.map((phase) => phase.lightBand))
+        ? new Set(environment.phases?.map((phase) => phase.lightBand))
         : undefined;
     const items = (key: string) =>
       (attempt(() => list(root[key], `${path}.${key}`, 0, MAX_ECOLOGY_ENTRIES)) ?? []).entries();

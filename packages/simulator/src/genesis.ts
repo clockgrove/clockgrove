@@ -611,7 +611,7 @@ function withSections(pack: ValidatedWorldPack, state: WorldState, facts: Source
   if (policy.surfaces !== undefined) extras.surfaces = initialSurfaceState(policy.surfaces, epoch);
   if (policy.processes !== undefined)
     extras.processes = initialWorldProcesses(policy.processes, epoch);
-  const actors = state.entities.filter((entity) => entity.needs !== undefined);
+  const actors = state.entities.filter((entity) => entity.actor !== undefined);
   if (policy.environment !== undefined)
     extras.environment = deriveEnvironmentState(policy.environment, epoch);
   if (policy.ecology !== undefined)
@@ -646,19 +646,10 @@ function withSections(pack: ValidatedWorldPack, state: WorldState, facts: Source
   if (policy.wellbeing !== undefined)
     extras.wellbeing = {
       entries: actors.map((actor) => {
-        const needs = actor.needs!;
-        const comfort =
-          policy.environment === undefined
-            ? "comfortable"
-            : deriveComfort(policy.environment, policy.wellbeing!, {
-                hunger: needs.hunger,
-                thirst: 0,
-                wetness: needs.wetness,
-              }).comfort;
+        const needs = actor.actor!;
+        const comfort = deriveComfort(needs).comfort;
         return {
           objectId: actor.objectId,
-          thirst: 0,
-          thirstRemainder: 0n,
           health: 10_000,
           healthRemainder: 0n,
           comfort,
@@ -674,7 +665,7 @@ function withSections(pack: ValidatedWorldPack, state: WorldState, facts: Source
       const seed = seeds.get(actor.objectId);
       const kind = lifecycleForKind(policy.lifecycle!, actor.archetypeId);
       if (seed === undefined || seed === null)
-        return refuse("INVALID_INITIAL_STATE", at, "a needs actor needs a lifecycle seed");
+        return refuse("INVALID_INITIAL_STATE", at, "a resident needs a lifecycle seed");
       if (
         seed.parentIds.length > 2 ||
         seed.parentIds.some((parent) => parent === actor.objectId || !needsIds.has(parent))
@@ -682,7 +673,7 @@ function withSections(pack: ValidatedWorldPack, state: WorldState, facts: Source
         refuse(
           "INVALID_INITIAL_STATE",
           `${at}.parentIds`,
-          "parents must be other declared needs actors",
+          "parents must be other declared residents",
         );
       if (seed.bornAt > epoch)
         refuse("INVALID_INITIAL_STATE", `${at}.bornAt`, "bornAt lies after the clock epoch");

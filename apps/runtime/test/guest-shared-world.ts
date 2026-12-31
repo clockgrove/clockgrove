@@ -125,6 +125,7 @@ export async function startWorld(
     stacks?: Parameters<typeof comeInAmounts>[1];
     clashes?: Parameters<typeof comeInAmounts>[3];
     behavior?: object;
+    ignoreFoodAndWater?: true;
     tellDeeds?: boolean;
     dog?: boolean;
     bell?: boolean;
@@ -184,6 +185,15 @@ export async function startWorld(
         schemaVersion: 1,
         encounters: ["tell"],
       });
+    }
+    if (extra.ignoreFoodAndWater) {
+      const path = "traits/needs.json";
+      const trait = decodeResource(resources[path]!, path) as {
+        components: Record<string, { state: { meters: { name: string; weight: number }[] } }>;
+      };
+      for (const meter of trait.components["clockgrove.actor"]!.state.meters)
+        if (meter.name === "hunger" || meter.name === "thirst") meter.weight = 0;
+      await rewrite(path, trait, manifest.traits);
     }
     if (extra.steadyWeather) {
       for (const { path } of manifest.rules) delete resources[path];

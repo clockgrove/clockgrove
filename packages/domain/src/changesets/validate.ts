@@ -797,7 +797,8 @@ function ruleCycle(rules: readonly Parsed[], effects: readonly ChangesetCommandE
         );
       if (t.kind === "perception") return effect.emits.some((e) => e.eventType === t.eventType);
       if (t.kind === "geofence") return effect.moves;
-      if (t.kind === "threshold") return effect.quantities.includes(t.quantity);
+      if (t.kind === "threshold")
+        return effect.quantities.includes(t.quantity.startsWith("needs.") ? "needs.*" : t.quantity);
       return false;
     });
   const edges = defs.map((from) => defs.flatMap((to, j) => (reaches(from, to) ? [j] : [])));

@@ -1,30 +1,13 @@
 # Needs, comfort and health
 
-## Policy and state
-
-`policy.wellbeing` is optional and requires `environment` (see the
-[domain contract](../../domain/docs/wellbeing.md)). It is `schemaVersion: 1` with no missing or
-extra field.
-
-| Field | Value |
-| --- | --- |
-| `thirstPerInterval`, `healthLossPerInterval`, `healthRecoveryPerInterval` | basis points per decision interval, 0 to 10000 |
-| `urgentHunger`, `urgentThirst`, `criticalHealth` | basis points, 1 to 10000 |
-
-`state.wellbeing` is present exactly when the policy has `wellbeing`. It holds one entry per needs
-actor in object-id order: `thirst`, `thirstRemainder`, `health`, `healthRemainder`, `comfort`,
-`integratedAt`. `integratedAt` equals the actor's `needs.integratedAt`.
-`wellbeing.state-matches-policy@1` is a precondition and post-state invariant of every command.
-
 ## Rules
 
-- Thirst and health use the same floor-with-remainder arithmetic as hunger and wetness, clamped to
-  0 to 10000. Hunger and wetness come from `integrateNeedsWith`.
-- An actor is uncomfortable when hunger ≥ `urgentHunger`, thirst ≥ `urgentThirst` or wetness ≥ the
-  environment's `discomfortThreshold`. Causes (`hungry`, `thirsty`, `wet`) are sorted.
-- Health falls by `healthLossPerInterval` per decision interval while uncomfortable, and rises by
-  `healthRecoveryPerInterval` while comfortable. It is critical below `criticalHealth`.
-- Every crossing fires at its first millisecond, found by bisection. No random stream is drawn.
+The [actor component and wellbeing policy](../../domain/docs/wellbeing.md) define each resident's
+meters and health. Floor division carries a nonnegative remainder across integrations. A rain-driven
+meter scales the denominator by 100,000,000 for the two protection and intensity factors.
+Values clamp to 0 through 10000. Every urgent and harm crossing splits integration at its first
+millisecond, found by bisection. Concurrent harmful needs apply the health loss rate once.
+No random stream is drawn.
 
 ## Events
 
@@ -37,26 +20,25 @@ allows all four.
 
 | Event | Payload | Effect |
 | --- | --- | --- |
-| `wellbeing.integrated` | `{objectId, thirst, thirstRemainder, health, healthRemainder, integratedAt, danger?, dangerWarning?}` | Replaces the entry's fields; incidental, emitted wherever `needs.changed` is |
-| `needs.threshold-crossed` | `{objectId, need, value}` for `hunger` or `thirst` reaching its urgent level | None |
+| `wellbeing.integrated` | `{objectId, health, healthRemainder, integratedAt, danger?, dangerWarning?}` | Replaces the entry's fields; incidental, emitted wherever `needs.changed` is |
+| `needs.threshold-crossed` | `{objectId, need, value}` for a meter reaching its urgent level | None |
 | `comfort.changed` | `{objectId, comfort, causes}` | Sets the entry's comfort |
 | `health.threshold-crossed` | `{objectId, threshold: "critical", direction: "entered" \| "left", health}` | None |
 
 ## Systems and decisions
 
-`world.advance` registers one wellbeing system per needs actor and the `world.decision` payload
+`world.advance` registers one wellbeing system per actor and the `world.decision` payload
 handler through `createCatchUpRegistry`. It drains `world.decision` items through
 `catchUpSchedules` in the same engine calls as the environment and ecology systems.
 
-- A hunger or thirst crossing, a change to uncomfortable, or entry into critical health brings the
+- An urgency crossing, a change to uncomfortable, or entry into critical health brings the
   actor's queued decision forward to that time, by one upsert. The engine then drains again and
   runs the decision at the crossing time.
 - The next decision is due one `decisionIntervalMs` after the [time](../../../docs/world-and-play.md#time) it ran.
 - `world.advance` never moves a decision later. A movement or portal command moves the mover's
   decision, and any decision already due at its start, to its final time
   ([spatial movement](spatial-movement.md#world-time-a-move-passes)).
-- Same-time order: phase, weather, exposure, spoilage, stage change, needs crossings (hunger before
-  thirst, each in object-id order), comfort changes, health crossings, decision.
+- Same-time order: phase, weather, exposure, spoilage, stage change, needs crossings (name then object id), comfort changes, health crossings, decision.
 
 ## `maxEvents`
 
@@ -94,7 +76,7 @@ Frozen, returned, never thrown.
 | --- | --- | --- |
 | `invalid-input` | `pack.pack.policy.wellbeing` or below (wrong type, missing or extra field, unknown `schemaVersion`, no `environment`, rate outside 0 to 10000, threshold outside 1 to 10000) | - |
 | `invalid-input` | `partition.state.wellbeing` or below (wrong shape, entries out of order, unsupported comfort) | - |
-| `precondition-failed` | `state.wellbeing`, `state.wellbeing.entries`, `state.wellbeing.entries[i].objectId`, `.integratedAt`, `.thirstRemainder`, `.healthRemainder`, `.comfort` | `wellbeing.state-matches-policy@1` |
+| `precondition-failed` | `state.wellbeing`, `state.wellbeing.entries`, `state.wellbeing.entries[i].objectId`, `.integratedAt`, `.healthRemainder`, `.comfort` | `wellbeing.state-matches-policy@1` |
 | `invariant-violated` | the same paths | `wellbeing.state-matches-policy@1` |
 | `invalid-input` | `input.scheduled`, `input.scheduled.<key>` (missing or extra key, bad payload), `input.scheduled.scheduleId` (unknown), `input.scheduled.commandId` (not the engine's, or a retry after the decision ran), `input.scheduled.payload.schemaVersion`, `input.scheduled.payload.objectId` (not the item's actor), `ids.seed.commandId`, `continuation`, `schedules` | - |
 | `unknown-command-version` | `input.scheduled.type`, `input.scheduled.schemaVersion` | - |

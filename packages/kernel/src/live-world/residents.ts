@@ -1,14 +1,15 @@
 import type { SimTimeMs } from "@clockgrove/contracts";
 import {
   confrontationDisagreement,
+  discomfortThreshold,
   lifecycleForKind,
   validateLearnedCognition,
   type WorldEntity,
   type WorldState,
+  wetThreshold,
 } from "@clockgrove/domain";
 import { createScheduleQueue } from "../scheduler.js";
-import { integrateThirst } from "../systems/wellbeing/wellbeing.js";
-import { integrateNeedsWith } from "../world/continuous.js";
+
 import { enoughEvents, roundDeadline } from "../world/idle.js";
 import type { WorldKernelInput } from "../world/input.js";
 import { validateDecisionQueue } from "../world/schedules.js";
@@ -57,10 +58,11 @@ export class ResidentIndex {
   readonly #rooms = new Map<string, WorldEntity["spaceId"]>();
   readonly #life = new Map<string, Life>();
   readonly #births = new Map<string, Map<number, Range<bigint>>>();
-  readonly #time = new Range<SimTimeMs>();
-  readonly #wet = new Range<number>();
-  readonly #hunger = new Range<number>();
-  readonly #thirst = new Range<number>();
+  readonly #time = new Range<bigint>();
+  readonly #rate = new Range<number>();
+  readonly #margin = new Range<number>();
+  readonly #rainRate = new Range<number>();
+  readonly #rainLevel = new Range<number>();
   readonly #health = new Range<number>();
   #moving = 0;
   #gestating = 0;
@@ -74,7 +76,6 @@ export class ResidentIndex {
         if (!value) return;
         const entry = value as Well;
         this.#health.change(entry.health, delta);
-        this.#thirst.change(entry.thirst, delta);
         if (entry.comfort !== "comfortable") this.#uncomfortable += delta;
       };
       change(before, -1);
@@ -90,11 +91,11 @@ export class ResidentIndex {
       const had = this.#actors.has(key);
       const entity = after as WorldEntity | undefined;
       this.#actor(before as WorldEntity | undefined, -1);
-      if (entity?.needs) this.#kinds.set(key, entity.archetypeId);
+      if (entity?.actor) this.#kinds.set(key, entity.archetypeId);
       else this.#kinds.delete(key);
       if (entity) this.#rooms.set(key, entity.spaceId);
       else this.#rooms.delete(key);
-      if (entity && !entity.needs)
+      if (entity && !entity.actor)
         this.#sites.set(key, {
           spaceId: entity.spaceId,
           pose: { frameId: entity.pose.frameId, frameVersion: entity.pose.frameVersion },
@@ -107,12 +108,21 @@ export class ResidentIndex {
   }
 
   #actor(entity: WorldEntity | undefined, delta: number) {
-    if (!entity?.needs || entity.lifecycle?.status === "dead") return;
+    if (!entity?.actor || entity.lifecycle?.status === "dead") return;
     if (delta > 0) this.#actors.add(entity.objectId);
     else this.#actors.delete(entity.objectId);
-    this.#time.change(entity.needs.integratedAt, delta);
-    this.#wet.change(entity.needs.wetness, delta);
-    this.#hunger.change(entity.needs.hunger, delta);
+    this.#time.change(entity.actor.integratedAt, delta);
+    for (const m of entity.actor.meters) {
+      const threshold = Math.min(m.urgent ?? Infinity, m.harm ?? Infinity);
+      if (Number.isFinite(threshold)) {
+        this.#margin.change(threshold - m.value, delta);
+        this.#rate.change(m.perInterval, delta);
+      }
+      if (m.rain) {
+        this.#rainRate.change(m.perInterval, delta);
+        this.#rainLevel.change(m.value, delta);
+      }
+    }
     if (entity.movement?.status === "active") this.#moving += delta;
   }
 
@@ -175,47 +185,31 @@ export class ResidentIndex {
         }
       }
     }
-    if (!environment || !this.#actors.size) return true;
+    if (!this.#actors.size) return true;
     const rain = state.weather.rainIntensity;
     if (
       state.environment &&
       state.environment.nextWeatherBoundary <= target &&
-      environment.weatherSegments.some((s) => s.rainIntensity !== rain)
+      environment?.weatherSegments?.some((s) => (s.rainIntensity ?? 0) !== rain)
     )
       return false;
+    if (wellbeing && (this.#uncomfortable || this.#health.min <= wellbeing.criticalHealth))
+      return false;
+    // Pair the fastest growth with the closest threshold and the oldest integration.
+    // Rounding up covers any carried fraction. Protection and drying can only reduce it.
     const interval = policy.decisionIntervalMs;
-    const through = integrateNeedsWith(
-      {
-        integratedAt: this.#time.min,
-        hunger: this.#hunger.max,
-        hungerRemainder: interval - 1n,
-        wetness: this.#wet.max,
-        wetnessRemainder: 0n,
-      },
-      0,
-      rain,
-      target,
-      policy,
-    );
-    // Even a full fractional unit of carried wetness must stay below both crossings.
+    const elapsed = target - this.#time.min;
+    const increase = (rate: number, scale = 1n, multiplier = 1n) =>
+      Number((elapsed * BigInt(rate) * multiplier + interval * scale - 1n) / (interval * scale));
+    if (this.#margin.values.length && increase(this.#rate.max) >= this.#margin.min) return false;
     if (
-      Math.max(this.#wet.max, through.wetness + 1) >=
-      Math.min(environment.wetThreshold, environment.discomfortThreshold)
+      environment &&
+      this.#rainLevel.values.length &&
+      this.#rainLevel.max + increase(this.#rainRate.max, 10000n, BigInt(rain)) >=
+        Math.min(wetThreshold(environment), discomfortThreshold(environment))
     )
       return false;
-    if (!wellbeing) return true;
-    return (
-      !this.#uncomfortable &&
-      this.#health.min > wellbeing.criticalHealth &&
-      through.hunger < wellbeing.urgentHunger &&
-      integrateThirst(
-        this.#thirst.max,
-        interval - 1n,
-        target - this.#time.min,
-        wellbeing.thirstPerInterval,
-        interval,
-      ).thirst < wellbeing.urgentThirst
-    );
+    return true;
   }
 
   project(input: WorldKernelInput) {

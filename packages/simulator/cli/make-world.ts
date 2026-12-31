@@ -264,8 +264,6 @@ async function compose(base: Base, seed: number) {
         hungerPerInterval: 100,
         wetnessPerInterval: 100,
         dryingPerInterval: 100,
-        hungerWeight: 5000,
-        shelterWeight: 5000,
       },
     });
   }

@@ -25,7 +25,7 @@ it("uses declared place preferences and aversions without changing neutral decis
   const state = createWorldState({
     ...world.state,
     entities: world.state.entities.map((entity) =>
-      entity.needs === undefined
+      entity.actor === undefined
         ? entity
         : {
             ...entity,

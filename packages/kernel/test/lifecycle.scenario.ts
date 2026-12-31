@@ -274,7 +274,7 @@ export function applyLifecycle(
 ): Loose {
   const values = part.lifecycle;
   const archetypes = (sample.initialState.entities as Loose[])
-    .filter((entity) => entity.needs !== undefined)
+    .filter((entity) => entity.actor !== undefined)
     .map((entity) => String(entity.archetypeId));
   sample.pack.policy.lifecycle = {
     schemaVersion: 2,
@@ -320,7 +320,7 @@ export function applyLifecycle(
   const ids = [...actorIds].sort(compare);
   const households = new Set<string>();
   for (const entity of sample.initialState.entities as Loose[])
-    if (entity.needs !== undefined) entity.lifecycle = { status: "active" };
+    if (entity.actor !== undefined) entity.lifecycle = { status: "active" };
   sample.initialState.lifecycle = {
     households: [],
     entries: ids.map((objectId) => {
@@ -569,7 +569,7 @@ export function successResult(call: LifeCall) {
 }
 
 export const isLiving = (entity: WorldState["entities"][number]): boolean =>
-  entity.needs !== undefined && entity.lifecycle?.status !== "dead";
+  entity.actor !== undefined && entity.lifecycle?.status !== "dead";
 export const livingOf = (state: WorldState) => state.entities.filter(isLiving);
 
 // ---------------------------------------------------------------------------------------------
@@ -891,7 +891,7 @@ export function perceptionProbe(
   events: readonly WorldSemanticEvent[],
   state: WorldState,
 ): PerceptionProbe {
-  const actor = state.entities.find((entity) => entity.needs !== undefined);
+  const actor = state.entities.find((entity) => entity.actor !== undefined);
   const policy = {
     version: 2,
     modalities: [{ modality: "sight", range: 3000 }],
@@ -1020,7 +1020,7 @@ export async function lifeLongRun(name: string, days: number, stepDays: number):
     population.push([
       String(world.state.simulationTime),
       living,
-      world.state.entities.filter((e) => e.needs !== undefined).length - living,
+      world.state.entities.filter((e) => e.actor !== undefined).length - living,
     ]);
     const totals = worldResourceTotals(world.state);
     resourceTrail.push([
@@ -1089,7 +1089,7 @@ export async function lifeLongRun(name: string, days: number, stepDays: number):
     maxLiving,
     finalLiving: livingOf(world.state).length,
     finalDead: world.state.entities.filter(
-      (entity) => entity.needs !== undefined && !isLiving(entity),
+      (entity) => entity.actor !== undefined && !isLiving(entity),
     ).length,
     born: bornEvents.length,
     died: diedEvents.length,

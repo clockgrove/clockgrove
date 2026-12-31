@@ -96,7 +96,7 @@ export function workRest(policy: WorldBehaviorPolicy, work: WorkPolicy, time: bi
     const rest = work.restMs - ((now - startMs) % work.restMs);
     if (now + rest < endMs) return rest;
   }
-  return now < startMs ? startMs - now : policy.environment!.dayLengthMs - now + startMs;
+  return now < startMs ? startMs - now : policy.environment!.dayLengthMs! - now + startMs;
 }
 
 /**

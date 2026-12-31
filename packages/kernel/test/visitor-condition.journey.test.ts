@@ -59,7 +59,7 @@ async function play(placement: "loose" | "held" | "inside") {
         stool: { heat: "burning", wetness: "dry" },
       },
     },
-    entities: base.state.entities.map(({ needs, ...thing }) => ({
+    entities: base.state.entities.map(({ actor: needs, ...thing }) => ({
       ...thing,
       ...((thing.objectId === lamp || thing.objectId === "torch") && {
         resource: { kind: "oil", quantity: 1, capacity: 2 },

@@ -19,7 +19,7 @@ it("sees softened wax and an empty holder, smells char, senses rain and depth an
       environment: {
         schemaVersion: 1,
         dayLengthMs: 86_400_000n,
-        phases: [{ name: "day", startMs: 0n, lightBand: "bright" }],
+        phases: [{ name: "day", startMs: 0n, lightBand: "bright", drying: true }],
         wetThreshold: 3000,
         discomfortThreshold: 6000,
         // The lighthouse clock starts at 100 seconds. Rain starts at 120 and stops at 180.

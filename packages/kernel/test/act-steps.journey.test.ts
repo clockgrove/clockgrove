@@ -382,7 +382,7 @@ it("an act, its undo, one replayed event and a look take the same steps at 128, 
       materialized: 0,
       noted: 0,
       sorted: 3,
-      listing: { visited: 6, lookups: 26 },
+      listing: { visited: 6, lookups: 24 },
     },
   };
   for (const steps of counted) expect(steps).toEqual(expected);
@@ -528,7 +528,7 @@ it("acts on a place agree with the whole world over a long random run", async ()
     const place = live.place({ spaces: [space] })!;
     expect(place.state.entities.map((entity) => entity.objectId)).toEqual(
       live.state.entities
-        .filter((entity) => entity.spaceId === space || entity.needs !== undefined)
+        .filter((entity) => entity.spaceId === space || entity.actor !== undefined)
         .map((entity) => entity.objectId),
     );
     place.release();
@@ -701,7 +701,7 @@ it("a collection a policy orders keeps its order on a place", async () => {
  * move of any thing there to the given coordinates.
  */
 function elsewhereMove(world: EnvironmentWorld, hutThere = false) {
-  const plain = (entity: WorldState["entities"][number]) => entity.needs === undefined;
+  const plain = (entity: WorldState["entities"][number]) => entity.actor === undefined;
   const {
     resource: _resource,
     shelter: _shelter,
@@ -717,7 +717,7 @@ function elsewhereMove(world: EnvironmentWorld, hutThere = false) {
   };
   const [x, y] = stone.pose.coordinates;
   const shelter = world.state.entities.find((entity) => entity.shelter !== undefined);
-  const person = world.state.entities.find((entity) => entity.needs !== undefined);
+  const person = world.state.entities.find((entity) => entity.actor !== undefined);
   // Far enough along x that the hut, where it starts, does not cover the lodger.
   const lodgerOffset = 2n * (shelter?.shelter?.coverRadius ?? 0n) + 2n;
   const hut =
@@ -872,7 +872,7 @@ it("a move under a shelter on its place settles only what it moved, with the dec
   }
   // The person, with needs, is under the hut now.
   const lodger = before.entities.find((entity) => entity.objectId === person);
-  expect(lodger?.needs).toBeDefined();
+  expect(lodger?.actor).toBeDefined();
   expect(lodger?.locationId).toBe("hut");
 });
 

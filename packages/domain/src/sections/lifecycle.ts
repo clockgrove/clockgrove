@@ -199,12 +199,9 @@ const reduce: SectionReducer<"lifecycle"> = (state, event, advanced, elsewhere) 
                       ? {}
                       : { scriptedConversationLines: parent.scriptedConversationLines }),
                   }),
-              needs: {
-                hunger: 0,
-                wetness: 0,
+              actor: {
                 integratedAt: event.simulationTime,
-                hungerRemainder: 0n,
-                wetnessRemainder: 0n,
+                meters: parent.actor!.meters.map((m) => ({ ...m, value: 0, remainder: 0n })),
               },
             },
           ],
@@ -214,8 +211,6 @@ const reduce: SectionReducer<"lifecycle"> = (state, event, advanced, elsewhere) 
             ...room.wellbeing.entries,
             {
               objectId: childId,
-              thirst: 0,
-              thirstRemainder: 0n,
               health: 10_000,
               healthRemainder: 0n,
               comfort: "comfortable" as const,
@@ -545,8 +540,8 @@ export function lifecycleDeath(
 ): WorldState {
   const { lifecycle, entry } = requireLifecycleEntry(state, payload.objectId);
   const entity = requireEntity(state, payload.objectId);
-  if (entry.death !== null || entity.lifecycle?.status === "dead" || entity.needs === undefined)
-    throw new DomainValidationError("event.objectId", "only a living needs actor dies");
+  if (entry.death !== null || entity.lifecycle?.status === "dead" || entity.actor === undefined)
+    throw new DomainValidationError("event.objectId", "only a living resident dies");
   if (payload.cause !== "lifespan" && payload.cause !== "health")
     throw new DomainValidationError("event.cause", "unsupported cause of death");
   requireBasisPoints(payload.health, "event.health");

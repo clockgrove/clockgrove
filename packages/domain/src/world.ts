@@ -1,3 +1,4 @@
+import { canonicalSerialize } from "./components/registry/index.js";
 // package-export: *
 
 import type {
@@ -44,6 +45,7 @@ import {
   conversationModeSchema,
   type LifecycleState as LifecycleComponentState,
   lifecycleSchema,
+  needsSchema,
   type PersonalityState,
   type PhysicsState,
   type PortalState,
@@ -122,7 +124,6 @@ import {
   compareNames,
   countRecords,
   isOwnedFrozen,
-  MAX_SIM_TIME,
   ownedFrozenValues,
   requireBasisPoints,
   requireEntity,
@@ -130,7 +131,6 @@ import {
   requireShelter,
   requireTime,
   requireVersion,
-  requireWellbeingEntry,
   uniqueNames,
   validateOwnedPart,
   withEcology,
@@ -159,11 +159,9 @@ export interface WorldBehaviorPolicy {
   readonly schemaVersion: 1;
   readonly version: string;
   readonly decisionIntervalMs: bigint;
-  readonly hungerPerInterval: number;
-  readonly wetnessPerInterval: number;
-  readonly dryingPerInterval: number;
-  readonly hungerWeight: number;
-  readonly shelterWeight: number;
+  readonly hungerPerInterval?: number;
+  readonly wetnessPerInterval?: number;
+  readonly dryingPerInterval?: number;
 }
 
 export interface RoutineAction {
@@ -199,7 +197,7 @@ export interface WorldEntity {
   readonly containment?: ContainmentState;
   readonly resource?: ResourceState;
   readonly lifecycle?: LifecycleComponentState;
-  readonly needs?: WorldNeeds;
+  readonly actor?: WorldNeeds;
   readonly personality?: PersonalityState;
   readonly physics?: PhysicsState;
   /** This object is a shelter; `coverRadius` (fixed point) extends it from its own coordinates to everything within that distance. */
@@ -227,7 +225,24 @@ export interface WorldEntity {
   readonly scriptedConversationLines?: readonly string[];
 }
 
+export interface ResidentNeed {
+  readonly name: string;
+  readonly value: number;
+  readonly remainder: bigint;
+  readonly perInterval: number;
+  readonly urgent?: number | undefined;
+  readonly harm?: number | undefined;
+  readonly weight?: number | undefined;
+  readonly relief?: "food" | "water" | "rest" | "shelter" | undefined;
+  readonly reliefPerUnit?: number | undefined;
+  readonly rain?: boolean | undefined;
+  readonly dryingPerInterval?: number | undefined;
+}
 export interface WorldNeeds {
+  readonly integratedAt: SimTimeMs;
+  readonly meters: readonly ResidentNeed[];
+}
+export interface PhysicalNeeds {
   readonly hunger: number;
   readonly wetness: number;
   readonly integratedAt: SimTimeMs;
@@ -399,8 +414,6 @@ const CORE_POLICY_FIELDS = [
   "hungerPerInterval",
   "wetnessPerInterval",
   "dryingPerInterval",
-  "hungerWeight",
-  "shelterWeight",
 ] as const satisfies readonly (keyof WorldBehaviorPolicy)[];
 const POLICY_FIELD_NAMES: ReadonlySet<string> = new Set<string>([
   ...CORE_POLICY_FIELDS,
@@ -432,7 +445,7 @@ export type CoreThingField =
   | "containment"
   | "resource"
   | "lifecycle"
-  | "needs"
+  | "actor"
   | "personality"
   | "physics"
   | "shelter"
@@ -486,14 +499,8 @@ function checkBehaviorPack(pack: WorldBehaviorPack, attempt: Attempt): void {
   attempt(() => requireName(policy.version, "policy.version"));
   attempt(() => requireTime(policy.decisionIntervalMs, "policy.decisionIntervalMs"));
   if (policy.decisionIntervalMs === 0n) bad("policy.decisionIntervalMs", "must be positive");
-  for (const key of [
-    "hungerPerInterval",
-    "wetnessPerInterval",
-    "dryingPerInterval",
-    "hungerWeight",
-    "shelterWeight",
-  ] as const)
-    attempt(() => requireBasisPoints(policy[key], `policy.${key}`));
+  for (const key of ["hungerPerInterval", "wetnessPerInterval", "dryingPerInterval"] as const)
+    if (policy[key] !== undefined) attempt(() => requireBasisPoints(policy[key]!, `policy.${key}`));
   const unread = new Set<string>();
   for (const check of POLICY_CHECKS) attempt(() => check(policy, pack, unread));
 }
@@ -646,13 +653,12 @@ function validateEntity(state: WorldState, entity: WorldEntity, entityIndex: num
     knownFrame ===
       state.spatialFrames.find((candidate) => candidate.frameId === entity.pose.frameId);
   const frame = known ? knownFrame : validateEntityShape(state, entity);
-  if (entity.needs !== undefined && entity.needs.integratedAt > state.simulationTime)
+  if (entity.actor !== undefined && entity.actor.integratedAt > state.simulationTime)
     throw new DomainValidationError(
-      "entity.needs.integratedAt",
+      "entity.actor.integratedAt",
       "must not exceed the state simulation time",
     );
   if (!known) {
-    validateEntityNeedRemainders(entity);
     validateEntityProtection(entity);
     if (ownedFrozenValues.has(entity) && ownedFrozenValues.has(frame))
       validatedEntities.set(entity, frame);
@@ -690,32 +696,11 @@ function validateEntityShape(state: WorldState, entity: WorldEntity): SpatialFra
       mode: entity.conversationMode,
       scriptedLines: entity.scriptedConversationLines,
     });
-  if (entity.needs !== undefined) {
-    requireBasisPoints(entity.needs.hunger, "entity.needs.hunger");
-    requireBasisPoints(entity.needs.wetness, "entity.needs.wetness");
-    requireTime(entity.needs.integratedAt, "entity.needs.integratedAt");
+  if (entity.actor !== undefined) {
+    validateOwnedPart(entity.actor, needsSchema.parse);
   }
   for (const [key, field] of THING_FIELDS) if (entity[key] !== undefined) field.check(entity);
   return frame;
-}
-
-function validateEntityNeedRemainders(entity: WorldEntity): void {
-  if (entity.needs !== undefined) {
-    for (const name of ["hungerRemainder", "wetnessRemainder"] as const) {
-      if (typeof entity.needs[name] !== "bigint" || entity.needs[name] < 0n) {
-        throw new DomainValidationError(`entity.needs.${name}`, "must be a nonnegative bigint");
-      }
-    }
-    if (
-      entity.needs.hungerRemainder >= MAX_SIM_TIME ||
-      entity.needs.wetnessRemainder >= MAX_SIM_TIME * 100_000_000n
-    ) {
-      throw new DomainValidationError(
-        "entity.needs.remainder",
-        "exceeds any supported integration denominator",
-      );
-    }
-  }
 }
 
 function validateEntityProtection(entity: WorldEntity): void {
@@ -796,7 +781,7 @@ const namedSame = (left: WorldEntity, right: WorldEntity): boolean =>
   left.pose.frameId === right.pose.frameId &&
   left.pose.frameVersion === right.pose.frameVersion &&
   (left.shelter === undefined) === (right.shelter === undefined) &&
-  (left.needs === undefined) === (right.needs === undefined) &&
+  (left.actor === undefined) === (right.actor === undefined) &&
   left.resource?.kind === right.resource?.kind;
 
 /**
@@ -1210,13 +1195,19 @@ function reduceCoreEvent(
       });
     case "needs.changed": {
       const entity = requireEntity(state, event.payload.objectId);
-      if (entity.needs === undefined)
-        throw new DomainValidationError("event.objectId", "entity has no needs component");
-      requireBasisPoints(event.payload.hunger, "event.hunger");
-      requireBasisPoints(event.payload.wetness, "event.wetness");
+      if (entity.actor === undefined)
+        throw new DomainValidationError("event.objectId", "entity has no actor component");
+      const { objectId: _, ...actor } = event.payload;
+      needsSchema.parse(actor);
+      const rules = ({ value: _v, remainder: _r, ...rule }: ResidentNeed) => rule;
+      if (
+        canonicalSerialize(actor.meters.map(rules)) !==
+        canonicalSerialize(entity.actor.meters.map(rules))
+      )
+        throw new DomainValidationError("event.meters", "need definitions changed");
       if (
         event.payload.integratedAt !== event.simulationTime ||
-        event.payload.integratedAt < entity.needs.integratedAt
+        event.payload.integratedAt < entity.actor.integratedAt
       ) {
         throw new DomainValidationError(
           "event.integratedAt",
@@ -1230,13 +1221,7 @@ function reduceCoreEvent(
             entity.objectId,
             {
               ...entity,
-              needs: {
-                hunger: event.payload.hunger,
-                wetness: event.payload.wetness,
-                integratedAt: event.payload.integratedAt,
-                hungerRemainder: event.payload.hungerRemainder,
-                wetnessRemainder: event.payload.wetnessRemainder,
-              },
+              actor,
             },
           ],
         ]),
@@ -1273,7 +1258,7 @@ function reduceCoreEvent(
         entities: withEntities(state.entities, [
           [event.payload.object.objectId, event.payload.object],
         ]),
-        ...(event.payload.object.needs === undefined
+        ...(event.payload.object.actor === undefined
           ? {}
           : {
               ...(state.wellbeing === undefined
@@ -1284,8 +1269,6 @@ function reduceCoreEvent(
                         ...state.wellbeing.entries,
                         {
                           objectId: event.payload.object.objectId,
-                          thirst: 0,
-                          thirstRemainder: 0n,
                           health: 10_000,
                           healthRemainder: 0n,
                           comfort: "comfortable" as const,
@@ -1501,33 +1484,31 @@ function reduceCoreEvent(
     }
     case "needs.relieved": {
       const entity = requireEntity(state, event.payload.objectId);
-      if (entity.needs === undefined)
-        throw new DomainValidationError("event.objectId", "entity has no needs component");
-      if (!["hunger", "thirst"].includes(event.payload.need))
+      if (entity.actor === undefined)
+        throw new DomainValidationError("event.objectId", "entity has no actor component");
+      if (!entity.actor.meters.some((m) => m.name === event.payload.need))
         throw new DomainValidationError("event.need", "unsupported need");
       requireEntity(state, event.payload.sourceObjectId);
       if (!Number.isSafeInteger(event.payload.quantity) || event.payload.quantity <= 0)
         throw new DomainValidationError("event.quantity", "expected positive material units");
       requireBasisPoints(event.payload.value, "event.value");
       requireName(event.payload.planId, "event.planId");
-      if (event.payload.need === "hunger")
-        return nextWorldState(state, {
-          ...advanced,
-          entities: withEntities(state.entities, [
-            [
-              entity.objectId,
-              { ...entity, needs: { ...entity.needs!, hunger: event.payload.value } },
-            ],
-          ]),
-        });
-      const { wellbeing, entry } = requireWellbeingEntry(state, event.payload.objectId);
       return nextWorldState(state, {
         ...advanced,
-        wellbeing: {
-          entries: wellbeing.entries.map((candidate) =>
-            candidate === entry ? { ...candidate, thirst: event.payload.value } : candidate,
-          ),
-        },
+        entities: withEntities(state.entities, [
+          [
+            entity.objectId,
+            {
+              ...entity,
+              actor: {
+                ...entity.actor,
+                meters: entity.actor.meters.map((m) =>
+                  m.name === event.payload.need ? { ...m, value: event.payload.value } : m,
+                ),
+              },
+            },
+          ],
+        ]),
       });
     }
     default:
@@ -1553,8 +1534,8 @@ export function replayWorldEvents(state: WorldState, events: readonly WorldEvent
 }
 
 function validateAction(state: WorldState, entity: WorldEntity, action: RoutineAction): void {
-  if (entity.needs === undefined)
-    throw new DomainValidationError("action", "routine decisions require a needs component");
+  if (entity.actor === undefined)
+    throw new DomainValidationError("action", "routine decisions require an actor component");
   const onBelief = isBeliefAct(action.kind);
   for (const field of ["thingId", "beliefRef"] as const)
     if ((action[field] !== undefined) !== onBelief)
@@ -1581,7 +1562,7 @@ function validateAction(state: WorldState, entity: WorldEntity, action: RoutineA
     if (
       place.objectId === action.thingId ||
       place.objectId === entity.objectId ||
-      place.needs !== undefined ||
+      place.actor !== undefined ||
       place.spaceId !== entity.spaceId ||
       place.pose.frameId !== entity.pose.frameId ||
       place.pose.frameVersion !== entity.pose.frameVersion
@@ -1599,7 +1580,7 @@ function validateAction(state: WorldState, entity: WorldEntity, action: RoutineA
     const target = requireEntity(state, action.targetObjectId);
     if (
       target.objectId === entity.objectId ||
-      target.needs !== undefined ||
+      target.actor !== undefined ||
       target.shelter !== undefined ||
       target.spaceId !== entity.spaceId ||
       target.pose.frameId !== entity.pose.frameId ||
@@ -1615,7 +1596,7 @@ function validateAction(state: WorldState, entity: WorldEntity, action: RoutineA
     const target = requireEntity(state, action.targetObjectId);
     const kind = action.kind === "draw-water" ? "water" : "food";
     if (
-      target.needs !== undefined ||
+      target.actor !== undefined ||
       target.spaceId !== entity.spaceId ||
       target.resource?.kind !== kind
     )

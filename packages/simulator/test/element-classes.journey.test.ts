@@ -36,7 +36,7 @@ it("sorts each material once with the author's model and leaves the rest alone, 
   resources[path] = encodeResource(behavior);
   manifest.policies.find((p: Json) => p.path === path).sha256 = await sha256Hex(resources[path]);
   manifest.expectedSeedProjectionHash =
-    "7625a07f20614754f1054dce0eb82f0f6d95000719124c194e793adbf89ff649";
+    "5c59bf2bb952ae2b486141894318575d5f67541c710f80e6519485408d06c481";
   const scratch = await temporaryDirectory();
   const pack = join(scratch.path, "pack");
   await writePack(pack, { ...rest, manifest, resources });

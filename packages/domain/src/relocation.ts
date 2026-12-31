@@ -32,7 +32,7 @@ export function goneTo(entity: WorldEntity, spaceId: SpaceId, pose: SemanticPose
     const { position: _position, fledFrom: _fled, ...battle } = body.resource.battle;
     body.resource = { ...body.resource, battle };
   }
-  if (!body.needs && !body.conversationMode) return { ...body, spaceId, pose };
+  if (!body.actor && !body.conversationMode) return { ...body, spaceId, pose };
   const { selectedAction: _choice, settledDwells: _dwells, ...actor } = body;
   return { ...actor, spaceId, pose };
 }

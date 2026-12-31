@@ -95,7 +95,7 @@ const surfaces: SurfacePolicy = {
 /** An environment record whose sky follows its schedule from the first millisecond. */
 function genesis(environment: EnvironmentPolicy, at: SimTimeMs) {
   const record = deriveEnvironmentState(environment, at);
-  const rainIntensity = environment.weatherSegments[record.segmentIndex]!.rainIntensity;
+  const rainIntensity = environment.weatherSegments?.[record.segmentIndex]?.rainIntensity ?? 0;
   return { environment: record, weather: { rainIntensity } };
 }
 
@@ -725,7 +725,7 @@ it("wears a porch and tracks mud onto it as an actor walks in, one entry per reg
   // A thing elsewhere already carries mud, whose row key sorts before the walker's though their id
   // sorts after it. The walker's new record keeps the world's order all the same.
   const {
-    needs: _needs,
+    actor: _needs,
     selectedAction: _action,
     ...plain
   } = world.state.entities.find((entity) => entity.objectId === "subject")!;
@@ -751,7 +751,7 @@ it("wears a porch and tracks mud onto it as an actor walks in, one entry per reg
 it("replays mud picked up in two rooms to the whole world's hash, whatever the holders are called", async () => {
   const ids = ["a", "a!", "a b", 'a"', "a\\", "a\ud800", "ab", "b"] as ObjectId[];
   const base = await surfaceWorld();
-  const { needs: _needs, ...plain } = base.state.entities.find((e) => e.objectId === "subject")!;
+  const { actor: _needs, ...plain } = base.state.entities.find((e) => e.objectId === "subject")!;
   const start = createWorldState({
     ...base.state,
     entities: [

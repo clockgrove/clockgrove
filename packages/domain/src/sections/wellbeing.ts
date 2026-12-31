@@ -27,7 +27,7 @@ declare module "../section.js" {
 }
 declare module "../world.js" {
   interface WorldBehaviorPolicy {
-    /** Optional, versioned and allowed only with `environment`; absent keeps the canonical encoding. */
+    /** Optional, versioned and allowed independently of `environment`; absent keeps the canonical encoding. */
     readonly wellbeing?: WellbeingPolicy;
   }
   interface WorldState {
@@ -73,9 +73,9 @@ const reduce: SectionReducer<"wellbeing"> = (state, event, advanced) => {
   switch (event.type) {
     case "wellbeing.integrated": {
       const { wellbeing, entry } = requireWellbeingEntry(state, event.payload.objectId);
-      requireBasisPoints(event.payload.thirst, "event.thirst");
+
       requireBasisPoints(event.payload.health, "event.health");
-      for (const key of ["thirstRemainder", "healthRemainder"] as const)
+      for (const key of ["healthRemainder"] as const)
         if (typeof event.payload[key] !== "bigint" || event.payload[key] < 0n)
           throw new DomainValidationError(`event.${key}`, "must be a nonnegative bigint");
       if (
@@ -96,8 +96,6 @@ const reduce: SectionReducer<"wellbeing"> = (state, event, advanced) => {
               ? {
                   ...rest,
                   ...(danger && { danger }),
-                  thirst: event.payload.thirst,
-                  thirstRemainder: event.payload.thirstRemainder,
                   health: event.payload.health,
                   healthRemainder: event.payload.healthRemainder,
                   integratedAt: event.payload.integratedAt,
@@ -109,7 +107,11 @@ const reduce: SectionReducer<"wellbeing"> = (state, event, advanced) => {
     }
     case "needs.threshold-crossed":
       requireWellbeingEntry(state, event.payload.objectId);
-      if (!["hunger", "thirst"].includes(event.payload.need))
+      if (
+        !findEntity(state.entities, event.payload.objectId)?.actor?.meters.some(
+          (m) => m.name === event.payload.need,
+        )
+      )
         throw new DomainValidationError("event.need", "unsupported need");
       requireBasisPoints(event.payload.value, "event.value");
       return advanced;
@@ -122,7 +124,9 @@ const reduce: SectionReducer<"wellbeing"> = (state, event, advanced) => {
         !Array.isArray(causes) ||
         causes.some(
           (cause, index) =>
-            !["hungry", "thirsty", "wet"].includes(cause) ||
+            !findEntity(state.entities, event.payload.objectId)?.actor?.meters.some(
+              (m) => m.name === cause,
+            ) ||
             (index > 0 && !(causes[index - 1]! < cause)),
         )
       )
@@ -183,28 +187,39 @@ export const wellbeingSection: WorldSection<"wellbeing"> = {
 function wellbeingPolicy(input: unknown, path: string): WellbeingPolicy {
   const raw = object(
     input,
+    ["schemaVersion", "healthLossPerInterval", "healthRecoveryPerInterval", "criticalHealth"],
+    path,
     [
-      "schemaVersion",
       "thirstPerInterval",
-      "healthLossPerInterval",
-      "healthRecoveryPerInterval",
       "urgentHunger",
       "urgentThirst",
-      "criticalHealth",
+      "hungerReliefPerUnit",
+      "thirstReliefPerUnit",
     ],
-    path,
   );
   version(raw, path);
   return {
     schemaVersion: 1,
-    thirstPerInterval: integer(raw.thirstPerInterval, `${path}.thirstPerInterval`),
+    ...(raw.thirstPerInterval !== undefined && {
+      thirstPerInterval: integer(raw.thirstPerInterval, `${path}.thirstPerInterval`),
+    }),
+    ...(raw.hungerReliefPerUnit !== undefined && {
+      hungerReliefPerUnit: integer(raw.hungerReliefPerUnit, `${path}.hungerReliefPerUnit`),
+    }),
+    ...(raw.thirstReliefPerUnit !== undefined && {
+      thirstReliefPerUnit: integer(raw.thirstReliefPerUnit, `${path}.thirstReliefPerUnit`),
+    }),
     healthLossPerInterval: integer(raw.healthLossPerInterval, `${path}.healthLossPerInterval`),
     healthRecoveryPerInterval: integer(
       raw.healthRecoveryPerInterval,
       `${path}.healthRecoveryPerInterval`,
     ),
-    urgentHunger: integer(raw.urgentHunger, `${path}.urgentHunger`),
-    urgentThirst: integer(raw.urgentThirst, `${path}.urgentThirst`),
+    ...(raw.urgentHunger !== undefined && {
+      urgentHunger: integer(raw.urgentHunger, `${path}.urgentHunger`),
+    }),
+    ...(raw.urgentThirst !== undefined && {
+      urgentThirst: integer(raw.urgentThirst, `${path}.urgentThirst`),
+    }),
     criticalHealth: integer(raw.criticalHealth, `${path}.criticalHealth`),
   };
 }
@@ -218,15 +233,7 @@ function wellbeingState(input: unknown, path: string): WellbeingState {
       (value, at) => {
         const entry = object(
           value,
-          [
-            "objectId",
-            "thirst",
-            "thirstRemainder",
-            "health",
-            "healthRemainder",
-            "comfort",
-            "integratedAt",
-          ],
+          ["objectId", "health", "healthRemainder", "comfort", "integratedAt"],
           at,
           ["danger"],
         );
@@ -245,8 +252,6 @@ function wellbeingState(input: unknown, path: string): WellbeingState {
             },
           }),
           objectId: decodeOpaqueId(entry.objectId, "ObjectId", `${at}.objectId`),
-          thirst: integer(entry.thirst, `${at}.thirst`),
-          thirstRemainder: decimal(entry.thirstRemainder, `${at}.thirstRemainder`),
           health: integer(entry.health, `${at}.health`),
           healthRemainder: decimal(entry.healthRemainder, `${at}.healthRemainder`),
           comfort: entry.comfort,

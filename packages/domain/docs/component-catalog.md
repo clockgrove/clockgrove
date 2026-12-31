@@ -10,7 +10,7 @@ Each descriptor has `type`, `version`, `schema`, `canonicalCodec`, `validateStat
 | `clockgrove.identity` | 1 | `objectId: ObjectId`, `displayName: string`, `aliases: readonly string[]`, optional `owner: PrincipalId` |
 | `clockgrove.archetype` | 1 | `archetype: {id: string, version: number}`, `traits: readonly {id: string, version: number}[]` |
 | `clockgrove.spatial-transform` | 1 | `spaceId: SpaceId`, `pose: SemanticPose`, optional `locationId: ObjectId` |
-| `clockgrove.needs` | 1 | `WorldNeeds`: `hunger`, `wetness`, `integratedAt`, `hungerRemainder`, `wetnessRemainder` |
+| `clockgrove.actor` | 1 | `WorldNeeds`: `integratedAt` and [named meters](wellbeing.md), possibly empty |
 | `clockgrove.weather-exposure` | 1 | `rainProtection: number` (basis points): the object's own protection, such as a coat. In rain the larger of it and its shelter's protection applies. It never makes the object a shelter |
 | `clockgrove.containment` | 1 | `kind: "object" \| "persona-inventory"`, `capacity: number`, optional `containerId: ObjectId` |
 | `clockgrove.resource` | 1 | `kind: "food" \| "water"`, `quantity: number` |
@@ -39,7 +39,7 @@ Only `clockgrove.shelter` declares shelter. Clients own [presentation](../../../
   frame. The context frame must match ID, version and dimension.
 - Needs and rain protection are integer basis points, 0 to 10,000. Negative zero refuses.
 - `integratedAt` is a `SimTimeMs` from 0 to `2^63 - 1`, no later than the context's simulation
-  time. The hunger remainder is below `2^63 - 1`; the wetness remainder is below
+  time. The ordinary remainder is below `2^63 - 1`; a rain-driven remainder is below
   `(2^63 - 1) * 100,000,000`.
 - Containment `capacity` ranges from 1 through 9,007,199,254,740,991. Resource `quantity` starts at
   0 with the same maximum. Only `food` and `water` qualify.
@@ -80,7 +80,7 @@ Bigints use decimal strings (`0` or optionally negative digits without leading z
 Quantities and versions use JSON integers. Decoding requires byte-identical re-encoding.
 
 ```json
-{"type":"clockgrove.needs","version":1,"state":{"hunger":10000,"wetness":0,"integratedAt":"99","hungerRemainder":"1","wetnessRemainder":"2"}}
+{"type":"clockgrove.actor","version":1,"state":{"integratedAt":"99","meters":[]}}
 {"type":"clockgrove.containment","version":1,"state":{"kind":"persona-inventory","capacity":2,"containerId":"parent"}}
 {"type":"clockgrove.resource","version":1,"state":{"kind":"food","quantity":0}}
 {"type":"clockgrove.lifecycle","version":1,"state":{"status":"retired"}}

@@ -2,18 +2,18 @@
   "artifact": {
     "assetManifestHash": "b2777dc88e82fa7bf3ce0513c4eb3bcdfa9151c0ba90c288f32e6e51d3d5c3c6",
     "buildToolVersion": "clockgrove-world-pack-sdk@0.1.0",
-    "contentHash": "90cf8b5100465543439fe795e0cddf61399ebba6eb1a9ad301e8283b61de6a84",
+    "contentHash": "25409bfc5b7370c6ba6026dc30241e70f8cf506ee142d0940ad0f81936077371",
     "engineCompatibility": ">=1.0.0 <2.0.0",
     "migrationSetHash": "5a49b0e503fc168120bdc07d486689582e8a65170777aeb88405676b2ba64c34",
     "packId": "clockgrove.test-world",
-    "resourceManifestHash": "f77f8ce810e6e613875827a64ab3bab59dbf0b10e4a2744159166abac5666f5d",
+    "resourceManifestHash": "c7fa9e6b5de61f3005dcb33bf7b9be8b6cc5cd944e8ef6d068502633e1762310",
     "version": "1.7.0"
   },
   "fields": {
-    "artifact": "b562d3ed0922e74c2ff71bc15543e8c2fec472e5c62bcce890d0deba4d925108",
+    "artifact": "9d060fd6a6eeedc7146715d0a482b1d5885083b5a68732de3a4c960a714de8c3",
     "assertions": "599e33df157eeb0afcd509099b9422cd13c47ba09100b8be94feaf3ab65edd90",
     "equivalences": "377a0f672f66d9c1f778275404da357c06dc59f7c06c3f31d82b864cd366bdb8",
-    "genesis": "3c3db0c4b7ea7b1d952e3fa8161fa778a0cb2b8643fb3035ae00a86913783f13",
+    "genesis": "ec5e1c984b6826765e5eee40ff2a79a54c91075a6da0045aef60239edaeac521",
     "kind": "368de4b2874c2e3b99acf87d23ae7731e8f02a473b15fa050450467a95a50d56",
     "pack": "aec485feb6247ad8c333b103fb8899c5310387f2665bac6973ae52852a5e9f63",
     "prng": "3b26ff2361a78b28354060ec845871900d91b722e18b965049e20a4cc43653af",
@@ -31,13 +31,13 @@
   "runs": [
     {
       "eventBlocks": {
-        "hashes": "4715c50aa71d7006d0144c6f937a7d94256a2017ab7171196ae03e8a6884e1c14e2682f4764ecbb20d298685a4f6fe8978013ec004eb3e562a0403a187647a43bc495608d753f77356105cbaf6d2183cf7b74a6ce992774e8bd877c5dbaf15f7e1c2eefc7824d677",
+        "hashes": "e6427c25eea1e0e4d0144c6f937a7d94256a2017ab7171196ae03e8afd1785c0241bfc42764ecbb20d298685a4f6fe890386706ce6dd19302a0403a187647a43bc495608d753f77356105cbae03878e0c024ea0ee992774e8bd877c5dbaf15f75fe132c9ec890088",
         "size": 1
       },
-      "finalStateHash": "f5edef91bb923a0be61d380b933ea9f47c59ec400975366daf5cd07e3e1e46f5",
+      "finalStateHash": "a4a4b478d91771f4cfa65f9ff7d3a0caf25d7e2ca061714e3975693e78e1ea62",
       "name": "main",
       "parity": {
-        "events": "26:4eaf32413349f1450ed4b1a4829d894764e0ac982e4e002d244de6d840d835da",
+        "events": "26:fddf6b251c96046e7b3e4803ed35a717778572fce554b5a89a2ece10f04c470b",
         "randomState": "47d6275b06a8cc5144580fb8244cbb1a1c0a9b6fc152727c43941d598c6c3b42",
         "schedules": "b1cf93453e01ebe59086736dce369322dc46802c2485c655bd0cf52f9b637246",
         "steps": [
@@ -63,22 +63,22 @@
         "commands": "1f9b55b1a78928af6526c20cadd32036cfa9144ac88d7deeaedfe07396ea026e",
         "decisions": "19f8537d71f9fbe1cf3f54d679d71857ad2b545a01fc039d18d576a5437f4e9a",
         "eventCounts": "3c02228485523acaecd2a413f5986c306e70721e063676643220c92cb7f05bb8",
-        "events": "607e5da7e2ed26597fa35088f98b49af1c1c5f7a14224a0c1307142439b6203e",
-        "finalState": "a94c36c662abce26ff9b1d602875140c7df182d6c4c89c9b0c652b346fbda2cf",
-        "finalStateHash": "182e7329e773e5a89356bd461e78147f51d26c4a15223c51b6ce25161600d0d1",
+        "events": "501bb2fd51729100a2be651dd72aacc0db64de6b82e813fc0ec867533d8b512a",
+        "finalState": "792be1872429ea816ee3a393aaf20da240fcdf7d611abbfb648c94fae8d81018",
+        "finalStateHash": "bcd6f2584a2a7a5087e582f8c850dc2f579dc432977110f89e3f79e6a400c375",
         "perception": "377a0f672f66d9c1f778275404da357c06dc59f7c06c3f31d82b864cd366bdb8",
         "randomState": "b2a6cadb26b984c25668d325f9810c790503411aa5ed862c21f7d5b83030d7d1",
-        "replay": "dab64070a8f43306385212aba5e12a21875fd775fbae3285c44a5477a62f481f",
+        "replay": "fc2e0771e934e2abd243a6ca3a92d40d5f70f74fd65226d8a0d1d9fa1fdca0fa",
         "rules": "8a9a96834b20bb3dce50c0dbd2966465af22a15f4687b80c5086e976bcab1833",
         "schedule": "6350fb221c3d06a696f6a0e061ede2f60e1c4985d08e85142ee07a15b652a091",
         "scheduleMutations": "e864d1cb865d87ea6be11c45a1e8a579b5b7435679be2bb8bee25bc94c0feb3a",
         "scheduledInputs": "82a6ca9bda2095693d05512b95f0b5069c616cc3f2bcfb95faed4db7c9e463ca",
         "scriptedInputsUsed": "7069d5467f79e15e7c68bd34a7ed0165d9cbe937d4951d961a5eff7ebf217f26",
-        "startStateHash": "789b7b61e2fdd741a88fed51b7dd6237104b592a6be453e38efaf39b4c7566f2"
+        "startStateHash": "78f34753711565104a81d66115d5dd7f598942d9e239f4d009e500563d1538ab"
       }
     }
   ],
-  "sha256": "4d26a00d4412d7afc725ac29f5f2cb3e1d3fb1b4d079a6b6b72b1fd31200bc05",
-  "size": 92425,
+  "sha256": "0834060431e6a75eb19dd09c119c1622d2034b508cd5a49613602f8367e6f8be",
+  "size": 96583,
   "version": 2
 }

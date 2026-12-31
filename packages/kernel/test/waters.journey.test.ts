@@ -26,7 +26,7 @@ it("opens the mill sluice and crosses three marks", async () => {
       ["sack", null],
       ["miller", null],
     ],
-    phases: [["day", 0, "bright"]],
+    phases: [["day", 0, "bright", true]],
     segments: [
       [4000, 0, "mild"],
       [20000, 10000, "mild"],
@@ -36,7 +36,7 @@ it("opens the mill sluice and crosses three marks", async () => {
   const miller = base.state.entities.find((e) => e.objectId === "miller")!;
   const entities = base.state.entities
     .filter((e) => e !== miller)
-    .map(({ needs: _, ...e }) => ({
+    .map(({ actor: _, ...e }) => ({
       ...e,
       containment: { kind: "object" as const, capacity: 2 },
     }));
@@ -171,7 +171,7 @@ it("opens the mill sluice and crosses three marks", async () => {
   const safe = runChain({ ...start, state: dry }, "closed", 3000n).world;
   const body = (s: WorldState) => s.entities.find((e) => e.objectId === "miller");
   expect(body(full.world.state)).toEqual(body(safe.state));
-  expect(body(third.state)?.needs).toBeDefined();
+  expect(body(third.state)?.actor).toBeDefined();
   expect(third.state.elements?.things.sack?.wetness).toBe("soaked");
   expect(third.state.elements).toEqual(full.world.state.elements);
   expect(full.events.reduce(reduceWorldEvent, start.state)).toEqual(full.world.state);

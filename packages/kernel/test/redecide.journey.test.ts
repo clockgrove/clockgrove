@@ -196,7 +196,7 @@ it("re-decides at the instant a crop spoils even when another actor dies at that
     ecology: decoded.initialState.ecology!,
     lifecycle: decoded.initialState.lifecycle!,
     entities: base.state.entities.map((entity) =>
-      entity.needs === undefined ? entity : { ...entity, lifecycle: { status: "active" as const } },
+      entity.actor === undefined ? entity : { ...entity, lifecycle: { status: "active" as const } },
     ),
   };
   const template = await scenarioInput(undefined, 0, 32, lifecycleRandom(), 32, {

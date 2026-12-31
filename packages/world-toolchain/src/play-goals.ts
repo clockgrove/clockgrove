@@ -64,8 +64,6 @@ function ordinaryMap(policy: VisitorPolicy, behavior: WorldBehaviorPolicy, initi
       "decisionIntervalMs",
       "dryingPerInterval",
       "hungerPerInterval",
-      "hungerWeight",
-      "shelterWeight",
       "wetnessPerInterval",
       "amounts",
       "environment",

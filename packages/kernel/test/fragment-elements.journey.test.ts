@@ -80,7 +80,7 @@ async function start(heat: string, rain = false) {
   const state = createWorldState({
     ...base.state,
     elements,
-    entities: base.state.entities.map(({ needs, ...t }) => ({
+    entities: base.state.entities.map(({ actor: needs, ...t }) => ({
       ...t,
       containment: { kind: "object" as const, capacity: 1 },
       physics: {

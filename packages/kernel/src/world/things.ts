@@ -8,13 +8,13 @@ import {
 import { isAsh } from "../visitor/ash.js";
 
 /**
- * The needs actors that are still alive. Without lifecycle state nothing ever dies, so every needs
+ * The residents that are still alive. Without lifecycle state nothing ever dies, so every needs
  * actor is returned and non-lifecycle behavior is unchanged.
  */
 export function livingActorsOf(state: WorldState): WorldEntity[] {
   return state.entities.filter(
     (entity) =>
-      entity.needs !== undefined &&
+      entity.actor !== undefined &&
       (state.lifecycle === undefined || entity.lifecycle?.status !== "dead"),
   );
 }
@@ -85,7 +85,7 @@ export function standsAtItsPose(
   place: WorldEntity,
 ): boolean {
   const path = containmentPath(byId, place.objectId);
-  if (path.some((id) => byId.get(id)?.needs !== undefined)) return false;
+  if (path.some((id) => byId.get(id)?.actor !== undefined)) return false;
   const outermost = byId.get(path.at(-1)!);
   return (
     !canBeCarried(place) ||
@@ -107,7 +107,7 @@ export function withoutThings(state: WorldState): Omit<WorldState, "entities"> {
 }
 
 export function canRetire(state: WorldState, entity: WorldEntity) {
-  return entity.needs === undefined && children(state, entity.objectId).length === 0;
+  return entity.actor === undefined && children(state, entity.objectId).length === 0;
 }
 
 /**

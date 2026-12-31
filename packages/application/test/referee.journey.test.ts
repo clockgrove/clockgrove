@@ -590,13 +590,7 @@ it("confirms a lethal blow, cancels the decision and replays death and successio
             // The last of a group that acts.
             resource: { kind: "sheep", quantity: 1 },
             lifecycle: { status: "active" },
-            needs: {
-              hunger: 0,
-              wetness: 0,
-              hungerRemainder: 0n,
-              wetnessRemainder: 0n,
-              integratedAt,
-            },
+            actor: { integratedAt, meters: [] },
           }
         : { ...e, physics: { ...e.physics!, mass: 800 } },
     ),
@@ -604,8 +598,6 @@ it("confirms a lethal blow, cancels the decision and replays death and successio
       entries: [
         {
           objectId,
-          thirst: 0,
-          thirstRemainder: 0n,
           health: 10000,
           healthRemainder: 0n,
           comfort: "comfortable",

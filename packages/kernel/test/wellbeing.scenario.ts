@@ -179,8 +179,6 @@ export function wellbeingSample(spec: WellbeingSpec): Loose {
   sample.pack.packId = "clockgrove.fixture.wellbeing";
   sample.pack.policy.wellbeing = { schemaVersion: 1, ...spec.wellbeing };
   const hunger = spec.hunger ?? 3000;
-  for (const entity of sample.initialState.entities as Loose[])
-    if (entity.needs !== undefined) entity.needs.hunger = hunger;
   const initialOf = new Map<string, InitialNeeds>();
   spec.actors.forEach(([objectId], index) => {
     const drawn = spec.initial?.[index];
@@ -188,9 +186,27 @@ export function wellbeingSample(spec: WellbeingSpec): Loose {
   });
   for (const entity of sample.initialState.entities as Loose[]) {
     const drawn = initialOf.get(entity.objectId);
-    if (drawn !== undefined && entity.needs !== undefined) {
-      entity.needs.hunger = drawn.hunger;
-      entity.needs.wetness = drawn.wetness;
+    if (entity.actor !== undefined) {
+      const [food, wet] = entity.actor.meters;
+      entity.actor.meters = [
+        {
+          ...food,
+          value: drawn?.hunger ?? hunger,
+          urgent: spec.wellbeing.urgentHunger,
+          harm: spec.wellbeing.urgentHunger,
+        },
+        {
+          name: "thirst",
+          value: drawn?.thirst ?? 0,
+          remainder: "0",
+          perInterval: spec.wellbeing.thirstPerInterval,
+          urgent: spec.wellbeing.urgentThirst,
+          harm: spec.wellbeing.urgentThirst,
+          relief: "water",
+          reliefPerUnit: 500,
+        },
+        { ...wet, value: drawn?.wetness ?? 0, harm: spec.discomfortThreshold },
+      ];
     }
   }
   const ids = spec.actors.map(([objectId]) => objectId).sort();
@@ -204,8 +220,6 @@ export function wellbeingSample(spec: WellbeingSpec): Loose {
         (drawn !== undefined && drawn.thirst >= spec.wellbeing.urgentThirst);
       return {
         objectId,
-        thirst: drawn?.thirst ?? 0,
-        thirstRemainder: "0",
         health: drawn?.health ?? 10000,
         healthRemainder: "0",
         comfort: uncomfortable ? "uncomfortable" : "comfortable",
@@ -485,7 +499,7 @@ export function stateAt(start: EnvironmentWorld, id: string, time: bigint): Worl
 }
 
 export function needsOf(state: WorldState, objectId: string) {
-  const needs = state.entities.find((entity) => entity.objectId === objectId)?.needs;
+  const needs = state.entities.find((entity) => entity.objectId === objectId)?.actor;
   if (needs === undefined) fail("needs actor missing", objectId);
   return needs;
 }
@@ -567,7 +581,7 @@ export async function runGeneratedCase(entry: GeneratedCase): Promise<GeneratedS
     const id = String(payload.objectId);
     if (crossing.type === "needs.threshold-crossed") {
       const read = (state: WorldState) =>
-        payload.need === "hunger" ? needsOf(state, id).hunger : entryOf(state, id).thirst;
+        needsOf(state, id).meters.find((m) => m.name === payload.need)!.value;
       if (
         !(
           read(before) < urgent(String(payload.need)) &&
@@ -702,6 +716,19 @@ export interface RefusalCase {
   readonly input: unknown;
 }
 
+/** Replace one meter on the first resident to exercise validation at the executor boundary. */
+export function withMeter(
+  base: WorldKernelInput,
+  index: number,
+  change: (meter: Loose) => Loose,
+): WorldKernelInput {
+  const state = structuredClone(base.partition.state);
+  const actor = state.entities.find((e) => e.actor)!.actor!;
+  const meters = [...actor.meters];
+  Object.assign(actor, { meters: meters.map((meter, i) => (i === index ? change(meter) : meter)) });
+  return { ...base, partition: { ...base.partition, state } };
+}
+
 /** Fixed named refusal inputs; the expected envelopes are pinned in `spatial-evidence.ts`. */
 export function wellbeingRefusalInputs(base: WorldKernelInput): RefusalCase[] {
   const policy = (name: string, change: (wellbeing: Loose) => unknown): RefusalCase => ({
@@ -728,7 +755,7 @@ export function wellbeingRefusalInputs(base: WorldKernelInput): RefusalCase[] {
   return [
     policy("policy-null", () => null),
     policy("policy-wrong-type", () => "wellbeing"),
-    policy("policy-missing-field", drop("thirstPerInterval")),
+    policy("policy-missing-field", drop("healthLossPerInterval")),
     policy("policy-extra-field", set("extra", 1)),
     policy("unknown-version", set("schemaVersion", 2)),
     { name: "policy-without-environment", input: withoutPolicyKey(base, "environment") },
@@ -753,9 +780,9 @@ export function wellbeingRefusalInputs(base: WorldKernelInput): RefusalCase[] {
     }),
     state("entry-missing-field", entry(0, "health", REMOVE)),
     state("entry-extra-field", entry(0, "extra", 1)),
-    state("entry-wrong-type", entry(0, "thirst", "0")),
+    { name: "entry-wrong-type", input: withMeter(base, 1, set("value", "0")) },
     state("entry-health-out-of-range", entry(0, "health", 10001)),
-    state("entry-remainder-negative", entry(0, "thirstRemainder", -1n)),
+    { name: "entry-remainder-negative", input: withMeter(base, 1, set("remainder", -1n)) },
     state("entry-remainder-wrong-type", entry(0, "healthRemainder", 0)),
     state("entry-unsupported-comfort", entry(0, "comfort", "cozy")),
     state("entry-time-wrong-type", entry(0, "integratedAt", 0)),
@@ -771,7 +798,10 @@ export function wellbeingRefusalInputs(base: WorldKernelInput): RefusalCase[] {
     }),
     state("entry-id-differs", entry(0, "objectId", "aa-weather")),
     state("entry-integrated-at-differs", entry(0, "integratedAt", 5n)),
-    state("entry-thirst-remainder-too-large", entry(0, "thirstRemainder", 1000n)),
+    {
+      name: "entry-thirst-remainder-too-large",
+      input: withMeter(base, 1, set("remainder", 1000n)),
+    },
     state("entry-health-remainder-too-large", entry(0, "healthRemainder", 1000n)),
     state("entry-comfort-disagrees", entry(0, "comfort", "uncomfortable")),
   ];
@@ -1013,6 +1043,7 @@ async function describeSynthetic(
 }
 
 const WELLBEING_FIELDS = [
+  "decisionIntervalMs",
   "thirstPerInterval",
   "healthLossPerInterval",
   "urgentHunger",
@@ -1028,7 +1059,10 @@ export function flakyInput(
   validReads: number,
   mode: "invalid" | "throw",
 ): WorldKernelInput {
-  const wellbeing = structuredClone(base.pack.pack.policy.wellbeing) as Loose;
+  const interval = field === "decisionIntervalMs";
+  const wellbeing = structuredClone(
+    interval ? base.pack.pack.policy : base.pack.pack.policy.wellbeing,
+  ) as Loose;
   let reads = 0;
   const hostile = new Proxy(wellbeing, {
     get(target, property, receiver) {
@@ -1036,13 +1070,14 @@ export function flakyInput(
         reads += 1;
         if (reads > validReads) {
           if (mode === "throw") throw new Error("hostile wellbeing read");
-          return -1;
+          // An invalid denominator can produce a negative carried remainder.
+          return interval ? -7n : -1;
         }
       }
       return Reflect.get(target, property, receiver);
     },
   });
-  return setPolicy(base, { ...base.pack.pack.policy, wellbeing: hostile });
+  return setPolicy(base, interval ? hostile : { ...base.pack.pack.policy, wellbeing: hostile });
 }
 
 /** Runs the sweep: the first hostile read that makes the engine refuse with `code`. */

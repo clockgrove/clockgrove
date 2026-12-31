@@ -65,7 +65,7 @@ function configure(mode: string, withoutNeeds = false) {
       traits: read("archetypes/keeper.json").traits,
     });
     manifest.expectedSeedProjectionHash =
-      "73078b1e3189ce931b7373100c98692390684cbac10c2ae19859dc220a8bbe97";
+      "870b8a57a877379b8ea94c0540eb8666525cc29542dcd8e45a30c77853ab354f";
     const perception = read("policies/perception.json");
     perception.policy.modalities.push({ modality: "sound", range: 20000 });
     if (mode !== "unknown") perception.knownSounds = { [pilot]: [keeper] };

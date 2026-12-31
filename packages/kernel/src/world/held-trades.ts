@@ -89,7 +89,7 @@ export function tradeGoods(
     )
       return thing;
   } else if (
-    thing.needs !== undefined ||
+    thing.actor !== undefined ||
     thing.conversationMode !== undefined ||
     isFixture(policy, thing.objectId)
   )
@@ -114,7 +114,7 @@ export function carriedStore(
         !isAsh(state, thing.objectId) &&
         thing.resource?.kind === kind &&
         thing.individual === undefined &&
-        thing.needs === undefined &&
+        thing.actor === undefined &&
         !plants.has(thing.objectId) &&
         availableForExchange(thing) &&
         hasOnThem(state, who, thing),
@@ -420,7 +420,7 @@ export function tradeLost(
     for (let at: string | undefined = id; at !== undefined; ) {
       const thing: WorldEntity | undefined = thingIn(state, at);
       if (thing === undefined) return elsewhere(at);
-      if (thing.heldBy !== undefined || thing.needs !== undefined) return false;
+      if (thing.heldBy !== undefined || thing.actor !== undefined) return false;
       at = thing.containment?.containerId;
     }
     return false;

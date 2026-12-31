@@ -4,10 +4,10 @@ import { type Attempt, stopAtFirst, together } from "../faults.js";
 import { LIFECYCLE_MAX_ENTRIES } from "../lifecycle/lifecycle.js";
 import type { WorldEntity } from "../world.js";
 
-/** Comfort of one needs actor: derived from hunger, thirst and wetness, never stored independently. */
+/** Comfort of one resident: derived from declared meters, never stored independently. */
 export type Comfort = "comfortable" | "uncomfortable";
-export type ComfortCause = "hungry" | "thirsty" | "wet";
-export type WellbeingNeed = "hunger" | "thirst";
+export type ComfortCause = string;
+export type WellbeingNeed = string;
 export type HealthThreshold = "critical";
 export type HealthDirection = "entered" | "left";
 
@@ -18,15 +18,18 @@ export type HealthDirection = "entered" | "left";
 export interface WellbeingPolicy {
   readonly schemaVersion: 1;
   /** 0..10000 per decision interval. */
-  readonly thirstPerInterval: number;
+  readonly thirstPerInterval?: number;
+  /** Player relief in basis points per serving. Residents carry their own meter rates. */
+  readonly hungerReliefPerUnit?: number;
+  readonly thirstReliefPerUnit?: number;
   /** 0..10000 per decision interval while uncomfortable. */
   readonly healthLossPerInterval: number;
   /** 0..10000 per decision interval while comfortable. */
   readonly healthRecoveryPerInterval: number;
   /** 1..10000: hunger at or above this value is urgent. */
-  readonly urgentHunger: number;
+  readonly urgentHunger?: number;
   /** 1..10000: thirst at or above this value is urgent. */
-  readonly urgentThirst: number;
+  readonly urgentThirst?: number;
   /** 1..10000: health below this value is critical. */
   readonly criticalHealth: number;
 }
@@ -39,16 +42,14 @@ export interface WellbeingEntry {
     readonly next: number | null;
   };
   readonly objectId: ObjectId;
-  readonly thirst: number;
-  readonly thirstRemainder: bigint;
   readonly health: number;
   readonly healthRemainder: bigint;
   readonly comfort: Comfort;
-  /** Always equal to the actor's `needs.integratedAt` in a consistent state. */
+  /** Always equal to the actor's `actor.integratedAt` in a consistent state. */
   readonly integratedAt: SimTimeMs;
 }
 
-/** Present on `WorldState` exactly when the policy has a `wellbeing`; one entry per needs actor. */
+/** Present on `WorldState` exactly when the policy has a `wellbeing`; one entry per resident. */
 export interface WellbeingState {
   readonly entries: readonly WellbeingEntry[];
 }
@@ -60,8 +61,6 @@ export type WellbeingEventData =
         danger?: WellbeingEntry["danger"] | null;
         dangerWarning?: string;
         objectId: ObjectId;
-        thirst: number;
-        thirstRemainder: bigint;
         health: number;
         healthRemainder: bigint;
         integratedAt: SimTimeMs;
@@ -142,17 +141,24 @@ function basisPoints(value: unknown, path: string, minimum: number): number {
 /** Validates an untrusted wellbeing policy record; throws `WellbeingValidationError`. */
 export function validateWellbeingPolicy(
   value: unknown,
-  environment: EnvironmentPolicy | undefined,
+  _environment: EnvironmentPolicy | undefined,
   path = "policy.wellbeing",
 ): asserts value is WellbeingPolicy {
   together<void>((attempt) => {
-    const amounts = ["thirstPerInterval", "healthLossPerInterval", "healthRecoveryPerInterval"];
-    const thresholds = ["urgentHunger", "urgentThirst", "criticalHealth"];
+    const amounts = [
+      "healthLossPerInterval",
+      "healthRecoveryPerInterval",
+      ...("thirstPerInterval" in Object(value) ? ["thirstPerInterval"] : []),
+    ];
+    const thresholds = [
+      "criticalHealth",
+      ...["urgentHunger", "urgentThirst", "hungerReliefPerUnit", "thirstReliefPerUnit"].filter(
+        (k) => Object.hasOwn(Object(value), k),
+      ),
+    ];
     const root = exactObject(value, ["schemaVersion", ...amounts, ...thresholds], path, attempt);
     if (root.schemaVersion !== WELLBEING_POLICY_VERSION)
       attempt(() => fail(`${path}.schemaVersion`, "unsupported wellbeing schema version"));
-    if (environment === undefined)
-      attempt(() => fail(path, "wellbeing requires an environment record"));
     for (const key of amounts) attempt(() => basisPoints(root[key], `${path}.${key}`, 0));
     for (const key of thresholds) attempt(() => basisPoints(root[key], `${path}.${key}`, 1));
   });
@@ -189,8 +195,6 @@ export function validateWellbeingState(
       entry,
       [
         "objectId",
-        "thirst",
-        "thirstRemainder",
         "health",
         "healthRemainder",
         "comfort",
@@ -205,9 +209,8 @@ export function validateWellbeingState(
     if (previous !== undefined && !(previous < id))
       fail(`${at}.objectId`, "entries must be unique and in object id order");
     previous = id;
-    basisPoints(record.thirst, `${at}.thirst`, 0);
     basisPoints(record.health, `${at}.health`, 0);
-    for (const key of ["thirstRemainder", "healthRemainder"] as const) {
+    for (const key of ["healthRemainder"] as const) {
       const remainder = record[key];
       if (typeof remainder !== "bigint" || remainder < 0n || remainder >= MAX_SIM_TIME)
         fail(`${at}.${key}`, "expected a nonnegative bigint remainder");
@@ -239,14 +242,12 @@ const validEntries = new WeakSet<object>();
 
 /** The comfort and sorted causes in force for the given need values (the one derivation rule). */
 export function deriveComfort(
-  environment: Pick<EnvironmentPolicy, "discomfortThreshold">,
-  wellbeing: Pick<WellbeingPolicy, "urgentHunger" | "urgentThirst">,
-  values: Readonly<{ hunger: number; thirst: number; wetness: number }>,
+  needs: NonNullable<WorldEntity["actor"]>,
 ): Readonly<{ comfort: Comfort; causes: readonly ComfortCause[] }> {
-  const causes: ComfortCause[] = [];
-  if (values.hunger >= wellbeing.urgentHunger) causes.push("hungry");
-  if (values.thirst >= wellbeing.urgentThirst) causes.push("thirsty");
-  if (values.wetness >= environment.discomfortThreshold) causes.push("wet");
+  const causes = needs.meters
+    .filter((m) => m.value >= Math.min(m.urgent ?? Infinity, m.harm ?? Infinity))
+    .map((m) => m.name)
+    .sort();
   return Object.freeze({
     comfort: causes.length === 0 ? "comfortable" : "uncomfortable",
     causes: Object.freeze(causes),
@@ -266,8 +267,8 @@ type WellbeingStateHost = Readonly<{
 /**
  * Returns the offending canonical path when the wellbeing state record and the policy disagree, or
  * `undefined` when they agree. A policy without `wellbeing` requires a state without one, and vice
- * versa; entries are exactly one per needs actor in object id order, each integrated through the
- * actor's `needs.integratedAt` with the comfort the needs derive.
+ * versa; entries are exactly one per resident in object id order, each integrated through the
+ * actor's `actor.integratedAt` with the comfort the needs derive.
  */
 export function wellbeingDisagreement(
   policy: WellbeingPolicyHost,
@@ -277,23 +278,17 @@ export function wellbeingDisagreement(
   const record = state.wellbeing;
   if (declared === undefined) return record === undefined ? undefined : "state.wellbeing";
   if (record === undefined) return "state.wellbeing";
-  const environment = policy.environment;
-  const actors = state.entities.filter((entity) => entity.needs !== undefined);
+
+  const actors = state.entities.filter((entity) => entity.actor !== undefined);
   if (record.entries.length !== actors.length) return "state.wellbeing.entries";
   for (const [index, actor] of actors.entries()) {
     const entry = record.entries[index]!;
     const at = `state.wellbeing.entries[${index}]`;
-    const needs = actor.needs!;
+    const needs = actor.actor!;
     if (entry.objectId !== actor.objectId) return `${at}.objectId`;
     if (entry.integratedAt !== needs.integratedAt) return `${at}.integratedAt`;
-    if (entry.thirstRemainder >= policy.decisionIntervalMs) return `${at}.thirstRemainder`;
     if (entry.healthRemainder >= policy.decisionIntervalMs) return `${at}.healthRemainder`;
-    if (environment === undefined) return "state.wellbeing";
-    const derived = deriveComfort(environment, declared, {
-      hunger: needs.hunger,
-      thirst: entry.thirst,
-      wetness: needs.wetness,
-    });
+    const derived = deriveComfort(needs);
     if (entry.comfort !== derived.comfort) return `${at}.comfort`;
   }
   return undefined;

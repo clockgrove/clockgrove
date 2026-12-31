@@ -282,7 +282,7 @@ export async function placesSource({
     ),
     traits: [await write("beacon.needs", "traits/needs.json", read("traits/needs.json"))],
     components: [
-      ...["clockgrove.conversation-mode", "clockgrove.needs", "clockgrove.containment"],
+      ...["clockgrove.conversation-mode", "clockgrove.actor", "clockgrove.containment"],
       ...(stocked ? ["clockgrove.resource"] : []),
     ].map((type) => ({ type, version: 1 })),
     rules: [],

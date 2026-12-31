@@ -80,12 +80,12 @@ async function yard(mode: "fire" | "water" | "storm" | "hold") {
     1000n,
   )!;
   const sheltered = mode === "storm";
-  const entities = base.state.entities.map(({ needs, ...thing }, index) => ({
+  const entities = base.state.entities.map(({ actor: needs, ...thing }, index) => ({
     ...thing,
     ...(sheltered && thing.objectId === "post" && { shelter: { rainProtection: 10000 } }),
     ...(sheltered &&
       thing.objectId === "witness" && {
-        needs: needs!,
+        actor: needs!,
         locationId: "post" as ObjectId,
         selectedAction: { kind: "seek-shelter" as const, targetObjectId: "post" as ObjectId },
       }),
@@ -442,11 +442,14 @@ it("keeps residents dry until their shelter breaks in rain", async () => {
   const run = runChain(await yard("storm"), "storm", 10000n);
   const resident = findEntity(run.world.state.entities, "witness")!;
   expect(resident.locationId).toBeUndefined();
-  expect(resident.needs?.wetness).toBe(1500);
+  expect(resident.actor?.meters.find((m) => m.name === "wetness")?.value).toBe(1500);
   const atBreak = run.events.filter((e) => e.simulationTime === 9000n);
   expect(atBreak[0]).toMatchObject({
     type: "needs.changed",
-    payload: { objectId: "witness", wetness: 0 },
+    payload: {
+      objectId: "witness",
+      meters: expect.arrayContaining([expect.objectContaining({ name: "wetness", value: 0 })]),
+    },
   });
   expect(atBreak[1]?.type).toBe("elements.changed");
 });
@@ -472,7 +475,7 @@ it("allows shelter and choice cleanup while another object walks", async () => {
   const resident = findEntity(outcome.result.state.entities, "witness")!;
   expect(resident.locationId).toBeUndefined();
   expect(resident.selectedAction).toBeUndefined();
-  expect(resident.needs?.wetness).toBe(0);
+  expect(resident.actor?.meters.find((m) => m.name === "wetness")?.value).toBe(0);
 });
 
 it("quenches and wets another player's burning post but refuses an ordinary pour", async () => {

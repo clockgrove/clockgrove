@@ -313,7 +313,7 @@ it("uses a light’s flame for ignition, heat for warmth and water sensitivity f
   const start = createWorldState({
     ...base.state,
     elements,
-    entities: base.state.entities.map(({ needs, ...entity }) => ({
+    entities: base.state.entities.map(({ actor, ...entity }) => ({
       ...entity,
       containment: { kind: "object" as const, capacity: 1 },
       ...(entity.objectId !== loom && { heldBy: ada }),

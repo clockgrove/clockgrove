@@ -135,7 +135,7 @@ function tradeRefusal(
     return refuse("policy.trading", "trading");
   const trader = (id: string) => {
     const entity = state.entities.find((entry) => entry.objectId === id);
-    return entity?.needs !== undefined && stillThere(entity) && entity.movement?.status !== "active"
+    return entity?.actor !== undefined && stillThere(entity) && entity.movement?.status !== "active"
       ? entity
       : undefined;
   };
@@ -165,7 +165,7 @@ function tradeRefusal(
         return refuse("payload.toPersonaId", "actor");
     } else if (
       toActorId === p.actorId ||
-      counterpart?.needs === undefined ||
+      counterpart?.actor === undefined ||
       !stillThere(counterpart)
     )
       return refuse("payload.toActorId", "actor");
@@ -449,7 +449,7 @@ function entityOf(state: WorldState, objectId: string): WorldEntity | undefined 
 /** A living grower. One out walking can still be made an offer, and answers when it gets there. */
 function grower(state: WorldState, actorId: string): WorldEntity | undefined {
   const entity = entityOf(state, actorId);
-  return entity?.needs !== undefined && active(entity) ? entity : undefined;
+  return entity?.actor !== undefined && active(entity) ? entity : undefined;
 }
 
 function wholeNumber(value: number): boolean {

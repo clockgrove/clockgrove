@@ -14,8 +14,8 @@ export interface FixtureSource {
  * is a function of the pack id and version, so each version projects to a different hash.
  */
 export const EXPECTED_SEED_PROJECTION_HASHES: Record<string, string> = {
-  "1.0.0": "702644ad67a391da9aef59165338c00055e728eb5df8a644c99550fddf4a34e0",
-  "1.1.0": "687e7df865700eb7496128d8106e5628d8f8c46d14d3ca018801911ed22f10d7",
+  "1.0.0": "a0d19f9959d71e73d8f1fb9fc72e555197877974bb69b0e3ce15afc62b1c2238",
+  "1.1.0": "cf6ae0bccf180915ba4f7ff15cbba8467a4bcad50c09e8795e9d6e9bb956ef1b",
 };
 
 export async function sha256Hex(bytes: Uint8Array): Promise<string> {
@@ -85,15 +85,11 @@ export async function buildLampHallSource(options: FixtureOptions = {}): Promise
       version: 1,
       traits: [],
       components: {
-        "clockgrove.needs": {
-          type: "clockgrove.needs",
+        "clockgrove.actor": {
+          type: "clockgrove.actor",
           version: 1,
           state: {
-            hunger: 3000,
-            wetness: 0,
-            integratedAt: 0n,
-            hungerRemainder: 0n,
-            wetnessRemainder: 0n,
+            integratedAt:0n,meters:[{name:"hunger",value:3000,remainder:0n,perInterval:100,weight:5000,relief:"food",reliefPerUnit:1000,urgent:7000,harm:7000},{name:"wetness",value:0,remainder:0n,perInterval:100,rain:true,dryingPerInterval:100,weight:5000,relief:"shelter",harm:6000},],
           },
         },
       },
@@ -131,8 +127,6 @@ export async function buildLampHallSource(options: FixtureOptions = {}): Promise
         hungerPerInterval: 100,
         wetnessPerInterval: 100,
         dryingPerInterval: 100,
-        hungerWeight: 5000,
-        shelterWeight: 5000,
       },
     },
   };
@@ -142,7 +136,7 @@ export async function buildLampHallSource(options: FixtureOptions = {}): Promise
     version,
     engineCompatibility: ">=1.0.0 <2.0.0",
     dependencies: [],
-    components: [{ type: "clockgrove.needs", version: 1 }],
+    components: [{ type: "clockgrove.actor", version: 1 }],
     archetypes: [{ id: "lamp.keeper", version: 1, path: "archetypes/keeper.json" }],
     traits: [{ id: "lamp.needs", version: 1, path: "traits/needs.json" }],
     spaces: [

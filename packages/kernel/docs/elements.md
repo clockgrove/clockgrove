@@ -22,8 +22,8 @@ supply the world at that instant, including any change of weather there. The tra
 nothing at other times. After a successful step the caller records the deadline as the new
 integration time. A bounded continuation resumes from that time.
 
-Positive rain intensity wets exposed things. In dry weather the world's bright light band dries
-and warms them, unless the temperature band is cold or freezing. Cold takes heat down one step
+Positive rain intensity wets exposed things. In dry weather a phase with `drying: true` dries
+and warms them unless the segment sets `chills`. Cold takes heat down one step
 toward cold, freezing one step toward frozen. Rain can coincide with cold. A container or a
 covered place shields its contents from the sky. A clear or unspecified sky follows the world.
 Local rain wets even on bright days. Local sun dries and warms even in cold rain. Standing

@@ -45,11 +45,17 @@ export const MATERIAL_EVENT_TYPES = [
 
 export interface EnvironmentSpec {
   readonly dayLengthMs: number;
-  readonly phases: readonly (readonly [name: string, startMs: number, lightBand: string])[];
+  readonly phases: readonly (readonly [
+    name: string,
+    startMs: number,
+    lightBand: string,
+    drying?: boolean,
+  ])[];
   readonly segments: readonly (readonly [
     durationMs: number,
     rainIntensity: number,
     temperatureBand: string,
+    chills?: "cold" | "freezing",
   ])[];
   readonly wetThreshold: number;
   readonly discomfortThreshold: number;
@@ -139,21 +145,23 @@ export function environmentSample(spec: EnvironmentSpec): Loose {
     hungerPerInterval: spec.hungerPerInterval,
     wetnessPerInterval: spec.wetnessPerInterval,
     dryingPerInterval: spec.dryingPerInterval,
-    hungerWeight: 1000,
-    shelterWeight: 2500,
     environment: {
       schemaVersion: 1,
       dayLengthMs: String(spec.dayLengthMs),
-      phases: spec.phases.map(([name, startMs, lightBand]) => ({
+      phases: spec.phases.map(([name, startMs, lightBand, drying]) => ({
+        ...(drying !== undefined && { drying }),
         name,
         startMs: String(startMs),
         lightBand,
       })),
-      weatherSegments: spec.segments.map(([durationMs, rainIntensity, temperatureBand]) => ({
-        durationMs: String(durationMs),
-        rainIntensity,
-        temperatureBand,
-      })),
+      weatherSegments: spec.segments.map(
+        ([durationMs, rainIntensity, temperatureBand, chills]) => ({
+          ...(chills && { chills }),
+          durationMs: String(durationMs),
+          rainIntensity,
+          temperatureBand,
+        }),
+      ),
       wetThreshold: spec.wetThreshold,
       discomfortThreshold: spec.discomfortThreshold,
     },
@@ -175,12 +183,29 @@ export function environmentSample(spec: EnvironmentSpec): Loose {
       objectId,
       archetypeId: "reference.weather@1",
       pose,
-      needs: {
-        hunger: 3000,
-        wetness: 0,
+      actor: {
         integratedAt: "0",
-        hungerRemainder: "0",
-        wetnessRemainder: "0",
+        meters: [
+          {
+            name: "hunger",
+            value: 3000,
+            remainder: "0",
+            perInterval: spec.hungerPerInterval,
+            weight: 1000,
+            relief: "food",
+            reliefPerUnit: 500,
+          },
+          {
+            name: "wetness",
+            value: 0,
+            remainder: "0",
+            perInterval: spec.wetnessPerInterval,
+            weight: 2500,
+            relief: "shelter",
+            rain: true,
+            dryingPerInterval: spec.dryingPerInterval,
+          },
+        ],
       },
       spaceId: "zone",
       ...(protection === null ? {} : { locationId: `shelter-${protection}` }),
@@ -196,8 +221,12 @@ export interface EnvironmentWorld {
 }
 
 /** Builds a world whose environment record is the one its policy derives at time 0. */
-export async function environmentWorld(spec: EnvironmentSpec): Promise<EnvironmentWorld> {
+export async function environmentWorld(
+  spec: EnvironmentSpec,
+  environment?: Record<string, unknown>,
+): Promise<EnvironmentWorld> {
   const sample = environmentSample(spec);
+  if (environment) sample.pack.policy.environment = environment;
   const decoded = decodeWorldScenario(sample, await stateHash(sample));
   const policy = decoded.pack.policy.environment;
   if (policy === undefined) throw new Error("environment policy required");

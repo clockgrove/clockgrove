@@ -239,8 +239,6 @@ async function textSource(value: unknown) {
         hungerPerInterval: 100,
         wetnessPerInterval: 100,
         dryingPerInterval: 100,
-        hungerWeight: 5000,
-        shelterWeight: 5000,
         ...(policy.playerNeeds && briefWellbeing),
         ...(economy.kinds !== undefined && { amounts: { schemaVersion: 1, kinds: economy.kinds } }),
         ...(economy.shops !== undefined && { shops: economy.shops }),

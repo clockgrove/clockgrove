@@ -108,7 +108,7 @@ function give(act: PossessionAct, action: MobilityAction & { readonly kind: "giv
       !actor ||
       !local(actor) ||
       (!action.hold &&
-        (!(actor.needs || actor.conversationMode) ||
+        (!(actor.actor || actor.conversationMode) ||
           !policy.mobility?.acceptsGifts.includes(actor.objectId))) ||
       actor.containment?.containerId ||
       held.has(actor.objectId)

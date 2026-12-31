@@ -10,7 +10,7 @@ import {
 } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { type ElementWorld, elementRules } from "../src/elements.js";
-import { executeWorldKernel, LiveWorld } from "../src/index.js";
+import { decideVisitorWait, executeWorldKernel, LiveWorld } from "../src/index.js";
 import { actOnElements, advanceElements, initialWorldElements } from "../src/world/elements.js";
 import { environmentWorld, GOLDEN_SPEC, runChain } from "./environment.scenario.js";
 
@@ -24,9 +24,9 @@ it("world intervals wet, freeze, dry and spread while a hold and a pour act imme
       ["lamp", null],
       ["cup", null],
     ],
-    phases: [["day", 0, "bright"]],
+    phases: [["day", 0, "amber", true]],
     segments: [
-      [2000, 10000, "freezing"],
+      [2000, 10000, "frost", "freezing"],
       [3000, 0, "mild"],
       [19000, 10000, "mild"],
     ],
@@ -143,34 +143,91 @@ it("world intervals wet, freeze, dry and spread while a hold and a pour act imme
   expect(before.things.stick).toEqual({ wetness: "soaked", heat: "charred" });
 });
 
-it("journals the same exposure across bounded pauses and weather boundaries", async () => {
-  const base = await environmentWorld({
-    ...GOLDEN_SPEC,
-    actors: [["rag", null]],
-    phases: [["day", 0, "bright"]],
-    segments: [
-      [2000, 10000, "freezing"],
-      [22000, 0, "mild"],
-    ],
-  });
-  const { needs: _, ...rag } = base.state.entities[0]!;
+function withCloth(base: Awaited<ReturnType<typeof environmentWorld>>, damp = false) {
+  const { actor: _, ...rag } = base.state.entities[0]!;
   const elements = initialWorldElements(
     {
       entities: [{ id: "rag" }],
       elementClasses: [{ material: "linen", class: "cloth" }],
       facts: [
         { subject: "rag", fact: "material", value: "linen", status: "confirmed" },
+        ...(damp
+          ? [
+              { subject: "rag", fact: "wetness", value: "damp", status: "confirmed" },
+              { subject: "rag", fact: "heat", value: "warm", status: "confirmed" },
+            ]
+          : []),
         { subject: "zone", fact: "sky", value: "clear", status: "confirmed" },
       ],
     },
     0n,
     base.template.pack.pack.policy.decisionIntervalMs,
   )!;
-  const start = {
+  return {
     ...base,
     state: createWorldState({ ...base.state, entities: [rag], elements }),
     schedules: [],
   };
+}
+
+it("the city keeps a day and the village keeps weather, with effects independent of band names", async () => {
+  const spec = { ...GOLDEN_SPEC, actors: [["rag", null]] as const, initialRain: 0 };
+  const city = withCloth(
+    await environmentWorld(spec, {
+      schemaVersion: 1,
+      dayLengthMs: "4000",
+      phases: [
+        { name: "late", lightBand: "bright", startMs: "0" },
+        { name: "early", lightBand: "dim", startMs: "2000", morning: true, drying: true },
+      ],
+    }),
+    true,
+  );
+  const village = withCloth(
+    await environmentWorld(spec, {
+      schemaVersion: 1,
+      weatherSegments: [
+        { durationMs: "2000", temperatureBand: "cold" },
+        { durationMs: "2000", temperatureBand: "mild", chills: "cold" },
+      ],
+    }),
+    true,
+  );
+  const wait = (world: typeof city) =>
+    decideVisitorWait({}, world.template.pack.pack.policy.environment, 0n, { until: "morning" });
+  expect(wait(city)).toEqual({ ok: true, until: 2000n });
+  expect(wait(village)).toMatchObject({ ok: false, code: "no-day" });
+  const history = (world: typeof city) =>
+    runChain(world, "cycle", 2000n).events.flatMap((e): unknown[] =>
+      e.type === "elements.changed"
+        ? [e.payload.things.rag]
+        : e.type === "environment.phase-changed" || e.type === "weather.transitioned"
+          ? [e.type]
+          : [],
+    );
+  expect(history(city)).toEqual([
+    { wetness: "damp", heat: "warm" },
+    "environment.phase-changed",
+    { wetness: "dry", heat: "warm" },
+  ]);
+  expect(history(village)).toEqual([
+    { wetness: "damp", heat: "warm" },
+    "weather.transitioned",
+    { wetness: "damp", heat: "cold" },
+  ]);
+});
+
+it("journals the same exposure across bounded pauses and weather boundaries", async () => {
+  const base = await environmentWorld({
+    ...GOLDEN_SPEC,
+    actors: [["rag", null]],
+    phases: [["day", 0, "amber", true]],
+    segments: [
+      [2000, 10000, "frost", "freezing"],
+      [22000, 0, "cold"],
+    ],
+  });
+  const start = withCloth(base);
   const full = runChain(start, "elements", 4000n);
   const { input } = full.calls[0]!;
   const live = LiveWorld.from(start.state);
@@ -245,7 +302,7 @@ it("checks the current owner's permission again before spread and burnout", asyn
       ...base.state,
       elements,
       visitors,
-      entities: base.state.entities.map(({ needs: _, ...thing }) => ({
+      entities: base.state.entities.map(({ actor: _, ...thing }) => ({
         ...thing,
         heldBy: carrier,
         ...(thing.objectId === "stick" && {
@@ -293,13 +350,13 @@ it("leaves unclassified materials unchanged through cold rain, sun and fire", as
       ["pot", null],
       ["lamp", null],
     ],
-    phases: [["day", 0, "bright"]],
+    phases: [["day", 0, "amber", true]],
     segments: [
-      [2000, 10000, "freezing"],
-      [22000, 0, "mild"],
+      [2000, 10000, "frost", "freezing"],
+      [22000, 0, "cold"],
     ],
   });
-  const entities = base.state.entities.map(({ needs: _, ...thing }) => thing);
+  const entities = base.state.entities.map(({ actor: _, ...thing }) => thing);
   const elements = initialWorldElements(
     {
       entities: entities.map(({ objectId }) => ({ id: objectId })),

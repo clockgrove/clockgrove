@@ -209,7 +209,7 @@ const CHECKS = [
       // (needs/wellbeing per actor, one per plant/water holder, and time.advanced). Since unchanged
       // decisions journal nothing, the final groups can be most of a short run's events.
       const { entities, wellbeing, ecology } = aggregate.finalState;
-      const actors = entities.filter((entity) => entity.needs !== undefined).length;
+      const actors = entities.filter((entity) => entity.actor !== undefined).length;
       const finalGroup =
         actors * (wellbeing ? 2 : 1) +
         (ecology?.plants.length ?? 0) +

@@ -242,7 +242,7 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
       ],
     );
     source.manifest.expectedSeedProjectionHash =
-      "82fc026a0d5688e404ef3a370e3b92ff1960a01ed08a62d0f72f1d2e9b56075f";
+      "24f7ee575d39afb5305e6dafdd6c75e3011f4e72c3bbe672b7da8bdb9cc8d772";
     source.manifest.randomStreams.push({
       ...source.manifest.randomStreams[0],
       name: "clash",
@@ -262,7 +262,7 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
   } else if (variant === "amounts") {
     await comeInAmounts(source, { "axe-01": ["log", 20], hammer: ["coin", 12] });
     source.manifest.expectedSeedProjectionHash =
-      "fc7b2bb7c4dfe00792be39bb7b1e21ee478078edf229c688ce22452b318ae9c7";
+      "5f4769a93c85ca97cf6c287ba9f305b41202ee40f8138f857645b39439950aa2";
   } else if (variant?.startsWith("places")) {
     // The tower is a place of its own; the hall and the gallery are one.
     const path = "policies/behavior.json";

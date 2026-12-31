@@ -89,14 +89,34 @@ async function confrontationWorld(nonOrigin = false) {
     actor.overrides.push(
       entry.id === "brief.actor-1"
         ? {
-            type: "clockgrove.needs",
+            type: "clockgrove.actor",
             version: 1,
             state: {
-              hunger: 1000,
-              wetness: 0,
               integratedAt: 0n,
-              hungerRemainder: 0n,
-              wetnessRemainder: 0n,
+              meters: [
+                {
+                  name: "hunger",
+                  value: 1000,
+                  remainder: 0n,
+                  perInterval: 0,
+                  weight: 10000,
+                  relief: "food",
+                  reliefPerUnit: 1000,
+                  urgent: 7000,
+                  harm: 7000,
+                },
+                {
+                  name: "wetness",
+                  value: 0,
+                  remainder: 0n,
+                  perInterval: 100,
+                  rain: true,
+                  dryingPerInterval: 100,
+                  weight: 5000,
+                  relief: "shelter",
+                  harm: 6000,
+                },
+              ],
             },
           }
         : { type: "clockgrove.resource", version: 1, state: { kind: "food", quantity: 1 } },
@@ -112,9 +132,9 @@ async function confrontationWorld(nonOrigin = false) {
   }
   const behavior = source.manifest.policies.find((e) => e.id === "brief.behavior")!;
   const document = decodeResource(source.resources[behavior.path]!, behavior.path) as {
-    policy: WorldBehaviorPolicy & { hungerWeight: number };
+    policy: WorldBehaviorPolicy;
   };
-  document.policy.hungerWeight = 10000;
+
   source.resources[behavior.path] = encodeResource(document);
   behavior.sha256 = await ports.sha256(source.resources[behavior.path]!);
   const preview = await previewSeedProjection(source, ports);
@@ -177,7 +197,7 @@ it("records both encounter outcomes in resident memory, replays placement, and c
       ["brief.player", outcome === "win" ? [0n, 0n] : [10n, 0n]],
     ]);
     expect(
-      after.state.entities.filter((e) => e.needs).map((e) => [e.objectId, e.locationId]),
+      after.state.entities.filter((e) => e.actor).map((e) => [e.objectId, e.locationId]),
     ).toEqual([
       ["brief.actor-1", outcome === "win" ? "brief.landmark-2" : "brief.landmark-1"],
       ["brief.player", outcome === "win" ? "brief.landmark-1" : "brief.landmark-2"],
@@ -188,7 +208,9 @@ it("records both encounter outcomes in resident memory, replays placement, and c
     expect((await host.snapshot()).state).toEqual(after.state);
     await host.step({ kind: "advance", key: "later", to: 60000n, mode: "fast-forward" });
     expect(
-      (await host.snapshot()).state.entities.filter((e) => e.needs).map((e) => e.needs!.wetness),
+      (await host.snapshot()).state.entities
+        .filter((e) => e.actor)
+        .map((e) => e.actor!.meters.find((m) => m.rain)?.value ?? 0),
     ).toEqual([0, 0]);
     const run = await host.finish();
     if (!Array.isArray(run.events)) throw new Error("Encounter event records required");
@@ -198,12 +220,12 @@ it("records both encounter outcomes in resident memory, replays placement, and c
       {
         ...beforeResolve.state,
         entities: beforeResolve.state.entities.map((e) =>
-          e.needs ? { ...e, locationId: "brief.landmark-3" as typeof e.objectId } : e,
+          e.actor ? { ...e, locationId: "brief.landmark-3" as typeof e.objectId } : e,
         ),
       },
       resolved,
     );
-    expect(retained.entities.filter((e) => e.needs).map((e) => e.locationId)).toEqual(
+    expect(retained.entities.filter((e) => e.actor).map((e) => e.locationId)).toEqual(
       outcome === "win"
         ? ["brief.landmark-2", "brief.landmark-3"]
         : ["brief.landmark-3", "brief.landmark-2"],

@@ -202,7 +202,7 @@ it("undeclared ways keep the ordinary crossing and journal", async () => {
       {
         spaceId: "beacon.hall",
         name: "Lighthouse hall",
-        light: "daylight",
+        light: "ambient",
         exits: [
           { name: "north", to: "beacon.gallery" },
           { name: "east", to: "beacon.store" },
@@ -211,7 +211,7 @@ it("undeclared ways keep the ordinary crossing and journal", async () => {
       {
         spaceId: "beacon.gallery",
         name: "Chart gallery",
-        light: "daylight",
+        light: "ambient",
         exits: [
           { name: "south", to: "beacon.hall" },
           { name: "up", to: "beacon.tower" },

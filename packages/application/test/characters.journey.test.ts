@@ -132,12 +132,28 @@ const thing = (objectId: string, more: object = {}) => ({
   containment: { kind: "object", capacity: 1 },
   ...more,
 });
-const needs = {
-  hunger: 5000,
-  wetness: 0,
+const actor = {
   integratedAt: 100n,
-  hungerRemainder: 0n,
-  wetnessRemainder: 0n,
+  meters: [
+    {
+      name: "hunger",
+      value: 5000,
+      remainder: 0n,
+      perInterval: 0,
+      weight: 0,
+      relief: "food",
+      reliefPerUnit: 3000,
+    },
+    {
+      name: "wetness",
+      value: 0,
+      remainder: 0n,
+      perInterval: 0,
+      weight: 0,
+      rain: true,
+      relief: "shelter",
+    },
+  ],
 };
 const world = createWorldState({
   schemaVersion: 1,
@@ -151,7 +167,7 @@ const world = createWorldState({
   spatialFrames: spaceDefinitions.map(frame),
   entities: [
     ...[...HELD, "lamp"].map((id) => thing(id)),
-    thing("dog", { needs, useCondition: { mark: 2, damageEventId: "bite" } }),
+    thing("dog", { actor, useCondition: { mark: 2, damageEventId: "bite" } }),
     thing("keeper", { conversationMode: "cognitive" }),
   ].sort((a, b) => (a.objectId < b.objectId ? -1 : 1)),
   visitors: [
@@ -176,8 +192,6 @@ const behavior = {
   hungerPerInterval: 0,
   wetnessPerInterval: 0,
   dryingPerInterval: 0,
-  hungerWeight: 0,
-  shelterWeight: 0,
 };
 
 const pack = {
@@ -373,7 +387,7 @@ it("shows, feeds, leads and bandages by the thing's facts and the body's", async
   expect((await tend("show", "stone", "keeper")).refusal).toBeUndefined();
 
   const fed = await tend("feed", "ham", "dog");
-  expect(fed.of("dog")?.needs?.hunger).toBe(2000);
+  expect(fed.of("dog")?.actor?.meters.find((m) => m.name === "hunger")?.value).toBe(2000);
   expect(fed.of("ham")?.useCondition).toMatchObject({ consumed: true });
   expect((await tend("feed", "bread", "dog")).refusal).toEqual([
     "declined",
@@ -409,7 +423,7 @@ it("asks a character for an act it does, declines or does later, and is told whi
   expect((await ask({ kind: "drop", objectId: "lamp" })).refusal?.[0]).toBe("declined");
   expect((await ask({ kind: "go", exit: "north" }, "dog")).refusal?.[0]).toBe("declined");
 
-  const resting = with_("keeper", { needs, selectedAction: { kind: "rest" } });
+  const resting = with_("keeper", { actor, selectedAction: { kind: "rest" } });
   const later = await ask({ kind: "go", exit: "north" }, "keeper", resting);
   expect(later.answer).toMatchObject({
     outcome: "later",
@@ -641,7 +655,10 @@ it("uses food or a bandage up only where the pack lets it be consumed", async ()
 });
 
 /** The hall in the rain for four seconds, with a hut the keeper and the dog shelter in. */
-const RAIN = { ...behavior, wetnessPerInterval: 100 };
+const inRain = {
+  ...actor,
+  meters: actor.meters.map((m) => (m.rain ? { ...m, perInterval: 100 } : m)),
+};
 const sheltered = (keeper: object, dog: object) =>
   createWorldState({
     ...world,
@@ -650,9 +667,9 @@ const sheltered = (keeper: object, dog: object) =>
     entities: [
       ...world.entities.map((e) =>
         e.objectId === "keeper"
-          ? { ...e, needs, locationId: "hut", ...keeper }
+          ? { ...e, actor: inRain, locationId: "hut", ...keeper }
           : e.objectId === "dog"
-            ? { ...e, locationId: "hut", ...dog }
+            ? { ...e, actor: inRain, locationId: "hut", ...dog }
             : e,
       ),
       thing("hut", { shelter: { rainProtection: 10_000, purposes: ["refuge"] } }),
@@ -661,9 +678,12 @@ const sheltered = (keeper: object, dog: object) =>
 
 it("settles whoever crosses under the shelter they leave, asked or led", async () => {
   const north = { exit: "north" };
-  const rules = { rules: RAIN };
+  const rules = { rules: behavior };
   const state = sheltered({}, { useCondition: { lead: "rope" } });
-  const dry = { wetness: 0, integratedAt: 4100n };
+  const dry = {
+    meters: expect.arrayContaining([expect.objectContaining({ name: "wetness", value: 0 })]),
+    integratedAt: 4100n,
+  };
   const asked = await live(
     "visitor.ask",
     { characterId: "keeper", action: { kind: "go", ...north } },
@@ -671,9 +691,9 @@ it("settles whoever crosses under the shelter they leave, asked or led", async (
     HELD,
     rules,
   );
-  expect(asked.of("keeper")).toMatchObject({ spaceId: "yard", needs: dry });
+  expect(asked.of("keeper")).toMatchObject({ spaceId: "yard", actor: dry });
   const moved = await live("visitor.move", north, state, ["rope"], rules);
-  expect(moved.of("dog")).toMatchObject({ spaceId: "yard", needs: dry });
+  expect(moved.of("dog")).toMatchObject({ spaceId: "yard", actor: dry });
 });
 
 /** The world's own schedules, with nobody choosing anew before a promise falls due. */
@@ -716,7 +736,7 @@ it("tracks the promised exit when two ways lead to the yard", async () => {
   const promised = await live(
     "visitor.ask",
     { characterId: "keeper", action: { kind: "go", exit: "east" } },
-    with_("keeper", { needs, selectedAction: { kind: "rest" } }),
+    with_("keeper", { actor, selectedAction: { kind: "rest" } }),
     [],
     rules,
   );
@@ -745,7 +765,7 @@ it("takes what is inside a character along, now or later, and a dog only while i
 
   // The keeper has the dog on the rope, and the dog has the stone.
   const holds = { rope: "keeper", stone: "dog" };
-  const resting = { needs, selectedAction: { kind: "rest" } };
+  const resting = { actor, selectedAction: { kind: "rest" } };
   const promised = await live(
     "visitor.ask",
     { characterId: "keeper", action: { kind: "go", exit: "north" } },
@@ -772,7 +792,7 @@ it("takes what is inside a character along, now or later, and a dog only while i
   const going = (choice: object) => (state: WorldState) =>
     createWorldState({
       ...state,
-      entities: [...state.entities, thing("watcher", { needs, selectedAction: choice })],
+      entities: [...state.entities, thing("watcher", { actor, selectedAction: choice })],
     } as never);
   const seeks = { kind: "look-for", thingId: "ham", beliefRef: "belief:1" };
   const emptyHanded = await live(
@@ -810,7 +830,7 @@ it("breaks a promise that would take what nobody judged, or leave what holds its
   ];
   const map = { ...policy, mobility: { ...policy.mobility, archetypes: kinds } };
   const holds = { rope: "keeper" };
-  const resting = { needs, selectedAction: { kind: "rest" } };
+  const resting = { actor, selectedAction: { kind: "rest" } };
   const promised = (stone: object, map: object) =>
     live(
       "visitor.ask",
@@ -1183,7 +1203,7 @@ it("feeds, gives and asks for what comes in amounts by whole units, and a no div
   // One of three is eaten, and the rest are whole.
   const feed = { toolId: "ham", targetId: "dog", use: "feed" };
   const fed = await act("visitor.use", feed);
-  expect(fed.of("dog")?.needs?.hunger).toBe(2000);
+  expect(fed.of("dog")?.actor?.meters.find((m) => m.name === "hunger")?.value).toBe(2000);
   expect(fed.of("ham")?.resource).toEqual({ kind: "ham", quantity: 2, ...settings });
   expect(fed.of("ham")?.useCondition).toBeUndefined();
   const refilled = await act(
@@ -1209,7 +1229,7 @@ it("feeds, gives and asks for what comes in amounts by whole units, and a no div
   expect(divided.refusal).toBeUndefined();
   const part = divided.state.entities.find(({ made }) => made)!.objectId;
   const last = await act("visitor.use", { ...feed, toolId: part }, divided.state, ["ham", part]);
-  expect(last.of("dog")?.needs?.hunger).toBe(2000);
+  expect(last.of("dog")?.actor?.meters.find((m) => m.name === "hunger")?.value).toBe(2000);
   // The last one is gone from the count, so nothing is left to eat again.
   expect(last.of(part)).toMatchObject({
     resource: { kind: "ham", quantity: 0 },

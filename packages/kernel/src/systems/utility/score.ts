@@ -30,6 +30,7 @@ import { planMovement } from "../../spatial/movement.js";
 import type { WorldKernelInput } from "../../world/input.js";
 import { harmsAnother, withheldFromCharacter } from "../../world/ownership.js";
 import { beliefActCandidates } from "./belief-acts.js";
+import { reliefDemand } from "./demand.js";
 import { utilityPolicyVersion } from "./registry.js";
 import { type WorkOption, workOptions, workRest } from "./work.js";
 
@@ -471,22 +472,19 @@ function scoreTicket(
   const utility = policy.utility;
   const wellbeing = policy.wellbeing;
   const environment = policy.environment;
-  if (utility === undefined || wellbeing === undefined || environment === undefined)
-    throw new RangeError("utility scoring needs utility, wellbeing and environment policies");
-  const needs = actor.needs;
+  if (utility === undefined || wellbeing === undefined)
+    throw new RangeError("utility scoring needs utility and wellbeing policies");
+  const needs = actor.actor;
   const entry = state.wellbeing?.entries.find((candidate) => candidate.objectId === actor.objectId);
   if (needs === undefined || entry === undefined)
     throw new RangeError("utility actor has no needs or wellbeing");
-  const hunger = BigInt(needs.hunger);
-  const thirst = BigInt(entry.thirst);
-  const wetness = BigInt(needs.wetness);
   const rain = BigInt(state.weather.rainIntensity);
+  const { food, water, shelter, rest } = reliefDemand(needs, rain);
+  const hunger = food.level;
+  const thirst = water.level;
+  const wetness = shelter.level;
   const health = BigInt(entry.health);
-  const comfort = deriveComfort(environment, wellbeing, {
-    hunger: needs.hunger,
-    thirst: entry.thirst,
-    wetness: needs.wetness,
-  }).comfort;
+  const comfort = deriveComfort(needs).comfort;
   const uncomfortable = comfort === "uncomfortable" ? 10000n : 0n;
   const urgency = comfort === "comfortable" ? 10000n : 20000n - health;
   const base = { hunger, thirst, wetness, rain, health, uncomfortable, U: urgency };
@@ -532,6 +530,18 @@ function scoreTicket(
       score: 0n,
     }),
   ];
+  const restNeeded =
+    rest.weighted > 0n &&
+    (comfort !== "comfortable" ||
+      !utility.repertoire?.routines.some((routine) => routine.kind === "rest"));
+  if (restNeeded)
+    candidates.push(
+      Object.freeze({
+        action: Object.freeze({ kind: "rest" as const }),
+        features: Object.freeze({ ...base, taskNeed: rest.level }),
+        score: (rest.weighted * urgency) / 10000n,
+      }),
+    );
   const work = workResident(policy, actor.objectId) && utility.work;
   const dry = wetness < shelterReflexThreshold(environment);
   // A comfortable resident has no need to seek; an uncomfortable one looks only at what it knows.
@@ -542,9 +552,11 @@ function scoreTicket(
   const targets = state.entities.filter(
     (entity) =>
       entity.objectId !== actor.objectId &&
-      (isActiveFood(entity) ||
-        isActiveWater(entity) ||
-        (entityIsActive(entity) && entity.shelter !== undefined)) &&
+      (isActiveFood(entity)
+        ? food.present
+        : isActiveWater(entity)
+          ? water.present
+          : shelter.present && entityIsActive(entity) && entity.shelter !== undefined) &&
       known(entity),
   );
   const byTarget = new Map<string, WorldEntity>();
@@ -594,7 +606,7 @@ function scoreTicket(
     const judgement = unseenFood ? judgeUnseen(effective, contradicted) : undefined;
     if (judgement !== undefined && assumedFreshness !== undefined) {
       features.freshness = BigInt(assumedFreshness);
-      need = (hunger * BigInt(policy.hungerWeight) * features.freshness) / 10000n;
+      need = (food.weighted * features.freshness) / 10000n;
     } else if (kind === "seek-food") {
       const perishable = policy.ecology?.perishables.find(
         (holder) => holder.objectId === target.objectId,
@@ -617,18 +629,18 @@ function scoreTicket(
               ) ?? 0,
             );
       features.freshness = freshness;
-      need = (hunger * BigInt(policy.hungerWeight) * freshness) / 10000n;
+      need = (food.weighted * freshness) / 10000n;
     } else if (kind === "seek-water") {
-      need = thirst * BigInt(utility.thirstWeight);
+      need = water.weighted;
     } else {
       const protection = BigInt(target.shelter?.rainProtection ?? 0);
       features.protection = protection;
-      need = ((wetness + rain) * protection * BigInt(policy.shelterWeight)) / 10000n;
+      need = (shelter.weighted * protection) / 10000n;
     }
     let expectationTerm = expectation * BigInt(utility.expectationWeight);
     if (utility.scaleExpectationByNeed) {
       const demand =
-        kind === "seek-food" ? hunger : kind === "seek-water" ? thirst : wetness + rain;
+        kind === "seek-food" ? hunger : kind === "seek-water" ? thirst : shelter.demand;
       if (demand < 10000n) expectationTerm = (expectationTerm * demand) / 10000n;
     }
     const score =
@@ -735,7 +747,7 @@ function scoreTicket(
           target.objectId === actor.objectId ||
           !entityIsActive(target) ||
           target.movement?.status === "active" ||
-          target.needs !== undefined ||
+          target.actor !== undefined ||
           !sameFrameAs(target, actor, position)
         )
           return false;
@@ -776,12 +788,13 @@ function scoreTicket(
     const places = ordered.filter(
       (target) =>
         target.shelter === undefined &&
-        target.needs === undefined &&
+        target.actor === undefined &&
         !sameCoordinates(position, target.pose.coordinates),
     );
     const authored: { candidate: RoutineCandidate; weight: bigint; duration: bigint }[] = [];
     for (const routine of repertoire.routines) {
       let target: WorldEntity | undefined;
+      if (routine.kind === "rest" && restNeeded) continue;
       if (routine.kind === "return-den") {
         if (den === undefined) continue;
         if (
@@ -1056,7 +1069,7 @@ function scoreTicket(
         if (
           !target ||
           !entityIsActive(target) ||
-          target.needs !== undefined ||
+          target.actor !== undefined ||
           target.shelter !== undefined ||
           !sameFrameAs(target, actor, position)
         )

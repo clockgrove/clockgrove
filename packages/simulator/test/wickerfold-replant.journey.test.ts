@@ -476,6 +476,6 @@ it("replays a month of replanting and refilling", async () => {
   // The run replays its own journal; the committed hash, from an earlier run, pins the state.
   expect(run.replay.matches).toBe(true);
   expect(run.finalStateHash).toBe(
-    "fdf623e651a97a549ba79fa1dfb8cf288b17c0128ce99c00fc918bfa92b9c6ed",
+    "fb938c9ea3e9d02cf90bfebab6ccb703593ef3489a039dfd6178b7e1feb59fe8",
   );
 });

@@ -514,6 +514,12 @@ function entityMap(state: Record<string, unknown>): Map<string, Record<string, u
 function quantityOf(entity: Record<string, unknown>, quantity: string): bigint | undefined {
   if (quantity === "thing.burning") return entity["burning"] === true ? 1n : 0n;
   if (quantity === "thing.held") return entity["heldBy"] === undefined ? 0n : 1n;
+  if (quantity.startsWith("needs.")) {
+    const actor = entity["actor"];
+    if (!isRecord(actor) || !Array.isArray(actor.meters)) return undefined;
+    const meter = actor.meters.find((m) => isRecord(m) && m.name === quantity.slice(6));
+    return meter && normalizeInteger(meter.value);
+  }
   const [component, field] = quantity.split(".") as [string, string];
   const holder = entity[component];
   if (!isRecord(holder)) return undefined;

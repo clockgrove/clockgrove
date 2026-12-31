@@ -474,11 +474,11 @@ export function validateAmounts(
       const { phases = [], temperatures = [] } = command.payload.when;
       const { environment } = policy;
       if (unread.has("environment")) return;
-      if (phases.some((phase) => !environment?.phases.some((entry) => entry.name === phase)))
+      if (phases.some((phase) => !environment?.phases?.some((entry) => entry.name === phase)))
         refuse(`${path}.when.phases`, "must name phases of the environment");
       if (
         temperatures.some(
-          (band) => !environment?.weatherSegments.some((entry) => entry.temperatureBand === band),
+          (band) => !environment?.weatherSegments?.some((entry) => entry.temperatureBand === band),
         )
       )
         refuse(`${path}.when.temperatures`, "must name temperatures of the environment's weather");

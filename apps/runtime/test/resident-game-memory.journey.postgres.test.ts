@@ -22,7 +22,7 @@ it("plays from a remembered whisper and sees another whisper without its words",
       async (source) => {
         const path = "actors/pilot.json";
         source.manifest.expectedSeedProjectionHash =
-          "676d11ee54744f033e93ada153f79b61b0e64bedb27a9485cd5e445eeed7d634";
+          "2a9da15d917983ff2a515abade9ad7338bd603ae66976d44ecb990a12b5a8872";
         const pilot = decodeResource(source.resources[path]!, path) as Json;
         pilot.placement.space.id = "beacon.hall";
         source.resources[path] = encodeResource(pilot);

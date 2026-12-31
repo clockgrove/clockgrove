@@ -54,6 +54,7 @@ import {
   type WellbeingSpec,
   type WellbeingValues,
   wellbeingSample,
+  withMeter,
 } from "./wellbeing.scenario.js";
 
 // biome-ignore lint: deliberately loose, hostile inputs are built from plain data
@@ -235,20 +236,22 @@ export function utilitySample(spec: UtilitySpec): Loose {
     schemaVersion: 1,
     scorer: "clockgrove.routine-utility",
     scorerVersion: 1,
-    thirstWeight: u.thirstWeight,
     expectationWeight: u.expectationWeight,
     travelWeight: u.travelWeight,
     unitsPerSecond: String(u.unitsPerSecond),
     perceptionRange: String(u.perceptionRange),
     biteQuantity: u.biteQuantity,
-    hungerReliefPerUnit: u.hungerReliefPerUnit,
-    thirstReliefPerUnit: u.thirstReliefPerUnit,
   };
   if (spec.ambiguity !== undefined) sample.pack.policy.utility.ambiguity = spec.ambiguity;
   const actors = sample.initialState.entities as Loose[];
   actors.forEach((actor, index) => {
     const start = spec.starts?.[index] ?? [0, 0];
     actor.pose = POSE(start[0], start[1]);
+    if (!actor.actor) return;
+    const [food, water] = actor.actor.meters;
+    food.reliefPerUnit = u.hungerReliefPerUnit;
+    water.reliefPerUnit = u.thirstReliefPerUnit;
+    water.weight = u.thirstWeight;
     const located = spec.located?.[index];
     if (located !== undefined && located !== null) actor.locationId = located;
   });
@@ -488,16 +491,15 @@ export function assertDecisionsOrder(events: readonly WorldSemanticEvent[], what
   }
 }
 
-export function recomputeScore(candidate: Loose, policy: Loose): bigint {
+export function recomputeScore(candidate: Loose, policy: Loose, waterWeight: number): bigint {
   const f = candidate.features as Record<string, bigint>;
   const kind = candidate.action.kind as string;
   if (kind === "stay") return 0n;
   const u = policy.utility as Loose;
   let need: bigint;
-  if (kind === "seek-food")
-    need = (f.hunger! * BigInt(policy.hungerWeight) * f.freshness!) / 10000n;
-  else if (kind === "seek-water") need = f.thirst! * BigInt(u.thirstWeight);
-  else need = ((f.wetness! + f.rain!) * f.protection! * BigInt(policy.shelterWeight)) / 10000n;
+  if (kind === "seek-food") need = (f.hunger! * 1000n * f.freshness!) / 10000n;
+  else if (kind === "seek-water") need = f.thirst! * BigInt(waterWeight);
+  else need = ((f.wetness! + f.rain!) * f.protection! * 2500n) / 10000n;
   return (
     (need * f.U!) / 10000n +
     f.expectation! * BigInt(u.expectationWeight) -
@@ -643,7 +645,16 @@ export function assertTrace(
   }
   const refs: string[] = [];
   for (const candidate of candidates) {
-    if (candidate.score !== recomputeScore(candidate, policy))
+    if (
+      candidate.score !==
+      recomputeScore(
+        candidate,
+        policy,
+        facts!.state.entities
+          .find((e) => e.objectId === trace.objectId)!
+          .actor!.meters.find((m) => m.relief === "water")!.weight!,
+      )
+    )
       fail(`${what}: score does not recompute`, candidate);
     const f = candidate.features as Record<string, bigint>;
     const expected = f.uncomfortable === 0n ? 10000n : 20000n - f.health!;
@@ -806,8 +817,7 @@ export function checkDecisionRun(
         const next = all[index + 1];
         const actorId = next === undefined ? undefined : String(payloadOf(next).objectId);
         const actor = live.entities.find((entity) => entity.objectId === actorId);
-        const entry = live.wellbeing?.entries.find((item) => item.objectId === actorId);
-        const value = payloadOf(event).kind === "food" ? actor?.needs?.hunger : entry?.thirst;
+        const value = actor?.actor?.meters.find((m) => m.relief === payloadOf(event).kind)?.value;
         if (value !== undefined) priorNeed.set(index, value);
       }
       live = reduceWorldEvent(live, event);
@@ -945,9 +955,9 @@ export function checkDecisionRun(
         fail(`${label}: relief follows consumption`, { payload, relieved });
       // Exact relief: max(0, prior - quantity x reliefPerUnit), prior taken from the reduced state.
       const prior = priorNeed.get(index);
-      const perUnit = (policy.utility as Loose)[
-        payload.kind === "food" ? "hungerReliefPerUnit" : "thirstReliefPerUnit"
-      ] as number;
+      const perUnit = start.state.entities
+        .find((e) => e.objectId === relieved.objectId)!
+        .actor!.meters.find((m) => m.relief === payload.kind)!.reliefPerUnit!;
       if (prior === undefined) fail(`${label}: no prior need for the consumption`, payload);
       const wanted = Math.max(0, prior - payload.quantity * perUnit);
       if (relieved.value !== wanted)
@@ -965,7 +975,7 @@ export function checkDecisionRun(
   // Shelter location follows the last location change.
   const relocations = only(run.events, "location.changed");
   for (const entity of run.world.state.entities) {
-    if (entity.needs === undefined) continue;
+    if (entity.actor === undefined) continue;
     const last = relocations.filter((item) => payloadOf(item).objectId === entity.objectId).at(-1);
     const initial =
       start.state.entities.find((item) => item.objectId === entity.objectId)?.locationId ?? null;
@@ -1572,7 +1582,7 @@ export function decisionsRefusalInputs(base: WorldKernelInput): RefusalCase[] {
         (({ wellbeing: _w, ...rest }) => rest)(base.pack.pack.policy as Loose),
       ),
     },
-    policy("thirst-weight-out-of-range", set("thirstWeight", 10001)),
+    { name: "thirst-weight-out-of-range", input: withMeter(base, 1, set("weight", 10001)) },
     policy("expectation-weight-negative", set("expectationWeight", -1)),
     policy("travel-weight-non-integer", set("travelWeight", 1.5)),
     policy("speed-zero", set("unitsPerSecond", 0n)),
@@ -1581,10 +1591,10 @@ export function decisionsRefusalInputs(base: WorldKernelInput): RefusalCase[] {
     policy("range-wrong-type", set("perceptionRange", 3000)),
     policy("bite-zero", set("biteQuantity", 0)),
     policy("bite-non-integer", set("biteQuantity", 1.5)),
-    policy("hunger-relief-zero", set("hungerReliefPerUnit", 0)),
-    policy("hunger-relief-out-of-range", set("hungerReliefPerUnit", 10001)),
-    policy("thirst-relief-zero", set("thirstReliefPerUnit", 0)),
-    policy("thirst-relief-out-of-range", set("thirstReliefPerUnit", 10001)),
+    { name: "hunger-relief-zero", input: withMeter(base, 0, set("reliefPerUnit", 0)) },
+    { name: "hunger-relief-out-of-range", input: withMeter(base, 0, set("reliefPerUnit", 10001)) },
+    { name: "thirst-relief-zero", input: withMeter(base, 1, set("reliefPerUnit", 0)) },
+    { name: "thirst-relief-out-of-range", input: withMeter(base, 1, set("reliefPerUnit", 10001)) },
     policy("ambiguity-null", set("ambiguity", null)),
     policy("ambiguity-unknown-version", set("ambiguity", ambiguity(3, [MARGIN]))),
     policy("ambiguity-version-1", set("ambiguity", ambiguity(1, [RAW_MARGIN]))),
@@ -1673,9 +1683,9 @@ export function decisionsRefusalInputs(base: WorldKernelInput): RefusalCase[] {
 // ---------------------------------------------------------------------------------------------
 
 const UTILITY_FIELDS = [
+  "biteQuantity",
   "unitsPerSecond",
   "perceptionRange",
-  "biteQuantity",
   "hungerReliefPerUnit",
   "thirstReliefPerUnit",
   "thirstWeight",
@@ -1692,19 +1702,28 @@ export function flakyUtility(
 ): WorldKernelInput {
   const utility = structuredClone((base.pack.pack.policy as Loose).utility) as Loose;
   let reads = 0;
-  const hostile = new Proxy(utility, {
-    get(target, property, receiver) {
-      if (property === field) {
-        reads += 1;
-        if (reads > validReads) {
-          if (mode === "throw") throw new Error("hostile utility read");
-          return typeof Reflect.get(target, property, receiver) === "bigint" ? -1n : -1;
+  const meterField = field.endsWith("ReliefPerUnit")
+    ? "reliefPerUnit"
+    : field === "thirstWeight"
+      ? "weight"
+      : undefined;
+  const hostile = (record: Loose) =>
+    new Proxy(record, {
+      get(target, property, receiver) {
+        if (property === (meterField ?? field)) {
+          reads += 1;
+          if (reads > validReads) {
+            if (mode === "throw") throw new Error("hostile utility read");
+            if (field === "biteQuantity") return 0.5; // A fractional bite cannot be journaled.
+            return typeof Reflect.get(target, property, receiver) === "bigint" ? -1n : -1;
+          }
         }
-      }
-      return Reflect.get(target, property, receiver);
-    },
-  });
-  return withUtility(base, hostile);
+        return Reflect.get(target, property, receiver);
+      },
+    });
+  return meterField === undefined
+    ? withUtility(base, hostile(utility))
+    : withMeter(base, field === "hungerReliefPerUnit" ? 0 : 1, hostile);
 }
 
 export function utilitySweep(base: WorldKernelInput, mode: "invalid" | "throw", code: string) {

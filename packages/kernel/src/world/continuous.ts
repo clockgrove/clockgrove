@@ -2,6 +2,7 @@ import type { SimTimeMs } from "@clockgrove/contracts";
 import {
   declaredPlantsAmong,
   type EcologyPolicy,
+  type PhysicalNeeds,
   type WorldBehaviorPolicy,
   type WorldEntity,
   type WorldEvent,
@@ -30,7 +31,7 @@ import {
 import { clamp, WETNESS_SCALE } from "./limits.js";
 import { active, livingActorsOf } from "./things.js";
 
-/** An actor's thirst and health integrated through `through`; no events, nothing stored. */
+/** An actor's health integrated through `through`; no events, nothing stored. */
 export function wellbeingAt(
   state: WorldState,
   actor: WorldEntity,
@@ -41,38 +42,29 @@ export function wellbeingAt(
 ) {
   if (entry === undefined) return undefined;
   const record = state.environment;
-  const needs = actor.needs;
-  if (system === undefined || record === undefined || needs === undefined)
+  const needs = actor.actor;
+  if (system === undefined || needs === undefined)
     throw new RangeError("wellbeing actor is missing its system or needs");
   if (entry.integratedAt >= through)
     return Object.freeze({
-      thirst: entry.thirst,
-      thirstRemainder: entry.thirstRemainder,
       health: entry.health,
       healthRemainder: entry.healthRemainder,
     });
   const next = wellbeingSnapshotOf(
     system.integrate(
       wellbeingSystemState({
-        hunger: needs.hunger,
-        hungerRemainder: needs.hungerRemainder,
-        wetness: needs.wetness,
-        wetnessRemainder: needs.wetnessRemainder,
-        thirst: entry.thirst,
-        thirstRemainder: entry.thirstRemainder,
+        meters: needs.meters,
         health: entry.health,
         healthRemainder: entry.healthRemainder,
         protection: protection ?? rainProtectionOf(state, actor),
         rain: state.weather.rainIntensity,
-        rainUntil: record.nextWeatherBoundary,
+        rainUntil: record?.nextWeatherBoundary ?? ((1n << 63n) as SimTimeMs),
       }),
       entry.integratedAt,
       through,
     ),
   );
   return Object.freeze({
-    thirst: next.thirst,
-    thirstRemainder: next.thirstRemainder,
     health: next.health,
     healthRemainder: next.healthRemainder,
   });
@@ -139,7 +131,7 @@ export function worldContinuousAt(
       }),
     ),
     wellbeing:
-      environment === undefined || wellbeing === undefined
+      wellbeing === undefined
         ? []
         : actors.flatMap((actor) => {
             const next = wellbeingAt(
@@ -149,6 +141,7 @@ export function worldContinuousAt(
               createWellbeingSystem({
                 objectId: actor.objectId,
                 environment,
+                meters: actor.actor!.meters,
                 wellbeing,
                 decisionIntervalMs: policy.decisionIntervalMs,
                 integrate,
@@ -167,7 +160,11 @@ export function worldContinuousAt(
               state,
               plant.objectId,
               at,
-              createGrowthSystem({ plant, environment, integrate }),
+              createGrowthSystem({
+                plant,
+                environment,
+                integrate: (n, p, r, t) => integratePhysical(n, p, r, t, policy),
+              }),
             );
             return next === undefined ? [] : [Object.freeze({ objectId: plant.objectId, ...next })];
           }),
@@ -179,7 +176,7 @@ export function integrateNeeds(
   through: SimTimeMs,
   policy: WorldBehaviorPolicy,
 ): WorldNeeds | undefined {
-  const needs = actor.needs;
+  const needs = actor.actor;
   if (needs === undefined) return undefined;
   return integrateNeedsWith(
     needs,
@@ -208,7 +205,11 @@ export function ecologyHolders(state: WorldState, policy: EcologyPolicy): Ecolog
   });
 }
 /** The dynamic state the ecology systems start from: holder contents, arrivals and plant entries. */
-export function ecologyRunOptions(state: WorldState, policy: EcologyPolicy): EcologyRunOptions {
+export function ecologyRunOptions(
+  state: WorldState,
+  policy: EcologyPolicy,
+  behavior: WorldBehaviorPolicy,
+): EcologyRunOptions {
   const record = state.ecology;
   if (record === undefined) throw new RangeError("ecology policy without a state record");
   const plants: EcologyPlantInit[] = record.plants.map((entry) => {
@@ -218,6 +219,7 @@ export function ecologyRunOptions(state: WorldState, policy: EcologyPolicy): Eco
   });
   return {
     policy,
+    integrate: (n, p, r, t) => integratePhysical(n, p, r, t, behavior),
     holders: ecologyHolders(state, policy),
     plants,
     ...(record.waterHolders === undefined ? {} : { waterHolders: ecologyWaters(state) }),
@@ -287,29 +289,65 @@ export function integrateNeedsWith(
 ): WorldNeeds {
   const elapsed = through - needs.integratedAt;
   if (elapsed < 0n) throw new RangeError("need integration cannot move backwards");
-  const protection = BigInt(rainProtection);
-  const hungerUnits = needs.hungerRemainder + elapsed * BigInt(policy.hungerPerInterval);
-  const hungerRaw = BigInt(needs.hunger) + hungerUnits / policy.decisionIntervalMs;
-  const exposedRain = BigInt(rainIntensity) * (10000n - protection);
-  const wetnessRate =
-    BigInt(policy.wetnessPerInterval) * exposedRain -
-    BigInt(policy.dryingPerInterval) * (WETNESS_SCALE - exposedRain);
-  const denominator = policy.decisionIntervalMs * WETNESS_SCALE;
-  const wetnessUnits = needs.wetnessRemainder + elapsed * wetnessRate;
-  // Floor division retains a nonnegative remainder even when drying crosses an integer boundary.
-  const wetnessDelta =
-    wetnessUnits >= 0n
-      ? wetnessUnits / denominator
-      : -((-wetnessUnits + denominator - 1n) / denominator);
-  const wetnessRaw = BigInt(needs.wetness) + wetnessDelta;
-  return Object.freeze({
-    hunger: Number(clamp(hungerRaw)),
-    wetness: Number(clamp(wetnessRaw)),
-    integratedAt: through,
-    hungerRemainder: hungerRaw >= 10000n ? 0n : hungerUnits % policy.decisionIntervalMs,
-    wetnessRemainder:
-      wetnessRaw < 0n || wetnessRaw >= 10000n ? 0n : wetnessUnits - wetnessDelta * denominator,
+  const exposed = BigInt(rainIntensity) * (10000n - BigInt(rainProtection));
+  const meters = needs.meters.map((m) => {
+    const scale = m.rain ? WETNESS_SCALE : 1n;
+    const rate = m.rain
+      ? BigInt(m.perInterval) * exposed - BigInt(m.dryingPerInterval ?? 0) * (scale - exposed)
+      : BigInt(m.perInterval);
+    const denominator = policy.decisionIntervalMs * scale;
+    const units = m.remainder + elapsed * rate;
+    const delta = units >= 0n ? units / denominator : -((-units + denominator - 1n) / denominator);
+    const raw = BigInt(m.value) + delta;
+    return {
+      ...m,
+      value: Number(clamp(raw)),
+      remainder: raw < 0n || raw >= 10000n ? 0n : units - delta * denominator,
+    };
   });
+  return { integratedAt: through, meters };
+}
+export function integratePhysical(
+  needs: PhysicalNeeds,
+  protection: number,
+  rain: number,
+  through: SimTimeMs,
+  policy: WorldBehaviorPolicy,
+): PhysicalNeeds {
+  const {
+    meters: [food, water],
+  } = integrateNeedsWith(
+    {
+      integratedAt: needs.integratedAt,
+      meters: [
+        {
+          name: "hunger",
+          value: needs.hunger,
+          remainder: needs.hungerRemainder,
+          perInterval: policy.hungerPerInterval ?? 0,
+        },
+        {
+          name: "wetness",
+          value: needs.wetness,
+          remainder: needs.wetnessRemainder,
+          perInterval: policy.wetnessPerInterval ?? 0,
+          rain: true,
+          dryingPerInterval: policy.dryingPerInterval ?? 0,
+        },
+      ],
+    },
+    protection,
+    rain,
+    through,
+    policy,
+  );
+  return {
+    integratedAt: through,
+    hunger: food!.value,
+    hungerRemainder: food!.remainder,
+    wetness: water!.value,
+    wetnessRemainder: water!.remainder,
+  };
 }
 
 /** What an actor's needs came to by an act's time, as the world's own events tell it. */
@@ -329,7 +367,7 @@ export function neededUntilNow(
   behavior: WorldBehaviorPolicy,
   ids: ReadonlySet<string>,
 ): SettledEvent[] {
-  if (!state.entities.some(({ objectId, needs }) => needs && ids.has(objectId))) return [];
+  if (!state.entities.some(({ objectId, actor }) => actor && ids.has(objectId))) return [];
   const integratedAt = state.simulationTime;
   const now = worldContinuousAt(state, behavior, integratedAt, ids);
   return [

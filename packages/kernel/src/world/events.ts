@@ -159,8 +159,8 @@ export const OWN_MOVEMENT_TYPES: Readonly<
  */
 export const MOVING_ENTITY_FIELDS: Readonly<Record<string, readonly (keyof WorldEntity)[]>> =
   Object.freeze({
-    "needs.changed": ["needs"],
-    "needs.relieved": ["needs"],
+    "needs.changed": ["actor"],
+    "needs.relieved": ["actor"],
     "resource.spoiled": ["resource"],
     "claim.lapsed": ["resource", "ownership"],
     "resource.appeared": ["resource"],

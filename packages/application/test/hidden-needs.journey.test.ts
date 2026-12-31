@@ -430,7 +430,14 @@ it("checks additional uses and applies strike to a physical hit", async () => {
         ? {
             ...item,
             useCondition: { mark: 1 },
-            ...(item.needs && { needs: { ...item.needs, hunger: 5000 } }),
+            ...(item.actor && {
+              actor: {
+                ...item.actor,
+                meters: item.actor.meters.map((m) =>
+                  m.relief === "food" ? { ...m, value: 5000 } : m,
+                ),
+              },
+            }),
           }
         : item,
     ),

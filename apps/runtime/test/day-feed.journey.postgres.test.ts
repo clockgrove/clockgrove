@@ -223,10 +223,10 @@ it("refuses a day feed for a world whose behaviour policy has no day length", as
       {
         base: "fixture",
         expectedSeedProjectionHash:
-          "ccccb6eb717537522c829d297f5c4b4fb9a1ab6ea116c01e243f5521a93fb8e0",
+          "d29e950e74a98c6eecb3380b64cb4325b04f5dc4ec2482b8b674d7eed7e6c7a7",
         rewrites: {
           "policies/behavior.json": (resource) => {
-            // Wellbeing requires an environment and utility requires wellbeing, so all three go.
+            // Remove the clock cycles and keep the dayless fixture free of resident decisions.
             const {
               environment: _,
               wellbeing: __,

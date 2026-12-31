@@ -105,7 +105,17 @@ it("uncovers whoever a broken shelter covered, dry until then, to choose again",
       thing.objectId === objectId
         ? { ...thing, shelter: { rainProtection: 10_000 } }
         : thing.objectId === "beacon.master"
-          ? { ...thing, pose, locationId: objectId, needs: { ...thing.needs!, wetness: 0 } }
+          ? {
+              ...thing,
+              pose,
+              locationId: objectId,
+              actor: {
+                ...thing.actor!,
+                meters: thing.actor!.meters.map((m) =>
+                  m.name === "wetness" ? { ...m, value: 0 } : m,
+                ),
+              },
+            }
           : thing,
     ),
   }));
@@ -119,8 +129,11 @@ it("uncovers whoever a broken shelter covered, dry until then, to choose again",
   expect(broke.refusal).toBeUndefined();
   expect(broke.told.map(({ type }) => type)).toContain("needs.changed");
   const master = world.thing("beacon.master")!;
-  expect([master.locationId, master.needs?.wetness]).toEqual([undefined, 0]);
-  expect(master.needs?.integratedAt).toBe(world.now());
+  expect([
+    master.locationId,
+    master.actor?.meters.find((m) => m.name === "wetness")?.value,
+  ]).toEqual([undefined, 0]);
+  expect(master.actor?.integratedAt).toBe(world.now());
 });
 
 it("plays the p3 recording through the warning and the gallery collapse", async () => {
@@ -236,7 +249,17 @@ it.each(["lift", "standing lift", "ask", "strike"])(
         thing.objectId === larder
           ? { ...thing, shelter: { rainProtection: 10_000 } }
           : thing.objectId === "beacon.master"
-            ? { ...thing, pose, locationId: larder, needs: { ...thing.needs!, wetness: 0 } }
+            ? {
+                ...thing,
+                pose,
+                locationId: larder,
+                actor: {
+                  ...thing.actor!,
+                  meters: thing.actor!.meters.map((m) =>
+                    m.name === "wetness" ? { ...m, value: 0 } : m,
+                  ),
+                },
+              }
             : thing,
       ),
     }));
@@ -297,8 +320,11 @@ it.each(["lift", "standing lift", "ask", "strike"])(
     expect(world.thing(larder)).toBeUndefined();
     expect(world.dwellers()).toEqual(["beacon.master"]);
     const master = world.thing("beacon.master")!;
-    expect([master.locationId, master.needs?.wetness]).toEqual([undefined, 0]);
-    expect(master.needs?.integratedAt).toBe(world.now());
+    expect([
+      master.locationId,
+      master.actor?.meters.find((m) => m.name === "wetness")?.value,
+    ]).toEqual([undefined, 0]);
+    expect(master.actor?.integratedAt).toBe(world.now());
     expect((await world.act("ada", "visitor.examine", { target: "beacon.desk" })).code).not.toBe(
       "invalid-input",
     );

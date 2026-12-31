@@ -59,7 +59,7 @@ export function createWaterSystem(
     const derived = deriveEnvironmentState(environment, at);
     return {
       ...snapshot,
-      rain: environment.weatherSegments[derived.segmentIndex]!.rainIntensity,
+      rain: environment.weatherSegments?.[derived.segmentIndex]?.rainIntensity ?? 0,
       rainUntil: derived.nextWeatherBoundary,
     };
   };

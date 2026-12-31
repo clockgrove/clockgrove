@@ -21,15 +21,14 @@ export const RULE_MAX_DEPTH = 16;
 export const RULE_MAX_BINDINGS = 32;
 
 export const THRESHOLD_QUANTITIES = [
-  "needs.hunger",
-  "needs.wetness",
+  "needs.*",
   "resource.quantity",
   /** 1 while a thing burns, else 0. */
   "thing.burning",
   /** 1 while someone holds a thing, else 0. */
   "thing.held",
 ] as const;
-export type ThresholdQuantity = (typeof THRESHOLD_QUANTITIES)[number];
+export type ThresholdQuantity = (typeof THRESHOLD_QUANTITIES)[number] | `needs.${string}`;
 
 export type RuleType = "integer" | "string" | "boolean";
 
@@ -215,7 +214,17 @@ function parseTrigger(value: unknown, path: string): RuleTrigger {
         return {
           kind,
           objectId: attempt(() => nullableId(r["objectId"], `${path}.objectId`)),
-          quantity: attempt(() => oneOf(r["quantity"], `${path}.quantity`, THRESHOLD_QUANTITIES)),
+          quantity: attempt(() => {
+            const q = r["quantity"];
+            if (
+              typeof q === "string" &&
+              q.startsWith("needs.") &&
+              q.slice(6).trim() &&
+              q.length <= 518
+            )
+              return q as ThresholdQuantity;
+            return oneOf(q, `${path}.quantity`, THRESHOLD_QUANTITIES);
+          }),
           direction: attempt(() =>
             oneOf(r["direction"], `${path}.direction`, ["rising", "falling"] as const),
           ),

@@ -10,6 +10,7 @@ import {
   type WorldBehaviorPolicy,
   type WorldEntity,
   type WorldState,
+  wetThreshold,
 } from "@clockgrove/domain";
 import { CONDITION_STEPS } from "../breakage.js";
 import { worldContinuousAt } from "../world/continuous.js";
@@ -155,7 +156,7 @@ function states(
           ? worldContinuousAt(state, growthPolicy, state.simulationTime, new Set([id])).plants[0]
           : undefined;
       soil =
-        (settled?.wetness ?? growth.wetness) >= growthPolicy.environment.wetThreshold
+        (settled?.wetness ?? growth.wetness) >= wetThreshold(growthPolicy.environment)
           ? "wet"
           : "dry";
     }

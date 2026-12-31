@@ -177,6 +177,15 @@ it("wipes out a ship's crew and credits the other crew only the declared benefit
       ["dusk", "crew", 10],
     ],
   );
+  const actingCrew = {
+    ...state,
+    entities: state.entities.map((entity) =>
+      entity.objectId === "dawn"
+        ? { ...entity, actor: { integratedAt: state.simulationTime, meters: [] } }
+        : entity,
+    ),
+  };
+  expect(here(actingCrew).choices).toEqual([]);
   const done = here(state).commit();
   expect(done.left).toMatchObject({ quantity: 1, outcome: "wipeout" });
   expect(done.right.after.supplies).toBe(3);

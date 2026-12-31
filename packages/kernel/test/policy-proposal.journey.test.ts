@@ -24,7 +24,7 @@ it("validates a policy proposal before reusing the utility movement plan", async
     `policy-command:${"a".repeat(64)}`,
     { evaluationId, proposal: { kind: "seek-food", targetObjectId: "bin" } },
   );
-  const actorId = world.state.entities.find((actor) => actor.needs !== undefined)!.objectId;
+  const actorId = world.state.entities.find((actor) => actor.actor !== undefined)!.objectId;
   if (input.input.kind !== "command") throw new Error("command expected");
   const attribution = { ...input.attribution, effectiveActorId: actorId };
   const command = {
@@ -167,7 +167,12 @@ it("preserves resource consumption and need relief on existing seek-shelter arri
       entity.shelter === undefined
         ? {
             ...entity,
-            needs: { ...entity.needs!, hunger: 2000 },
+            actor: {
+              ...entity.actor!,
+              meters: entity.actor!.meters.map((m) =>
+                m.name === "hunger" ? { ...m, value: 2000 } : m,
+              ),
+            },
           }
         : { ...entity, resource: { kind: "food", quantity: 4 } },
     ),
@@ -183,7 +188,7 @@ it("preserves resource consumption and need relief on existing seek-shelter arri
     },
   );
   if (input.input.kind !== "command") throw new Error("command expected");
-  const actorId = state.entities.find((entity) => entity.needs !== undefined)!.objectId;
+  const actorId = state.entities.find((entity) => entity.actor !== undefined)!.objectId;
   const result = applyCommand(world, {
     ...input,
     attribution: { ...input.attribution, effectiveActorId: actorId },

@@ -194,7 +194,7 @@ function groupsFor(
       entity.individual ||
       battle?.surrendered ||
       battle?.fledFrom === visitor.spaceId ||
-      entity.resource.quantity < (side.wipeout && !entity.needs ? 1 : 2) ||
+      entity.resource.quantity < (side.wipeout && !entity.actor ? 1 : 2) ||
       entity.spaceId !== visitor.spaceId ||
       entity.containment?.containerId ||
       entity.heldBy ||
@@ -233,7 +233,7 @@ function groupsFor(
       cover,
       tiredness,
       supplies,
-      minimum: side.wipeout && !entity.needs ? 0 : 1,
+      minimum: side.wipeout && !entity.actor ? 0 : 1,
       name: sentenceName(item),
     };
   };
