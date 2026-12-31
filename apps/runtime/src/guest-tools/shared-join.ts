@@ -15,7 +15,7 @@ export async function join(
   name?: string,
   member?: GuestToolContext["member"],
 ) {
-  const { required, charge, command, lookAt, perceptions, placeActions } = shared;
+  const { required, charge, command, lookAt, perceptions } = shared;
   const existing = typeof resume === "object" ? resume.passToken : resume;
   const identity = member
     ? {
@@ -92,7 +92,6 @@ export async function join(
       howTo:
         "Look around to see the people, things and exits here. Wait to hear what happens next. You can also greet everyone, whisper to one person or take a listed exit." +
         (typeof question === "string" ? " " + question : ""),
-      suggestions: placeActions(look.place.id),
       look,
       ...unread,
       ...(message(back.away) && { away: back.away }),

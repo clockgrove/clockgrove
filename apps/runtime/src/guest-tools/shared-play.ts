@@ -50,7 +50,6 @@ import {
   withReceipt,
 } from "./outcomes.js";
 import { withPassage } from "./passage.js";
-import { placeActions } from "./place-actions.js";
 import { definePlayedAct, keepRun, type Run } from "./played-acts.js";
 import { namedPersona } from "./recipient.js";
 import { defineGuestTool, type GuestTool, type GuestToolContext } from "./registry.js";
@@ -929,7 +928,6 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     required,
     observe,
     perceptions,
-    placeActions,
     lookAt,
     submit,
     command,

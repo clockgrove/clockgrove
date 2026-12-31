@@ -59,17 +59,16 @@ it("lets a guest with no account join an opted-in world's shared space, hear arr
   for (const joined of [a, resumed]) {
     expect(joined.howTo.trim()).not.toBe("");
     expect(joined.howTo.trim().split(/\s+/u).length).toBeLessThan(80);
-    expect(joined.suggestions).toEqual([
-      { kind: "look", placeId: "beacon.hall" },
-      { kind: "wait", placeId: "beacon.hall" },
-    ]);
-    for (const suggestion of joined.suggestions) {
-      expect(joined.look.actions).toContainEqual(suggestion);
-      const { kind, placeId } = suggestion;
-      expect(placeId).toBe(joined.look.place.id);
-      const reply = await call(`shared_${kind}`, { token: joined.token, placeId });
+    const placeId = "beacon.hall";
+    expect(joined.look.place.id).toBe(placeId);
+    const action = { kind: "wait", placeId };
+    expect(joined.may.act).toContainEqual(action);
+    for (const reply of [
+      await call("play_look", { token: joined.token, placeId }),
+      await call("play_act", { token: joined.token, action }),
+    ]) {
       expect(reply.error).toBe(false);
-      expect((reply.value.look ?? reply.value).place.id).toBe(placeId);
+      expect(reply.value.look.place.id).toBe(placeId);
     }
   }
 });

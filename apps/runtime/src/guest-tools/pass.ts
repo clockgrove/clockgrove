@@ -1,5 +1,6 @@
 import { type LivingInputs, livingAnswers } from "@clockgrove/contracts/client";
 import { fromJsonSchema } from "@modelcontextprotocol/server";
+import { tell } from "./play.js";
 import { inWorld, playerWorlds } from "./player-worlds.js";
 import { seated } from "./private-play.js";
 import { defineGuestTool } from "./registry.js";
@@ -66,7 +67,8 @@ defineGuestTool({
         );
         if (world && world.spaceId !== scope.spaceId)
           token = await inWorld(context, token, { world });
-        return livingAnswers.use_pass(await join(shared, { passToken: token }), "use_pass");
+        const joined = await join(shared, { passToken: token });
+        return livingAnswers.use_pass(await tell(shared, token, joined, true), "use_pass");
       } catch (error) {
         if (error instanceof SharedRefusal) throw new SharedRefusal({ ...error.body, token });
         throw error;

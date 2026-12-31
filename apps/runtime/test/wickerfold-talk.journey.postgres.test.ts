@@ -77,7 +77,7 @@ it("answers a guest who asks a grower about the well from what that grower has h
         proper: true,
         kind: "inhabitant",
       });
-      expect(asker.look.actions).toContainEqual({ kind: "talk", personId: "wick.bettany" });
+      expect(asker.may.act).toContainEqual({ kind: "talk", personId: "wick.bettany" });
       // The village declares no notebook, so its players have none.
       expect(await call("shared_notebook", { token: asker.token })).toEqual({
         error: true,

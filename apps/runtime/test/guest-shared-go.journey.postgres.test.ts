@@ -74,8 +74,14 @@ it("moves a guest between shared places only as itself, telling those it leaves 
   );
   withoutIds(gone.value);
   const checkStaleSuggestions = async () => {
-    for (const { kind, placeId } of a.suggestions) {
-      expect(await call(`shared_${kind}`, { token: a.token, placeId })).toMatchObject({
+    const placeId = a.look.place.id;
+    const action = { kind: "wait", placeId };
+    expect(a.may.act).toContainEqual(action);
+    for (const reply of [
+      await call("play_look", { token: a.token, placeId }),
+      await call("play_act", { token: a.token, action }),
+    ]) {
+      expect(reply).toMatchObject({
         error: true,
         value: { status: 422, error: "unknown-id" },
       });

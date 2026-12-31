@@ -95,7 +95,7 @@ export async function tell(
 ): Promise<Fields> {
   // Whoever stopped watching has nothing left there to read.
   if (result.historical === true || result.stoppedWatching === true) return result;
-  const { suggestions: _suggestions, ...told } = result;
+  const told = { ...result };
   const seen = message(result.look);
   try {
     const scope = await shared.authorizedScope(token);
