@@ -407,7 +407,7 @@ import { answerStatelessMcp, boundedWorldMcpBody, worldWebhookSender } from "./w
 import { webhookCredential, webhookCredentials } from "./world-mcp-subscriptions.js";
 import { worldMediaStore } from "./world-media-store.js";
 import { worldNews } from "./world-news.js";
-import { playerStay } from "./world-passes.js";
+import { claimGuest, playerStay } from "./world-passes.js";
 
 installEngineTelemetry(workerEnv, waitUntil);
 
@@ -3306,6 +3306,7 @@ class GuestDO extends DurableObject<RuntimeEnvironment> {
       },
       env,
       (digest) => ({
+        claimGuest: claimGuest(connect),
         playerStay: (guest, scope) => playerStay(connect, guest, scope),
         registerPlay: async (destination, tenant) => {
           await connect?.((client) =>
@@ -4230,14 +4231,14 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           submit,
         ),
       playerMedia,
-      sceneConnection: async (scope, context, interest) => {
+      sceneConnection: async (scope, context, interest, credentialPrincipal) => {
         // The scene shows each change as it comes, so a world still catching up is no reason to wait.
         await privateWorlds.arrive(scope, context).catch((error: unknown) => {
           if (!(error instanceof WorldCatchingUpError)) throw error;
         });
         const canonical = await dependencies.canonical.loadReadyRuntimeState(context, scope);
         const assertion = await signSceneJoin(env.RUNTIME_SIGNING_SECRET ?? "", {
-          principalId: context.principalId,
+          principalId: credentialPrincipal,
           audience: { ...scope, privacyClass: "public_scene", interest },
           protocol: "clockgrove.scene.v1",
           authorityEpoch: canonical.authorityEpoch,

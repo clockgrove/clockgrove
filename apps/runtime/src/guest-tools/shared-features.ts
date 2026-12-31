@@ -23,6 +23,7 @@ export function sharedFeatures(
       : []),
     ...(commons?.lots.length ? ["build", "describe", "access"] : []),
     ...(commons?.recipes.length ? ["make", "name"] : []),
+    ...(commons?.voters?.length ? ["tell-vote"] : []),
     ...(commons?.settings.length ? ["propose", "vote"] : []),
     ...(behavior?.plots ? ["plots"] : []),
     ...(behavior?.trading ? ["trades"] : []),

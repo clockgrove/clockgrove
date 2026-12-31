@@ -94,7 +94,10 @@ A valid token establishes identity. Entry still depends on world policy, members
 Keep the new token after a crossing. Never pass a token to a friend. Share an invitation.
 
 Guest tokens are secret and name distinct principals (`guest:<sha256>`) and
-world-specific personas (`persona-guest-…`), never identity-linked. Use a player’s id only in the world that issued it.
+world-specific personas (`persona-guest-…`). A guest token cannot link an identity.
+To keep playing as this person in the shared world, call [make_pass](shared.md#make_pass),
+sign in and use the words with `use_pass` before joining as someone new.
+Use a player’s id only in the world that issued it.
 
 ## Identity and limits
 

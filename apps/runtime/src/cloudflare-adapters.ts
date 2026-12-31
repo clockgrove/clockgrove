@@ -252,7 +252,6 @@ import {
 import { engineSpan } from "./engine-telemetry.js";
 import { type RuntimeIngestionPorts, UnrecordedGraphProviderRefusal } from "./graph-extraction.js";
 import { runWithGuestCitations } from "./guest-citations.js";
-import { isGuestPrincipal } from "./guest-shared.js";
 import { readPlainLine, spokenSession, spokenTurn } from "./guest-talk.js";
 import { guestCommands } from "./guest-tools/listed-families.js";
 import {
@@ -330,7 +329,7 @@ import {
 } from "./qualification-services.js";
 import { REPLY_JUDGE } from "./reply-claims.js";
 import { runningTalkStep, storeTalkSource } from "./rerun-source.js";
-import { readPlanAnswer, readTalkRegard } from "./resident-regard.js";
+import { readPlanAnswer, readTalkRegard, readVoteAnswer } from "./resident-regard.js";
 import { ownerObjectName, runtimeRouteName } from "./routing.js";
 import type { RulePassState, RulePassTarget } from "./rule-firings.js";
 import { type SceneAuthorityFacts, sceneAuthorityFacts } from "./scene-audience.js";
@@ -1145,7 +1144,7 @@ export class SpaceDO extends OwnerAdapter {
             client,
             composeWorldOwnerReader(this.environment, client),
             authority.context,
-            attachment,
+            { ...attachment, principalId: authority.context.principalId },
             {
               ...request,
               worldMedia: this.environment.WORLD_MEDIA,
@@ -1172,6 +1171,7 @@ export class SpaceDO extends OwnerAdapter {
     if (
       authority === undefined ||
       authority.banned === true ||
+      authority.guestSignedIn ||
       authority.principalId !== attachment.principalId ||
       authority.tenantId !== scope.tenantId ||
       authority.worldId !== scope.worldId ||
@@ -1189,7 +1189,7 @@ export class SpaceDO extends OwnerAdapter {
     const context = constructTrustedExecutionContext({
       version: 1,
       ...scope,
-      principalId: authority.principalId,
+      principalId: authority.playerPrincipalId ?? authority.principalId,
       worldMembershipId: authority.membershipId,
       personaId: authority.personaId,
       roles: authority.roles,
@@ -5383,7 +5383,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     if (context === undefined) return undefined;
     // The world's own declaration of what its actors may propose (issue 359).
     const actorCommands = await this.actorCommands(context, scope);
-    if (aloud || isGuestPrincipal(context.principalId))
+    if (aloud || context.roles.some((role) => role === "world-guest"))
       return withActorCapabilityClient(this.environment, (client) =>
         guestActorCapabilities(
           client,
@@ -5881,10 +5881,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
     if (deps !== undefined) return actorResponder(deps);
     return async (session, caretakerMessages, input, prompt, _turn, steering) => {
       // A guest hears personal memories or the resident’s plain line.
-      if (
-        spokenSession(session) ||
-        session.participants.some(({ principalId }) => isGuestPrincipal(principalId))
-      ) {
+      if (spokenSession(session)) {
         const { participants, scope, actorId } = session;
         const speaker = participants[0];
         const regard =
@@ -6389,9 +6386,7 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
       executeSelf: (participant, fiber, proposal, definition, input) =>
         this.executeSelf(participant, fiber, proposal, definition, input),
       plainLine: async (participant, fiber, referred) =>
-        spokenTurn(fiber) || isGuestPrincipal(participant.principalId)
-          ? this.unansweredLine(participant, fiber, referred)
-          : undefined,
+        spokenTurn(fiber) ? this.unansweredLine(participant, fiber, referred) : undefined,
       turnsAway: async (participant, fiber) =>
         (await this.talkRegard(participant, spokenTurn(fiber), fiber.scope, fiber.actorId))
           ?.kind === "refuse",
@@ -6415,7 +6410,13 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
         const scripted = this.scriptedAnswer(input.prompt);
         const question =
           spokenTurn(fiber) && input.referral === undefined ? planQuestion(input.input) : undefined;
-        if (heard === undefined && scripted === undefined && !question) return undefined;
+        const asksVote =
+          spokenTurn(fiber) &&
+          input.referral === undefined &&
+          /\b(?:vote[ds]?|voting|ballot)\b/iu.test(input.input) &&
+          /\b(?:how|why|what|which|will you|did you|are you|do you)\b/iu.test(input.input);
+        if (heard === undefined && scripted === undefined && !question && !asksVote)
+          return undefined;
         const regard =
           input.referral === undefined
             ? await this.talkRegard(participant, spokenTurn(fiber), fiber.scope, fiber.actorId)
@@ -6428,6 +6429,20 @@ export class ActorAgentDO extends Agent<RuntimeEnvironment> implements Replaceab
             regard.promise.includes(scripted ?? ""))
             ? regard.line
             : undefined;
+        if (asksVote && held === undefined) {
+          const context = this.#talkContexts.get(participant);
+          if (context) {
+            const text = await withActorCapabilityClient(this.environment, (client) =>
+              readVoteAnswer(client, context, fiber.scope as RuntimeScope, actorId),
+            );
+            if (text)
+              return {
+                text,
+                sources: authoredSources(text, actorId),
+                usage: { inputTokens: 0, outputTokens: 0, costMicrousd: 0, calls: 0 },
+              };
+          }
+        }
         if (heard !== undefined && held === undefined)
           return this.stanceResponse(participant, fiber, heard, input.referral);
         if (question && held === undefined && scripted === undefined) {

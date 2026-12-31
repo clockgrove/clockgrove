@@ -97,6 +97,7 @@ export async function guestJoin(
     note.outcome = "unavailable";
     return answer(503, { error: "guests_unavailable" });
   }
+  if (admitted === "guest-signed-in") throw new TokenRefusedError(admitted);
   if (admitted === "not-shared") {
     if (await authenticator.worldGone(token)) throw new TokenRefusedError("world-gone");
     note.authorization = "denied";

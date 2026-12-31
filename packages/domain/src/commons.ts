@@ -29,7 +29,22 @@ export interface CommonsTerms {
   readonly maxRooms?: number;
 }
 
+export type StakeKind = "goods" | "work" | "room" | "resident" | "household";
+export interface OptionEffect {
+  readonly kind: StakeKind;
+  readonly target: string;
+  readonly amount: number;
+  readonly reason: string;
+}
+export interface CommonsVoter {
+  readonly residentId: string;
+  readonly work: readonly string[];
+  readonly weights: Readonly<Partial<Record<StakeKind, number>>>;
+  readonly proposeAt?: number;
+}
 export interface CommonsPolicy {
+  readonly voters?: readonly CommonsVoter[];
+  readonly postingId?: string;
   readonly builderRoles: readonly string[];
   readonly residentRoles: readonly string[];
   readonly claimable: readonly string[];
@@ -56,7 +71,11 @@ export interface CommonsPolicy {
   } & (
     | {
         readonly kind: "choice";
-        readonly options: readonly { readonly id: string; readonly label: string }[];
+        readonly options: readonly {
+          readonly id: string;
+          readonly label: string;
+          readonly effects?: readonly OptionEffect[];
+        }[];
       }
     | {
         readonly kind: "hours";
@@ -66,6 +85,7 @@ export interface CommonsPolicy {
         readonly options: readonly {
           readonly id: string;
           readonly label: string;
+          readonly effects?: readonly OptionEffect[];
           readonly opensAtMs: number;
           readonly closesAtMs: number;
         }[];
@@ -149,6 +169,14 @@ interface Ballot {
 }
 
 export interface CommonsProposal extends Ballot {
+  readonly openedAt?: string;
+  readonly witnesses?: readonly string[];
+  readonly messages?: readonly {
+    readonly weight: number;
+    readonly residentId: string;
+    readonly personaId: string;
+    readonly optionId: string;
+  }[];
   readonly proposalId: string;
   readonly settingId: string;
   readonly optionId: string;
@@ -158,6 +186,13 @@ export interface CommonsProposal extends Ballot {
 }
 
 export interface CommonsState {
+  readonly answers?: readonly {
+    readonly personaId: string;
+    readonly settingId: string;
+    readonly proposalId: string;
+    readonly answer: string;
+  }[];
+  readonly decided?: readonly { readonly settingId: string; readonly until: string }[];
   readonly owners: readonly CommonsOwner[];
   readonly rooms: readonly CommonsRoom[];
   readonly consumed: readonly CommonsMaterialQuantity[];
@@ -256,6 +291,8 @@ type CommonsAct =
   | Readonly<
       Ballot & {
         action: "propose";
+        answer?: string;
+        witnesses?: readonly string[];
         at: string;
         personaId: string;
         proposalId: string;
@@ -264,7 +301,16 @@ type CommonsAct =
       }
     >
   | Readonly<{
+      action: "tell-vote";
+      weight: number;
+      personaId: string;
+      residentId: string;
+      proposalId: string;
+      optionId: string;
+    }>
+  | Readonly<{
       action: "vote";
+      answer?: string;
       at: string;
       personaId: string;
       proposalId: string;
@@ -311,6 +357,8 @@ const ballot = z.object({
   closesAt: time,
   cooldownMs: count,
 });
+const pairKey = (entry: { personaId: string }, other: string) =>
+  JSON.stringify([entry.personaId, other]);
 const commonsSchema = z
   .strictObject({
     owners: sortedBy(
@@ -357,11 +405,25 @@ const commonsSchema = z
         optionId: id,
         ...ballot.shape,
         proposerId: id,
+        openedAt: time.optional(),
+        witnesses: ids.optional(),
+        messages: sortedBy(
+          z.strictObject({ weight: count, residentId: id, personaId: id, optionId: id }),
+          (m) => pairKey(m, m.residentId),
+        ).optional(),
         yes: ids,
         no: ids,
       }),
       (value) => value.proposalId,
     ),
+    answers: sortedBy(
+      z.strictObject({ personaId: id, settingId: id, proposalId: id, answer: id }),
+      (a) => pairKey(a, a.settingId),
+    ).optional(),
+    decided: sortedBy(
+      z.strictObject({ settingId: id, until: time }),
+      (d) => d.settingId,
+    ).optional(),
     made: count,
     proposed: count,
     cooldowns: sortedBy(
@@ -405,6 +467,8 @@ export function isInitialCommons(state: CommonsState): boolean {
     !state.objects.length &&
     !state.proposals.length &&
     !state.cooldowns?.length &&
+    !state.answers?.length &&
+    !state.decided?.length &&
     state.made === 0 &&
     state.proposed === 0
   );
@@ -703,6 +767,23 @@ function next(commons: CommonsState, fact: CommonsFact): CommonsState {
         ),
       };
     }
+    case "tell-vote": {
+      const proposal =
+        commons.proposals.find((p) => p.proposalId === fact.proposalId) ??
+        refuse("proposalId", "unknown proposal");
+      if (!proposal.electorate.includes(residentPersona(fact.residentId)))
+        refuse("residentId", "not a voter");
+      const { residentId, personaId, optionId, weight } = fact;
+      const messages = upsert(
+        proposal.messages ?? [],
+        { residentId, personaId, optionId, weight },
+        (m) => pairKey(m, m.residentId),
+      );
+      return {
+        ...commons,
+        proposals: upsert(commons.proposals, { ...proposal, messages }, (p) => p.proposalId),
+      };
+    }
     case "propose": {
       if (fact.proposalId !== `proposal-${commons.proposed + 1}`)
         refuse("proposalId", "not the next proposal id");
@@ -719,6 +800,7 @@ function next(commons: CommonsState, fact: CommonsFact): CommonsState {
         settingId: fact.settingId,
         optionId: fact.optionId,
         proposerId: fact.personaId,
+        ...(fact.witnesses && { witnesses: fact.witnesses, openedAt: fact.at }),
         yes: [fact.personaId],
         no: [],
         electorate: fact.electorate,
@@ -726,7 +808,11 @@ function next(commons: CommonsState, fact: CommonsFact): CommonsState {
         closesAt: fact.closesAt,
         cooldownMs: fact.cooldownMs,
       };
-      return settle({ ...commons, proposed: commons.proposed + 1 }, raised, BigInt(fact.at));
+      return settle(
+        { ...rememberVote(commons, fact), proposed: commons.proposed + 1 },
+        raised,
+        BigInt(fact.at),
+      );
     }
     case "vote": {
       const current =
@@ -749,11 +835,29 @@ function next(commons: CommonsState, fact: CommonsFact): CommonsState {
       };
       if (fact.outcome !== commonsOutcome(voted, voted.yes.length, voted.no.length))
         refuse("outcome", "incorrect vote outcome");
-      return settle(commons, voted, BigInt(fact.at));
+      return settle(rememberVote(commons, fact), voted, BigInt(fact.at));
     }
     default:
       return refuse("action", "unknown commons fact");
   }
+}
+
+export function residentPersona(id: string) {
+  return `resident:${id}`;
+}
+
+function rememberVote(
+  commons: CommonsState,
+  fact: Extract<CommonsFact, { action: "vote" | "propose" }>,
+): CommonsState {
+  const { answer, personaId, settingId, proposalId } = fact;
+  if (answer === undefined) return commons;
+  return {
+    ...commons,
+    answers: upsert(commons.answers ?? [], { answer, personaId, settingId, proposalId }, (a) =>
+      pairKey(a, a.settingId),
+    ),
+  };
 }
 
 /** Before the deadline even unanimous remaining votes must leave the result unchanged. */
@@ -772,6 +876,21 @@ function settle(commons: CommonsState, proposal: CommonsProposal, at: bigint): C
   return {
     ...commons,
     proposals: commons.proposals.filter((p) => p.proposalId !== proposal.proposalId),
+    ...(proposal.openedAt !== undefined && {
+      decided: upsert(
+        commons.decided ?? [],
+        {
+          settingId,
+          until: String(
+            at +
+              (cooldownMs
+                ? BigInt(cooldownMs)
+                : BigInt(proposal.closesAt) - BigInt(proposal.openedAt)),
+          ),
+        },
+        (d) => d.settingId,
+      ),
+    }),
     ...(outcome === "passed" && {
       settings: upsert(commons.settings, { settingId, optionId }, (s) => s.settingId),
     }),

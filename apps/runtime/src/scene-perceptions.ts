@@ -165,7 +165,6 @@ import {
 } from "@clockgrove/world-pack-sdk";
 import { now } from "./clock.js";
 import { withGameWritings } from "./game-carryover.js";
-import { isGuestPrincipal } from "./guest-shared.js";
 import { OBSERVE_GRANT } from "./inspector.js";
 import { MEDIUM_KINDS, OPEN_WITHIN_S } from "./player-media.js";
 import { type SceneCueHint, visitorSoundSource } from "./scene-cues.js";
@@ -3020,7 +3019,9 @@ export async function readScenePerceptions(
       // An observer may hear every word. Only the player who can still open this play
       // can identify its asset, even when the client has its own copy.
       const medium = MEDIUM_KINDS[kind];
-      const granted = isGuestPrincipal(principalId) ? visitors?.guestMedia : context.facts.media;
+      const granted = context.roles.some((role) => role === "world-guest")
+        ? visitors?.guestMedia
+        : context.facts.media;
       const opening =
         assetId &&
         !watching &&

@@ -172,7 +172,12 @@ export async function choices(
     if (act.kind === "touch" || act.kind === "listen") return kinds.has(act.kind);
     if (withheld.includes(act.kind)) return false;
     if (type === "visitor.commons")
-      return extra.includes(candidate) || act.kind.startsWith("game-") || kinds.has(act.kind);
+      return (
+        act.kind === "tell-vote" ||
+        extra.includes(candidate) ||
+        act.kind.startsWith("game-") ||
+        kinds.has(act.kind)
+      );
     if (orderActs.has(type)) return true;
     return [
       "visitor.move",

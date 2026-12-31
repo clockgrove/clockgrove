@@ -39,6 +39,7 @@ async function surface(
     "name",
     "propose",
     "vote",
+    "tell-vote",
     "plots",
     "trades",
     "shops",

@@ -107,6 +107,26 @@ built room against each holder on building, claiming and sharing. An owner may a
 Looks show each setting's id, name, selected option id and label. Resident decisions read the
 current names and labels in their bounded context. Only `hours` settings affect entry.
 
+## Resident ballots
+
+A living voter in [the pack](../../world-pack-sdk/docs/visitor-policy/commons.md) joins the
+electorate as `resident:<objectId>`, independently of visitor roles and activity.
+Death leaves open electorates unchanged. On world advance, living voters consider settings in pack order. A voter knows
+a proposal witnessed at opening, told by a present player with `tell-vote`, or
+seen on the posting in the same room. Only current and proposed options are
+on the ballot. Each teller has one latest preference, weighted at hearing by
+trust plus affection. Equal totals leave the resident undecided.
+
+Sum signed effects times weights. Match work labels, personally owned goods by
+archetype, the home in manner, the resident and their lifecycle household.
+Compare against the current choice. Only a tie consults heard preferences.
+A voter with `proposeAt` can raise the best option when the difference meets
+that threshold. The first tied option in pack order wins. A decision stands
+for its cooldown or, without one, for one voting period.
+When residents can propose, the clock stops at each expiry to reconsider the choice.
+The clock records each vote with the words behind it. Talk reads this record
+or uses the same comparison for an intended vote.
+
 ## Opening hours and the overlay
 
 `commonsVisitorMap(map, commons, personaId, simulationTime, anchor?)` returns the map that moves

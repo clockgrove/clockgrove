@@ -56,6 +56,7 @@ const variants = {
     "name",
     "propose",
     "vote",
+    "tell-vote",
   ],
   damage: ["hit", "mend", "strike"],
   elements: ["pour", "hold"],

@@ -110,6 +110,10 @@ export const ALLOWED = new Map([
 // The only sites that may call the rule in another form than `(alias)`, which can admit bans.
 export const BANS = new Map([
   [
+    "clockgrove.play_membership(text,text,text,text,text):m",
+    "Tell the claiming member when the owner banned the player. Returns only identity and ban status.",
+  ],
+  [
     "clockgrove.enter_world(text,text,text):m",
     "A current play invitation clears only a prior player removal for this caller, never a moderation ban.",
   ],

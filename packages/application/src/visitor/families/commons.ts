@@ -2,13 +2,16 @@ import { ContractDecodeError, type SpaceId } from "@clockgrove/contracts";
 import {
   applyWorldCommonsFact,
   type CommonsFact,
+  isCharacter,
   recipeAllowance,
   spaceOccupied,
   visitorKey,
+  type WorldEntity,
 } from "@clockgrove/domain";
 import {
   type CommonsAction,
   decideCommons,
+  tellVote,
   visitorRoomSight,
   visitorsOf,
 } from "@clockgrove/kernel";
@@ -17,16 +20,31 @@ import { namedPlayers } from "../exclusion.js";
 import { recordFact, replayFact } from "../facts.js";
 import type { VisitorFamily } from "../family.js";
 import { roomMatches } from "../names.js";
-import { offer, offersFrom, type VisitorOffer } from "../offers.js";
+import { offer, offersFrom, type VisitorOffer, visitorScene } from "../offers.js";
 import { fieldsOf, holdsOnly, isRecord, isStringArray, joined, termed } from "../reading.js";
+
+function presentResidents(entities: readonly WorldEntity[], spaceId: string) {
+  return entities.flatMap((e) =>
+    isCharacter(e) && e.spaceId === spaceId ? [String(e.objectId)] : [],
+  );
+}
+
+type PlayCommons =
+  | CommonsAction
+  | {
+      readonly kind: "tell-vote";
+      readonly characterId: string;
+      readonly proposalId: string;
+      readonly optionId: string;
+    };
 
 declare module "../family.js" {
   interface VisitorFamilies {
-    commons: { readonly commons: CommonsAction };
+    commons: { readonly commons: PlayCommons };
   }
 }
 
-const COMMONS_ACTION_FIELDS: Readonly<Record<CommonsAction["kind"], readonly string[]>> = {
+const COMMONS_ACTION_FIELDS: Readonly<Record<PlayCommons["kind"], readonly string[]>> = {
   claim: [],
   keep: [],
   release: ["spaceId"],
@@ -40,9 +58,10 @@ const COMMONS_ACTION_FIELDS: Readonly<Record<CommonsAction["kind"], readonly str
   name: ["objectId", "name", "description"],
   propose: ["settingId", "optionId"],
   vote: ["proposalId", "choice"],
+  "tell-vote": ["characterId", "proposalId", "optionId"],
 };
 
-function decodeCommons(record: unknown): CommonsAction {
+function decodeCommons(record: unknown): PlayCommons {
   if (isRecord(record)) {
     const { kind } = record;
     const fields = fieldsOf(COMMONS_ACTION_FIELDS, kind);
@@ -60,7 +79,7 @@ function decodeCommons(record: unknown): CommonsAction {
           field,
           field === "admit" ? [...(record.admit as string[])] : record[field],
         ]),
-      ) as CommonsAction;
+      ) as PlayCommons;
   }
   throw new ContractDecodeError("command.payload.action", "expected a commons action");
 }
@@ -87,6 +106,7 @@ const COMMONS_FACT_FIELDS: Readonly<Record<CommonsFact["action"], readonly strin
     "settingId",
     "optionId",
   ],
+  "tell-vote": ["residentId", "proposalId", "optionId", "weight"],
   vote: ["at", "proposalId", "choice", "outcome", "settingId", "optionId"],
 };
 
@@ -97,18 +117,27 @@ const COMMONS_STANDINGS: readonly unknown[] = ["stays", "clears"];
 function commonsFact(record: unknown): CommonsFact | undefined {
   if (!isRecord(record)) return undefined;
   const fields = fieldsOf(COMMONS_FACT_FIELDS, record.action);
+  const witnessed = record.action === "propose" && "witnesses" in record;
   const timed = record.action === "make" && "renewsAt" in record;
   const tends = record.action === "build" && "tends" in record;
   if (
     fields &&
     typeof record.personaId === "string" &&
     Object.keys(record).length ===
-      fields.length + 2 + ("term" in record ? 1 : 0) + (tends ? 1 : 0) + (timed ? 1 : 0) &&
+      fields.length +
+        2 +
+        ("term" in record ? 1 : 0) +
+        (tends ? 1 : 0) +
+        (witnessed ? 1 : 0) +
+        (timed ? 1 : 0) &&
+    (!witnessed || isStringArray(record.witnesses)) &&
+    (record.action !== "tell-vote" ||
+      (typeof record.weight === "number" && record.weight >= 0 && !("term" in record))) &&
     (!timed || typeof record.renewsAt === "string") &&
     termed(record) &&
     (!tends || record.tends === true) &&
     fields.every((field) =>
-      field === "needed" || field === "cooldownMs"
+      field === "weight" || field === "needed" || field === "cooldownMs"
         ? Number.isSafeInteger(record[field])
         : field === "admitted" || field === "electorate"
           ? isStringArray(record[field])
@@ -140,9 +169,12 @@ export const commonsFamily: VisitorFamily<"commons"> = {
   events: [VISITOR_COMMONS],
   decode: ({ payload }) =>
     holdsOnly(payload, "action") ? joined({ commons: decodeCommons(payload.action) }) : undefined,
-  offers: offersFrom(({ act, policy, state, people, personaId, spaceId }) => {
+  offers: offersFrom(({ act, policy, state, people, perceived, personaId, spaceId }) => {
     const rules = policy.commons;
     if (!rules) return [];
+    const present = rules.voters?.length
+      ? new Set(presentResidents(state.entities, spaceId))
+      : undefined;
     const roles = act.request.authorityDecision.inputs.roles.map(String);
     const actor = {
       personaId,
@@ -150,6 +182,7 @@ export const commonsFamily: VisitorFamily<"commons"> = {
       spaceId,
       world: state,
       now: state.simulationTime,
+      entities: state.entities,
       visitors: state.visitors ?? [],
       ...(state.games && { games: state.games }),
     };
@@ -327,6 +360,28 @@ export const commonsFamily: VisitorFamily<"commons"> = {
           ),
         ),
       ),
+      ...(rules.voters ?? []).flatMap(({ residentId }) => {
+        const person = perceived.find(({ objectId }) => objectId === residentId);
+        if (!person || !present?.has(residentId)) return [];
+        return (state.commons?.proposals ?? []).flatMap(
+          ({ proposalId, settingId }) =>
+            rules.settings
+              .find(({ id }) => id === settingId)
+              ?.options.flatMap(({ id: optionId }) => {
+                if (!tellVote(state, policy, personaId, residentId, proposalId, optionId))
+                  return [];
+                const action = { kind: "tell-vote", characterId: person.id, proposalId, optionId };
+                return [
+                  offer(
+                    action,
+                    `tell ${person.name} you prefer ${setting(settingId, optionId)}`,
+                    VISITOR_COMMONS,
+                    { action },
+                  ),
+                ];
+              }) ?? [],
+        );
+      }),
       ...(state.commons?.proposals ?? []).flatMap(({ proposalId, settingId, optionId }) =>
         (["yes", "no"] as const).flatMap((choice) =>
           open(
@@ -349,6 +404,35 @@ export const commonsFamily: VisitorFamily<"commons"> = {
   },
   run(act, { commons }) {
     const { policy, state, personaId, spaceId } = act;
+    if (commons.kind === "tell-vote") {
+      const { characterId } = commons;
+      const scene = visitorScene(act, "", { people: [], residents: [], passed: [] });
+      const person = scene?.things.find(({ id }) => id === characterId);
+      const fact =
+        person && presentResidents(state.entities, spaceId).includes(person.objectId)
+          ? tellVote(
+              state,
+              policy,
+              personaId,
+              person.objectId,
+              commons.proposalId,
+              commons.optionId,
+              act.locked.encounters,
+              act.perception?.relationships,
+              act.perception?.policy.deeds,
+            )
+          : undefined;
+      return recordFact(
+        act,
+        fact
+          ? { ok: true, state: applyWorldCommonsFact(state, fact), fact }
+          : {
+              ok: false,
+              code: "cannot-tell-vote",
+              reason: "Choose a voter here and an option on an open proposal.",
+            },
+      );
+    }
     const roles = act.request.authorityDecision.inputs.roles.map(String);
     const targets =
       commons.kind === "exclude" || commons.kind === "unexclude"
@@ -376,6 +460,7 @@ export const commonsFamily: VisitorFamily<"commons"> = {
         targetPositions,
         world: state,
         now: state.simulationTime,
+        entities: state.entities,
         visitors:
           commons.kind === "propose" && act.locked.visitorRoles
             ? (state.visitors ?? []).map((body) => ({
@@ -390,11 +475,20 @@ export const commonsFamily: VisitorFamily<"commons"> = {
       (id) => spaceOccupied(state, id),
     );
     if (!decision.ok) return recordFact(act, decision);
-    const { action } = decision.fact;
-    const fact =
-      action === "build" || action === "describe" || action === "name"
-        ? { ...decision.fact, descriptionBy: act.principalId }
-        : decision.fact;
+    let { fact } = decision;
+    const voters = policy.commons?.voters;
+    if (fact.action === "propose" && voters?.length) {
+      const present = new Set(presentResidents(state.entities, spaceId));
+      fact = {
+        ...fact,
+        witnesses: voters
+          .map(({ residentId }) => residentId)
+          .filter((id) => present.has(id))
+          .sort(),
+      };
+    }
+    if (fact.action === "build" || fact.action === "describe" || fact.action === "name")
+      fact = { ...fact, descriptionBy: act.principalId };
     const step = recordFact(act, { ok: true, state: applyWorldCommonsFact(state, fact), fact });
     return commons.kind === "exclude" ? act.putOutside(act, step, targets, commons.spaceId) : step;
   },

@@ -959,6 +959,11 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
               ),
             };
           }
+          const electorate =
+            request.command.type === "world.advance" &&
+            visitorPolicy?.commons?.voters?.some((v) => v.proposeAt !== undefined)
+              ? (locked.document.state.visitors ?? [])
+              : [];
           const asked = PlaceVisitors.asked(
             request,
             caller,
@@ -968,7 +973,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           const holds = readsPossessions(request.command) || learning?.possessions || passes;
           let visiting: Partial<LockedPartitionState> = {};
           let companions: string[] = [];
-          if (caller !== undefined || asked.everyone || holds) {
+          if (caller !== undefined || asked.everyone || holds || electorate.length) {
             const visitors = new PlaceVisitors(
               { visitors: visitorsOf(locked.document.state) },
               admitted.brought ?? (await placeBrought(this.client, place, physicalBranch)),
@@ -986,6 +991,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 state.holdsFor,
               ),
             ];
+            for (const body of electorate) if (!led.includes(body)) led.push(body);
             if (state.place && request.command.type === VISITOR_MOVE)
               companions = led.filter((body) => body.spaceId).map((body) => body.principalId);
             // A choice preview judges replies as well as movement. Askers are not travel companions.

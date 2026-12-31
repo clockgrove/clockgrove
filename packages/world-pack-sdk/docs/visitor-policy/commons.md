@@ -55,6 +55,35 @@ which each default to `["world-member"]`. For example, a crew can vote on its co
   A matching `when` replaces the entire default. Give at most one rule per option.
   Omit any requirement to leave it unrestricted.
 
+## Resident votes
+
+Use `voters` to name the placed residents who can weigh proposals. Each
+`residentId` is a distinct character object id. Give each voter a list of
+distinct `work` labels and a `weights` record. A weight is a nonnegative integer
+for one kind of effect. An omitted weight counts as one and zero ignores that
+kind. Optional `proposeAt` is the positive integer threshold for raising a
+proposal. A voter declaration grants no role or permission. Optional `postingId`
+names the visitor thing where people can read about the vote.
+
+An option of either kind can list `effects`. Each gives a signed integer
+`amount`, a `reason` and a `target` that depends on its `kind`. Use an archetype
+id for `goods`, a work label for `work`, a visitor space id for `room`, a placed
+character object id for `resident` or a lifecycle household id for `household`.
+Effects describe what matters to voters. They grant no goods or access.
+
+For example, add this voter to the commons and the following option to a
+choice setting to describe how a later ferry would help a night worker.
+
+```json
+{"voters":[{"residentId":"reedmoor.ferryman","work":["night shift"],"weights":{"work":2},"proposeAt":4}]}
+```
+
+```json
+{"id":"late","label":"Late ferry","effects":[{"kind":"work","target":"night shift","amount":2,"reason":"Night workers can get home."}]}
+```
+
+## Terms
+
 For example, a crew can require three active world days, two completed acts
 in total from the named list, a signed-in member and activity in the last week.
 Days require an environment with a day length. Act names follow the same

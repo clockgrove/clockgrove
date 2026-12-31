@@ -181,7 +181,7 @@ async function joinScene(
       }
     if (server.bindings.sceneConnection === undefined)
       return jsonResponse({ error: "scene_unavailable" }, 503);
-    return await server.bindings.sceneConnection(scope, context, interest);
+    return await server.bindings.sceneConnection(scope, context, interest, identified.principalId);
   } catch (error) {
     if (error instanceof AuthenticationRefusedError)
       return jsonResponse(authenticationRefusalBody(error), authenticationRefusalStatus(error));

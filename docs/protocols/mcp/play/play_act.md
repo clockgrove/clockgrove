@@ -106,6 +106,11 @@ continues while the helper stays there.
 
 ## Commons, amounts and owners
 
+Use `tell-vote` with `characterId`, `proposalId` and `optionId` from a choice in `may.act`
+to tell a resident here which option you prefer. Your latest preference replaces your
+earlier one for that resident and proposal. The resident decides how to vote.
+Ask “How will you vote and why?” or “How did you vote and why?” with `talk` to hear their reasons.
+
 A holder can send `{kind: "exclude", spaceId, personaId}` to keep someone out even if invited.
 Use the player’s id or unique name. Any co-holder can use `unexclude` with the same fields.
 [Exclusion](../../../../packages/kernel/docs/commons.md#exclusions) leaves public routes open.
