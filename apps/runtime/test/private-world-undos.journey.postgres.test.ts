@@ -185,7 +185,7 @@ it("takes back fifty acts, keeps what the pack says, frees the busy, and refuses
         expect(await score()).toBe(3);
         expect(await undo(mine)).toMatchObject({
           placeId: "tallowmere.square",
-          text: "Taken back. Kept all the same: asked at the tea house: 1 on Finds and hints.",
+          text: "Taken back. Kept all the same: 1 on Finds and hints.",
         });
         expect(await score()).toBe(1);
         await go(mine, "tea house");
@@ -193,7 +193,7 @@ it("takes back fifty acts, keeps what the pack says, frees the busy, and refuses
         expect(await undo(mine)).toMatchObject({ text: "Taken back.", undone: { kept: [] } });
         // So is what was kept of a game that goes back whole: they have it in the next one they start.
         expect(await undo(mine)).toMatchObject({
-          text: "Taken back. Kept all the same: asked at the tea house: 1 on Finds and hints.",
+          text: "Taken back. Kept all the same: 1 on Finds and hints.",
         });
         expect((await call("shared_games", { token: mine.token })).value.playing).toEqual([]);
         await act(mine, "game-start", { game: "hunt" });

@@ -45,6 +45,7 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     const adaName =
       "Guest " + ada.personaId.slice("persona-guest-".length, "persona-guest-".length + 6);
     expect((await tool("shared_wait", { token: bo.token })).perceived).toEqual([
+      `${adaName} brings Print.`,
       `${adaName} drops Print.`,
     ]);
 
