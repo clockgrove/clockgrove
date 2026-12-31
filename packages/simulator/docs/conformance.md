@@ -9,7 +9,7 @@ The [CLI](cli.md) reads the identical layout byte-for-byte.
 | Per PR | every other pack | the `PR_SCENARIOS` set in Node, covering every step kind |
 | Nightly (`conformance.long-run.test.ts`) | every other pack | every scenario in Node, one test each; the `WORKERD_SCENARIOS` set in workerd |
 | Nightly (`qualify:wave1:long-runs`) | fixture packs | `long-runs/` in Node and workerd |
-| `pnpm run goldens:regenerate` | every pack | each scenario and long run whose inputs changed |
+| `pnpm run goldens:regenerate` | every pack | each scenario and 30-day long run whose inputs changed |
 
 All other checks cover every pack per PR. `pnpm run qualify:wave1:long-runs` verifies long-horizon Node/workerd parity.
 
@@ -64,12 +64,16 @@ worlds/<dir>/media/<path>                     the files its [found media](../../
 worlds/<dir>/scenarios/<scenario-name>.json   scenario documents ([Scenarios](scenarios.md))
 worlds/<dir>/goldens/<scenario-name>.json     the scenario's reference: hashes of its bundle
 worlds/<dir>/long-runs/<scenario-name>.json   long-horizon qualification scenarios (not part of the pack)
-worlds/<dir>/long-runs/goldens/<scenario-name>.json   their references
+worlds/<dir>/long-runs/goldens/<scenario-name>.json   30-day references only
 worlds/<dir>/README.md
 ```
 
 `long-runs/` holds summarised 30-day and one-year scenarios that `pnpm run qualify:wave1:long-runs`
-runs nightly against their references in `long-runs/goldens/`. The suite and the CLI never read them;
+runs nightly on Node and workerd. Both horizons must pass invariants, small-step versus aggregate
+equivalence, byte parity and time and memory budgets. Only 30-day runs have committed references.
+Regeneration never replays a year, even after engine changes or during confirmation. A change that
+appears after day 30 and passes all checks can therefore go undetected.
+The suite and the CLI never read these long runs;
 they are not in the artifact. The suite fails a `goldens/` file that is not a reference, and committed
 references totalling 1 MiB or more.
 
@@ -128,8 +132,8 @@ run with, needing no kernel run:
 `packages/simulator/test/fixtures/neutral/fixture` freezes test-world 1.2.0 and fixture-hall 1.7.0
 inputs byte-for-byte. Regeneration rewrites its goldens; review changes against the baseline.
 PRs check neutral-conformance.
-`node scripts/verify-neutral-fixtures.mjs` replays all 27 outputs in Node, including long runs
-stored alongside ordinary scenarios and references.
+`node scripts/verify-neutral-fixtures.mjs` replays all 26 outputs in Node. The frozen packs
+include 30-day scenarios and references and omit years entirely.
 
 ## Discovery
 
@@ -190,14 +194,14 @@ and names the differing parts, or says the difference is in what the database ho
    `simulate diff <expected> <actual>` ([CLI](cli.md#simulate-diff-a-b)). For one scenario's base
    output, run `pnpm run goldens:regenerate --scenario=<pack>/<name>` on the base commit
    (`git stash`, `git switch --detach <base>`, then back), the pack as its `replay` line prints it
-   (`fixture/reference/memory-answers`; `<pack>/long-runs/<name>` for a long run).
+   (`fixture/reference/memory-answers`; `<pack>/long-runs/<name>` for a 30-day run).
 
 Only branches changing the same scenario conflict (`merge.journey.test.ts`); take either side and
 regenerate.
 
 ### What a regeneration replays
 
-A unit is a scenario, a pack's checks, a long run or a frozen fixture scenario. Its inputs are four digests: the pack (`manifest.json` and
+A unit is a scenario, a pack's checks, a 30-day run or a frozen fixture scenario. Its inputs are four digests: the pack (`manifest.json` and
 `resources/`), the scenario, the committed reference, and the simulation code (each file esbuild bundles
 from `scripts/lib/golden-replay-worker.mjs` and `cli/worker.ts`, plus tool versions). A unit whose digests match a proof in the git-ignored ledger
 (`.scenario-outputs/goldens-proofs/`, or `--proofs=<dir>`) is skipped; others replay.
