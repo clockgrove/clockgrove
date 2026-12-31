@@ -181,6 +181,7 @@ export interface WorldKernelInput
   /** What the kernel's containment does not say about things; absent means nothing to say. */
   readonly outOfReach?: OutOfReach;
   /** What the step reads beside the world for the orders under way; absent, there is nothing to say. */
+  readonly voting?: import("./resident-votes.js").Voting;
   readonly orderFacts?: OrderFacts;
   readonly search?: {
     readonly map: InstalledMap;

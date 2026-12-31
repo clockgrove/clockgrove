@@ -125,6 +125,10 @@ export function checkLivingRoles(
   // World behavior can assign a character a role without giving it a manner.
   // Only entities exposed to visitors have visitor affordances to check.
   const cast = new Set(behavior?.stances?.characters.map(({ actorId }) => actorId));
+  for (const { residentId } of policy.commons?.voters ?? []) cast.add(residentId);
+  const posting = policy.commons?.postingId && entities.get(policy.commons.postingId);
+  if (posting && (posting.discoverBy || posting.group))
+    report(code, path + ".commons.postingId", "the posting must be visible");
   for (const { actorId, pricing } of behavior?.shops?.listings ?? []) {
     cast.add(actorId);
     if (pricing?.dissent) cast.add(pricing.dissent.actorId);
