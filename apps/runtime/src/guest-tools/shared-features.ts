@@ -24,6 +24,7 @@ export function sharedFeatures(
     ...(commons?.voters?.length ? ["tell-vote"] : []),
     ...(commons?.settings.length ? ["propose", "vote"] : []),
     ...(behavior?.plots ? ["plots"] : []),
+    ...(behavior ? ["deliveries"] : []),
     ...(behavior?.trading ? ["trades"] : []),
     ...(behavior?.ownership ? ["owning"] : []),
     ...(behavior?.amounts ? ["amounts"] : []),

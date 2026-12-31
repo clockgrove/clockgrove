@@ -34,6 +34,19 @@ function agree(proposal: DeliveryTerms, list: readonly Delivery[] = []) {
   return answerDelivery(offered, proposal.deliveryId, proposal.debtor, "accept", time(4))!;
 }
 
+it("limits unanswered offers per proposer across roles and frees capacity on acceptance", () => {
+  let list: readonly Delivery[] = [];
+  for (let i = 0; i < 8; i++) {
+    list = offerDelivery(list, { ...terms, deliveryId: `water-${i}` }, debtor, time(0))!;
+  }
+  expect(list).toHaveLength(8);
+  const reversed = { ...terms, debtor: creditor, creditor: debtor };
+  expect(offerDelivery(list, reversed, debtor, time(1))).toBeUndefined();
+  expect(offerDelivery(list, terms, creditor, time(1))).toHaveLength(9);
+  const accepted = answerDelivery(list, "water-0", creditor, "accept", time(1))!;
+  expect(offerDelivery(accepted, reversed, debtor, time(2))).toHaveLength(9);
+});
+
 it("binds only on the second yes and releases only on the creditor's word before the deadline", () => {
   const offered = offerDelivery([], terms, debtor, time(0))!;
   expect(
