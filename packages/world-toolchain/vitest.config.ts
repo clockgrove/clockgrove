@@ -21,8 +21,9 @@ export default defineConfig({
     testTimeout: 30_000,
     hookTimeout: 30_000,
     expect: { poll: { timeout: 30_000 } },
-    // Avoid competing for CPU during offline packing, workerd and PostgreSQL startup.
-    fileParallelism: false,
+    // Each file starts its own workerd and PostgreSQL: two files keep a CI runner's four CPUs busy,
+    // and more compete for them.
+    maxWorkers: 2,
     sequence: { sequencer: StandaloneFirst },
     globalSetup: ["./test/installed-runtime.ts"],
     setupFiles: [`${import.meta.dirname}/../../scripts/test-file-limit.mjs`],
