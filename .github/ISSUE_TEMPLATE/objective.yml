@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Use this form only for new product work from a wave plan. File defects, maintenance, plan amendments, re-qualification and cleanup as plain issues instead (see AGENTS.md).
+        Use this form for work Pendulum builds: features, bugs, regressions, maintenance and cleanup. File very small fixes, plan amendments and qualification runs as plain issues instead (see AGENTS.md).
 
         Describe the outcome in your own words: a teammate should understand what success looks like without first reading every linked document. Filing this does not start Pendulum; a maintainer applies the `pendulum:objective` label when it is ready.
   - type: textarea
