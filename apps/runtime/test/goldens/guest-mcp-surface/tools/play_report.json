@@ -1,0 +1,41 @@
+{
+  "name": "play_report",
+  "description": "Privately report another player to the people running this world. Pass their personId from play_look and optionally one of their eventIds you perceived and a short note. Choose a new requestId for each report and reuse it only to retry. Tell the player when received is true. Check play_notices for a reply.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "token": {
+        "type": "string",
+        "minLength": 1
+      },
+      "personId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "eventId": {
+        "type": "string",
+        "minLength": 1
+      },
+      "note": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500
+      },
+      "requestId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "required": [
+      "token",
+      "personId",
+      "requestId"
+    ],
+    "additionalProperties": false
+  },
+  "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": false
+  }
+}

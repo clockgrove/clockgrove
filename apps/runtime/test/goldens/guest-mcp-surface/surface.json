@@ -50,7 +50,9 @@
         "play_view_state",
         "play_view_act",
         "play_view_perceptions",
-        "play_hear"
+        "play_hear",
+        "play_report",
+        "play_notices"
       ],
       "resultType": "complete",
       "ttlMs": 0,
@@ -381,7 +383,9 @@
         "play_view_state",
         "play_view_act",
         "play_view_perceptions",
-        "play_hear"
+        "play_hear",
+        "play_report",
+        "play_notices"
       ]
     }
   }

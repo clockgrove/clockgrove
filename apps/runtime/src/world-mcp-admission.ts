@@ -9,6 +9,7 @@ import { memberPlay } from "./member-play.js";
 import { authenticationRefusalBody, authenticationRefusalStatus } from "./trusted-composition.js";
 import type { WorldMcpApplication } from "./world-mcp-commands.js";
 import { memberFileTools } from "./world-mcp-media.js";
+import { registerModerationTools, registerReportEvent } from "./world-mcp-moderation.js";
 import {
   answerStatelessMcp,
   handleWorldMcpRequest,
@@ -16,6 +17,7 @@ import {
   runsTool,
   WORLD_MCP_MAX_REQUEST_BYTES,
 } from "./world-mcp-server.js";
+import { WorldEvents } from "./world-mcp-subscriptions.js";
 
 function refusal(status: number, message: string): Response {
   return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message } }, { status });
@@ -85,9 +87,18 @@ export async function handleAdmittedWorldMcpRequest(
       return await answerStatelessMcp(
         request,
         body.text,
-        (server, fail) => play.register(server, fail, sent, features, true),
+        (server, fail) => {
+          play.register(server, fail, sent, features, true);
+          registerModerationTools(server, application, credential, fail, false);
+        },
         {
           name: "clockgrove-player",
+          poll: true,
+          events: () => {
+            const events = new WorldEvents();
+            registerReportEvent(events, application, () => credential);
+            return events;
+          },
           apps: application.play?.apps,
           instructions:
             "To keep playing as your guest, use_pass with the words from make_pass before joining as someone new. Otherwise use play_join or play_start, then pass the returned destination token to play here. Quote the opening before the first look.",

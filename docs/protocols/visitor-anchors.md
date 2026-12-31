@@ -253,7 +253,7 @@ text in Talk quotes them, marked as words with no authority.
 
 ## Shared visitor moderation
 
-Moderation starts off. A human world owner can call
+Speech screening starts off. [Player reports](mcp/player-reports.md) always enter this queue. A human world owner can call
 `PostgreSqlVisitorModeration.configure(authorization, worldId, [])` to let
 speech through and send every accepted say, emote and whisper for manual review.
 Supply up to 32 literal phrases instead to also flag case-insensitive substring
@@ -276,8 +276,7 @@ notices only, leaving public delivery unchanged. Current world members poll
 Start each feed at `"0"` and advance its own cursor to the last returned
 `id` after handling each page of at most 50 entries.
 
-Only an issuer-authenticated human owner can call `act(authorization, worldId, id, action)` on a
-flag. The journal records that person's principal and one action per flag.
+An issuer-authenticated human owner or reviewer can call `act(authorization, worldId, id, action, reason)` on a flag or report. The journal records that person’s principal and one action per entry. Only the owner can call `undo(authorization, worldId, id)`, which reopens it under a fresh id.
 A `warn` sends a notice, a `mute` refuses further speech and a `remove`
 revokes world membership. Read the queue again to see the action and moderator.
 
