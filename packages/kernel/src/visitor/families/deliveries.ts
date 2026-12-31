@@ -13,6 +13,7 @@ import {
   isBuiltInKind,
   isCharacter,
   offerDelivery,
+  sameHolder,
   type TradeSide,
   visitorTradeHolder,
   type WorldBehaviorPolicy,
@@ -87,7 +88,7 @@ function usable({ state, policy }: Exchange, terms: DeliveryTerms) {
   );
 }
 
-function payment(ctx: Exchange, d: DeliveryTerms, goods: DeliveryTerms["give"], offerer: Holder) {
+function payment(ctx: Exchange, d: DeliveryTerms, goods: DeliveryTerms["give"]) {
   const { state, policy, by, spaceId, map, roles, recipientKey } = ctx;
   let side: TradeSide;
   let receiveObjectId: string | undefined;
@@ -125,7 +126,7 @@ function payment(ctx: Exchange, d: DeliveryTerms, goods: DeliveryTerms["give"], 
     policy,
     spaceId,
     self: by,
-    offerer,
+    offerer: sameHolder(by, d.creditor) ? d.debtor : d.creditor,
     payer: d.creditor,
     learnReturn: d.learnReturn,
     side,
@@ -144,7 +145,12 @@ const denied = {
 
 /** Names have been resolved by the caller. The acting holder comes from its authority. */
 export function decideDelivery(ctx: Exchange, action: DeliveryAction, id: string) {
-  const { by, state } = ctx;
+  return decideAs(ctx, action, id, ctx.by);
+}
+
+// A pack may supply the resident's assent. Payment still uses the command holder's roles.
+function decideAs(ctx: Exchange, action: DeliveryAction, id: string, by: Holder) {
+  const { state } = ctx;
   const { deliveries = [], simulationTime: at } = state;
   const accepted = (fact: DeliveryFact, next: readonly Delivery[], changed = state) => ({
     ok: true as const,
@@ -185,7 +191,7 @@ export function decideDelivery(ctx: Exchange, action: DeliveryAction, id: string
   const d = deliveries.find((one) => one.deliveryId === deliveryId)!;
   if (!here(ctx, d.debtor) || !here(ctx, d.creditor) || !usable(ctx, d)) return denied;
   if (!d.inReturn) return accepted(fact, next);
-  const paid = payment(ctx, d, d.inReturn, d[d.offeredBy]);
+  const paid = payment(ctx, d, d.inReturn);
   if (!paid?.ok) return denied;
   return accepted({ ...fact, moves: paid.moves }, next, paid.state);
 }
@@ -224,10 +230,11 @@ export function proposeOrAnswerDelivery(ctx: Exchange, action: DeliveryAction, i
       trust >= rule.minTrust,
   );
   if (!allowed) return denied;
-  const agreed = decideDelivery(
-    { ...ctx, state: offer.state, by: other as Holder },
+  const agreed = decideAs(
+    { ...ctx, state: offer.state },
     { kind: "delivery-accept", deliveryId: id },
     id,
+    other as Holder,
   );
   if (!agreed.ok || agreed.fact.action !== "delivery-accept") return denied;
   const fact: DeliveryFact = {

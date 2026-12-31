@@ -223,6 +223,7 @@ async function live(
     holds = {},
     rules = behavior as object,
     trust = undefined as number | undefined,
+    roles = [] as string[],
     schedules = idleSchedules(state) as object,
     /** The character whose own rule gives the command, in place of Ada. */
     player = visitor,
@@ -253,6 +254,7 @@ async function live(
           ...request.authorityDecision,
           inputs: {
             ...request.authorityDecision.inputs,
+            roles,
             ...caller,
             ...identity,
             grants: ["runtime:world-command"],
@@ -1738,4 +1740,46 @@ it("answers delivery only on the resident's terms and at their trust threshold",
   expect(owes.state.deliveries).toMatchObject([
     { debtor: keeper, creditor: player, acceptedAt: 100n },
   ]);
+});
+
+it("checks the player's roles when a resident accepts a delivery with payment", async () => {
+  const keeper = { kind: "character", objectId: "keeper" } as const;
+  const terms = { promised: { objectId: "lamp" }, inReturn: { objectId: "glass" } };
+  const action = {
+    kind: "delivery-offer",
+    role: "creditor",
+    other: keeper,
+    ...terms,
+    deadline: "1000100",
+  };
+  const rule = { actorId: "keeper", role: "debtor", ...terms, minTrust: 6500, maxTermMs: 1000000 };
+  const held = createWorldState({
+    ...with_("glass", { heldBy: { kind: "persona", personaId: visitor.personaId } }),
+    trades: [],
+  });
+  const { mobility } = policy;
+  const deny = {
+    policyId: "no-gifts",
+    policyVersion: "1",
+    scopeType: "role",
+    scopeId: "guest",
+    rules: { give: "deny" },
+  };
+  const send = (roles: string[]) =>
+    live("visitor.commons", { action }, held, HELD, {
+      roles,
+      trust: 6500,
+      rules: { ...behavior, trading: { schemaVersion: 1, deliveryRules: [rule] } },
+      map: { ...policy, mobility: { ...mobility, bindings: [...mobility.bindings, deny] } },
+    });
+  const allowed = await send([]);
+  expect(allowed.refusal).toBeUndefined();
+  expect(allowed.of("glass")?.heldBy).toEqual(keeper);
+  const denied = await send(["guest"]);
+  expect(denied.refusal).toBeDefined();
+  expect(denied.state.deliveries).toBeUndefined();
+  expect(denied.state.entities.find((e) => e.objectId === "glass")?.heldBy).toEqual({
+    kind: "persona",
+    personaId: visitor.personaId,
+  });
 });
