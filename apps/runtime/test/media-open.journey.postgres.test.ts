@@ -184,7 +184,8 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     await tool("go", { token: bo.token, exit: "north" });
     for (const name of ["play", "provenance"]) {
       const far = await tool(name, { token: bo.token, target: thingId });
-      expect(far.outcome?.code ?? far.error).toBe("unknown-target");
+      if (name === "play") expect(far.outcome.code).toBe("unknown-target");
+      else expect(far).toMatchObject({ unknown: true });
       expect(JSON.stringify(far)).not.toContain(DOOR);
     }
 

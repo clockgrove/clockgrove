@@ -60,7 +60,7 @@ it("lets Wickerfold guests without a plot trade what they carry, and tells both 
         commons: async (args: object) => (await ask("action", args)).outcome,
         carry: async (act: string, thingId: string) =>
           (await ask("carry", { act, thingId })).outcome,
-        offers: async () => (await ask("plot")).offers,
+        offers: async () => (await ask("play_look", { plot: {} })).plot.offers,
         async told() {
           await ask("scene");
           const told = lapses;

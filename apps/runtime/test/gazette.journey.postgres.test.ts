@@ -185,7 +185,8 @@ it("prints a finished day's paper from its public feed to private and shared gue
   const lead = edition.items[0]!;
   const open = (args: Record<string, unknown>) =>
     shared.call("play_why", { token: late.token, eventIds: lead.eventIds, ...args });
-  expect((await open({})).value).toEqual({
+  const { time, may, ...unseen } = (await open({})).value;
+  expect(unseen).toEqual({
     events: [],
     unknown: true,
     unknownEventIndexes: lead.eventIds.map((_, index) => index),

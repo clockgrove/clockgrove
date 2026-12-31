@@ -133,7 +133,7 @@ it("runs one shared keyed call at a time: an overlapping repeat waits for its an
   await reached("wait", "paused-1");
   pausedClaim();
   const [no, again] = await Promise.all([refused, overlapping]);
-  expect(no.value.outcome).toMatchObject({ status: "refused", code: "world_mode_refused" });
+  expect(no.value).toMatchObject({ outcome: { status: "refused", code: "world_mode_refused" } });
   expect(again).toEqual(no);
   expect((await mode("active")).status).toBe(200);
   expect(await call("say", later)).toEqual(no);

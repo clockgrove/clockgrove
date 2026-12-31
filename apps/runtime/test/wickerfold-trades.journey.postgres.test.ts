@@ -42,11 +42,14 @@ it("lets Wickerfold guests trade their plots' food and water with each other and
     };
     const commons = async (call: Call, token: string, args: Record<string, unknown>) =>
       (await call("action", { token, ...args })).value.outcome;
-    const plot = async (call: Call, token: string) =>
-      (await call("plot", { token })).value as {
+    const plot = async (call: Call, token: string) => {
+      const { value } = await call("play_look", { token, plot: {} });
+      expect(value).toHaveProperty("plot.offers");
+      return value.plot as {
         plot: { water: number; food: number };
         offers: { id: string }[];
       };
+    };
     const holdings = async (call: Call, token: string) => {
       const { plot: held } = await plot(call, token);
       return { water: held.water, food: held.food };

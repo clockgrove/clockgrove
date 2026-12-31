@@ -114,7 +114,9 @@ it("hands a valley to an invited guest who plays to the ending", async ({ onTest
       expect((await games(west)).playing[0].invited).toEqual([]);
       const offered = await games(next);
       expect(offered.invitations).toMatchObject([{ id: gameId, sideId: "north" }]);
-      expect(JSON.stringify(offered)).not.toContain("wick.well");
+      // The well is visible in the room and may be offered for examination.
+      const { time, may, ...gameState } = offered;
+      expect(JSON.stringify(gameState)).not.toContain("wick.well");
       expect(await well(next)).not.toHaveProperty("allowed");
       await act(next, "game-join", { gameId });
       const resumed = (await games(next)).playing[0];
