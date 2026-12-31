@@ -23,6 +23,8 @@ import {
 import { GUEST_JOIN_ROUTE, GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
 import { REPORT_ROUTE } from "../living-reports.js";
 import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
+import { guestLookup, playRoute } from "../play-caller.js";
+import { playWait } from "../play-metrics.js";
 import {
   deletionReads,
   deletionReceipt,
@@ -297,7 +299,12 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     if (history === deletionReceipt) deletionReads.add(request);
     else if (history) historyRequests.set(request, history);
     if (turn) guestTurns.set(request, turn);
-    const response = await handler(request);
+    const dispatch = () => handler(request);
+    const response = await (serve === "runtime"
+      ? playRoute(dispatch)
+      : path === GUEST_PATH && body === undefined && token !== undefined && !guest.member
+        ? guestLookup(token, dispatch)
+        : dispatch());
     if (
       response.status === 401 &&
       message(await parsed(response.clone()))?.reason === "membership-banned"
@@ -347,7 +354,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
           nowDate().getTime() >= deadline
         )
           throw error;
-        await new Promise((resolve) => setTimeout(resolve, 1000));
+        await playWait("retryMs", () => new Promise<void>((resolve) => setTimeout(resolve, 1000)));
       }
     }
   }
@@ -449,7 +456,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       // The world is living through the time since anyone was last there, or the time this act took.
       if (message(body)?.error === "world_catching_up") {
         if (nowDate().getTime() >= deadline) break;
-        await new Promise((resolve) => setTimeout(resolve, 1000));
+        await playWait("retryMs", () => new Promise<void>((resolve) => setTimeout(resolve, 1000)));
         attempt = -1;
       }
     }
@@ -644,10 +651,10 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
   let admission: Promise<void> | undefined;
   /** This exchange, charged to the guest's own principal once. */
   function charge(token: string) {
-    admission ??= (async () => {
+    admission ??= playRoute(async () => {
       const refused = await guest.charge?.(token, bodyBytes);
       if (refused !== undefined) throw new SharedRefusal({ ok: false, ...refused });
-    })();
+    });
     return admission;
   }
 

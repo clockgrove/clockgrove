@@ -196,6 +196,7 @@ import {
   simulationBehind,
   wallMsBehind,
 } from "./place-pace.js";
+import { includeOwnerMetrics, type OwnerMetrics, placeLoaded, playWait } from "./play-metrics.js";
 import { playerAssists } from "./player-assists.js";
 import { type HistoryRequest, playerHistory } from "./player-history.js";
 import {
@@ -1002,6 +1003,7 @@ export class PostgreSqlCommandOwner {
     const { worldMembershipId, personaId } = context;
     if (!worldMembershipId || !personaId) throw new AuthorizationRefusedError(VISITOR_DENIED);
     const authorization = worldAuthorization(context);
+    if (!stored) placeLoaded();
     const state = stored ?? (await this.reader.hydrate(authorization, scope));
     const resources = await this.reader.visitorResources(
       authorization,
@@ -2610,6 +2612,7 @@ export class PostgreSqlCommandOwner {
                   fence,
                   ...(this.notifier === undefined ? {} : { notifier: this.notifier }),
                   ...(place.stepped === undefined ? {} : { stepped: place.stepped }),
+                  onLoad: placeLoaded,
                   ...(place.meter === undefined ? {} : { meter: place.meter }),
                   ...place.turn,
                 },
@@ -2900,6 +2903,7 @@ export class PostgreSqlCommandOwner {
               stepMs = ms;
               stepped.resolve();
             },
+            onLoad: placeLoaded,
             ...(place.meter === undefined ? {} : { meter: place.meter }),
             ...(group === undefined ? {} : { group, followed: true }),
           },
@@ -3667,6 +3671,7 @@ export class PostgreSqlCommandOwner {
               {
                 fence: epochs,
                 ...(this.notifier === undefined ? {} : { notifier: this.notifier }),
+                onLoad: placeLoaded,
                 ...(place.meter === undefined ? {} : { meter: place.meter }),
               },
               own.policy.version,
@@ -4568,14 +4573,13 @@ export class WorldOwnerUnavailableError extends Error {
 /** Calls an owner stub; a thrown transport failure (not a reply) means the owner was unavailable. */
 export async function callWorldOwner<T>(call: () => Promise<T>): Promise<T> {
   try {
-    return await call();
+    return await playWait("placeMs", call);
   } catch {
     throw new WorldOwnerUnavailableError();
   }
 }
-export type WorldCommandRpcReply<T> =
-  | Readonly<{ ok: true; value: T }>
-  | Readonly<{ ok: false; failure: WorldCommandRpcFailure }>;
+export type WorldCommandRpcReply<T> = OwnerMetrics &
+  (Readonly<{ ok: true; value: T }> | Readonly<{ ok: false; failure: WorldCommandRpcFailure }>);
 
 /**
  * A server failure's fixed-vocabulary detail, as its log record carries it: the class, a PostgreSQL
@@ -4792,6 +4796,7 @@ export async function worldCommandRpc<T>(
 
 /** Detach provider ownership and restore project-owned error types before application handling. */
 export function unwrapWorldCommandRpc<T>(reply: WorldCommandRpcReply<T>): T {
+  includeOwnerMetrics(reply);
   try {
     if (reply.ok) return reply.value;
     const failure = reply.failure;

@@ -104,7 +104,6 @@ export function memberPlay(
           },
           sent,
           program: undefined,
-          nextAct: () => shared,
           call: async () => Response.json({ error: "unavailable" }, { status: 404 }),
           gazette: async () => undefined,
           cited: async (day, ids) =>

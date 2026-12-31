@@ -31,6 +31,7 @@ import {
   jwtVerify,
 } from "jose";
 import { now as runtimeNow } from "./clock.js";
+import { admissionChecks } from "./play-caller.js";
 
 /** Engine fact → the claim's name in one issuer's tokens. */
 export type ClaimMapping = { readonly [F in keyof EngineFacts]?: string };
@@ -650,7 +651,22 @@ export function composeTrustedIssuers(
     ];
     if (issuers.length === 0 || typeof identityLinks !== "function")
       return refusingAuthenticationProvider;
-    return new TrustedIssuers(issuers, identityLinks, options.worldGone);
+    return new TrustedIssuers(
+      admissionChecks()
+        ? issuers.map((port) => ({
+            ...port,
+            verify: (credential: string) => {
+              const verify = () => port.verify(credential);
+              return (
+                admissionChecks()?.token([port.issuer, port === guest, credential], verify) ??
+                verify()
+              );
+            },
+          }))
+        : issuers,
+      identityLinks,
+      options.worldGone,
+    );
   } catch {
     return refusingAuthenticationProvider;
   }

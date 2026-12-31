@@ -1,0 +1,84 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { now } from "./clock.js";
+
+function counters() {
+  return {
+    connections: 0,
+    statements: 0,
+    databaseMs: 0,
+    placeMs: 0,
+    modelMs: 0,
+    retryMs: 0,
+    placeLoaded: false,
+  };
+}
+
+type Counters = ReturnType<typeof counters>;
+const current = new AsyncLocalStorage<Counters & { tool?: string }>();
+
+/** Start before admission so that its database work is included once the SDK call is known. */
+export async function withPlayMetrics(work: () => Promise<Response>): Promise<Response> {
+  if (current.getStore()) return work();
+  const start = now();
+  return current.run(counters(), async () => {
+    try {
+      return await work();
+    } finally {
+      const call = current.getStore();
+      if (call?.tool)
+        console.log(JSON.stringify({ event: "play_call", ...call, totalMs: now() - start }));
+    }
+  });
+}
+
+export function identifyPlayTool(tool: string): void {
+  const call = current.getStore();
+  if (call) call.tool = tool;
+}
+
+export function placeLoaded(): void {
+  const call = current.getStore();
+  if (call) call.placeLoaded = true;
+}
+
+export async function playWait<T>(
+  kind: "connections" | "statements" | "modelMs" | "retryMs" | "placeMs",
+  work: () => Promise<T>,
+): Promise<T> {
+  const call = current.getStore();
+  if (!call) return work();
+  const start = now();
+  const database = kind === "connections" || kind === "statements";
+  if (database) call[kind]++;
+  try {
+    return await work();
+  } finally {
+    call[database ? "databaseMs" : kind] += now() - start;
+  }
+}
+
+export const measuringPlay = () => current.getStore()?.tool !== undefined;
+
+export type OwnerMetrics = { playMetrics?: Counters };
+
+/** Owner RPCs cross an async context boundary. Return only counters, including on refusals. */
+export async function measuredOwner<T extends object>(
+  enabled: boolean,
+  work: () => Promise<T>,
+): Promise<T & OwnerMetrics> {
+  if (!enabled) return work();
+  const metrics = counters();
+  const reply = await current.run(metrics, work);
+  return { ...reply, playMetrics: metrics };
+}
+
+export function includeOwnerMetrics({ playMetrics }: OwnerMetrics): void {
+  const call = current.getStore();
+  if (!call || !playMetrics) return;
+  call.connections += playMetrics.connections;
+  call.statements += playMetrics.statements;
+  call.databaseMs += playMetrics.databaseMs;
+  call.modelMs += playMetrics.modelMs;
+  call.retryMs += playMetrics.retryMs;
+  call.placeLoaded ||= playMetrics.placeLoaded;
+}

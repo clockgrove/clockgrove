@@ -14,6 +14,7 @@ import {
 import { NO_CALL, talkUsage } from "./cost-totals.js";
 import { logModelCall } from "./local-model-log.js";
 import { featureAccounting, recordModelCost } from "./model-accounting.js";
+import { playWait } from "./play-metrics.js";
 import { featureCallId, modelTrace } from "./traced-model-gateway.js";
 import { admitSpaceSpend, type SpendAdmission, spaceAdmission } from "./usage-admission.js";
 
@@ -134,7 +135,7 @@ export async function runRefereeCall<T extends { record: RecordOfCall }>(
   }
   let answer: T;
   try {
-    answer = await call.send(signal);
+    answer = await playWait("modelMs", () => call.send(signal));
   } catch {
     // Without a gateway receipt we cannot rule out dispatch.
     await settle({ calls: 1, inputTokens: null, outputTokens: null }, ceiling);

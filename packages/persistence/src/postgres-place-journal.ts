@@ -329,6 +329,8 @@ export interface PlaceActOptions {
    * its owner counts what the journal sends on its behalf.
    */
   readonly meter?: (client: PostgreSqlClient) => PostgreSqlClient;
+  /** The act needs a place load, including one already in progress. */
+  readonly onLoad?: () => void;
 }
 
 /**
@@ -1286,6 +1288,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
 
   #load(request: JournalExecuteRequest, act: PlaceActOptions): Promise<PlaceMemory> {
     if (this.#memory) return Promise.resolve(this.#memory);
+    act.onLoad?.();
     this.#loading ??= this.#read(request, act).finally(() => {
       this.#loading = undefined;
     });

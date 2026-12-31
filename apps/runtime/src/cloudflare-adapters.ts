@@ -310,6 +310,7 @@ import { measuresOwners, moveTo, OwnerSeat } from "./owner-seat.js";
 import * as owners from "./owners.js";
 import { placeAnswerFailure } from "./place-messages.js";
 import { PlacePacer } from "./place-pace.js";
+import { measuredOwner } from "./play-metrics.js";
 import { POLICY_SHADOW_MODEL, policyShadowDecider, shadowPolicyWake } from "./policy-shadow.js";
 import { evaluatePolicyWake } from "./policy-wakes.js";
 import { seedProvisioningBirth } from "./provisioning-birth.js";
@@ -1981,41 +1982,49 @@ export class SpaceDO extends OwnerAdapter {
     context: TrustedExecutionContext,
     traceId = currentTrace()?.traceId ?? freshTraceId(),
     spanId = currentTrace()?.spanId,
+    measure = false,
   ): Promise<WorldCommandRpcReply<null>> {
-    return withTrace({ traceId, spanId }, () =>
-      worldCommandRpc(this.logger, ownerLogIds(scope, context), async () => {
-        await this.assertAlarmRoute(scope);
-        await this.settleBeforeRead(scope);
-        if (this.played !== undefined) {
+    return measuredOwner(measure, () =>
+      withTrace({ traceId, spanId }, () =>
+        worldCommandRpc(this.logger, ownerLogIds(scope, context), async () => {
+          await this.assertAlarmRoute(scope);
+          await this.settleBeforeRead(scope);
+          if (this.played !== undefined) {
+            await this.lived();
+            return null;
+          }
+          await this.admit(requestEntry("resume", scope, context), scope, async () => {
+            const generation = await this.claimAlarmGeneration(scope);
+            const checkAt = clockNow() + REST_CHECK_MS;
+            this.restCheckAt = checkAt;
+            await this.retainAlarm(scope, generation);
+            const plan = await this.withOwner(async (owner) => {
+              const found = await owner.clockAlarmPlan(scope, this.now(), generation);
+              if (found.played) return found;
+              await owner.catchUpToEarned(scope, this.now(), generation);
+              return owner.clockAlarmPlan(scope, this.now(), generation);
+            }, true);
+            this.readWithoutCatchUpUntil = checkAt;
+            // A restart lost what an act left to live through, or only the rules of its last deadline,
+            // which no plan shows; the record still says how far both go.
+            if (plan.played) return this.livePlayed(scope);
+            this.notifyScene();
+            await this.reconcile(scope, generation, plan);
+          });
           await this.lived();
           return null;
-        }
-        await this.admit(requestEntry("resume", scope, context), scope, async () => {
-          const generation = await this.claimAlarmGeneration(scope);
-          const checkAt = clockNow() + REST_CHECK_MS;
-          this.restCheckAt = checkAt;
-          await this.retainAlarm(scope, generation);
-          const plan = await this.withOwner(async (owner) => {
-            const found = await owner.clockAlarmPlan(scope, this.now(), generation);
-            if (found.played) return found;
-            await owner.catchUpToEarned(scope, this.now(), generation);
-            return owner.clockAlarmPlan(scope, this.now(), generation);
-          }, true);
-          this.readWithoutCatchUpUntil = checkAt;
-          // A restart lost what an act left to live through, or only the rules of its last deadline,
-          // which no plan shows; the record still says how far both go.
-          if (plan.played) return this.livePlayed(scope);
-          this.notifyScene();
-          await this.reconcile(scope, generation, plan);
-        });
-        await this.lived();
-        return null;
-      }),
+        }),
+      ),
     );
   }
 
   /** Whether a visitor's read that PostgreSQL answers waits for `liveThrough` first. */
-  async mayRest(scope: RuntimeScope): Promise<boolean> {
+  async mayRest(scope: RuntimeScope, measure = false) {
+    if (measure) return measuredOwner(true, async () => ({ rested: await this.checkRest(scope) }));
+    return this.checkRest(scope);
+  }
+
+  private async checkRest(scope: RuntimeScope): Promise<boolean> {
     await this.assertAlarmRoute(scope);
     await this.settleBeforeRead(scope);
     return (
@@ -3328,25 +3337,28 @@ export class SpaceDO extends OwnerAdapter {
     context: TrustedExecutionContext,
     traceId = currentTrace()?.traceId ?? freshTraceId(),
     spanId = currentTrace()?.spanId,
+    measure = false,
   ) {
     const { worldId } = input.scope;
-    return tracedCommand(traceId, spanId, worldId, input.command.commandId, async () => {
-      const ids = {
-        ...ownerLogIds(
-          input.scope,
-          context,
-          input.command.commandId,
-          isVisitorCommand(input.command.type),
-        ),
-        traceId,
-      };
-      return worldCommandRpc(this.logger, ids, async () => {
-        // Authorization precedes enqueue (§8): a refused request never occupies the lane.
-        await this.assertCommandRoute("space", input.scope, context, worldCommandGrant(input));
-        if (!input.previewStep) await this.assertTakesActs(input);
-        return this.waiting.take(input, context);
-      });
-    });
+    return measuredOwner(measure, () =>
+      tracedCommand(traceId, spanId, worldId, input.command.commandId, async () => {
+        const ids = {
+          ...ownerLogIds(
+            input.scope,
+            context,
+            input.command.commandId,
+            isVisitorCommand(input.command.type),
+          ),
+          traceId,
+        };
+        return worldCommandRpc(this.logger, ids, async () => {
+          // Authorization precedes enqueue (§8): a refused request never occupies the lane.
+          await this.assertCommandRoute("space", input.scope, context, worldCommandGrant(input));
+          if (!input.previewStep) await this.assertTakesActs(input);
+          return this.waiting.take(input, context);
+        });
+      }),
+    );
   }
   /**
    * Local clock advance (issue 679): the alarm's due work to the target as one command entry. Each
@@ -3485,26 +3497,29 @@ export class SpaceDO extends OwnerAdapter {
     traceId = currentTrace()?.traceId ?? freshTraceId(),
     spanId = currentTrace()?.spanId,
     remember = false,
+    measure = false,
   ): Promise<WorldCommandRpcReply<{ look: VisitorLook; rested: boolean }>> {
-    return withTrace({ traceId, spanId }, () =>
-      worldCommandRpc(this.logger, ownerLogIds(scope, context), async () => {
-        const grant = isWorldWatcher(context) ? "runtime:world-observe" : undefined;
-        await this.assertCommandRoute("space", scope, context, grant);
-        await this.settleBeforeRead(scope);
-        return this.withOwner(async (owner) => {
-          const rested = await this.rested(owner, scope);
-          return {
-            look: await owner.look(
-              scope,
-              context,
-              this.looks,
-              hasMemberPlay(this.environment),
-              remember && !rested ? owner.lookCheckpoint(scope, context) : undefined,
-            ),
-            rested,
-          };
-        });
-      }),
+    return measuredOwner(measure, () =>
+      withTrace({ traceId, spanId }, () =>
+        worldCommandRpc(this.logger, ownerLogIds(scope, context), async () => {
+          const grant = isWorldWatcher(context) ? "runtime:world-observe" : undefined;
+          await this.assertCommandRoute("space", scope, context, grant);
+          await this.settleBeforeRead(scope);
+          return this.withOwner(async (owner) => {
+            const rested = await this.rested(owner, scope);
+            return {
+              look: await owner.look(
+                scope,
+                context,
+                this.looks,
+                hasMemberPlay(this.environment),
+                remember && !rested ? owner.lookCheckpoint(scope, context) : undefined,
+              ),
+              rested,
+            };
+          });
+        }),
+      ),
     );
   }
   async inspectWorld(scope: RuntimeScope, context: TrustedExecutionContext) {

@@ -30,7 +30,7 @@ defineSharedTool<Sequence>({
       items: { oneOf: [...steps.values()].map((step) => step.schema) },
     },
   },
-  async run(shared, { token, acts }, context) {
+  async run(_shared, { token, acts }, context) {
     const results: Fields[] = [];
     let stoppedAt: number | undefined;
     for (const [index, { tool, ...args }] of acts.entries()) {
@@ -40,12 +40,7 @@ defineSharedTool<Sequence>({
         continue;
       }
       try {
-        const answer = await steps
-          .get(tool)!
-          .run(
-            { ...context, shared: index === 0 ? shared : context.nextAct() },
-            { ...args, token },
-          );
+        const answer = await steps.get(tool)!.run(context, { ...args, token });
         results.push({ position, tool, ...answer });
         // An act that waits its turn keeps its place, and those after it wait behind it.
         const status = message(answer.outcome)?.status;
