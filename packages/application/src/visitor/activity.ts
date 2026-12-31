@@ -64,7 +64,7 @@ export function activityFacts(state: WorldState, payload: unknown) {
         roles,
         ...(lastDay !== undefined && { lastDay }),
         lastAt: BigInt(completed.at),
-        days: previous.days + Number(lastDay !== undefined && previous.lastDay !== lastDay),
+        days: previous.days + Number(lastDay !== undefined && body.activity?.lastDay !== lastDay),
         counts: [...counts].map(([act, count]) => ({ act, count })),
       },
     };

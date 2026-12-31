@@ -30,14 +30,25 @@ it("keeps the visitor's activity on return and updates roles when they act", asy
       ...policy,
       commons: {
         builderRoles: ["builder"],
-        residentRoles: ["builder"],
+        residentRoles: ["resident"],
         claimable: ["beacon.gallery"],
         lots: [],
         materials: [],
         recipes: [],
-        settings: [],
-        quorum: 2,
-        terms: [{ action: "claim", days: 2, acts: { names: ["move"], count: 3 } }],
+        settings: [
+          {
+            kind: "choice",
+            id: "course",
+            name: "Course",
+            initial: "mars",
+            options: [
+              { id: "mars", label: "Mars" },
+              { id: "venus", label: "Venus" },
+            ],
+          },
+        ],
+        quorum: 1,
+        terms: [{ action: "vote", signedIn: true, days: 3, acts: { names: ["move"], count: 2 } }],
       },
     })),
     [],
@@ -75,4 +86,23 @@ it("keeps the visitor's activity on return and updates roles when they act", asy
     lastDay: 2n,
     counts: [{ act: "move", count: 3 }],
   });
+  const propose = () =>
+    world.act("ada", "visitor.commons", {
+      action: { kind: "propose", settingId: "course", optionId: "venus" },
+    });
+  expect((await propose()).refusal).toMatchObject({
+    code: "terms",
+    reason: "Be active on 1 more world day.",
+  });
+  world.later(200000n);
+  world.set((state) => ({
+    ...state,
+    environment: deriveEnvironmentState(behavior.policy.environment, state.simulationTime),
+  }));
+  expect((await move("south")).refusal).toBeUndefined();
+  roles[PLAYERS.ada] = ["resident", "world-guest"];
+  expect((await propose()).refusal).toMatchObject({ code: "terms", reason: "Sign in to do this." });
+  roles[PLAYERS.ada] = ["resident"];
+  expect((await propose()).refusal).toBeUndefined();
+  expect(world.state().commons?.settings).toEqual([{ settingId: "course", optionId: "venus" }]);
 });
