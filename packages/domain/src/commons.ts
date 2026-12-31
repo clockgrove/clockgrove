@@ -434,6 +434,37 @@ export function commonsStanding(
 }
 
 /**
+ * Each built room has just one entrance. A boundary between different holders
+ * therefore needs passage through every ancestor. Mark each ancestor at most
+ * once, including when the last holder leaves a room standing.
+ */
+function keepPassage(commons: CommonsState): CommonsState {
+  if (!commons.owners.some((owner) => owner.excluded)) return commons;
+  const holders = new Map(commons.owners.map((owner) => [owner.spaceId, owner.personaIds]));
+  const parent = new Map(commons.rooms.map((room) => [room.spaceId, room.fromSpaceId]));
+  const needed = new Set<string>();
+  for (const [id, from] of parent) {
+    const above = holders.get(from);
+    const below = holders.get(id);
+    if (above && below?.length === above.length && above.every((who, i) => who === below[i]))
+      continue;
+    let through: string | undefined = from;
+    while (through !== undefined && !needed.has(through)) {
+      needed.add(through);
+      through = parent.get(through);
+    }
+  }
+  return {
+    ...commons,
+    owners: commons.owners.map((owner) =>
+      owner.excluded && needed.has(owner.spaceId)
+        ? { spaceId: owner.spaceId, personaIds: owner.personaIds }
+        : owner,
+    ),
+  };
+}
+
+/**
  * The commons after a space's claim ends: nobody owns it. A room that clears leaves its lot unbuilt
  * and the things made in it where it was entered from; one that stays is open to whoever comes.
  */
@@ -449,7 +480,7 @@ export function endCommonsClaim(
     refuse("standing", "this space cannot clear");
   if (built === undefined) return { ...commons, owners };
   if (standing === "stays")
-    return {
+    return keepPassage({
       ...commons,
       owners,
       rooms: upsert(
@@ -457,7 +488,7 @@ export function endCommonsClaim(
         { ...built, entry: "open", admitted: [] },
         (entry) => entry.spaceId,
       ),
-    };
+    });
   return {
     ...commons,
     owners,
@@ -481,14 +512,14 @@ function next(commons: CommonsState, fact: CommonsFact): CommonsState {
       if (owner.personaIds.length === 1)
         return endCommonsClaim(commons, fact.spaceId, fact.standing);
       if (fact.standing !== "stays") refuse("standing", "others still own this space");
-      return {
+      return keepPassage({
         ...commons,
         owners: upsert(
           commons.owners,
           { ...owner, personaIds: owner.personaIds.filter((entry) => entry !== fact.personaId) },
           (entry) => entry.spaceId,
         ),
-      };
+      });
     }
     case "claim":
       if (commons.owners.some((entry) => entry.spaceId === fact.spaceId))
@@ -680,7 +711,14 @@ export function applyCommonsFact(
   commons: CommonsState | undefined,
   fact: CommonsFact,
 ): CommonsState {
-  const result = next(commons ?? createEmptyCommons(), fact);
+  const changed = next(commons ?? createEmptyCommons(), fact);
+  const result =
+    fact.action === "build" ||
+    fact.action === "claim" ||
+    fact.action === "share" ||
+    fact.action === "unexclude"
+      ? keepPassage(changed)
+      : changed;
   // A well-formed fact keeps the state valid; a malformed one (empty id, unsorted list) is refused here.
   validateCommonsState(result, "commons");
   return deepFreeze(structuredClone(result));

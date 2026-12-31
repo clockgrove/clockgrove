@@ -145,6 +145,7 @@ it("shows a cabin photograph with just the writing its reader can hear", async (
   const play = async (token: string) => (await call("play", { token, target })).value;
   const opened = await play(reader);
   expect(JSON.stringify(opened)).not.toContain("Sail at dawn.");
-  expect(opened.media.words).toBe("The north star.");
+  expect(JSON.stringify(opened)).not.toContain("The north star.");
+  expect(opened.media.words).toBe("");
   expect((await play(token)).media.words).toBe("Written on it: “Sail at dawn.”\nThe north star.");
 });

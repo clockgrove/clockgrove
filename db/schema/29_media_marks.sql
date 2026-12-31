@@ -125,7 +125,10 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
          AND (wrote.timeline_id = played.timeline_id OR EXISTS (
            SELECT 1 FROM clockgrove.public_graph_fork_cut(t, w, played.timeline_id) AS cut
             WHERE cut.partition_id = wrote.partition_id AND cut.parent_timeline_id = wrote.timeline_id
-              AND wrote.partition_sequence <= cut.head_sequence))), '') || kept.words
+              AND wrote.partition_sequence <= cut.head_sequence))), '') ||
+      CASE WHEN kept.words IS NOT NULL AND EXISTS (SELECT FROM clockgrove.player_mutes AS mute
+        WHERE (mute.tenant_id, mute.world_id, mute.principal_id, mute.muted_id) = (t, w, listener, kept.principal_id))
+      THEN '' ELSE kept.words END
     FROM clockgrove.journal_events AS played
     JOIN clockgrove.media_items AS kept
       ON (kept.tenant_id, kept.world_id, kept.item_id) = (t, w, played.payload ->> 'mediaId')

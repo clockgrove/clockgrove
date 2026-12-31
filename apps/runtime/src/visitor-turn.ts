@@ -19,7 +19,7 @@ import {
 
 import { latestDoorWitness, withClientTransaction } from "@clockgrove/persistence";
 import { radioRecord } from "./turn-radio.js";
-import { type LivingScene, livingLook } from "./visitor-look.js";
+import { type LivingScene, livingLook, visibleLook } from "./visitor-look.js";
 import type { SightedRead } from "./visitor-looks/family.js";
 import { peopleHere } from "./visitor-looks/people.js";
 import { narratorOf } from "./visitors.js";
@@ -131,18 +131,17 @@ export async function readVisitorTurn(
     }
   | { readonly ok: false; readonly code: string; readonly reason: string }
 > {
-  const { visitor, state, sight } = read;
-  const base = lookAsVisitor(sight.policy, sight.anchor, state, sight.possessions, sight.observer);
+  const { visitor, sight: raw } = read;
+  const base = lookAsVisitor(raw.policy, raw.anchor, read.state, raw.possessions, raw.observer);
   if (!base.ok) return base;
-  const perception = { state, sight, view: base };
+  const perception = await visibleLook(
+    { ...read, view: base, watching: false, clockPolicy: undefined },
+    read.context,
+  );
+  const { state, sight } = perception;
   const scene = livingLook(perception);
   const { view, residents, carried, made } = scene;
-  const people = await peopleHere({
-    ...read,
-    view,
-    watching: false,
-    clockPolicy: undefined,
-  });
+  const people = await peopleHere({ ...perception, view });
   const { policy, observer } = sight;
   const hearing = visitorBodySenses(policy).includes("hearing");
   const doorSequence =
@@ -177,7 +176,7 @@ export async function readVisitorTurn(
   return {
     ok: true,
     partitionId: visitor.partitionId,
-    ...(painting && { focus: await paintingFocus(read, scene) }),
+    ...(painting && { focus: await paintingFocus(perception, scene) }),
     shelfPrivacy: shelfPrivacy(sight, scene, people),
     doorSequence,
     hearing,

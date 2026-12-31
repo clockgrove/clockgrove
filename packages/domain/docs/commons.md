@@ -32,6 +32,11 @@ For `build`, `describe` and `name`, the application records the writer's princip
 `descriptionBy` so later readers can mute the writer even after ownership changes.
 The recipe supplies the original description of a made object.
 
+A built room has only one entrance. When a change of holders, including a lapse,
+leaves a room standing with different holders from its parent, exclusions on the
+parent and every place leading to it in the building are lifted. The same passage
+rule applies when building a room or lifting a restriction.
+
 | Action | Effect |
 | --- | --- |
 | `claim {spaceId}` | adds the owner entry `{spaceId, [personaId]}` |

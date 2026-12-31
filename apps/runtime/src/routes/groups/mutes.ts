@@ -1,6 +1,7 @@
 import { ContractDecodeError, decodeObservationRequest } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import { guestLabel } from "@clockgrove/domain";
+import { privateReads } from "../../guest-citations.js";
 import { WorldOwnerUnavailableError } from "../../world-commands.js";
 import { type RouteGroup, route } from "../group.js";
 import { jsonResponse, readBoundedJson, readMetadata } from "../requests.js";
@@ -10,7 +11,7 @@ declare module "../group.js" {
     readonly playerMutes?: (
       context: TrustedContext,
       change?: { personId: string; muted: boolean },
-    ) => Promise<readonly { id: string; name: string | null }[] | undefined>;
+    ) => Promise<readonly { principalId: string; id: string; name: string | null }[] | undefined>;
   }
   interface RouteGroups {
     mutes: true;
@@ -61,6 +62,8 @@ export const mutesRoutes: RouteGroup<"mutes"> = {
           note.authorization = "authorized";
           if (!server.bindings.playerMutes) throw new WorldOwnerUnavailableError();
           const list = await server.bindings.playerMutes(context, change);
+          const internal = privateReads.get(request);
+          if (internal && list) internal.muted = new Set(list.map((row) => row.principalId));
           note.outcome = !list ? "refused" : change ? "committed" : "read";
           return jsonResponse(
             list

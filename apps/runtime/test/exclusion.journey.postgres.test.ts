@@ -3,7 +3,7 @@
 // test-claim: Garden co-owners can put an invited visitor outside with their belongings, lift the exclusion or end the claim, without blocking a neighbour's only path.
 // test-reason: Checks play tools, movement and replay against the same PostgreSQL journal.
 import { expect, it } from "vitest";
-import { guestWorlds, journalOf, visitor } from "./guest-shared-world.js";
+import { guestScope, guestWorlds, journalOf, poster, visitor } from "./guest-shared-world.js";
 
 it("keeps a guest out of a shared potting shed without cutting off its path", async ({
   onTestFinished,
@@ -66,10 +66,13 @@ it("keeps a guest out of a shared potting shed without cutting off its path", as
     name: "Potting shed",
     description: "Seed trays cover every shelf.",
   });
+  // A private dead end becomes a through route when the shed gains another holder.
+  await done(a, { ...exclude, spaceId: plot });
   await done(a, { kind: "share", spaceId: shed, personaId: b.personaId });
   await done(a, { kind: "access", spaceId: shed, entry: "invited", admit: [guest.personaId] });
   await done(guest, { kind: "go", exit: "up" });
-  await done(guest, inside);
+  const enter = () => call("play_act", { token: guest.token, key: "enter-shed", action: inside });
+  expect((await enter()).value.look.place.description).toBe("Seed trays cover every shelf.");
   expect(await act(a, { ...exclude, personaId: b.personaId })).toMatchObject({
     status: "refused",
     code: "already-shared",
@@ -93,7 +96,17 @@ it("keeps a guest out of a shared potting shed without cutting off its path", as
   expect((await call("play_mute", { token: guest.token, personId: a.personaId })).error).toBe(
     false,
   );
+  expect((await enter()).value.look.place.description).toBe("Potting shed");
   await done(guest, inside);
+  const scope = { version: 1, ...(await guestScope(world.world.origin, guest.token)) };
+  const turn = await poster(world.world.origin)(
+    "/v1/runtime/visitors/turn",
+    { scope, turnMedia: "radio" },
+    guest.token,
+  );
+  expect(await turn.json()).toMatchObject({
+    answer: { look: { name: "Potting shed", description: "Potting shed" } },
+  });
   expect((await call("scene", { token: guest.token })).value.place).toMatchObject({
     name: "Potting shed",
     description: "Potting shed",

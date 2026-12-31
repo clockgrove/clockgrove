@@ -22,7 +22,7 @@ export function mutedPlayers(
   );
 }
 
-/** Apply a player's choice, if any, and return their private list without principal ids. */
+/** Apply a player's choice, if any, and return their private list for the runtime. */
 export function playerMutes(
   client: PostgreSqlClient,
   context: TrustedExecutionContext,
@@ -36,7 +36,8 @@ export function playerMutes(
       );
       if (!(rows[0] as { accepted: boolean }).accepted) return undefined;
     }
-    return (await preferences(client, context)).map(({ persona_id, name }) => ({
+    return (await preferences(client, context)).map(({ persona_id, name, muted_id }) => ({
+      principalId: muted_id,
       id: persona_id,
       name,
     }));

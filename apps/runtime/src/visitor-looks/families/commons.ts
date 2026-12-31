@@ -10,6 +10,7 @@ declare module "../family.js" {
     commons: true;
   }
   interface LookFields {
+    readonly writers: import("../../guest-citations.js").WritingSources;
     /** The visitor's own spaces whose claims lapse untended, each with its notice once it is due. */
     readonly claims: readonly {
       spaceId: string;
@@ -94,9 +95,24 @@ export const commonsLookFamily: LookFamily<"commons"> = {
       order: 50,
       show(look) {
         const { made } = livingLook(look);
+        const commons = look.state.commons;
+        const room = commons?.rooms.find((room) => room.spaceId === look.view.spaceId);
+        const shown = new Set(made.map((item) => item.id));
+        const authors =
+          commons?.objects.flatMap((item) =>
+            shown.has(item.objectId) && item.descriptionBy
+              ? [[item.objectId, item.descriptionBy] as const]
+              : [],
+          ) ?? [];
         return {
+          ...((room?.descriptionBy || authors.length) && {
+            writers: {
+              ...(room?.descriptionBy && { place: room.descriptionBy }),
+              ...(authors.length && { made: Object.fromEntries(authors) }),
+            },
+          }),
           ...(made.length > 0 && { made }),
-          ...(look.state.commons?.rooms.some((room) => room.spaceId === look.view.spaceId) && {
+          ...(room && {
             description: look.view.description,
           }),
         };

@@ -11,7 +11,15 @@ import { EventsError } from "@modelcontextprotocol/server/ext/events";
 import { SignJWT } from "jose";
 import { nowDate } from "../clock.js";
 import { GUEST_RETRY_MS } from "../guest-actions.js";
-import { citeItems, guestCitation, turnReads } from "../guest-citations.js";
+import {
+  citeItems,
+  guestCitation,
+  type PrivateRead,
+  privateReads,
+  turnReads,
+  type WritingSources,
+  writingSources,
+} from "../guest-citations.js";
 import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
 import { REPORT_ROUTE } from "../living-reports.js";
 import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
@@ -263,6 +271,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     ticket?: string,
     turn?: GuestTurn,
     history?: HistoryRequest | typeof deletionReceipt,
+    internal?: PrivateRead,
   ): Promise<Response> {
     const file = body instanceof ReadableStream;
     const headers = new Headers({
@@ -283,6 +292,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       }),
       ...(file && { duplex: "half" }),
     } as RequestInit);
+    if (internal) privateReads.set(request, internal);
     if (path === GUEST_PERCEPTIONS_ROUTE) turnReads.add(request);
     if (history === deletionReceipt) deletionReads.add(request);
     else if (history) historyRequests.set(request, history);
@@ -313,6 +323,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     extra: Fields = {},
     history?: HistoryRequest | typeof deletionReceipt,
     held?: Claim["held"],
+    internal?: PrivateRead,
   ) {
     const deadline = nowDate().getTime() + CATCH_UP_WAIT_MS;
     for (;;) {
@@ -327,6 +338,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
           undefined,
           undefined,
           history,
+          internal,
         );
       } catch (error) {
         if (
@@ -366,7 +378,16 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     includeEffect: (id: unknown) => boolean = () => true,
     receipt?: typeof deletionReceipt,
   ): Promise<SharedLook> {
-    const looked = await observe("/v1/runtime/visitors/look", token, scope, {}, receipt);
+    const internal: PrivateRead = {};
+    const looked = await observe(
+      "/v1/runtime/visitors/look",
+      token,
+      scope,
+      {},
+      receipt,
+      undefined,
+      internal,
+    );
     const seen = Array.isArray(looked.acts)
       ? {
           ...looked,
@@ -389,6 +410,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       actions: lookActs(seen),
     };
     for (const family of guestFamilies) family.look?.remember?.(look, seen);
+    if (internal.writers) writingSources.set(look, internal.writers);
     return look;
   }
 
@@ -742,11 +764,13 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
   /** A kept first answer: the tool's result, or the refusal it answered with. */
   async function replay(token: string, answer: string): Promise<Fields> {
     const {
+      writers,
       result: original = {},
       refusal,
       refresh,
       commandId,
     } = JSON.parse(answer) as {
+      writers?: WritingSources;
       result?: Fields;
       refusal?: Fields;
       refresh?: string;
@@ -758,6 +782,27 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       const outcome = await submit(token, refresh);
       if (outcome.status === "committed")
         result = { ...original, outcome: { ...message(original.outcome), ...outcome } };
+    }
+    // The writer belongs to the saved description, even after a move or a rewrite.
+    const look = message(result.look);
+    if (writers && look) {
+      const internal: PrivateRead = {};
+      await required(
+        "runtime",
+        "/v1/runtime/visitors/mutes",
+        token,
+        { scope: { version: 1, ...(await authorizedScope(token)) } },
+        undefined,
+        undefined,
+        undefined,
+        internal,
+      );
+      const filter = (item: Fields | undefined, author?: string) => {
+        if (item && author && (!internal.muted || internal.muted.has(author)))
+          item.description = item.name;
+      };
+      filter(message(look.place), writers.place);
+      for (const item of list(look.made)) filter(item, writers.made?.[String(item.id)]);
     }
     // The command link travels beside the saved answer, never in the guest projection.
     const linked = message(result.outcome);
@@ -848,6 +893,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         result === undefined
           ? { refusal }
           : {
+              writers: writingSources.get(message(result.look) ?? {}),
               commandId: receiptId(message(result.outcome) ?? {}),
               result: broughtWords(result, (item) => String(withheldWords(item))),
               ...(refresh &&

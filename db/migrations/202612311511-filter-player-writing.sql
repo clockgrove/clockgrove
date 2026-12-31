@@ -13,7 +13,10 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
          AND (wrote.timeline_id = played.timeline_id OR EXISTS (
            SELECT 1 FROM clockgrove.public_graph_fork_cut(t, w, played.timeline_id) AS cut
             WHERE cut.partition_id = wrote.partition_id AND cut.parent_timeline_id = wrote.timeline_id
-              AND wrote.partition_sequence <= cut.head_sequence))), '') || kept.words
+              AND wrote.partition_sequence <= cut.head_sequence))), '') ||
+      CASE WHEN kept.words IS NOT NULL AND EXISTS (SELECT FROM clockgrove.player_mutes AS mute
+        WHERE (mute.tenant_id, mute.world_id, mute.principal_id, mute.muted_id) = (t, w, listener, kept.principal_id))
+      THEN '' ELSE kept.words END
     FROM clockgrove.journal_events AS played
     JOIN clockgrove.media_items AS kept
       ON (kept.tenant_id, kept.world_id, kept.item_id) = (t, w, played.payload ->> 'mediaId')
@@ -113,4 +116,21 @@ RETURNS SETOF text LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_ca
     AND clockgrove.runtime_can_access(t,'public_scene') AND clockgrove.place_caller(t,w,tl,s)
     AND NOT EXISTS (SELECT FROM clockgrove.my_player_mutes(t,w) WHERE muted_id=input.writing->>'writer')
   ORDER BY input.n
+$$;
+
+CREATE OR REPLACE FUNCTION clockgrove.media_file_opens(t text, w text, item text, current_notice text) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
+  SELECT EXISTS (
+    SELECT FROM clockgrove.media_items AS kept
+     WHERE (kept.tenant_id, kept.world_id, kept.item_id, kept.state) = (t, w, item, 'kept')
+       AND NOT EXISTS (SELECT FROM clockgrove.player_mutes AS mute
+         WHERE (mute.tenant_id, mute.world_id, mute.principal_id, mute.muted_id) =
+           (t, w, clockgrove.runtime_principal_id(), kept.principal_id))
+       AND (kept.principal_id = clockgrove.runtime_principal_id() OR EXISTS (
+         SELECT FROM clockgrove.media_consents AS yes
+          WHERE (yes.tenant_id, yes.world_id, yes.principal_id) = (t, w, kept.principal_id)
+            AND yes.finders_open AND yes.notice = current_notice))
+       AND NOT EXISTS (SELECT FROM clockgrove.media_gone AS gone
+         WHERE (gone.tenant_id, gone.world_id, gone.item_id) = (t, w, item)))
+  WHERE clockgrove.has_runtime_context(t)
 $$;
