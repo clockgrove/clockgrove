@@ -16,6 +16,14 @@ function factoryContainer(root, class_name, max_instances) {
   };
 }
 
+// Wrangler would name the container after the Worker, whose `--` between world and environment
+// Cloudflare refuses in a container's name ("has two consecutive dashes"). `_` keeps the pair of
+// world and environment as unique as it is in the Worker's name.
+function bindContainer(wrangler, container) {
+  const name = `${wrangler.name}-${container.class_name}`.toLowerCase().replaceAll("--", "_");
+  wrangler.containers = [...(wrangler.containers ?? []), { ...container, name }];
+}
+
 export function playerDeployment(config, declarations, env, root, { tenantId, worldId }) {
   if (!config.playerMedia) return;
   const { rekognitionRegion, ...settings } = config.playerMedia;
@@ -57,7 +65,7 @@ export function bindPlayerMedia(wrangler, player) {
   wrangler.durable_objects.bindings.push({ name: "MEDIA_CHECK_CONTAINERS", class_name });
   // Wrangler retains omitted secrets. Clear the scoped credential on disable.
   Object.assign(wrangler.vars, player?.vars ?? { PLAYER_MEDIA: "", PLAYER_MEDIA_OWNER: "" });
-  if (player) wrangler.containers = [...(wrangler.containers ?? []), player.container];
+  if (player) bindContainer(wrangler, player.container);
 }
 
 // The plan and publication consume the same container declaration. No second Worker or route.
@@ -141,8 +149,7 @@ export function bindFactory(wrangler, deployment) {
   wrangler.migrations.push({ tag: "world-media", new_sqlite_classes: [class_name] });
   wrangler.durable_objects.bindings.push({ name: "MEDIA_CONTAINERS", class_name });
   wrangler.vars.WORLD_MEDIA = deployment?.settings ? JSON.stringify(deployment.settings) : "";
-  if (deployment?.container)
-    wrangler.containers = [...(wrangler.containers ?? []), deployment.container];
+  if (deployment?.container) bindContainer(wrangler, deployment.container);
 }
 
 export async function publishFactoryAssets(

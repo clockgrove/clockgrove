@@ -44,7 +44,8 @@ async function scratchWorld() {
   const unmarked = (await readWorldEnvironment(world, "development")).config;
   const file = path.join(directory, "deploy/environments/development.json");
   const json = JSON.parse(await readFile(file, "utf8"));
-  await writeFile(file, `${JSON.stringify({ ...json, disposableData: true }, null, 2)}\n`);
+  const settings = { ...json, disposableData: true, privateWorlds: { worldsPerPerson: 5 } };
+  await writeFile(file, `${JSON.stringify(settings, null, 2)}\n`);
   const marked = (await readWorldEnvironment(world, "development")).config;
   return { world, unmarked, marked, commit: head.trim() };
 }
@@ -200,6 +201,17 @@ it("recreates a database holding an older schema for an environment marked dispo
       expect(notice).toContain("data is disposable");
       expect(await deploy(marked, fresh)).toEqual({ outcome: "provisioned", logged: [notice] });
       expect(await state()).toBe(`0|1|${world.id}`);
+      // The recreated database has the environment's rule, so players can start worlds in it.
+      expect(
+        (
+          await psqlQuery(
+            tools,
+            environment,
+            `SELECT worlds_per_person || '|' || guest_idle_days || '|' || guest_limit
+               FROM clockgrove_birth.world_start_rules JOIN clockgrove_birth.guest_limits USING (tenant_id)`,
+          )
+        ).trim(),
+      ).toBe("5|14|1024");
 
       // The served world: the runtime role, with its new password, reads it under its tenant context.
       const [tenant, worldId] = (
