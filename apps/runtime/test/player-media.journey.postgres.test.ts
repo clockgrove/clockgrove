@@ -35,7 +35,7 @@ it("checks files under world rules and accepts an appeal from the sender", async
     expect(uploads.intakes[0]?.policy).toEqual({
       judge: { model: "recorded", input: 1, output: 2 },
       limitMicrousd: 10,
-      limitCalls: 5,
+      limitCalls: 8,
       kind: "photo",
       keep: "file",
       mode: "open",

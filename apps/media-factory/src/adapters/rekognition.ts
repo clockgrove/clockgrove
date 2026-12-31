@@ -110,6 +110,7 @@ export function rekognitionClassifier(options: {
   });
   const minConfidence = MIN_CONFIDENCE;
   return {
+    calls: 4,
     maxCostMicrousd: () => 4 * REKOGNITION_GROUP_2_MICROUSD_PER_IMAGE,
     async classify(jpeg, { signal }) {
       signal.throwIfAborted();

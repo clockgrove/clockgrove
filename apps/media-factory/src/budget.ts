@@ -28,7 +28,7 @@ export function budget(limit: unknown, limitCalls: unknown = Number.MAX_SAFE_INT
         throw item.stopped;
       }
       asked += calls;
-      if (adapter.calls === undefined) bill.calls++;
+      if (!adapter.billed) bill.calls += calls;
       charged += max;
       pending++;
       try {

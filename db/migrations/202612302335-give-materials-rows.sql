@@ -116,12 +116,11 @@ END $$;
 DO $$
 DECLARE
   v_place record;
-  v_fingerprinted boolean;
 BEGIN
   -- One place's present, and each earlier state its undo images and its fork history keep, in the order
   -- they were written: an image holds what stood before its transaction. Then the rows each is given.
   CREATE TEMP TABLE versions (chain text, n bigint, xid xid8, document jsonb, document_hash text, state_hash text,
-    split jsonb, moved jsonb, PRIMARY KEY (chain, n));
+    split jsonb, moved jsonb, fingerprinted boolean, PRIMARY KEY (chain, n));
   CREATE TEMP TABLE given (chain text, n bigint, collection text COLLATE "C", row_key text COLLATE "C", value jsonb,
     PRIMARY KEY (chain, n, collection, row_key));
   -- Every trigger on a stored world steps aside, as for an undo: an upgrade is no act to take back.
@@ -153,6 +152,40 @@ BEGIN
       RAISE EXCEPTION 'stored state of partition % on timeline % does not match its document hash',
         v_place.p, v_place.tl USING ERRCODE = 'data_corrupted';
     END IF;
+    -- A state written before issue 1964 has the hash of its whole state, which no layout changes, and so has
+    -- the image or history the first write after it kept. Each version's hash is compared with the
+    -- fingerprint of the rows it had: a row's first change from that version on tells what it held.
+    WITH held AS MATERIALIZED (
+      SELECT collection COLLATE "C" AS collection, row_key COLLATE "C" AS row_key,
+             pg_temp.row_digest(collection, row_key, value) AS digest
+        FROM clockgrove.partition_state_rows WHERE (tenant_id, timeline_id, partition_id) = (v_place.t, v_place.tl, v_place.p)
+    ), changes AS (
+      SELECT 'undo' AS chain, image_id AS n, xid, (row_key->>'collection') COLLATE "C" AS collection,
+             (row_key->>'row_key') COLLATE "C" AS row_key, was->'value' AS value
+        FROM clockgrove.undo_images
+       WHERE (tenant_id, timeline_id, store) = (v_place.t, v_place.tl, 'partition_state_rows')
+         AND row_key->>'partition_id' = v_place.p
+      UNION ALL SELECT 'fork', change_id, xid, collection COLLATE "C", row_key COLLATE "C", was
+        FROM clockgrove.fork_row_changes
+       WHERE (tenant_id, timeline_id, store, partition_id) = (v_place.t, v_place.tl, 'partition_state_rows', v_place.p)
+    ), digests AS MATERIALIZED (
+      SELECT chain, n, xid, collection, row_key,
+             CASE WHEN value IS NULL THEN 0 ELSE pg_temp.row_digest(collection, row_key, value) END AS digest FROM changes
+    ), steps AS (
+      -- A transaction's row changes count from the version it kept, whichever it wrote first.
+      SELECT chain, coalesce(first.n, digests.n) AS n, digests.digest - coalesce(lead(digests.digest)
+               OVER (PARTITION BY chain, collection, row_key ORDER BY digests.n), held.digest, 0) AS change
+        FROM digests LEFT JOIN held USING (collection, row_key)
+        LEFT JOIN (SELECT chain, xid, min(n) AS n FROM pg_temp.versions GROUP BY chain, xid) AS first USING (chain, xid)
+      UNION ALL SELECT chain, n, 0 FROM pg_temp.versions
+    ), sums AS (
+      SELECT DISTINCT chain, n, sum(change) OVER (PARTITION BY chain ORDER BY n DESC)
+             + (SELECT coalesce(sum(digest), 0) FROM held) AS digest FROM steps
+    )
+    UPDATE pg_temp.versions AS version
+       SET fingerprinted = state_hash = pg_temp.fingerprint(pg_temp.header_digest(document) + sums.digest)
+      FROM sums WHERE (sums.chain, sums.n) = (version.chain, version.n) AND moved <> '[]';
+
     INSERT INTO pg_temp.given SELECT chain, n, item->>0, item->>1, item->2
       FROM pg_temp.versions CROSS JOIN LATERAL jsonb_array_elements(moved) AS item;
 
@@ -177,12 +210,8 @@ BEGIN
         FROM pg_temp.kept WHERE chain = 'fork' ORDER BY n, collection, row_key;
     DROP TABLE pg_temp.kept;
 
-    -- A place untouched since before issue 1964 carries the hash of its whole state, which no layout
-    -- changes. Images and history are younger than that. A fingerprint gains and loses what the rows do,
-    -- so one that did not match its rows before does not match them after.
-    SELECT v_place.document <> '[]' AND v_place.state_hash = pg_temp.fingerprint(pg_temp.header_digest(v_place.document)
-        + coalesce(sum(pg_temp.row_digest(collection, row_key, value)), 0)) INTO v_fingerprinted
-      FROM clockgrove.partition_state_rows WHERE (tenant_id, timeline_id, partition_id) = (v_place.t, v_place.tl, v_place.p);
+    -- A fingerprint gains and loses what the rows do. Any other hash stays as recorded, so one that
+    -- matched nothing before matches nothing after.
     WITH digests AS MATERIALIZED (
       SELECT collection, row_key, value, pg_temp.row_digest(collection, row_key, value) AS digest
         FROM (SELECT DISTINCT collection, row_key, value FROM pg_temp.given) AS each
@@ -190,7 +219,7 @@ BEGIN
       SELECT chain, n, sum(digest) AS digest FROM pg_temp.given JOIN digests USING (collection, row_key, value) GROUP BY chain, n
     )
     UPDATE pg_temp.versions AS version SET document_hash = pg_temp.node_hash(split),
-           state_hash = CASE WHEN version.xid IS NULL AND NOT v_fingerprinted THEN state_hash
+           state_hash = CASE WHEN NOT fingerprinted THEN state_hash
              ELSE pg_temp.fingerprint(('0x' || state_hash)::numeric + gained.digest
                + pg_temp.header_digest(split) - pg_temp.header_digest(document)) END
       FROM gained WHERE (gained.chain, gained.n) = (version.chain, version.n);

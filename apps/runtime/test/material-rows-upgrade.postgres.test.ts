@@ -1,14 +1,14 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
 // test-seconds: 8
-// test-claim: the upgrade that gives materials and households rows stores each world, and every state an undo or a copy goes back to, as the application writes it, and refuses a changed document
+// test-claim: the upgrade that gives materials and households rows stores each world, and every state an undo or a copy goes back to, as the application writes it, keeps a hash older than rows, and refuses a changed document
 import { readdirSync, readFileSync } from "node:fs";
-import { decodeStateRows, encodePartitionState } from "@clockgrove/application";
+import { decodeStateRows, encodePartitionState, previousWorldStateHash } from "@clockgrove/application";
 import type { WorldState } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import * as database from "../../../scripts/database/lib.mjs";
-import { grownWorld, replaceStoredState, storedInHeader, withMaterials } from "./stored-state.js";
+import { grownWorld, LAMP, replaceStoredState, storedInHeader, withMaterials } from "./stored-state.js";
 import {
   type DatabaseFixture,
   kernelModel,
@@ -52,6 +52,12 @@ it("gives a stored world, its undo images and its fork history the rows the appl
       };
       return {
         ...grown,
+        // A row of its own before and after the upgrade, which each act changes too.
+        entities: grown.entities.map((entity) =>
+          entity.objectId === LAMP
+            ? { ...entity, physics: { ...entity.physics!, mass: 5 + wet + gone } }
+            : entity,
+        ),
         elements: { ...elements, fuels, things, masses: elements.masses!.slice(0, fuels.length) },
         lifecycle: { entries: [], lineage: [], ...grown.lifecycle, ...homes } as never,
       };
@@ -59,15 +65,18 @@ it("gives a stored world, its undo images and its fork history the rows the appl
     // The third holds few enough of both for its header, and the next more again.
     const states = [state(0, 0), state(1, 0), state(1, 40), state(2, 0), state(3, 1)];
     const documents = states.map((each) => ({ state: each, schedules, randomState }));
-    const [born, ...acts] = documents.map((each) =>
-      replaceStoredState(partitionId, storedInHeader(each)),
+    // The first was written before issue 1964, whose hash covers the whole state in any layout.
+    const older = { stateHash: previousWorldStateHash(states[0]!) };
+    const [born, ...acts] = documents.map((each, at) =>
+      replaceStoredState(partitionId, { ...storedInHeader(each), ...(at === 0 && older) }),
     );
     await sql(`SET session_replication_role = replica; ${born}`);
     await sql(`INSERT INTO clockgrove.undo_lines (tenant_id, world_id, timeline_id)
       SELECT tenant_id, world_id, timeline_id FROM clockgrove.timelines`);
-    // Each act as the release before wrote it, with the images and the history its triggers keep.
+    // Each act as the release before wrote it, with the images and the history its triggers keep. The
+    // first point is before any act.
     const points: string[] = [];
-    for (const act of acts)
+    for (const act of ["", ...acts])
       points.push(
         (
           await sql(`BEGIN;
@@ -96,7 +105,7 @@ it("gives a stored world, its undo images and its fork history the rows the appl
       JSON.parse(output.split("\n").find((one) => one.startsWith("{"))!);
     const expected = (at: number) => {
       const { document, documentHash, stateHash, rows } = encodePartitionState(documents[at]!);
-      return { document, documentHash, stateHash, rows };
+      return { document, documentHash, stateHash, rows, ...(at === 0 && older) };
     };
     const written = (kept: { rows: unknown }) => ({ ...kept, rows: decodeStateRows(kept.rows) });
     const columns = `'document', document, 'documentHash', document_hash, 'stateHash', state_hash`;
@@ -122,7 +131,7 @@ it("gives a stored world, its undo images and its fork history the rows the appl
              WHERE xid IS NULL OR xid <> (ARRAY[${point.split(", ")[0]}])[1] AND NOT pg_visible_in_snapshot(xid, ${point.slice(point.indexOf(", ") + 2)})
              ORDER BY change_id LIMIT 1) AS held`),
       );
-      expect(written(cut)).toEqual(expected(at + 1));
+      expect(written(cut)).toEqual(expected(at));
     }
 
     // Each undo goes back to the state before its act, the last act's first.

@@ -100,6 +100,27 @@ describe("production adapters, offline against recorded answers", () => {
     }
   });
 
+  it("reserves and counts each of a photo's four Rekognition requests", async () => {
+    const { client, targets } = rekognition();
+    const classifier = rekognitionClassifier(client);
+    const run = (job: ReturnType<typeof budget>) =>
+      job.paid(
+        live(),
+        classifier,
+        { bytes: jpeg.length },
+        () => classifier.classify(jpeg, live()),
+        (answer) => answer.costMicrousd,
+      );
+    await expect(run(budget(4000, 3))).rejects.toThrow("budget");
+    expect(targets).toHaveLength(0);
+    const job = budget(8000, 7);
+    await run(job);
+    expect(targets).toHaveLength(4);
+    expect(job.bill.calls).toBe(4);
+    await expect(run(job)).rejects.toThrow("budget");
+    expect(targets).toHaveLength(4);
+  });
+
   it("each paid adapter states the most one call can cost", () => {
     expect(rekognitionClassifier(rekognition().client).maxCostMicrousd?.({ bytes: 1 })).toBe(4000);
     const anthropic = anthropicDescriber({

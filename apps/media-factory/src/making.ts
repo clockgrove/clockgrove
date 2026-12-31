@@ -89,6 +89,7 @@ export function makingJobs(
     if (media.some(playerMedia)) return { ok: false, error: "player-media", costMicrousd: 0 };
     const ceiling: CostCeiling = {
       calls: call === "reread" ? 2 : calls,
+      billed: true,
       maxCostMicrousd: () =>
         call === "reread"
           ? maker.maxCostMicrousd("speech") + maker.maxCostMicrousd("check")

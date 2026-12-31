@@ -25,15 +25,20 @@ import {
   type WorldMode,
 } from "./player-media.js";
 import { playerMediaStore } from "./player-media-store.js";
-import { countCall, holdSpaceCall, type SpaceCaller } from "./space-spend.js";
+import { countCall, holdSpaceCall, type JobCalls, type SpaceCaller } from "./space-spend.js";
 import type { RuntimeScope } from "./types.js";
 import { callsOf } from "./world-media.js";
 
 /**
- * The provider calls a check may make: a recording is written down, screened and filtered; a photo is
- * sorted, its text screened, described, that screened, and filtered.
+ * The provider calls a check may make. A recording is written down and screened, and filtered when a
+ * filter that asks a model is on. A photo is sorted by four calls, described, and that screened; one
+ * with readable text has the text screened, and filtered when the hate filter is on.
  */
-const CHECK_CALLS = { sound: { least: 3, most: 3 }, photo: { least: 5, most: 5 } } as const;
+function checkCalls(kind: MediaKind, { violence, hate }: MediaFilters): JobCalls {
+  if (kind === "photo") return { least: 6, most: hate ? 8 : 7 };
+  const calls = violence || hate ? 3 : 2;
+  return { least: calls, most: calls };
+}
 
 export interface Intake {
   connect: Parameters<typeof playerMediaStore>[0];
@@ -143,7 +148,7 @@ export async function takePlayerMedia(
   intake: Intake,
   input: Omit<Upload, "sender">,
 ): Promise<{ appealToken?: string }> {
-  const { authorization, scope, upload, kind, mode, keep } = input;
+  const { authorization, scope, upload, kind, mode, filters, keep } = input;
   const sender = authorization.principalId;
   const store = playerMediaStore(intake.connect, scope, intake.allowanceMicrousd);
   const job = await store.begin(sender, kind, mode, intake.limitMicrousd);
@@ -164,7 +169,7 @@ export async function takePlayerMedia(
     source: "media",
     usageSecret: intake.usageSecret,
     authorization,
-    calls: CHECK_CALLS[kind],
+    calls: checkCalls(kind, filters),
   };
   const hold = await holdSpaceCall(caller);
   let result: Awaited<ReturnType<typeof checkPlayerMedia>>;

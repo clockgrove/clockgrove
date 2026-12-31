@@ -48,6 +48,6 @@ More than 32 materials, or more than two households, are now rows instead of par
 
 - **Converting a state when the application next loads it** was looked at again, and is refused for the reasons above. It would also have to stay for as long as any undo image or copy point.
 
-So that release carries the encoder once more, with the same two checks: it recomputes each document hash before it moves anything, and `apps/runtime/test/material-rows-upgrade.postgres.test.ts` compares the stored state, each undo and each copy point with what the application writes.
+So that release carries the encoder once more, with the same two checks: it recomputes each document hash before it moves anything, and `apps/runtime/test/material-rows-upgrade.postgres.test.ts` compares the stored state, each undo and each copy point with what the application writes. A state hash is recorded again only where it is the fingerprint of the rows that version had. A state last written before issue 1964 keeps its older hash, in its images and history too.
 
 Branch manifests and snapshots are not rewritten. A manifest is one link of a hash chain that a trigger keeps unchanged, and a snapshot is an encrypted artifact. Only their check of a recorded fingerprint accepts the earlier layout (`worldStateHashMatches`).
