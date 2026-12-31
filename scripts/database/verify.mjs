@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { runAttackSuite, seedAttackFixtures } from "./authorization.mjs";
 import {
   applyMigrations,
   applySqlFile,
@@ -74,6 +75,12 @@ const verify = async ({ tools, environment }) => {
 };
 // Decision: 15 minutes, a hang guard: each upgrade on main adds a database to replay, about a second.
 await withDisposableDatabase(verify, { deadlineMs: 15 * 60_000 });
+
+// Here as well as in `test:db`: a pull request that only adds a migration runs this and not that.
+await withDisposableDatabase(async ({ tools, environment }) => {
+  await seedAttackFixtures(tools, environment);
+  await runAttackSuite(tools, environment);
+});
 
 console.log("database schema verified on empty and representative baseline databases");
 

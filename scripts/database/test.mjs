@@ -11,7 +11,7 @@ import {
 import { assertScenarioPrivacy } from "../../tests/database/scenario-privacy.mjs";
 import { ownedSubprocess } from "../lib/subprocess.mjs";
 import { root, selectedTiers, tierEntry } from "../test-tiers.mjs";
-import { runAttackSuite } from "./authorization.mjs";
+import { runAttackSuite, seedAttackFixtures } from "./authorization.mjs";
 import {
   deploymentRolesInput,
   restrictedRoleKeys,
@@ -396,14 +396,6 @@ const FAULT_STAGES = [
   "before-commit",
 ];
 
-async function seedAttackFixtures(tools, environment) {
-  await psql(tools, environment, "ALTER ROLE clockgrove_runtime SET track_functions = 'all'");
-  await applyMigrations(tools, environment);
-  await applySqlFile(tools, environment, "tests/database/seed.sql");
-  await applySqlFile(tools, environment, "tests/database/journal-fixture.sql");
-  await applySqlFile(tools, environment, "tests/database/hostile-fixture.sql");
-}
-
 // Negative control: the suite must fail, naming the table, when an RLS table is not exercised.
 await withDisposableDatabase(async ({ tools, environment }) => {
   await seedAttackFixtures(tools, environment);
@@ -427,10 +419,7 @@ await withDisposableDatabase(async ({ tools, environment }) => {
     "principal-a",
     true,
   );
-  const result = await runAttackSuite(tools, environment);
-  if (!result.includes("database_authorization_ok")) {
-    throw new Error(`database authorization checks did not complete: ${result.trim()}`);
-  }
+  await runAttackSuite(tools, environment);
   const effects = await readFile(
     new URL("../../tests/database/effect-ledger.sql", import.meta.url),
     "utf8",
