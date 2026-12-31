@@ -7,7 +7,6 @@ import {
   DomainValidationError,
   findEntity,
   type GamePerson,
-  hasCharacter,
   MAX_STALLS,
   ownerOf,
   type StallFact,
@@ -24,7 +23,8 @@ import { passAmountPath } from "../../world/amount-rules.js";
 import { carries, receiptTitle } from "../../world/held-trades.js";
 import { shopAmount, shopPrice } from "../../world/prices.js";
 import { stallTerms } from "../../world/stall-fees.js";
-import { active, availableForExchange, samePose } from "../../world/things.js";
+import { pile, standingStall } from "../../world/stalls.js";
+import { active, samePose } from "../../world/things.js";
 import { transferAvailablePath, transferBatchPath } from "../../world/transfers.js";
 import { canCarry } from "../amounts.js";
 import { usableResource } from "../ash.js";
@@ -32,6 +32,8 @@ import { isPlaced, visitorsOf } from "../bodies.js";
 import { type ConditionWorld, physicalCondition } from "../conditions.js";
 import type { VisitorFamily } from "../family.js";
 import { type InstalledMap, type MobilityState, visitorInventory } from "../possessions.js";
+
+export { standingStall };
 
 declare module "../family.js" {
   interface VisitorFamilies {
@@ -60,42 +62,6 @@ export type StallAction =
   | { kind: "stall-buy"; stockId: string; purseId: string; receiveId: string; unitPrice: number };
 
 type Stall = NonNullable<WorldState["stalls"]>[number];
-
-function pile(state: WorldState, id: string, space: string) {
-  const thing = findEntity(state.entities, id);
-  return thing &&
-    availableForExchange(thing) &&
-    !hasCharacter(thing) &&
-    thing.spaceId === space &&
-    !thing.containment?.containerId &&
-    !state.ecology?.plants.some((row) => row.objectId === id) &&
-    usableResource(state, thing)
-    ? thing
-    : undefined;
-}
-
-/** Departing drops everything in hand. A stall stands on the owner's own loose piles. */
-export function standingStall(
-  state: WorldState,
-  policy: WorldBehaviorPolicy["ownership"],
-  row: Stall,
-) {
-  if (row.until && BigInt(row.until) <= state.simulationTime) return false;
-  const owner = { kind: "persona", personaId: row.personaId as WorldPersonaId } as const;
-  return [row.stockId, row.tillId].every((id) => {
-    const thing = pile(state, id, row.spaceId);
-    const supply = usableResource(state, thing);
-    if (!thing || thing.heldBy) return false;
-    const found = ownerOf(state, policy, id);
-    return (
-      found?.on === id &&
-      sameOwner(found.owner, owner) &&
-      (id === row.stockId
-        ? supply?.kind === row.kind && supply.quantity > 0
-        : supply?.kind === row.money)
-    );
-  });
-}
 
 type ServicePayment = { kind: "shop-service"; offerId: string; purseId: string; unitPrice: number };
 type PaymentFact = Extract<StallFact, { action: PlayerPayment["kind"] | "shop-service" }>;

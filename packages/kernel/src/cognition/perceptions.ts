@@ -297,6 +297,13 @@ export function worldPerceptionInput(
   if (event.type === "order.tried" && event.payload.fetched === undefined) return {};
   const entities = state.entities;
   const role = (name: "actor" | "target"): string | null => {
+    if (
+      name === "target" &&
+      event.type === "shop.paid" &&
+      event.payload.purpose === "sale" &&
+      event.payload.stallOwnerId
+    )
+      return event.payload.goods.fromObjectId;
     const id =
       event.type === "lifecycle.died" && name === "actor"
         ? event.payload.objectId
@@ -816,7 +823,7 @@ function ordinaryObservations(
     lapsed?.type === "shop.paid" && lapsed.payload.purpose === "sale"
       ? new Set<string>([
           lapsed.payload.actorId,
-          lapsed.payload.payeeId,
+          ...(lapsed.payload.stallOwnerId ? [] : [lapsed.payload.payeeId]),
           ...(lapsed.payload.witnesses ?? []),
         ])
       : undefined;

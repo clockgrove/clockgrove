@@ -121,7 +121,10 @@ learns). `unseenFoodJudgement` admits only unperceived `seek-food` targets shari
 ## Work
 
 `workOptions` lists what a declared resident ([domain contract](../../domain/docs/work.md)) could do
-now, within its hours. Each is a candidate with features `taskNeed` and `travelMs`, scored
+now, within its hours. A hungry buyer out of food can also buy food outside
+hours. Buying uses current sight of the stock and, for resident listings, the
+seller. The cheapest feasible posted unit wins, breaking ties by stock id.
+A purchase never plans a walk. Each option is a candidate with features `taskNeed` and `travelMs`, scored
 `taskNeed*weight - travelMs*travelWeight*10000/decisionIntervalMs`. The best positive one is chosen
 when the actor is comfortable, or no seek scores above 0, and neither the shelter reflex nor family
 safety applies, so it comes before the resident's [wants](belief-acts.md#the-wants). A resident considers seeks only when it is uncomfortable or as wet as the reflex

@@ -1174,6 +1174,7 @@ function replaySeeds(event: WorldEvent): PlaceSeeds {
   if (event.type === "shop.paid") {
     const { money } = event.payload;
     return {
+      personas: ids([payload.stallOwnerId]),
       things: ids([
         money.fromObjectId,
         money.toObjectId,

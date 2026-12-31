@@ -160,6 +160,8 @@ export interface WorldKernelInput
   readonly along?: readonly ObjectId[];
   /** The passage selected for a resident walking under its own power. */
   readonly residentExit?: string;
+  /** Set only while settling a purchase selected by the resident's work decision. */
+  readonly buyingWork?: true;
   /** The rooms of the world's other places, given to whoever may leave this one. */
   readonly otherRooms?: readonly OtherRoom[];
   /** The player a `place.depart` sends, whom no command names: their own way there is the act. */

@@ -24,6 +24,7 @@ import {
   type AuthoringDefinitions,
   DomainValidationError,
   guardedSubjects,
+  hasBuyingWork,
   hearSubjects,
   LEARNED_REF_PREFIX,
   type LearnedCognition,
@@ -1483,6 +1484,12 @@ export function createPlanExecution(
         revision: state.revision,
         state,
       },
+      ...(hasBuyingWork(behavior.policy) && {
+        ...(ctx.visitorMap && {
+          search: { map: ctx.visitorMap, perception: cognitive?.perception },
+        }),
+        ...(cognitive && { salePerception: cognitive.perception }),
+      }),
       ...(ctx.visitorMap &&
         (ctx.visitorMap.fastenings || state.fastenings?.braces.length) && {
           passages: ctx.visitorMap,

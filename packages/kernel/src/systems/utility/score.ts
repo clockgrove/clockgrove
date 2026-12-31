@@ -7,6 +7,7 @@ import {
   findLifecycleLife,
   foodFreshnessBasisPoints,
   type GroupSafety,
+  hasBuyingWork,
   isBeliefAct,
   type LearnedCognition,
   lifecycleForKind,
@@ -32,6 +33,7 @@ import { planMovement } from "../../spatial/movement.js";
 import type { WorldKernelInput } from "../../world/input.js";
 import { harmsAnother, withheldFromCharacter } from "../../world/ownership.js";
 import { beliefActCandidates } from "./belief-acts.js";
+import type { ShopView } from "./buying.js";
 import { reliefDemand } from "./demand.js";
 import { utilityPolicyVersion } from "./registry.js";
 import { type WorkOption, workOptions, workRest } from "./work.js";
@@ -456,6 +458,7 @@ export function scoreUtility(
   explore?: WorldKernelInput["exploreOutcome"],
   /** Whether the actor never steps from its spot: whatever it would have to walk to is unreachable. */
   keepsSpot = false,
+  shopView?: ShopView,
 ): UtilityScoring {
   return scoreTicket(
     state,
@@ -467,6 +470,7 @@ export function scoreUtility(
     randomState,
     explore,
     keepsSpot,
+    shopView,
   );
 }
 
@@ -482,6 +486,7 @@ function scoreTicket(
   randomState: NamedRandomState | undefined,
   explore: WorldKernelInput["exploreOutcome"],
   keepsSpot: boolean,
+  shopView: ShopView | undefined,
   ticketOverride?: bigint,
 ): UtilityScoring {
   const utility = policy.utility;
@@ -557,7 +562,9 @@ function scoreTicket(
         score: (rest.weighted * urgency) / 10000n,
       }),
     );
-  const work = workResident(policy, actor.objectId) && utility.work;
+  const resident = workResident(policy, actor.objectId);
+  const work = resident && utility.work;
+  const buys = resident && hasBuyingWork(policy, resident);
   const dry = wetness < shelterReflexThreshold(environment);
   // A comfortable resident has no need to seek; an uncomfortable one looks only at what it knows.
   const known = (entity: WorldEntity): boolean =>
@@ -572,7 +579,15 @@ function scoreTicket(
         : isActiveWater(entity)
           ? water.present
           : shelter.present && entityIsActive(entity) && entity.shelter !== undefined) &&
-      known(entity),
+      known(entity) &&
+      // A shopper cannot take a listed meal for free, even in a solo world.
+      !(
+        buys &&
+        (policy.shops?.listings.some(
+          (listing) => listing.stockId === entity.objectId && listing.actorId !== actor.objectId,
+        ) ||
+          state.stalls?.some((stall) => stall.stockId === entity.objectId))
+      ),
   );
   const byTarget = new Map<string, WorldEntity>();
   for (const target of targets) {
@@ -929,6 +944,7 @@ function scoreTicket(
             randomState,
             explore,
             keepsSpot,
+            shopView,
             alternative,
           );
       }
@@ -1026,6 +1042,11 @@ function scoreTicket(
     const walk = actor.movement?.status === "active" ? actor.movement : undefined;
     const walkTo = (action: RoutineCandidate["action"], target: WorldEntity) =>
       walk !== undefined && sameAction(actor.selectedAction, action) ? walk : movementPlan(target);
+    const hungry = needs.meters.some(
+      (meter) =>
+        meter.relief === "food" &&
+        meter.value >= Math.min(meter.urgent ?? Infinity, meter.harm ?? Infinity),
+    );
     const scored = (
       comfort === "comfortable" || !seeks
         ? workOptions(
@@ -1035,6 +1056,9 @@ function scoreTicket(
             time,
             policy,
             (action, target) => walkTo(action, target) !== undefined,
+            perceivedTarget,
+            hungry,
+            shopView,
           )
         : []
     ).map((option) => {
@@ -1059,6 +1083,10 @@ function scoreTicket(
     if (best !== undefined) {
       selected = best.candidate;
       chosenWork = best.option;
+      if (chosenWork.command.type === "shop.pay" && chosenWork.target) {
+        const id = chosenWork.target.objectId;
+        perceptionRefs.set(id, `perceived:${id}@${time}`);
+      }
       nextDecisionDelay = best.option.inPlace || best.travelMs < 1n ? work.turnMs : best.travelMs;
     } else {
       // Standing on a well or a crop is no reason to drink or eat from it.
