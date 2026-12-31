@@ -17,6 +17,7 @@ import {
   recognisesVisitorsAt,
   type SceneFeedStart,
 } from "../scene-perceptions.js";
+import { visibleLook } from "../visitor-look.js";
 import type { Look, SightedRead } from "./family.js";
 
 function withoutSight({ sight, view, state }: Look) {
@@ -61,6 +62,7 @@ export async function recognisedLook<T extends Look>(
   look: T,
   history?: Pick<SightedRead, "reader" | "context"> & Partial<Pick<SightedRead, "stored">>,
 ): Promise<T & Look> {
+  look = await visibleLook(look, history?.context);
   if (!withoutSight(look)) return look;
   const { client, visitor, authorization, head, sight } = look;
   const introductions = new Set<string>([visitor.personaId]);

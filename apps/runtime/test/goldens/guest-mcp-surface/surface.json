@@ -52,7 +52,10 @@
         "play_view_perceptions",
         "play_hear",
         "play_report",
-        "play_notices"
+        "play_notices",
+        "play_muted",
+        "play_mute",
+        "play_unmute"
       ],
       "resultType": "complete",
       "ttlMs": 0,
@@ -385,7 +388,10 @@
         "play_view_perceptions",
         "play_hear",
         "play_report",
-        "play_notices"
+        "play_notices",
+        "play_muted",
+        "play_mute",
+        "play_unmute"
       ]
     }
   }

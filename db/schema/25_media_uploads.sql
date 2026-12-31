@@ -80,6 +80,9 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
   SELECT EXISTS (
     SELECT FROM clockgrove.media_items AS kept
      WHERE (kept.tenant_id, kept.world_id, kept.item_id, kept.state) = (t, w, item, 'kept')
+       AND NOT EXISTS (SELECT FROM clockgrove.player_mutes AS mute
+         WHERE (mute.tenant_id, mute.world_id, mute.principal_id, mute.muted_id) =
+           (t, w, clockgrove.runtime_principal_id(), kept.principal_id))
        AND (kept.principal_id = clockgrove.runtime_principal_id() OR EXISTS (
          SELECT FROM clockgrove.media_consents AS yes
           WHERE (yes.tenant_id, yes.world_id, yes.principal_id) = (t, w, kept.principal_id)

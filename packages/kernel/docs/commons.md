@@ -32,10 +32,27 @@ Omitted role lists default to `world-member`. A declared list replaces that defa
   of admitted personas, at most `COMMONS_MAX_ADMITTED` (32). When `admit` is absent, the list stays
   the same.
 
+## Exclusions
+
+Any current holder of a claimable space or built room may use `exclude` or `unexclude`
+with `spaceId` and `personaId` (the player's id or unique full name). An exclusion overrides
+open entry and invitations. Sharing with a player lifts their exclusion. The last release or
+a lapse ends all exclusions on that claim.
+
+The kernel checks the permanent map in both directions, including built rooms and earlier
+exclusions. The entrance and paths to differently held or public rooms must stay available.
+A player in a dependent room must retain a way back. The application tries exits in map order
+using the player's own movement rules and inventory. A successful move and the exclusion
+commit together. If no safe move is possible the whole action is refused.
+If the player stepped fully out and saved this room as their return point, their next visit starts at the public entrance.
+
 ## Refusals
 
 | Code | Reason |
 | --- | --- |
+| `cuts-passage` | That would cut off the only way to another place or the way back. |
+| `no-way-out` | They have no way out with what they carry. |
+| `unknown-player` | Name one player in this world. |
 | `no-commons` | This world has no commons. |
 | `not-builder` | Only builders may change places here. |
 | `not-resident` | Only residents may do that here. |
@@ -135,8 +152,8 @@ A joined visitor sends the runtime command `visitor.commons` with `{ schemaVersi
 error. The application decides it under the partition lock from the visitor's anchor, roles and
 `state.simulationTime`. An unjoined visitor is refused `not-joined`. A refusal answers the code and
 reason above, journals no event and records its authority decision as `policy-denied`. Success
-commits one public-scene `visitor.commons` event `{ revision, simulationTime, fact }` and advances
-the partition revision by one. Every reader that folds visitor physical events (partition replay,
+commits a public-scene `visitor.commons` event `{ revision, simulationTime, fact }` and advances
+the partition revision by one, followed by any ejection and its ordinary movement events. Every reader that folds visitor physical events (partition replay,
 perception, rule replay, forks, branches, scene history) applies the fact with `applyWorldCommonsFact`
 and rejects a revision gap or an earlier time.
 

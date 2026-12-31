@@ -20,6 +20,10 @@ the room receives public speech, including the speaker. Visitor movement history
 without a policy. A whisper’s words reach only the principal, membership and persona of the authorized
 recipient transition in that room. Bystanders with full sight see who whispers to whom as a gesture without speech. No words
 travel through exits or enter shared projection. Live delivery and replay use the same check.
+The listener's current mute list applies to live and replayed visitor words, including
+whispers and emotes. Residents still speak for themselves. Physical acts, presence and
+names remain visible under the same sight and hearing rules. A muted writer's room or
+object description is replaced by its name for this reader.
 The speaker comes from event attribution. The feed omits recipient and character witness IDs.
 
 The `visitor-speech@1` resolver uses sight for emotes and sound for words. Whispers use

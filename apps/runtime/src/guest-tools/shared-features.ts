@@ -18,7 +18,9 @@ export function sharedFeatures(
     }
   }
   return [
-    ...(commons?.claimable.length ? ["claim", "keep", "release", "share"] : []),
+    ...(commons?.claimable.length
+      ? ["claim", "keep", "release", "share", "exclude", "unexclude"]
+      : []),
     ...(commons?.lots.length ? ["build", "describe", "access"] : []),
     ...(commons?.recipes.length ? ["make", "name"] : []),
     ...(commons?.voters?.length ? ["tell-vote"] : []),

@@ -33,6 +33,7 @@ import {
 } from "@clockgrove/kernel";
 import type { JournalExecuteRequest } from "../journal.js";
 import type { LivePartition } from "../live-partition.js";
+import { namedPlayers } from "../visitor/exclusion.js";
 import type { VisitorHoldings } from "../visitor/mobility.js";
 import type { InstalledVisitorPolicy } from "../visitor-command.js";
 import type { LockedPartitionState } from "./types.js";
@@ -333,15 +334,20 @@ function liftingAct({ type, payload }: Acting): "carry" | "ask" | "accept" | und
 export function visitorsJudged(
   command: Pick<JournalExecuteRequest["command"], "type" | "payload" | "attribution">,
   lifts: readonly Lift[] = [],
-  { using, all }: Pick<WorldVisitors, "using" | "all">,
+  visitors: Pick<WorldVisitors, "using" | "all">,
   gifts: WorldState["gifts"] = [],
   holds: WorldState["holdsFor"] = [],
 ): readonly VisitorBody[] {
+  const { using } = visitors;
   const action = (
-    command.payload as { action?: { kind?: unknown; giftId?: unknown; holdId?: unknown } } | null
+    command.payload as {
+      action?: { kind?: unknown; personaId?: unknown; giftId?: unknown; holdId?: unknown };
+    } | null
   )?.action;
+  if (action?.kind === "exclude" && typeof action.personaId === "string")
+    return namedPlayers(visitors, action.personaId).filter((body) => body.spaceId);
   // Snapshot current membership roles together under the same lock as the proposal.
-  if (command.type === "visitor.commons" && action?.kind === "propose") return all();
+  if (command.type === "visitor.commons" && action?.kind === "propose") return visitors.all();
   if (action?.kind === "accept-hold") {
     const hold = holds.find((h) => h.id === action.holdId);
     return hold
