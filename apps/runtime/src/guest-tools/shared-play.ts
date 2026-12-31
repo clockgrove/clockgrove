@@ -20,7 +20,7 @@ import {
   type WritingSources,
   writingSources,
 } from "../guest-citations.js";
-import { GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
+import { GUEST_JOIN_ROUTE, GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
 import { REPORT_ROUTE } from "../living-reports.js";
 import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
 import {
@@ -1331,6 +1331,18 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               try {
                 const scope = await context.shared.authorizedScope(token);
                 const outcome = message(answer?.outcome);
+                // These refusals can precede town membership. Ask for the same private
+                // admission as an invitation, without joining the shared game.
+                if (
+                  !context.member &&
+                  ((name === "play_start" && outcome?.code === "token-needed") ||
+                    (name === "play_join" && outcome?.code === "guests-not-shared"))
+                )
+                  await context.shared.required("runtime", GUEST_JOIN_ROUTE, token, {
+                    ...scope,
+                    privateEntry: true,
+                  });
+                await context.shared.charge(token);
                 const commandId =
                   leaveId ?? (outcome && (receiptId(outcome) ?? answer?.refusalId ?? outcome.id));
                 const receipt = await context.shared.required("runtime", REPORT_ROUTE, token, {
@@ -1381,7 +1393,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               if (!namedGuest && report !== undefined)
                 await attach(
                   entering && error instanceof SharedRefusal
-                    ? (error.body.token ?? given.token)
+                    ? (error.reportToken ?? error.body.token ?? given.token)
                     : given.token,
                   error instanceof SharedRefusal
                     ? { outcome: { status: "refused", code: error.body.error } }

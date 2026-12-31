@@ -1,3 +1,4 @@
+import { AuthorizationRefusedError } from "@clockgrove/application";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { sha256Hex } from "@clockgrove/kernel";
 import { INSPECT_GRANT } from "../../inspector.js";
@@ -11,7 +12,7 @@ import { WorldOwnerUnavailableError } from "../../world-commands.js";
 import { WORLD_MCP_READ_MAX_ARGUMENT_BYTES } from "../../world-mcp-reads.js";
 import { runRead } from "../audited-reads.js";
 import { type RouteGroup, route } from "../group.js";
-import { jsonResponse, readBoundedText, readMetadata } from "../requests.js";
+import { jsonResponse, MAX_REQUEST_BYTES, readBoundedText, readMetadata } from "../requests.js";
 
 import { authorizeVisitor } from "../visitor-read.js";
 
@@ -39,14 +40,36 @@ export const modelsRoutes: RouteGroup<"models"> = {
         try {
           let input!: ReturnType<typeof decodeLivingReport>;
           const identified = await server.authenticator.identifyWith(request, async () => {
+            // MCP adds scope and outcome fields when forwarding a report. Allow another
+            // request's worth of envelope space, but retain words only within the old bound.
+            const body = (await readBoundedText(request, 2 * MAX_REQUEST_BYTES)) ?? "";
             input = decodeLivingReport(
-              JSON.parse((await readBoundedText(request, WORLD_MCP_READ_MAX_ARGUMENT_BYTES)) ?? ""),
+              JSON.parse(body),
+              new TextEncoder().encode(body).byteLength > WORLD_MCP_READ_MAX_ARGUMENT_BYTES,
             );
             return input.scope;
           });
           const metadata = readMetadata(identified.correlationHeader);
           note.ids = { ...input.scope, ...metadata };
-          const context = await authorizeVisitor(server, identified, metadata, right);
+          const context = await authorizeVisitor(server, identified, metadata, right).catch(
+            async (error: unknown) => {
+              // Entry authorization also accepts command holders, but skips the signed-in
+              // player check. Only a town guest with the explicit entry grant can fall back.
+              if (!(error instanceof AuthorizationRefusedError)) throw error;
+              const entry = await server.authenticator.authorize(
+                identified,
+                metadata,
+                "runtime:private-world-entry",
+                right.access,
+              );
+              if (
+                !entry.grants.some((grant) => grant === "runtime:private-world-entry") ||
+                entry.grants.some((grant) => grant === "runtime:world-command")
+              )
+                throw error;
+              return entry;
+            },
+          );
           note.authorization = "authorized";
           const unsafe = server.freeTextSafety(context, note);
           if (unsafe) return unsafe;

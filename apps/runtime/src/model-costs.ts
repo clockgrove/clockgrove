@@ -148,6 +148,6 @@ export function modelCallsSql(view: "page" | "detail") {
          round((item->>'costUsd')::numeric * 1000000),
          (item->>'inputTokens')::numeric, (item->>'outputTokens')::numeric, NULL, NULL, NULL, 1
        FROM clockgrove.living_reports r CROSS JOIN LATERAL jsonb_array_elements(r.receipt->'modelCalls') item
-       WHERE r.tenant_id=$1 AND r.world_id=${world} AND r.timeline_id=${timeline} ${spaces}
+       WHERE NOT r.duplicate AND r.tenant_id=$1 AND r.world_id=${world} AND r.timeline_id=${timeline} ${spaces}
      )`;
 }

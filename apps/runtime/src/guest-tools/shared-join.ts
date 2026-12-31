@@ -28,7 +28,13 @@ export async function join(
       : await required("games", GUEST_PATH, existing);
   const token = existing ?? String(identity.token);
   const scope = sharedScope(identity.scope);
-  const admitted = await required("runtime", GUEST_JOIN_ROUTE, token, scope);
+  const admitted = await required("runtime", GUEST_JOIN_ROUTE, token, scope).catch(
+    (error: unknown) => {
+      if (error instanceof SharedRefusal && error.body.error === "guests-not-shared")
+        throw new SharedRefusal(error.body, token);
+      throw error;
+    },
+  );
   try {
     // A private pass can belong to a watcher, who cannot issue visitor.join.
     if (

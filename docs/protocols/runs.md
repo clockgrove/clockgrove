@@ -205,9 +205,10 @@ Policy comparisons at `POST /v1/runtime/why/counterfactual` require inspection, 
 With `LivingWorldClient` from `@clockgrove/client`, pass `report` in the options of any play method.
 For any `play_*` tool, including app-only tools, use
 `play.callTool(name, args, report)` for the raw MCP answer. Optional report
-failures leave the tool's result alone. Entry tools report in the world entered.
+failures leave the tool's result alone. Entry tools report in the world entered,
+or under the admitted token on refusal. Over-budget calls store no report.
 Use a new UUID per request and reuse it on retries. The first receipt wins for that
-player in that space, even if the act later fails. For example:
+player across the tenant, even if a refused entry later succeeds elsewhere. For example:
 
 ```ts
 const report = {
@@ -223,7 +224,8 @@ await play.act(token, { action: {kind: "go", exit: "north"}, report });
 
 To include calls made after receiving the answer, start with an empty
 `modelCalls` if necessary. Use the token for that world and the same report ID.
-Use a fresh report ID for each request across all spaces in the timeline.
+After an entry retry succeeds in another world, its token can extend the first
+receipt while you still have command or private entry access in the original world.
 After passage you can use the returned token while you still have command
 access in the departure space. Calls stay with the original receipt there.
 An ambiguous report ID is refused.
