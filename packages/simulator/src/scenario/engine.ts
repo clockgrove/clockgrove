@@ -87,6 +87,7 @@ import {
   type WorldPerceptionPolicy,
   type WorldScheduledPayload,
   withAmounts,
+  withDealEvidence,
   worldLearnedCognition,
   worldPerceptions,
   worldRegistryIdentity,
@@ -210,6 +211,7 @@ export interface PlanContext {
    * The pack's cognitive actors (its perception policy), belief policy and relationship policy, or
    * null for a pack that declares none: then no cognition is settled and the run records none.
    */
+  readonly dealPolicy?: RelationshipPolicy;
   readonly cognition?: {
     readonly perception: WorldPerceptionPolicy;
     readonly belief: BeliefPolicy;
@@ -1232,14 +1234,20 @@ export function createPlanExecution(
       holderId,
       personId,
       at: Number(state.simulationTime),
-      beliefs: latestBeliefs.values(),
+      ...dealEvidence(cognitive),
+    });
+  }
+
+  function dealEvidence(cognitive: NonNullable<typeof ctx.cognition>) {
+    return {
+      beliefs: [...latestBeliefs.values()],
       relationships: [...relationshipHistory.values()].flatMap((history) => {
         const latest = history.at(-1);
         return latest === undefined ? [] : [latest.payload];
       }),
       deeds: cognitive.perception.deeds ?? DEFAULT_DEED_POLICY,
       policy: cognitive.relationship,
-    });
+    };
   }
 
   /**
@@ -1474,6 +1482,17 @@ export function createPlanExecution(
     const authored = authoredCommands.has(command);
     if (authored) by = decodeAttributionEnvelope({ ...by, ...ctx.authoredBranch });
     if (behavior === null) throw new Error("a kernel call needs a behaviour policy");
+    const terms =
+      behavior.policy.shops?.trustTerms?.length && cognitive
+        ? withDealEvidence(behavior.policy, dealEvidence(cognitive))
+        : ctx.dealPolicy
+          ? withDealEvidence(behavior.policy, {
+              policy: ctx.dealPolicy,
+              beliefs: [],
+              relationships: [],
+              deeds: DEFAULT_DEED_POLICY,
+            })
+          : behavior.policy;
     const reads = learnedReads();
     const invitation = leadInvitation(command.type, command.payload);
     const witnessed = invitation && witnessedLeads.get(invitation.invitationId);
@@ -1511,13 +1530,16 @@ export function createPlanExecution(
       policies: {
         schemaVersion: 1,
         policyVersions: { routine: behavior.policy.version },
-        policy: behavior.policy,
+        policy: terms,
       },
       pack: {
         schemaVersion: 1,
         packId: pack.id,
         packVersion: pack.version,
-        pack: behavior.behaviorPack,
+        pack:
+          terms === behavior.policy
+            ? behavior.behaviorPack
+            : { ...behavior.behaviorPack, policy: terms },
       },
       randomState: random,
       ids: createDeterministicIdSource({

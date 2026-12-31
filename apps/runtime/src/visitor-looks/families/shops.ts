@@ -2,7 +2,7 @@ import { amountKind, shopAllowance } from "@clockgrove/domain";
 import {
   isSightless,
   knownVisitorItem,
-  shopAmount,
+  personalAmount,
   shopPrice,
   shopStockTag,
   stallTerms,
@@ -10,8 +10,11 @@ import {
   visitorDark,
   visitorInView,
   visitorItemById,
+  withDealEvidence,
 } from "@clockgrove/kernel";
+import { readResidentDeeds } from "@clockgrove/persistence";
 import { actsOf, type LookFamily } from "../family.js";
+import { shopTrust } from "../shop-trust.js";
 
 interface Price {
   money: string;
@@ -20,13 +23,22 @@ interface Price {
   renewsAt?: string;
 }
 
+interface Refusal {
+  residentId: string;
+  reason: string;
+  stockId?: string;
+  offerId?: string;
+}
+
 declare module "../family.js" {
   interface LookFamilies {
     shops: true;
   }
   interface LookFields {
+    readonly shopRefusals: readonly Refusal[];
     readonly shopOffers: readonly (Price & {
       offerId: string;
+      reason?: string;
       residentId: string;
       purpose: string;
       name: string;
@@ -73,13 +85,18 @@ export const shopsLookFamily: LookFamily<"shops"> = {
   looks: [
     {
       order: 21,
-      show({
+      async show({
         state,
-        visitor: { personaId },
-        resources: { shopQuoteSalt },
+        visitor,
+        resources,
+        client,
+        authorization,
+        watching,
         view: { spaceId },
         sight: { policy, possessions, observer },
       }) {
+        const { personaId } = visitor;
+        const { shopQuoteSalt } = resources;
         const shops = policy.shops;
         const terms = shops && stallTerms(state, shops, personaId);
         const notice = terms?.closed
@@ -114,6 +131,18 @@ export const shopsLookFamily: LookFamily<"shops"> = {
           const item = visible?.has(id) && visitorItemById(policy, id);
           return item ? knownVisitorItem(policy, observer, item)?.id : undefined;
         };
+        const trust = !watching && shopTrust(policy, resources, personaId);
+        const held =
+          trust && (await readResidentDeeds(client, authorization, visitor, trust.request));
+        if (held === "malformed-row") throw new Error("Invalid resident evidence");
+        const pricing =
+          shops && trust && held
+            ? withDealEvidence({ shops }, { ...held, ...trust.rules })
+            : shops
+              ? { shops }
+              : {};
+        const deals = watching && shops?.trustTerms?.length ? undefined : shops;
+        const shopRefusals: Refusal[] = [];
         const saleStories = state.saleStories?.flatMap((row) => {
           const id = known(row.actorId);
           const kind = amountKind(policy, row.kind);
@@ -124,6 +153,8 @@ export const shopsLookFamily: LookFamily<"shops"> = {
               : `${quantity} ${kind?.many ?? row.kind}`;
           const money = amountKind(policy, row.money);
           const unit = (row.unitPrice === 1 ? money?.one : money?.many) ?? row.money;
+          if (id && shops?.trustTerms?.length)
+            return [{ id, words: `I ${row.side} ${goods}${row.side === "saw" ? " sold" : ""}.` }];
           return id
             ? [
                 {
@@ -137,7 +168,7 @@ export const shopsLookFamily: LookFamily<"shops"> = {
           const limit = shops && shopAllowance(state, shops, { personaId }, target);
           return limit && { remaining: limit.remaining, renewsAt: limit.renewsAt };
         };
-        const shopOffers = shops?.playerOffers?.flatMap((row) => {
+        const shopOffers = deals?.playerOffers?.flatMap((row) => {
           const residentId = known(row.actorId);
           if (!residentId) return [];
           const when = "when" in row ? row.when : undefined;
@@ -145,6 +176,11 @@ export const shopsLookFamily: LookFamily<"shops"> = {
           const target = when && "thing" in when ? when.thing : undefined;
           const targetId = target && known(target);
           if (target && !targetId) return [];
+          const { amount, reason } = personalAmount(pricing, state, row, personaId);
+          if (amount === undefined) {
+            shopRefusals.push({ residentId, offerId: row.id, reason });
+            return [];
+          }
           const goods =
             "receiveId" in row
               ? state.entities.find((e) => e.objectId === row.receiveId)?.resource?.kind
@@ -155,8 +191,9 @@ export const shopsLookFamily: LookFamily<"shops"> = {
               offerId: row.id,
               purpose: row.purpose,
               name: row.name,
-              money: shops.money,
-              unitPrice: shopAmount(state, row),
+              money: deals.money,
+              unitPrice: amount,
+              ...(reason && { reason }),
               ...(row.purpose === "purchase" && allowance({ offerId: row.id })),
               ...(when && { service: when.is === "acted" ? when.act : row.name }),
               ...(targetId && { targetId }),
@@ -164,11 +201,15 @@ export const shopsLookFamily: LookFamily<"shops"> = {
             },
           ];
         });
-        const quotes = shops?.listings.flatMap((listing) => {
+        const quotes = deals?.listings.flatMap((listing) => {
           const stockId = known(listing.stockId);
           const seller = known(listing.actorId);
           if (!stockId || !seller) return [];
-          const quote = shopPrice({ shops }, state, listing.stockId);
+          const quote = shopPrice(pricing, state, listing.stockId, personaId);
+          if (!quote && trust) {
+            const { amount, reason } = personalAmount(pricing, state, listing, personaId);
+            if (amount === undefined) shopRefusals.push({ residentId: seller, stockId, reason });
+          }
           if (!quote?.available) return [];
           const speakers = [{ id: seller, reason: quote.reason }];
           const dissent = listing.pricing?.dissent;
@@ -187,7 +228,7 @@ export const shopsLookFamily: LookFamily<"shops"> = {
                   state.quoteRevisions,
                 ),
               }),
-              money: shops.money,
+              money: deals.money,
               unitPrice: quote.unitPrice,
               ...allowance({ stockId: listing.stockId }),
               speakers,
@@ -217,6 +258,7 @@ export const shopsLookFamily: LookFamily<"shops"> = {
         return {
           ...fee,
           ...(saleStories?.length && { saleStories }),
+          ...(shopRefusals.length && { shopRefusals }),
           ...(shopOffers?.length && { shopOffers }),
           ...(stalls?.length && { stalls }),
           ...(quotes?.length && { quotes }),

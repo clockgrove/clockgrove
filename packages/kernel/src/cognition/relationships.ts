@@ -367,7 +367,7 @@ const previousIdOf = (last: RelationshipHistoryRevision | undefined): string | n
  * The next revision of `evidence.fromActorId`'s `type` edge toward `evidence.toActorId`, with no
  * model call, or undefined: when relationships are off for the owner, the policy gives the evidence
  * no weight for the type, the evidence is older than the edge's latest revision, `history` already
- * cites the perception, or the evidence would weaken an edge not yet formed. `history` is the edge's
+ * cites the perception, or the evidence would weaken a non-trust edge not yet formed. `history` is the edge's
  * latest revisions visible on the fold's timeline, validated as `reviseBelief` validates a belief's,
  * reaching back to revision 1 or to a revision before the evidence's time, so every revision that
  * could cite the perception is in it (a `RangeError` otherwise). A revision is made even when the
@@ -416,7 +416,7 @@ export function reviseRelationship(
   const prior =
     last?.payload.magnitude ??
     (type === "trust"
-      ? policy.initialTrust?.get(evidence.fromActorId)?.get(evidence.toActorId)
+      ? startingTrust(policy, evidence.fromActorId, evidence.toActorId)
       : undefined);
   if (delta < 0 && prior === undefined) return undefined;
   const magnitude = Math.min(policy.types[type].cap, Math.max(0, (prior ?? 0) + delta));

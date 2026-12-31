@@ -48,6 +48,7 @@ import {
 } from "../../world/held-trades.js";
 import type { WorldKernelInput, WorldSemanticEvent } from "../../world/input.js";
 import { sharedWorld } from "../../world/ownership.js";
+import { dealRefused } from "../../world/prices.js";
 import { carriedHolder, heldBy, active as stillThere } from "../../world/things.js";
 import { transferAvailablePath, transferBatchPath } from "../../world/transfers.js";
 import { usableResource } from "../ash.js";
@@ -171,6 +172,11 @@ function tradeRefusal(
       !stillThere(counterpart)
     )
       return refuse("payload.toActorId", "actor");
+    if (dealRefused(policy, state, p.actorId, toPersonaId ?? toActorId!))
+      return refuse(
+        toPersonaId === undefined ? "payload.toActorId" : "payload.toPersonaId",
+        "offer",
+      );
     const { from, to } = tradeParties(p);
     if (!has(from, p.give)) return refuse("payload.give.objectId", "holder");
     if (spendsDelivery(policy, state, from, p.give))
@@ -193,6 +199,12 @@ function tradeRefusal(
   if (!("toActorId" in open) || open.toActorId !== p.actorId)
     return refuse("payload.actorId", "actor");
   if (type === "trade.decline") return undefined;
+  const sender = isVisitorTradeOffer(open) ? open.personaId : open.actorId;
+  if (
+    dealRefused(policy, state, p.actorId, sender) ||
+    (!isVisitorTradeOffer(open) && dealRefused(policy, state, sender, p.actorId))
+  )
+    return refuse("payload.tradeId", "offer");
   const parties = tradeParties(open);
   if (spendsDelivery(policy, state, parties.from, open.give, p.receiveObjectId))
     return refuse(`${at}.give.objectId`, "quantity");
@@ -809,6 +821,8 @@ function decide(
     return refuse("not-yours", "That offer is not made to you.");
   if (action.kind === "trade-decline")
     return { action: "trade-decline", personaId, tradeId: open.tradeId };
+  if (!isVisitorTradeOffer(open) && dealRefused(policy, state, open.actorId, personaId))
+    return refuse("policy-denied", "They are no longer willing to trade with you.");
   return accept(policy, state, visitor, open);
 }
 

@@ -82,7 +82,7 @@ it("follows food testimony after arriving together at the trash can", async () =
       ),
     );
     expect(belief).toMatchObject({
-      confidence: 75,
+      confidence: 3825,
       provenance: { acquisition: "testimony", epistemic: "hearsay" },
       proposition: {
         subject: "fixture.den-stash",

@@ -4207,7 +4207,9 @@ export class PostgreSqlCommandOwner {
       },
       perception,
       beliefs: worldBeliefPolicy(perception, resources),
-      relationships: worldRelationshipPolicy(perception, resources, visitorPolicy),
+      relationships: pack.policy.shops?.trustTerms?.length
+        ? relationshipPolicyOf(resources, visitorPolicy)
+        : worldRelationshipPolicy(perception, resources, visitorPolicy),
     };
   }
 }

@@ -57,6 +57,7 @@ const listing = z
     actorId: id,
     stockId: id,
     unitPrice: positive,
+    equalTerms: z.literal(true).optional(),
     bySetting,
     limit: z
       .strictObject({ ...limit, group: id.optional() })
@@ -268,6 +269,7 @@ const playerOffer = z
     z.strictObject({
       ...paymentTerms,
       purpose: z.literal("purchase"),
+      equalTerms: z.literal(true).optional(),
       receiveId: id,
       limit: z.strictObject(limit).readonly().optional(),
     }),
@@ -275,10 +277,34 @@ const playerOffer = z
   ])
   .readonly();
 
+const from = z.int().min(0).max(10000);
+const adjustment = z.int().optional();
+const band = z
+  .union([
+    z.strictObject({ from, refuse: z.literal(true) }),
+    z.strictObject({
+      from,
+      price: adjustment,
+      purchase: adjustment,
+      wages: adjustment,
+      rent: adjustment,
+    }),
+  ])
+  .readonly();
+
 const shops = z
   .strictObject({
     schemaVersion: z.literal(1),
     money: resourceKindSchema,
+    trustTerms: z
+      .array(band)
+      .max(MAX_STALLS)
+      .refine(
+        (rows) => rows.every((row, i) => !i || row.from > rows[i - 1]!.from),
+        "expected increasing trust thresholds",
+      )
+      .readonly()
+      .optional(),
     listings: z.array(listing).max(MAX_STALLS).readonly(),
     stallLimits: z
       .array(z.strictObject({ kind: resourceKindSchema, ...limit }).readonly())
@@ -472,6 +498,15 @@ export const shopsSection: WorldSection<"shops"> = {
           const { money, playerOffers = [], listings } = policy.shops!;
           if (!refused("money") && !amountKind(policy, money)?.splits && amountsRead(policy))
             bad(".money", "expected a declared amount that splits");
+          const highest = (purpose: "price" | "purchase" | "wages" | "rent") =>
+            refused("trustTerms")
+              ? 0
+              : Math.max(
+                  0,
+                  ...(policy.shops!.trustTerms ?? []).map((row) =>
+                    "refuse" in row ? 0 : (row[purpose] ?? 0),
+                  ),
+                );
           const services = new Set<string>();
           const offerIds = new Set<string>();
           for (const [index, offer] of playerOffers.entries()) {
@@ -479,6 +514,14 @@ export const shopsSection: WorldSection<"shops"> = {
             if (offerIds.has(offer.id))
               bad(`.playerOffers.${index}.id`, "expected a unique player offer");
             offerIds.add(offer.id);
+            if (
+              !("equalTerms" in offer && offer.equalTerms) &&
+              !Number.isSafeInteger(
+                Math.max(offer.amount, ...Object.values(offer.bySetting?.amounts ?? {})) +
+                  highest(offer.purpose),
+              )
+            )
+              bad(`.playerOffers.${index}.amount`, "amount exceeds safe units");
             if (!("when" in offer)) continue;
             const job = JSON.stringify([offer.actorId, offer.when]);
             if (services.has(job))
@@ -500,13 +543,11 @@ export const shopsSection: WorldSection<"shops"> = {
             if (stock.has(entry.stockId) || sellers.has(entry.stockId))
               bad(`.listings.${index}.stockId`, "expected distinct stock separate from sellers");
             if (
-              entry.pricing &&
               !Number.isSafeInteger(
-                (entry.bySetting
-                  ? Object.values(entry.bySetting.amounts).reduce((a, b) => Math.max(a, b), 0)
-                  : entry.unitPrice) +
-                  entry.pricing.replacementCost +
-                  entry.pricing.premium,
+                Math.max(entry.unitPrice, ...Object.values(entry.bySetting?.amounts ?? {})) +
+                  (entry.pricing?.replacementCost ?? 0) +
+                  (entry.pricing?.premium ?? 0) +
+                  (entry.equalTerms ? 0 : highest("price")),
               )
             )
               bad(`.listings.${index}.pricing`, "price exceeds safe units");

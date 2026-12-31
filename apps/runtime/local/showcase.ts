@@ -72,6 +72,8 @@ export const showcaseVariant: FixtureVariant = {
   rewrites: {
     // Begin 250 seconds before midnight so the lesson crosses a day boundary.
     ...teachingRewrites(teachingEpoch + 86150000n),
+    // The shelter experiment needs a sceptical novice so firsthand and taught choices differ.
+    "policies/relationship.json": (resource) => ({ ...(resource as object), strangerTrust: 0 }),
     "policies/perception.json": (resource) => {
       const perception = resource as { policy: object };
       return {

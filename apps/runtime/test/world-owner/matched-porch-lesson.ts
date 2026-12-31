@@ -13,9 +13,9 @@ export async function recordMatchedPorchLesson(owner: NativeWorldOwner, taught: 
   });
   expect(run.choice.porch.features).toContainEqual({
     name: "expectation",
-    value: taught ? "1225" : "7500",
+    value: taught ? "4975" : "7500",
   });
-  expect(run.choice.porch.score).toBe(taught ? "60230000" : "79055000");
+  expect(run.choice.porch.score).toBe(taught ? "71480000" : "79055000");
   if (run.shelter.kitTestimony) {
     const observations = [run.shelter.elderDirect, run.shelter.kitTestimony].map((row) => ({
       label: row.epistemic,

@@ -22,9 +22,16 @@ declare module "../family.js" {
   }
   interface GuestLook {
     readonly saleStories?: readonly { id: unknown; words: unknown }[];
+    readonly shopRefusals?: readonly {
+      residentId: unknown;
+      reason: unknown;
+      stockId?: unknown;
+      offerId?: unknown;
+    }[];
     readonly shopOffers?: readonly (Price & {
       residentId: unknown;
       offerId: unknown;
+      reason?: unknown;
       purpose: unknown;
       name: unknown;
       goods?: unknown;
@@ -58,6 +65,18 @@ export const shopsGuestFamily: GuestFamily<"shops"> = {
             ? list(saleStories).map(({ id, words }) => ({ id, words }))
             : undefined,
       },
+      shopRefusals: {
+        order: 62,
+        value: ({ shopRefusals }) =>
+          Array.isArray(shopRefusals)
+            ? list(shopRefusals).map(({ residentId, reason, stockId, offerId }) => ({
+                residentId,
+                reason,
+                ...(typeof stockId === "string" && { stockId }),
+                ...(typeof offerId === "string" && { offerId }),
+              }))
+            : undefined,
+      },
       shopOffers: {
         order: 57,
         value: ({ shopOffers }) =>
@@ -70,6 +89,7 @@ export const shopsGuestFamily: GuestFamily<"shops"> = {
                   purpose,
                   name,
                   ...price(row),
+                  ...(typeof row.reason === "string" && { reason: row.reason }),
                   ...(typeof service === "string" && { service }),
                   ...(typeof targetId === "string" && { targetId }),
                   ...(typeof goods === "string" && { goods }),

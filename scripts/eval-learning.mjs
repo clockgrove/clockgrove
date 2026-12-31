@@ -64,7 +64,7 @@ function verifyPair({ pack, observed }) {
     ["social.told", "movement.completed"],
   );
   assert.deepEqual([testimony.revision, direct.revision], [1, 2]);
-  assert.deepEqual([testimony.confidence, direct.confidence], [75, 1075]);
+  assert.deepEqual([testimony.confidence, direct.confidence], [3825, 4825]);
   assert.equal(direct.beliefId, testimony.beliefId);
   for (const field of ["beliefEventId", "episodeEventId", "sourceEventId"]) {
     assert.ok(testimony[field] && direct[field] && testimony[field] !== direct[field], field);
@@ -76,7 +76,7 @@ function verifyPair({ pack, observed }) {
   assert.ok(control.revisions.every((revision) => revision.acquisition !== "testimony"));
 }
 
-function verifyElderLesson({ scope, context, shelter, food }) {
+function verifyElderLesson({ scope, context, shelter, food }, testimony = 3975) {
   assert.ok(scope.tenantId && scope.worldId && scope.timelineId);
   assert.ok(context.rainIntensity > 0 && context.porchRainProtection > 0);
   for (const { elderDirect, kitTestimony } of [shelter, food]) {
@@ -99,14 +99,14 @@ function verifyElderLesson({ scope, context, shelter, food }) {
       [elderDirect.acquisition, kitTestimony.acquisition],
       ["direct-perception", "testimony"],
     );
-    assert.deepEqual([elderDirect.confidence, kitTestimony.confidence], [7500, 225]);
+    assert.deepEqual([elderDirect.confidence, kitTestimony.confidence], [7500, testimony]);
   }
   assert.deepEqual(
     [shelter.elderDirect.actor, shelter.kitTestimony.actor],
     [food.elderDirect.actor, food.kitTestimony.actor],
   );
   const transitions = [
-    [shelter.kitTestimony, shelter.kitRevisit, "supports", 1225],
+    [shelter.kitTestimony, shelter.kitRevisit, "supports", testimony + 1000],
     [food.kitTestimony, food.depleted[0], "contradicts", 0],
     [food.elderDirect, food.depleted[1], "contradicts", 2500],
   ];
@@ -134,7 +134,7 @@ function verifyElderDecision(taught, visibleCedar = false) {
   assert.equal(control.shelter.kitTestimony, undefined);
   assert.equal(control.food.kitTestimony, undefined);
   for (const [run, score] of [
-    [taught, visibleCedar ? "16175000" : "60230000"],
+    [taught, visibleCedar ? "16175000" : "71480000"],
     [control, visibleCedar ? "35000000" : "79055000"],
   ]) {
     const { choice, shelter } = run;
@@ -315,7 +315,7 @@ export function evaluateLearning(args) {
       ...readJson(`${shelterObservations}.taught.json`),
       control: readJson(`${shelterObservations}.control.json`),
     };
-    verifyElderLesson(report.visibleShelterLesson);
+    verifyElderLesson(report.visibleShelterLesson, 225);
     verifyElderDecision(report.visibleShelterLesson, true);
     // The shared chain replaces the direct storm command with capture, then publishes and reads
     // the guide and exposes the cedar: three source-prefixed commands added, one removed.

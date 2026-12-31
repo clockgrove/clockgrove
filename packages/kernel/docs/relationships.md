@@ -34,7 +34,7 @@ A pack may install one `clockgrove.relationship-policy` resource:
 | `type`, `schemaVersion` | `clockgrove.relationship-policy`, `1` |
 | `relationships` | `on` or `off` for the whole world |
 | `optOutActors` | unique, sorted actor ids that hold no relationships |
-| `strangerTrust` | optional basis points from 0 to 10000 used for testimony without a trust edge or prior, default 5000 |
+| `strangerTrust` | optional basis points from 0 to 10000 used before the first trust revision without an authored prior, default 5000 |
 | `decayIntervalMs` | simulation milliseconds per decay step, a positive integer |
 | `types` | exactly the four types, each exactly `{cap, decay}` (highest magnitude; what one decay step removes); integers 0 to 10000 |
 | `evidence` | exactly `presence` and `harm`, each exactly the four types: the signed change one experience makes, -10000 to 10000 |
@@ -53,10 +53,10 @@ Default values:
 | Setting | Value | Effect |
 | --- | --- | --- |
 | `presence` → `familiarity` | +500 | twenty harmless arrivals reach full familiarity |
-| `presence` → `trust` | +100 | a hundred arrivals reach full trust |
+| `presence` → `trust` | +100 | fifty arrivals from stranger trust reach full trust |
 | `harm` → `trust` | -2500 | one harm undoes twenty-five arrivals' trust |
 | `harm` → `fear` | +1500 | seven harms make fear full |
-| `strangerTrust` | 5000 | testimony without a trust edge |
+| `strangerTrust` | 5000 | starting trust without an authored prior |
 | `decayIntervalMs` | 604800000 | one decay step per simulated week |
 | `decay` | `fear` 500, `familiarity` 250, `trust` and `affection` 100 | |
 | `cap` | 10000 for every type | |
@@ -93,8 +93,8 @@ or nothing. `history` is the edge's latest visible revisions, ascending and cont
 | Evidence older than the edge's latest revision | nothing (a second fold is a no-op) |
 | Evidence at or after the latest revision, but `history` does not reach revision 1 or a revision before the evidence's time | `RangeError` |
 | A perception `history` already cites | nothing |
-| A negative change without history or prior trust | nothing (never weakened into existence) |
-| Otherwise | previous magnitude (prior trust or 0 without history) plus the change, clamped to 0 to `cap` |
+| A negative change to a non-trust edge without history | nothing (never weakened into existence) |
+| Otherwise | previous magnitude (starting trust for trust, otherwise 0 without history) plus the change, clamped to 0 to `cap` |
 
 A revision is made even when the cap leaves the magnitude unchanged; it restarts the decay clock.
 An evidence revision has cause `evidence`, cites `{kind, perceptionId, sourceEventId}`, and its
@@ -158,6 +158,7 @@ new tombstone collection. A death with no outgoing edge creates none.
 ## Prior trust
 
 A resident's `manner.trusts` sets directed trust before the first revision,
-bounded by the trust cap. The first perception adjusts this starting amount.
+bounded by the trust cap. Without that prior the holder starts at `strangerTrust`.
+The first perception adjusts this starting amount, even when it records harm.
 Thereafter the recorded magnitude governs, including decay to zero. No synthetic
 perception or relationship event is created. Opted-out holders ignore prior trust.

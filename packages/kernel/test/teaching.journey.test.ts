@@ -716,7 +716,7 @@ describe("Tell through ordinary world command validation", () => {
         decayCommandId: "tell-trusted",
       },
     );
-    expect(folded.revisions[0]?.payload.confidence).toBe(3000);
+    expect(folded.revisions[0]?.payload.confidence).toBe(6750);
   });
 
   it("links a teller's claim to the listener's later firsthand revision", async () => {
@@ -930,7 +930,7 @@ describe("Teaching choice through the public simulation owner", () => {
       ...DEFAULT_RELATIONSHIP_POLICY,
       evidence: {
         ...DEFAULT_RELATIONSHIP_POLICY.evidence,
-        presence: { ...DEFAULT_RELATIONSHIP_POLICY.evidence.presence, trust: 1000 },
+        presence: { ...DEFAULT_RELATIONSHIP_POLICY.evidence.presence, trust: -4000 },
       },
     };
     const edge = reviseRelationship(

@@ -278,6 +278,7 @@ export interface LockedPartitionState {
   readonly learned?: StoredLearnedCognition;
   /** Current deeds and directed ties for residents who can meet or call for help. */
   readonly encounters?: DeedEvidence;
+  readonly deals?: DeedEvidence;
   /** Private evidence for an answer about the requesting persona. */
   readonly discretion?: DeedEvidence & { readonly personaId: string };
   /** One current belief of harm to each guarding resident's property, independent of decision schedules. */
@@ -308,6 +309,7 @@ export interface WorldLearningRead {
     actors: readonly string[];
   };
   readonly encounters?: readonly string[];
+  readonly deals?: { readonly actors: readonly string[]; readonly personaId?: string };
   readonly discretion?: { readonly actors: readonly string[]; readonly personaId: string };
   /** Read guard evidence for these learners even between scheduled decisions. */
   readonly guards?: readonly string[];

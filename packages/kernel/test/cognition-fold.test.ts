@@ -350,14 +350,16 @@ describe("the two-step relationship path", () => {
       beliefs(DEFAULT_BELIEF_POLICY),
       fold,
     );
-    // The keeper sees bob eat the dish it is seeking: harm forms fear, then fear decays.
+    // The keeper sees bob eat the dish it is seeking: harm drains trust and forms fear, then fear decays.
     const summary = folded.relationships.map(({ commandId, draft }) => [
       commandId,
       (draft.payload as { type: string }).type,
       (draft.payload as { magnitude: number }).magnitude,
     ]);
     expect(summary).toEqual([
+      ["command-meal-1", "trust", 2500],
       ["command-meal-1", "fear", 1500],
+      ["command-meal-2", "trust", 0],
       ["command-meal-2", "fear", 3000],
       ["command-clock", "fear", 2500],
       ["command-clock", "fear", 2000],

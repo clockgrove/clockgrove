@@ -4,9 +4,9 @@ import {
   decideStall,
   knownVisitorItem,
   perceiveVisitorSpeech,
+  personalAmount,
   resolveVisitorTarget,
   type StallAction,
-  shopAmount,
   shopPrice,
   shopStockTag,
   stallTerms,
@@ -175,7 +175,12 @@ export const shopsFamily: VisitorFamily<"shops"> = {
       if (!resident) continue;
       const stock =
         "stockId" in terms ? things.find((t) => t.objectId === terms.stockId) : undefined;
-      const quote = stock && shopPrice(behavior, state, stock.objectId);
+      const quote = stock && shopPrice(behavior, state, stock.objectId, personaId);
+      const amount =
+        "stockId" in terms
+          ? quote?.unitPrice
+          : personalAmount(behavior, state, terms, personaId).amount;
+      if (amount === undefined) continue;
       const kind =
         usableResource(state, stock?.entity)?.kind ??
         ("receiveId" in terms
@@ -209,7 +214,7 @@ export const shopsFamily: VisitorFamily<"shops"> = {
             };
             says = `buy one ${kind} from ${resident.name}`;
           } else {
-            const base = { offerId: terms.id, purseId, unitPrice: shopAmount(state, terms) };
+            const base = { offerId: terms.id, purseId, unitPrice: amount };
             if (terms.purpose === "rent") {
               action = { ...base, kind: "shop-rent" };
               says = `pay ${resident.name} for ${terms.name}`;

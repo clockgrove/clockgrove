@@ -306,10 +306,7 @@ it("uses directed testimony trust for destinations after Personality and replays
       const scope = { worldId: fixture.state.worldId, timelineId: fixture.state.timelineId };
       const policy = {
         ...DEFAULT_RELATIONSHIP_POLICY,
-        evidence: {
-          ...DEFAULT_RELATIONSHIP_POLICY.evidence,
-          presence: { ...DEFAULT_RELATIONSHIP_POLICY.evidence.presence, trust },
-        },
+        strangerTrust: trust - DEFAULT_RELATIONSHIP_POLICY.evidence.presence.trust,
       };
       const edge = reviseRelationship(
         [],

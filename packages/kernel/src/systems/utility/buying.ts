@@ -51,7 +51,7 @@ export function offersHere(
       !visible(stock)
     )
       continue;
-    const quote = shopPrice(policy, state, stockId);
+    const quote = shopPrice(policy, state, stockId, actor.objectId);
     if (!quote?.available) continue;
     const tills = tillId ? [tillId] : [];
     if (!tillId) {

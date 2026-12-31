@@ -189,7 +189,7 @@ describe("actors form attributed, asymmetric relationships from their own experi
     const harmed = trust.find((entry) => entry.eventId === TRUST_REVISION_22) as Rec;
     expect([harmed.revision, harmed.magnitude, harmed.previousRevisionId]).toEqual([
       22,
-      0,
+      4600,
       TRUST_REVISION_21,
     ]);
     expect([harmed.cause, harmed.evidence, harmed.simulationTime]).toEqual([
@@ -201,7 +201,7 @@ describe("actors form attributed, asymmetric relationships from their own experi
     const before = trust.find((entry) => entry.eventId === TRUST_REVISION_21) as Rec;
     expect([before.revision, before.magnitude, before.evidence.kind]).toEqual([
       21,
-      2100,
+      7100,
       "presence",
     ]);
     expect(of(KEEPER_FEAR)[0]).toMatchObject({
@@ -250,7 +250,7 @@ describe("actors form attributed, asymmetric relationships from their own experi
 
     for (const [type, before, after] of [
       ["familiarity", 10000, 9750],
-      ["trust", 2100, 2000],
+      ["trust", 7100, 7000],
     ] as const) {
       const relationshipId = relationshipIdOf(
         scope.worldId,
