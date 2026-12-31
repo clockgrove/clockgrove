@@ -2,7 +2,7 @@ import { Socket } from "node:net";
 import type { PostgreSqlClient } from "@clockgrove/persistence";
 import { Client } from "pg";
 import { observeBudgets } from "./engine-telemetry.js";
-import { playWait } from "./play-metrics.js";
+import { playConnection, playWait } from "./play-metrics.js";
 
 /** One operation owns one connection, including all authorization and transaction SQL. */
 export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
@@ -88,7 +88,8 @@ export class HyperdrivePostgreSqlClient implements PostgreSqlClient {
     if (this.closed) throw new Error("PostgreSQL operation client is closed");
     this.assertConnectionHealthy();
     try {
-      this.connection ??= playWait("connections", () => this.client.connect()).catch(
+      playConnection(this);
+      this.connection ??= playWait("databaseMs", () => this.client.connect()).catch(
         (error: unknown) => {
           this.connectionFailed = true;
           // The server's own refusal keeps its SQLSTATE (53300 too many connections, 28000 login

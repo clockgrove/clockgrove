@@ -14,7 +14,18 @@ function counters() {
 }
 
 type Counters = ReturnType<typeof counters>;
-const current = new AsyncLocalStorage<Counters & { tool?: string }>();
+const current = new AsyncLocalStorage<(Counters & { tool?: string }) | undefined>();
+
+/** Queues can invoke a callback from another call, even when this entry is unmeasured. */
+export function capturePlayMetrics() {
+  const call = current.getStore();
+  return <R>(work: () => R) => current.run(call, work);
+}
+
+export function bindPlayMetrics<A extends unknown[], R>(work: (...args: A) => R) {
+  const run = capturePlayMetrics();
+  return (...args: A) => run(() => work(...args));
+}
 
 /** Start before admission so that its database work is included once the SDK call is known. */
 export async function withPlayMetrics(work: () => Promise<Response>): Promise<Response> {
@@ -41,19 +52,34 @@ export function placeLoaded(): void {
   if (call) call.placeLoaded = true;
 }
 
+// A journal writer can stay open across acts. Count it once for each call that uses it.
+const connections = new WeakMap<Counters, WeakSet<object>>();
+
+export function playConnection(client: object): void {
+  const call = current.getStore();
+  if (!call) return;
+  let seen = connections.get(call);
+  if (!seen) {
+    seen = new WeakSet();
+    connections.set(call, seen);
+  }
+  if (seen.has(client)) return;
+  seen.add(client);
+  call.connections++;
+}
+
 export async function playWait<T>(
-  kind: "connections" | "statements" | "modelMs" | "retryMs" | "placeMs",
+  kind: "databaseMs" | "statements" | "modelMs" | "retryMs" | "placeMs",
   work: () => Promise<T>,
 ): Promise<T> {
   const call = current.getStore();
   if (!call) return work();
   const start = now();
-  const database = kind === "connections" || kind === "statements";
-  if (database) call[kind]++;
+  if (kind === "statements") call.statements++;
   try {
     return await work();
   } finally {
-    call[database ? "databaseMs" : kind] += now() - start;
+    call[kind === "statements" ? "databaseMs" : kind] += now() - start;
   }
 }
 

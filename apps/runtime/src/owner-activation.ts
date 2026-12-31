@@ -6,6 +6,7 @@ import {
 import type { PostgreSqlClient } from "@clockgrove/persistence";
 import { now } from "./clock.js";
 import type { OwnerMailboxEntry } from "./mailbox.js";
+import { capturePlayMetrics } from "./play-metrics.js";
 import type { RuntimeScope } from "./types.js";
 
 /** The bounds of one alarm or catch-up activation's due-work batch (Wave 3 §19). */
@@ -37,6 +38,9 @@ export const OWNER_ACTIVATION_BUDGET: OwnerActivationBudget = Object.freeze({
  * or written to measure them.
  */
 export class OwnerActivation implements RuntimeMetrics {
+  // A lingering journal writer can serve later batches from the first act's context.
+  private readonly run = capturePlayMetrics();
+
   /** World-command transactions that ran to a result, and the autonomous ones (advances) among them. */
   commands = 0;
   advances = 0;
@@ -76,7 +80,7 @@ export class OwnerActivation implements RuntimeMetrics {
           this.transactions += 1;
         } else if (/^\s*(COMMIT|END|ABORT|ROLLBACK)\s*(;\s*)?$/iu.test(text)) open = false;
         else if (!open) this.transactions += 1;
-        return client.query(text, values);
+        return this.run(() => client.query(text, values));
       },
     };
   }

@@ -272,7 +272,12 @@ import type { PersonalDetailsPort } from "./personal-details.js";
 import { personalDetailsDecider } from "./personal-details-decider.js";
 import { deliverPlaceMessages, readPlaceMessages } from "./place-messages.js";
 import { admissionChecks, withPlayCalls } from "./play-caller.js";
-import { includeOwnerMetrics, measuredOwner, measuringPlay } from "./play-metrics.js";
+import {
+  capturePlayMetrics,
+  includeOwnerMetrics,
+  measuredOwner,
+  measuringPlay,
+} from "./play-metrics.js";
 import {
   carriesAsset,
   findersNotice,
@@ -5827,10 +5832,13 @@ export async function hintPerceivers(
  * In-flight activation hint passes per world timeline in this isolate, with the event types still
  * to hint. An entry older than one pass deadline is stale and never blocks a hint.
  */
-const activationHints = new Map<
-  string,
-  { types: Set<string>; passStartedAt: number; wake?: () => void }
->();
+interface ActivationHints {
+  types: Set<string>;
+  passStartedAt: number;
+  wake?: () => void;
+  run: ReturnType<typeof capturePlayMetrics>;
+}
+const activationHints = new Map<string, ActivationHints>();
 /**
  * How long a hint's connection waits for the next commit. Decision (issue 1968): 1 s, as a place's
  * write connection does, so a busy place does not sign in to the database at every batch.
@@ -5860,11 +5868,14 @@ export function activationHintNotifier(
       const key = JSON.stringify([first.tenantId, first.worldId, first.timelineId]);
       const running = activationHints.get(key);
       if (running !== undefined && now() - running.passStartedAt < HINT_PASS_DEADLINE_MS) {
+        // The first commit in each coalesced pass owns the work, even on a lingering connection.
+        if (!running.types.size) running.run = capturePlayMetrics();
         for (const type of types) running.types.add(type);
         running.wake?.();
         return;
       }
-      const entry: { types: Set<string>; passStartedAt: number; wake?: () => void } = {
+      const entry: ActivationHints = {
+        run: capturePlayMetrics(),
         types: new Set(types),
         passStartedAt: now(),
       };
@@ -5919,7 +5930,7 @@ export function activationHintNotifier(
                   env.HYPERDRIVE?.connectionString ?? "",
                   async (client) => {
                     for (;;) {
-                      await pass(client, eventTypes);
+                      await entry.run(() => pass(client, eventTypes));
                       clearTimeout(timer);
                       if (!pending()) await nextHint(entry);
                       if (!pending()) return;

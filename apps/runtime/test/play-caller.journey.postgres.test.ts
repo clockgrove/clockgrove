@@ -47,7 +47,8 @@ it("checks the caller once on each play call", async ({ onTestFinished }) => {
       const { token: original } = await guest("play_join", { name: "Rue" });
       const sql = (query: string) => adminSql(source.environment, query);
       const measure = async (ask: typeof guest, token: string, isGuest: boolean) => {
-        for (const tool of ["play_look", "play_act", "play_games"]) {
+        // Act immediately after joining so the journal and activation hints can reuse connections.
+        for (const tool of ["play_act", "play_look", "play_games"]) {
           await sql("UPDATE clockgrove.world_mcp_budgets SET calls=0");
           trips.length = logs.length = 0;
           const value = await ask(tool, {

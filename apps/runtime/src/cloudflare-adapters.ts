@@ -310,7 +310,7 @@ import { measuresOwners, moveTo, OwnerSeat } from "./owner-seat.js";
 import * as owners from "./owners.js";
 import { placeAnswerFailure } from "./place-messages.js";
 import { PlacePacer } from "./place-pace.js";
-import { measuredOwner } from "./play-metrics.js";
+import { bindPlayMetrics, measuredOwner } from "./play-metrics.js";
 import { POLICY_SHADOW_MODEL, policyShadowDecider, shadowPolicyWake } from "./policy-shadow.js";
 import { evaluatePolicyWake } from "./policy-wakes.js";
 import { seedProvisioningBirth } from "./provisioning-birth.js";
@@ -2462,7 +2462,7 @@ export class SpaceDO extends OwnerAdapter {
     const trace = currentTrace() ?? { traceId: freshTraceId() };
     return this.mailbox.admit(
       request,
-      async (entry, lane) => {
+      bindPlayMetrics(async (entry, lane) => {
         const activation = new OwnerActivation(this.metrics, scope);
         this.activation = activation;
         const release = () => {
@@ -2500,7 +2500,7 @@ export class SpaceDO extends OwnerAdapter {
           if (this.activation === activation) this.activation = undefined;
           activation.settle(entry);
         }
-      },
+      }),
       batched,
     );
   }
@@ -2591,7 +2591,7 @@ export class SpaceDO extends OwnerAdapter {
   }
   /** Each hint only schedules its work; one failing never skips the other. */
   private committed(input?: WorldCommandInput): JournalPostCommitNotifier {
-    return {
+    const notifier: JournalPostCommitNotifier = {
       notify: async (result, unshown, timelineKind, newlyCommitted, startingThings) => {
         // Only a visitor action ends an idle interval. A clock advance or other command a
         // person's principal submits is not the persona acting in the room.
@@ -2640,6 +2640,8 @@ export class SpaceDO extends OwnerAdapter {
         }
       },
     };
+    // The journal can answer this act on a writer started by a different call.
+    return { notify: bindPlayMetrics(notifier.notify) };
   }
 
   #consolidating: Promise<void> | undefined;
