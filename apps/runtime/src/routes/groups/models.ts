@@ -63,8 +63,8 @@ export const modelsRoutes: RouteGroup<"models"> = {
                 right.access,
               );
               if (
-                !entry.grants.includes("runtime:private-world-entry") ||
-                entry.grants.includes("runtime:world-command")
+                !entry.grants.some((grant) => grant === "runtime:private-world-entry") ||
+                entry.grants.some((grant) => grant === "runtime:world-command")
               )
                 throw error;
               return entry;

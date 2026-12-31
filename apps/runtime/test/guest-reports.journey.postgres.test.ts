@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 9
+// test-seconds: 16
 // test-claim: Owners see usage once for admitted private guest entries and listings, even with oversized words or cross-world retries, and none for rate refusals.
 // test-reason: Exercises MCP admission, guest grants, PostgreSQL uniqueness and the owner HTTP reader together.
 import { expect, it } from "vitest";
@@ -38,6 +38,11 @@ it("counts admitted private guest reports once across entry retries", async ({
       },
     ],
   });
+  const closed = report();
+  expect(await play.join({ report: closed })).toMatchObject({
+    ok: false,
+    code: "guests-not-shared",
+  });
   const first = report();
   const start = await play.start({ key: "mine", report: first });
   expect(start).toMatchObject({ ok: false, code: "token-needed" });
@@ -72,6 +77,7 @@ it("counts admitted private guest reports once across entry retries", async ({
         },
         { ...refused, operation: "play_join", outcome: "refused" },
         { ...first, operation: "play_start", outcome: "refused" },
+        { ...closed, operation: "play_join", outcome: "refused", code: "guests-not-shared" },
       ],
     },
   });

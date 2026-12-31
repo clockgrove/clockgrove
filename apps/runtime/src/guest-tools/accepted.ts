@@ -2,7 +2,11 @@ import { type Fields, message } from "./schema.js";
 
 /** A refusal shared play answers as the tool's error: the status, code and the world's own reason. */
 export class SharedRefusal extends Error {
-  constructor(readonly body: Fields) {
+  constructor(
+    readonly body: Fields,
+    /** An issued credential for reporting only. Never include it in the public refusal. */
+    readonly reportToken?: string,
+  ) {
     super("shared play refused");
   }
 }
