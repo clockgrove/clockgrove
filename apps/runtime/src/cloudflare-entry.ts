@@ -5092,7 +5092,8 @@ export default {
       request.method !== "OPTIONS" &&
       !request.headers.has("authorization");
     // A world with no guests (no visitor policy) still refuses guest shared play plainly.
-    const guestGames = games !== undefined && Boolean((env as GuestEnvironment).GUEST_DEFINITION);
+    const guestGames =
+      games && (env as GuestEnvironment).GUEST_DEFINITION ? internalGuests(env) : undefined;
     // Defer the guest budget to the object that verifies the credential.
     if (isVisitorRoute(url.pathname)) {
       return (async () => {
@@ -5130,7 +5131,7 @@ export default {
           }
           if (!guestMcp) return today(request);
           const program = request.headers.get(PROGRAM_HEADER);
-          if (!guestGames || games === undefined) {
+          if (!guestGames) {
             // Admitted first, as every request is, and charged once: only a play_* call is
             // answered here, with the world's refusal; anything else is handed back unchanged to
             // today's path and its challenge.
@@ -5152,7 +5153,7 @@ export default {
           const admitted = await admitGuestRequest(request, env, verifyCaller(env), program);
           if (admitted instanceof Response) return admitted;
           const guest = await handleGuestMcpRequest(admitted, {
-            games: internalGuests(env),
+            games: guestGames,
             // Shared play's runtime calls, admitted above with the rest of the exchange; each
             // shared call is charged to the guest's own MCP budgets too.
             runtime: (inner) => runtimeFetch(inner, env),
