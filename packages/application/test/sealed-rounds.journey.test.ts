@@ -5,6 +5,7 @@
 import { withoutSealed } from "@clockgrove/domain";
 import { gamesView } from "@clockgrove/kernel";
 import { expect, it } from "vitest";
+import { livingRefusalCodes } from "../../client/src/index.js";
 import { swingTest } from "../../simulator/test/fixtures/skill-test.js";
 import { buildVisitorWorldSource } from "../../simulator/test/fixtures/visitor-world.js";
 import { editVisitorPolicy } from "../../simulator/test/fixtures/winnability.js";
@@ -124,6 +125,10 @@ it("tells nobody a planted order until its round settles, and then its player al
   const refused = await act("bo", { kind: "game-withdraw", round: 1 });
   const direct = await world.act("bo", "visitor.mobility", take(HAMMER).payload, clock);
   expect(refused.code).toBe("nothing-given");
+  expect(livingRefusalCodes).toContain(refused.code);
+  expect(refused.append.projectionDelta).toMatchObject({
+    refusal: { code: "nothing-given", rule: "Submission for this round" },
+  });
   expect(direct.code).toBe("sealed-round");
   const bos = await give("bo", []);
   const seen = (value: unknown) =>

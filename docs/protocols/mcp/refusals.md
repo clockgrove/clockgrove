@@ -176,6 +176,7 @@ the original request and key. Never repeat completed steps with fresh keys.
 | `not-together` | No joint lift underway | Check who is lifting |
 | `not-vessel` | Target cannot serve as a vessel | Choose a suitable vessel |
 | `not-yours` | You lack control over this target | Use your own property or offer |
+| `nothing-given` | You have nothing to withdraw this round | Submit your orders or choice for the open round |
 | `nothing-rouses` | No wake event available | Specify how long to wait |
 | `nothing-to-bar` | No opening to brace | Select a door or openable container |
 | `nothing-to-learn` | No available lesson | Seek another source of knowledge |

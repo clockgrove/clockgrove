@@ -555,6 +555,9 @@ at `POST /v1/runtime/visitors/preview` without advancing time. For a skill test,
 
 Both `confirm` and `refused` include `refusal.code` and `refusal.reason`.
 The SDK returns `failed` with a `refused` code when it cannot obtain a decision.
+A 403 without a string `error`, including an empty or HTML response, gives
+`failed` with `refused: "invalid_answer"`. An unfamiliar error code on a 403
+still gives `refused` with `unknownCode: true` and a null reason when none was sent.
 A preview gives no confirmation ticket. Submission checks the action again.
 
 ### Change the viewed space

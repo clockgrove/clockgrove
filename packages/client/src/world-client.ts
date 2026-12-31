@@ -1325,9 +1325,10 @@ export class WorldClient {
       this.measureOutcome(answer.status, result?.status === "accepted");
       if (result) return result;
       if (answer.status === 403 || answer.refused === "world_mode_refused") {
+        const body = answer.body as { error?: unknown; reason?: unknown } | undefined;
         const refusal = tryDecode(decodeVisitorRefusal, {
-          code: answer.refused,
-          reason: (answer.body as { reason?: unknown } | undefined)?.reason,
+          code: body?.error,
+          reason: body?.reason,
         });
         if (refusal) return { status: "refused", refusal };
       }

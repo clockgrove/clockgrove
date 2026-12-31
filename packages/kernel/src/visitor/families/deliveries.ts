@@ -177,7 +177,7 @@ function here({ state, spaceId }: Exchange, who: Holder) {
   if (who.kind === "persona")
     return visitorsOf(state)
       .using(who.personaId)
-      .some((body) => body.spaceId === spaceId);
+      .some((body) => body.spaceId === spaceId && body.needs?.diedBy === undefined);
   const body = findEntity(state.entities, who.objectId);
   return isCharacter(body) && body.spaceId === spaceId && body.movement?.status !== "active";
 }
@@ -306,7 +306,9 @@ function decideAs(ctx: Exchange, action: DeliveryAction, id: string, by: Holder)
   const fact = { by, action: kind, deliveryId, ...audience };
   if (kind !== "delivery-accept") return accepted(fact, next);
   const d = deliveries.find((one) => one.deliveryId === deliveryId)!;
-  if (!here(ctx, d.debtor) || !here(ctx, d.creditor) || !usable(ctx, d)) return denied;
+  if (!here(ctx, d.debtor) || !here(ctx, d.creditor))
+    return { ...denied, reason: "Both parties must be alive and here to agree to a delivery." };
+  if (!usable(ctx, d)) return denied;
   if (!d.inReturn) return accepted(fact, next);
   const paid = payment(ctx, d, d.inReturn);
   if (!paid?.ok) return denied;

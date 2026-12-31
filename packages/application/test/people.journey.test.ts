@@ -569,7 +569,10 @@ it("plays the recorded teaching on the living path: one act teaches a visitor an
   const world = await living(knowing({ knowHow: [LOCKS, GLASS] }));
   await world.join("ana");
   const pick = { toolId: "beacon.hammer", targetId: "beacon.desk", use: "open" };
-  expect(await world.act("ana", "visitor.use", pick)).toMatchObject({ code: "know-how" });
+  expect(await world.act("ana", "visitor.use", pick)).toMatchObject({
+    code: "know-how",
+    append: { projectionDelta: { refusal: { code: "know-how", rule: "Required know-how" } } },
+  });
   const read = await world.play(play.read);
   expect(read).toMatchObject({ learned: ["simple-locks"] });
   expect(read.told.map((e) => e.payload)).toEqual([

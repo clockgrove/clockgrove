@@ -2,6 +2,7 @@
 // test-seconds: 1
 // test-claim: Players and residents, in any pairing, trade any whole thing or amount they hold as one
 //   conserved event or not at all, and an offer ends by the world's time or once its goods are gone.
+//   Players need a living body here to agree to deliveries in either role.
 //   Residents propose deliveries, answer by policy, keep promised stock back and give it in the room.
 //   Both residents learn of lapsed offers. Trade and division count committed hands as pickup does.
 
@@ -924,6 +925,105 @@ it("asks for carried goods in a market without plots", async () => {
     code: "short",
     reason: "You need to carry something that holds those goods.",
   });
+});
+
+function deliveryBody(personaId: string, worldMembershipId = personaId) {
+  return {
+    personaId,
+    principalId: personaId,
+    worldMembershipId,
+    spaceId: body.spaceId,
+    placedBy: "joined",
+    turn: 1,
+    discoveries: [],
+    crossings: [],
+  };
+}
+
+function fallen(personaId: string) {
+  return {
+    ...deliveryBody(personaId),
+    needs: {
+      hunger: 0,
+      thirst: 0,
+      wetness: 0,
+      health: 0,
+      hungerRemainder: 0n,
+      thirstRemainder: 0n,
+      wetnessRemainder: 0n,
+      healthRemainder: 0n,
+      integratedAt: 0n,
+      worn: [],
+      diedBy: "injury",
+    },
+  };
+}
+
+const deliveryOffer = (role: "debtor" | "creditor", other: Holder) =>
+  ({
+    kind: "delivery-offer",
+    role,
+    other,
+    promised: { kind: "log", quantity: 4 },
+    deadline: "1000000",
+    inReturn: { kind: "coin", quantity: 3 },
+  }) as const;
+const acceptDeal = { kind: "delivery-accept", deliveryId: "deal" } as const;
+
+it.each(["debtor", "creditor"] as const)(
+  "refuses delivery acceptance after the proposing %s dies",
+  async (role) => {
+    const proposer = player("a"),
+      other = player("b");
+    const [debtor, creditor] = role === "debtor" ? [proposer, other] : [other, proposer];
+    const room = await roomOf(debtor, creditor);
+    const ctx = { policy, spaceId: body.spaceId };
+    const state = having(room.state, [], { visitors: [deliveryBody("a"), deliveryBody("b")] });
+    const offer = decideDelivery(
+      { ...ctx, state, by: proposer },
+      deliveryOffer(role, other),
+      "deal",
+    );
+    if (!offer.ok) throw Error(offer.reason);
+    const after = having(offer.state, [], {
+      visitors: [
+        fallen("a"),
+        { ...deliveryBody("a", "second"), spaceId: "elsewhere" },
+        deliveryBody("b"),
+      ],
+    });
+    const before = structuredClone(after);
+    expect(decideDelivery({ ...ctx, state: after, by: other }, acceptDeal, "answer")).toEqual({
+      ok: false,
+      code: "unavailable",
+      reason: "Both parties must be alive and here to agree to a delivery.",
+    });
+    expect(after).toEqual(before);
+    expect(after.deliveries?.[0]?.acceptedAt).toBeUndefined();
+    expect(inHand(after, debtor)).toEqual(["20 log", "drum"]);
+    expect(inHand(after, creditor)).toEqual(["12 coin", "hat"]);
+  },
+);
+
+it("lets returned players make and accept a delivery with new bodies", async () => {
+  const debtor = player("a"),
+    creditor = player("b");
+  const room = await roomOf(debtor, creditor);
+  const state = having(room.state, [], {
+    visitors: [fallen("a"), deliveryBody("a", "second"), fallen("b"), deliveryBody("b", "second")],
+  });
+  const ctx = { policy, spaceId: body.spaceId };
+  const offer = decideDelivery(
+    { ...ctx, state, by: debtor },
+    deliveryOffer("debtor", creditor),
+    "deal",
+  );
+  if (!offer.ok) throw Error(offer.reason);
+  const paid = decideDelivery({ ...ctx, state: offer.state, by: creditor }, acceptDeal, "answer");
+  if (!paid.ok) throw Error(paid.reason);
+  expect(paid.state.deliveries).toMatchObject([{ debtor, creditor, remaining: 4, acceptedAt: 0n }]);
+  expect(inHand(paid.state, debtor)).toEqual(["20 log", "3 coin", "drum"]);
+  expect(inHand(paid.state, creditor)).toEqual(["9 coin", "hat"]);
 });
 
 it("takes just the promised return at agreement in a crew or between players", async () => {

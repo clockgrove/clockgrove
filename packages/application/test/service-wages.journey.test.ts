@@ -208,6 +208,13 @@ it("pays per watering of the named crop and replays the pour with its wage", asy
   expect(
     (await world.act("ada", "visitor.commons", { action: { kind: "plot-claim", plotId } })).refusal,
   ).toBeUndefined();
+  await world.join("bo");
+  const claim = await world.act("bo", "visitor.commons", {
+    action: { kind: "plot-claim", plotId },
+  });
+  expect(claim.append.projectionDelta).toMatchObject({
+    refusal: { code: "held", rule: "Unclaimed plot" },
+  });
   expect((await water(11)).refusal).toMatchObject({
     code: "short",
     reason:

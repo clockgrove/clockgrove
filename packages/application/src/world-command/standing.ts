@@ -202,8 +202,10 @@ export function withStanding(
         return { ended: "You were busy doing something else." };
       return job;
     };
+    const stopped = instruction.kind === "follow" ? step.stoppedFollowers?.get(key) : undefined;
     const response =
       endings.get(cause) ??
+      (stopped !== undefined ? { ended: stopped } : undefined) ??
       (mark
         ? { ended: mark.text }
         : !locked.physicalBranch && after.state.games?.over !== undefined

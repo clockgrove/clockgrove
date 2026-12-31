@@ -22,6 +22,7 @@ import {
 } from "@clockgrove/kernel";
 import { heldBy, refused, type VisitorAct } from "./act.js";
 import { frameOf, installedMap, movePossessions, refusedMovement } from "./mobility.js";
+import { unmetNeed } from "./needs.js";
 
 type Move = Extract<VisitorTransition, { kind: "moved" }>;
 type Companion = NonNullable<PlaceCargo["companions"]>[number];
@@ -153,6 +154,7 @@ export function travellingParty(
   const seen = new Set([visitorKey(body)]);
   const queue = [...required, ...followers(body)];
   const companions: Companion[] = [];
+  const stopped = new Map<string, string>();
   for (const other of queue) {
     const key = visitorKey(other);
     if (seen.has(key)) continue;
@@ -164,6 +166,17 @@ export function travellingParty(
       if (joint) return { blocked: true } as const;
       continue;
     }
+    if (!joint) {
+      const { principalId, worldMembershipId, personaId } = other;
+      const reason = unmetNeed(
+        { ...act, principalId, worldMembershipId, personaId },
+        { kind: "moved", spaceId: moved.spaceId },
+      );
+      if (reason !== undefined) {
+        stopped.set(key, reason);
+        continue;
+      }
+    }
     companions.push(next);
     queue.push(...followers(other));
     for (const id of baggage) along.add(id);
@@ -171,5 +184,5 @@ export function travellingParty(
   const jointPersonas = lift?.bearers.flatMap((one) =>
     one.kind === "persona" ? [one.personaId] : [],
   );
-  return { companions, along: [...along], laden, jointPersonas } as const;
+  return { companions, stopped, along: [...along], laden, jointPersonas } as const;
 }

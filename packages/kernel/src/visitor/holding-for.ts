@@ -116,8 +116,15 @@ export function decideHoldFor(
       case "unavailable":
         return { ...move, reason: move.reason + " Choose something you carry alone." };
       case "policy-denied":
-      case "anchored":
-        return { ...move, reason: move.reason + " Choose something you may hand over here." };
+      case "anchored": {
+        const advice = " Choose something you may hand over here.";
+        return {
+          ...move,
+          reason: move.reason + advice,
+          ...("playerReason" in move &&
+            move.playerReason && { playerReason: move.playerReason + advice }),
+        };
+      }
       default:
         return move;
     }

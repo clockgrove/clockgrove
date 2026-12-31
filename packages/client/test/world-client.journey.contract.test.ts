@@ -175,6 +175,48 @@ it("a personal-details answer carries its tickets, and Say and Talk resend the s
   ).toEqual([null, "correct.ticket"]);
 });
 
+it("distinguishes proxy pages from a newer preview refusal without a reason", async () => {
+  let body = "";
+  const server = createServer((request, response) => {
+    if (request.url === "/v1/runtime/visitors/context") {
+      response.end(
+        JSON.stringify({
+          version: 1,
+          ...scope,
+          worldMembershipId: "membership-1",
+          personaId: "persona-1",
+          partitionRevision: "3",
+          routingEpoch: "1",
+          authorityEpoch: "1",
+        }),
+      );
+      return;
+    }
+    response.writeHead(403, {
+      "content-type": body.startsWith("{") ? "application/json" : "text/html",
+    });
+    response.end(body);
+  });
+  await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("missing port");
+    const client = new WorldClient(`http://127.0.0.1:${address.port}`);
+    const preview = () =>
+      client.previewVisitor({ scope, credential: observer }, { kind: "move", exit: "north" });
+    expect(await preview()).toEqual({ status: "failed", refused: "invalid_answer" });
+    body = "<html>Forbidden</html>";
+    expect(await preview()).toEqual({ status: "failed", refused: "invalid_answer" });
+    body = JSON.stringify({ error: "newer-than-client" });
+    expect(await preview()).toEqual({
+      status: "refused",
+      refusal: { code: "newer-than-client", unknownCode: true, reason: null },
+    });
+  } finally {
+    server.close();
+  }
+});
+
 it("keeps a newer refusal with its reason on visitor and living answers", async () => {
   const refusal = { code: "newer-than-client", reason: "Wait until the tide turns." };
   const { client } = world(

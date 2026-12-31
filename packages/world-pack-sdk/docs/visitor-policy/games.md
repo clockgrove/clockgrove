@@ -103,7 +103,10 @@ An optional `games` list declares up to 16 [games](../../../domain/docs/games.md
   usable. The build checks physical needs again after fact proposals.
   Asking a character to take or drop a thing needs what the asker's own act would. Everyone who
   raises a thing together needs its `pickup`, and whoever lets go its `drop`. Raising it together
-  counts as a friend's help. Eating or drinking from a thing is `use: "consume"`. Dividing, joining,
+  counts as a friend's help. Each playing bearer, including a character, must meet the
+  destination's `moved` requirements or the whole lift stays put. A follower who fails a
+  requirement when crossing places stays behind and receives the refusal privately.
+  Eating or drinking from a thing is `use: "consume"`. Dividing, joining,
   giving or making from an amount needs the `pickup` of each source, and making its `consume` too.
   Declare a matching discovery, standing sound for listening, or light for lighting and
   extinguishing. The pack checks targets and tools before play.
