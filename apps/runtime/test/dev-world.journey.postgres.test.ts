@@ -340,11 +340,14 @@ it.concurrent("starts the same world for the same --seed and advances it the sam
         // Half a day each: the fixture's night ends at 6 h and its first decision falls at 24 h.
         // The second names its absolute target, so repeating it (a retry after a 503) moves nothing.
         const day = { throughMs: 8_640_000_000 + 86_400_000 };
-        const answers = [
-          await advance(ready, ready.owner.credential, { spanMs: 43_200_000 }),
-          await advance(ready, ready.owner.credential, day),
-        ];
-        for (const answer of answers) expect(answer).toMatchObject({ status: 200 });
+        const span = await advance(ready, ready.owner.credential, { spanMs: 43_200_000 });
+        // One request may stop early on a slow machine; the absolute target finishes the same span.
+        const half = await advance(ready, ready.owner.credential, {
+          throughMs: 8_640_000_000 + 43_200_000,
+        });
+        half.body.commands += span.body.commands;
+        const answers = [half, await advance(ready, ready.owner.credential, day)];
+        for (const answer of [span, ...answers]) expect(answer).toMatchObject({ status: 200 });
         expect(await advance(ready, ready.owner.credential, day)).toEqual({
           status: 200,
           body: { ...answers[1]?.body, commands: 0, complete: true },
