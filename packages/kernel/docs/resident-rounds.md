@@ -44,7 +44,8 @@ moves them. Picking one up and dropping it in the same room counts.
 A player can enlist a resident to lift a shared load again. Only raising it clears protection.
 
 The mobility journal records which learners saw a voluntary player drop in
-full. The resident carries the site and, after a second sighting, the time
+full and the threshold for each learner. The resident carries the site,
+the sighting count and, when the count reaches the threshold, the time
 the round became habitual. One interval later the ordinary scheduler takes
 over. An inspection needs sight and light. Witnesses can see the resident
 indicate a regular drop site, a failed pickup, a missing trade, a thing set

@@ -374,8 +374,8 @@ it("judges a close call in basis points of the best score, whatever the actor's 
 
 it("refuses routine array accessors without invoking them and requires enumerable own entries", async () => {
   const { utility, wellbeing } = (await utilityWorld(SNACK_SPEC)).template.pack.pack.policy;
-  const routines = ["groom", "investigate", "leave-den", "play", "rest", "return-den"].map(
-    (kind) => ({ kind, weight: 1000, durationMs: 60000n }),
+  const routines = ["groom", "investigate", "leave-den", "play", "relax", "return-den"].map(
+    (kind) => ({ kind, words: kind, where: "here", weight: 1000, durationMs: 60000n }),
   );
   const repertoire = {
     schemaVersion: 1,

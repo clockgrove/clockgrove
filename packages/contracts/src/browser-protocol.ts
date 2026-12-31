@@ -903,30 +903,9 @@ export function decodePublicAmount(
 export interface SelectionShelter {
   readonly rainProtection: number;
 }
-const SELECTION_ACTIONS = [
-  "stay",
-  "seek-food",
-  "seek-shelter",
-  "seek-water",
-  "rest",
-  "groom",
-  "play",
-  "investigate",
-  "leave-den",
-  "return-den",
-  "look-for",
-  "take-thing",
-  "put-thing",
-  "clear-plot",
-  "draw-water",
-  "harvest-plot",
-  "plant-plot",
-  "store-food",
-  "trade",
-  "water-plot",
-] as const;
 export interface SelectionAction {
-  readonly kind: (typeof SELECTION_ACTIONS)[number];
+  readonly kind: string;
+  readonly words?: string;
   readonly targetObjectId: ObjectId | null;
 }
 export interface SelectionPhysical extends SelectionValues {
@@ -1549,8 +1528,7 @@ function decodePublicResourceCause(value: unknown, path: string): PublicResource
   };
 }
 
-const POLICY_WHY_OUTCOMES = [...SELECTION_ACTIONS, "abstained", "invalidated"] as const;
-type PolicyWhyOutcome = (typeof POLICY_WHY_OUTCOMES)[number];
+type PolicyWhyOutcome = string;
 export interface RecordedCounterfactualWhy {
   readonly previewTimelineId: TimelineId;
   readonly evaluator: "bounded-compiled-policy" | "clockgrove.routine-utility";
@@ -1596,7 +1574,7 @@ export function decodeCounterfactualWhy(value: unknown): RecordedCounterfactualW
       throw new ContractDecodeError(path, "expected recorded result hash");
     return {
       label: literal(row.label, [label], path),
-      outcome: literal(row.outcome, POLICY_WHY_OUTCOMES, path),
+      outcome: string(row.outcome, path),
       resultHash,
     };
   }
@@ -1965,11 +1943,10 @@ function decodePublicCausalEntry(value: unknown): PublicCausalEntry {
 }
 export function decodeSelectionAction(value: unknown, path: string): SelectionAction {
   const a = record(value, path);
-  exactKeys(a, ["kind", "targetObjectId"], [], path);
-  const kind = SELECTION_ACTIONS.find((known) => known === a.kind);
-  if (kind === undefined) throw new ContractDecodeError(path, "unknown action kind");
+  exactKeys(a, ["kind", "targetObjectId"], ["words"], path);
   return {
-    kind,
+    kind: string(a.kind, `${path}.kind`),
+    ...(a.words === undefined ? {} : { words: string(a.words, `${path}.words`) }),
     targetObjectId: a.targetObjectId === null ? null : decodeOpaqueId(a.targetObjectId, "ObjectId"),
   };
 }
@@ -2232,7 +2209,14 @@ export function decodePublicRoutineDraft(value: unknown, draftIndex: number): Pu
   const d = record(draft.decision, "draft.decision");
   const action = (value: unknown, path: string): SelectionAction => {
     const a = record(value, path);
-    return decodeSelectionAction({ kind: a.kind, targetObjectId: a.targetObjectId ?? null }, path);
+    return decodeSelectionAction(
+      {
+        kind: a.kind,
+        ...(a.words !== undefined && { words: a.words }),
+        targetObjectId: a.targetObjectId ?? null,
+      },
+      path,
+    );
   };
   const candidates = array(d.candidates, "draft.decision.candidates", (value, path) => {
     const c = record(value, path);

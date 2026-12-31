@@ -6,7 +6,6 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
-import { ROUTINE_REPERTOIRE_KINDS } from "../../domain/src/index.js";
 import { PACK_COMMANDS } from "../../simulator/cli/commands/pack.js";
 import { type Json, sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
 import { privateLighthouseSource } from "../../simulator/test/fixtures/private-lighthouse.js";
@@ -206,7 +205,13 @@ it("checks seeded starts, resident replies and confirmed death through living co
     choiceStream: "weather",
     timingStream: "delay",
     timingJitterMs: 1n,
-    routines: ROUTINE_REPERTOIRE_KINDS.map((kind) => ({ kind, weight: 1, durationMs: 60000n })),
+    routines: ["read", "write"].map((kind) => ({
+      kind,
+      where: "here",
+      words: kind,
+      weight: 1,
+      durationMs: 60000n,
+    })),
   };
   source.resources[path] = encodeResource(behavior);
   source.manifest.policies.find((p: Json) => p.path === path).sha256 = await sha256Hex(

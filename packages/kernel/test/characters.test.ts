@@ -175,7 +175,12 @@ it("shows a walk cut short by a thing carried away only to whoever is near where
       { name: "wetness", value: 0, remainder: 0n, perInterval: 0 },
     ],
   };
-  const chasing = { kind: "investigate", targetObjectId: "bag" };
+  const chasing = {
+    kind: "inspect",
+    habit: true as const,
+    words: "Inspecting the bag",
+    targetObjectId: "bag",
+  };
   const base = await spatialFixture([
     mover("bag", [0n, 0n]),
     mover("carrier", [0n, 0n], talker),

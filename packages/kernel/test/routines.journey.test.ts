@@ -9,7 +9,6 @@ import {
   decodeWorldScenario,
   fixedPoint,
   personalitySchema,
-  ROUTINE_REPERTOIRE_KINDS,
   type WorldEntity,
 } from "@clockgrove/domain";
 import { expect, it } from "vitest";
@@ -44,6 +43,14 @@ import {
 import { movementInput, startPayload } from "./spatial.scenario.js";
 import { stateHash } from "./weather-needs.scenario.js";
 
+const habits = {
+  groom: ["here", "Grooming"],
+  investigate: ["place", "Investigating"],
+  "leave-den": ["outside", "Leaving the den"],
+  play: ["here", "Playing"],
+  relax: ["here", "Relaxing"],
+  "return-den": ["shelter", "Returning to the den"],
+} as const;
 async function household(kind?: string) {
   const world = await utilityWorld(
     WITH({
@@ -82,7 +89,9 @@ async function household(kind?: string) {
         choiceStream: "routine-choice",
         timingStream: "routine-time",
         timingJitterMs: 127n,
-        routines: ROUTINE_REPERTOIRE_KINDS.map((name) => ({
+        routines: Object.entries(habits).map(([name, [where, words]]) => ({
+          where,
+          words,
           kind: name,
           weight: name === kind ? 10000 : 1,
           durationMs: 3000n,
@@ -204,7 +213,7 @@ it("pins seeded 3060ms and 3078ms routine deadlines, preferred dens and exact co
     ["right", 3078n],
   ]);
   expect(eventsOf(first.events, "resource.consumed")).toEqual([]);
-  for (const kind of ROUTINE_REPERTOIRE_KINDS) {
+  for (const kind of Object.keys(habits)) {
     const variant = await household(kind);
     const result = run(variant, 1024, 6000n);
     const matching = result.traces.find((trace) => trace.selectedAction.kind === kind);
@@ -212,7 +221,8 @@ it("pins seeded 3060ms and 3078ms routine deadlines, preferred dens and exact co
     expect(
       decodeSelectionAction(
         {
-          ...matching!.selectedAction,
+          kind: matching!.selectedAction.kind,
+          words: matching!.selectedAction.words,
           targetObjectId: matching!.selectedAction.targetObjectId ?? null,
         },
         "routine",
@@ -237,7 +247,7 @@ it("pins seeded 3060ms and 3078ms routine deadlines, preferred dens and exact co
 });
 
 it("uses directed testimony trust for destinations after Personality and replays captured inputs", async () => {
-  for (const kind of ["return-den", "investigate", "leave-den"]) {
+  for (const kind of ["return-den", "investigate", "leave-den"] as const) {
     const original = await household(kind);
     const competitor = kind === "return-den" ? "den-a" : "place";
     for (const [trust, favourite, expected] of [
@@ -382,7 +392,12 @@ it("uses directed testimony trust for destinations after Personality and replays
       };
       const result = run(input, 1024, 1000n);
       const trace = result.traces.find((decision) => decision.objectId === "left")!;
-      expect(trace.selectedAction).toEqual({ kind, targetObjectId: expected });
+      expect(trace.selectedAction).toEqual({
+        kind,
+        habit: true,
+        words: habits[kind][1],
+        targetObjectId: expected,
+      });
       expect(trace.randomDraws.map(({ stream }) => stream)).toEqual([
         "routine-choice",
         "routine-time",
@@ -398,14 +413,19 @@ it("uses directed testimony trust for destinations after Personality and replays
       expect(replay.status).toBe("compared");
       if (replay.status === "compared") {
         expect(replay.selection).toBe("unchanged");
-        expect(replay.actual.trace.selectedAction).toEqual({ kind, targetObjectId: expected });
+        expect(replay.actual.trace.selectedAction).toEqual({
+          kind,
+          habit: true,
+          words: habits[kind][1],
+          targetObjectId: expected,
+        });
       }
     }
   }
 });
 
 it("limits routine destinations to perceived or effective known places and records sight", async () => {
-  for (const kind of ["investigate", "leave-den", "return-den"]) {
+  for (const kind of ["investigate", "leave-den", "return-den"] as const) {
     const seeded = await household(kind);
     const initial = withEntities(
       seeded,
@@ -437,13 +457,23 @@ it("limits routine destinations to perceived or effective known places and recor
     const target = hidden.state.entities.find((entity) => entity.objectId === hiddenId)!;
     const known = withMemory(hidden, target, "learned:episode:place");
     const remembered = run(known, 1024, 1n).traces[0]!;
-    expect(remembered.selectedAction).toEqual({ kind, targetObjectId: hiddenId });
+    expect(remembered.selectedAction).toEqual({
+      kind,
+      habit: true,
+      words: habits[kind][1],
+      targetObjectId: hiddenId,
+    });
     expect(
       remembered.candidates.find((candidate) => candidate.action.kind === kind)?.features,
     ).toMatchObject({ perceived: 0n, remembered: 10000n, expectation: 0n });
     expect(remembered.memoryRefs).toEqual(["learned:episode:place"]);
     const visible = run(initial, 1024, 1n).traces[0]!;
-    expect(visible.selectedAction).toEqual({ kind, targetObjectId: hiddenId });
+    expect(visible.selectedAction).toEqual({
+      kind,
+      habit: true,
+      words: habits[kind][1],
+      targetObjectId: hiddenId,
+    });
     expect(
       visible.candidates.find((candidate) => candidate.action.kind === kind)?.features.perceived,
     ).toBe(10000n);
@@ -538,8 +568,18 @@ it("retains memory evidence for unchosen alternatives that change the destinatio
   const unknown = run(fixture, 1024, 1n).traces[0]!;
   const known = withMemory(fixture, water, "learned:episode:empty-water");
   const remembered = run(known, 1024, 1n).traces[0]!;
-  expect(unknown.selectedAction).toEqual({ kind: "investigate", targetObjectId: "place" });
-  expect(remembered.selectedAction).toEqual({ kind: "investigate", targetObjectId: "place-b" });
+  expect(unknown.selectedAction).toEqual({
+    kind: "investigate",
+    words: "Investigating",
+    habit: true,
+    targetObjectId: "place",
+  });
+  expect(remembered.selectedAction).toEqual({
+    kind: "investigate",
+    words: "Investigating",
+    habit: true,
+    targetObjectId: "place-b",
+  });
   expect(remembered.randomDraws).toEqual(unknown.randomDraws);
   expect(remembered.memoryRefs).toEqual(["learned:episode:empty-water"]);
 });
@@ -624,12 +664,16 @@ async function familyWorld(distance = 3000n, rain = 0) {
     lifecycle: life.template.policies.policy.lifecycle!,
     utility: {
       ...policy.utility!,
-      familySafety: {
-        dependentStages: ["newborn"],
-        maxParentDistance: 1000n,
-        refugeObjectId: refuge.objectId,
-        rainIntensityAtLeast: 5000,
-      },
+      familySafety: [
+        {
+          kind: "return-den",
+          words: "Returning to the den",
+          dependentStages: ["newborn"],
+          maxParentDistance: 1000n,
+          refugeObjectId: refuge.objectId,
+          rainIntensityAtLeast: 5000,
+        },
+      ],
     },
   });
   const state = createWorldState({
@@ -674,8 +718,14 @@ it("reunites canonical dependents and parents at one refuge with exact replay an
   const world = await familyWorld();
   const first = run(world, 1024, 6000n);
   expect(first.traces.slice(0, 2).map((trace) => [trace.objectId, trace.selectedAction])).toEqual([
-    ["left", { kind: "return-den", targetObjectId: "den-b" }],
-    ["right", { kind: "return-den", targetObjectId: "den-b" }],
+    [
+      "left",
+      { kind: "return-den", words: "Returning to the den", habit: true, targetObjectId: "den-b" },
+    ],
+    [
+      "right",
+      { kind: "return-den", words: "Returning to the den", habit: true, targetObjectId: "den-b" },
+    ],
   ]);
   expect(locationChanges(first.events)).toContainEqual(["left", "den-b"]);
   expect(locationChanges(first.events)).toContainEqual(["right", "den-b"]);
@@ -726,7 +776,12 @@ it("reunites canonical dependents and parents at one refuge with exact replay an
   expect(
     slowArrival.traces.find((trace) => trace.objectId === "left" && trace.simulationTime === 1060n)!
       .selectedAction,
-  ).toEqual({ kind: "return-den", targetObjectId: "den-b" });
+  ).toEqual({
+    kind: "return-den",
+    words: "Returning to the den",
+    habit: true,
+    targetObjectId: "den-b",
+  });
   expect(
     slowArrival.state.entities
       .filter((entity) => entity.actor !== undefined)
@@ -797,8 +852,8 @@ it("sends exposed dependents and living parents to refuge during authored rain a
     ),
   );
   expect(run(exposed, 1024, 0n).traces.map((trace) => trace.selectedAction)).toEqual([
-    { kind: "return-den", targetObjectId: "den-b" },
-    { kind: "return-den", targetObjectId: "den-b" },
+    { kind: "return-den", words: "Returning to the den", habit: true, targetObjectId: "den-b" },
+    { kind: "return-den", words: "Returning to the den", habit: true, targetObjectId: "den-b" },
   ]);
   const protectedChild = withEntities(
     exposed,
@@ -828,7 +883,7 @@ it("sends exposed dependents and living parents to refuge during authored rain a
     schedules: exposed.schedules.filter((item) => item.payload.objectId !== "right"),
   };
   expect(run(orphan, 1024, 0n).traces.map((trace) => trace.selectedAction)).toEqual([
-    { kind: "return-den", targetObjectId: "den-b" },
+    { kind: "return-den", words: "Returning to the den", habit: true, targetObjectId: "den-b" },
   ]);
   const covered = withEntities(
     await familyWorld(),
@@ -1033,4 +1088,75 @@ it("scales a shelters belief by need so a hungry actor seeks food when dry and s
       score,
     });
   }
+});
+
+it("chooses one named pastime at a fixed place and evacuates only the group whose alarm sounds without a repertoire", async () => {
+  const world = await household();
+  const policy = world.template.policies.policy;
+  const { repertoire, ...utility } = policy.utility!;
+  const id = (name: string) =>
+    world.state.entities.find((item) => item.objectId === name)!.objectId;
+  const station = withPolicy(world, {
+    ...policy,
+    utility: {
+      ...utility,
+      repertoire: {
+        ...repertoire!,
+        timingJitterMs: 0n,
+        routines: [
+          {
+            kind: "calibrate",
+            words: "Calibrating gauges",
+            where: { objectId: id("place") },
+            weight: 1,
+            durationMs: 2500n,
+          },
+        ],
+      },
+    },
+  });
+  const idle = run(station, 1024, 2500n);
+  expect(idle.traces[0]!.selectedAction).toEqual({
+    habit: true,
+    kind: "calibrate",
+    words: "Calibrating gauges",
+    targetObjectId: "place",
+  });
+  expect(idle.traces[2]!.simulationTime).toEqual(2500n);
+  const evacuation = (quantity: number) =>
+    withPolicy(world, {
+      ...policy,
+      utility: {
+        ...utility,
+        familySafety: [
+          {
+            kind: "launch",
+            words: "Boarding the shuttle",
+            members: [id("left")],
+            refugeObjectId: id("place"),
+            when: {
+              source: { objectId: "place" },
+              path: ["resource", "quantity"],
+              op: "eq",
+              value: quantity,
+            },
+          },
+          {
+            kind: "shield",
+            words: "Taking cover",
+            members: [id("right")],
+            refugeObjectId: id("den-b"),
+            when: { source: "actor", path: ["objectId"], op: "eq", value: "right" },
+          },
+        ],
+      },
+    });
+  expect(run(evacuation(100), 1024, 0n).traces.map((trace) => trace.selectedAction)).toEqual([
+    { habit: true, kind: "launch", words: "Boarding the shuttle", targetObjectId: "place" },
+    { habit: true, kind: "shield", words: "Taking cover", targetObjectId: "den-b" },
+  ]);
+  expect(run(evacuation(99), 1024, 0n).traces.map((trace) => trace.selectedAction.kind)).toEqual([
+    "seek-food",
+    "shield",
+  ]);
 });

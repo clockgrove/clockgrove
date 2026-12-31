@@ -257,9 +257,10 @@ Start or replace the path at simulation time `startedAt`. Interpolate each leg l
 
 ### Activities
 
-Activities are `{objectId, action, atTarget?}`. Selected kinds: `stay`, `seek-food`, `seek-water`,
-`seek-shelter`, `rest`, `groom`, `play`, `investigate`, `leave-den`, `return-den`,
-`look-for`, `take-thing`, `put-thing`, [work](../../packages/domain/docs/work.md) kinds. Inspector actions share this vocabulary.
+Activities are `{objectId, action, words?, atTarget?}`. For [work](../../packages/domain/docs/work.md)
+and idle habits, `action` is the pack's name and `words` is its public description. Omit these
+activities while the actor walks or the target is outside the projection. Intrinsic actions
+such as `stay` and `seek-food` have no pack description. Inspector actions share this vocabulary.
 `atTarget: true` means standing at the target; targets remain unnamed.
 
 Worlds omit empty `routes`, `movements` and `activities`. Clients treat empty arrays as absent.

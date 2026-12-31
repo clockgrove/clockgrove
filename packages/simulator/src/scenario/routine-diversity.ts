@@ -1,15 +1,4 @@
-import { ROUTINE_REPERTOIRE_KINDS, WORK_ACTION_KINDS } from "@clockgrove/domain";
 import type { RoutineDiversityDeclaration } from "./document.js";
-
-const KINDS: readonly string[] = [
-  ...ROUTINE_REPERTOIRE_KINDS,
-  ...WORK_ACTION_KINDS,
-  "stay",
-  "seek-food",
-  "seek-water",
-  "seek-shelter",
-].sort();
-
 export interface RoutineDiversityDecision {
   readonly objectId: string;
   readonly simulationTime: bigint;
@@ -31,7 +20,7 @@ export interface RoutineDiversityReport {
   readonly distinctLastDecisionTimes: number;
 }
 
-/** Order-independent aggregates retain only declared actors and the closed action vocabulary. */
+/** Order-independent aggregates retain only declared actors and observed action names. */
 export class RoutineDiversity {
   private readonly actors: ReadonlyMap<string, { kinds: Map<string, number>; last: bigint | null }>;
 
@@ -46,7 +35,7 @@ export class RoutineDiversity {
     const time = decision.simulationTime;
     const actor = this.actors.get(decision.objectId);
     const kind = decision.selectedAction.kind;
-    if (actor === undefined || time < from || time >= to || !KINDS.includes(kind)) return;
+    if (actor === undefined || time < from || time >= to) return;
     actor.kinds.set(kind, (actor.kinds.get(kind) ?? 0) + 1);
     if (actor.last === null || time > actor.last) actor.last = time;
   }
@@ -54,12 +43,8 @@ export class RoutineDiversity {
   report(): RoutineDiversityReport {
     const kinds = new Set<string>();
     const actors = [...this.actors].map(([actorId, actor]) => {
-      const entries = KINDS.flatMap((kind) => {
-        const count = actor.kinds.get(kind);
-        if (count === undefined) return [];
-        kinds.add(kind);
-        return [[kind, count] as const];
-      });
+      const entries = [...actor.kinds].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+      for (const [kind] of entries) kinds.add(kind);
       return {
         actorId,
         total: entries.reduce((sum, [, count]) => sum + count, 0),

@@ -44,34 +44,17 @@ self-attribution/non-ids refuse. Evidence counts unless that actor died before `
 `seek-water@1`, `seek-shelter@1`; scorer `clockgrove.routine-utility@1`): `stay`, then rest for positive rest demand, then active
 food, water and shelter targets in ObjectId order for relief types the actor declares.
 An empty meter list leaves non-need actions available, including work and trade.
-A comfortable actor with authored rest uses the repertoire for that action.
 Optional [`resourceModalities`](../../world-pack-sdk/docs/source-and-compatibility.md) extend food
 and water detection for this decision only. One local sense must provide full detail
 under the audience policy, regardless of subscriptions.
-With `repertoire`, comfortable actors draw weighted rest/groom/play/investigate/den trips;
-discomfort/reflexes take priority. Dispatch draws choice then timing, normalizing by +2147483648.
-Choice modulo eligible weights wins at `bestSeek+1`; deadline is duration plus timing modulo
-`(timingJitterMs+1)` (needs: interval). Overflow: `precondition-failed` at `schedules[i].dueAt`.
-Rest/groom/play stop walks.
-Investigate/leave target reachable non-actor, non-shelter objects; leaving requires shelter.
-Destinations rank Personality favourites minus aversions, then capped belief confidence.
-Return ties use ObjectId; investigate/leave draws. Sight or effective cognition is required;
-candidates record `perceived`, `remembered`, `expectation`, evidence refs.
-Scoring caches destination plans; trial/material calls remain independent.
-Routine arrivals never eat. Counterfactuals restore captured streams.
+With `repertoire`, comfortable actors draw among eligible pack activities. The choice stream
+selects by weight and the timing stream adds jitter to the chosen duration. Destination
+selection respects reachability, perception and remembered evidence. Habits and work
+never consume resources on arrival. Counterfactuals restore captured streams.
 
-`utility.familySafety` uses canonical lifecycle stages/parent links for living dependents and
-active living parents in the same space/frame. Positions at decision time trigger rendezvous
-when a parent exceeds `maxParentDistance`, or rain reaches `rainIntensityAtLeast` while the child
-lacks effective intrinsic/occupied-shelter protection. Rain protection needs no living parent;
-occupancy follows needs integration.
-Safety overrides needs/reflexes/discretionary routines with `return-den` to the shared refuge,
-resting only at its exact anchor. Safety and discretionary returns complete only there while
-suitable, even after separation clears; arrival occupies refuge. Other returns/`seek-shelter`
-complete under target cover. The refuge must be active, stationary, protective, reachable and in
-the same space/frame; otherwise retain the original selection.
-Overrides preserve choice/timing draws and recheck after normal interval plus jitter.
-No added state/schedules/actions.
+Each `familySafety` declaration selects its members, trigger and destination. A safety
+choice takes priority over needs and work. It preserves the pack's activity name and
+words through the journey. See [utility policy](../../domain/docs/utility.md).
 
 [Confrontation returns](../../simulator/docs/in-page-host.md#confrontation-returns).
 

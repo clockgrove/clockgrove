@@ -95,8 +95,8 @@ export function renderScene(scene: SceneProjection): string {
         : `${name(objectId)} stopped walking at ${formatClock(endedAt)}`,
     ),
     ...(scene.activities ?? []).map(
-      ({ objectId, action, atTarget }) =>
-        `${name(objectId)} is doing ${action}${atTarget ? " at its target" : ""}`,
+      ({ objectId, action, words, atTarget }) =>
+        `${name(objectId)} is doing ${action}${words === undefined ? "" : ` (${words})`}${atTarget ? " at its target" : ""}`,
     ),
     ...(scene.privateCognition ?? []).map(
       (entry) =>

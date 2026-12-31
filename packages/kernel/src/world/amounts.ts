@@ -84,6 +84,11 @@ const act = (scope: Scope, emits: string) =>
   }) satisfies WorldActs["acts"][keyof WorldActs["acts"]];
 
 export const amountActs: WorldActs = {
+  refuses: (state, policy, type, payload) => {
+    if (type !== "amount.make") return undefined;
+    const result = ruled(policy, state, type, payload);
+    return result && !result.ok ? result.path : undefined;
+  },
   acts: {
     "amount.divide": act(thingsScope("objectId"), "amount.divided"),
     "amount.single": act(thingsScope("objectId"), "amount.divided"),

@@ -73,8 +73,12 @@ declare module "../section.js" {
 }
 declare module "../world.js" {
   interface WorldEntity {
-    /** One sighting until a second establishes the habit. */
-    readonly dropSite?: { readonly spaceId: SpaceId; readonly learnedAt?: string };
+    /** Count sightings at the declared site until the habit is learned. */
+    readonly dropSite?: {
+      readonly spaceId: SpaceId;
+      readonly sightings: number;
+      readonly learnedAt?: string;
+    };
   }
   interface WorldState {
     readonly residentRounds?: readonly ResidentRoundCursor[];
@@ -82,6 +86,7 @@ declare module "../world.js" {
 }
 const site = z.strictObject({
   spaceId: z.string().min(1),
+  sightings: z.number().int().positive(),
   learnedAt: z
     .string()
     .regex(/^\d+$/)

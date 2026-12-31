@@ -1,42 +1,14 @@
 // package-export: *
 
-import type { ObjectId } from "@clockgrove/contracts";
 import { z } from "zod";
+import { activityConditionSchema } from "./activity-condition.js";
+import { amountKind, isBuiltInKind } from "./amounts.js";
+import { resourceKindSchema } from "./components/catalog/index.js";
 import { EnvironmentValidationError } from "./environment/environment.js";
-import { keyPath, note, refusedBy, together } from "./faults.js";
+import { keyPath, note, together } from "./faults.js";
+import { isIntrinsicAction } from "./intrinsic-action.js";
 import { PLOT_USES } from "./plots.js";
 import type { WorldBehaviorPolicy, WorldState } from "./world.js";
-
-/** What a resident's day may hold ([work](../docs/work.md)). */
-export const WORK_TASKS = Object.freeze([
-  "clear",
-  "draw",
-  "harvest",
-  "plant",
-  "store",
-  "trade",
-  "water",
-] as const);
-export type WorkTask = (typeof WORK_TASKS)[number];
-
-/**
- * The routine actions that are work. Each names what it is done to (a plot's plant, a well, a
- * store), except `trade`, which happens where the resident stands.
- */
-export const WORK_ACTION_KINDS = Object.freeze([
-  "clear-plot",
-  "draw-water",
-  "harvest-plot",
-  "plant-plot",
-  "store-food",
-  "trade",
-  "water-plot",
-] as const);
-export type WorkActionKind = (typeof WORK_ACTION_KINDS)[number];
-
-export function isWorkAction(kind: string | undefined): kind is WorkActionKind {
-  return (WORK_ACTION_KINDS as readonly (string | undefined)[]).includes(kind);
-}
 
 const name = z
   .string()
@@ -60,17 +32,87 @@ const window = z
   .refine((value) => value.startMs < value.endMs, { path: ["endMs"] });
 const ascending = (values: readonly string[]) =>
   values.every((value, index) => index === 0 || values[index - 1]! < value);
-const goods = (of: z.ZodType<number>) => z.strictObject({ food: of, water: of });
+const interests = z
+  .strictObject({
+    worth: z.record(resourceKindSchema, positive),
+    keeps: z.record(resourceKindSchema, count),
+    things: z
+      .array(z.strictObject({ archetypeId: name, worth: positive, keeps: count }))
+      .max(64)
+      .refine((items) => ascending(items.map((item) => item.archetypeId)))
+      .optional(),
+  })
+  .refine(
+    ({ worth, keeps }) =>
+      Object.keys(worth).length === Object.keys(keeps).length &&
+      Object.keys(worth).every((key) => Object.hasOwn(keeps, key)),
+  );
 
-/** What each unit is worth to a resident, and how much of each it keeps for itself. */
-const interests = z.strictObject({ worth: goods(positive), keeps: goods(count) });
+const common = {
+  kind: name.refine((value) => !isIntrinsicAction(value)),
+  words: name,
+  urgency: basisPoints.min(1),
+  hours: window.optional(),
+  when: activityConditionSchema.optional(),
+};
+const plotTarget = { plotId: name.optional() };
+/** Parameter bindings for ordinary acts. The pack names the work, including distinct uses of one act. */
+const definition = z.discriminatedUnion("act", [
+  z.strictObject({
+    ...common,
+    act: z.enum(["plot.claim", "plot.harvest", "plot.plant", "plot.clear"]),
+    ...plotTarget,
+  }),
+  z.strictObject({
+    ...common,
+    act: z.literal("plot.water"),
+    ...plotTarget,
+    below: basisPoints.min(1),
+    to: basisPoints.min(1),
+    unlessRain: basisPoints,
+    dryBonus: basisPoints,
+  }),
+  z.strictObject({
+    ...common,
+    act: z.literal("water.draw"),
+    sourceObjectId: name.optional(),
+    atMost: basisPoints,
+    emptyBonus: basisPoints,
+  }),
+  z.strictObject({
+    ...common,
+    act: z.literal("resource.transfer"),
+    good: resourceKindSchema,
+    targetObjectId: name.optional(),
+    quantity: positive.optional(),
+  }),
+  z.strictObject({
+    ...common,
+    act: z.literal("amount.make"),
+    targetObjectId: name,
+    recipeId: name,
+    fromObjectIds: z
+      .array(name)
+      .min(1)
+      .max(16)
+      .refine((ids) => new Set(ids).size === ids.length),
+    intoObjectId: name.optional(),
+    times: positive,
+  }),
+  z.strictObject({
+    ...common,
+    act: z.literal("trade.accept"),
+    offerUrgency: basisPoints.optional(),
+  }),
+]);
+export type WorkDefinition = z.infer<typeof definition>;
 
 const residentSchema = z.strictObject({
   actorId: name,
-  tasks: z.array(z.enum(WORK_TASKS)).min(1).refine(ascending),
+  tasks: z.array(name).min(1).max(64).refine(ascending),
   /** The uses this resident will put to an open plot whose holder asks. */
   helps: z.array(z.enum(PLOT_USES)).min(1).refine(ascending).optional(),
-  /** Where `store` carries the food it holds above its `keeps`. */
+  /** Default destination for transfers. */
   storeObjectId: name.optional(),
   /** This resident's own interests, in place of the policy's. */
   goods: interests.optional(),
@@ -80,18 +122,19 @@ const policySchema = z.strictObject({
   /** Weighs a task's need as a meter weight weighs its need. */
   weight: basisPoints.min(1),
   /** The working day, as times of day. */
-  hours: window,
+  hours: window.optional(),
   /** How long one act takes. */
   turnMs: duration,
   /** How long a resident with nothing to do waits before it looks again. */
   restMs: duration,
   /** The farthest floor distance, in spatial units, from which a resident works a thing. */
   reach: positive,
-  /** A crop drier than `below` is watered up to `to`, unless rain at `unlessRain` or more falls. */
-  watering: z
-    .strictObject({ below: basisPoints.min(1), to: basisPoints.min(1), unlessRain: basisPoints })
-    .refine((value) => value.below <= value.to, { path: ["to"] }),
-  goods: interests,
+  kinds: z
+    .array(definition)
+    .min(1)
+    .max(64)
+    .refine((entries) => ascending(entries.map((entry) => entry.kind))),
+  goods: interests.optional(),
   /** When residents look for someone to trade with; absent, they only answer. */
   market: window.optional(),
   residents: z
@@ -114,38 +157,73 @@ export function validateWorkPolicy(
   together<void>((attempt) => {
     const fail = (at: string, message: string) =>
       note(attempt, new EnvironmentValidationError(at === "" ? root : `${root}.${at}`, message));
-    const issues = policySchema.safeParse(value).error?.issues ?? [];
-    for (const { path } of issues) fail(keyPath(path).replace(/^\./u, ""), "invalid work");
-    const refused = refusedBy(issues);
-    const work = value as WorkPolicy;
-    if (policy.plots === undefined) fail("", "work needs plots");
-    if (!refused("hours")) {
-      const day = unread.has("environment") ? undefined : policy.environment?.dayLengthMs;
-      if (!unread.has("environment") && day === undefined) fail("hours", "work needs a day cycle");
-      if (day !== undefined && work.hours.endMs > day) fail("hours.endMs", "beyond the day");
+    const parsed = policySchema.safeParse(value);
+    if (!parsed.success) {
+      for (const { path } of parsed.error.issues)
+        fail(keyPath(path).replace(/^\./u, ""), "invalid work");
+      return;
     }
-    if (work.market !== undefined && !refused("market")) {
+    const work = parsed.data;
+    const checkHours = (span: WorkPolicy["hours"], path: string) => {
+      if (!span || unread.has("environment")) return;
+      const day = policy.environment?.dayLengthMs;
+      if (day === undefined || span.endMs > day)
+        fail(path, "hours require a day covering the window");
+      if (work.hours && (span.startMs < work.hours.startMs || span.endMs > work.hours.endMs))
+        fail(path, "outside the working day");
+    };
+    checkHours(work.hours, "hours");
+    checkHours(work.market, "market");
+    if (work.market && !policy.trading) fail("market", "a market needs trading");
+    const known = (key: string, path: string) => {
+      if (!unread.has("amounts") && !isBuiltInKind(key) && !amountKind(policy, key))
+        fail(path, "unknown good");
+    };
+    for (const key of Object.keys(work.goods?.worth ?? {})) known(key, "goods");
+    for (const [index, job] of work.kinds.entries()) {
+      const at = `kinds[${index}]`;
+      checkHours(job.hours, `${at}.hours`);
       if (
-        !refused("hours") &&
-        (work.market.startMs < work.hours.startMs || work.market.endMs > work.hours.endMs)
+        job.act.startsWith("plot.") &&
+        !unread.has("plots") &&
+        (!policy.plots ||
+          ("plotId" in job &&
+            job.plotId !== undefined &&
+            !policy.plots.entries.some((p) => p.id === job.plotId)))
       )
-        fail("market", "outside the working day");
-      if (policy.trading === undefined) fail("market", "a market needs trading");
+        fail(at, "unknown plot");
+      if (job.act === "plot.water" && (job.below > job.to || job.urgency + job.dryBonus > 10000))
+        fail(at, "invalid watering marks or urgency");
+      if (job.act === "water.draw") {
+        if (
+          !unread.has("plots") &&
+          (!policy.plots?.water ||
+            (job.sourceObjectId !== undefined &&
+              !policy.plots.water.sources.includes(job.sourceObjectId)))
+        )
+          fail(at, "drawing needs declared water sources");
+        if (job.urgency + job.emptyBonus > 10000) fail(at, "invalid drawing urgency");
+      }
+      if (job.act === "trade.accept" && !policy.trading) fail(at, "trade needs trading");
+      if (
+        job.act === "amount.make" &&
+        !unread.has("amounts") &&
+        !policy.amounts?.recipes?.some((r) => r.id === job.recipeId)
+      )
+        fail(at, "unknown recipe");
+      if (job.act === "resource.transfer") known(job.good, `${at}.good`);
     }
     for (const [index, resident] of work.residents.entries()) {
-      if (refused("residents", index)) continue;
       const at = `residents[${index}]`;
-      if (
-        resident.tasks.includes("draw") &&
-        policy.plots !== undefined &&
-        !unread.has("plots") &&
-        policy.plots.water === undefined
-      )
-        fail(`${at}.tasks`, "drawing needs declared water sources");
-      if (resident.tasks.includes("trade") && policy.trading === undefined)
-        fail(`${at}.tasks`, "trade needs trading");
-      if (resident.tasks.includes("store") !== (resident.storeObjectId !== undefined))
-        fail(`${at}.storeObjectId`, "a store goes with the store task");
+      for (const key of Object.keys(resident.goods?.worth ?? {})) known(key, `${at}.goods`);
+      for (const task of resident.tasks) {
+        const job = work.kinds.find((entry) => entry.kind === task);
+        if (!job) fail(`${at}.tasks`, "unknown work");
+        if (job?.act === "trade.accept" && !resident.goods && !work.goods)
+          fail(`${at}.goods`, "a trader needs interests");
+        if (job?.act === "resource.transfer" && !job.targetObjectId && !resident.storeObjectId)
+          fail(`${at}.storeObjectId`, "a transfer needs a destination");
+      }
     }
   });
 }
@@ -158,33 +236,40 @@ export function workResident(
   return policy.utility?.work?.residents.find((entry) => entry.actorId === actorId);
 }
 
-/** Genesis: the first resident that is no actor, or whose store is no food holder of its own. */
+/** Check the concrete bindings that are only known at genesis. */
 export function workDisagreement(
   policy: WorldBehaviorPolicy,
   state: WorldState,
 ): string | undefined {
-  const entity = (id: string | undefined) => state.entities.find((entry) => entry.objectId === id);
-  for (const [index, resident] of (policy.utility?.work?.residents ?? []).entries()) {
+  const work = policy.utility?.work;
+  if (!work) return undefined;
+  const entity = (id: string) => state.entities.find((entry) => entry.objectId === id);
+  for (const [index, job] of work.kinds.entries()) {
+    if (job.act !== "amount.make") continue;
+    const at = `policy.utility.work.kinds[${index}]`;
+    if (!entity(job.targetObjectId)) return `${at}.targetObjectId`;
+    if (job.fromObjectIds.some((id) => !entity(id)?.resource)) return `${at}.fromObjectIds`;
+    if (job.intoObjectId && !entity(job.intoObjectId)?.resource) return `${at}.intoObjectId`;
+  }
+  for (const [index, resident] of work.residents.entries()) {
     const at = `policy.utility.work.residents[${index}]`;
-    if (entity(resident.actorId)?.actor === undefined) return `${at}.actorId`;
-    if (resident.storeObjectId === undefined) continue;
-    const store = entity(resident.storeObjectId);
-    if (
-      store?.resource?.kind !== "food" ||
-      store.actor !== undefined ||
-      state.ecology?.plants.some((plant) => plant.objectId === store.objectId) === true
-    )
-      return `${at}.storeObjectId`;
+    if (!entity(resident.actorId)?.actor) return `${at}.actorId`;
+    for (const job of work.kinds) {
+      if (job.act !== "resource.transfer" || !resident.tasks.includes(job.kind)) continue;
+      const store = entity(job.targetObjectId ?? resident.storeObjectId!);
+      if (
+        store?.resource?.kind !== job.good ||
+        store.actor !== undefined ||
+        state.ecology?.plants.some((plant) => plant.objectId === store.objectId)
+      )
+        return `${at}.storeObjectId`;
+    }
   }
   return undefined;
 }
 
-/** The time of day at `time`. */
+/** Elapsed time when the world has no day. */
 export function timeOfDayAt(policy: WorldBehaviorPolicy, time: bigint): bigint {
-  return time % policy.environment!.dayLengthMs!;
-}
-
-export interface WorkAction {
-  readonly kind: WorkActionKind;
-  readonly targetObjectId?: ObjectId;
+  const day = policy.environment?.dayLengthMs;
+  return day === undefined ? time : time % day;
 }

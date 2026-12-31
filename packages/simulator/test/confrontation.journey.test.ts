@@ -405,7 +405,7 @@ it("uses each fixture brief outcome as the resident's next destination with the 
     expect(later.selectedAction).toEqual(
       outcome && !active
         ? {
-            kind: "investigate",
+            kind: "confront",
             targetObjectId: outcome === "win" ? "brief.landmark-3" : "brief.landmark-1",
           }
         : { kind: "stay" },

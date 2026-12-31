@@ -28,7 +28,7 @@ interface ResidentRound {
   readonly startSpaceId: string;
   readonly intervalMs: number;
   readonly repeat?: boolean;
-  readonly learnFromDrops?: boolean;
+  readonly learnFromDrops?: number;
   readonly attendAtConfidence?: number;
   readonly steps: readonly Step[];
 }
@@ -157,7 +157,11 @@ function readRounds(value: unknown, path: string, reading: PolicyReading): Resid
       : undefined;
     const learnFromDrops =
       Object.hasOwn(raw, "learnFromDrops") &&
-      attempt(() => flag(raw.learnFromDrops, at + ".learnFromDrops"));
+      attempt(() =>
+        nonNegativeInteger(raw.learnFromDrops, at + ".learnFromDrops", "INVALID_POLICY"),
+      );
+    if (learnFromDrops === 0)
+      reading.report("INVALID_POLICY", at + ".learnFromDrops", "expected a positive drop count");
     if (learnFromDrops && (repeat === false || !Object.hasOwn(raw, "repeat")))
       reading.report("INVALID_POLICY", at + ".learnFromDrops", "a learned round must repeat");
     let attendAtConfidence: number | undefined;

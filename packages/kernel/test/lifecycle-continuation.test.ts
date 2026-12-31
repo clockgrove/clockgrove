@@ -3,7 +3,7 @@
 // test-claim: A bounded lifecycle continuation refuses a re-rolled stream and chains to the
 //   unbounded result
 
-import { createWorldState, fixedPoint, ROUTINE_REPERTOIRE_KINDS } from "@clockgrove/domain";
+import { createWorldState, fixedPoint } from "@clockgrove/domain";
 import { describe, expect, it } from "vitest";
 import { canonicalSerialize } from "../src/canonical.js";
 import { drawNamedRandomStream } from "../src/random.js";
@@ -119,11 +119,7 @@ async function checkpointWorld(
       choiceStream: shared === "choice" ? "lifecycle" : "routine-choice",
       timingStream: shared === "timing" ? "lifecycle" : "routine-time",
       timingJitterMs: "0",
-      routines: ROUTINE_REPERTOIRE_KINDS.map((kind) => ({
-        kind,
-        weight: kind === "rest" ? 10000 : 1,
-        durationMs,
-      })),
+      routines: [{ kind: "relax", words: "Relaxing", where: "here", weight: 10000, durationMs }],
     },
   };
   if (water) {

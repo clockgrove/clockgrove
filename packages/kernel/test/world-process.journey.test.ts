@@ -500,12 +500,30 @@ it("decodes a scenario routine repertoire with exact bigint durations and refuse
     timingStream: "routines.timing",
     timingJitterMs: "30000",
     routines: [
-      { kind: "groom", weight: 1000, durationMs: "60000" },
-      { kind: "investigate", weight: 2000, durationMs: "90000" },
-      { kind: "leave-den", weight: 3000, durationMs: "120000" },
-      { kind: "play", weight: 4000, durationMs: "150000" },
-      { kind: "rest", weight: 5000, durationMs: "180000" },
-      { kind: "return-den", weight: 6000, durationMs: "210000" },
+      { kind: "groom", where: "here", words: "Grooming", weight: 1000, durationMs: "60000" },
+      {
+        kind: "investigate",
+        where: "place",
+        words: "Investigating",
+        weight: 2000,
+        durationMs: "90000",
+      },
+      {
+        kind: "leave-den",
+        where: "outside",
+        words: "Leaving the den",
+        weight: 3000,
+        durationMs: "120000",
+      },
+      { kind: "play", where: "here", words: "Playing", weight: 4000, durationMs: "150000" },
+      { kind: "relax", where: "here", words: "Relaxing", weight: 5000, durationMs: "180000" },
+      {
+        kind: "return-den",
+        where: "shelter",
+        words: "Returning to the den",
+        weight: 6000,
+        durationMs: "210000",
+      },
     ],
   };
   const decoded = decodeWorldScenario(sample, await stateHash(sample));
@@ -515,12 +533,30 @@ it("decodes a scenario routine repertoire with exact bigint durations and refuse
     timingStream: "routines.timing",
     timingJitterMs: 30000n,
     routines: [
-      { kind: "groom", weight: 1000, durationMs: 60000n },
-      { kind: "investigate", weight: 2000, durationMs: 90000n },
-      { kind: "leave-den", weight: 3000, durationMs: 120000n },
-      { kind: "play", weight: 4000, durationMs: 150000n },
-      { kind: "rest", weight: 5000, durationMs: 180000n },
-      { kind: "return-den", weight: 6000, durationMs: 210000n },
+      { kind: "groom", where: "here", words: "Grooming", weight: 1000, durationMs: 60000n },
+      {
+        kind: "investigate",
+        where: "place",
+        words: "Investigating",
+        weight: 2000,
+        durationMs: 90000n,
+      },
+      {
+        kind: "leave-den",
+        where: "outside",
+        words: "Leaving the den",
+        weight: 3000,
+        durationMs: 120000n,
+      },
+      { kind: "play", where: "here", words: "Playing", weight: 4000, durationMs: 150000n },
+      { kind: "relax", where: "here", words: "Relaxing", weight: 5000, durationMs: 180000n },
+      {
+        kind: "return-den",
+        where: "shelter",
+        words: "Returning to the den",
+        weight: 6000,
+        durationMs: 210000n,
+      },
     ],
   });
   sample.pack.policy.utility.repertoire.routines[0].durationMs = "060000";

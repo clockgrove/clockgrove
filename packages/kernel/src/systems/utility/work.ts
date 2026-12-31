@@ -1,22 +1,24 @@
 import type { SimTimeMs } from "@clockgrove/contracts";
 import {
+  CONTAINMENT_PAYLOAD_SCHEMAS,
   cropSpent,
   distanceFloor,
   entityIsActive,
-  isBuiltInKind,
   isTradeAmount,
   isVisitorTradeOffer,
+  meetsActivityCondition,
   type PlotDeclaration,
   type PlotUse,
   plotHolder,
   type RoutineAction,
   type TradeOffer,
+  type TradeSide,
   timeOfDayAt,
   tradeLimits,
   visitorTradeHolder,
+  type WorkDefinition,
   type WorkInterests,
   type WorkPolicy,
-  type WorkResident,
   type WorldBehaviorPolicy,
   type WorldEntity,
   type WorldState,
@@ -25,12 +27,14 @@ import {
 import { sha256Hex } from "../../perception/sha256.js";
 import { ordinaryRefusal } from "../../world/containment.js";
 import { worldContinuousAt } from "../../world/continuous.js";
+import { carriedStore, tradeGoods } from "../../world/held-trades.js";
 import { vesselCapacity } from "../../world/resources.js";
-import { carriedHolder } from "../../world/things.js";
 
 /** An ordinary actor command a resident's work comes to. */
 export interface WorkCommand {
   readonly type:
+    | "amount.make"
+    | "plot.claim"
     | "plot.water"
     | "plot.harvest"
     | "plot.clear"
@@ -56,33 +60,8 @@ export interface WorkOption {
   readonly command: WorkCommand;
 }
 
-/**
- * How much each task matters, in basis points. Decision: food about to spoil first, then the next
- * crop, then an answer someone waits for, then water, then what can wait for evening.
- */
-const NEED = Object.freeze({
-  harvest: 9_500n,
-  plant: 9_000n,
-  clear: 8_500n,
-  answer: 8_000n,
-  /** A crop at the watering mark; a bone-dry one adds `waterDry`. */
-  water: 4_000n,
-  waterDry: 3_500n,
-  /** A half-empty can; an empty one adds `drawEmpty`. */
-  draw: 1_500n,
-  drawEmpty: 1_500n,
-  store: 1_000n,
-  offer: 500n,
-});
-
-type Kind = "food" | "water";
-/** The sides of an offer of food and water alone, which is all a resident's interests weigh. */
-function weighed({ give, want }: TradeOffer) {
-  if (!isTradeAmount(give) || !isTradeAmount(want)) return undefined;
-  if (!isBuiltInKind(give.kind) || !isBuiltInKind(want.kind)) return undefined;
-  return { give: { ...give, kind: give.kind }, want: { ...want, kind: want.kind } };
-}
-const other = (kind: Kind): Kind => (kind === "food" ? "water" : "food");
+const inHours = (hours: WorkPolicy["hours"], now: bigint) =>
+  !hours || (now >= hours.startMs && now < hours.endMs);
 
 /**
  * How long until a resident with nothing to do looks again: the next of the marks `restMs` apart
@@ -91,12 +70,22 @@ const other = (kind: Kind): Kind => (kind === "food" ? "water" : "food");
  */
 export function workRest(policy: WorldBehaviorPolicy, work: WorkPolicy, time: bigint): bigint {
   const now = timeOfDayAt(policy, time);
-  const { startMs, endMs } = work.hours;
-  if (now >= startMs) {
-    const rest = work.restMs - ((now - startMs) % work.restMs);
-    if (now + rest < endMs) return rest;
+  let delay = work.restMs - (now % work.restMs);
+  const day = policy.environment?.dayLengthMs;
+  if (day === undefined) return delay;
+  if (work.hours) {
+    const { startMs, endMs } = work.hours;
+    if (now >= startMs) {
+      const rest = work.restMs - ((now - startMs) % work.restMs);
+      delay = now + rest < endMs ? rest : day - now + startMs;
+    } else delay = startMs - now;
   }
-  return now < startMs ? startMs - now : policy.environment!.dayLengthMs! - now + startMs;
+  for (const { hours } of work.kinds) {
+    if (!hours) continue;
+    const until = hours.startMs - now + (hours.startMs <= now ? day : 0n);
+    if (until < delay) delay = until;
+  }
+  return delay;
 }
 
 /**
@@ -116,7 +105,7 @@ export function workOptions(
   const resident = workResident(policy, actor.objectId);
   if (work === undefined || resident === undefined) return [];
   const now = timeOfDayAt(policy, time);
-  if (now < work.hours.startMs || now >= work.hours.endMs) return [];
+  if (!inHours(work.hours, now)) return [];
   const reach = BigInt(work.reach);
   const byId = new Map<string, WorldEntity>(state.entities.map((item) => [item.objectId, item]));
   const options: WorkOption[] = [];
@@ -126,12 +115,15 @@ export function workOptions(
    * the scorer to record as unreachable.
    */
   const add = (
-    kind: RoutineAction["kind"],
+    job: WorkDefinition,
     target: WorldEntity | undefined,
     need: bigint,
     command: WorkCommand,
     within = reach,
   ): boolean => {
+    if (job.when && !meetsActivityCondition(state, actor, target, job.when)) return false;
+    if (!command.type.startsWith("trade.") && !target) return false;
+    if (!CONTAINMENT_PAYLOAD_SCHEMAS[command.type].safeParse(command.payload).success) return false;
     if (
       target !== undefined &&
       (!entityIsActive(target) ||
@@ -158,14 +150,23 @@ export function workOptions(
     if (ordinaryRefusal(policy, standing, command.type, command.payload, actor.objectId))
       return false;
     const action: RoutineAction = Object.freeze({
-      kind,
+      kind: job.kind,
+      words: job.words,
+      workAct: command.type,
       ...(target === undefined ? {} : { targetObjectId: target.objectId }),
     });
     options.push({ action, target, need, inPlace, command });
     return inPlace || walkable(action, target);
   };
-  const can = carriedHolder(state, actor.objectId, "water");
-  const basket = carriedHolder(state, actor.objectId, "food");
+  const stores = new Map<string, string | undefined>();
+  const mine = (kind: string) => {
+    if (!stores.has(kind))
+      stores.set(
+        kind,
+        carriedStore(state, { kind: "character", objectId: actor.objectId }, kind)?.objectId,
+      );
+    return stores.get(kind);
+  };
   const quantity = (id: string | undefined) =>
     id === undefined ? 0 : (byId.get(id)?.resource?.quantity ?? 0);
   /** The offers it has open: it makes one at a time, and may make more when asked to in talk. */
@@ -173,85 +174,134 @@ export function workOptions(
     (offer) => !isVisitorTradeOffer(offer) && offer.actorId === actor.objectId,
   );
   /** What its open offers may yet take from it together, which no other act or trade may spend. */
-  const promised = (kind: Kind) =>
+  const promised = (kind: string) =>
     offered.reduce(
       (sum, { give }) => (isTradeAmount(give) && give.kind === kind ? sum + give.quantity : sum),
       0,
     );
-  const interests = resident.goods ?? work.goods;
-  const held = { food: quantity(basket), water: quantity(can) };
-  tendPlots();
-  drawWater();
-  storeFood();
-  if (resident.tasks.includes("trade")) trade(resident);
+  const interests: WorkInterests = resident.goods ?? work.goods ?? { worth: {}, keeps: {} };
+  const keptBack = (good: string) =>
+    Object.hasOwn(interests.keeps, good) ? interests.keeps[good]! : 0;
+  const worth = (good: string) => interests.worth[good]!;
+  const held = (kind: string) => quantity(mine(kind));
+  function weighed({ give, want }: TradeOffer) {
+    if (!isTradeAmount(give) || !isTradeAmount(want)) return undefined;
+    if (!Object.hasOwn(interests.worth, give.kind) || !Object.hasOwn(interests.worth, want.kind))
+      return undefined;
+    return { give, want };
+  }
+  const inventory = new Map<
+    string,
+    { stock: bigint; committed: bigint; worth: bigint; keeps: bigint }
+  >();
+  const jobs = work.kinds.filter(
+    (job) => resident.tasks.includes(job.kind) && inHours(job.hours, now),
+  );
+  for (const job of jobs) {
+    switch (job.act) {
+      case "amount.make": {
+        const { recipeId, fromObjectIds, intoObjectId, times } = job;
+        add(job, byId.get(job.targetObjectId), BigInt(job.urgency), {
+          type: job.act,
+          payload: {
+            schemaVersion: 1,
+            actorId: actor.objectId,
+            recipeId,
+            fromObjectIds,
+            times,
+            ...(intoObjectId && { intoObjectId }),
+          },
+        });
+        break;
+      }
+      case "resource.transfer":
+        transfer(job);
+        break;
+      case "trade.accept":
+        trade(job);
+        break;
+      case "water.draw":
+        drawWater(job);
+        break;
+      default:
+        tendPlots(job);
+        break;
+    }
+  }
   return options.sort((left, right) =>
     left.need === right.need ? 0 : left.need > right.need ? -1 : 1,
   );
-
-  function tendPlots(): void {
+  type PlotJob = Extract<WorkDefinition, { act: `plot.${string}` }>;
+  function tendPlots(job: PlotJob): void {
     for (const plot of policy.plots?.entries ?? []) {
+      if (job.plotId !== undefined && plot.id !== job.plotId) continue;
       const holder = plotHolder(policy, state, plot.id);
       const own = holder !== undefined && "actorId" in holder && holder.actorId === actor.objectId;
       const cursor = state.plots?.find((entry) => entry.plotId === plot.id);
-      const asked = own
-        ? undefined
-        : cursor?.grants.find((grant) => grant.actorId === actor.objectId)?.uses;
-      // A resident helps on a visitor's plot when its holder asks; its own plot comes first.
-      const helping = holder !== undefined && "personaId" in holder && asked !== undefined;
-      if (!own && !helping) continue;
-      const may = (use: PlotUse) =>
-        own
-          ? resident!.tasks.includes(use)
-          : asked!.includes(use) && resident!.helps?.includes(use) === true;
-      const weigh = (need: bigint) => (own ? need : need / 2n);
-      tendPlot(plot, own, cursor?.fallow === true, cursor?.seeds ?? 0, may, weigh);
+      const plant = byId.get(plot.plantId);
+      if (!plant) continue;
+      const base = { schemaVersion: 1, plotId: plot.id, actorId: actor.objectId };
+      if (job.act === "plot.claim") {
+        if (!holder) add(job, plant, BigInt(job.urgency), { type: job.act, payload: base });
+        continue;
+      }
+      if (!own) {
+        const use = job.act.slice(5) as PlotUse;
+        const grant = cursor?.grants.find((grant) => grant.actorId === actor.objectId);
+        if (
+          !holder ||
+          !("personaId" in holder) ||
+          !grant?.uses.includes(use) ||
+          !resident!.helps?.includes(use)
+        )
+          continue;
+      }
+      const weigh = (bonus = 0n) => (BigInt(job.urgency) + bonus) / (own ? 1n : 2n);
+      if (cursor?.fallow) {
+        if (job.act === "plot.plant" && (cursor.seeds ?? 0) > 0)
+          add(job, plant, weigh(), { type: job.act, payload: base });
+        continue;
+      }
+      const food = quantity(plot.plantId);
+      if (food > 0) {
+        const toObjectId = own ? mine("food") : plot.foodObjectId;
+        if (job.act === "plot.harvest" && toObjectId !== undefined)
+          add(job, plant, weigh(), {
+            type: job.act,
+            payload: { ...base, toObjectId, quantity: food },
+          });
+        continue;
+      }
+      if (cropSpent(policy, state, plot.plantId)) {
+        if (job.act === "plot.clear" && (cursor?.seeds ?? 0) > 0)
+          add(job, plant, weigh(), { type: job.act, payload: base });
+        continue;
+      }
+      if (job.act === "plot.water") water(job, plot, own, plant, base, weigh);
     }
   }
-  function tendPlot(
+  function water(
+    job: Extract<WorkDefinition, { act: "plot.water" }>,
     plot: PlotDeclaration,
     own: boolean,
-    fallow: boolean,
-    seeds: number,
-    may: (use: PlotUse) => boolean,
-    weigh: (need: bigint) => bigint,
-  ): void {
-    const plant = byId.get(plot.plantId);
-    if (plant === undefined) return;
-    const base = { schemaVersion: 1, plotId: plot.id, actorId: actor.objectId };
-    if (fallow) {
-      if (may("plant") && seeds > 0)
-        add("plant-plot", plant, weigh(NEED.plant), { type: "plot.plant", payload: base });
-      return;
-    }
-    const food = quantity(plot.plantId);
-    if (food > 0) {
-      const toObjectId = own ? basket : plot.foodObjectId;
-      if (may("harvest") && toObjectId !== undefined)
-        add("harvest-plot", plant, weigh(NEED.harvest), {
-          type: "plot.harvest",
-          payload: { ...base, toObjectId, quantity: food },
-        });
-      return;
-    }
-    if (cropSpent(policy, state, plot.plantId)) {
-      if (may("clear") && seeds > 0)
-        add("clear-plot", plant, weigh(NEED.clear), { type: "plot.clear", payload: base });
-      return;
-    }
-    const { below, to, unlessRain } = work!.watering;
-    const fromObjectId = own ? can : plot.waterObjectId;
+    plant: WorldEntity,
+    base: object,
+    weigh: (bonus: bigint) => bigint,
+  ) {
+    const { below, to, unlessRain } = job;
+    const fromObjectId = own ? mine("water") : plot.waterObjectId;
     // Its own can holds back what its open offer may take and the reserve it would leave.
-    const kept = own && promised("water") > 0 ? promised("water") + interests.keeps.water : 0;
+    const kept = own && promised("water") > 0 ? promised("water") + keptBack("water") : 0;
     const usable = quantity(fromObjectId) - kept;
-    if (!may("water") || usable <= 0 || state.weather.rainIntensity >= unlessRain) return;
+    if (usable <= 0 || state.weather.rainIntensity >= unlessRain) return;
     const settled =
       worldContinuousAt(state, policy, time, new Set([plot.plantId])).plants.find(
         (entry) => entry.objectId === plot.plantId,
       ) ?? state.ecology?.plants.find((entry) => entry.objectId === plot.plantId);
     if (settled === undefined || settled.wetness >= below) return;
     const wanted = Math.ceil((to - settled.wetness) / policy.plots!.wetnessPerWaterUnit);
-    const dry = (NEED.waterDry * BigInt(below - settled.wetness)) / BigInt(below);
-    add("water-plot", plant, weigh(NEED.water + dry), {
+    const dry = (BigInt(job.dryBonus) * BigInt(below - settled.wetness)) / BigInt(below);
+    add(job, plant, weigh(dry), {
       type: "plot.water",
       payload: { ...base, fromObjectId, quantity: Math.min(usable, Math.max(1, wanted)) },
     });
@@ -260,14 +310,19 @@ export function workOptions(
    * Fills its can at the nearest well or barrel it may draw from and can get to, when it is half empty
    * or more, or when an offer it would take waits for the water to pay it.
    */
-  function drawWater(): void {
+  function drawWater(job: Extract<WorkDefinition, { act: "water.draw" }>): void {
+    const can = mine("water");
     const water = policy.plots?.water;
-    if (!resident!.tasks.includes("draw") || water === undefined || can === undefined) return;
+    if (water === undefined || can === undefined) return;
     if (!water.vessels.some((vessel) => vessel.objectId === can)) return;
     const capacity = vesselCapacity(policy, can);
-    if (held.water * 2 > capacity && !offersTo(resident!).some(({ answer }) => answer === "wait"))
+    if (
+      BigInt(held("water")) * 10000n > BigInt(capacity) * BigInt(job.atMost) &&
+      !offersTo().some(({ answer }) => answer === "wait")
+    )
       return;
     const sources = water.sources
+      .filter((id) => !job.sourceObjectId || job.sourceObjectId === id)
       .flatMap((id) => {
         const entity = byId.get(id);
         return entity === undefined ||
@@ -287,7 +342,7 @@ export function workOptions(
             ? -1
             : 1,
       );
-    const empty = (NEED.drawEmpty * BigInt(capacity - held.water)) / BigInt(capacity);
+    const empty = (BigInt(job.emptyBonus) * BigInt(capacity - held("water"))) / BigInt(capacity);
     const within = reach < BigInt(water.reach) ? reach : BigInt(water.reach);
     for (const { entity: source } of sources) {
       const payload = {
@@ -297,43 +352,38 @@ export function workOptions(
         vesselObjectId: can,
       };
       const command = { type: "water.draw", payload } as const;
-      if (add("draw-water", source, NEED.draw + empty, command, within)) return;
+      if (add(job, source, BigInt(job.urgency) + empty, command, within)) return;
     }
   }
-  /** Carries the food above what it keeps to its store, once the day's market is over. */
-  function storeFood(): void {
-    const store = resident!.storeObjectId;
-    const spare = held.food - interests.keeps.food - promised("food");
-    if (store === undefined || basket === undefined || spare <= 0) return;
-    if (work!.market !== undefined && now < work!.market.endMs) return;
-    add("store-food", byId.get(store), NEED.store, {
-      type: "resource.transfer",
-      payload: {
-        schemaVersion: 1,
-        fromObjectId: basket,
-        toObjectId: store,
-        kind: "food",
-        quantity: spare,
-      },
+  function transfer(job: Extract<WorkDefinition, { act: "resource.transfer" }>) {
+    const { good: kind } = job;
+    const fromObjectId = mine(kind);
+    const toObjectId = job.targetObjectId ?? resident!.storeObjectId;
+    const spare = held(kind) - keptBack(kind) - promised(kind);
+    const amount = job.quantity ?? spare;
+    if (!fromObjectId || !toObjectId || amount <= 0 || amount > spare) return;
+    add(job, byId.get(toObjectId), BigInt(job.urgency), {
+      type: job.act,
+      payload: { schemaVersion: 1, fromObjectId, toObjectId, kind, quantity: amount },
     });
   }
   /** Answers the first offer made to it, else takes back an offer it cannot keep, else makes one. */
-  function trade(self: WorkResident): void {
-    const mine = { food: basket, water: can };
+  function trade(job: Extract<WorkDefinition, { act: "trade.accept" }>): void {
     const base = { schemaVersion: 1, actorId: actor.objectId };
     const say = (need: bigint, type: WorkCommand["type"], payload: object) =>
-      add("trade", undefined, need, { type, payload: { ...base, ...payload } });
-    for (const { offer, answer } of offersTo(self)) {
+      add(job, undefined, need, { type, payload: { ...base, ...payload } });
+    for (const { offer, answer } of offersTo()) {
       if (answer === "wait") continue;
       const before = options.length;
-      const sides = weighed(offer);
-      if (answer === "accept" && sides !== undefined)
-        say(NEED.answer, "trade.accept", {
+      const receiveObjectId = isTradeAmount(offer.give) ? mine(offer.give.kind) : undefined;
+      if (answer === "accept")
+        say(BigInt(job.urgency), "trade.accept", {
           tradeId: offer.tradeId,
-          receiveObjectId: mine[sides.give.kind],
+          ...(receiveObjectId && { receiveObjectId }),
         });
       // Goods that moved since the offer was made cannot settle it, so it is turned down.
-      if (options.length === before) say(NEED.answer, "trade.decline", { tradeId: offer.tradeId });
+      if (options.length === before)
+        say(BigInt(job.urgency), "trade.decline", { tradeId: offer.tradeId });
       return;
     }
     for (const offer of offered) {
@@ -342,111 +392,148 @@ export function workOptions(
       if (sides === undefined) continue;
       const { give, want } = sides;
       const told = "toActorId" in offer;
-      const wanting = held[want.kind] < interests.keeps[want.kind];
+      const wanting = held(want.kind) < keptBack(want.kind);
       // One it made of its own accord comes out of what it does not keep, wherever its goods went since.
-      const spare = held[give.kind] - (told ? 0 : interests.keeps[give.kind]);
+      const spare = held(give.kind) - (told ? 0 : keptBack(give.kind));
       const keeping =
         told ||
         byId.get(want.objectId)?.heldBy !== undefined ||
         goodsHere(offer.toPersonaId, want.kind)?.objectId === want.objectId;
       if (spare < promised(give.kind) || !wanting || !keeping) {
-        say(NEED.answer, "trade.withdraw", { tradeId: offer.tradeId });
+        say(BigInt(job.urgency), "trade.withdraw", { tradeId: offer.tradeId });
         return;
       }
     }
     if (offered.length > 0) return;
     const { market } = work!;
-    if (market === undefined || now < market.startMs || now >= market.endMs) return;
+    if (
+      job.offerUrgency === undefined ||
+      market === undefined ||
+      now < market.startMs ||
+      now >= market.endMs
+    )
+      return;
     if ((state.trades?.length ?? 0) >= tradeLimits(policy).open) return;
-    for (const want of ["food", "water"] as const) {
-      const give = other(want);
-      if (held[want] >= interests.keeps[want]) continue;
-      // An even swap by its own worth: one of the dearer good for as much of the other as it buys.
-      const dearer = interests.worth[want] >= interests.worth[give];
-      const ratio = Math.floor(
-        dearer
-          ? interests.worth[want] / interests.worth[give]
-          : interests.worth[give] / interests.worth[want],
-      );
-      const [wanted, given] = dearer ? [1, ratio] : [ratio, 1];
-      if (held[give] - interests.keeps[give] < given) continue;
-      const giveObjectId = mine[give];
-      const receiveObjectId = mine[want];
-      if (giveObjectId === undefined || receiveObjectId === undefined) continue;
-      for (const { holderPersonaId } of state.plots ?? []) {
-        // One grower's offer at a time to each visitor, so no one is pestered.
-        if (
-          holderPersonaId === undefined ||
-          state.trades?.some(
-            (offer) =>
-              !isVisitorTradeOffer(offer) &&
-              "toPersonaId" in offer &&
-              offer.toPersonaId === holderPersonaId,
+    const goods = Object.keys(interests.worth).sort();
+    for (const want of goods)
+      for (const give of goods) {
+        if (give === want) continue;
+        if (held(want) >= keptBack(want)) continue;
+        // An even swap by its own worth: one of the dearer good for as much of the other as it buys.
+        const dearer = worth(want) >= worth(give);
+        const ratio = Math.floor(dearer ? worth(want) / worth(give) : worth(give) / worth(want));
+        const [wanted, given] = dearer ? [1, ratio] : [ratio, 1];
+        if (held(give) - keptBack(give) < given) continue;
+        const giveObjectId = mine(give);
+        const receiveObjectId = mine(want);
+        if (giveObjectId === undefined || receiveObjectId === undefined) continue;
+        for (const { holderPersonaId } of state.plots ?? []) {
+          // One grower's offer at a time to each visitor, so no one is pestered.
+          if (
+            holderPersonaId === undefined ||
+            state.trades?.some(
+              (offer) =>
+                !isVisitorTradeOffer(offer) &&
+                "toPersonaId" in offer &&
+                offer.toPersonaId === holderPersonaId,
+            )
           )
-        )
-          continue;
-        const theirs = goodsHere(holderPersonaId, want);
-        if (theirs === undefined || quantity(theirs.objectId) < wanted) continue;
-        const before = options.length;
-        say(NEED.offer, "trade.offer", {
-          // The visitor reads this id: it is short whatever the resident's id, and does not hold it.
-          tradeId: `resident-offer-${sha256Hex(new TextEncoder().encode(`${actor.objectId}\n${time}`)).slice(0, 32)}`,
-          give: { objectId: giveObjectId, kind: give, quantity: given },
-          receiveObjectId,
-          toPersonaId: holderPersonaId,
-          want: { objectId: theirs.objectId, kind: want, quantity: wanted },
-        });
-        if (options.length > before) return;
+            continue;
+          const theirs = goodsHere(holderPersonaId, want);
+          if (theirs === undefined || quantity(theirs.objectId) < wanted) continue;
+          const before = options.length;
+          say(BigInt(job.offerUrgency), "trade.offer", {
+            // The visitor reads this id: it is short whatever the resident's id, and does not hold it.
+            tradeId: `resident-offer-${sha256Hex(new TextEncoder().encode(`${actor.objectId}\n${time}`)).slice(0, 32)}`,
+            give: { objectId: giveObjectId, kind: give, quantity: given },
+            receiveObjectId,
+            toPersonaId: holderPersonaId,
+            want: { objectId: theirs.objectId, kind: want, quantity: wanted },
+          });
+          if (options.length > before) return;
+        }
       }
-    }
   }
   /** A visitor's can or basket, where the resident is: from anywhere else no trade would settle. */
-  function goodsHere(personaId: string, kind: Kind) {
+  function goodsHere(personaId: string, kind: string) {
     const holder = visitorTradeHolder(policy, state, personaId, kind);
     return holder?.spaceId === actor.spaceId ? holder : undefined;
   }
   /** The open offers made to it, in order, each with its answer; none when it does not trade. */
-  function offersTo(self: WorkResident) {
-    if (!self.tasks.includes("trade")) return [];
+  function offersTo() {
+    if (!jobs.some((job) => job.act === "trade.accept")) return [];
     return (state.trades ?? []).flatMap((offer) =>
       "toActorId" in offer && offer.toActorId === actor.objectId
-        ? [{ offer, answer: answerTo(offer, self, interests) }]
+        ? [{ offer, answer: answerTo(offer) }]
         : [],
     );
   }
-  /**
-   * Its answer to an offer, by its own interests: yes when what it gets is worth at least what it
-   * pays and it can pay from what it neither keeps nor has promised in its own open offers. A good it
-   * is short of is worth double. When only
-   * the water is lacking, it waits for its next draw, until the day's end.
-   */
-  function answerTo(
-    offer: TradeOffer,
-    self: WorkResident,
-    { worth, keeps }: WorkInterests,
-  ): "accept" | "decline" | "wait" {
-    const sides = weighed(offer);
-    // Its interests are in food and water alone, and it parts with nothing else unasked.
-    if (sides === undefined) return "decline";
-    const { give: gets, want: pays } = sides;
+  /** Count across stores, including goods received by hand, once per kind in this decision. */
+  function valuation(side: TradeSide) {
+    const amount = isTradeAmount(side);
+    const key = amount ? side.kind : byId.get(side.objectId)?.archetypeId;
+    if (!key) return undefined;
+    const id = amount ? `amount:${key}` : `thing:${key}`;
+    const quantity = amount ? side.quantity : 1;
+    const cached = inventory.get(id);
+    if (cached) return { id, quantity, ...cached };
+    const rate = amount
+      ? Object.hasOwn(interests.worth, key)
+        ? { worth: worth(key), keeps: keptBack(key) }
+        : undefined
+      : interests.things?.find((item) => item.archetypeId === key);
+    if (!rate) return undefined;
+    const matches = (entry: TradeSide) =>
+      isTradeAmount(entry)
+        ? amount && entry.kind === key
+        : !amount && byId.get(entry.objectId)?.archetypeId === key;
+    const committed = offered.reduce(
+      (sum, { give }) =>
+        matches(give) ? sum + BigInt(isTradeAmount(give) ? give.quantity : 1) : sum,
+      0n,
+    );
+    const who = { kind: "character", objectId: actor.objectId } as const;
+    let stock = 0n;
+    for (const entity of state.entities) {
+      if (amount ? entity.resource?.kind !== key : entity.archetypeId !== key) continue;
+      const item = amount
+        ? { objectId: entity.objectId, kind: key, quantity: 1 }
+        : { objectId: entity.objectId };
+      if (tradeGoods(policy, state, who, item))
+        stock += BigInt(amount ? entity.resource!.quantity : 1);
+    }
+    const info = { stock, committed, worth: BigInt(rate.worth), keeps: BigInt(rate.keeps) };
+    inventory.set(id, info);
+    return { id, quantity, ...info };
+  }
+  function answerTo({ give, want }: TradeOffer): "accept" | "decline" | "wait" {
+    const gets = valuation(give);
+    const pays = valuation(want);
+    if (!gets || !pays || gets.id === pays.id) return "decline";
+    const value = BigInt(gets.quantity) * gets.worth * (gets.stock < gets.keeps ? 2n : 1n);
+    if (value < BigInt(pays.quantity) * pays.worth) return "decline";
+    if (!isTradeAmount(want) && offered.some(({ give }) => give.objectId === want.objectId))
+      return "decline";
+    const can = mine("water");
     const capacity =
       can !== undefined && policy.plots?.water?.vessels.some((vessel) => vessel.objectId === can)
         ? vesselCapacity(policy, can)
         : undefined;
-    const short = held[gets.kind] < keeps[gets.kind];
-    const value = gets.quantity * worth[gets.kind] * (short ? 2 : 1);
-    if (value < pays.quantity * worth[pays.kind]) return "decline";
-    if (gets.kind === pays.kind) return "decline";
-    // Water that would not fit the can is no use to it.
-    if (gets.kind === "water" && capacity !== undefined && held.water + gets.quantity > capacity)
-      return "decline";
-    const kept = keeps[pays.kind] + promised(pays.kind);
-    if (held[pays.kind] - kept >= pays.quantity) return "accept";
-    return pays.kind === "water" &&
-      self.tasks.includes("draw") &&
+    if (
+      isTradeAmount(give) &&
+      give.kind === "water" &&
       capacity !== undefined &&
-      capacity - kept >= pays.quantity &&
-      now + work!.restMs < work!.hours.endMs
+      held("water") + gets.quantity > capacity
+    )
+      return "decline";
+    const required = pays.keeps + pays.committed + BigInt(pays.quantity);
+    if (pays.stock >= required) return "accept";
+    return isTradeAmount(want) &&
+      want.kind === "water" &&
+      jobs.some((job) => job.act === "water.draw") &&
+      capacity !== undefined &&
+      BigInt(capacity) >= required &&
+      (!work!.hours || now + work!.restMs < work!.hours.endMs)
       ? "wait"
       : "decline";
   }

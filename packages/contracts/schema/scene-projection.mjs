@@ -41,6 +41,7 @@ const movement = z.union([
 const activity = z.strictObject({
   objectId: id,
   action: text,
+  words: text.optional(),
   atTarget: z.literal(true).optional(),
 });
 const cognition = z.strictObject({

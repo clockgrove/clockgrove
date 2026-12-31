@@ -1,8 +1,10 @@
 import { decodeOpaqueId, type ObjectId, type SimTimeMs } from "@clockgrove/contracts";
+import { type ActivityCondition, activityConditionSchema } from "../activity-condition.js";
 import { THING_WANTS, type ThingWant } from "../belief-acts.js";
 import { findEntity } from "../entity-list.js";
 import { EnvironmentValidationError } from "../environment/environment.js";
 import { type Attempt, stopAtFirst, together } from "../faults.js";
+import { isIntrinsicAction } from "../intrinsic-action.js";
 import { LIFECYCLE_MAX_KINDS, LIFECYCLE_MAX_STAGES } from "../lifecycle/lifecycle.js";
 import { FIXED_POINT_LIMIT } from "../spatial/parse.js";
 import type { WellbeingPolicy } from "../wellbeing/wellbeing.js";
@@ -106,15 +108,16 @@ export interface DecisionPointsDeclaration {
   readonly points: readonly DecisionPointDeclaration[];
 }
 
-export const ROUTINE_REPERTOIRE_KINDS = Object.freeze([
-  "groom",
-  "investigate",
-  "leave-den",
-  "play",
-  "rest",
-  "return-den",
-] as const);
-export type RoutineRepertoireKind = (typeof ROUTINE_REPERTOIRE_KINDS)[number];
+export interface GroupSafety {
+  readonly kind: string;
+  readonly words: string;
+  readonly members?: readonly ObjectId[];
+  readonly dependentStages?: readonly string[];
+  readonly maxParentDistance?: bigint;
+  readonly refugeObjectId: ObjectId;
+  readonly rainIntensityAtLeast?: number;
+  readonly when?: ActivityCondition;
+}
 
 export interface RoutineRepertoire {
   readonly schemaVersion: 1;
@@ -122,7 +125,9 @@ export interface RoutineRepertoire {
   readonly timingStream: string;
   readonly timingJitterMs: bigint;
   readonly routines: readonly Readonly<{
-    kind: RoutineRepertoireKind;
+    kind: string;
+    words: string;
+    where: "here" | "place" | "outside" | "shelter" | { readonly objectId: ObjectId };
     weight: number;
     durationMs: bigint;
   }>[];
@@ -153,12 +158,7 @@ export interface UtilityPolicy {
   readonly decisionPoints?: DecisionPointsDeclaration;
   /** Authored routine choices and named streams; declaration does not itself execute routines. */
   readonly repertoire?: RoutineRepertoire;
-  readonly familySafety?: Readonly<{
-    dependentStages: readonly string[];
-    maxParentDistance: bigint;
-    refugeObjectId: ObjectId;
-    rainIntensityAtLeast: number;
-  }>;
+  readonly familySafety?: readonly GroupSafety[];
   /** What characters want done with things, 1 to 64, sorted by unique actor and thing. */
   readonly wants?: readonly ThingWant[];
   /** The residents' working day ([work](../../docs/work.md)); `validateWorkPolicy` checks it. */
@@ -392,8 +392,6 @@ function checkUtilityPolicy(
   if (hasRepertoire)
     attempt(() => validateRoutineRepertoire(root.repertoire, `${path}.repertoire`));
   if (hasFamilySafety) {
-    if (!hasRepertoire)
-      attempt(() => fail(`${path}.familySafety`, "family safety requires a repertoire"));
     attempt(() => validateFamilySafety(root.familySafety, `${path}.familySafety`));
   }
   if (hasWants) attempt(() => validateThingWants(root.wants, `${path}.wants`));
@@ -471,50 +469,105 @@ function ownItem(items: readonly unknown[], index: number, path: string): unknow
   return descriptor.value;
 }
 
+function activityName(value: unknown, path: string): string {
+  if (
+    typeof value !== "string" ||
+    !value.length ||
+    value.trim() !== value ||
+    isIntrinsicAction(value)
+  )
+    return fail(path, "expected a nonempty authored name distinct from intrinsic actions");
+  return value;
+}
+function checkWords(value: unknown, path: string): void {
+  if (typeof value !== "string" || !value.length || value.trim() !== value)
+    fail(path, "expected nonempty activity words");
+}
+
 function validateFamilySafety(value: unknown, path: string): void {
-  together<void>((attempt) => checkFamilySafety(value, path, attempt));
+  if (!isDense(value) || !value.length || value.length > MAX_SCRIPTED_ENTRIES)
+    return fail(path, "expected a bounded array of groups");
+  together<void>((attempt) => {
+    for (let index = 0; index < value.length; index++)
+      attempt(() => {
+        const at = `${path}[${index}]`;
+        checkFamilySafety(ownItem(value, index, at), at, attempt);
+      });
+  });
 }
 
 function checkFamilySafety(value: unknown, path: string, attempt: Attempt): void {
-  const root = exactObject(
-    value,
-    ["dependentStages", "maxParentDistance", "refugeObjectId", "rainIntensityAtLeast"],
-    path,
-    attempt,
-  );
-  attempt(() => {
-    const stages = root.dependentStages;
-    if (
-      !isDense(stages) ||
-      stages.length === 0 ||
-      stages.length > LIFECYCLE_MAX_KINDS * LIFECYCLE_MAX_STAGES
-    )
-      return fail(`${path}.dependentStages`, "expected a nonempty dense stage-name array");
-    let previous: string | undefined;
-    for (let i = 0; i < stages.length; i++)
-      attempt(() => {
-        const at = `${path}.dependentStages[${i}]`;
-        const stage = ownItem(stages, i, at);
-        const before = previous;
-        if (typeof stage === "string") previous = stage;
-        if (
-          typeof stage !== "string" ||
-          stage.length === 0 ||
-          stage.length > 512 ||
-          stage.trim() !== stage ||
-          (before !== undefined && before >= stage)
-        )
-          fail(at, "expected sorted unique nonempty stage names");
-      });
-  });
+  const optional = [
+    "dependentStages",
+    "members",
+    "maxParentDistance",
+    "rainIntensityAtLeast",
+    "when",
+  ].filter((key) => value !== null && typeof value === "object" && Object.hasOwn(value, key));
+  const root = exactObject(value, ["kind", "words", "refugeObjectId", ...optional], path, attempt);
+  attempt(() => activityName(root.kind, `${path}.kind`));
+  attempt(() => checkWords(root.words, `${path}.words`));
+  if (root.members === undefined && root.dependentStages === undefined)
+    attempt(() => fail(path, "name members or dependent stages"));
   if (
-    typeof root.maxParentDistance !== "bigint" ||
-    root.maxParentDistance < 0n ||
-    root.maxParentDistance > FIXED_POINT_LIMIT
+    root.when === undefined &&
+    root.maxParentDistance === undefined &&
+    root.rainIntensityAtLeast === undefined
+  )
+    attempt(() => fail(path, "specify a trigger"));
+  if (
+    root.dependentStages === undefined &&
+    (root.maxParentDistance !== undefined || root.rainIntensityAtLeast !== undefined)
+  )
+    attempt(() => fail(path, "family triggers need dependent stages"));
+  if (root.when !== undefined && !activityConditionSchema.safeParse(root.when).success)
+    attempt(() => fail(`${path}.when`, "invalid activity condition"));
+  if (root.members !== undefined)
+    attempt(() => {
+      const members = root.members;
+      if (!isDense(members) || !members.length)
+        return fail(`${path}.members`, "expected a nonempty array");
+      for (let i = 0; i < members.length; i++) {
+        const at = `${path}.members[${i}]`;
+        objectId(ownItem(members, i, at), at);
+      }
+    });
+  if (root.dependentStages !== undefined)
+    attempt(() => {
+      const stages = root.dependentStages;
+      if (
+        !isDense(stages) ||
+        stages.length === 0 ||
+        stages.length > LIFECYCLE_MAX_KINDS * LIFECYCLE_MAX_STAGES
+      )
+        return fail(`${path}.dependentStages`, "expected a nonempty dense stage-name array");
+      let previous: string | undefined;
+      for (let i = 0; i < stages.length; i++)
+        attempt(() => {
+          const at = `${path}.dependentStages[${i}]`;
+          const stage = ownItem(stages, i, at);
+          const before = previous;
+          if (typeof stage === "string") previous = stage;
+          if (
+            typeof stage !== "string" ||
+            stage.length === 0 ||
+            stage.length > 512 ||
+            stage.trim() !== stage ||
+            (before !== undefined && before >= stage)
+          )
+            fail(at, "expected sorted unique nonempty stage names");
+        });
+    });
+  if (
+    root.maxParentDistance !== undefined &&
+    (typeof root.maxParentDistance !== "bigint" ||
+      root.maxParentDistance < 0n ||
+      root.maxParentDistance > FIXED_POINT_LIMIT)
   )
     attempt(() => fail(`${path}.maxParentDistance`, "expected a nonnegative fixed-point bigint"));
   attempt(() => objectId(root.refugeObjectId, `${path}.refugeObjectId`));
-  attempt(() => basisPoints(root.rainIntensityAtLeast, `${path}.rainIntensityAtLeast`, 1));
+  if (root.rainIntensityAtLeast !== undefined)
+    attempt(() => basisPoints(root.rainIntensityAtLeast, `${path}.rainIntensityAtLeast`, 1));
 }
 
 function validateRoutineRepertoire(value: unknown, path: string): void {
@@ -546,15 +599,28 @@ function checkRoutineRepertoire(value: unknown, path: string, attempt: Attempt):
     ),
   );
   const routines = root.routines;
-  if (!isDense(routines) || routines.length !== ROUTINE_REPERTOIRE_KINDS.length)
-    return fail(`${path}.routines`, "expected exactly six dense routine entries");
-  for (const [i, kind] of ROUTINE_REPERTOIRE_KINDS.entries())
+  if (!isDense(routines) || !routines.length || routines.length > MAX_SCRIPTED_ENTRIES)
+    return fail(`${path}.routines`, "expected a bounded nonempty dense array of routines");
+  let previous: string | undefined;
+  for (let i = 0; i < routines.length; i++)
     attempt(() => {
       const at = `${path}.routines[${i}]`;
-      const fields = ["kind", "weight", "durationMs"];
+      const fields = ["kind", "words", "where", "weight", "durationMs"];
       const routine = exactObject(ownItem(routines, i, at), fields, at, attempt);
-      if (routine.kind !== kind)
-        attempt(() => fail(`${at}.kind`, "expected each repertoire kind once in canonical order"));
+      attempt(() => {
+        const kind = activityName(routine.kind, `${at}.kind`);
+        if (previous !== undefined && kind <= previous)
+          fail(`${at}.kind`, "expected uniquely sorted names");
+        previous = kind;
+      });
+      attempt(() => checkWords(routine.words, `${at}.words`));
+      attempt(() => {
+        const where = routine.where;
+        if (where === "here" || where === "place" || where === "shelter" || where === "outside")
+          return;
+        const place = exactObject(where, ["objectId"], `${at}.where`);
+        objectId(place.objectId, `${at}.where.objectId`);
+      });
       attempt(() => basisPoints(routine.weight, `${at}.weight`, 1));
       const lasts = simulationDuration(
         routine.durationMs,

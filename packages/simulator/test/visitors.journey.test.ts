@@ -437,7 +437,7 @@ it("moves only accessible lighthouse objects under inherited limits and characte
   const blocked = { ok: false, code: "invalid-crossing", objectIds: ["beacon.hammer"] };
   setup({ movement: { ...route, status: "active" } });
   expect(decide(cross("north"))).toMatchObject(blocked);
-  setup({}, { selectedAction: { kind: "investigate", targetObjectId: hammer } });
+  setup({}, { selectedAction: { kind: "confront", targetObjectId: hammer } });
   expect(decide(cross("north"))).toMatchObject(blocked);
   setup({ shelter: { rainProtection: 1 } }, { locationId: hammer });
   expect(decide(cross("north"))).toMatchObject(blocked);

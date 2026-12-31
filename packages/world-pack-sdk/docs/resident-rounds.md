@@ -72,9 +72,10 @@ visitor entity in `targetId`. They need wellbeing and must be within reach.
 
 ## Learning a round
 
-Set `learnFromDrops` and `repeat` to true and begin the steps with
-`{"kind":"inspect"}`. The resident waits until they see visitors put things
-down twice at the starting place. The same visitor can do both. The first
+Set `learnFromDrops` to a positive integer, set `repeat` to true and begin the
+steps with `{"kind":"inspect"}`. The resident waits until they see visitors put
+things down that many times at the starting place. The same visitor can
+make all the drops. The first
 inspection follows one interval later. Add a walk out and back to have them
 return for another look. An inspection also works on a regular round.
 It looks for loose things without taking them.

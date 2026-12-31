@@ -38,13 +38,7 @@ export function goneTo(entity: WorldEntity, spaceId: SpaceId, pose: SemanticPose
 }
 
 /** Choices whose target must stay in the chooser's own space. */
-const LOCAL: ReadonlySet<string> = new Set([
-  "seek-shelter",
-  "return-den",
-  "investigate",
-  "leave-den",
-  ...BELIEF_ACT_KINDS,
-]);
+const LOCAL: ReadonlySet<string> = new Set(["seek-shelter", "confront", ...BELIEF_ACT_KINDS]);
 
 /**
  * The entities after `bodies`, with all that is inside them, went to the origin of another space's
@@ -71,7 +65,11 @@ export function relocated(
       if (moving.has(naming)) continue;
       const { locationId, selectedAction } = findEntity(state.entities, naming)!;
       if (locationId === id) return undefined;
-      if (selectedAction?.targetObjectId === id && LOCAL.has(selectedAction.kind)) return undefined;
+      if (
+        selectedAction?.targetObjectId === id &&
+        (selectedAction.habit || selectedAction.workAct || LOCAL.has(selectedAction.kind))
+      )
+        return undefined;
     }
     gone.push([id, goneTo(entity, spaceId, pose)]);
   }

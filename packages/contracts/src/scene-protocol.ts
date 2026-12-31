@@ -226,6 +226,7 @@ function decodeSceneMovementValue(value: unknown, path = "movement"): SceneMovem
 export interface SceneActivity {
   readonly objectId: ObjectId;
   readonly action: string;
+  readonly words?: string;
   readonly atTarget?: true;
 }
 function decodeSceneActivityValue(value: unknown, path = "activity"): SceneActivity {
@@ -235,6 +236,7 @@ function decodeSceneActivityValue(value: unknown, path = "activity"): SceneActiv
   return {
     objectId: decodeOpaqueId(v.objectId, "ObjectId", `${path}.objectId`),
     action: string(v.action, `${path}.action`),
+    ...(v.words === undefined ? {} : { words: string(v.words, `${path}.words`) }),
     ...(v.atTarget === true ? { atTarget: true as const } : {}),
   };
 }

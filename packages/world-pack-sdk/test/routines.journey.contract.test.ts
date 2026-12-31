@@ -112,12 +112,30 @@ const repertoire = {
   timingStream: "routines.timing",
   timingJitterMs: 30000n,
   routines: [
-    { kind: "groom", weight: 1000, durationMs: 60000n },
-    { kind: "investigate", weight: 2000, durationMs: 90000n },
-    { kind: "leave-den", weight: 3000, durationMs: 120000n },
-    { kind: "play", weight: 4000, durationMs: 150000n },
-    { kind: "rest", weight: 5000, durationMs: 180000n },
-    { kind: "return-den", weight: 6000, durationMs: 210000n },
+    { kind: "groom", where: "here", words: "Grooming", weight: 1000, durationMs: 60000n },
+    {
+      kind: "investigate",
+      where: "place",
+      words: "Investigating",
+      weight: 2000,
+      durationMs: 90000n,
+    },
+    {
+      kind: "leave-den",
+      where: "outside",
+      words: "Leaving the den",
+      weight: 3000,
+      durationMs: 120000n,
+    },
+    { kind: "play", where: "here", words: "Playing", weight: 4000, durationMs: 150000n },
+    { kind: "relax", where: "here", words: "Relaxing", weight: 5000, durationMs: 180000n },
+    {
+      kind: "return-den",
+      where: "shelter",
+      words: "Returning to the den",
+      weight: 6000,
+      durationMs: 210000n,
+    },
   ],
 };
 
@@ -148,11 +166,13 @@ it("builds a canonical six-routine repertoire and refuses malformed declarations
     [{ ...repertoire, timingStream: "missing" }, "timingStream"],
     [{ ...repertoire, timingJitterMs: -1n }, "timingJitterMs"],
     [{ ...repertoire, timingJitterMs: 1n << 63n }, "timingJitterMs"],
-    [{ ...repertoire, routines: repertoire.routines.slice(1) }, "routines"],
-    [{ ...repertoire, routines: [...repertoire.routines].reverse() }, "routines[0].kind"],
+    [{ ...repertoire, routines: [] }, "routines"],
+    [{ ...repertoire, routines: [...repertoire.routines].reverse() }, "routines[1].kind"],
   ];
   for (const [field, bad] of [
     ["kind", "rest"],
+    ["words", "  "],
+    ["where", "elsewhere"],
     ["weight", 0],
     ["weight", 10001],
     ["durationMs", 0n],
@@ -212,6 +232,8 @@ it("refuses combined routine and need timing overflow at the authored field", as
 
 it("builds family safety declarations and refuses invalid bounds, stages and missing prerequisites", async () => {
   const family = {
+    kind: "escape",
+    words: "Escaping",
     dependentStages: ["young"],
     maxParentDistance: 2000n,
     refugeObjectId: "unit.den",
@@ -242,11 +264,14 @@ it("builds family safety declarations and refuses invalid bounds, stages and mis
       },
     ],
   };
-  const authored = await source(repertoire, family, lifecycle);
+  expect((await validateWorldPack(await source(undefined, [family], lifecycle), ports)).ok).toBe(
+    true,
+  );
+  const authored = await source(repertoire, [family], lifecycle);
   const built = await buildWorldPack(authored, ports);
   expect(built.ok).toBe(true);
   const valid = await validateWorldPack(authored, ports);
-  expect(valid.ok && valid.value.behaviorPolicy?.utility?.familySafety).toEqual(family);
+  expect(valid.ok && valid.value.behaviorPolicy?.utility?.familySafety).toEqual([family]);
   const invalid = [
     [{ ...family, maxParentDistance: -1n }, "maxParentDistance"],
     [{ ...family, maxParentDistance: 1n << 63n }, "maxParentDistance"],
@@ -261,19 +286,16 @@ it("builds family safety declarations and refuses invalid bounds, stages and mis
   ] as const;
   for (const [value, path] of invalid)
     expect(
-      await validateWorldPack(await source(repertoire, value, lifecycle), ports),
+      await validateWorldPack(await source(repertoire, [value], lifecycle), ports),
     ).toMatchObject({
       ok: false,
       error: {
         code: "INVALID_POLICY",
-        path: `manifest.policies[0]#policy.utility.familySafety.${path}`,
+        path: `manifest.policies[0]#policy.utility.familySafety[0].${path}`,
       },
     });
-  for (const [routines, life] of [
-    [undefined, lifecycle],
-    [repertoire, undefined],
-  ])
-    expect(await validateWorldPack(await source(routines, family, life), ports)).toMatchObject({
+  for (const [routines, life] of [[repertoire, undefined]])
+    expect(await validateWorldPack(await source(routines, [family], life), ports)).toMatchObject({
       ok: false,
       error: { code: "INVALID_POLICY", path: "manifest.policies[0]#policy.utility.familySafety" },
     });

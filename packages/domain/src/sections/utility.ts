@@ -66,7 +66,7 @@ export const utilitySection: WorldSection<"utility"> = {
     order: 170,
     check(policy, _, unread) {
       const familySafety = policy.utility?.familySafety;
-      if (familySafety === undefined) return;
+      if (!familySafety?.some((group) => group.dependentStages !== undefined)) return;
       const { lifecycle } = policy;
       if (lifecycle === undefined)
         throw new EnvironmentValidationError(
@@ -78,15 +78,17 @@ export const utilitySection: WorldSection<"utility"> = {
         lifecycle.kinds.flatMap((kind) => kind.stages.map((stage) => stage.name)),
       );
       refuse(
-        familySafety.dependentStages.flatMap((stage, i) =>
-          stages.has(stage)
-            ? []
-            : [
-                new EnvironmentValidationError(
-                  `policy.utility.familySafety.dependentStages[${i}]`,
-                  "unknown lifecycle stage",
-                ),
-              ],
+        familySafety.flatMap((group, index) =>
+          (group.dependentStages ?? []).flatMap((stage, i) =>
+            stages.has(stage)
+              ? []
+              : [
+                  new EnvironmentValidationError(
+                    `policy.utility.familySafety[${index}].dependentStages[${i}]`,
+                    "unknown lifecycle stage",
+                  ),
+                ],
+          ),
         ),
       );
     },
@@ -174,7 +176,14 @@ function workPolicy(input: unknown, path: string): WorkPolicy {
   };
   return {
     ...raw,
-    hours: span(raw.hours, `${path}.hours`),
+    ...(raw.hours === undefined ? {} : { hours: span(raw.hours, `${path}.hours`) }),
+    ...(Array.isArray(raw.kinds) && {
+      kinds: raw.kinds.map((kind, index) =>
+        kind?.hours === undefined
+          ? kind
+          : { ...kind, hours: span(kind.hours, `${path}.kinds[${index}].hours`) },
+      ),
+    }),
     turnMs: decimal(raw.turnMs, `${path}.turnMs`),
     restMs: decimal(raw.restMs, `${path}.restMs`),
     ...(raw.market === undefined ? {} : { market: span(raw.market, `${path}.market`) }),
@@ -182,17 +191,17 @@ function workPolicy(input: unknown, path: string): WorkPolicy {
 }
 
 function familySafety(input: unknown, path: string): NonNullable<UtilityPolicy["familySafety"]> {
-  const raw = object(
-    input,
-    ["dependentStages", "maxParentDistance", "refugeObjectId", "rainIntensityAtLeast"],
-    path,
-  );
-  return {
-    dependentStages: list(raw.dependentStages, `${path}.dependentStages`, text),
-    maxParentDistance: decimal(raw.maxParentDistance, `${path}.maxParentDistance`),
-    refugeObjectId: decodeOpaqueId(raw.refugeObjectId, "ObjectId", `${path}.refugeObjectId`),
-    rainIntensityAtLeast: integer(raw.rainIntensityAtLeast, `${path}.rainIntensityAtLeast`),
-  };
+  return list(input, path, (item, at) => {
+    if (!item || typeof item !== "object" || Array.isArray(item))
+      return fail(at, "expected safety declaration");
+    const raw = item as Record<string, unknown>;
+    return {
+      ...raw,
+      ...(raw.maxParentDistance === undefined
+        ? {}
+        : { maxParentDistance: decimal(raw.maxParentDistance, `${at}.maxParentDistance`) }),
+    } as NonNullable<UtilityPolicy["familySafety"]>[number];
+  });
 }
 
 function thingWant(input: unknown, path: string): ThingWant {
@@ -221,9 +230,11 @@ function routineRepertoire(input: unknown, path: string): RoutineRepertoire {
     timingStream: text(raw.timingStream, `${path}.timingStream`),
     timingJitterMs: decimal(raw.timingJitterMs, `${path}.timingJitterMs`),
     routines: list(raw.routines, `${path}.routines`, (value, at) => {
-      const entry = object(value, ["kind", "weight", "durationMs"], at);
+      const entry = object(value, ["kind", "words", "where", "weight", "durationMs"], at);
       return {
-        kind: text(entry.kind, `${at}.kind`) as RoutineRepertoire["routines"][number]["kind"],
+        kind: text(entry.kind, `${at}.kind`),
+        words: text(entry.words, `${at}.words`),
+        where: entry.where as RoutineRepertoire["routines"][number]["where"],
         weight: integer(entry.weight, `${at}.weight`),
         durationMs: decimal(entry.durationMs, `${at}.durationMs`),
       };
