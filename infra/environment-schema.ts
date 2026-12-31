@@ -215,6 +215,10 @@ const manifestShape = z.strictObject({
         guestLimit: ruleCount.optional(),
       })
       .optional(),
+    // What the world may spend in all on models that fit players' own words to an act
+    // (docs/protocols/visitor-anchors.md#referee-budget): set at each deploy, for a world whose owner
+    // has no sign-in to switch them on with. Absent leaves the owner's own setting.
+    playerWords: z.strictObject({ allowanceMicrousd: microusd }).optional(),
     compatibilityDate: z.iso.date(),
     modelAliases: z.strictObject({
       default: z.enum(["fixture", "interactive-standard"]),
@@ -281,6 +285,12 @@ const schemaFor = (world: string | undefined) =>
         path: ["personalDetails"],
         message:
           'models are off for the personal-details check (no modelGateway or no moderationJudge): state "personalDetails": "opt-out"; without a judge, passwords and government ids are caught only by the exact checks',
+      });
+    if (manifest.playerWords && manifest.modelGateway === undefined)
+      context.addIssue({
+        code: "custom",
+        path: ["playerWords"],
+        message: "players' own words need a model: name a modelGateway",
       });
     if (reserved.includes(manifest.environment) !== (world === undefined))
       context.addIssue({
