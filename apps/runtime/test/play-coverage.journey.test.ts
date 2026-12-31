@@ -56,6 +56,13 @@ const variants = {
     "vote",
   ],
   damage: ["hit", "mend", "strike"],
+  deliveries: [
+    "delivery-offer",
+    "delivery-accept",
+    "delivery-decline",
+    "delivery-withdraw",
+    "delivery-release",
+  ],
   elements: ["pour", "hold"],
   fastening: ["fasten", "unfasten", "force", "bar", "brace"],
   games: [

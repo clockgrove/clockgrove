@@ -1,0 +1,220 @@
+{
+  "order": 35,
+  "description": "; or agree on a delivery with someone here. Offer as debtor or creditor, naming the other person, promised goods and deadline in simulation milliseconds. Optionally name a receiving store and goods to pass from creditor to debtor at acceptance. Use the delivery id to answer, withdraw or release",
+  "acts": [
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "delivery-offer"
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "debtor",
+            "creditor"
+          ]
+        },
+        "other": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "persona"
+                },
+                "personaId": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "kind",
+                "personaId"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "character"
+                },
+                "objectId": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "kind",
+                "objectId"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "promised": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "objectId": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "objectId"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "quantity": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "required": [
+                "kind",
+                "quantity"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "deadline": {
+          "type": "string",
+          "minLength": 1
+        },
+        "storeId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "inReturn": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "objectId": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "objectId"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "quantity": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "required": [
+                "kind",
+                "quantity"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "role",
+        "other",
+        "promised",
+        "deadline"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "delivery-accept"
+        },
+        "deliveryId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "deliveryId"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "delivery-decline"
+        },
+        "deliveryId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "deliveryId"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "delivery-withdraw"
+        },
+        "deliveryId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "deliveryId"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "delivery-release"
+        },
+        "deliveryId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "kind",
+        "deliveryId"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

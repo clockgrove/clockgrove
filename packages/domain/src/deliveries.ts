@@ -277,7 +277,7 @@ const proposal = z.strictObject({
   kind: z.literal("delivery-offer"),
   other: holderSchema,
   role: z.enum(["debtor", "creditor"]),
-  give: goods,
+  promised: goods,
   deadline: writtenDeadline,
   inReturn: goods.optional(),
   storeId: id.optional(),

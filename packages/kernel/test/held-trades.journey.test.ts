@@ -943,7 +943,7 @@ it("takes just the promised return at agreement in a crew or between players", a
         kind: "delivery-offer",
         role: "creditor",
         other: debtor,
-        give: { kind: "log", quantity: 4 },
+        promised: { kind: "log", quantity: 4 },
         deadline: "1000000",
         inReturn: { kind: "coin", quantity: 3 },
       },

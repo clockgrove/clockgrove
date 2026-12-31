@@ -38,7 +38,7 @@ the giver from an operator or a scheduled flow. These facts contain no agreement
 ## Making an agreement
 
 A joined player sends a `visitor.commons` action with kind `delivery-offer`. Give their
-`role` (`debtor` or `creditor`), the `other` holder, `give` and a future `deadline` in
+`role` (`debtor` or `creditor`), the `other` holder, `promised` and a future `deadline` in
 decimal simulation milliseconds. Goods are either `{objectId}` or `{kind, quantity}`.
 The optional `storeId` is a receiving container or matching resource store both approve.
 Optional `inReturn` goods go from creditor to debtor at acceptance. The command id

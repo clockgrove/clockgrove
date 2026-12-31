@@ -136,11 +136,12 @@ export function decideDelivery(ctx: Exchange, action: DeliveryAction, id: string
     state: withDeliveries(changed, next),
   });
   if (action.kind === "delivery-offer") {
-    const { role, other, kind, deadline, ...goods } = action;
+    const { role, other, kind, deadline, promised, ...goods } = action;
     const parties =
       role === "debtor" ? { debtor: by, creditor: other } : { debtor: other, creditor: by };
     const terms = {
       ...goods,
+      give: promised,
       ...parties,
       deadline: BigInt(deadline),
       deliveryId: id,

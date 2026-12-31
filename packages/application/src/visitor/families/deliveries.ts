@@ -28,7 +28,7 @@ function resolved(act: VisitorAct, action: DeliveryAction): DeliveryAction | und
   const thing = (id: string) =>
     resolveVisitorSource(policy, current, act, id) ??
     [...carried.values()].find((v) => v.id === id)?.item.id;
-  const goods = (what: typeof action.give) => {
+  const goods = (what: typeof action.promised) => {
     if ("kind" in what) return what;
     const objectId = thing(what.objectId);
     return objectId ? { objectId } : undefined;
@@ -38,7 +38,7 @@ function resolved(act: VisitorAct, action: DeliveryAction): DeliveryAction | und
     other.kind === "character"
       ? resolveVisitorParty(policy, current, act, other.objectId)
       : undefined;
-  const give = goods(action.give);
+  const give = goods(action.promised);
   const inReturn = action.inReturn && goods(action.inReturn);
   const storeId = action.storeId && thing(action.storeId);
   if (
@@ -51,7 +51,7 @@ function resolved(act: VisitorAct, action: DeliveryAction): DeliveryAction | und
   return {
     ...action,
     other: objectId ? { kind: "character", objectId } : other,
-    give,
+    promised: give,
     ...(inReturn && { inReturn }),
     ...(storeId && { storeId }),
   };

@@ -1603,7 +1603,7 @@ it("agrees on delivery with a second yes, pays at once and releases by the credi
     kind: "delivery-offer",
     role: "creditor",
     other: debtor,
-    give: { objectId: "lamp" },
+    promised: { objectId: "lamp" },
     storeId: "stone",
     deadline: "1000000",
     inReturn: { objectId: "glass" },
