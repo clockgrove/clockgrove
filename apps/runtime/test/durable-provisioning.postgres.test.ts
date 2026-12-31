@@ -16,7 +16,10 @@ import { canonicalBytes } from "@clockgrove/kernel";
 import { seedGenesis } from "@clockgrove/simulator";
 import pg from "pg";
 import { describe, expect, it } from "vitest";
-import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
+import {
+  EXPECTED_SEED_PROJECTION_HASHES,
+  sha256Hex,
+} from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { runtimeBindingManifest } from "../src/cloudflare-entry.js";
 import { stableWorkflowInstanceId } from "../src/routing.js";
 import * as workflows from "../src/workflows.js";
@@ -45,8 +48,8 @@ const COUNTS = `SELECT
 // The terminal case released its source; the header stays as permanent evidence.
 const RELEASED = `SELECT (workflow_source IS NULL AND workflow_source_bytes IS NULL)::text || '|' ||
   (workflow_request->'authorization' IS NOT NULL)::text FROM clockgrove_birth.provisioning_cases`;
-const EXPECTED_COUNTS =
-  "1|1|2|1|1|5|1|702644ad67a391da9aef59165338c00055e728eb5df8a644c99550fddf4a34e0";
+const expectedCounts = (owner: NativeWorldOwner) =>
+  `1|1|2|1|1|5|1|${EXPECTED_SEED_PROJECTION_HASHES[owner.world.artifact.version]}`;
 
 interface Launch {
   readonly envelope: LifecycleWorkflowEnvelope;
@@ -231,7 +234,7 @@ describe("native durable world birth", () => {
               status: 200,
               body: interrupted,
             });
-            expect(await owner.sql(COUNTS)).toBe(EXPECTED_COUNTS);
+            expect(await owner.sql(COUNTS)).toBe(expectedCounts(owner));
             expect(
               JSON.parse(
                 await owner.sql(
@@ -305,7 +308,7 @@ describe("native durable world birth", () => {
                 readinessInstanceId: launch.readinessInstanceId,
               },
             });
-            expect(await owner.sql(COUNTS)).toBe(EXPECTED_COUNTS);
+            expect(await owner.sql(COUNTS)).toBe(expectedCounts(owner));
             expect(await owner.durable()).toBe(durable);
             // A ready case reconciles from PostgreSQL alone, so lost history and conflicts refuse the
             // same way whichever boundary the birth recovered across: proven once (issue 634).
@@ -341,7 +344,7 @@ describe("native durable world birth", () => {
                   readinessInstanceId: launch.readinessInstanceId,
                 },
               });
-              expect(await owner.sql(COUNTS)).toBe(EXPECTED_COUNTS);
+              expect(await owner.sql(COUNTS)).toBe(expectedCounts(owner));
               expect(await owner.durable()).toBe(durable);
               await owner.sql(`INSERT INTO clockgrove.tenant_principals (tenant_id, principal_id)
                 VALUES ('${owner.scope.tenantId}', 'other-principal');
@@ -696,7 +699,7 @@ describe("native durable world birth", () => {
           "complete",
           "readiness",
         );
-        expect(await owner.sql(COUNTS)).toBe(EXPECTED_COUNTS);
+        expect(await owner.sql(COUNTS)).toBe(expectedCounts(owner));
         expect(
           await owner.sql("SELECT workflow_request_hash FROM clockgrove_birth.provisioning_cases"),
         ).toBe(accepted);
@@ -786,7 +789,7 @@ describe("native durable world birth", () => {
         await waitForNativeWorkflow(owner, launch.instanceId, "complete");
         await waitForBirthCase(owner, "ready");
         await waitForNativeWorkflow(owner, launch.readinessInstanceId, "complete", "readiness");
-        expect(await owner.sql(COUNTS)).toBe(EXPECTED_COUNTS);
+        expect(await owner.sql(COUNTS)).toBe(expectedCounts(owner));
         expect(
           await owner.sql(
             "SELECT workflow_run_id || '|' || request_hash || '|' || content_hash FROM clockgrove_birth.provisioning_cases",

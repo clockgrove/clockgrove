@@ -42,7 +42,7 @@ interface Fact {
     spaceId: string;
     text: string;
     action: { objectId: string; recipient: { personaId: string } };
-    fact: { action: string; gift?: { spaceId: string } };
+    fact: { action: string; by?: string; objectId?: string; gift?: { spaceId: string } };
   };
 }
 
@@ -123,6 +123,16 @@ export async function createCrowdAudit(
           type === "visitor.mobility" &&
           payload.spaceId === room &&
           (persona !== personaId || payload.kind === "give")
+        )
+          expected.push({ sequence, spaceId: room });
+        // The rotation always drops the hammer in the hall before giving up ownership.
+        if (
+          type === "visitor.commons" &&
+          payload.fact.action === "own-pass" &&
+          payload.fact.by === "release" &&
+          payload.fact.objectId === "beacon.hammer" &&
+          room === "beacon.hall" &&
+          persona !== personaId
         )
           expected.push({ sequence, spaceId: room });
         // An offer is seen by everyone here, the two it is between among them.
