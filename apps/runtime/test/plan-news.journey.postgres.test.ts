@@ -78,7 +78,8 @@ it("answers only from the resident's surviving reports", async (ctx) => {
   await act({ kind: "go", exit: "north" });
   await act({ kind: "go", exit: "south" });
   await act({ kind: "say", text: "Hello." });
-  await expect.poll(news).toContain("beacon.pilot|1875|beacon.master");
+  // Half of what the keeper believes, or 51% once a round has brought the pilot past the keeper.
+  await expect.poll(news).toMatch(/^beacon\.pilot\|(?:1875|1912)\|beacon\.master$/mu);
   const arrive = async () => {
     const arrival = await run("play_act", { token, action: { kind: "go", exit: "north" } });
     expect(arrival.outcome.status).toBe("committed");
