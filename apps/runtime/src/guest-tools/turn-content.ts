@@ -68,25 +68,3 @@ export async function visitorTurn(
   } catch {}
   return missing;
 }
-
-/** Render only a successful game response, never tool arguments or a stored MCP attachment. */
-export async function turnContent(
-  shared: SharedPlay,
-  gameId: string,
-  token: string,
-  args: Fields,
-  answer: Fields,
-): Promise<TurnResult> {
-  if (answer.gameId !== gameId || typeof answer.guestId !== "string") return { content: [] };
-  try {
-    const { presents, turnMedia, clip } = args;
-    const response = await shared.send("games", `/internal/turn-media/${gameId}/render`, token, {
-      answer,
-      presents,
-      turnMedia: clip ? "radio" : turnMedia,
-      clip,
-    });
-    return await turnResult(response);
-  } catch {}
-  return { content: [UNAVAILABLE] };
-}

@@ -40,18 +40,17 @@ async function watch({ onTestFinished }: import("vitest").TestContext) {
     },
   });
   const { call } = world;
-  const { token, invitation } = (await call("start_world", {})).value;
-  const friend = (await call("enter_world", { invitation })).value;
+  const { token, invitation } = (await call("play_start", {})).value;
+  const friend = (await call("play_join", { invitation })).value;
   return { world, call, token, friend };
 }
 it("returns the waiting player's points after a friend agrees", async (ctx) => {
   const { world, call, token, friend } = await watch(ctx);
-  const wait = async () =>
-    (await call("shared_sleep", { token, minutes: 2, key: "first" })).value.outcome;
+  const wait = async () => (await call("sleep", { token, minutes: 2, key: "first" })).value.outcome;
   expect((await wait()).waitingFor).toEqual([friend.personaId]);
-  expect(
-    (await call("shared_sleep", { token: friend.token, allowSkip: true })).value.outcome.status,
-  ).toBe("committed");
+  expect((await call("sleep", { token: friend.token, allowSkip: true })).value.outcome.status).toBe(
+    "committed",
+  );
   const answer = await wait();
   const events = await journalOf(world).events();
   expect(
@@ -66,7 +65,7 @@ it("returns the waiting player's points after a friend agrees", async (ctx) => {
   expect((await why(token)).changes).toEqual([
     { worth: 4, act: "world", at: expect.any(String), says: "Time" },
   ]);
-  await call("shared_sleep", { token, minutes: 2, key: "second" });
+  await call("sleep", { token, minutes: 2, key: "second" });
   expect((await wait()).scoreChanges).toEqual(answer.scoreChanges);
 });
 
@@ -74,11 +73,11 @@ it.for(["agrees", "leaves"])(
   "shows the keyless waiter's points when a friend %s",
   async (release, ctx) => {
     const { call, token, friend } = await watch(ctx);
-    const held = (await call("shared_sleep", { token, minutes: 2 })).value.outcome;
+    const held = (await call("sleep", { token, minutes: 2 })).value.outcome;
     expect(held.waitingFor).toEqual([friend.personaId]);
-    if (release === "leaves") await call("shared_leave", { token: friend.token });
-    else await call("shared_sleep", { token: friend.token, allowSkip: true });
-    const look = (await call("shared_look", { token })).value;
+    if (release === "leaves") await call("play_leave", { token: friend.token });
+    else await call("sleep", { token: friend.token, allowSkip: true });
+    const look = (await call("scene", { token })).value;
     expect(look.acts).toMatchObject([
       {
         act: "wait",

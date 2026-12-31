@@ -19,11 +19,7 @@ import * as deploy from "../../../scripts/ci/deploy.mjs";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { applyMigrations, databaseCreateOptions, psql, psqlQuery, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
-import {
-  hostedPrivateGameDefinition,
-  literal,
-  provisionHostedWorld,
-} from "../local/hosted-fixture.js";
+import { hostedGuestDefinition, literal, provisionHostedWorld } from "../local/hosted-fixture.js";
 import { bundleLocalWorker, HOSTED_ENTRY, type LocalDatabaseFixture } from "../local/world.js";
 import { guestTool } from "./guest-world-probe.js";
 import { connectionString } from "./world-fixture.js";
@@ -69,14 +65,14 @@ it.each(["rollback", "failed disposable deploy"])(
             resourcePersistencePath: join(root, "storage"),
             cf: false,
             durableObjects: {
-              PRIVATE_GAME_DO: { className: "PrivateGameDO", useSQLite: true },
+              GUEST_DO: { className: "GuestDO", useSQLite: true },
               WORLD_DO: { className: "WorldDO", useSQLite: true },
               SPACE_DO: { className: "SpaceDO", useSQLite: true },
               ACTOR_AGENT_DO: { className: "ActorAgentDO", useSQLite: true },
             },
             hyperdrives: { HYPERDRIVE: connection("clockgrove_runtime") },
             r2Buckets: ["ASSETS_BUCKET"],
-            bindings: deploy.privateGameVariables(
+            bindings: deploy.guestVariables(
               {
                 RUNTIME_ORIGIN: "https://rollback.example",
                 RUNTIME_SIGNING_SECRET: secret,
@@ -106,9 +102,9 @@ it.each(["rollback", "failed disposable deploy"])(
             await provisionHostedWorld(pack, admin.toString());
             await sql(`INSERT INTO clockgrove_birth.world_start_rules (tenant_id, worlds_per_person)
             SELECT tenant_id, 1 FROM clockgrove.tenants ON CONFLICT DO NOTHING`);
-            const { bytes, digest } = (await hostedPrivateGameDefinition(pack))!;
+            const { bytes, digest } = (await hostedGuestDefinition(pack))!;
             const bucket = await worker.getR2Bucket("ASSETS_BUCKET");
-            await bucket.put(deploy.privateGameDefinitionKey(digest), bytes);
+            await bucket.put(deploy.guestDefinitionKey(digest), bytes);
             return options(digest);
           }
           async function play(name: string, args: Record<string, unknown>) {

@@ -15,7 +15,7 @@ it("Identifies recipients, divided gifts and things taken from containers", {
 
     stacks: { "axe-01": ["log", 20] },
   });
-  const join = async () => (await call("shared_join")).value;
+  const join = async () => (await call("play_join")).value;
   const a = await join(),
     b = await join();
   const name = (p: typeof a) => "Guest " + p.personaId.slice(14, 20);
@@ -30,7 +30,7 @@ it("Identifies recipients, divided gifts and things taken from containers", {
   await act({ kind: "take-out", objectId: hammer, containerId: chest });
   expect(
     (
-      await call("shared_carry", {
+      await call("carry", {
         token: a.token,
         act: "give",
         thingId: hammer,
@@ -40,7 +40,7 @@ it("Identifies recipients, divided gifts and things taken from containers", {
   ).toBe("committed");
   await act({ kind: "carry", act: "pickup", thingId: objectId });
   await act({ kind: "amount-give", objectId, quantity: 3, to: b.personaId });
-  const pending = (await call("shared_look", { token: b.token })).value;
+  const pending = (await call("scene", { token: b.token })).value;
   expect(pending.inventory).toBeUndefined();
   expect(pending.perceived).toEqual(
     expect.arrayContaining([
@@ -51,7 +51,7 @@ it("Identifies recipients, divided gifts and things taken from containers", {
   );
 
   const accepted = (
-    await call("shared_carry", {
+    await call("carry", {
       token: b.token,
       act: "accept",
       thingId: pending.gifts[0].id,

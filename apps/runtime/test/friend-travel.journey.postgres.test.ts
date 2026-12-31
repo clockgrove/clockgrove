@@ -37,7 +37,7 @@ it("Identifies both bearers and hears the load as the light moves", { timeout: 6
       { subject: "beacon.hall", fact: "sky", value: "covered" },
     ],
   });
-  const join = async () => (await call("shared_join")).value;
+  const join = async () => (await call("play_join")).value;
   const a = await join(),
     b = await join();
   const name = (p: typeof a) => "Guest " + p.personaId.slice(14, 20);
@@ -46,7 +46,7 @@ it("Identifies both bearers and hears the load as the light moves", { timeout: 6
     const out = (await call("play_act", { token: p.token, action })).value.outcome;
     expect(out, JSON.stringify([action, out?.reason])).toMatchObject({ status: "committed" });
   };
-  const seen = async () => (await call("shared_look", { token: b.token })).value.perceived;
+  const seen = async () => (await call("scene", { token: b.token })).value.perceived;
   const c = await join(),
     d = await join();
   await act({ kind: "light", target: chest });
@@ -60,7 +60,7 @@ it("Identifies both bearers and hears the load as the light moves", { timeout: 6
     "You hear heavy footsteps.",
     `${both} carry Chest out together, by the way north. It is dark here now.`,
   ]);
-  expect((await call("shared_look", { token: d.token })).value.perceived).toEqual([
+  expect((await call("scene", { token: d.token })).value.perceived).toEqual([
     "You hear heavy footsteps.",
     `${both} carry Chest in together. Light reaches you now.`,
   ]);

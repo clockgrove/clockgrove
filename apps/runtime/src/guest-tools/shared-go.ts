@@ -2,7 +2,7 @@ import { text } from "./schema.js";
 import { after, defineSharedTool } from "./shared-play.js";
 
 defineSharedTool({
-  name: "shared_go",
+  name: "go",
   commands: ["visitor.move"],
   keyed: true,
   description: `Go through an exit, by the id a look listed.${after}`,

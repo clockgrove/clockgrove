@@ -3,7 +3,7 @@ import { settledContinuation, shopPrice } from "@clockgrove/kernel";
 import { JOURNAL_EVENT_REGISTRY } from "../event-registry.js";
 import type { JournalExecuteRequest } from "../journal.js";
 import { verifyJournalRequest } from "../journal-verification.js";
-import { encodePartitionState } from "../partition-state.js";
+import { leftState } from "../partition-state.js";
 import { VISITOR_HOLDING } from "../visitor/events.js";
 import { decodeWorldContinuation, encodeWorldContinuation } from "../world-continuation.js";
 import { followingEvent } from "./record.js";
@@ -43,7 +43,7 @@ export function watchQuotes(locked: LockedPartitionState, shops: WorldBehaviorPo
     verifyJournalRequest({ ...request, events }, JOURNAL_EVENT_REGISTRY);
     const commit = live?.amend({ quoteRevisions });
     const next =
-      commit?.state ?? encodePartitionState({ ...act.after!, state: { ...state, quoteRevisions } });
+      commit?.state ?? leftState(locked, { ...act.after!, state: { ...state, quoteRevisions } });
     const open = act.continuation && decodeWorldContinuation(act.continuation);
     return {
       ...act,

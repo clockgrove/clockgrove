@@ -13,7 +13,7 @@ declare module "../group.js" {
 
 declare module "../visitor-read.js" {
   interface VisitorReads {
-    /** Who left a photo or recording the visitor can reach, and when (`shared_who_left`). */
+    /** Who left a photo or recording the visitor can reach, and when (`play_why`). */
     visitorLeft?(
       scope: RuntimeScope,
       context: TrustedContext,

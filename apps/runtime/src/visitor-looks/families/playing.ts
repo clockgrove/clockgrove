@@ -8,7 +8,7 @@ declare module "../family.js" {
     playing: true;
   }
   interface LookReads {
-    /** Who left the photo, recording or film a visitor names, and when (`shared_who_left`). */
+    /** Who left the photo, recording or film a visitor names, and when (`play_why`). */
     visitorLeft(
       artifacts: (client: PostgreSqlClient) => ArtifactStore,
       target: string,

@@ -133,7 +133,7 @@ it("exports a search win as hints only when ordinary skill wins", async ({ onTes
   for (const exit of ["north", "up"]) {
     const reply = await call("play_hint", { token, level: "answer" });
     expect(reply.value.hint?.text, reply.text).toBe(`Go through the “${exit}” exit.`);
-    expect((await call("shared_go", { token, exit })).value.outcome).toMatchObject({
+    expect((await call("go", { token, exit })).value.outcome).toMatchObject({
       status: "committed",
     });
   }

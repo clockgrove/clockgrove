@@ -81,7 +81,7 @@ A knock or a forced lid can still be heard when the visitor is hidden. The
 
 ## Choosing one sense
 
-Pass an optional `sense` to `visitor.examine` or `shared_examine`. A `look` uses sight,
+Pass an optional `sense` to `visitor.examine` or `play_act.action.kind: "examine"`. A `look` uses sight,
 `listen` uses hearing, and `touch` and `smell` use their own channels. An intentional
 `taste` can tell a thing's material and condition as smell can, subject to the body's
 declared senses. Listening to a place includes audible standing sounds. Listening to a thing includes only its own sounds. Only sight can read writing or describe another person.

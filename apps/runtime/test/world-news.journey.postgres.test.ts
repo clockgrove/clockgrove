@@ -24,7 +24,7 @@ it("keeps one agreement for each member and world beside the world, and decides 
   const sql = await worldDatabase(runtime);
   const news = async (token: string, change: Body = {}) =>
     (await call("news", { token, ...change })).value;
-  const join = async () => (await call("shared_join")).value as { token: string };
+  const join = async () => (await call("play_join")).value as { token: string };
   const { token: ada } = await join();
   const { token: bo } = await join();
 
@@ -140,9 +140,9 @@ it("keeps one agreement for each member and world beside the world, and decides 
   expect((await signal(adaId, "old"))[1]).toBe("stale");
 
   // Ada plays on. Her zone and handle are in her own agreement and nowhere else.
-  await call("shared_say", { token: ada, text: "Good night." });
+  await call("say", { token: ada, text: "Good night." });
   const others = [];
-  for (const tool of ["news", "shared_wait", "shared_look", "shared_plot"])
+  for (const tool of ["news", "wait", "scene", "plot"])
     others.push((await call(tool, { token: bo })).text);
   expect(JSON.parse(others[0]!)).toEqual({ ...none, used: 0, offered });
   expect(others.join()).toContain("Good night.");
@@ -171,7 +171,7 @@ it("keeps one agreement for each member and world beside the world, and decides 
   }
 
   // A private world has an agreement of its own, by the same tool; a world for one has no friends in it.
-  const own = (await call("start_world", { token: ada, key: "ours", time: "play" })).value;
+  const own = (await call("play_start", { token: ada, key: "ours", time: "play" })).value;
   const privateDefaults = {
     ...none,
     used: 0,
@@ -186,15 +186,15 @@ it("keeps one agreement for each member and world beside the world, and decides 
     ],
   };
   expect(await news(own.token)).toEqual(privateDefaults);
-  const alone = (await call("start_world", { token: bo, key: "mine", entry: "one" })).value;
+  const alone = (await call("play_start", { token: bo, key: "mine", entry: "one" })).value;
   expect((await news(alone.token)).offered).toEqual([]);
   expect((await news(alone.token, { on: true, kinds: ["friend"] })).reason).toBe(
     "This world has no news to send you while you are away.",
   );
   // Whoever watches may agree too, and keeps it when an invitation to play makes them a player.
-  const watch = (await call("invite_to_world", { token: own.token, kind: "watch" })).value;
+  const watch = (await call("play_invite", { token: own.token, kind: "watch" })).value;
   const enter = async (invitation: string) =>
-    (await call("enter_world", { token: bo, invitation })).value;
+    (await call("play_join", { token: bo, invitation })).value;
   const watching = await enter(watch.invitation);
   expect(watching.as).toBe("watch");
   const choice = { on: true, kinds: ["friend"], timeZone: "Europe/Paris" };
@@ -205,7 +205,7 @@ it("keeps one agreement for each member and world beside the world, and decides 
   expect((await news(bo)).on).toBe(false);
 
   // Leaving keeps a membership, and what goes with it; its end takes the agreement and its signals.
-  await call("shared_leave", { token: ada });
+  await call("play_leave", { token: ada });
   expect(await news(ada)).toMatchObject(agreed);
   const mine = `principal_id = '${adaId}' AND world_id = '${world.scope.worldId}'`;
   const left = () =>
@@ -245,12 +245,12 @@ it("keeps one agreement for each member and world beside the world, and decides 
     (SELECT count(*) FROM clockgrove.member_news_addresses WHERE ${theirs}),
     (SELECT count(*) FROM clockgrove.member_news_signals WHERE ${theirs}),
     (SELECT count(*) FROM clockgrove.member_news_signals WHERE ${theirs} AND delivered_at IS NOT NULL)`);
-  expect((await call("shared_leave", { token, stepOut: true })).value.outcome.status).toBe(
+  expect((await call("play_leave", { token, stepOut: true })).value.outcome.status).toBe(
     "committed",
   );
   expect(await news(token)).toMatchObject({ ...privateChoice, used: 2 });
   expect(await remaining()).toBe("1|1|1|2|1");
-  expect((await call("shared_leave", { token, permanent: true })).value.outcome.status).toBe(
+  expect((await call("play_leave", { token, permanent: true })).value.outcome.status).toBe(
     "committed",
   );
   expect(await remaining()).toBe("0|0|0|0|0");

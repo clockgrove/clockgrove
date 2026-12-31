@@ -79,10 +79,10 @@ for (const resident of [false, true])
         expect(result.error, result.text).toBe(false);
         return result.value;
       };
-      const { token, invitation } = await ask("start_world", {
+      const { token, invitation } = await ask("play_start", {
         entry: resident ? "one" : "invited",
       });
-      const other = resident ? undefined : await ask("enter_world", { invitation });
+      const other = resident ? undefined : await ask("play_join", { invitation });
       const act = async (by: string, action: object) => {
         const { outcome } = await ask("play_act", { token: by, action });
         expect(outcome).toMatchObject({ status: "committed" });
@@ -105,7 +105,7 @@ for (const resident of [false, true])
       if (resident) await act(token, { kind: "game-pass", gameId });
       else
         expect(
-          (await ask("shared_carry", { token: other.token, act: "pickup", thingId: thing })).outcome
+          (await ask("carry", { token: other.token, act: "pickup", thingId: thing })).outcome
             .status,
         ).toBe("committed");
       const { score } = await ask("play_why", { token, gameId });
@@ -139,7 +139,7 @@ for (const resident of [false, true])
         ]);
       }
       if (!resident && !away) {
-        await ask("shared_carry", { token: other.token, act: "drop", thingId: thing });
+        await ask("carry", { token: other.token, act: "drop", thingId: thing });
         const next = await begin();
         expect((await ask("play_why", { token, gameId: next })).score.table).toMatchObject({
           fromGameId: gameId,

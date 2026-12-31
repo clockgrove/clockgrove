@@ -1,5 +1,4 @@
 import { definePlayTool } from "./play.js";
-import { sharedRun } from "./played-acts.js";
 import { kind, text } from "./schema.js";
 
 definePlayTool({
@@ -15,5 +14,13 @@ definePlayTool({
     personId: text,
   },
   optional: ["kind", "withdraw", "singleUse", "personId"],
-  run: sharedRun("invite_to_world"),
+  run: async ({ required, scopeOf }, { token, kind: as, withdraw, singleUse, personId }) =>
+    required("runtime", "/v1/runtime/private-worlds/invite", token, {
+      version: 1,
+      ...(await scopeOf(token)),
+      ...(withdraw && { withdraw }),
+      ...(singleUse && { singleUse }),
+      ...(personId !== undefined && { personId }),
+      ...(as !== undefined && { kind: as }),
+    }),
 });

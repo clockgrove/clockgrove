@@ -29,12 +29,12 @@ it("keeps earlier rooms through undo and restart until seen again", async () => 
   const first = (await call("play_start", { time: "play" })).value;
   const { token } = first;
   const go = async (token: string, exit: string) => {
-    expect((await call("shared_go", { token, exit })).value.outcome.status).toBe("committed");
+    expect((await call("go", { token, exit })).value.outcome.status).toBe("committed");
   };
   const gallery = {
     spaceId: "beacon.gallery",
     name: "Chart gallery",
-    light: "daylight",
+    light: "ambient",
     exits: [
       { name: "south", taken: false, to: "beacon.hall" },
       { name: "up", taken: false },
@@ -42,7 +42,7 @@ it("keeps earlier rooms through undo and restart until seen again", async () => 
   };
   await go(token, "north");
   expect((await map(token))[1]).toEqual(gallery);
-  expect((await call("shared_commons", { token, kind: "undo" })).value.outcome.undone.acts).toBe(1);
+  expect((await call("action", { token, kind: "undo" })).value.outcome.undone.acts).toBe(1);
   const before = { ...gallery, fromBefore: true };
   expect(await map(token)).toEqual([expect.objectContaining({ name: "Lighthouse hall" }), before]);
   await go(token, "east");
@@ -57,7 +57,7 @@ it("keeps earlier rooms through undo and restart until seen again", async () => 
     {
       spaceId: "beacon.store",
       name: "Oil store",
-      light: "daylight",
+      light: "ambient",
       fromBefore: true,
       exits: [{ name: "west", taken: true, to: "beacon.hall" }],
     },

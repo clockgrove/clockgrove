@@ -19,15 +19,15 @@ const CARD = "my card is 4111 1111 1111 1111";
 it("lets a holder write on, tear up and answer what was left, for every finder to know", async () => {
   await lighthouseWorld(WORDS, async (world) => {
     const { live, uploads, sql, catchUp, stored, tool, post, send, move } = world;
-    const [ada, bo] = [await tool("shared_join", {}), await tool("shared_join", {})];
-    const { notice } = await tool("shared_media", { token: ada.token });
+    const [ada, bo] = [await tool("play_join", {}), await tool("play_join", {})];
+    const { notice } = await tool("play_media", { token: ada.token });
     expect(notice.seenBy).toContain("write on it, tear it up or answer it");
     expect(notice.deleting).toContain("can't be brought back");
     const bring = async ({ token }: Body, kind: string) => {
-      const { notice } = await tool("shared_media", { token });
+      const { notice } = await tool("play_media", { token });
       const file = { kind, upload: btoa(`a ${kind}`), agree: notice.version };
-      const { uploadId, item } = (await tool("shared_media_send", { token, ...file })).upload;
-      const { outcome } = await tool("shared_bring", { token, item });
+      const { uploadId, item } = (await tool("play_media_send", { token, ...file })).upload;
+      const { outcome } = await tool("bring", { token, item });
       return { item, uploadId, thing: outcome.thingId };
     };
     /** Tears it up over HTTP: warned of first, then confirmed. */
@@ -41,13 +41,13 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
       return (await send(token, confirmed, scope)).status;
     };
     const write = async ({ token }: Body, target: string, text: string, key?: string) =>
-      (await tool("shared_write", { token, target, text, ...(key && { key }) })).outcome;
+      (await tool("write", { token, target, text, ...(key && { key }) })).outcome;
     /** What was done to a thing, and the other thing each link names. */
     const marks = async ({ token }: Body, target: string) =>
-      (await tool("shared_who_left", { token, target })).causes.map((cause: Body) =>
+      (await tool("provenance", { token, target })).causes.map((cause: Body) =>
         cause.thing ? [cause.category, cause.thing.id] : cause.category,
       );
-    const play = ({ token }: Body, target: string) => tool("shared_play", { token, target });
+    const play = ({ token }: Body, target: string) => tool("play", { token, target });
 
     // In its maker's hands nobody else reaches it; left, only whoever picks it up changes it.
     const photo = await bring(ada, "photo");
@@ -95,7 +95,7 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
     ]);
     expect(await sql(writings)).toBe("2");
     // What a key keeps for its repeat has the words said aloud, and never the words written.
-    await tool("shared_say", { token: bo.token, text: ALOUD, key: "s" });
+    await tool("say", { token: bo.token, text: ALOUD, key: "s" });
     expect([await stored(ALOUD), await stored(LAMP)]).toEqual([true, false]);
 
     // Whoever looks later reads them, in the feed and in what they open; the journal never holds them.
@@ -111,7 +111,7 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
     // Bo answers with a recording of their own, and either one says so.
     const sound = await bring(bo, "sound");
     const reply = async (target: string) =>
-      (await tool("shared_reply", { token: bo.token, target, with: sound.thing })).outcome;
+      (await tool("reply", { token: bo.token, target, with: sound.thing })).outcome;
     expect((await reply(sound.thing)).code).toBe("same-object");
     expect((await reply(photo.thing)).status).toBe("committed");
     expect((await reply(photo.thing)).code).toBe("unavailable");
@@ -122,7 +122,7 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
     // Torn while the bucket is away, it is closed to everyone at once, and erased once the bucket is back.
     expect(await move(ada.token, "pickup", photo.thing)).toBe(200);
     // The first ask only warns, and a warning of one thing confirms no other.
-    const warned = await tool("shared_tear", { token: ada.token, target: photo.thing });
+    const warned = await tool("tear", { token: ada.token, target: photo.thing });
     expect(warned.outcome).toMatchObject({
       code: "confirmation-required",
       reason: expect.stringContaining("erased"),
@@ -132,7 +132,7 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
     const other = await bring(ada, "photo");
     const { confirm } = warned.outcome;
     const mistaken = { token: ada.token, target: other.thing, confirm };
-    expect((await tool("shared_tear", mistaken)).outcome.code).toBe("invalid-input");
+    expect((await tool("tear", mistaken)).outcome.code).toBe("invalid-input");
     const collect = async () => {
       const asked = { version: 1, ...live.scope, uploadId: photo.uploadId };
       return (await (await post("/v1/runtime/media/collect", asked, ada.token)).json()) as Body;
@@ -154,27 +154,27 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
     const kept = `SELECT state||coalesce(words,'') FROM clockgrove.media_items WHERE item_id='${photo.item}'`;
     expect([await sql(kept), await sql(writings)]).toEqual(["erased", "0"]);
     expect(await sql("SELECT count(*) FROM clockgrove.player_media_removals")).toBe("0");
-    const { causes } = await tool("shared_who_left", { token: ada.token, target: photo.thing });
+    const { causes } = await tool("provenance", { token: ada.token, target: photo.thing });
     expect(causes.at(-1)).toMatchObject({
       category: "torn",
       by: { id: ada.personaId, name: "You" },
     });
     // With the bucket there, tearing has erased the file before it answers.
     const once = { token: ada.token, target: other.thing };
-    const { outcome } = await tool("shared_tear", once);
-    const torn = await tool("shared_tear", { ...once, confirm: outcome.confirm });
+    const { outcome } = await tool("tear", once);
+    const torn = await tool("tear", { ...once, confirm: outcome.confirm });
     await catchUp();
     expect([torn.outcome.status, uploads.files.has(other.item)]).toEqual(["committed", false]);
 
     // Deleting the photo leaves its answer whole, which names it no more.
-    await tool("shared_media_delete", { token: ada.token, thingId: photo.thing });
+    await tool("play_media_delete", { token: ada.token, thingId: photo.thing });
     expect(await move(bo.token, "drop", sound.thing)).toBe(200);
     expect((await play(ada, sound.thing)).media.words).toBe(WORDS);
     expect(await marks(ada, sound.thing)).toEqual(["brought", "left"]);
 
     // A world of one's own has the same acts, over the same tools and HTTP.
-    const cy = await tool("start_world", {});
-    const di = await tool("enter_world", { invitation: cy.invitation });
+    const cy = await tool("play_start", {});
+    const di = await tool("play_join", { invitation: cy.invitation });
     const mine = { ...live.scope, ...cy.world };
     const [door, reel] = [await bring(cy, "photo"), await bring(di, "sound")];
     // What an undo takes back is off the photo, and still there for the town's moderators to judge.
@@ -183,7 +183,7 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
         ON CONFLICT (tenant_id, world_id) DO UPDATE SET terms = excluded.terms`,
     );
     expect((await write(cy, door.thing, OIL)).status).toBe("committed");
-    const undone = await tool("shared_commons", { token: cy.token, kind: "undo" });
+    const undone = await tool("action", { token: cy.token, kind: "undo" });
     expect(undone.outcome.status).toBe("committed");
     expect((await write(cy, door.thing, LAMP)).status).toBe("committed");
     const { principalId } = live.owner;

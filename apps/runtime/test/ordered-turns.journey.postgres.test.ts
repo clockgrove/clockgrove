@@ -19,9 +19,9 @@ import { truthOf } from "./world-fixture.js";
 const piece = "beacon.hammer";
 const ordered = { rule: "ordered", end: { count: 1 } };
 const game = async (call: Call, token: string) =>
-  (await call("shared_games", { token })).value.playing[0];
+  (await call("play_games", { token })).value.playing[0];
 const pass = async (call: Call, token: string) =>
-  (await call("shared_commons", { token, kind: "game-pass", gameId: "game-1" })).value.outcome;
+  (await call("action", { token, kind: "game-pass", gameId: "game-1" })).value.outcome;
 it("rotates a town table and preserves a private turn across idle expiry and restart", async ({
   onTestFinished,
 }) => {
@@ -73,7 +73,7 @@ it("rotates a town table and preserves a private turn across idle expiry and res
     const sql = truthOf(fixture);
     const saved = await serve("provision", async (_world, call) => {
       expect((await controlClock(_world, { ..._world.scope }, "ResumeWorld")).ok).toBe(true);
-      const enter = async () => (await call("shared_join")).value;
+      const enter = async () => (await call("play_join")).value;
       const a = await enter(),
         b = await enter(),
         watch = await enter();
@@ -88,7 +88,7 @@ it("rotates a town table and preserves a private turn across idle expiry and res
         player: { you: true },
       });
       const take = async (token: string, thingId = piece) =>
-        (await call("shared_carry", { token, act: "pickup", thingId })).value.outcome;
+        (await call("carry", { token, act: "pickup", thingId })).value.outcome;
       expect(await take(a.token)).toMatchObject({
         code: "out-of-turn",
         reason: `It is ${b.personaId}'s turn.`,
@@ -96,7 +96,7 @@ it("rotates a town table and preserves a private turn across idle expiry and res
       expect(await take(watch.token)).toMatchObject({ code: "not-playing" });
       expect(await take(a.token, "beacon.axe-01")).toMatchObject({ status: "committed" });
       const notices = async (token: string) =>
-        (await call("shared_notebook", { token })).value.entries.filter(
+        (await call("play_notebook", { token })).value.entries.filter(
           (entry: { text: string }) => entry.text === "It is your turn in Table.",
         );
       expect(await notices(b.token)).toMatchObject([{ private: true }]);
@@ -129,8 +129,8 @@ it("rotates a town table and preserves a private turn across idle expiry and res
         .toBe("last");
       expect((await game(call, a.token)).turn).not.toHaveProperty("deadline");
 
-      const { token, invitation, world } = (await call("start_world", {})).value;
-      const friend = (await call("enter_world", { invitation })).value;
+      const { token, invitation, world } = (await call("play_start", {})).value;
+      const friend = (await call("play_join", { invitation })).value;
       const before = (await game(call, friend.token)).turn;
       expect(BigInt(before.deadline)).toBeGreaterThan(BigInt(Date.now()) + 86400000n);
       expect(before).toMatchObject({ player: { you: true }, id: "choose" });

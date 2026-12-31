@@ -18,14 +18,14 @@ it("gives a rejoining guest every item it missed, opens only those it may see an
   const { call, world } = open;
   const citation = open.fixture!.expectedCitation;
   const post = poster(world.origin);
-  const a = (await call("shared_join")).value;
-  const b = (await call("shared_join")).value;
-  const c = (await call("shared_join")).value;
+  const a = (await call("play_join")).value;
+  const b = (await call("play_join")).value;
+  const c = (await call("play_join")).value;
   // Both guests act before the background traffic, and c reads their words, so its rejoin starts
   // with the traffic.
-  await call("shared_say", { token: a.token, text: "Hello there." });
-  await call("shared_say", { token: b.token, text: "From B." });
-  await call("shared_wait", { token: c.token });
+  await call("say", { token: a.token, text: "Hello there." });
+  await call("say", { token: b.token, text: "From B." });
+  await call("wait", { token: c.token });
 
   const scope = await guestScope(world.origin, a.token);
   const context = (await (
@@ -88,7 +88,7 @@ it("gives a rejoining guest every item it missed, opens only those it may see an
     await joinWorld({ kind: "join" });
     newcomers.add(personaId);
   }
-  const returned = (await call("shared_join", { token: away.token })).value;
+  const returned = (await call("play_join", { token: away.token })).value;
   type JournalEvent = {
     type: string;
     effectiveActorId: string;
@@ -163,12 +163,9 @@ it("gives a rejoining guest every item it missed, opens only those it may see an
   const index = expected.findIndex((item) => item.category === "whisper");
   const eventId = citation(sources[index]!.eventId);
   const openItem = async (token: string) =>
-    (await call("shared_open", { token, eventIds: [eventId] })).value.events;
+    (await call("play_why", { token, eventIds: [eventId] })).value.events;
   await say({ kind: "say", text: "Still unread" });
-  const [opened] = await Promise.all([
-    openItem(away.token),
-    call("shared_wait", { token: mover.token }),
-  ]);
+  const [opened] = await Promise.all([openItem(away.token), call("wait", { token: mover.token })]);
   expect(opened).toEqual([
     {
       ...expected[index],
@@ -178,7 +175,7 @@ it("gives a rejoining guest every item it missed, opens only those it may see an
   ]);
   const [glimpse, unread] = await Promise.all([
     openItem(mover.token),
-    call("shared_wait", { token: away.token }),
+    call("wait", { token: away.token }),
   ]);
   expect(glimpse).toEqual([
     {

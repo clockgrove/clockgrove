@@ -1,101 +1,10 @@
 {
-  "test/bellwater.journey.test.ts": {
-    "tier": 1,
-    "seconds": 2,
-    "claim": "Bellwater plays and replays without models",
-    "limit": 30,
-    "reason": "Starts a world"
-  },
-  "test/word.journey.test.ts": {
-    "tier": 1,
-    "seconds": 2,
-    "claim": "Word of a visitor's deeds travels only as characters perceive, meet and tell it; they act on what they believe, read traces, and their fear and distrust ease",
-    "limit": 30,
-    "reason": "Starts a world"
-  },
-  "test/carrying.journey.test.ts": {
-    "tier": 1,
-    "seconds": 2,
-    "claim": "A body carries what its hands and strength allow: three load bands, laden effects on ways and noise, containers and carts that hold what fits, and refusals that say why and what would work",
-    "limit": 30,
-    "reason": "Starts a world"
-  },
-  "test/breakage.journey.test.ts": {
-    "tier": 1,
-    "seconds": 2,
-    "claim": "Things crack, break into pieces that add up to them, are mended and put back, and every change cites its act",
-    "limit": 30,
-    "reason": "Starts a world"
-  },
-  "test/cave-play.journey.test.ts": {
-    "tier": 1,
-    "seconds": 1,
-    "claim": "Private cave games isolate guests, explain their characters' choices and replay them",
-    "limit": 30,
-    "reason": "Starts a world"
-  },
-  "test/cave-together.journey.test.ts": {
-    "tier": 1,
-    "seconds": 1,
-    "claim": "A cave's character chooses by the acting visitor's name and only what it perceived, every visitor in its place hears it, and what a leaver held can be called back and is never traded away",
-    "limit": 30,
-    "reason": "Starts a world"
-  },
-  "test/cave-rules.journey.test.ts": {
-    "tier": 1,
-    "seconds": 1,
-    "claim": "Seeded cave turns enforce guards, exchange loose valuables and recover the fork and treasure",
-    "limit": 30,
-    "reason": "Starts a world"
-  },
-  "test/cave-session.journey.test.ts": {
-    "tier": 1,
-    "seconds": 1,
-    "claim": "A cave visitor confirms irreversible choices, restores undo history and replays across death",
-    "limit": 30,
-    "reason": "Starts a world"
-  },
-  "test/cave.journey.test.ts": {
-    "tier": 1,
-    "seconds": 1,
-    "claim": "A cave visitor refills an empty lantern, escapes bad air and recovers the stone after death",
-    "limit": 30,
-    "reason": "Starts a world"
-  },
-  "test/hint-exits.journey.test.ts": {
-    "tier": 1,
-    "seconds": 1,
-    "claim": "Private hints and their journal entries disclose only observed exit names",
-    "limit": 30,
-    "reason": "Starts a world"
-  },
-  "test/private-game-characters.journey.test.ts": {
-    "tier": 1,
-    "seconds": 1,
-    "claim": "A private game's character, in an ordinary game or a cave, stands in its place and answers talk only from what it perceived, changing nothing and replaying without a model",
-    "limit": 30,
-    "reason": "Starts a world"
-  },
-  "test/elements.journey.test.ts": {
-    "tier": 1,
-    "seconds": 3,
-    "claim": "Rain, wading, pouring, sun and fire move what things are made of; fire is the author's switch, spreads, burns to ash and goes out in water; pours conserve every measure; a lit lantern softens wax; a burning place reaches those who could perceive it",
-    "limit": 30,
-    "reason": "Starts a world"
-  },
   "test/plain-facts.journey.test.ts": {
     "tier": 1,
     "seconds": 1,
-    "claim": "A build proposes a lighthouse hammer's plain facts once, the author confirms, changes, seals and hides them, and a visitor senses only what they could reach, the secret only by trying, and replays the same state",
+    "claim": "A build proposes a lighthouse hammer's plain facts once and respects author edits and model settings",
     "limit": 30,
-    "reason": "Starts a world"
-  },
-  "test/private-game.journey.test.ts": {
-    "tier": 1,
-    "seconds": 1,
-    "claim": "Private lighthouse guests play, earn points, win, undo, start over and replay the entire journal",
-    "limit": 30,
-    "reason": "Starts a world"
+    "reason": "Runs the pack build command"
   },
   "test/visitors.journey.test.ts": {
     "tier": 0,
@@ -285,9 +194,9 @@
   "test/fastenings.journey.test.ts": {
     "tier": 1,
     "seconds": 2,
-    "claim": "Fastenings hold exits and things until the right key or word opens them or force breaks them loudly, braces hold by mass and grip, and refusals say why",
+    "claim": "Pack validation rejects invalid fastenings and duplicate declarations on opposite sides of one door",
     "limit": 30,
-    "reason": "Starts a world"
+    "reason": "Builds the lighthouse fixture"
   },
   "test/genesis.test.ts": {
     "tier": 0,
@@ -345,20 +254,6 @@
     "claim": "A summarised recording keeps a full run's outcomes with streams reduced to bounded counts and digests",
     "reason": "Measured 13.4 s locally and 22 s on a CI runner, over or within reach of tier 0's 15 s on CI's slower runners, so it runs after each merge to main."
   },
-  "test/visitor-leave.journey.test.ts": {
-    "tier": 1,
-    "seconds": 1,
-    "claim": "A visitor of a shared private game can leave, leaving what they held where they stood; the leading visitor can remove another; a thing another visitor holds can be called back at the entry; and the game replays exactly",
-    "limit": 30,
-    "reason": "Starts a world"
-  },
-  "test/shared-private-game.journey.test.ts": {
-    "tier": 1,
-    "seconds": 1,
-    "claim": "Two named visitors share one private game with their own places, things, finds, turns, journal and feed, hear each other's sounds, learn why a raced action failed, share one score and win, and replay exactly; visitors in one place see each other's acts in the light, hear speech, whisper, give and share a carried light, and a character's feed is derived the same way",
-    "limit": 30,
-    "reason": "Starts a world"
-  },
   "test/verify.test.ts": {
     "tier": 0,
     "seconds": 0.8,
@@ -394,13 +289,6 @@
     "tier": 1,
     "seconds": 2,
     "claim": "The public in-memory host validates genesis, preserves one-command simulator events, hash and cognition, and isolates sequential snapshots",
-    "limit": 30,
-    "reason": "Starts a world"
-  },
-  "test/left-behind.journey.test.ts": {
-    "tier": 1,
-    "seconds": 1,
-    "claim": "In a shared game a thing a departed visitor carried last, in a container too, is called back at the entry, a found thing carried out of its hiding room is seen in the light by everyone by name, grouped or not, and hidden again at home or in the dark, a recall tells nothing of an unfound thing, the search never mistakes a leaver for a visitor, and resume and replay agree, old recalls included",
     "limit": 30,
     "reason": "Starts a world"
   },
@@ -480,38 +368,10 @@
     "limit": 30,
     "reason": "Starts a world"
   },
-  "test/rounds.journey.test.ts": {
-    "tier": 1,
-    "seconds": 1,
-    "claim": "A pack declares rounds; visitors' orders stay secret until the round settles, change or withdraw until everyone commits or time is up, settle together by the pack's sequence and clash rule whatever their arrival order, explain themselves to each visitor, and survive a restart while days pass at no cost",
-    "limit": 30,
-    "reason": "Starts a world"
-  },
-  "test/know-how.journey.test.ts": {
-    "tier": 1,
-    "seconds": 3,
-    "claim": "People grow only by know-how with a cause, taught, read or worked out, and a pack's tiredness stops work but never walking, talking or looking, for visitors and characters alike",
-    "limit": 30,
-    "reason": "Starts a world"
-  },
-  "test/together.journey.test.ts": {
-    "tier": 1,
-    "seconds": 4,
-    "claim": "Two people lift a thing too heavy for one and carry it as one until either lets go, give a leg up, hold and steady, only on the other's yes to that very ask; a character helps by the same rules or refuses in its own words; a friend leaving sets the thing down; what two carry cannot be called back, a way bears all of it, and the win search takes help",
-    "limit": 30,
-    "reason": "Starts a world"
-  },
   "test/whole-state-checks.journey.test.ts": {
     "tier": 1,
     "seconds": 1,
     "claim": "Every check that reads a world's state runs over the whole of it when a pack's seed world is built, which a world's birth runs too, and when a live world is opened on a restart, which refuses a world one check refuses",
-    "limit": 30,
-    "reason": "Starts a world"
-  },
-  "test/skill-test.journey.test.ts": {
-    "tier": 1,
-    "seconds": 3,
-    "claim": "A test of skill lets the player's app pick only among the results the rules worked out first, records its claim, gives the fair result without an app, refuses ranked games and taking from another visitor",
     "limit": 30,
     "reason": "Starts a world"
   }

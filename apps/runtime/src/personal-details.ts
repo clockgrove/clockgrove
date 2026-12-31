@@ -38,7 +38,7 @@ export interface PersonalDetailsSpace {
   readonly branch?: boolean;
 }
 
-/** The caller the text is judged for: the runtime's trusted context, or a private-game player. */
+/** The caller the text is judged for: the runtime's trusted context. */
 type PersonalDetailsCaller = { readonly principalId: string };
 
 /** The personal-details door (issue 1889); absent, nothing is judged. */

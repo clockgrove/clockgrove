@@ -11,12 +11,12 @@ it("keeps each game and each outstanding voter through quiet hours", async ({ on
     table("tools", "beacon.hammer"),
     table("lights", "beacon.glass"),
   ]);
-  const third = (await call("shared_join")).value;
+  const third = (await call("play_join")).value;
   await call("news", { token: ada.token, kinds: ["turn", "skip"] });
   await pass(bo.token, "game-1");
   await pass(bo.token, "game-2");
   const ask = async (token: string) => {
-    const result = await call("shared_sleep", { token, minutes: 7 });
+    const result = await call("sleep", { token, minutes: 7 });
     expect(result.value.outcome?.waitingFor, result.text).toContain(ada.personaId);
   };
   await ask(bo.token);

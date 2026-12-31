@@ -15,7 +15,7 @@ const policy = {
   entities: [],
 };
 const parse = (holdings: unknown) =>
-  parseVisitorPolicy({ ...policy, game: { visitors: { maximum: 3 }, holdings } }).game;
+  parseVisitorPolicy({ ...policy, maximumPlayers: 3, game: { holdings } }).game;
 const at = "visitorPolicy.game.holdings";
 const refusal = (code: string, path: string, message?: string) =>
   expect.objectContaining({ code, path, ...(message && { message }) });
@@ -29,7 +29,7 @@ const needs = [
 
 it("lets an ordinary game deal pieces from a named stream and say what others can tell", () => {
   const holdings = { stream: "cards", pieces, deal: 1, outside: "count", needs };
-  expect(parse(holdings)).toEqual({ visitors: { maximum: 3 }, holdings });
+  expect(parse(holdings)).toEqual({ holdings });
   const plain = { stream: "cards", pieces, deal: 2, outside: "nothing" };
   expect(parse(plain)?.holdings).toEqual(plain);
 });

@@ -5,14 +5,12 @@
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createPrivateGameWorld } from "@clockgrove/simulator";
 import { expect, it } from "vitest";
 import { caveFixture } from "../../../packages/simulator/test/cave-fixture.js";
 import { writePack } from "../../../packages/simulator/test/fixtures/winnability.js";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import * as database from "../../../scripts/database/lib.mjs";
 import { bundleLocalWorker, type LocalDatabaseFixture } from "../local/world.js";
-import { localWorldSource, privateGameDefinition } from "../local/world-pack.js";
 import expected from "./living-cave.golden.json" with { type: "json" };
 import { serving } from "./wickerfold-world.js";
 
@@ -37,22 +35,10 @@ it("wins every recorded cave journey and lets either player move time", async ({
   onTestFinished(() => rm(work, { recursive: true, force: true }));
   const pack = join(work, "pack");
   await writePack(pack, await caveFixture());
-  const published = await privateGameDefinition(await localWorldSource(pack));
-  expect(() =>
-    createPrivateGameWorld(published!.definition, {
-      issue: () => {
-        throw new Error("unexpected issue");
-      },
-    }),
-  ).toThrow("This pack plays only in a living world.");
   const worker = bundleLocalWorker(work);
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(fixture, worker, pack, join(work, "games"));
     await serve("provision", async (_world, call) => {
-      expect(await call("start_game")).toMatchObject({
-        error: true,
-        value: { error: "living-only" },
-      });
       async function play(name: string, token?: string, args: object = {}) {
         const { error, value } = await call(name, { ...(token && { token }), ...args });
         expect(error, JSON.stringify([name, value.error, value.reason])).toBe(false);

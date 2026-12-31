@@ -1,6 +1,7 @@
 import { definePlayTool } from "./play.js";
-import { sharedRun } from "./played-acts.js";
+import { playerHome } from "./player-worlds.js";
 import { text } from "./schema.js";
+import { SharedRefusal } from "./shared-play.js";
 
 definePlayTool({
   name: "play_leave",
@@ -16,5 +17,49 @@ definePlayTool({
     permanent: { type: "boolean" },
   },
   optional: ["stepOut", "peer", "follow", "permanent"],
-  run: sharedRun("shared_leave"),
+  run: async ({ command, scopeOf, ask }, { token, stepOut, peer, follow, permanent }, context) => {
+    const scope = await scopeOf(token);
+    const temporary = stepOut || peer !== undefined || follow !== undefined;
+    if (permanent && (temporary || scope.worldId === (await playerHome(context)).worldId))
+      throw new SharedRefusal({
+        ok: false,
+        status: 409,
+        error: "invalid-departure",
+        reason: "Leave permanently only for yourself in a private world, without stepping out.",
+      });
+    if (temporary)
+      return {
+        outcome: await command(token, scope, "stand", {
+          stepOut: true,
+          ...(peer !== undefined && { peer }),
+          ...(follow !== undefined && { follow }),
+        }),
+      };
+    const leaveId = await context.beforeLeave?.(token);
+    const outcome = await command(
+      token,
+      scope,
+      "leave",
+      permanent ? { permanent } : {},
+      undefined,
+      undefined,
+      undefined,
+      { attempt: 1, leaveId },
+    ).catch((error: unknown) => {
+      if (error instanceof SharedRefusal) return error;
+      throw error;
+    });
+    // Someone who only watches has no body to take out, so no act does it.
+    if (
+      (outcome instanceof SharedRefusal || outcome.status === "refused") &&
+      (await ask("/v1/runtime/private-worlds/leave", token, { version: 1, ...scope, leaveId }))
+        .status === 200
+    )
+      return {
+        stoppedWatching: true,
+        outcome: { status: "committed", text: "You no longer watch this world." },
+      };
+    if (outcome instanceof SharedRefusal) throw outcome;
+    return { outcome };
+  },
 });

@@ -34,18 +34,16 @@ it("delivers the reason and the loss privately across rooms", async () => {
         kind: by === "tear" ? "sound" : "photo",
         upload: btoa("boat"),
       });
-      const { thingId } = (await tool("shared_bring", { token, item: upload.item })).outcome;
+      const { thingId } = (await tool("bring", { token, item: upload.item })).outcome;
       expect(await move(token, "drop", thingId)).toBe(200);
       expect(await move(holder, "pickup", thingId)).toBe(200);
-      expect((await tool("shared_go", { token: holder, exit: "north" })).outcome.status).toBe(
-        "committed",
-      );
+      expect((await tool("go", { token: holder, exit: "north" })).outcome.status).toBe("committed");
       for (const who of [token, holder, observer]) await news(who);
       let torn: Body | undefined;
       if (by === "tear") {
         const args = { token: holder, target: thingId };
-        const warning = await tool("shared_tear", args);
-        torn = await tool("shared_tear", { ...args, confirm: warning.outcome.confirm });
+        const warning = await tool("tear", args);
+        torn = await tool("tear", { ...args, confirm: warning.outcome.confirm });
         expect(torn.outcome.status).toBe("committed");
       } else {
         const erased = await post(
@@ -64,7 +62,7 @@ it("delivers the reason and the loss privately across rooms", async () => {
       else expect(await news(holder)).toEqual([loss]);
       expect(await news(observer)).toEqual([]);
       expect(await news(holder)).toEqual([]);
-      await tool("shared_go", { token: holder, exit: "south" });
+      await tool("go", { token: holder, exit: "south" });
     }
   });
 });
@@ -82,7 +80,7 @@ it("reports a lost file privately without blaming the owner", async () => {
         kind: "photo",
         upload: btoa("boat"),
       });
-      const { thingId } = (await tool("shared_bring", { token, item: upload.item })).outcome;
+      const { thingId } = (await tool("bring", { token, item: upload.item })).outcome;
       expect(uploads.files.delete(upload.item)).toBe(true);
       await sql(`INSERT INTO clockgrove.media_gone (tenant_id, world_id, item_id, principal_id)
         SELECT tenant_id, world_id, item_id, principal_id FROM clockgrove.media_items
@@ -120,7 +118,7 @@ it("takes a thing out of its own place when it is erased from another", async ()
       const { upload } = await tool("play_media_send", {
         ...{ token, agree, kind: "photo", upload: btoa("boat") },
       });
-      const { thingId } = (await tool("shared_bring", { token, item: upload.item })).outcome;
+      const { thingId } = (await tool("bring", { token, item: upload.item })).outcome;
       expect(await move(token, "drop", thingId)).toBe(200);
       expect(await move(holder, "pickup", thingId)).toBe(200);
       const erased = await post(

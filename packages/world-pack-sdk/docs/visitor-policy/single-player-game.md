@@ -127,7 +127,7 @@ cave lets a visitor carry; …`.
 ]
 ```
 
-List 1 to 8 characters, matching the visitor ceiling. Each `id` is a distinct
+List one or more characters. Each `id` is a distinct
 entity and `placeId` a space of this visitor policy. The entity must stand in
 `placeId` in the pack's seed, or no game starts, so look, people and talk agree
 on where the character is. A character's entity cannot set `discoverBy` or
@@ -237,7 +237,7 @@ prizes or anything that must stay secret from the owner.
 
 ## Cave policy
 
-For a cave, supply `cave` inside `game`, and optionally `characters`, `fire` and `visitors`. The SDK validates the following
+For a cave, supply `cave` inside `game`, and optionally `characters` and `fire`. The SDK validates the following
 authoring contract. Starting positions come from the pack's seeded actors.
 The visitor entry is home.
 

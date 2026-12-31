@@ -1,13 +1,7 @@
 // Why strips: the chain of causes behind a thing as one picture of three to six captioned panels,
 // made and checked as a painting is. The chain comes from the game with every step its player did not
 // perceive already left empty, so a mystery panel has nothing to give away, here or to the painter.
-import {
-  decodePrivateGameWhyChain,
-  WHY_MISSED,
-  WHY_PANELS,
-  type WhyPanel,
-  whyPanels,
-} from "@clockgrove/client";
+import { WHY_MISSED, WHY_PANELS, type WhyPanel } from "@clockgrove/client";
 import { fitCaption, MAX_CAPTION } from "@clockgrove/contracts";
 import type { MakingJobs, PassHolder } from "../making.js";
 import type { MakeReference, MakeRequest, PaintingShelf, ReadRequest } from "../ports.js";
@@ -228,15 +222,6 @@ function object(value: unknown, keys: readonly string[]): Record<string, unknown
 
 /** Living worlds supply ordered perceptions, with no claim that one caused another. */
 function stripSource(value: unknown) {
-  if (typeof value !== "object" || !value || !("moments" in value)) {
-    const chain = decodePrivateGameWhyChain(value, "chain");
-    return {
-      identity: [chain.gameId, chain.guestId, chain.thing],
-      panels: whyPanels(chain),
-      residents: new Set<string>(),
-      visitors: [],
-    };
-  }
   const {
     world,
     visitor,

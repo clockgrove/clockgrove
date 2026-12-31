@@ -3,7 +3,7 @@
 // test-seconds: 11
 // test-claim: Private and shared guests read a finished day's paper, pack-named or default, as that
 //   day's ranked public feed with names, hidden entities unnamed, and event ids that play_why and
-//   shared_open resolve for a guest joining later, identical twice, and an unfinished day is
+//   play_why resolve for a guest joining later, identical twice, and an unfinished day is
 //   refused with its reason
 import { decodeWorldDayFeed } from "@clockgrove/contracts";
 import { withClientTransaction } from "@clockgrove/persistence";
@@ -101,7 +101,7 @@ it("prints a finished day's paper from its public feed to private and shared gue
     /short headlines and stories.*items only.*narrator style.*add no fact/,
   );
 
-  await shared.call("shared_join");
+  await shared.call("play_join");
   const begun = await alone.call("play_start");
   expect(begun.error).toBe(false);
   const { world, token } = begun.value as { world: { worldId: string }; token: string };
@@ -181,11 +181,12 @@ it("prints a finished day's paper from its public feed to private and shared gue
   await refused(shared, 2, 2);
 
   // A guest joining on day 2 perceived nothing of day 1; the paper's citations still open with it.
-  const late = (await shared.call("shared_join")).value as { token: string };
+  const late = (await shared.call("play_join")).value as { token: string };
   const lead = edition.items[0]!;
   const open = (args: Record<string, unknown>) =>
-    shared.call("shared_open", { token: late.token, eventIds: lead.eventIds, ...args });
-  expect((await open({})).value).toEqual({
+    shared.call("play_why", { token: late.token, eventIds: lead.eventIds, ...args });
+  const { time, may, ...unseen } = (await open({})).value;
+  expect(unseen).toEqual({
     events: [],
     unknown: true,
     unknownEventIndexes: lead.eventIds.map((_, index) => index),

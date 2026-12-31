@@ -46,8 +46,8 @@ it("sees softened wax and an empty holder, smells char, senses rain and depth an
     ],
   });
   for (const player of [
-    (await call("shared_join")).value,
-    (await call("start_world", { entry: "one", time: "play" })).value,
+    (await call("play_join")).value,
+    (await call("play_start", { entry: "one", time: "play" })).value,
   ]) {
     const { token } = player;
     const { look } = (await call("play_look", { token })).value;
@@ -102,7 +102,7 @@ it("sees softened wax and an empty holder, smells char, senses rain and depth an
       { subject: "visitor", fact: "senses", value: ["touch"] },
     ],
   });
-  const { token } = (await touch.call("shared_join")).value;
+  const { token } = (await touch.call("play_join")).value;
   const act = async (action: object) => (await touch.call("play_act", { token, action })).value;
   const { look } = await act({ kind: "carry", act: "pickup", thingId: cup });
   const { examined } = (await act({ kind: "examine", target: cup })).outcome;

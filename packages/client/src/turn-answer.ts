@@ -11,7 +11,7 @@ import { choice, coded, fieldsAt, list, yes } from "./decode.js";
 import {
   decodeAbilities,
   decodeHeardSound,
-  decodePrivateGameLight,
+  decodeTurnLight,
   decodeTurnPerson,
   decodeVisibleFacts,
   positiveInteger,
@@ -23,10 +23,10 @@ import { actions, fact, normalizedAction, skill, sound, text } from "./turn-acti
 export {
   decodeHeardSound,
   decodeMixDistance,
-  decodePrivateGameLight,
+  decodeTurnLight,
   decodeTurnPerson,
   type HeardSound,
-  type PrivateGameLight,
+  type TurnLight,
   type TurnPerson,
 } from "./perceived.js";
 
@@ -273,7 +273,7 @@ const readAnswer = fields(
     abilities: decodeAbilities,
     lightWords: string,
     /**
-     * In a private game: how many times the visitor has changed place so far. Equal in two answers,
+     * How many times the visitor has changed place so far. Equal in two answers,
      * they were given in the same place, though the dark names none.
      */
     moves: nonNegativeInteger,
@@ -374,7 +374,7 @@ export function decodeTurnAnswer(value: unknown, path = "answer") {
   if (answer.living) {
     literal(answer.light, ["ambient", "illuminated", "dark"], `${path}.light`);
   } else {
-    decodePrivateGameLight(answer.light, `${path}.light`);
+    decodeTurnLight(answer.light, `${path}.light`);
     if (answer.visibleFacts || answer.lightWords !== undefined)
       throw new ContractDecodeError(path, "expected a living answer");
   }

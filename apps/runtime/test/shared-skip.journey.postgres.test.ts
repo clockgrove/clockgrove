@@ -11,7 +11,7 @@ import { truthOf } from "./world-fixture.js";
 it("skips only with every player's word", { timeout: 120_000 }, async ({ onTestFinished }) => {
   const start = await guestWorlds(onTestFinished);
   const { call, world, fixture } = await start("friends", true, undefined, { time: "play" });
-  const mine = (await call("start_world", {})).value;
+  const mine = (await call("play_start", {})).value;
   const { token, invitation, world: scope } = mine;
   const clock = async () =>
     Number(
@@ -22,11 +22,11 @@ it("skips only with every player's word", { timeout: 120_000 }, async ({ onTestF
   const born = await clock();
   const minutes = async () => ((await clock()) - born) / 60_000;
   const sleep = async (who: string, fields: object) => {
-    const { value } = await call("shared_sleep", { token: who, ...fields });
+    const { value } = await call("sleep", { token: who, ...fields });
     expect(value.outcome).toMatchObject({ status: "committed" });
     return value.outcome;
   };
-  const friend = (await call("enter_world", { invitation })).value;
+  const friend = (await call("play_join", { invitation })).value;
   expect(friend.skipQuestion).toContain("may the others skip ahead without you?");
   const held = { minutes: 7, key: "first" };
   expect((await sleep(token, held)).waitingFor).toEqual([friend.personaId]);
@@ -35,7 +35,7 @@ it("skips only with every player's word", { timeout: 120_000 }, async ({ onTestF
   expect(await minutes()).toBe(4);
   expect((await sleep(token, held)).waitingFor).toEqual([friend.personaId]);
   expect((await sleep(token, { minutes: 6 })).waitingFor).toEqual([friend.personaId]);
-  expect((await call("shared_say", { token, text: "Still awake." })).value.outcome.status).toBe(
+  expect((await call("say", { token, text: "Still awake." })).value.outcome.status).toBe(
     "committed",
   );
   expect((await sleep(friend.token, { allowSkip: true })).allowSkip).toBe(true);
@@ -50,7 +50,7 @@ it("skips only with every player's word", { timeout: 120_000 }, async ({ onTestF
   expect(await minutes()).toBe(10);
 
   // One guest answers at entry. A signed-in player joins through the client builder.
-  const other = (await call("enter_world", { invitation, allowSkip: true })).value;
+  const other = (await call("play_join", { invitation, allowSkip: true })).value;
   expect(other.as).toBe("play");
   const send = poster(world.origin);
   const post = async (path: string, body: object) => {
@@ -93,8 +93,8 @@ it("skips only with every player's word", { timeout: 120_000 }, async ({ onTestF
   await sleep(token, { allowSkip: true });
   await sleep(friend.token, { allowSkip: false });
   expect((await act({ kind: "wait", minutes: 2 })).waitingFor).toEqual([friend.personaId]);
-  await call("shared_say", { token: friend.token, text: "Good night." });
+  await call("say", { token: friend.token, text: "Good night." });
   expect(await minutes()).toBe(15);
-  await call("shared_leave", { token: friend.token });
+  await call("play_leave", { token: friend.token });
   expect(await minutes()).toBe(17);
 });

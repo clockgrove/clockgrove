@@ -20,9 +20,9 @@ it("gives a pack without holdings fresh weather draws", async ({ onTestFinished 
       allowedCategories: [...PRIVACY_CATEGORIES],
     }),
   };
-  const { token } = (await call("start_world", { key: "rain" })).value;
+  const { token } = (await call("play_start", { key: "rain" })).value;
   const forecast = async (key: string) => {
-    const started = await call("start_world", { token, key });
+    const started = await call("play_start", { token, key });
     expect(started.error).toBe(false);
     const { worldId, timelineId } = started.value.world;
     const { birth } = await store.readBirth({ authorization, worldId, timelineId });

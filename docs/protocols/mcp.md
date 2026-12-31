@@ -5,7 +5,7 @@
 For [players](../world-and-play.md#player), start with [guest credentials](mcp/guest-play.md#guest-credentials) or
 [trusted programs](mcp/guest-play.md#programs). Read [a turn’s answer](mcp/guest-play.md#answers-inside-a-world)
 and [follow the push stream](mcp/visitor-events.md). For other calls see
-[shared tools](mcp/shared.md) and [HTTP calls](mcp/http.md).
+[news and passes](mcp/shared.md) and [HTTP calls](mcp/http.md).
 Use the [refusal guide](mcp/refusals.md) before retrying.
 
 - [`play_act`](mcp/play/play_act.md)
@@ -22,6 +22,7 @@ Use the [refusal guide](mcp/refusals.md) before retrying.
 - [`play_notebook`](mcp/play/play_notebook.md)
 - [`play_recap`](mcp/play/play_recap.md)
 - [`play_remove`](mcp/play/play_remove.md)
+- [`play_sequence`](mcp/play/play_sequence.md)
 - [`play_start`](mcp/play/play_start.md)
 - [`play_undo`](mcp/play/play_undo.md)
 - [`play_view_act`](mcp/play/play_view_act.md)
@@ -75,7 +76,7 @@ research turn. Local runs cannot attest Workers routing.
 - [Owner events](mcp/owner-events.md)
 - [Living refusals](mcp/refusals.md)
 - [Governed research](mcp/research.md)
-- [Shared tools](mcp/shared.md)
+- [News and passes](mcp/shared.md)
 - [Token authentication](mcp/token-authentication.md)
 - [Visitor Events](mcp/visitor-events.md)
 - [World tools](mcp/world-tools.md)

@@ -1,7 +1,6 @@
 /**
  * The recorded holdings playtest "shows, passes and plays one piece": what its pack declares, who sits
- * down, and what Ada does. The private game's test and the living world's both play it from here, so
- * neither has its inputs edited.
+ * down, and what Ada does.
  */
 export const PLANTED = "PLANTED-HOLDING-9Z";
 export const pieces = [

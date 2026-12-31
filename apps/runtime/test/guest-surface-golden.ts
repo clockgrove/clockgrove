@@ -6,15 +6,6 @@ type Surface = Record<"current" | "legacy", Record<string, unknown> & { "tools/l
 type Listed = Record<string, unknown> & { tools: unknown[] };
 
 type Fields = Record<string, unknown>;
-/** One family's part of what is said of a tool: the acts it takes and what they need. */
-type Part = {
-  order: number;
-  description: string;
-  kinds: string[];
-  needed: Fields;
-  optional: Fields;
-};
-
 /** One family's part of `play_act`: the same acts as `play_act` takes them, each with its schema. */
 type PlayedPart = { order: number; description: string; acts: Fields[] };
 
@@ -56,19 +47,6 @@ function withActs(tool: any, parts: readonly PlayedPart[], only?: readonly strin
   };
 }
 
-/** `tool` with its families' parts: what they say after its colon, what they take before `ticket`. */
-function withParts(tool: any, parts: readonly Part[]) {
-  const { token, kind, ticket } = tool.inputSchema.properties;
-  const taken = [...parts.map(({ needed }) => needed), ...parts.map(({ optional }) => optional)];
-  const kinds = { ...kind, enum: parts.flatMap(({ kinds }) => kinds) };
-  const properties = Object.assign({ token, kind: kinds }, ...taken, { ticket });
-  return {
-    ...tool,
-    description: described(tool, parts),
-    inputSchema: { ...tool.inputSchema, properties },
-  };
-}
-
 /**
  * What a guest's client is told on both protocol versions, key order included. `surface.json` names
  * each tool in the order it is listed; `tools/<name>.json` holds what is said of it, so changes to
@@ -90,7 +68,7 @@ export async function guestSurfaceGolden(only?: readonly string[]): Promise<Surf
         .map((family) => read(`tools/${name}/${family}`)),
     );
     parts.sort((a, b) => a.order - b.order);
-    return name === "play_act" ? withActs(tool, parts, only) : withParts(tool, parts);
+    return withActs(tool, parts, only);
   };
   const listed = new Set<string>();
   for (const version of [surface.current, surface.legacy]) {

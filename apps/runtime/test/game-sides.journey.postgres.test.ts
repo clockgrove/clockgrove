@@ -69,7 +69,7 @@ it("hands a valley to an invited guest who plays to the ending", async ({ onTest
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(fixture, worker, pack, path.join(directory, "g"));
     await serve("provision", async (_world, call) => {
-      const join = async (): Promise<Guest> => (await call("shared_join")).value;
+      const join = async (): Promise<Guest> => (await call("play_join")).value;
       const [north, east, west, south, next] = [
         await join(),
         await join(),
@@ -77,10 +77,10 @@ it("hands a valley to an invited guest who plays to the ending", async ({ onTest
         await join(),
         await join(),
       ];
-      const games = async ({ token }: Guest) => (await call("shared_games", { token })).value;
-      const look = async ({ token }: Guest) => (await call("shared_look", { token })).value;
+      const games = async ({ token }: Guest) => (await call("play_games", { token })).value;
+      const look = async ({ token }: Guest) => (await call("scene", { token })).value;
       const act = async ({ token }: Guest, kind: string, args: object) => {
-        const { value } = await call("shared_commons", { token, kind, ...args });
+        const { value } = await call("action", { token, kind, ...args });
         expect(value.outcome?.status).toBe("committed");
       };
       await act(north, "game-start", { game: "valleys", sideId: "north" });
@@ -114,7 +114,9 @@ it("hands a valley to an invited guest who plays to the ending", async ({ onTest
       expect((await games(west)).playing[0].invited).toEqual([]);
       const offered = await games(next);
       expect(offered.invitations).toMatchObject([{ id: gameId, sideId: "north" }]);
-      expect(JSON.stringify(offered)).not.toContain("wick.well");
+      // The well is visible in the room and may be offered for examination.
+      const { time, may, ...gameState } = offered;
+      expect(JSON.stringify(gameState)).not.toContain("wick.well");
       expect(await well(next)).not.toHaveProperty("allowed");
       await act(next, "game-join", { gameId });
       const resumed = (await games(next)).playing[0];

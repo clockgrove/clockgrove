@@ -19,7 +19,7 @@ specified otherwise. Keep the player's trusted bearer or guest credential privat
 Limits below follow the [route handlers](../../../apps/runtime/src/routes/groups/),
 [guest issuer](../../../apps/runtime/src/guest-shared.ts) and linked contracts.
 
-## POST /v1/private-games/guest
+## POST /v1/guests/guest
 
 Send `{}` without authorization for a guest identity. Save the 201 answer
 `{token,scope,narrator}` (scope here contains just the IDs). To get a token for a
@@ -27,12 +27,12 @@ private world as the same guest, use the guest bearer and `{world}` with the
 destination IDs (`tenantId` optional). Returns 201 `{token}`. Maximum 8 KiB.
 Invalid world or body gives 400, invalid token 401, guests disabled 403.
 
-## GET /v1/private-games/guest
+## GET /v1/guests/guest
 
 Send the guest bearer alone. Returns `issuer, subject, audience, issuedAt, expiresAt,
 scope, town, narrator`. A revoked or invalid token gives 401, guests disabled 403.
 
-## POST /v1/private-games/passes
+## POST /v1/guests/passes
 
 Send `{}` with the guest bearer for the current shared world or private world. A
 [pass](../../../apps/runtime/src/guest-tools/pass.ts) returns `{pass,expiresAt}`
@@ -40,7 +40,7 @@ with an ISO expiry. Show the five words only to this player. They work once for
 ten minutes and replace any previous pass. Invalid tokens give 401. Nonguests,
 closed admission and lost membership give 403.
 
-## POST /v1/private-games/carry-on
+## POST /v1/guests/carry-on
 
 Send `{pass,endOld?}` without credentials. A bearer here gives 400. A valid
 [transfer](../../../apps/runtime/src/guest-shared.ts) returns `{token,scope,narrator}`
@@ -242,7 +242,7 @@ report. Here `scope` contains **only the four IDs**. Stay within
 [64 KiB](../../../apps/runtime/src/world-mcp-reads.ts). Use nonempty strings without
 NUL and nonnegative integer counts, byte sizes and timings.
 
-- For `operation`, use `play_` or `shared_` followed by lowercase letters, digits or underscores,
+- For `operation`, use `play_` followed by lowercase letters, digits or underscores,
   or `not-understood` with `report.words`. Send
   `report: {reportId,tool,app,version,modelCalls,words?,elapsedMs?,answerBytes?}`
   with a UUID `reportId` and string `version`.

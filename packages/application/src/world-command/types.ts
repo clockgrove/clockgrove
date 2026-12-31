@@ -180,6 +180,8 @@ type DeedEvidence = {
 /** The partition state `begin` locked for this command, decoded and verified. */
 export interface LockedPartitionState {
   readonly canRestore?: boolean;
+  /** Only whether the act would be taken is asked: its result is dropped, never saved or replayed. */
+  readonly trial?: true;
   readonly recallElsewhere?: {
     readonly entities: readonly WorldEntity[];
     readonly visitors: readonly VisitorBody[];

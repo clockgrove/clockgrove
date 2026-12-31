@@ -78,7 +78,7 @@ it("questions and turns away a thief until the things are back", { timeout: 300_
         return outcome;
       };
       const talk = async (token: string) =>
-        (await act(token, "shared_talk", { personId: keeper, text: "Good day." })).reply.text;
+        (await act(token, "talk", { personId: keeper, text: "Good day." })).reply.text;
       // Deeds are believed after the act that did them.
       const believed = (count: number) =>
         expect
@@ -89,14 +89,14 @@ it("questions and turns away a thief until the things are back", { timeout: 300_
     let thief = { token: "", personaId: "" };
     await serve()("provision", async (_, call) => {
       const { act, talk, believed } = playing(call);
-      thief = (await call("shared_join")).value;
-      const other = (await call("shared_join")).value.token;
+      thief = (await call("play_join")).value;
+      const other = (await call("play_join")).value.token;
       expect(await talk(thief.token)).toBe("Mind the stairs.");
       for (const [at, line] of [
         "Was it you who took something?",
         "No. I don't trust you enough to do that.",
       ].entries()) {
-        await act(thief.token, "shared_carry", { act: "pickup", thingId: stolen[at] });
+        await act(thief.token, "carry", { act: "pickup", thingId: stolen[at] });
         await believed(at + 1);
         expect(await talk(thief.token)).toBe(line);
         expect(await talk(other)).toBe("Mind the stairs.");
@@ -112,7 +112,7 @@ it("questions and turns away a thief until the things are back", { timeout: 300_
     await serve()("resume", async (_, call) => {
       const { act, talk, believed } = playing(call);
       for (const thingId of stolen)
-        await act(thief.token, "shared_carry", { act: "give", thingId, toId: keeper });
+        await act(thief.token, "carry", { act: "give", thingId, toId: keeper });
       await believed(4);
       expect(await talk(thief.token)).toBe("Mind the stairs.");
     });

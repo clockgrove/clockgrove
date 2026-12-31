@@ -19,6 +19,7 @@ import {
   temporary,
 } from "./authored-pack.js";
 import { eventClient, poster } from "./guest-shared-world.js";
+import { playerRequest } from "./player-request.js";
 
 // biome-ignore lint/suspicious/noExplicitAny: answers are read by the shape each assertion expects.
 type Body = Record<string, any>;
@@ -43,7 +44,7 @@ it("gives the author's picture or sound with its words to whoever viewed or play
         pack,
         port: 0,
         sessionMs: 5 * 60_000,
-        privateGameDirectory: games,
+        guestDirectory: games,
         onRuntimeLog: () => {},
         playerMedia: {
           settings: { providers: { judge: {} }, limitMicrousd: 1, allowanceMicrousd: 1 },
@@ -70,7 +71,7 @@ it("gives the author's picture or sound with its words to whoever viewed or play
     /** The picture or sound the last answer carried beside its text. */
     let carried: Body | undefined;
     const tool = async (name: string, args: Body): Promise<Body> => {
-      const result = await client.callTool({ name, arguments: args });
+      const result = await client.callTool(playerRequest(name, args));
       const [first, ...more] = result.content as { type: string; text: string }[];
       carried = more.find(({ type }) => type !== "text");
       // Where the pack keeps its files is told to nobody.
@@ -87,9 +88,9 @@ it("gives the author's picture or sound with its words to whoever viewed or play
     };
 
     // Before anyone views it: a look and a refused request tell of no picture, asset or words.
-    const ada = await tool("shared_join", {});
-    const bo = await tool("shared_join", {});
-    const seen = JSON.stringify([ada, bo, await tool("shared_look", { token: bo.token })]);
+    const ada = await tool("play_join", {});
+    const bo = await tool("play_join", {});
+    const seen = JSON.stringify([ada, bo, await tool("scene", { token: bo.token })]);
     expect(seen).toContain("Lamp");
     for (const secret of [PAINTED, TAPED, FILMED, "asset."]) expect(seen).not.toContain(secret);
     expect((await file(bo.token, request(crypto.randomUUID())))[0]).toBe(404);
@@ -98,28 +99,28 @@ it("gives the author's picture or sound with its words to whoever viewed or play
 
     // The app that shows pictures and plays sound gets the words and the file itself.
     const view = { token: bo.token, target: "beacon.lamp", key: "view-1", presents: "both" };
-    const shown = await tool("shared_play", view);
+    const shown = await tool("play", view);
     expect(shown.perceived).toEqual([expect.stringContaining(PAINTED)]);
     const picture = { kind: "picture", words: PAINTED, assetId: "asset.moons" };
     expect(shown.media).toEqual({ ...picture, file: "attached" });
     const photo = { type: "image", mimeType: "image/jpeg", data: base64("asset.moons") };
     expect(carried).toEqual(photo);
-    expect((await tool("shared_play", view)).media).toEqual(shown.media);
+    expect((await tool("play", view)).media).toEqual(shown.media);
     expect(carried).toEqual(photo);
     const tape = { token: bo.token, target: "beacon.larder", presents: "sound" };
     const voice = { kind: "voice", words: TAPED, assetId: "asset.tide" };
-    expect((await tool("shared_play", tape)).media).toEqual({ ...voice, file: "attached" });
+    expect((await tool("play", tape)).media).toEqual({ ...voice, file: "attached" });
     const recording = { type: "audio", mimeType: "audio/mp4", data: base64("asset.tide") };
     expect(carried).toEqual(recording);
 
     // In an app that shows only text, the words, as for a thing with no file.
-    const text = await tool("shared_play", { ...tape, presents: "text" });
+    const text = await tool("play", { ...tape, presents: "text" });
     expect(text.media).toMatchObject({ words: TAPED, reason: expect.any(String) });
     expect(text.media).not.toHaveProperty("file");
     expect(carried).toBeUndefined();
 
     // A film fits no tool's answer; the client's own request streams it.
-    const film = await tool("shared_play", { ...view, key: "film-1", target: "beacon.cistern" });
+    const film = await tool("play", { ...view, key: "film-1", target: "beacon.cistern" });
     const gull = { kind: "video", words: FILMED, assetId: "asset.gull" };
     expect(film.media).toEqual({ ...gull, reason: expect.stringContaining("film") });
     expect(carried).toBeUndefined();
@@ -143,19 +144,19 @@ it("gives the author's picture or sound with its words to whoever viewed or play
     const cy = await tool("play_start", {});
     expect(cy.world.worldId).not.toBe(live.scope.worldId);
     const di = await tool("play_join", { invitation: cy.invitation });
-    const opened = await tool("shared_play", { ...view, token: cy.token });
+    const opened = await tool("play", { ...view, token: cy.token });
     expect(opened.media).toEqual(shown.media);
     expect(carried).toEqual(photo);
     const asked = { ...request(opened.outcome.eventId), ...cy.world };
     expect((await file(di.token, asked))[0]).toBe(404);
     expect(await file(cy.token, asked)).toEqual([200, "image/jpeg", base64("asset.moons")]);
-    const dis = await tool("shared_play", { ...view, token: di.token });
+    const dis = await tool("play", { ...view, token: di.token });
     expect(dis.media).toEqual(shown.media);
     expect(carried).toEqual(photo);
 
     // With the world away, all the words, why, and the id a client with the files plays.
     open = false;
-    expect((await tool("shared_play", { ...view, key: "view-2" })).media).toEqual({
+    expect((await tool("play", { ...view, key: "view-2" })).media).toEqual({
       ...picture,
       reason: expect.stringContaining("can't be opened just now"),
     });

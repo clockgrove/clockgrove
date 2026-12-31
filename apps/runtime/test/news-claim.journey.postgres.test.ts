@@ -15,9 +15,9 @@ it.concurrent("tells once of a claim about to lapse, though nothing else happens
   const { world, call, ada, sql, sweep } = town;
   const { feed, register } = await town.teller(URL_);
   town.answers(feed.createWebhookHandler());
-  const claimed = await call("shared_commons", { token: ada.token, kind: "claim" });
+  const claimed = await call("action", { token: ada.token, kind: "claim" });
   expect(claimed.value.outcome, claimed.text).toMatchObject({ status: "committed" });
-  const claims = async () => (await call("shared_look", { token: ada.token })).value.claims;
+  const claims = async () => (await call("scene", { token: ada.token })).value.claims;
   const [{ lapsesAt }] = await claims();
   // One call lives through a bounded part of the time.
   const advance = async (throughMs: number) => {
@@ -112,8 +112,8 @@ it.concurrent("keeps when a warning began through a change of speed, and tells o
   const { call, ada, sql, sweep, begun } = town;
   const { feed, register } = await town.teller(URL_);
   town.answers(feed.createWebhookHandler());
-  await call("shared_commons", { token: ada.token, kind: "claim" });
-  const [{ lapsesAt }] = (await call("shared_look", { token: ada.token })).value.claims;
+  await call("action", { token: ada.token, kind: "claim" });
+  const [{ lapsesAt }] = (await call("scene", { token: ada.token })).value.claims;
   await call("news", { token: ada.token, kinds: ["claim"] });
   await register(ada.token);
   const clock = clockOf(town, lapsesAt);
@@ -148,11 +148,11 @@ it.concurrent("tells nothing of a warning a day old, and of each claim due once,
   const { feed, register } = await town.teller(URL_);
   town.answers(feed.createWebhookHandler());
   const commons = async (token: string, args: object) =>
-    expect((await call("shared_commons", { token, ...args })).value.outcome).toMatchObject({
+    expect((await call("action", { token, ...args })).value.outcome).toMatchObject({
       status: "committed",
     });
   const lapsesAt = async () =>
-    (await call("shared_look", { token: ada.token })).value.claims[0].lapsesAt as string;
+    (await call("scene", { token: ada.token })).value.claims[0].lapsesAt as string;
   await commons(ada.token, { kind: "claim" });
   await commons(ada.token, { kind: "share", spaceId: "beacon.hall", personaId: bo.personaId });
   await call("news", { token: ada.token, kinds: ["claim"] });

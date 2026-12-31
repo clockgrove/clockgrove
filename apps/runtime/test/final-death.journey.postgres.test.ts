@@ -61,13 +61,13 @@ it.for(["local", "crossing"])(
         `SELECT count(*) FROM clockgrove.undo_points WHERE timeline_id='${scope.timelineId}' AND saved`,
       );
     expect(
-      (await call("shared_carry", { token, act: "pickup", thingId: "beacon.hammer" })).value.outcome
+      (await call("carry", { token, act: "pickup", thingId: "beacon.hammer" })).value.outcome
         .status,
     ).toBe("committed");
-    let reply = (await call("shared_sleep", { token, minutes: 5, key: "nap" })).value;
+    let reply = (await call("sleep", { token, minutes: 5, key: "nap" })).value;
     while (reply.outcome.status === "pending")
-      reply = (await call("shared_retry", { token, retry: reply.outcome.retry })).value;
-    const friend = (await call("enter_world", { invitation: mine.invitation })).value;
+      reply = (await call("play_act", { token, retry: reply.outcome.retry })).value;
+    const friend = (await call("play_join", { invitation: mine.invitation })).value;
     for (const who of [mine, friend])
       expect(await act(who, "undo-save")).toMatchObject({ saved: true });
     const step = async (action: object) =>

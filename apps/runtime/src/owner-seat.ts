@@ -156,8 +156,8 @@ export class OwnerSeat {
       },
     );
     // Either the transaction never committed, or the database was recreated since, and knows nothing
-    // of the move. A private game's record went with the move, so there only the first can be.
-    if (known?.seat === this.seat && (state === "asked" || this.host.kind !== "private-game")) {
+    // of the move.
+    if (known?.seat === this.seat) {
       this.#move = null;
       await this.host.storage.delete(MOVE_KEY);
       return;

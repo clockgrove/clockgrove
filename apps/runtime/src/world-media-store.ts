@@ -35,7 +35,7 @@ export interface MediaRequest {
   readonly sourceEvents?: readonly string[];
   readonly things?: readonly string[];
   readonly shelf?: ShelfPrivacy & { scene: PaintingScene; readerModel: string };
-  /** Stable authenticated holder, scoped to the game or membership. */
+  /** Stable authenticated holder, scoped to the membership. */
   readonly holder: string;
   readonly medium: "picture" | "sound";
   /** Server digest of the selected turn, form, facts and presentation inputs. */

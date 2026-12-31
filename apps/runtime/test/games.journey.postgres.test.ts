@@ -204,9 +204,9 @@ async function town(
 type Guests = ReturnType<typeof guestsOf>;
 function guestsOf(world: LocalWorldReady, call: Call, fixture: LocalDatabaseFixture) {
   const sql = truthOf(fixture);
-  const join = async () => (await call("shared_join")).value;
+  const join = async () => (await call("play_join")).value;
   const act = async (who: Guest, kind: string, args: object = {}) => {
-    const { outcome } = (await call("shared_commons", { token: who.token, kind, ...args })).value;
+    const { outcome } = (await call("action", { token: who.token, kind, ...args })).value;
     const answer = await settled(call, who.token, outcome);
     if (kind === "game-give-up")
       expect(answer.endings).toMatchObject([
@@ -215,16 +215,19 @@ function guestsOf(world: LocalWorldReady, call: Call, fixture: LocalDatabaseFixt
     const { code, status } = answer;
     return code ?? status;
   };
-  const games = async (who: Guest) => (await call("shared_games", { token: who.token })).value;
+  const games = async (who: Guest) => {
+    const { time, may, ...games } = (await call("play_games", { token: who.token })).value;
+    return games;
+  };
   const go = async (who: Guest, exit: string) =>
-    (await call("shared_go", { token: who.token, exit })).value.outcome;
+    (await call("go", { token: who.token, exit })).value.outcome;
   /** Climbs the hill, poorly and then well, by the client's own word: each answer, and what is kept. */
   const climbed = async (who: Guest) => {
     expect(await act(who, "game-start", { game: "members" })).toBe("not-allowed");
     expect(await act(who, "game-start", { game: "climb" })).toBe("committed");
     const { id: gameId, tests } = (await games(who)).playing.at(-1);
     const ask = { token: who.token, gameId, result: "preview", act: "go", exit: "hill" };
-    const preview = (await call("shared_try", ask)).value;
+    const preview = (await call("try", ask)).value;
     expect(preview.look.place.id).toBe(GREEN);
     expect(preview.outcome).toEqual({
       status: "preview",
@@ -241,7 +244,7 @@ function guestsOf(world: LocalWorldReady, call: Call, fixture: LocalDatabaseFixt
     const answers = [];
     for (const result of ["poor", "good"]) {
       const args = { token: who.token, gameId, result, act: "go", exit: "hill" };
-      const { outcome, look } = (await call("shared_try", args)).value;
+      const { outcome, look } = (await call("try", args)).value;
       // Each world numbers its own changes.
       const { changeNumber, ...same } = outcome;
       expect(changeNumber).toEqual(expect.any(String));
@@ -283,9 +286,9 @@ function guestsOf(world: LocalWorldReady, call: Call, fixture: LocalDatabaseFixt
     return { tests, answers, facts };
   };
   const say = async (who: Guest) =>
-    (await call("shared_say", { token: who.token, text: "Well played." })).value.outcome;
+    (await call("say", { token: who.token, text: "Well played." })).value.outcome;
   const perceived = async (who: Guest): Promise<string[]> =>
-    (await call("shared_wait", { token: who.token })).value.perceived;
+    (await call("wait", { token: who.token })).value.perceived;
   const post = poster(world.origin);
   /** Waters Hawthorn, which wins the week, and reads what became of the world. */
   const played = async (who: Guest) => {
@@ -374,7 +377,7 @@ it.concurrent(
       });
 
       // Won: whoever stands on the green perceives it, a grower too, and the other race is untouched.
-      const win = (await call("shared_go", { token: b.token, exit: "hill" })).value;
+      const win = (await call("go", { token: b.token, exit: "hill" })).value;
       expect(win.outcome).toMatchObject({ status: "committed" });
       expect(win.outcome.endings).toEqual([
         {
@@ -393,7 +396,7 @@ it.concurrent(
           text: `${HILLTOP} You won.`,
         }),
       );
-      const loss = (await call("shared_wait", { token: a.token })).value;
+      const loss = (await call("wait", { token: a.token })).value;
       expect(loss.items).toContainEqual(
         expect.objectContaining({
           category: "game",
@@ -441,7 +444,7 @@ it.concurrent(
           AND c.actor_id='wick.bettany' AND e.payload->'fact'->>'says'='${HILLTOP}'`);
       await expect.poll(remembered, { timeout: 30_000, interval: 200 }).toBe("1");
       const asked = { token: c.token, personId: "wick.bettany", text: "How did the race go?" };
-      expect((await call("shared_talk", asked)).value.outcome.reply).toMatchObject({
+      expect((await call("talk", asked)).value.outcome.reply).toMatchObject({
         text: `${HILLTOP} I heard it and did not see who it was.`,
         sources: [
           {
@@ -516,8 +519,8 @@ it.concurrent(
     town(onTestFinished, async ({ world, call, join, games, climbed, played }) => {
       const early = await join();
       const inTown = await climbed(early);
-      const apart = (await call("start_world", {})).value;
-      await call("shared_join", { token: apart.token });
+      const apart = (await call("play_start", {})).value;
+      await call("play_join", { token: apart.token });
       expect(await climbed(apart)).toEqual(inTown);
       const scope = await guestScope(world.origin, early.token);
       // Its owner starts the town's clock, which a private world then follows.
@@ -528,8 +531,8 @@ it.concurrent(
         { game: { id: "week" }, players: [{ you: true }] },
         { game: { id: "dawn" }, players: [{ id: early.personaId, you: true }] },
       ]);
-      const mine = (await call("start_world", {})).value;
-      await call("shared_join", { token: mine.token });
+      const mine = (await call("play_start", {})).value;
+      await call("play_join", { token: mine.token });
       const tried = { action: "game-try", gameId: "game-2", test: "climb", source: "client" };
       expect(inTown).toMatchObject({
         tests: [{ id: "climb", does: "Climb the hill." }],

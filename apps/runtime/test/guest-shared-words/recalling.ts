@@ -8,13 +8,13 @@ export const words: FamilyWords = {
   order: 20,
   says: {
     async before({ call }, caller) {
-      const { token } = (await call("shared_join")).value;
+      const { token } = (await call("play_join")).value;
       // Both pickups share one interval, so the caller's next act starts at its end.
       for (const [player, thingId] of [
         [token, objectId],
         [caller, "beacon.hammer"],
       ]) {
-        const pickup = await call("shared_carry", { token: player, act: "pickup", thingId });
+        const pickup = await call("carry", { token: player, act: "pickup", thingId });
         expect(pickup.value.outcome.status).toBe("committed");
       }
     },

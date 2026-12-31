@@ -41,6 +41,6 @@ export const undoingGuestFamily: GuestFamily<"undoing"> = {
       "undo-return": { fields: [] },
     },
     description:
-      "; or, in a private world, take back your last act (`undo`): the world goes back to just before it, for everyone in it. If others have acted since, each of them must agree first (`undo-agree`) or may say no (`undo-decline`), naming the `undoId` that `shared_look` shows as `undo`. Save your place with `undo-save`. Only after asking the player, replace it with `undo-replace` and the returned `undoId`. Go back with `undo-return`. Everyone must agree to a return (`undo.saved` is true)",
+      "; or, in a private world, take back your last act (`undo`): the world goes back to just before it, for everyone in it. If others have acted since, each of them must agree first (`undo-agree`) or may say no (`undo-decline`), naming the `undoId` that `play_look` shows as `undo`. Save your place with `undo-save`. Only after asking the player, replace it with `undo-replace` and the returned `undoId`. Go back with `undo-return`. Everyone must agree to a return (`undo.saved` is true)",
   },
 };

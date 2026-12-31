@@ -410,20 +410,16 @@ const WORDS_SERVICE = {
 /** The notice for the kinds the world's rules let a player bring, as they stand now. */
 export async function mediaNotice(
   view: BringingView | undefined,
-  expires?: true,
   searchable = false,
   privateWorld = false,
 ): Promise<MediaNotice> {
   const photo = bringable(view, "photo");
   const sound = bringable(view, "sound");
   const files = keepsFiles(view);
-  // Only a world has these acts: a private game, whose files go as it expires, has none of them.
-  const [changed, torn] = expires
-    ? ["", ""]
-    : [
-        " Leaving it where others can take it also says yes to this: whoever holds it can write on it, tear it up or answer it with one of theirs. While you hold it, nobody else can.",
-        " Whoever holds it can tear it up: then its file and words are erased too and can't be brought back, and the world records who did it and when.",
-      ];
+  const [changed, torn] = [
+    " Leaving it where others can take it also says yes to this: whoever holds it can write on it, tear it up or answer it with one of theirs. While you hold it, nobody else can.",
+    " Whoever holds it can tear it up: then its file and words are erased too and can't be brought back, and the world records who did it and when.",
+  ];
   const words = {
     seenBy: !files
       ? `The world deletes your file once it is checked, and only its description stays. You can read it, and so can the world's owner. Nobody else in this world can, unless you bring it into the world: then those in the room when it is shown or played, characters too, learn its words.${changed}`
@@ -445,13 +441,7 @@ export async function mediaNotice(
       ...(privateWorld
         ? ["When this private world is erased, your file and its words are erased with it."]
         : []),
-      ...(expires
-        ? [
-            "What you bring stays in this game: when the game expires, its files and words are erased.",
-          ]
-        : [
-            `An upload you neither collect nor bring into the world within ${COLLECT_WITHIN_H} hours is erased by itself.`,
-          ]),
+      `An upload you neither collect nor bring into the world within ${COLLECT_WITHIN_H} hours is erased by itself.`,
       `Erase anything you brought whenever you like (media erase): the world deletes the file and forgets its description. If you brought it into the world, it is taken out, and characters forget it. The world's owner can delete it too.${torn} Deleting can't undo copies in your own messages or saved by you or anyone who opened it, a line a character has already said about it, or your saved chat until it ends. A file that fails a check is deleted at once and nothing of it is kept. Taking back your yes stops new uploads, and others opening your files from then on; erase what you brought to remove that too.`,
     ].join(" "),
   };
@@ -464,13 +454,10 @@ export async function mediaNotice(
 /** The version of the notice a player says yes to now, if it says finders can open their files. */
 export async function findersNotice(
   view: BringingView | undefined,
-  expires?: true,
   searchable = false,
   privateWorld = false,
 ) {
-  return keepsFiles(view)
-    ? (await mediaNotice(view, expires, searchable, privateWorld)).version
-    : undefined;
+  return keepsFiles(view) ? (await mediaNotice(view, searchable, privateWorld)).version : undefined;
 }
 
 /** What the world answered a player's upload: one of its refusal categories. */
@@ -879,8 +866,6 @@ export interface PlayerMediaPort extends PlayerMediaAccess {
   uploads<T>(operation: (uploads: MediaUploads) => Promise<T>): Promise<T>;
   /** What became of items brought into the world; absent, erasing one touches the item alone. */
   readonly brought?: BroughtMedia;
-  /** True in a private game, whose items go with it when it expires: the notice says so. */
-  readonly expires?: true;
 }
 
 /** Brought photos and recordings, for whoever may delete them. */
@@ -1216,7 +1201,6 @@ export async function answerMedia(
     const bringing = await port.bringing(scope, context);
     const notice = await mediaNotice(
       bringing,
-      port.expires,
       await port.searchable?.(scope, context),
       privateWorld,
     );
@@ -1246,12 +1230,7 @@ export async function answerMedia(
     const kind = input.kind as MediaKind;
     const view = await port.bringing(scope, context);
     // Nothing is taken before the player said yes to the notice as it stands now.
-    const notice = await mediaNotice(
-      view,
-      port.expires,
-      await port.searchable?.(scope, context),
-      privateWorld,
-    );
+    const notice = await mediaNotice(view, await port.searchable?.(scope, context), privateWorld);
     const agreed = await port.uploads((store) => store.agreed(authorization, scope));
     if (agreed !== notice.version) return notTaken("media_consent_needed");
     // Only a kind the world's bringing rules let members bring is taken, and the world's request
@@ -1471,7 +1450,7 @@ export async function mediaFile(
   try {
     if (authored) answer = await uploads.asset?.(media.assetId!);
     else {
-      const object = await uploads.intake.bucket.get("player-media/" + media.mediaId);
+      const object = await uploads.intake.bucket.get(`player-media/${media.mediaId}`);
       answer = object
         ? new Response(await object.arrayBuffer())
         : new Response(null, { status: 404 });

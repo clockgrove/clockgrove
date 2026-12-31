@@ -134,7 +134,7 @@ export async function mediaWorld(
         pack,
         port: 0,
         sessionMs: 5 * 60_000,
-        privateGameDirectory: games,
+        guestDirectory: games,
         onRuntimeLog: (line) => logs.push(line),
         playerMedia: uploads.playerMedia,
         ...options,

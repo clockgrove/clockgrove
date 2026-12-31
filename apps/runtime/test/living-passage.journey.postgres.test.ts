@@ -31,7 +31,7 @@ it("walks to the lantern room and sees it through the running factory", async ({
   const hammer = "beacon.hammer";
   const axe = "beacon.axe-01";
   const carry = async (who: string, act: string, thingId = hammer) =>
-    (await call("shared_carry", { token: who, act, thingId })).value.outcome;
+    (await call("carry", { token: who, act, thingId })).value.outcome;
   expect(await carry(token, "pickup")).toMatchObject({ status: "committed" });
   expect(await carry(token, "pickup", axe)).toMatchObject({ status: "committed" });
   const go = async (exit: string) =>
@@ -72,13 +72,13 @@ it("walks to the lantern room and sees it through the running factory", async ({
       ),
     )
     .toEqual(["place.departed", "place.arrived", "place.departed", "place.arrived"]);
-  const upstairs = (await call("shared_look", { token: crossing.token })).value;
+  const upstairs = (await call("scene", { token: crossing.token })).value;
   expect(upstairs.perceived).toContain("Someone called back Hammer.");
   expect(upstairs.inventory).toEqual([axe]);
   expect(await carry(friend, "pickup")).toMatchObject({ status: "committed" });
   expect(await carry(friend, "recall")).toMatchObject({ code: "not-held" });
   const title = async (kind: string) =>
-    (await call("shared_commons", { token: crossing.token, kind, objectId: axe })).value.outcome;
+    (await call("action", { token: crossing.token, kind, objectId: axe })).value.outcome;
   expect(await title("own-claim")).toMatchObject({ status: "committed" });
   expect(await carry(friend, "recall", axe)).toMatchObject({ status: "committed" });
   await expect
@@ -88,7 +88,7 @@ it("walks to the lantern room and sees it through the running factory", async ({
           .length,
     )
     .toBe(1);
-  expect((await call("shared_look", { token: crossing.token })).value.inventory).toEqual([axe]);
+  expect((await call("scene", { token: crossing.token })).value.inventory).toEqual([axe]);
   expect(await title("own-release")).toMatchObject({ status: "committed" });
   await call("play_leave", { token: crossing.token });
   expect(await carry(friend, "recall", axe)).toMatchObject({ status: "committed" });

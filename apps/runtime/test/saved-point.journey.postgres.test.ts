@@ -91,7 +91,7 @@ it("returns to a private save after restart and replay, agrees together and eras
       expect(await back()).toMatchObject({ placeId: "tallowmere.yard" });
       expect(await undo(mine)).toMatchObject({ placeId: "tallowmere.square", undone: { acts: 1 } });
       expect(await back()).toMatchObject({ code: "no-saved-point" });
-      const friend = (await call("enter_world", { invitation: mine.invitation })).value;
+      const friend = (await call("play_join", { invitation: mine.invitation })).value;
       await act(mine, "undo-save");
       await go(mine, "yard");
       const stale = await act(mine, "undo-save");

@@ -308,12 +308,12 @@ const schemaFor = (world: string | undefined) =>
       )
     )
       context.addIssue({ code: "custom", message: "the test owner's issuer is no shared-key issuer" });
-    // The runtime's own guest issuer for private games (docs/protocols/private-games/hosted.md).
+    // The runtime's own guest issuer for guest play.
     const guestIssuer = `https://${manifest.domains.runtime}/private-games`;
     if (manifest.authentication.trustedIssuers.some(({ issuer }) => issuer === guestIssuer))
       context.addIssue({
         code: "custom",
-        message: `${guestIssuer} is the world's private-game guest issuer; no trusted issuer takes its name`,
+        message: `${guestIssuer} is the world's guest issuer; no trusted issuer takes its name`,
       });
     const names = Object.values(manifest.resources.queues).flatMap((queue) => [
       queue.name,

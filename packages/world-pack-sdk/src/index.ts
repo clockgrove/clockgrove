@@ -88,19 +88,10 @@ export { FASTENING_KINDS, returnExit } from "./game/subjects/fastenings.js";
 export type { HoldingPiece, PrivateGameHoldings } from "./game/subjects/holdings.js";
 export type { KnowHowCause, KnowHowRule } from "./game/subjects/know-how.js";
 export type { GameRain } from "./game/subjects/rain.js";
-export {
-  parseRounds,
-  ROUND_ORDER_KINDS,
-  ROUND_ORDERS_CEILING,
-  ROUND_WAIT_CEILING_MINUTES,
-  type RoundOrderKind,
-  type RoundRules,
-} from "./game/subjects/rounds.js";
 export type { SkillAct, SkillOutcome, SkillTest } from "./game/subjects/skill-tests.js";
 export type { PartKind, StructurePart } from "./game/subjects/structure.js";
 export { PART_KINDS, parseStructure, STRUCTURE_PARTS } from "./game/subjects/structure.js";
 export type { TirednessRule } from "./game/subjects/tiredness.js";
-export { PRIVATE_GAME_VISITORS_CEILING } from "./game/subjects/visitors.js";
 export type { WorldPackLimits } from "./limits.js";
 export { DEFAULT_WORLD_PACK_LIMITS, parseWorldPackLimits } from "./limits.js";
 export { decodeResource, encodeResource } from "./manifest/encoding.js";

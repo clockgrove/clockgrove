@@ -96,7 +96,7 @@ it("keeps the opening behind the witness and the owner's inspectors", async ({
       model.origin,
     );
     await serve("provision", async (world, call) => {
-      const start = await call("start_world", {});
+      const start = await call("play_start", {});
       expect(start.error).toBe(false);
       const { token, world: scope } = start.value;
       const post = poster(world.origin);
@@ -175,15 +175,15 @@ it("keeps the opening behind the witness and the owner's inspectors", async ({
       expect(evidence).toMatchObject({ ...birth, privacyClass: "public_scene" });
       expect(evidence).not.toHaveProperty("opening");
       for (const entry of [source, birth]) expect((await why(token, entry)).status).toBe(403);
-      for (const tool of ["shared_look", "shared_wait"]) {
+      for (const tool of ["scene", "wait"]) {
         const read = await call(tool, { token });
         expect(read.error).toBe(false);
-        if (tool === "shared_wait") expect(read.value.perceived).toEqual([]);
+        if (tool === "wait") expect(read.value.perceived).toEqual([]);
         expect(JSON.stringify(read.value)).not.toMatch(
           /opening:|resource.consumed|mirror-room.strike/u,
         );
       }
-      const talk = await call("shared_talk", {
+      const talk = await call("talk", {
         token,
         personId: "mirror-room.witness",
         text: "What did you consume from the weights in the chamber?",

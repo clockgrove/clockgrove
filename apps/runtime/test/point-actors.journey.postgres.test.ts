@@ -87,11 +87,11 @@ it("credits the follower with their own standing move", async ({ onTestFinished 
     time: "play",
     policy: { carrying: true, games: [race({ is: "player-in", space: gallery })] },
   });
-  const leader = (await call("start_world", {})).value;
-  const follower = (await call("enter_world", { invitation: leader.invitation })).value;
+  const leader = (await call("play_start", {})).value;
+  const follower = (await call("play_join", { invitation: leader.invitation })).value;
   expect(
     (
-      await call("shared_stand", {
+      await call("stand", {
         token: follower.token,
         instruction: { kind: "follow", personaId: leader.personaId },
       })
@@ -158,22 +158,22 @@ it("names the pilot who comes by rule when the player rings", async (ctx) => {
   });
   const { call } = world;
   const run = async (name: string, args: Record<string, unknown>) => (await call(name, args)).value;
-  const { token, invitation } = await run("start_world", {});
-  const witness = await run("enter_world", { invitation });
+  const { token, invitation } = await run("play_start", {});
+  const witness = await run("play_join", { invitation });
   expect(
     (await run("play_act", { token: witness.token, action: { kind: "go", exit: "north" } })).outcome
       .status,
   ).toBe("committed");
   const act = async (action: object) =>
     expect((await run("play_act", { token, action })).outcome.status).toBe("committed");
-  expect(
-    (await run("shared_carry", { token, act: "pickup", thingId: hammer })).outcome.status,
-  ).toBe("committed");
+  expect((await run("carry", { token, act: "pickup", thingId: hammer })).outcome.status).toBe(
+    "committed",
+  );
   await act({ kind: "go", exit: "north" });
   await act({ kind: "go", exit: "up" });
   expect(
-    (await run("shared_use", { token, toolId: hammer, targetId: "beacon.bell", use: "strike" }))
-      .outcome.status,
+    (await run("use", { token, toolId: hammer, targetId: "beacon.bell", use: "strike" })).outcome
+      .status,
   ).toBe("committed");
   const { events } = journalOf(world);
   const point = async () =>
@@ -200,11 +200,11 @@ it("credits the returning player's pickup after stepping out", async ({ onTestFi
       games: [race({ is: "player-holds", thing: hammer })],
     },
   });
-  const { token } = (await call("start_world", {})).value;
-  expect((await call("shared_leave", { token, stepOut: true })).value.outcome.status).toBe(
+  const { token } = (await call("play_start", {})).value;
+  expect((await call("play_leave", { token, stepOut: true })).value.outcome.status).toBe(
     "committed",
   );
-  const { outcome } = (await call("shared_carry", { token, act: "pickup", thingId: hammer })).value;
+  const { outcome } = (await call("carry", { token, act: "pickup", thingId: hammer })).value;
   expect(outcome.scoreChanges).toMatchObject([
     { worth: 3, act: "pickup", commandId: expect.any(String) },
   ]);

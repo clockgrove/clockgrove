@@ -26,14 +26,14 @@ it("lets a guest with no account join an opted-in world's shared space, hear arr
     "lead with what matters to this player and cite the items you draw on by their eventIds",
   );
 
-  const a = (await call("shared_join")).value;
+  const a = (await call("play_join")).value;
   expect(a.narrator).toEqual(narrator);
   expect(open.feed.supported).toBe(true);
   const [{ value: b }, { events: catalog }] = await Promise.all([
-    call("shared_join"),
+    call("play_join"),
     open.feed.list(),
   ]);
-  expect(catalog.find(({ name }) => name === "game.perception")?.delivery).toEqual(["push"]);
+  expect(catalog.map(({ name }) => name)).not.toContain("game.perception");
   for (const type of ["speech", "arrived", "left", "place", "outcome"]) {
     const descriptor = catalog.find(({ name }) => name === `visitor.${type}`);
     expect(descriptor?.delivery.toSorted()).toEqual(["poll", "push"]);
@@ -43,7 +43,7 @@ it("lets a guest with no account join an opted-in world's shared space, hear arr
     open.listen("visitor.arrived", { token: a.token }, "poll"),
     open.listen("visitor.arrived", { token: b.token }, "push"),
   ]);
-  const c = (await call("shared_join")).value;
+  const c = (await call("play_join")).value;
   await Promise.all([arrivalA({ personId: c.personaId }), arrivalB({ personId: c.personaId })]);
   expect(new Set([a.personaId, b.personaId, c.personaId]).size).toBe(3);
   expect(a.personaId).toMatch(/^persona-guest-/u);
@@ -52,24 +52,23 @@ it("lets a guest with no account join an opted-in world's shared space, hear arr
   expect(a.speech).toEqual([]);
   // Joining again with its token resumes the same guest: no second visitor, no second cap place,
   // and what it perceived since its last call is reported, not dropped.
-  await call("shared_say", { token: c.token, text: "Before the resume." });
-  const resumed = (await call("shared_join", { token: a.token })).value;
+  await call("say", { token: c.token, text: "Before the resume." });
+  const resumed = (await call("play_join", { token: a.token })).value;
   expect(resumed).toMatchObject({ token: a.token, personaId: a.personaId });
   expect(resumed.speech).toEqual([line(c.personaId, "Before the resume.")]);
   for (const joined of [a, resumed]) {
     expect(joined.howTo.trim()).not.toBe("");
     expect(joined.howTo.trim().split(/\s+/u).length).toBeLessThan(80);
-    expect(joined.suggestions).toEqual([
-      { kind: "look", placeId: "beacon.hall" },
-      { kind: "wait", placeId: "beacon.hall" },
-    ]);
-    for (const suggestion of joined.suggestions) {
-      expect(joined.look.actions).toContainEqual(suggestion);
-      const { kind, placeId } = suggestion;
-      expect(placeId).toBe(joined.look.place.id);
-      const reply = await call(`shared_${kind}`, { token: joined.token, placeId });
+    const placeId = "beacon.hall";
+    expect(joined.look.place.id).toBe(placeId);
+    const action = { kind: "wait" };
+    expect(joined.may.act).toContainEqual({ kind: "wait" });
+    for (const reply of [
+      await call("play_look", { token: joined.token, placeId }),
+      await call("play_act", { token: joined.token, action }),
+    ]) {
       expect(reply.error).toBe(false);
-      expect((reply.value.look ?? reply.value).place.id).toBe(placeId);
+      expect(reply.value.look.place.id).toBe(placeId);
     }
   }
 });

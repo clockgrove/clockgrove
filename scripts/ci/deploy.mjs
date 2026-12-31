@@ -377,27 +377,27 @@ export function workerVariables(config, vars, keepVars = false) {
   };
 }
 
-// The private game definition the Worker's Durable Object serves from its assets bucket, keyed by
+// The guest definition the Worker's Durable Object serves from its assets bucket, keyed by
 // its sha256 so a published object never changes. The Worker version names the one it serves in
-// `PRIVATE_GAME_DEFINITION`, so its game activates with that version and a rollback restores the
-// earlier version's game; nothing is ever deleted, so a failed Worker publication leaves the live
+// `GUEST_DEFINITION`, so its guest policy activates with that version and a rollback restores the
+// earlier version's policy; nothing is ever deleted, so a failed Worker publication leaves the live
 // version serving what it served.
-export const privateGameDefinitionKey = (digest) => `private-games/${digest}.json`;
+export const guestDefinitionKey = (digest) => `guests/${digest}.json`;
 
-// The Worker's `PRIVATE_GAME_DEFINITION`: the published digest, or the empty string the Worker
-// refuses with `private-games-not-served` when the pack declares no visitor policy. It is always
+// The Worker's `GUEST_DEFINITION`: the published digest, or the empty string the Worker
+// refuses with `guests-not-served` when the pack declares no visitor policy. It is always
 // written, never left out, so a world file with `keep_vars: true` cannot keep an earlier digest
-// serving a game after the policy is removed.
-export function privateGameVariables(vars, definition) {
-  return { ...vars, PRIVATE_GAME_DEFINITION: definition ?? "" };
+// admitting guests after the policy is removed.
+export function guestVariables(vars, definition) {
+  return { ...vars, GUEST_DEFINITION: definition ?? "" };
 }
 
-export function privateGameDefinitionArguments(bucket, digest, file) {
+export function guestDefinitionArguments(bucket, digest, file) {
   return [
     "r2",
     "object",
     "put",
-    `${bucket}/${privateGameDefinitionKey(digest)}`,
+    `${bucket}/${guestDefinitionKey(digest)}`,
     "--file",
     file,
     "--content-type",
@@ -406,49 +406,38 @@ export function privateGameDefinitionArguments(bucket, digest, file) {
   ];
 }
 
-// A pack that lets guests into its shared space needs the Worker's `PRIVATE_GAME_DO`: its guest
+// A pack that lets guests into its shared space needs the Worker's `GUEST_DO`: its guest
 // issuer lives there, and without it every shared call would answer the opt-out refusal.
 export function assertSharedGuestsServed(sharedGuests, wrangler) {
-  const bound = (wrangler.durable_objects?.bindings ?? []).some(
-    ({ name }) => name === "PRIVATE_GAME_DO",
-  );
+  const bound = (wrangler.durable_objects?.bindings ?? []).some(({ name }) => name === "GUEST_DO");
   assert(
     !sharedGuests || bound,
-    "the world pack sets sharedGuests or privateGuests but the Worker binds no PRIVATE_GAME_DO",
+    "the world pack sets sharedGuests or privateGuests but the Worker binds no GUEST_DO",
   );
 }
 
-// Publishes the world pack's private game definition when it declares a visitor policy and answers
-// its digest, the Worker's `PRIVATE_GAME_DEFINITION`; undefined, and nothing published, when none.
-// A definition that lets guests in with no `PRIVATE_GAME_DO` in `wrangler` is refused first.
-export async function publishPrivateGameDefinition(
-  phase,
-  executable,
-  directory,
-  bucket,
-  work,
-  wrangler,
-) {
+// Publishes the world pack's guest definition when it declares a visitor policy and answers
+// its digest, the Worker's `GUEST_DEFINITION`; undefined, and nothing published, when none.
+// A definition that lets guests in with no `GUEST_DO` in `wrangler` is refused first.
+export async function publishGuestDefinition(phase, executable, directory, bucket, work, wrangler) {
   let published;
   try {
     await import("../../packages/simulator/cli/typescript-hooks.mjs");
-    const { hostedPrivateGameDefinition } = await import(
-      "../../apps/runtime/local/hosted-fixture.ts"
-    );
-    published = await hostedPrivateGameDefinition(directory);
+    const { hostedGuestDefinition } = await import("../../apps/runtime/local/hosted-fixture.ts");
+    published = await hostedGuestDefinition(directory);
   } catch (error) {
     throw new assert.AssertionError({
-      message: `private game definition failed; ${worldFailureReason(error)}; other sensitive details withheld`,
+      message: `guest definition failed; ${worldFailureReason(error)}; other sensitive details withheld`,
     });
   }
   if (!published) return undefined;
   assertSharedGuestsServed(published.sharedGuests || published.privateGuests, wrangler);
-  const file = path.join(work, "private-game-definition.json");
+  const file = path.join(work, "guest-definition.json");
   await writeFile(file, published.bytes);
   await phase(
-    "Wrangler private game publication",
+    "Wrangler guest publication",
     executable,
-    privateGameDefinitionArguments(bucket, published.digest, file),
+    guestDefinitionArguments(bucket, published.digest, file),
     { explain: (stdout, stderr) => wranglerDiagnostics(`${stdout ?? ""}\n${stderr ?? ""}`) },
   );
   return published.digest;
@@ -1380,7 +1369,7 @@ export async function runDeployment() {
           work,
           pack.media,
         );
-        const definition = await publishPrivateGameDefinition(
+        const definition = await publishGuestDefinition(
           phase,
           wranglerBin,
           world.directory,
@@ -1388,7 +1377,7 @@ export async function runDeployment() {
           work,
           wrangler,
         );
-        if (definition) output.log(`private game definition: ${definition}`);
+        if (definition) output.log(`guest definition: ${definition}`);
         await publishMcpApps(
           phase,
           wranglerBin,
@@ -1399,7 +1388,7 @@ export async function runDeployment() {
         );
         for (const app of mcpAppsReport(apps)) output.log(`mcp app: ${JSON.stringify(app)}`);
         wrangler.vars = {
-          ...privateGameVariables(wrangler.vars, definition),
+          ...guestVariables(wrangler.vars, definition),
           ...mcpAppVariables(apps),
         };
         const wranglerFile = path.join(work, "wrangler.json");

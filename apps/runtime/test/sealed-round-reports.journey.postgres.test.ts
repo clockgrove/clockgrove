@@ -40,7 +40,7 @@ it("reports a leader's round to non-orderers with only the words they heard", as
       ],
     },
   ]);
-  const cal = (await call("shared_join")).value;
+  const cal = (await call("play_join")).value;
   const orders = [
     { type: "visitor.say", payload: { text: "The lantern is lit." } },
     {

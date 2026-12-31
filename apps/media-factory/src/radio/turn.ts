@@ -158,7 +158,7 @@ function worldCast(turns: readonly WorldTurnRecord[], visitors: readonly string[
 }
 
 /**
- * A private game's turn: first what others' actions made the visitor hear since the answer before;
+ * A player's turn: first what others' actions made the visitor hear since the answer before;
  * then a refusal's reason alone; else the place's description when the visitor
  * arrives or looks first, the observation, each speech line, each sound change, and the test of
  * skill's words.

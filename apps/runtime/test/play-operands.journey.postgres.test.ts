@@ -9,7 +9,7 @@ it("binds play words to the named tool and target or does nothing", { timeout: 1
   onTestFinished,
 }) => {
   const { call } = await (await guestWorlds(onTestFinished))("open", true);
-  const { token } = (await call("shared_join")).value;
+  const { token } = (await call("play_join")).value;
   const attempt = (hints: Partial<typeof pair>) =>
     call("play_act", { token, words: scratch, ...hints });
   // The recorded answer always chooses hammer and desk. Neither can replace a named operand.

@@ -9,12 +9,6 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 import { connectionTicket } from "../src/credentials.js";
 import { LivingWorldClient } from "../src/living-world.js";
-import {
-  decodePrivateGameAction,
-  decodePrivateGameJournal,
-  decodePrivateGamePerceptions,
-  PrivateGameClient,
-} from "../src/private-games.js";
 import { decodeTurnAnswer } from "../src/turn-answer.js";
 import { ConversationTurns, memoryTurnStore } from "../src/turns.js";
 import { ApiRefusal, type WorldAccess, WorldClient } from "../src/world-client.js";
@@ -498,8 +492,7 @@ it("sends per-call trace parents and reports the response trace even for a primi
   const server = createServer((request, response) => {
     parents.push(request.headers.traceparent);
     response.setHeader("traceresponse", `00-${id}-1234567890abcdef-00`);
-    if (request.url === "/v1/private-games/game/score") response.end('{"score":1}');
-    else if (request.url === "/v1/runtime/flashback/marks")
+    if (request.url === "/v1/runtime/flashback/marks")
       response.end(JSON.stringify(marks({ regionId: "meadow" })));
     else if (request.url === "/v1/runtime/world-readiness") response.end("{");
     else if (request.url === "/v1/connection-tickets")
@@ -536,12 +529,10 @@ it("sends per-call trace parents and reports the response trace even for a primi
       expect(parents.at(-1)).toMatch(/^00-(?!0{32})[0-9a-f]{32}-(?!0{16})[0-9a-f]{16}-00$/u);
     }
     expect(parents[1]).not.toBe(parents[2]);
-    const games = new PrivateGameClient(client.origin);
-    expect((await games.score("game", "token", { traceparent: parent })).traceId).toBe(id);
     expect(
       (await connectionTicket(client.origin, scope, observer, { traceparent: parent })).traceId,
     ).toBe(id);
-    expect(parents.slice(3)).toEqual([parent, parent]);
+    expect(parents.slice(3)).toEqual([parent]);
     await expect(
       client.readMarks(observer, { version: 1, ...scope, regionId: "orchard" }, signal),
     ).rejects.toMatchObject({ status: 403, traceId: id });
@@ -609,34 +600,6 @@ it("decodes a refusal code newer than the client, the light and a carried thing 
   expect(() => decodeTurnAnswer({ ...lit, inventory: [{ ...lamp, lit: "yes" }] })).toThrow(
     ContractDecodeError,
   );
-  for (const action of [
-    { kind: "take", objectId: "lamp" },
-    { kind: "put-out", target: "lamp" },
-  ])
-    expect(() => decodePrivateGameAction(action)).toThrow(ContractDecodeError);
-});
-
-it("reads a talk's journaled reply, which no submitted action may carry", () => {
-  const reply = { text: "Aye.", source: "fallback", why: "off" };
-  const talk = { kind: "talk", characterId: "beacon.pilot", reply };
-  const read = decodePrivateGameJournal({
-    journal: [{ kind: "action", action: talk }],
-    refusals: [],
-  });
-  expect(read.journal[0]).toEqual({ kind: "action", action: talk });
-  expect(() => decodePrivateGameAction(talk)).toThrow(ContractDecodeError);
-  // One where the character acted on what it believes keeps the act, and whom it fetched.
-  const fetch = { ...talk, reply: { ...reply, act: "fetch", fetched: "beacon.master" } };
-  expect(
-    decodePrivateGameJournal({ journal: [{ kind: "action", action: fetch }], refusals: [] })
-      .journal[0],
-  ).toEqual({ kind: "action", action: fetch });
-  expect(() =>
-    decodePrivateGameJournal({
-      journal: [{ kind: "action", action: { ...talk, reply: { text: "Aye.", source: "oracle" } } }],
-      refusals: [],
-    }),
-  ).toThrow(ContractDecodeError);
 });
 
 it("decodes how each name reads: proper, with an article, or undeclared", () => {
@@ -681,19 +644,4 @@ it("decodes the traces an ordinary game's lit place shows", () => {
   expect(() => decodeTurnAnswer({ ...answer, traces: [{ kind: "blood", text: "Red." }] })).toThrow(
     ContractDecodeError,
   );
-});
-
-it("decodes a cave's deposit and recall and an assisted game's perception feed", () => {
-  expect(decodePrivateGameAction({ kind: "recall", objectId: "bellwater.lantern" })).toEqual({
-    kind: "recall",
-    objectId: "bellwater.lantern",
-  });
-  expect(decodePrivateGameAction({ kind: "deposit", objectId: "bellwater.bell" })).toEqual({
-    kind: "deposit",
-    objectId: "bellwater.bell",
-  });
-  expect(decodePrivateGamePerceptions({ perceptions: [], assists: true })).toEqual({
-    perceptions: [],
-    assists: true,
-  });
 });

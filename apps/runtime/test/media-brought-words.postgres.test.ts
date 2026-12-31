@@ -332,8 +332,8 @@ it("shows a guest a brought thing's words over /mcp, and a repeated key only whi
     }),
   });
   const { call } = open;
-  const a = (await call("shared_join")).value;
-  const b = (await call("shared_join")).value;
+  const a = (await call("play_join")).value;
+  const b = (await call("play_join")).value;
   // The guest's own principal, as the runtime resolves it, sends the photo and later erases it.
   const { runtime, management } = open.fixture!;
   const issuer = guestIssuerPort(
@@ -355,12 +355,12 @@ it("shows a guest a brought thing's words over /mcp, and a repeated key only whi
   const item = randomUUID();
   const receipt = { item, kind: "photo", keep: "words", words: SIGN } as const;
   await items.keep(sender, scope, receipt, "words");
-  const bring = await call("shared_bring", { token: a.token, item });
+  const bring = await call("bring", { token: a.token, item });
   const { thingId } = bring.value.outcome;
   expect(thingId).toBe(broughtObjectId(item));
 
   const play = { token: a.token, target: thingId, key: "show-1" };
-  const shown = await call("shared_play", play);
+  const shown = await call("play", play);
   const text = `A photograph shows: “${SIGN}”`;
   const by = (id: string) => `Guest ${id.slice(14, 20)} shows a photograph: “${SIGN}”`;
   expect(shown.value.outcome).toMatchObject({ status: "committed" });
@@ -368,9 +368,7 @@ it("shows a guest a brought thing's words over /mcp, and a repeated key only whi
   expect(shown.value.items).toEqual([
     { category: "brought", text, eventIds: [expect.any(String)] },
   ]);
-  expect((await call("shared_wait", { token: b.token })).value.perceived).toContain(
-    by(a.personaId),
-  );
+  expect((await call("wait", { token: b.token })).value.perceived).toContain(by(a.personaId));
 
   // The kept answer is in the installation's visitor store: it holds the events, never the words.
   const [directory] = await readdir(join(open.state, "visitors"));
@@ -378,12 +376,12 @@ it("shows a guest a brought thing's words over /mcp, and a repeated key only whi
   const kept = db.prepare("SELECT answer FROM guest_actions WHERE key = 'show-1'").get();
   expect(kept!.answer).toMatch(/"eventIds":\["[^"]+"\]/u);
   expect(kept!.answer).not.toContain("PLANTED-SIGN");
-  expect((await call("shared_play", play)).value).toEqual(shown.value);
+  expect((await call("play", play)).value).toEqual(shown.value);
 
   // The guest reads the pack's photograph and the brought one, each attributed, in one answer.
-  await call("shared_play", { token: b.token, target: "beacon.desk", key: "desk" });
+  await call("play", { token: b.token, target: "beacon.desk", key: "desk" });
   const again = { token: a.token, target: thingId, key: "show-2" };
-  const both = await call("shared_play", again);
+  const both = await call("play", again);
   expect(both.value.perceived).toEqual([by(b.personaId), text]);
   expect(both.value.items).toMatchObject([{ category: "media" }, { category: "brought" }]);
 
@@ -391,20 +389,20 @@ it("shows a guest a brought thing's words over /mcp, and a repeated key only whi
   const gone = "What was shown or played here can't be read any more.";
   // Nothing opens once it is erased: only what a repeat asks anew changes.
   const closed = { reason: expect.stringContaining("nothing to open here now") };
-  expect((await call("shared_play", play)).value).toEqual({
+  expect((await call("play", play)).value).toEqual({
     ...shown.value,
     media: closed,
     perceived: [gone],
     items: [{ ...shown.value.items[0], text: gone }],
   });
   // Only the brought one's line is withheld, at its own place.
-  expect((await call("shared_play", again)).value).toEqual({
+  expect((await call("play", again)).value).toEqual({
     ...both.value,
     media: closed,
     perceived: [by(b.personaId), gone],
     items: [both.value.items[0], { ...both.value.items[1], text: gone }],
   });
-  const opened = await call("shared_open", {
+  const opened = await call("play_why", {
     token: b.token,
     eventIds: shown.value.items[0].eventIds,
   });

@@ -4,7 +4,7 @@ import { kind, text } from "./schema.js";
 import { after, defineSharedTool } from "./shared-play.js";
 
 defineSharedTool({
-  name: "shared_carry",
+  name: "carry",
   destructive: true,
   commands: ["visitor.mobility"],
   keyed: true,

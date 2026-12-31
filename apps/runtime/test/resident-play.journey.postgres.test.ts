@@ -96,11 +96,11 @@ for (const name of ["cards", "fight"])
         ],
       },
     });
-    const { token, world } = (await call("start_world", { entry: "one" })).value;
-    const games = async () => (await call("shared_games", { token })).value;
+    const { token, world } = (await call("play_start", { entry: "one" })).value;
+    const games = async () => (await call("play_games", { token })).value;
     const gameId = (await games()).playing[0].id;
     if (fight) {
-      const first = await call("shared_use", {
+      const first = await call("use", {
         token,
         toolId: hammer,
         targetId: "beacon.desk",
@@ -110,14 +110,12 @@ for (const name of ["cards", "fight"])
       expect((await games()).playing[0].turn).toMatchObject({ acts: 1, player: { you: true } });
     }
     // Each private world is dealt its own hand: the Keeper holds the card the player doesn't.
-    const mine = fight
-      ? undefined
-      : (await call("shared_look", { token })).value.holding.pieces[0].id;
+    const mine = fight ? undefined : (await call("scene", { token })).value.holding.pieces[0].id;
     const {
       value: { outcome, perceived, items },
     } = fight
-      ? await call("shared_commons", { token, gameId, kind: "game-pass" })
-      : await call("shared_commons", {
+      ? await call("action", { token, gameId, kind: "game-pass" })
+      : await call("action", {
           token,
           gameId,
           kind: "lay",

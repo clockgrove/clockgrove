@@ -1,27 +1,10 @@
 import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
-import {
-  buildWorldPack,
-  decodeResource,
-  type PlainFactRecord,
-  parseVisitorPolicy,
-  validateWorldPack,
-} from "@clockgrove/world-pack-sdk";
-import { expect } from "vitest";
-import {
-  createPrivateGameWorld,
-  createSimulatorPackPorts,
-  type GameAction,
-  type GameAnswer,
-  type GameEvent,
-  type GameIssuer,
-  previewSeedProjection,
-  seedGenesis,
-} from "../../src/index.js";
+import type { PlainFactRecord } from "@clockgrove/world-pack-sdk";
+import { previewSeedProjection } from "../../src/index.js";
 import { sha256Hex } from "./lamp-hall.js";
 import { lighthouseSource } from "./winnability.js";
 
 const ports = { sha256: sha256Hex };
-const packPorts = createSimulatorPackPorts(ports);
 const id = (name: string) => decodeOpaqueId(`beacon.${name}`, "ObjectId");
 // The lighthouse's things, renamed for what this journey makes of them.
 const NAMES: Record<string, string> = {
@@ -110,65 +93,3 @@ export async function elementSource(
   source.manifest.expectedSeedProjectionHash = seed.value.actual;
   return source;
 }
-
-interface Played {
-  readonly world: ReturnType<typeof createPrivateGameWorld>;
-  readonly issuer: GameIssuer;
-  readonly session: ReturnType<ReturnType<typeof createPrivateGameWorld>["start"]>;
-  /** An act that must be accepted. */
-  readonly act: (action: GameAction) => GameAnswer;
-  readonly journal: () => readonly GameEvent[];
-  /** What the last action's journal entry recorded as appearing, moving or leaving. */
-  readonly matter: () => Extract<GameEvent, { kind: "action" }>["matter"];
-}
-
-/** A game of `elementSource`, started. */
-export async function play(...told: Parameters<typeof elementSource>): Promise<Played> {
-  const source = await elementSource(told[0], {game: told[1] ?? {}}, told[2]);
-  const built = await buildWorldPack(source, packPorts);
-  if (!built.ok) throw new Error(JSON.stringify(built.error));
-  const seeded = await seedGenesis({ artifact: built.value.artifact, source }, ports);
-  if (!seeded.ok) throw new Error(JSON.stringify(seeded.error));
-  const path = "policies/visitors.json";
-  const validated = await validateWorldPack(source, packPorts);
-  if (!validated.ok) throw new Error(JSON.stringify(validated.error));
-  let serial = 0;
-  const issuer = { issue: () => ({ gameId: `game-${++serial}`, guestId: `guest-${serial}` }) };
-  const world = createPrivateGameWorld(
-    {
-      state: seeded.value.bundle.state,
-      policy: {
-        ...parseVisitorPolicy(decodeResource(source.resources[path]!, path)),
-        spaceDefinitions: validated.value.spaces,
-        ...(validated.value.facts ? { facts: validated.value.facts } : {}),
-        elementClasses: validated.value.elementClasses!,
-      },
-    },
-    issuer,
-  );
-  const session = world.start(issuer);
-  const act = (action: GameAction) => {
-    const answer = session.act(action);
-    expect(answer.refusal).toBeUndefined();
-    return answer;
-  };
-  const journal = () => session.snapshot().journal;
-  const matter = () => {
-    const last = journal().findLast((entry) => entry.kind === "action");
-    return last?.kind === "action" ? last.matter : undefined;
-  };
-  return { world, issuer, session, act, journal, matter };
-}
-
-/** The states an answer tells of one thing: wetness, heat and contents, with their words. */
-export function states(answer: GameAnswer, subject: ObjectId) {
-  return (answer.facts ?? [])
-    .filter((fact) => fact.subject === subject && ["wetness", "heat", "holds"].includes(fact.fact))
-    .map((fact) => `${fact.fact} ${fact.value}: ${fact.words}`);
-}
-
-export const lit = (act: (action: GameAction) => GameAnswer) => {
-  act({ kind: "pickup", objectId: lantern });
-  return act({ kind: "light", target: lantern });
-};
-

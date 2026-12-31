@@ -15,7 +15,7 @@ import { truthOf } from "./world-fixture.js";
 async function act(call: Call, token: string, tool: string, fields: object) {
   let reply = await call(tool, { token, ...fields });
   while (reply.value.outcome?.code === "world_catching_up") {
-    reply = await call("shared_retry", { token, retry: reply.value.outcome.retry });
+    reply = await call("play_act", { token, retry: reply.value.outcome.retry });
   }
   expect(reply, tool).toMatchObject({ error: false, value: { outcome: { status: "committed" } } });
   return reply.value.outcome;
@@ -41,22 +41,22 @@ it("keeps the night between friends' visits until both sleep", { timeout: 240_00
       );
     const morning = { until: "morning" };
     const { worldId, token, friendToken } = await serve("provision", async (_, call) => {
-      const mine = (await call("start_world", { entry: "invited", time: "play" })).value;
+      const mine = (await call("play_start", { entry: "invited", time: "play" })).value;
       const {
         token,
         invitation,
         world: { worldId },
       } = mine;
-      await act(call, token, "shared_commons", { kind: "plot-claim", plotId: STILE });
+      await act(call, token, "action", { kind: "plot-claim", plotId: STILE });
       expect(await clock(worldId)).toBe(160_000);
-      await act(call, token, "shared_sleep", { until: "01:00" });
+      await act(call, token, "sleep", { until: "01:00" });
       expect(await clock(worldId)).toBe(HOUR);
 
-      const friend = (await call("enter_world", { invitation, allowSkip: false })).value;
+      const friend = (await call("play_join", { invitation, allowSkip: false })).value;
       expect(friend.as).toBe("play");
-      await act(call, token, "shared_commons", { kind: "plot-water", plotId: STILE, quantity: 1 });
+      await act(call, token, "action", { kind: "plot-water", plotId: STILE, quantity: 1 });
       expect(await clock(worldId)).toBe(HOUR + 180_000);
-      const held = await act(call, token, "shared_sleep", morning);
+      const held = await act(call, token, "sleep", morning);
       expect(held.waitingFor).toEqual([friend.personaId]);
       expect(await clock(worldId)).toBe(HOUR + 180_000);
       return { worldId, token, friendToken: friend.token };
@@ -65,18 +65,18 @@ it("keeps the night between friends' visits until both sleep", { timeout: 240_00
     await serve("resume", async (_, call) => {
       expect(await clock(worldId)).toBe(HOUR + 180_000);
       // A minute claiming the other bed fits inside the three minutes of watering.
-      await act(call, friendToken, "shared_commons", { kind: "plot-claim", plotId: HAWTHORN });
+      await act(call, friendToken, "action", { kind: "plot-claim", plotId: HAWTHORN });
       expect(await clock(worldId)).toBe(HOUR + 180_000);
-      await act(call, friendToken, "shared_commons", {
+      await act(call, friendToken, "action", {
         kind: "plot-water",
         plotId: HAWTHORN,
         quantity: 1,
       });
       expect(await clock(worldId)).toBe(HOUR + 240_000);
-      const dawn = await act(call, friendToken, "shared_sleep", morning);
+      const dawn = await act(call, friendToken, "sleep", morning);
       expect(dawn.simulationTime).toBe(String(6 * HOUR));
       expect(await clock(worldId)).toBe(6 * HOUR);
-      await act(call, token, "shared_commons", { kind: "plot-water", plotId: STILE, quantity: 1 });
+      await act(call, token, "action", { kind: "plot-water", plotId: STILE, quantity: 1 });
       expect(await clock(worldId)).toBe(6 * HOUR + 180_000);
     });
   });

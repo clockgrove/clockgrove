@@ -24,12 +24,12 @@ it("reveals a drop to everyone in light but gives no sight with a dark gift", as
       ),
     }),
   });
-  const join = async () => (await call("shared_join")).value;
+  const join = async () => (await call("play_join")).value;
   const a = await join(),
     b = await join(),
     c = await join();
   type Player = { token: string };
-  const look = async ({ token }: Player) => (await call("shared_look", { token })).value;
+  const look = async ({ token }: Player) => (await call("scene", { token })).value;
   const act = async ({ token }: Player, action: object) => {
     const result = await call("play_act", { token, action });
     expect(result.value.outcome, result.text).toMatchObject({ status: "committed" });

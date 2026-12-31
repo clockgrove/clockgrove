@@ -96,7 +96,7 @@ function commandSlot(
           // The factory kills the command after 190 s. Leave ten more for the final frame.
           const send = async (body: string | ReadableStream<Uint8Array>) => {
             const timeout = AbortSignal.timeout(200_000);
-            const reply = await port.fetch("http://factory/" + job, {
+            const reply = await port.fetch(`http://factory/${job}`, {
               method: "POST",
               body,
               signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
@@ -144,7 +144,7 @@ export async function checkUpload(
   completed?: () => void,
 ) {
   signal.throwIfAborted();
-  const header = new TextEncoder().encode(JSON.stringify(policy) + "\n");
+  const header = new TextEncoder().encode(`${JSON.stringify(policy)}\n`);
   const reader = file.getReader();
   let stopped = false;
   const stop = () => {
@@ -195,14 +195,14 @@ export function mediaSlot(
       async () => {
         const input = JSON.parse(body);
         if (input.digest) {
-          const file = await assets?.get("factory/" + input.digest + ".json");
+          const file = await assets?.get(`factory/${input.digest}.json`);
           if (!file) throw new Error("Missing world media assets");
           const bytes = await file.arrayBuffer();
           const digest = await crypto.subtle.digest("SHA-256", bytes);
           if (Buffer.from(digest).toString("hex") !== input.digest)
             throw new Error("Wrong world media assets");
           const { look, set, files } = JSON.parse(new TextDecoder().decode(bytes));
-          body = JSON.stringify({ ...input, look, set, files }) + "\n";
+          body = `${JSON.stringify({ ...input, look, set, files })}\n`;
         }
         return body;
       },
@@ -226,7 +226,6 @@ export function mediaSlot(
             recordings,
           ),
           audio,
-          false,
           false,
           (why) => {
             failure = why;

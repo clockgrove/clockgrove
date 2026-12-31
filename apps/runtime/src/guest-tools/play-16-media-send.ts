@@ -1,7 +1,7 @@
+import { accepted } from "./accepted.js";
 import { definePlayTool } from "./play.js";
-import { sharedRun } from "./played-acts.js";
 import { FILE_WORDS } from "./schema.js";
-import { PLAY_FILE, SEND_PLAY } from "./send-file.js";
+import { missingFile, PLAY_FILE, SEND_PLAY } from "./send-file.js";
 
 definePlayTool({
   name: SEND_PLAY,
@@ -11,5 +11,5 @@ definePlayTool({
   properties: PLAY_FILE,
   optional: ["agree"],
   appOnly: true,
-  run: sharedRun("shared_media_send"),
+  run: async (_shared, _args, { sent }) => accepted(sent ?? missingFile()),
 });

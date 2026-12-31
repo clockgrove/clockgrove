@@ -24,7 +24,7 @@ export const holdingGuestFamily: GuestFamily<"holding"> = {
       pass: { fields: ["pieceId", "personId"] },
       play: {
         fields: ["pieceId"],
-        // `play` is there the playing of a recording, as `shared_play` does it.
+        // `play` is there the playing of a recording, as `play` does it.
         played: {
           kind: "play-piece",
           description: "Play a piece you hold unseen, for all here to know.",

@@ -34,17 +34,17 @@ it("shows a town one lift by both who do it, from either room", { timeout: 120_0
       { subject: "beacon.hammer", fact: "mass", value: 1800, secret: true },
     ],
   });
-  const join = async () => (await world.call("shared_join")).value;
+  const join = async () => (await world.call("play_join")).value;
   const [ada, bo, cy, di] = [await join(), await join(), await join(), await join()];
   const name = ({ personaId }: { personaId: string }) =>
     `Guest ${personaId.slice("persona-guest-".length, "persona-guest-".length + 6)}`;
   const commons = async (who: { token: string }, kind: string, args = {}) =>
-    (await world.call("shared_commons", { token: who.token, kind, ...args })).value;
+    (await world.call("action", { token: who.token, kind, ...args })).value;
   const go = async (who: { token: string }, exit: string) =>
-    (await world.call("shared_go", { token: who.token, exit })).value;
+    (await world.call("go", { token: who.token, exit })).value;
   /** What someone has perceived since they last looked. */
   const perceived = async (who: { token: string }): Promise<string[]> =>
-    (await world.call("shared_look", { token: who.token })).value.perceived ?? [];
+    (await world.call("scene", { token: who.token })).value.perceived ?? [];
 
   const play = async (action: object) =>
     (await world.call("play_act", { token: ada.token, action })).value.outcome;
@@ -73,7 +73,7 @@ it("shows a town one lift by both who do it, from either room", { timeout: 120_0
   const asked = await commons(ada, "lift", { objectId: chest, personId: bo.personaId });
   expect(asked.outcome).toMatchObject({ status: "committed" });
   expect(asked.outcome.examined).toBeUndefined();
-  const look = (await world.call("shared_look", { token: bo.token })).value;
+  const look = (await world.call("scene", { token: bo.token })).value;
   expect(look.lifts).toMatchObject([{ state: "asked", people: 2 }]);
   expect(await perceived(cy)).toEqual([`${name(ada)} asks ${name(bo)} to help lift Chest.`]);
 
@@ -119,11 +119,11 @@ it("shows a town one lift by both who do it, from either room", { timeout: 120_0
     guest!.principal_id,
   );
   await commons(bo, "let-go");
-  await world.call("shared_bring", { token: bo.token, item: PHOTO });
+  await world.call("bring", { token: bo.token, item: PHOTO });
   const [brought] = await read(
     "SELECT payload->>'objectId' AS id FROM clockgrove.events WHERE event_type='visitor.brought'",
   );
-  const played = await world.call("shared_play", { token: bo.token, target: brought!.id });
+  const played = await world.call("play", { token: bo.token, target: brought!.id });
   expect(played.value.media.words).toBe("A pier in the rain.");
   await replays();
 });
@@ -148,13 +148,13 @@ it("lets a guest answer an unseen lift request without naming the load", async (
       { subject: chest, fact: "size", value: "two-person" },
     ],
   });
-  const join = async () => (await world.call("shared_join")).value;
+  const join = async () => (await world.call("play_join")).value;
   const ada = await join(),
     bo = await join();
-  const look = async () => (await world.call("shared_look", { token: bo.token })).value;
+  const look = async () => (await world.call("scene", { token: bo.token })).value;
   await look();
   for (const kind of ["decline", "accept"]) {
-    const ask = await world.call("shared_commons", {
+    const ask = await world.call("action", {
       token: ada.token,
       kind: "lift",
       objectId: chest,
@@ -170,7 +170,7 @@ it("lets a guest answer an unseen lift request without naming the load", async (
     ]);
     expect(JSON.stringify(view.lifts)).not.toMatch(/chest/i);
     const [request] = view.lifts;
-    const reply = await world.call("shared_commons", {
+    const reply = await world.call("action", {
       token: bo.token,
       kind,
       help: "lift",

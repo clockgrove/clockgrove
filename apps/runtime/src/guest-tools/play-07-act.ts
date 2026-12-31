@@ -1,5 +1,5 @@
 import type { JsonSchemaType } from "@modelcontextprotocol/server";
-import { definePlayTool, inPlay, offeredAct, refuse } from "./play.js";
+import { definePlayTool, offeredAct, refuse } from "./play.js";
 import { careWords, defineCare, unavailableCare } from "./play-care.js";
 import { definePlayedAct, playedActs } from "./played-acts.js";
 import { registerPlayerActs } from "./player-acts.js";
@@ -130,7 +130,7 @@ function actSchema(name: string, features?: ReadonlySet<string>) {
   if (features && fields.help) fields.help = listedHelp(features);
   return {
     ...(object({ kind: kind(name), ...fields }, optional) as object),
-    ...(description !== undefined && { description: inPlay(description) }),
+    ...(description !== undefined && { description: description }),
   } as JsonSchemaType;
 }
 export const actSchemas = [...playedActs.keys()].map((name) => actSchema(name));
@@ -142,9 +142,7 @@ definePlayTool({
   discover(features, description, properties) {
     const { allows, description: shared } = listedPlay(features);
     return {
-      description: description.replace(inPlay(COMMONS) + " ", () =>
-        shared ? inPlay(shared) + " " : "",
-      ),
+      description: description.replace(COMMONS + " ", () => (shared ? shared + " " : "")),
       properties: {
         ...properties,
         action: {
@@ -174,7 +172,7 @@ definePlayTool({
   keyed: true,
   opens: true,
   turns: true,
-  description: `Do one thing, in words or as data. words: what the player says they do, in their exact words; a unique phrase from look.care, look.useChoices or look.holdChoices runs directly, otherwise an AI picks the one act this world allows that fits, or none does and nothing happens. With words, toolId or targetId from a look limits the choice to strikes using that tool or on that target. Pass both to fix the pair. action: send a complete choice from \`may.act\` unchanged, or fill a form from optional \`may.inputs\` with the player's choices. Optional \`may.refused\` lists senses to try for an authored refusal. Pass either words or action. Use the list to choose and check an act. As a storyteller, do not read out a use the player hasn't thought of unless they ask for help. For confirmation-required, tell the player the reason and only on their yes repeat the action with its confirm, or the same words with confirm beside them. ${inPlay(COMMONS)} Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, and what the player perceived since your last call. A \`waiting\` outcome is for an act that starts once an earlier one ends: it is done then, once, so never send it again; \`look.acts\` says how its \`id\` turned out. A \`pending\` outcome was not answered: pass its retry alone to ask again, or a talk's words again with its talkId; the world acts at most once. If the outcome has a \`referral\`, give the player its text and resource first and in full: it is help for them, outside the story. After a personal-details refusal, tell the player what it says and send nothing more, unless they choose to share the detail or say the refusal was wrong: then send the same again with its confirmation or correction as ticket.${OPENS}`,
+  description: `Do one thing, in words or as data. words: what the player says they do, in their exact words; a unique phrase from look.care, look.useChoices or look.holdChoices runs directly, otherwise an AI picks the one act this world allows that fits, or none does and nothing happens. With words, toolId or targetId from a look limits the choice to strikes using that tool or on that target. Pass both to fix the pair. action: send a complete choice from \`may.act\` unchanged, or fill a form from optional \`may.inputs\` with the player's choices. Optional \`may.refused\` lists senses to try for an authored refusal. Pass either words or action. Use the list to choose and check an act. As a storyteller, do not read out a use the player hasn't thought of unless they ask for help. For confirmation-required, tell the player the reason and only on their yes repeat the action with its confirm, or the same words with confirm beside them. ${COMMONS} Returns the outcome (the world's receipt, or its refusal with code and reason), the new look, and what the player perceived since your last call. A \`waiting\` outcome is for an act that starts once an earlier one ends: it is done then, once, so never send it again; \`look.acts\` says how its \`id\` turned out. A \`pending\` outcome was not answered: pass its retry alone to ask again, or a talk's words again with its talkId; the world acts at most once. If the outcome has a \`referral\`, give the player its text and resource first and in full: it is help for them, outside the story. After a personal-details refusal, tell the player what it says and send nothing more, unless they choose to share the detail or say the refusal was wrong: then send the same again with its confirmation or correction as ticket.${OPENS}`,
   properties: {
     token: text,
     words: text,

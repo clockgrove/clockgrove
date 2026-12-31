@@ -46,10 +46,7 @@ const request = z.union([
   z.strictObject({
     scope: z.unknown(),
     ...action,
-    operation: z.union([
-      z.literal("not-understood"),
-      z.string().regex(/^(play|shared)_[a-z0-9_]+$/u),
-    ]),
+    operation: z.union([z.literal("not-understood"), z.string().regex(/^play_[a-z0-9_]+$/u)]),
     report: receipt.extend({ reportId: z.uuid(), words: text.optional() }),
   }),
   z.strictObject({

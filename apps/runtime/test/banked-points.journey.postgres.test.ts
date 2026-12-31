@@ -59,8 +59,8 @@ it("credits the first finder and the depositor and seals the bank after play", a
     expect(result.error, result.text).toBe(false);
     return result.value;
   };
-  const { token: finder, invitation } = await ask("start_world", { entry: "invited" });
-  const token = (await ask("enter_world", { invitation })).token;
+  const { token: finder, invitation } = await ask("play_start", { entry: "invited" });
+  const token = (await ask("play_join", { invitation })).token;
   const { id: gameId, endsWhen, game } = (await ask("play_games", { token })).playing[0];
   expect(game.about).toBe("Store the hammer.");
   expect(endsWhen[0]).toMatchObject({ name: "Done", how: "Store the hammer." });

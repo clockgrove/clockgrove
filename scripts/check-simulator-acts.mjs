@@ -133,9 +133,6 @@ export async function checkSimulatorActs(root) {
   );
   for (const family of visitorFamilies) for (const type of family.commands) commands.add(type);
   const acts = new Set([...VISITOR_ACT_KINDS, ...playedActs.keys()]);
-  const frozen = JSON.parse(
-    readFileSync(path.join(root, "scripts/private-game-engine.json"), "utf8"),
-  );
   const directory = "packages/simulator/src/";
   const cwd = path.join(root, directory);
   const errors = [];
@@ -148,7 +145,6 @@ export async function checkSimulatorActs(root) {
   ]);
   for (const file of globSync("**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}", { cwd }).sort()) {
     const source = parseSource(directory + file, readFileSync(path.join(cwd, file), "utf8"));
-    const legacy = Object.hasOwn(frozen, directory + file);
     function visit(node) {
       if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
         const caller = ts.findAncestor(node, ts.isFunctionDeclaration);
@@ -156,7 +152,7 @@ export async function checkSimulatorActs(root) {
       }
       if (
         (ts.isStringLiteralLike(node) || handlerKey(node)) &&
-        (commands.has(node.text) || (!legacy && (acts.has(node.text) || actionBranch(node)))) &&
+        (commands.has(node.text) || acts.has(node.text) || actionBranch(node)) &&
         !scenarioUse(file, node)
       ) {
         const line = source.getLineAndCharacterOfPosition(node.getStart()).line + 1;

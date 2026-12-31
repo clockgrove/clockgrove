@@ -41,11 +41,11 @@ const ACTS: Readonly<Record<string, ReturnType<typeof attempt>>> = {
 };
 
 defineSharedTool({
-  name: "shared_try",
+  name: "try",
   destructive: true,
   commands: ["visitor.try"],
   keyed: true,
-  description: `For an app that runs a test of skill with its player: report how the player's own try at an act went (\`result\`), in a game (\`gameId\`) whose \`tests\` in \`shared_games\` cover that act. Ask first with result preview to see the stakes for each result without acting. Never judge or make up a result; without such an app, send the act itself. The world decides the act first, then \`outcome.skill\` says what the result caused. \`go\` takes \`exit\`; \`use\` takes \`thingId\`, \`targetId\` and \`use\`; \`put\` takes \`thingId\` and the container as \`targetId\`; \`listen\` and \`touch\` take nothing; the rest take \`thingId\`. \`confirm\` repeats a warned act.${after}`,
+  description: `For an app that runs a test of skill with its player: report how the player's own try at an act went (\`result\`), in a game (\`gameId\`) whose \`tests\` in \`play_games\` cover that act. Ask first with result preview to see the stakes for each result without acting. Never judge or make up a result; without such an app, send the act itself. The world decides the act first, then \`outcome.skill\` says what the result caused. \`go\` takes \`exit\`; \`use\` takes \`thingId\`, \`targetId\` and \`use\`; \`put\` takes \`thingId\` and the container as \`targetId\`; \`listen\` and \`touch\` take nothing; the rest take \`thingId\`. \`confirm\` repeats a warned act.${after}`,
   properties: {
     token: text,
     gameId: text,

@@ -65,21 +65,21 @@ it("answers a guest who asks a grower about the well from what that grower has h
       (await database.psqlQuery(fixture.tools, fixture.environment, text)).trim();
     const serve = serving(fixture, workerScript, wickerfold, games, model.origin);
     await serve("provision", async (world, call) => {
-      const join = async () => (await call("shared_join")).value;
+      const join = async () => (await call("play_join")).value;
       const [teller, asker] = [await join(), await join()];
       const post = poster(world.origin);
       const scope = await guestScope(world.origin, asker.token);
       const talk = async (text: string, personId = "wick.bettany") =>
-        (await call("shared_talk", { token: asker.token, personId, text })).value;
+        (await call("talk", { token: asker.token, personId, text })).value;
       expect(asker.look.residents).toContainEqual({
         id: "wick.bettany",
         name: "Bettany Crake",
         proper: true,
         kind: "inhabitant",
       });
-      expect(asker.look.actions).toContainEqual({ kind: "talk", personId: "wick.bettany" });
+      expect(asker.may.act).toContainEqual({ kind: "talk", personId: "wick.bettany" });
       // The village declares no notebook, so its players have none.
-      expect(await call("shared_notebook", { token: asker.token })).toEqual({
+      expect(await call("play_notebook", { token: asker.token })).toEqual({
         error: true,
         value: expect.objectContaining({ ok: false, status: 409, error: "no-notebook" }),
         content: [],
@@ -164,7 +164,7 @@ it("answers a guest who asks a grower about the well from what that grower has h
       // The guest standing by perceives both lines of each talk, each by its own speaker.
       const says = (speaker: object, text: string) => ({ speaker, kind: "say", text });
       const asks = says(visitor(asker.personaId), WELL);
-      expect((await call("shared_wait", { token: teller.token })).value.speech).toEqual([
+      expect((await call("wait", { token: teller.token })).value.speech).toEqual([
         asks,
         says({ ...corwin, kind: "inhabitant" }, nothing),
         asks,
@@ -209,7 +209,7 @@ it("answers a guest who asks a grower about the well from what that grower has h
       expect(await send()).toEqual(first);
       expect(await verdicts()).toBe(kept + 1);
       expect(model).toEqual(asked);
-      expect((await call("shared_wait", { token: teller.token })).value.speech).toHaveLength(2);
+      expect((await call("wait", { token: teller.token })).value.speech).toHaveLength(2);
 
       // Asked how she knows, she gives the source of what she last said, and no model is asked.
       expect((await talk("How do you know?")).outcome.reply).toEqual({

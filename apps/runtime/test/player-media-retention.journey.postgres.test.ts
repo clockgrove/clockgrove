@@ -46,7 +46,7 @@ it("shows the lifetime of the file and words before accepting a private upload",
       const { upload } = await tool("play_media_send", {
         ...{ token: friend.token, kind: "photo", upload: btoa("boat"), agree: notice.version },
       });
-      const { outcome } = await tool("shared_bring", { token: friend.token, item: upload.item });
+      const { outcome } = await tool("bring", { token: friend.token, item: upload.item });
       expect(outcome.status).toBe("committed");
       const ask = async (path: string, fields: object) => {
         const body = { version: 1, ...scope, ...fields };

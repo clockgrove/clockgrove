@@ -14,5 +14,5 @@ definePlayTool({
   optional: ["thingId", "item", "uploadId"],
   // Reading time and available actions for this receipt does not count as play.
   tell: (shared, token, result, fresh) => tell(shared, token, result, fresh, deletionReceipt),
-  run: sharedRun("shared_media_delete"),
+  run: sharedRun("media_delete"),
 });

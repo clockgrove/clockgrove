@@ -2,13 +2,13 @@
 // test-reason: Starts a database
 // test-seconds: 17
 // test-claim: A guest asks for a pass through one MCP client and presents its words once through another,
-//  to a private game and to the shared space: both read the same account, the first token works
+//  to a private world and to the shared space: both read the same account, the first token works
 //  until the guest asks to end it, and a used, an expired and an unknown pass are refused alike.
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { decodeJwt } from "jose";
 import { expect, it } from "vitest";
-import { PrivateGameClient, visitorRequest } from "../../../packages/client/src/index.js";
-import { eventClient, guestScope, guestWorlds, moveNorth, poster } from "./guest-shared-world.js";
+import { LivingWorldClient, visitorRequest } from "../../../packages/client/src/index.js";
+import { eventClient, guestScope, guestWorlds, poster } from "./guest-shared-world.js";
 
 const WORDS = /^[a-z]+( [a-z]+){4}$/u;
 const TEN_MINUTES = 10 * 60_000;
@@ -25,7 +25,7 @@ it("carries a guest into another app as the same player", {
   let skew = 0;
   const launch = await guestWorlds(onTestFinished);
   const { call, world } = await launch("open", true, undefined, {
-    privateGameNow: () => Date.now() + skew,
+    guestNow: () => Date.now() + skew,
   });
   const { client } = eventClient("another app");
   await client.connect(new StreamableHTTPClientTransport(new URL(`${world.origin}/mcp`)));
@@ -35,40 +35,30 @@ it("carries a guest into another app as the same player", {
     return JSON.parse((content as { text: string }[])[0]!.text);
   };
 
-  // A private game, begun through the first app.
-  const start = (await call("start_game", { name: "Ada" })).value;
-  const { gameId } = start;
-  const first = { gameId, token: start.token };
+  const start = (await call("play_start", { name: "Ada" })).value;
+  const first = { token: start.token };
   const asked = Date.now();
   const { pass, expiresAt } = (await call("make_pass", first)).value;
   expect(pass).toMatch(WORDS);
   expect(Date.parse(expiresAt) - asked).toBeGreaterThanOrEqual(TEN_MINUTES);
   expect(Date.parse(expiresAt) - Date.now()).toBeLessThanOrEqual(TEN_MINUTES);
-  // Nobody else gets one to this game.
-  const stranger = (await call("start_game")).value;
-  expect((await call("make_pass", { ...first, token: stranger.token })).value).toMatchObject({
-    status: 404,
-    error: "unknown-game",
-  });
-
   // The words as a person might type them, answered as joining or starting is.
   const carried = await other("use_pass", { pass: ` ${pass.toUpperCase().replaceAll(" ", "-")}.` });
-  expect(Object.keys(carried)).toEqual(Object.keys(start));
-  expect(carried).toEqual({ ...start, token: carried.token });
+  expect(carried.personaId).toBe(start.personaId);
   expect(carried.token).not.toBe(start.token);
   expect(decodeJwt(carried.token).sub).toBe(decodeJwt(start.token).sub);
-  const second = { gameId, token: carried.token };
-
-  // Each app acts, and the account reads the same from both.
-  expect((await other("act", { ...second, action: moveNorth })).refusal).toBeUndefined();
-  const back = await call("act", { ...first, action: { kind: "move", exit: "south" } });
-  expect(back.value.refusal).toBeUndefined();
-  for (const read of ["look", "recap"]) {
-    const here = (await call(read, first)).value;
-    expect(await other(read, second)).toEqual(here);
-    // The start, the second app's move and the first one's return.
-    if (read === "recap") expect(here.answers).toHaveLength(3);
+  const second = { token: carried.token };
+  expect(await guestScope(world.origin, carried.token)).toEqual(
+    await guestScope(world.origin, start.token),
+  );
+  for (const player of [first, second]) {
+    expect((await other("play_act", { ...player, action: { kind: "wait" } })).outcome.status).toBe(
+      "waited",
+    );
   }
+  expect((await other("play_look", second)).look).toEqual(
+    (await call("play_look", first)).value.look,
+  );
 
   // Used, unknown and expired passes, and one a newer pass replaced, are refused alike.
   const replaced = (await call("make_pass", first)).value.pass;
@@ -80,22 +70,19 @@ it("carries a guest into another app as the same player", {
 
   // The first app's token ends only when the guest asks, and only that one. Two apps at once with
   // the same words: one gets in.
-  const games = new PrivateGameClient(world.origin);
-  const last = await games.pass(gameId, start.token);
-  const both = await Promise.allSettled([
-    games.carryOn(last.pass, { endOld: true }),
-    games.carryOn(last.pass, { endOld: true }),
+  const games = new LivingWorldClient(client);
+  const last = await games.pass(start.token);
+  if (!last.ok) throw new Error(last.code);
+  const both = await Promise.all([
+    games.carryOn(last.value.pass, true),
+    games.carryOn(last.value.pass, true),
   ]);
-  expect(both.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"]);
-  expect((await call("look", first)).value).toEqual({
-    ok: false,
-    status: 401,
-    error: "invalid-token",
-  });
-  expect((await other("look", second)).answer.gameId).toBe(gameId);
+  expect(both.map(({ ok }) => ok).sort()).toEqual([false, true]);
+  expect(await guestScope(world.origin, start.token)).toBeUndefined();
+  expect((await other("play_look", second)).look).toBeDefined();
 
   // The shared space: the same persona in the same place, heard as one person.
-  const ada = (await call("shared_join")).value;
+  const ada = (await call("play_join")).value;
   const scope = await guestScope(world.origin, ada.token);
   const post = poster(world.origin);
   // An act on the runtime's own route, which remembers who is asking.
@@ -119,11 +106,13 @@ it("carries a guest into another app as the same player", {
 
   // The client SDK presents the shared space's pass too, whichever client asked for it.
   const spoken = (await call("make_pass", { token: there.token })).value.pass;
-  const onward = await games.carryOn(spoken, { endOld: true });
-  const { narrator } = start.answer;
-  expect(onward).toEqual({ token: expect.any(String), scope, narrator });
-  expect(decodeJwt(onward.token).sub).toBe(decodeJwt(ada.token).sub);
+  const onward = await games.carryOn(spoken, true);
+  if (!onward.ok) throw new Error(onward.code);
+  expect(decodeJwt(onward.value.token).sub).toBe(decodeJwt(ada.token).sub);
   expect(await guestScope(world.origin, there.token)).toBeUndefined();
-  const again = await games.carryOn((await games.pass(undefined, onward.token)).pass);
-  expect(await guestScope(world.origin, again.token)).toEqual(scope);
+  const fresh = await games.pass(onward.value.token);
+  if (!fresh.ok) throw new Error(fresh.code);
+  const again = await games.carryOn(fresh.value.pass);
+  if (!again.ok) throw new Error(again.code);
+  expect(await guestScope(world.origin, again.value.token)).toEqual(scope);
 });

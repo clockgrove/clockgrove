@@ -13,7 +13,7 @@ declare module "../group.js" {
 
 declare module "../visitor-read.js" {
   interface VisitorReads {
-    /** A visitor's open plot and its away report (`shared_plot`). */
+    /** A visitor's open plot and its away report (`play_look`). */
     visitorPlot?(
       scope: RuntimeScope,
       context: TrustedContext,

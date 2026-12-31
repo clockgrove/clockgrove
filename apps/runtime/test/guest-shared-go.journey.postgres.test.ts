@@ -14,9 +14,9 @@ it("moves a guest between shared places only as itself, telling those it leaves 
   const start = await guestWorlds(onTestFinished);
   const open = await start("open", true);
   const { call, world } = open;
-  const a = (await call("shared_join")).value;
-  const b = (await call("shared_join")).value;
-  const c = (await call("shared_join")).value;
+  const a = (await call("play_join")).value;
+  const b = (await call("play_join")).value;
+  const c = (await call("play_join")).value;
 
   // Neither subscription may observe the intermediate roster until the round trip is over.
   const resume = await Promise.all(
@@ -35,7 +35,7 @@ it("moves a guest between shared places only as itself, telling those it leaves 
       };
     }),
   );
-  const gone = await call("shared_go", { token: a.token, exit: "north" });
+  const gone = await call("go", { token: a.token, exit: "north" });
   expect(gone.value).toMatchObject({
     outcome: {
       status: "committed",
@@ -74,27 +74,33 @@ it("moves a guest between shared places only as itself, telling those it leaves 
   );
   withoutIds(gone.value);
   const checkStaleSuggestions = async () => {
-    for (const { kind, placeId } of a.suggestions) {
-      expect(await call(`shared_${kind}`, { token: a.token, placeId })).toMatchObject({
+    const placeId = a.look.place.id;
+    const action = { kind: "wait", placeId };
+    expect(a.may.act).toContainEqual({ kind: "wait" });
+    for (const reply of [
+      await call("play_look", { token: a.token, placeId }),
+      await call("play_act", { token: a.token, action }),
+    ]) {
+      expect(reply).toMatchObject({
         error: true,
         value: { status: 422, error: "unknown-id" },
       });
     }
   };
   const [afterDeparture] = await Promise.all([
-    call("shared_look", { token: b.token }),
+    call("scene", { token: b.token }),
     checkStaleSuggestions(),
   ]);
   expect(afterDeparture.value.people).toEqual([visitor(c.personaId)]);
   for (const word of hidden) expect(JSON.stringify(afterDeparture.value)).not.toContain(word);
   // Up to the room the hall cannot see, and back down, before returning to the hall.
-  expect((await call("shared_go", { token: a.token, exit: "up" })).value.outcome).toMatchObject({
+  expect((await call("go", { token: a.token, exit: "up" })).value.outcome).toMatchObject({
     status: "committed",
     placeId: "beacon.tower",
     text: "You arrive in Lantern room.",
   });
-  await call("shared_go", { token: a.token, exit: "down" });
-  await call("shared_go", { token: a.token, exit: "south" });
+  await call("go", { token: a.token, exit: "down" });
+  await call("go", { token: a.token, exit: "south" });
   // A guest's token submits only its own visitor commands: a world command naming another
   // guest as its actor is refused before it reaches the journal.
   const post = poster(world.origin);
@@ -135,7 +141,7 @@ it("moves a guest between shared places only as itself, telling those it leaves 
     expect(spoofed.status).toBe(403);
   };
   const [caughtUp] = await Promise.all([
-    call("shared_wait", { token: c.token }),
+    call("wait", { token: c.token }),
     checkSpoof(),
     ...resume.map((check) => check()),
   ]);

@@ -1,4 +1,4 @@
-// What the shared tools do, kept by name so that the play tools (issue 2187) do it with the same code.
+// The operations used by play_act, play_sequence and the player read tools.
 import type { JsonSchemaType } from "@modelcontextprotocol/server";
 import type { GuestToolContext } from "./registry.js";
 import type { Fields } from "./schema.js";
@@ -31,3 +31,12 @@ export function sharedRun(name: string): Run {
   if (run === undefined) throw new Error(`No tool is called ${name}`);
   return run;
 }
+
+/** Only the explicitly selected acts in play-sequence can be submitted in a batch. */
+export const sequenceSteps = new Map<
+  string,
+  {
+    schema: JsonSchemaType;
+    run(context: GuestToolContext, args: Fields): Promise<Fields>;
+  }
+>();

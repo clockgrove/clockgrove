@@ -29,16 +29,16 @@ it("tells only what a visitor senses, tries or hears in confidence", async ({ on
       { subject: "visitor", fact: "strength", value: "strong", secret: true },
     ],
   });
-  const a = (await call("start_world", { entry: "invited" })).value;
-  const join = async () => (await call("enter_world", { invitation: a.invitation })).value;
+  const a = (await call("play_start", { entry: "invited" })).value;
+  const join = async () => (await call("play_join", { invitation: a.invitation })).value;
   const b = await join(),
     c = await join();
   const run = async (player: { token: string }, tool: string, args = {}) =>
     (await call(tool, { token: player.token, ...args })).value;
   const examine = async (player: { token: string }, target: string) =>
-    (await run(player, "shared_examine", { target })).outcome;
+    (await run(player, "examine", { target })).outcome;
   const carry = async (act: string, thingId: string) =>
-    (await run(a, "shared_carry", { act, thingId })).outcome;
+    (await run(a, "carry", { act, thingId })).outcome;
   expect((await examine(a, "here")).examined.facts).toEqual([
     {
       fact: "weather",
@@ -80,19 +80,19 @@ it("tells only what a visitor senses, tries or hears in confidence", async ({ on
     { fact: "height", value: "tall", senses: ["sight"], words: "They are tall." },
     { fact: "carries", value: "Axe", senses: ["sight"], words: "They carry Axe." },
   ]);
-  expect(JSON.stringify(await run(a, "shared_notebook"))).toContain(axeCondition);
-  expect(JSON.stringify(await run(b, "shared_look"))).not.toContain(axeCondition);
-  await run(a, "shared_whisper", { personId: b.personaId, text: lifted.examined.text });
-  expect((await run(b, "shared_look")).speech).toMatchObject([
+  expect(JSON.stringify(await run(a, "play_notebook"))).toContain(axeCondition);
+  expect(JSON.stringify(await run(b, "scene"))).not.toContain(axeCondition);
+  await run(a, "whisper", { personId: b.personaId, text: lifted.examined.text });
+  expect((await run(b, "scene")).speech).toMatchObject([
     { private: true, text: "It is hollow beneath the grip." },
   ]);
   expect(await carry("drop", axe)).toMatchObject({ status: "committed" });
   const after = await examine(c, axe);
   expect(after.status).toBe("committed");
   expect(JSON.stringify(after)).not.toContain(axeCondition);
-  expect(JSON.stringify(await run(c, "shared_look"))).not.toContain(axeCondition);
-  expect(JSON.stringify(await run(c, "shared_notebook"))).not.toContain(axeCondition);
-  await run(a, "shared_go", { exit: "north" });
+  expect(JSON.stringify(await run(c, "scene"))).not.toContain(axeCondition);
+  expect(JSON.stringify(await run(c, "play_notebook"))).not.toContain(axeCondition);
+  await run(a, "go", { exit: "north" });
   expect(JSON.stringify(await carry("pickup", "beacon.hammer"))).not.toContain("a strain to lift");
   expect(await examine(b, a.personaId)).toMatchObject({ code: "unknown-target" });
   const dark = (await examine(a, "here")).examined;

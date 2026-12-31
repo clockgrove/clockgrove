@@ -1,9 +1,8 @@
 import { decodeCanonicalNode } from "@clockgrove/contracts";
 import { jwtVerify } from "jose";
 import { nowDate } from "../clock.js";
-import { FILE_WORDS, type Fields, message, text } from "./schema.js";
+import { type Fields, message } from "./schema.js";
 import {
-  defineSharedTool,
   encoder,
   RETRY_TYPE,
   retryableCommands,
@@ -76,14 +75,3 @@ export async function sharedRetry(
     listener,
   );
 }
-
-defineSharedTool({
-  name: "shared_retry",
-  destructive: true,
-  opens: true,
-  description:
-    "Ask again about an action whose outcome was pending (the world had not answered), passing the retry it returned. The world applies it at most once." +
-    FILE_WORDS,
-  properties: { token: text, retry: text },
-  run: (shared, { token, retry: signed }) => sharedRetry(shared, token!, signed!),
-});

@@ -2,7 +2,7 @@ import { text } from "./schema.js";
 import { after, defineSharedTool } from "./shared-play.js";
 
 defineSharedTool({
-  name: "shared_bring",
+  name: "bring",
   commands: ["visitor.bring"],
   keyed: true,
   description: `Bring a photo or recording the world checked into this place: it becomes a thing in your hands, \`thingId\` in the outcome, that you can carry, hide, put down or give. \`item\` is the item id from the checked upload.${after}`,

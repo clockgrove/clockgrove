@@ -6,7 +6,6 @@ import { jwtVerify, SignJWT } from "jose";
 import type { GuestMcp } from "./guest-mcp.js";
 import { accepted, SharedRefusal } from "./guest-tools/accepted.js";
 import { guestTools } from "./guest-tools/index.js";
-import { privateAnswers } from "./guest-tools/private-play.js";
 import type { Fields } from "./guest-tools/schema.js";
 import { listedFeatures } from "./guest-tools/shared-features.js";
 import { retrySubject, sharedPlay, sharedScope } from "./guest-tools/shared-play.js";
@@ -96,7 +95,6 @@ export function memberPlay(
           gazette: async () => undefined,
           cited: async (day, ids) =>
             port.citations?.((await home()) as unknown as BrowserScope, day, ids),
-          ...privateAnswers(fail),
         });
       }
     },

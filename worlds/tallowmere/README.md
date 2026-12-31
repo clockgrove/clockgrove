@@ -65,7 +65,7 @@ then advances 70 seconds. It asserts:
 ## The price of a barrel
 
 Walk through the yard exit and look. The cooper asks six coins for a barrel. Set two of
-the three oak logs aside with `shared_commons` (`kind` of `amount-divide`, `objectId` of
+the three oak logs aside with `play_act.action` (`kind` of `amount-divide`, `objectId` of
 `tallowmere.oak`, `quantity` of 2). Look again. With one log left in the stave pile, the
 cooper adds two coins for replacement oak and one for the risk of a late raft. The sawyer
 thinks the raft is on time. Join the logs back into the original pile to restore the price.

@@ -20,7 +20,7 @@ it("explains a refusal after looking and after the last light goes out", async (
       spaces: spaces.map((room) => (room.id === "beacon.hall" ? { ...room, dark: true } : room)),
     }),
   });
-  const join = async () => (await call("shared_join")).value;
+  const join = async () => (await call("play_join")).value;
   const actor = await join(),
     friend = await join(),
     who = visitor(actor.personaId).name;

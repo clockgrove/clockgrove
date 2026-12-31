@@ -10,14 +10,14 @@ it("grants permission across rooms after a visible owner's refusal", async ({ on
     time: "play",
   });
   const { call } = world;
-  const owner = (await call("shared_join")).value;
-  const player = (await call("shared_join")).value;
+  const owner = (await call("play_join")).value;
+  const player = (await call("play_join")).value;
   const objectId = "beacon.desk";
   const own = async (kind: string, args = {}) =>
-    (await call("shared_commons", { token: owner.token, kind, objectId, ...args })).value.outcome;
+    (await call("action", { token: owner.token, kind, objectId, ...args })).value.outcome;
   const hit = async () =>
     (
-      await call("shared_use", {
+      await call("use", {
         token: player.token,
         toolId: "beacon.hammer",
         targetId: objectId,
@@ -25,7 +25,7 @@ it("grants permission across rooms after a visible owner's refusal", async ({ on
       })
     ).value.outcome;
   expect(await own("own-claim")).toMatchObject({ status: "committed" });
-  await call("shared_look", { token: player.token });
+  await call("scene", { token: player.token });
   const name =
     "Guest " + owner.personaId.slice("persona-guest-".length, "persona-guest-".length + 6);
   expect(await hit()).toMatchObject({
@@ -33,9 +33,9 @@ it("grants permission across rooms after a visible owner's refusal", async ({ on
     code: "not-yours",
     reason: `Desk belongs to ${name}, who has not said you may. Ask them to use own-allow for you on this thing. ${name} claims Desk.`,
   });
-  expect(
-    (await call("shared_go", { token: owner.token, exit: "north" })).value.outcome.status,
-  ).toBe("committed");
+  expect((await call("go", { token: owner.token, exit: "north" })).value.outcome.status).toBe(
+    "committed",
+  );
   expect(await own("own-allow", { to: player.personaId })).toMatchObject({ status: "committed" });
   expect(await hit()).toMatchObject({ status: "committed" });
   await journalOf(world).replays();

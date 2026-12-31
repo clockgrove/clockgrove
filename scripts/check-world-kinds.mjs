@@ -11,8 +11,7 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { sourceFiles } from "./check-browser-tests.mjs";
 
-// The private-game engine in packages/simulator keeps its games outside a world and is being retired.
-const SOURCE = /^(?:apps|packages)\/(?!simulator\/)[^/]+\/src\/.+\.ts$/u;
+const SOURCE = /^(?:apps|packages)\/[^/]+\/src\/.+\.ts$/u;
 /** Where an act is decided: the same rules for every world, so no test of its kind. */
 const DECIDES = /^packages\/(?:contracts|domain|kernel|world-pack-sdk)\//u;
 const PRIVATE =

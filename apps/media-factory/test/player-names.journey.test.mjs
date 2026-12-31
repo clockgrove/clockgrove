@@ -119,50 +119,6 @@ test("labels a living world's visitors in its strip and keeps its residents' nam
   expect(JSON.stringify(calls)).not.toMatch(/\b(?:Ada|Bo)\b/u);
 });
 
-test("letters a private game's chain with a visitor and keeps the name in its captions", async () => {
-  const [Chair, Hammer, Ada] = ["Chair", "Hammer", "Ada"];
-  const hit = (outcome) => ({
-    kind: "change",
-    thing: Chair,
-    act: "Ada hit the Chair with the Hammer.",
-    before: "The Chair was whole.",
-    outcome,
-    things: [Hammer, Chair],
-    people: [Ada],
-  });
-  const now = "The board is here. It is whole.";
-  const chain = {
-    gameId: "g",
-    guestId: "v",
-    thing: "board",
-    steps: [
-      hit("The Chair cracked."),
-      hit("The Chair broke."),
-      { kind: "now", thing: "board", text: now },
-    ],
-  };
-  const captions = [
-    "Ada hit the Chair with the Hammer. The Chair cracked.",
-    "Ada hit the Chair with the Hammer. The Chair broke.",
-    now,
-  ];
-  const blow = [
-    { kind: "person", words: "visitor" },
-    { kind: "thing", words: Hammer },
-    { kind: "thing", words: Chair },
-  ];
-  const panels = captions.map((caption, index) => ({
-    caption: caption.replace(Ada, "visitor"),
-    mystery: false,
-    pieces: index < 2 ? blow : [{ kind: "thing", words: "board" }],
-  }));
-  const { calls, factory } = recordedMakers([{ panels: board }, { panels }]);
-  const strips = createWhyStrips({ factory, look, shelf });
-  expect(await strips.strip(holder, chain, signal)).toMatchObject({ painted: true, captions });
-  expect(calls[1].prompt).toContain('caption "visitor hit the Chair with the Hammer.');
-  expect(JSON.stringify(calls)).not.toMatch(/\bAda\b/u);
-});
-
 /** The words a turn's transcript tells, and what its voices were asked to say. */
 async function spoken(body) {
   const { calls, factory } = recordedMakers();
@@ -259,7 +215,7 @@ test("gives no voice a player's name, there or not, and keeps it in the transcri
   expect(warned.asked.at(-1)).toBe(warning.replace("Ada", "visitor"));
 });
 
-test("gives no voice a player's name from a private game's answer", async () => {
+test("gives no voice a player's name from a turn answer", async () => {
   const ada = { id: "ada", name: "Ada", kind: "visitor" };
   const { told, asked } = await spoken({
     answer: { ...answer, people: [ada], observation: "Ada points at Key. Bo is away." },

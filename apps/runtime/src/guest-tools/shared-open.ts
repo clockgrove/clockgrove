@@ -5,7 +5,7 @@ import { FILE_WORDS, list, text } from "./schema.js";
 import { defineSharedTool, SharedRefusal } from "./shared-play.js";
 
 defineSharedTool<{ token: string; eventIds: string[]; day?: number }>({
-  name: "shared_open",
+  name: "open",
   description:
     "Pass an item's eventIds to read the events you perceived and their recorded causes without consuming new items. With a gazette item's day, the ids you did not perceive are read from that day's public feed." +
     FILE_WORDS,

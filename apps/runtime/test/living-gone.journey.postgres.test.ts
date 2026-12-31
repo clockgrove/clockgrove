@@ -28,7 +28,7 @@ it("tells a player that their private world is gone", async () => {
   const only = await play();
   const mint = async (named: object) => {
     const stranger = (await call("play_join")).value.token;
-    const answer = await post("/v1/private-games/guest", { world: named }, stranger);
+    const answer = await post("/v1/guests/guest", { world: named }, stranger);
     return ((await answer.json()) as { token: string }).token;
   };
   const { tenantId, ...untenanted } = kept.world;

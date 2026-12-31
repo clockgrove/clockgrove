@@ -44,7 +44,7 @@ it("reports lighting, softening, catching, spilling, quenching, filling and burn
       ]),
     ].sort((a, b) => a.subject.localeCompare(b.subject) || a.fact.localeCompare(b.fact)),
   });
-  const join = async () => (await call("shared_join")).value;
+  const join = async () => (await call("play_join")).value;
   const actor = await join(),
     witness = await join(),
     away = await join();
@@ -100,8 +100,8 @@ it("reports lighting, softening, catching, spilling, quenching, filling and burn
       { subject: "visitor", fact: "senses", value: ["hearing"] },
     ],
   });
-  const listener = (await listening.call("shared_join")).value.token;
-  const pourer = (await listening.call("shared_join")).value.token;
+  const listener = (await listening.call("play_join")).value.token;
+  const pourer = (await listening.call("play_join")).value.token;
   const listenAct = async (action: object) =>
     (await listening.call("play_act", { token: pourer, action })).value.outcome;
   await listenAct({ kind: "carry", act: "pickup", thingId: jug });
@@ -111,7 +111,7 @@ it("reports lighting, softening, catching, spilling, quenching, filling and burn
   expect((await listening.call("play_look", { token: listener })).value.perceived).toEqual([
     "You hear a splash.",
   ]);
-  const solo = (await call("start_world", { entry: "one", time: "play" })).value.token;
+  const solo = (await call("play_start", { entry: "one", time: "play" })).value.token;
   await play({ kind: "carry", act: "pickup", thingId: hammer }, solo);
   await play({ kind: "light", target: hammer }, solo);
   await ignite(solo);

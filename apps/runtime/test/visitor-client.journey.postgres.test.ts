@@ -114,7 +114,7 @@ it("walks and speaks in a shared lighthouse using only the packed client", async
     {
       pack,
       port: 0,
-      privateGameDirectory: join(work, "state"),
+      guestDirectory: join(work, "state"),
       sessionMs,
       testOwner: { issuer, subject, key },
     },

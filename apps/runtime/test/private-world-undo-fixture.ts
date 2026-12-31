@@ -71,15 +71,15 @@ export function undoing(
   const outcome = async (tool: string, { token }: Player, args: object) =>
     (await call(tool, { token, ...args })).value.outcome;
   const act = (who: Player, kind: string, args: object = {}) =>
-    outcome("shared_commons", who, { kind, ...args });
+    outcome("action", who, { kind, ...args });
   const owner = async (route: string, body: object): Promise<any> =>
     (await post(`/v1/runtime/${route}`, body, world.owner.credential)).json();
   return {
     act,
     owner,
     undo: (who: Player) => act(who, "undo"),
-    say: (who: Player, text: string) => outcome("shared_say", who, { text }),
-    go: (who: Player, exit: string) => outcome("shared_go", who, { exit }),
+    say: (who: Player, text: string) => outcome("say", who, { text }),
+    go: (who: Player, exit: string) => outcome("go", who, { exit }),
     /** One command over HTTP with nothing read around it; answers its ID, once it came to `status`. */
     async command(
       scope: Scope,
@@ -138,9 +138,9 @@ export function undoing(
       }
       return commandId;
     },
-    look: async ({ token }: Player) => (await call("shared_look", { token })).value,
+    look: async ({ token }: Player) => (await call("scene", { token })).value,
     async start(entry = "invited"): Promise<Mine> {
-      const { token, invitation, personaId } = (await call("start_world", { entry })).value;
+      const { token, invitation, personaId } = (await call("play_start", { entry })).value;
       return { token, invitation, personaId, scope: await guestScope(world.origin, token) };
     },
     async hours({ scope }: Mine, hours: number) {

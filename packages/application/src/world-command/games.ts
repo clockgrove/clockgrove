@@ -30,7 +30,7 @@ import { decodeCanonicalNode, encodeCanonicalNode } from "../canonical-node.js";
 import { JOURNAL_EVENT_REGISTRY } from "../event-registry.js";
 import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
 import { computePayloadHash, verifyJournalRequest } from "../journal-verification.js";
-import { encodePartitionState, plainValue } from "../partition-state.js";
+import { leftState, plainValue } from "../partition-state.js";
 import {
   CLOCK_POLICY_CHANGED,
   playedClockPolicy,
@@ -100,7 +100,7 @@ export function refusedAfterTheEnd(
 
 /**
  * The events of an act's receipt (`visitorCommand` its type, when a visitor's) without what the act did to the world's games: whoever may perceive
- * that does, wherever they stand, and the players read it (`shared_games`). A visitor's own `visitor.commons`
+ * that does, wherever they stand, and the players read it (`play_games`). A visitor's own `visitor.commons`
  * act on a game stays, without who anyone is beside their persona. The clock a game's ending paused is
  * the world's, never a visitor's; the time a visitor's own act took is theirs. Other players' schedules stay private.
  */
@@ -602,7 +602,7 @@ export function withGames(
   const left = commit
     ? undefined
     : { ...after!, state: { ...(injured ?? after!.state), ...header } };
-  const next = commit?.state ?? encodePartitionState(left!);
+  const next = commit?.state ?? leftState(locked, left!);
   const ended = settled.facts.some(({ action }) => action === "game-ended");
   const {
     agreement: _agreement,

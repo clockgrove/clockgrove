@@ -15,10 +15,10 @@ async function player(world: World, name: string) {
   return {
     id: personaId,
     play: async (action: object) => (await world.call("play_act", { token, action })).value,
-    look: async () => (await world.call("shared_look", { token })).value,
-    act: async (action: object) => (await world.call("shared_commons", { token, ...action })).value,
-    go: async (exit: string) => (await world.call("shared_go", { token, exit })).value,
-    leave: async () => world.call("shared_leave", { token }),
+    look: async () => (await world.call("scene", { token })).value,
+    act: async (action: object) => (await world.call("action", { token, ...action })).value,
+    go: async (exit: string) => (await world.call("go", { token, exit })).value,
+    leave: async () => world.call("play_leave", { token }),
   };
 }
 

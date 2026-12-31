@@ -75,10 +75,10 @@ it("wins the singing stone together through the living client", async ({ onTestF
         ok: false,
         field: "/agree/0",
       });
-      // Only a world with games lists an order.
+      // The singing stone is a declared game. Its order schema reports the nested error.
       expect(
         check({ kind: "game-orders", gameId: "g", round: 1, orders: [{ type: "", payload: {} }] }),
-      ).toMatchObject({ ok: false, field: "/kind" });
+      ).toMatchObject({ ok: false, field: "/orders/0/type" });
       expect(check({ kind: "shove", characterId: "p", objectId: "rock" })).toMatchObject({
         ok: false,
         field: "/objectId",

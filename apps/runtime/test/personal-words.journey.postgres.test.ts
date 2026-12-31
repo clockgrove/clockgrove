@@ -46,12 +46,12 @@ it("plays, shows and passes private pieces and names carried and distant propert
     },
   });
   const { call } = world;
-  const { token } = (await call("shared_join")).value;
-  const other = (await call("shared_join")).value;
+  const { token } = (await call("play_join")).value;
+  const other = (await call("play_join")).value;
   const say = async (text: string, speaker = token) =>
-    (await call("shared_attempt", { token: speaker, text })).value.outcome;
+    (await call("attempt", { token: speaker, text })).value.outcome;
   const hand = async (who: string) =>
-    (await call("shared_look", { token: who })).value.holding.pieces
+    (await call("scene", { token: who })).value.holding.pieces
       .map(({ id }: { id: string }) => id)
       .sort();
   const committed = { status: "committed" };
@@ -84,13 +84,13 @@ it("plays, shows and passes private pieces and names carried and distant propert
     { action: "play", says: "A visitor played a Morning Star.", spaceId: expect.any(String) },
   ]);
   expect(
-    (await call("shared_commons", { token, kind: "own-claim", objectId })).value.outcome,
+    (await call("action", { token, kind: "own-claim", objectId })).value.outcome,
   ).toMatchObject(committed);
   expect(
-    (await call("shared_carry", { token, act: "pickup", thingId: hammer })).value.outcome,
+    (await call("carry", { token, act: "pickup", thingId: hammer })).value.outcome,
   ).toMatchObject(committed);
   for (const who of [token, other.token])
-    expect((await call("shared_go", { token: who, exit: "north" })).value.outcome).toMatchObject(
+    expect((await call("go", { token: who, exit: "north" })).value.outcome).toMatchObject(
       committed,
     );
   expect(await say(drop)).toMatchObject({

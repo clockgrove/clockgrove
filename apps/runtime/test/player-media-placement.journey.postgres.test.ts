@@ -50,36 +50,36 @@ it("credits only perceived placements through recall, a lift, resident help and 
     return value;
   };
   const why = (p: Body, id = thing) => run(p, "play_why", { thing: id });
-  const pickup = (p: Body) => run(p, "shared_carry", { thingId: thing, act: "pickup" });
-  const go = (p: Body, exit: string) => run(p, "shared_go", { exit });
+  const pickup = (p: Body) => run(p, "carry", { thingId: thing, act: "pickup" });
+  const go = (p: Body, exit: string) => run(p, "go", { exit });
   await go(c, "north");
-  await run(a, "shared_commons", { kind: "lift", objectId: chest, personId: b.personaId });
-  await run(b, "shared_commons", {
+  await run(a, "action", { kind: "lift", objectId: chest, personId: b.personaId });
+  await run(b, "action", {
     kind: "accept",
     personId: a.personaId,
     objectId: chest,
     help: "lift",
   });
-  await run(b, "shared_commons", { kind: "let-go" });
+  await run(b, "action", { kind: "let-go" });
   expect((await why(a, chest)).by?.id).toBe(b.personaId);
   await pickup(b);
   await go(b, "north");
-  await run(a, "shared_carry", { act: "recall", thingId: thing });
+  await run(a, "carry", { act: "recall", thingId: thing });
   expect(await why(a)).toMatchObject({
     by: { id: a.personaId },
-    text: expect.stringContaining("called the Hammer back"),
+    text: expect.stringContaining("called Hammer back"),
   });
   await go(c, "south");
   expect((await why(c, chest)).by).toBeNull();
   expect((await why(c)).by).toBeNull();
   await pickup(a);
-  await run(a, "shared_commons", { kind: "hold-for", personId: keeper, objectId: thing });
+  await run(a, "action", { kind: "hold-for", personId: keeper, objectId: thing });
   await go(a, "north");
-  await run(a, "shared_commons", { kind: "let-go" });
+  await run(a, "action", { kind: "let-go" });
   await go(a, "south");
   expect(await why(a)).toMatchObject({
     by: { id: a.personaId },
-    text: expect.stringContaining("put the Hammer down"),
+    text: expect.stringContaining("put Hammer down"),
   });
   await pickup(a);
   const held = await run(a, "play_act", {

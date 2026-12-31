@@ -54,7 +54,8 @@ export function visitorChoices(
     readonly available: (candidate: Candidate) => boolean;
   },
 ) {
-  const { live: _live, ...snapshot } = locked;
+  const { live: _live, ...rest } = locked;
+  const snapshot = { ...rest, trial: true as const };
   const state = snapshot.document.state;
   const attribution = decodeAttributionEnvelope({
     ...request.command.attribution,

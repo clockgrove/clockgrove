@@ -39,7 +39,7 @@ it("Directions and a move agree when the world game ends", async ({ onTestFinish
   const ask = async () => (await call("play_hint", { token, backTo })).value.hint;
   expect(await go("north")).toMatchObject({ status: "committed" });
   expect(await ask()).toEqual({ backTo, exits: ["south"], text: "south" });
-  expect((await call("shared_sleep", { token, minutes: 4, key: "nap" })).value.outcome.status).toBe(
+  expect((await call("sleep", { token, minutes: 4, key: "nap" })).value.outcome.status).toBe(
     "committed",
   );
   const refused = await go("south");

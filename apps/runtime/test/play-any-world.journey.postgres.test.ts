@@ -163,11 +163,9 @@ async function visit({ call, client }: World, ada: string, ben: string, undo: bo
     arguments: { token: ada, action: { ...put, personId } },
   });
   expect(misdirected.isError).toBe(true);
-  expect(
-    await call("shared_commons", { token: ada, kind: "play", pieceId: piece.id, personId }),
-  ).toMatchObject({
+  expect(await call("play_act", { token: ada, action: { ...put, personId } })).toMatchObject({
     error: true,
-    value: { status: 422, error: "invalid_tool_input", reason: "play does not take personId." },
+    value: { status: 400, code: "invalid_tool_input" },
   });
   expect((await play("play_look")).look.holding.pieces).toContainEqual(piece);
   const shown = await play("play_act", { action: put });
@@ -272,12 +270,14 @@ async function visit({ call, client }: World, ada: string, ben: string, undo: bo
   expect(entries).toContainEqual(expect.objectContaining({ kind: "told", said: "Up we go." }));
 
   if (undo) {
-    expect(await call("shared_commons", { token: ada, kind: "undo", undoId: "old" })).toMatchObject(
-      {
-        error: true,
-        value: { status: 422, error: "invalid_tool_input", reason: "undo does not take undoId." },
+    expect(await call("play_undo", { token: ada, undoId: "old" })).toMatchObject({
+      error: true,
+      value: {
+        status: 422,
+        error: "invalid_tool_input",
+        reason: "Pass undoId and answer together, or neither to take back the player's own act.",
       },
-    );
+    });
     expect((await play("play_look")).look.place.id).toBe(GALLERY);
   }
   const undone = await play("play_undo", { key: "back" });

@@ -85,8 +85,7 @@ export async function nightTown(
   });
   const { runtime, world: memberships, keyring } = fixture!;
   const sql = await worldDatabase(runtime);
-  const join = async () =>
-    (await call("shared_join")).value as { token: string; personaId: string };
+  const join = async () => (await call("play_join")).value as { token: string; personaId: string };
   const [ada, bo] = [await join(), await join()];
 
   // It is night for both: their quiet hours began an hour ago and end in two.
@@ -141,7 +140,7 @@ export async function nightTown(
     await ahead.run(begun + after - Date.now(), () => sweepNewsSignals(runtime, options));
     return posts.slice(before);
   };
-  const say = (token: string, text: string) => call("shared_say", { token, text });
+  const say = (token: string, text: string) => call("say", { token, text });
   const decided = () =>
     sql(
       `SELECT string_agg((decision ->> 'status') || ':' || (decision ->> 'reason'), ',' ORDER BY decided_at)

@@ -33,16 +33,16 @@ it("lets two guests in Tallowmere build connected rooms, make and name a lamp an
 }, async ({ onTestFinished }) => {
   const start = await guestWorlds(onTestFinished);
   const { call, world, fixture } = await start("tallowmere", true, tallowmere);
-  const a = (await call("shared_join")).value;
-  const b = (await call("shared_join")).value;
+  const a = (await call("play_join")).value;
+  const b = (await call("play_join")).value;
   expect(a.look.place.id).toBe("tallowmere.square");
   const go = async (token: string, exit: string) => {
-    const { value } = await call("shared_go", { token, exit });
+    const { value } = await call("go", { token, exit });
     expect(value.outcome.status).toBe("committed");
     return value;
   };
   const commons = async (token: string, args: Record<string, unknown>) =>
-    (await call("shared_commons", { token, ...args })).value;
+    (await call("action", { token, ...args })).value;
   const done = (placeId: string) => ({
     status: "committed",
     changeNumber: expect.any(String),
@@ -113,14 +113,14 @@ it("lets two guests in Tallowmere build connected rooms, make and name a lamp an
   });
   expect(lofted.outcome).toEqual(done("tallowmere.lot-1"));
   await go(b.token, "loft ladder");
-  const watched = (await call("shared_look", { token: a.token })).value.perceived;
+  const watched = (await call("scene", { token: a.token })).value.perceived;
   expect(watched).toContain(`${visitor(b.personaId).name} builds ${loft.name}.`);
   const up = await go(a.token, "loft ladder");
   expect(up.look.place).toEqual({ id: "tallowmere.lot-3", ...loft });
   expect(up.look.exits).toEqual([{ id: "down", name: workshop.name, to: "tallowmere.lot-1" }]);
   expect(up.look.people).toEqual([visitor(b.personaId)]);
   // B resumes inside the loft, a lot the pack still declares unbuilt, and perceives A arrive.
-  const resumed = (await call("shared_join", { token: b.token })).value;
+  const resumed = (await call("play_join", { token: b.token })).value;
   expect(resumed.look.place).toEqual({ id: "tallowmere.lot-3", ...loft });
   expect(resumed.perceived).toEqual([`${visitor(a.personaId).name} moved into ${loft.name}.`]);
 
@@ -129,7 +129,7 @@ it("lets two guests in Tallowmere build connected rooms, make and name a lamp an
     done("tallowmere.lot-3"),
   );
   await commons(a.token, { kind: "name", objectId: "made-1", ...lamp });
-  const seen = (await call("shared_look", { token: b.token })).value;
+  const seen = (await call("scene", { token: b.token })).value;
   expect(seen.perceived).toEqual([
     `${visitor(a.personaId).name} makes clay lamp.`,
     `${visitor(a.personaId).name} gives clay lamp the name ${lamp.name}.`,
@@ -145,7 +145,7 @@ it("lets two guests in Tallowmere build connected rooms, make and name a lamp an
   const open = { settingId: "tallowmere.market-hours", optionId: "evening", yes: 1, no: 0 };
   expect(proposed.look.proposals).toEqual([{ id: expect.any(String), ...open }]);
   // B learns the proposal's id from a look, as any resident would.
-  const [proposal] = (await call("shared_look", { token: b.token })).value.proposals;
+  const [proposal] = (await call("scene", { token: b.token })).value.proposals;
   expect(proposal).toEqual(proposed.look.proposals[0]);
   const voted = await commons(b.token, { kind: "vote", proposalId: proposal.id, choice: "yes" });
   expect(voted.look.proposals).toBeUndefined();

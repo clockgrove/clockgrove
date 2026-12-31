@@ -14,7 +14,7 @@ it("starts nothing for a key alone through either tool", async ({ onTestFinished
   const { call, fixture } = await (await guestWorlds(onTestFinished))("starts", true);
   const count = async () =>
     Number(await truthOf(fixture as never)("SELECT count(*) FROM clockgrove_birth.kept_worlds"));
-  for (const tool of ["start_world", "play_start"]) {
+  for (const tool of ["play_start", "play_start"]) {
     const before = await count();
     const key = "ours";
     const refused = await call(tool, { key });
@@ -65,7 +65,7 @@ it("leaves later speech for the next act after takeover of a wait or talk", asyn
   const { call, state } = await (await guestWorlds(onTestFinished))("takeover", true, undefined, {
     tellDeeds: true,
     refereeScript: { [words]: { kind: "act", act: { kind: "say" } } },
-    privateGameNow: () => Date.now() + skew,
+    guestNow: () => Date.now() + skew,
     onGuestAction(step, key) {
       if (key === "speech" ? step !== "bytes" || ++saves !== 2 : step !== "claim") return;
       const held = pause;
@@ -105,14 +105,14 @@ it("leaves later speech for the next act after takeover of a wait or talk", asyn
     skew += GUEST_ACTION_CLAIM_MS + 1;
     const winner = await act();
     const text = "After " + key + ".";
-    await call("shared_say", { token: other.token, text });
+    await call("say", { token: other.token, text });
     release.resolve();
     const late = await lost;
     expect(winner.value.outcome?.status, key).toBe(
       key === "talk" || key === "speech" ? "committed" : "waited",
     );
     expect.soft(late.value.outcome, key).toEqual(winner.value.outcome);
-    const heard = (await call("shared_wait", { token })).value.speech;
+    const heard = (await call("wait", { token })).value.speech;
     expect.soft(heard, key).toEqual([line(other.personaId, text)]);
   }
 });

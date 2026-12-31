@@ -124,16 +124,12 @@ it("starts afresh with friends' consent and gives the place back to the keeper",
   expect((await call("play_start", retry)).value.world).toEqual(fresh.world);
   const otherPass = (await call("make_pass", { token: fresh.token })).value.pass;
   expect(otherPass).toBeTruthy();
-  const [directory] = await readdir(state);
-  using db = new DatabaseSync(join(state, directory!, "games.sqlite"));
   const [installation] = await readdir(join(state, "visitors"));
-  db.prepare("ATTACH DATABASE ? AS visitors").run(
-    join(state, "visitors", installation!, "visitors.sqlite"),
-  );
+  using db = new DatabaseSync(join(state, "visitors", installation!, "visitors.sqlite"));
   const retained = () =>
     db
       .prepare(`SELECT
-    (SELECT count(*) FROM visitors.guest_actions WHERE key='old-act' AND answer IS NOT NULL) AS answers,
+    (SELECT count(*) FROM guest_actions WHERE key='old-act' AND answer IS NOT NULL) AS answers,
     (SELECT count(*) FROM guest_passes) AS passes`)
       .get();
   const routes = await sql(`SELECT json_agg(ARRAY[tenant_id,world_id,timeline_id,space_id])

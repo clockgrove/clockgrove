@@ -7,9 +7,6 @@
 
 // Issue 1889: heard text waits for the personal-details judge at the runtime's doors; text only its
 // sender sees does not. Through the runtime's HTTP surface with a scripted judge.
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import {
   AuthorizationRefusedError,
   checkSpeechAudience,
@@ -19,10 +16,9 @@ import { decodeOpaqueId, encodeCanonicalNode } from "@clockgrove/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { visitorRequest } from "../../../packages/client/src/index.js";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
-import { openPrivateGames } from "../local/private-games.js";
-import { privateGameDefinition } from "../local/world-pack.js";
+
+import { guestDefinition } from "../local/world-pack.js";
 import { GUEST_PATH } from "../src/guest-shared.js";
-import { guestTools } from "../src/guest-tools/registry.js";
 import { sharedPlay } from "../src/guest-tools/shared-play.js";
 import { sharedRetry } from "../src/guest-tools/shared-retry.js";
 import "../src/guest-tools/shared-say.js";
@@ -868,94 +864,12 @@ describe("personal details at the runtime's doors", () => {
     expect(retried.headers).toHaveLength(1);
   });
 
-  it("a keyed hold accepts confirmation or correction and replays only the committed answer", async ({
-    onTestFinished,
-  }) => {
-    const source = await lighthouseSource((policy) => ({
-      ...policy,
-      game: { visitors: { maximum: 2 } },
-    }));
-    const { definition } = (await privateGameDefinition(source as never))!;
-    const directory = await mkdtemp(join(tmpdir(), "held-"));
-    const games = openPrivateGames({
-      scope: SCOPE,
-      spaces: [SCOPE.spaceId],
-      definition,
-      worldId: SCOPE.worldId,
-      telemetry: {} as never,
-      issuers: [],
-      keys: {},
-      directory,
-      now: Date.now,
-    });
-    onTestFinished(async () => {
-      await games.close();
-      await rm(directory, { recursive: true, force: true });
-    });
-    const { fetch } = games.bind(async () => undefined);
-    const submit = vi.fn(async ({ command }) => ({
-      commandId: command.commandId,
-      outcome: "committed",
-      value: { status: "committed", visitorSpaceId: SCOPE.spaceId },
-      events: [],
-    }));
-    const door = visitorDoor(submit);
-    const shared = sharedPlay(
-      {
-        member: {
-          credential: door.fixture.event.credential,
-          subject: "member",
-          destination: async () => SCOPE,
-        },
-        games: fetch,
-        retrySecret: TICKET_KEY,
-        runtime: async (request) =>
-          new URL(request.url).pathname === "/v1/runtime/commands"
-            ? door.worker.fetch(request)
-            : Response.json({
-                personaId: "persona-1",
-                worldMembershipId: "membership-1",
-                routingEpoch: "1",
-                authorityEpoch: "1",
-                partitionRevision: "1",
-                spaceId: SCOPE.spaceId,
-                exits: [],
-              }),
-      },
-      "http://guest.test",
-      0,
-    );
-    const step = guestTools.find((tool) => tool.names.includes("shared_say"))!.step!;
-    for (const [key, text] of [
-      ["confirmation", PHONE],
-      ["correction", PASSWORD_LINE],
-    ] as const) {
-      const say = (ticket?: unknown) =>
-        step.run({ shared } as never, {
-          token: "destination",
-          key,
-          text,
-          ...(ticket !== undefined && { ticket }),
-        });
-      const held = (await say()).outcome as Record<string, unknown>;
-      expect(held).toMatchObject({
-        status: "refused",
-        code: "personal-details",
-        [key]: expect.any(String),
-      });
-      const sent = await say(held[key]);
-      expect(sent.outcome).toMatchObject({ status: "committed", text: "You said: " + text });
-      expect(await say()).toEqual(sent);
-    }
-    expect(submit).toHaveBeenCalledTimes(2);
-  });
-
   it("unheard speech returns before the retained check, while a listener holds it", async () => {
     const source = await lighthouseSource((policy) => ({
       ...policy,
-      game: { visitors: { maximum: 2 } },
+      maximumPlayers: 2,
     }));
-    const { definition } = (await privateGameDefinition(source as never))!;
+    const { definition } = (await guestDefinition(source as never))!;
     const speaker = {
       principalId: "one",
       worldMembershipId: "membership-1",
@@ -1039,7 +953,7 @@ describe("personal details at the runtime's doors", () => {
     expect(visitorHint).not.toHaveBeenCalled();
   });
 
-  it("a keyed shared_go keeps no exit the judge has not cleared", async () => {
+  it("a keyed go keeps no exit the judge has not cleared", async () => {
     const kept: unknown[] = [];
     const { play } = guestPlay(
       () => HELD,

@@ -33,25 +33,15 @@ export async function clearPrivate(pack: string, options: SaveOptions) {
           "SELECT DISTINCT digest FROM clockgrove_birth.expired_play WHERE expired_at IS NOT NULL",
         );
         const root = join(save.root, "guests");
-        const towns = new Set<string>();
         for await (const file of glob("visitors/*/visitors.sqlite", { cwd: root })) {
           using db = new DatabaseSync(join(root, file));
-          for (const row of db.prepare("SELECT world FROM homes").all())
-            towns.add(String(row.world));
           db.exec(
             "PRAGMA secure_delete=ON; BEGIN; UPDATE private_generation SET generation=hex(randomblob(16))",
           );
           const forget = db.prepare("DELETE FROM guest_actions WHERE owner GLOB ?");
-          for (const digest of retired.split("\n")) if (digest) forget.run(digest + ":*");
-          db.exec("COMMIT");
-        }
-        for await (const file of glob("*/games.sqlite", { cwd: root })) {
-          using db = new DatabaseSync(join(root, file));
-          db.exec("PRAGMA secure_delete=ON");
-          db.prepare(`DELETE FROM guest_passes WHERE game_id IS NULL
-            AND json_extract(subject, '$.world.worldId') NOT IN (SELECT value FROM json_each(?))`).run(
-            JSON.stringify([...towns]),
-          );
+          for (const digest of retired.split("\n")) if (digest) forget.run(`${digest}:*`);
+          db.exec(`DELETE FROM guest_passes WHERE json_extract(subject, '$.world.worldId')
+            NOT IN (SELECT world FROM homes); COMMIT`);
         }
       },
       // Same bound as the database harness for one offline operation.

@@ -38,7 +38,7 @@ Set `revealKnowledge: true` on a game to allow its players to review character k
 ending, including agreement and giving up. The default is off. The start fact records the opt-in.
 Only games that reached their minimum player count carry it into the ending.
 
-When the pack offers opening alternatives, `shared_games` includes
+When the pack offers opening alternatives, `play_games` includes
 `ended[].knowledge.opening`. Compare `actual` with the chosen entry in
 `alternatives` by id. Its `outcome` shows positions, containment, quantities,
 latches and beliefs at arrival. A null `firstDifference` means nothing changed.

@@ -1,6 +1,6 @@
-// The tools that play any world (issue 2187): a town, a private world and a game in either. Each does
-// its work with the code of the shared tools before it, and says in every answer how time moves in
-// the world and what the player may do there. The older tools go with the old private-game engine.
+// The tools that play any world (issue 2187): a town, a private world and a game in either. Each
+// says in every answer how time moves in
+// the world and what the player may do there.
 import type { LivingInputs } from "@clockgrove/contracts/client";
 import { PLAYER_NAME_LIMIT, playerNameSchema } from "@clockgrove/domain";
 import type { deletionReceipt } from "../player-history.js";
@@ -8,6 +8,7 @@ import { accepted } from "./accepted.js";
 import { lookActs } from "./look-acts.js";
 import { offeredWords, withoutSentenceMark } from "./offered-words.js";
 import { playedActs } from "./played-acts.js";
+
 import type { GuestToolContext } from "./registry.js";
 import { type Fields, list, message, text } from "./schema.js";
 import { defineSharedTool, type SharedPlay, SharedRefusal } from "./shared-play.js";
@@ -95,7 +96,7 @@ export async function tell(
 ): Promise<Fields> {
   // Whoever stopped watching has nothing left there to read.
   if (result.historical === true || result.stoppedWatching === true) return result;
-  const { suggestions: _suggestions, ...told } = result;
+  const told = { ...result };
   const seen = message(result.look);
   try {
     const scope = await shared.authorizedScope(token);
@@ -182,21 +183,6 @@ type ArgumentsOf<Name extends string> = Name extends keyof LivingInputs
 export const definePlayTool = <Name extends string>(
   spec: Spec<ArgumentsOf<Name>> & { name: Name },
 ) => defineSharedTool<ArgumentsOf<Name>>({ tell, ...spec });
-
-/** The tool that now does what an older one an act's description names did, unless it is an act. */
-const NOW: Readonly<Record<string, string>> = {
-  games: "play_games",
-  look: "play_look",
-  open: "play_why",
-  plot: "play_look",
-  who_left: "play_why",
-};
-export const inPlay = (description: string) =>
-  description.replaceAll(/`?shared_(\w+)`?/gu, (_, name: string) => {
-    const now = playedActs.has(name) ? name : NOW[name];
-    if (now === undefined) throw new Error(`No play tool does what shared_${name} does`);
-    return `\`${now}\``;
-  });
 
 export const refuse = (reason: string) =>
   new SharedRefusal({ ok: false, status: 422, error: "invalid_tool_input", reason });

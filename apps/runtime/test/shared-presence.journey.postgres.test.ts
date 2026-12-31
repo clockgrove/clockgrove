@@ -19,8 +19,8 @@ it("returns an absent player with their own clock report and peer notice", {
   });
   const { call, world } = started;
   const { read } = journalOf(started);
-  const mine = (await call("start_world", {})).value;
-  const friend = (await call("enter_world", { invitation: mine.invitation })).value;
+  const mine = (await call("play_start", {})).value;
+  const friend = (await call("play_join", { invitation: mine.invitation })).value;
   expect(friend.others).toEqual([{ personaId: mine.personaId }]);
   const send = poster(world.origin);
   const post = async (path: string, body: object) => {
@@ -39,16 +39,16 @@ it("returns an absent player with their own clock report and peer notice", {
     return value.outcome;
   };
   const absent = [{ personaId: friend.personaId, steppedOut: "out" }];
-  expect((await act("shared_leave", { stepOut: true, peer: friend.personaId })).others).toEqual(
+  expect((await act("play_leave", { stepOut: true, peer: friend.personaId })).others).toEqual(
     absent,
   );
-  expect(await act("shared_sleep", { minutes: 9 })).toMatchObject({
+  expect(await act("sleep", { minutes: 9 })).toMatchObject({
     others: absent,
     waitingFor: [friend.personaId],
   });
-  await act("shared_go", { exit: "north" });
-  await act("shared_go", { exit: "south" });
-  const refused = (await call("shared_leave", { token: mine.token, peer: friend.personaId })).value
+  await act("go", { exit: "north" });
+  await act("go", { exit: "south" });
+  const refused = (await call("play_leave", { token: mine.token, peer: friend.personaId })).value
     .outcome;
   expect(refused).toMatchObject({ status: "refused", others: absent, clockChanges: [] });
   const say = { kind: "say", text: "Back." } as const;
@@ -71,11 +71,11 @@ it("returns an absent player with their own clock report and peer notice", {
   expect(again.clockChanges).toEqual([]);
   await app({ kind: "wait", allowSkip: true });
   await app({ kind: "stand", stepOut: true });
-  expect((await act("shared_sleep", { minutes: 3 })).others).toEqual(absent);
-  const back = (await call("shared_say", { token: friend.token, text: "Morning." })).value.outcome;
+  expect((await act("sleep", { minutes: 3 })).others).toEqual(absent);
+  const back = (await call("say", { token: friend.token, text: "Morning." })).value.outcome;
   expect(back.clockChanges).toEqual([{ act: "wait", elapsedMs: "180000" }]);
   expect(back.steppedOutBy).toBeUndefined();
-  await act("shared_leave", { stepOut: true });
+  await act("play_leave", { stepOut: true });
   expect((await app(say)).others).toEqual([{ personaId: mine.personaId, steppedOut: "out" }]);
   // The only way out in the dark is the crossing this player remembers.
   await app({ kind: "move", exit: "north" });

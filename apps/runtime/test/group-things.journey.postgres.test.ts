@@ -22,8 +22,8 @@ it("shares a find, returns it from a friend or a distant floor and rewinds both"
       ),
     }),
   });
-  const a = (await call("start_world", { entry: "invited" })).value;
-  const b = (await call("enter_world", { invitation: a.invitation })).value;
+  const a = (await call("play_start", { entry: "invited" })).value;
+  const b = (await call("play_join", { invitation: a.invitation })).value;
   type Friend = { token: string; personaId: string };
   const run = async (p: Friend, tool: string, args = {}) => {
     const { value, error, text } = await call(tool, { token: p.token, ...args });
@@ -53,7 +53,7 @@ it("shares a find, returns it from a friend or a distant floor and rewinds both"
     expect.objectContaining({ id: a.personaId, carrying: [{ id: handle, name: "Axe" }] }),
   );
   const refused = async (thingId: string) =>
-    (await run(b, "shared_carry", { act: "recall", thingId })).outcome;
+    (await run(b, "carry", { act: "recall", thingId })).outcome;
   for (const id of [axe, "Axe", handle])
     expect(await refused(id)).toMatchObject({ code: "not-held" });
   await carry(a, "give", b.personaId);
@@ -65,7 +65,7 @@ it("shares a find, returns it from a friend or a distant floor and rewinds both"
   await carry(a, "give", b.personaId);
   await act(b, { kind: "carry", act: "accept", thingId: (await look(b)).gifts[0].id });
   await carry(b, "drop");
-  expect((await run(a, "shared_carry", { act: "recall", thingId: handle })).outcome).toMatchObject({
+  expect((await run(a, "carry", { act: "recall", thingId: handle })).outcome).toMatchObject({
     code: "not-held",
   });
   await carry(b, "pickup");
@@ -81,7 +81,7 @@ it("shares a find, returns it from a friend or a distant floor and rewinds both"
   await act(b, { kind: "own-allow", objectId: handle, to: a.personaId });
   const home = expect.objectContaining({ id: handle, name: "Axe" });
   expect((await carry(a, "recall")).things).toContainEqual(home);
-  expect((await run(b, "shared_look")).perceived).toContain(
+  expect((await run(b, "scene")).perceived).toContain(
     `Guest ${a.personaId.slice("persona-guest-".length, "persona-guest-".length + 6)} called back Axe.`,
   );
   await undo(a);

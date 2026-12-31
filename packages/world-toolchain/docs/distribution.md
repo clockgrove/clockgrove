@@ -456,7 +456,7 @@ receives HTTP 403 for every inspection tool.
 
 ### Session spend
 
-Without a key, play stays scripted. With `VERCEL_AI_GATEWAY_API_KEY` in the environment, use for example `pnpm dev:world --spend-cap 1.50`. Only the launcher’s host sends the key to Vercel AI Gateway. One process shares its limit across actors, scenario setup and repeated play. Restarting starts a new allowance. The playing agent’s own bill is separate. A keyed run also opens the shared world's referee (`shared_attempt`) within the same cap; its budget row's limit is the cap.
+Without a key, play stays scripted. With `VERCEL_AI_GATEWAY_API_KEY` in the environment, use for example `pnpm dev:world --spend-cap 1.50`. Only the launcher’s host sends the key to Vercel AI Gateway. One process shares its limit across actors, scenario setup and repeated play. Restarting starts a new allowance. The playing agent’s own bill is separate. A keyed run also opens the shared world's referee (`play_act`) within the same cap; its budget row's limit is the cap.
 
 The ready line adds `spendCapMicrousd` for paid runs. Send `GET /v1/runtime/spend` to the ready origin with `Authorization: Bearer <owner.credential>`. The reply gives `capMicrousd`, `spentMicrousd` (including outstanding reservations), `refusedCalls` and `code` (`null` or `spend-cap-reached`). `GET /v1/runtime/spend?for=referee` gives the referee's own calls instead: `pricedMicrousd` (the cost the gateway reported), `pricedCalls`, `unpricedCalls` and `refusedCalls`; a call the gateway gave no cost for is unpriced, even with token counts. A dollar is 1,000,000 microdollars. A ceiling above the balance blocks dispatch, even on the first call. Unknown costs keep the reserved amount. A spent model budget leaves the world running.
 

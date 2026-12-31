@@ -32,7 +32,6 @@ import { expect } from "vitest";
 import {
   behaviorPackOf,
   createSimulatorPackPorts,
-  type GameAction,
   seedGenesis,
 } from "../../simulator/src/index.js";
 import { sha256Hex } from "../../simulator/test/fixtures/lamp-hall.js";
@@ -67,8 +66,27 @@ export const PLAYERS = {
 } as const;
 export type Player = keyof typeof PLAYERS;
 
-/** What each act of the private game is, sent to a living world. */
-function sent(action: GameAction): readonly [type: string, payload: object] {
+/** Commands used by the recorded lighthouse playtests. */
+type PlaytestAction =
+  | { readonly kind: "move"; readonly exit: string }
+  | { readonly kind: "read" | "pickup"; readonly objectId: string }
+  | { readonly kind: "lift"; readonly objectId: string; readonly personId: string }
+  | {
+      readonly kind: "accept";
+      readonly objectId: string;
+      readonly personId: string;
+      readonly help: "lift";
+    }
+  | { readonly kind: "let-go" }
+  | { readonly kind: "teach"; readonly knowHow: string; readonly to: string }
+  | { readonly kind: "learn"; readonly knowHow: string; readonly from: string }
+  | {
+      readonly kind: "use";
+      readonly toolId: string;
+      readonly targetId: string;
+      readonly use: string;
+    };
+function sent(action: PlaytestAction): readonly [type: string, payload: object] {
   switch (action.kind) {
     case "move":
       return ["visitor.move", { exit: action.exit }];
@@ -489,7 +507,7 @@ export async function living(
       act("ada", "world.game-deadline", {}, clock, wallTime),
     join: (who: Player) => act(who, "visitor.join", {}),
     /** The recorded input as it stands, sent by the player who made it. */
-    play: ([who, action]: readonly [Player, GameAction]) => act(who, ...sent(action)),
+    play: ([who, action]: readonly [Player, PlaytestAction]) => act(who, ...sent(action)),
     body: (who: Player) => state.visitors?.find(({ personaId }) => personaId === PLAYERS[who]),
     thing: (id: string) => state.entities.find(({ objectId }) => objectId === id),
     lifts: () => state.lifts,

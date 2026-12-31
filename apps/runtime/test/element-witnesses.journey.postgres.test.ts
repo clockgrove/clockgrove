@@ -39,8 +39,8 @@ it("witnesses the last light, a burning fragment and the effects of sun and cold
       { subject: hammer, fact: "material", value: "iron" },
     ],
   });
-  const actor = (await call("shared_join")).value;
-  const witness = (await call("shared_join")).value.token;
+  const actor = (await call("play_join")).value;
+  const witness = (await call("play_join")).value.token;
   const who = "Guest " + actor.personaId.slice(14, 20);
   const look = async () => (await call("play_look", { token: witness })).value.perceived;
   const play = async (action: object) => {
@@ -69,7 +69,7 @@ it("witnesses the last light, a burning fragment and the effects of sun and cold
   expect(await look()).toContain(who + " lights board.");
   // The board is the only remaining light when it burns through.
   await play({ kind: "extinguish", target: hammer });
-  await call("shared_sleep", { token: witness, allowSkip: true });
+  await call("sleep", { token: witness, allowSkip: true });
   await play({ kind: "sleep", minutes: 3 });
   expect(await look()).toContain("board burned to ash.");
 
@@ -102,10 +102,10 @@ it("witnesses the last light, a burning fragment and the effects of sun and cold
       { subject: hammer, fact: "wetness", value: "soaked" },
     ],
   });
-  const token = (await sky.call("shared_join")).value.token;
-  const other = (await sky.call("shared_join")).value.token;
+  const token = (await sky.call("play_join")).value.token;
+  const other = (await sky.call("play_join")).value.token;
   const act = async (action: object) => (await sky.call("play_act", { token, action })).value;
-  await sky.call("shared_sleep", { token: other, allowSkip: true });
+  await sky.call("sleep", { token: other, allowSkip: true });
   await act(pickup(hammer));
   const elapsed = await act({ kind: "sleep", minutes: 3 });
   expect(elapsed.perceived, JSON.stringify([elapsed.outcome, elapsed.look?.elementFacts])).toEqual(

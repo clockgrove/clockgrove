@@ -97,7 +97,7 @@ it("finds the next act, screens it and distinguishes exhaustion from a cutoff", 
         return result.value.hint?.text ?? result.text;
       },
       async go(exit: string) {
-        const result = await call("shared_go", { token, exit });
+        const result = await call("go", { token, exit });
         expect(result.value.outcome, result.text).toMatchObject({ status: "committed" });
       },
     };
@@ -114,7 +114,7 @@ it("finds the next act, screens it and distinguishes exhaustion from a cutoff", 
   expect(await (await play("limited")).ask()).toBe("Think again.");
   const fetch = await play("fetch");
   expect(await fetch.ask()).toBe("Pick up Hammer.");
-  const took = await call("shared_carry", {
+  const took = await call("carry", {
     token: fetch.token,
     act: "pickup",
     thingId: "beacon.hammer",
@@ -175,7 +175,7 @@ it("finds the next act, screens it and distinguishes exhaustion from a cutoff", 
   expect.soft(await empty.ask()).toBe("Use Desk to consume Hammer.");
   const stow = await play("stow", objects);
   for (const thingId of ["beacon.axe-01", "beacon.hammer"]) {
-    const pickup = await objects.call("shared_carry", {
+    const pickup = await objects.call("carry", {
       token: stow.token,
       act: "pickup",
       thingId,

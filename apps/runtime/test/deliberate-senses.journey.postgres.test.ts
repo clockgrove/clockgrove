@@ -42,11 +42,9 @@ it.concurrent("chooses one sense in town and private play without advancing time
   });
   const { call } = game;
   for (const town of [true, false]) {
-    const a = (await call(town ? "shared_join" : "start_world", town ? {} : { entry: "invited" }))
+    const a = (await call(town ? "play_join" : "play_start", town ? {} : { entry: "invited" }))
       .value;
-    const b = (
-      await call(town ? "shared_join" : "enter_world", town ? {} : { invitation: a.invitation })
-    ).value;
+    const b = (await call("play_join", town ? {} : { invitation: a.invitation })).value;
     const { token } = a;
     const offered = (await call("play_look", { token })).value.may.act;
     expect(offered).not.toContainEqual(examine(axe, "listen"));
@@ -71,8 +69,8 @@ it.concurrent("chooses one sense in town and private play without advancing time
       });
     expect((await read(b.personaId, "look")).text).toBe("They are tall.");
     expect(
-      (await call("shared_examine", { token, target: b.personaId, sense: "touch" })).value.outcome
-        .examined.facts,
+      (await call("examine", { token, target: b.personaId, sense: "touch" })).value.outcome.examined
+        .facts,
     ).toEqual([]);
   }
   expect(
@@ -106,21 +104,21 @@ it.concurrent("hears laden steps from both ends of one-way passages", async ({
     }),
     facts: [{ subject: "beacon.hammer", fact: "mass", value: 15000 }],
   });
-  const join = async () => (await call("shared_join")).value.token;
+  const join = async () => (await call("play_join")).value.token;
   const mover = await join(),
     up = await join(),
     east = await join();
   const go = async (token: string, exit: string) =>
-    expect((await call("shared_go", { token, exit })).value.outcome.status).toBe("committed");
+    expect((await call("go", { token, exit })).value.outcome.status).toBe("committed");
   await go(up, "stairs");
   await go(east, "east");
   expect(
-    (await call("shared_carry", { token: mover, act: "pickup", thingId: "beacon.hammer" })).value
-      .outcome.status,
+    (await call("carry", { token: mover, act: "pickup", thingId: "beacon.hammer" })).value.outcome
+      .status,
   ).toBe("committed");
   await go(mover, "north");
   for (const token of [up, east])
-    expect((await call("shared_look", { token })).value.perceived).toContain(
+    expect((await call("scene", { token })).value.perceived).toContain(
       "You hear heavy footsteps nearby.",
     );
 });
@@ -135,13 +133,13 @@ it.concurrent("finds force marks without learning another visitor's discovery", 
       fastenings: [{ id: "catch", kind: "latch", on: { entityId: axe }, withstands: 1 }],
     }),
   });
-  const token = (await call("shared_join")).value.token;
-  const other = (await call("shared_join")).value.token;
+  const token = (await call("play_join")).value.token;
+  const other = (await call("play_join")).value.token;
   const play = async (action: object) => (await call("play_act", { token, action })).value.outcome;
   const target = (await play({ kind: "touch" })).found[0].id;
   expect((await play({ kind: "force", target })).fastening).toBe("forced");
   const read = async (sense: string) =>
-    (await call("shared_examine", { token: other, target: "here", sense })).value.outcome.examined;
+    (await call("examine", { token: other, target: "here", sense })).value.outcome.examined;
   expect((await read("look")).text).toBe(
     "Wet coats hang beside the iron stairs. A blue door opens onto the gallery. There is a way north. There is a way east. Rain falls here. There are marks of force on something.",
   );

@@ -5,7 +5,7 @@ import { kind as choices, type Fields, list, message, text } from "./schema.js";
 import type { SharedPlay } from "./shared-play.js";
 
 const targeted = ["wear", "remove", "eat", "drink", "observe", "treat"];
-// Same one-day limit as shared_sleep.
+// Same one-day limit as \`sleep\`.
 const dayMinutes = 1440;
 
 export function defineCare() {

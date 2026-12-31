@@ -61,6 +61,8 @@ const workers = Math.max(
 const alone = [
   // Concurrent local world launches and private PostgreSQL setup compete for CPU (#1840).
   "test/cave-private-game.journey.postgres.test.ts",
+  // Wickerfold runs two worlds concurrently for three nights and timed out beside other tests (#2191).
+  "test/play-clock-wickerfold.journey.postgres.test.ts",
   // Concurrent Worker startups competed with the sound command’s two-second turn deadline (#2718).
   "test/play-turn-media.journey.postgres.test.ts",
   "test/private-game-referee.journey.postgres.test.ts",

@@ -63,7 +63,7 @@ it("keeps secret matter out of suggestions while judging direct attempts", async
   expect.soft(may.inputs).not.toContainEqual({ kind: "mend" });
   expect.soft(may.inputs).not.toContainEqual({ kind: "bar" });
   expect
-    .soft((await call("shared_attempt", { token, text: words })).value.outcome)
+    .soft((await call("attempt", { token, text: words })).value.outcome)
     .toMatchObject({ status: "refused", code: "invalid_output" });
   expect
     .soft((await play({ ...mend, materialId: glass })).outcome)

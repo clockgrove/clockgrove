@@ -57,12 +57,12 @@ it("lets Wickerfold guests without a plot trade what they carry, and tells both 
         return value;
       };
       return {
-        commons: async (args: object) => (await ask("shared_commons", args)).outcome,
+        commons: async (args: object) => (await ask("action", args)).outcome,
         carry: async (act: string, thingId: string) =>
-          (await ask("shared_carry", { act, thingId })).outcome,
-        offers: async () => (await ask("shared_plot")).offers,
+          (await ask("carry", { act, thingId })).outcome,
+        offers: async () => (await ask("play_look", { plot: {} })).plot.offers,
         async told() {
-          await ask("shared_look");
+          await ask("scene");
           const told = lapses;
           lapses = [];
           return told;
@@ -83,7 +83,7 @@ it("lets Wickerfold guests without a plot trade what they carry, and tells both 
         });
         return response.json();
       };
-      const [ada, ben] = [(await call("shared_join")).value, (await call("shared_join")).value];
+      const [ada, ben] = [(await call("play_join")).value, (await call("play_join")).value];
       const [a, b] = [guest(call, ada.token), guest(call, ben.token)];
       const done = { status: "committed" };
       for (const [who, thing] of [

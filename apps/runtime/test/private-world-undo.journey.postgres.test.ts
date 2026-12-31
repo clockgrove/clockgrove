@@ -236,7 +236,22 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
       const sql = truthOf(fixture);
       const { act, command, owner, undo, say, look, start, hours } = undoing(world, call, sql);
       const held = await restoredRows(sql);
-      const unnamed = (rows: string[]) => rows.map((row) => row.replace(MINTED, "#")).sort();
+      // Positions are allocated across worlds. Compare the same order within each
+      // copy, retaining exact positions above and below an undo in the same world.
+      const unnamed = (rows: string[]) => {
+        const history = rows
+          .filter((row) => row.startsWith("player_history "))
+          .map((row) => JSON.parse(row.slice("player_history ".length)))
+          .sort((a, b) => a.position - b.position);
+        return [
+          ...rows.filter((row) => !row.startsWith("player_history ")),
+          ...history.map(
+            (entry, position) => "player_history " + JSON.stringify({ ...entry, position }),
+          ),
+        ]
+          .map((row) => row.replace(MINTED, "#"))
+          .sort();
+      };
       // Four simultaneous arrivals can fill the local bridge with consolidation workflows.
       // Freeze the first page on arrival alone, before a greeting can enter its manifests.
       const arrived = async () => {
@@ -360,7 +375,7 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
       };
 
       const friends = async () => {
-        const friend = (await call("enter_world", { invitation: ours.invitation })).value;
+        const friend = (await call("play_join", { invitation: ours.invitation })).value;
         expect(await say(ours, "Shall we?")).toMatchObject({ status: "committed" });
         expect(await say(friend, "Let us.")).toMatchObject({ status: "committed" });
         const asked = await undo(ours);
@@ -393,7 +408,7 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
 
         // One who came in after the act agrees to a world that has not seen them yet, and comes in again.
         await say(ours, "Who is there?");
-        const late = (await call("enter_world", { invitation: ours.invitation })).value;
+        const late = (await call("play_join", { invitation: ours.invitation })).value;
         const { undoId: last, waiting } = await undo(ours);
         expect(waiting).toEqual([late.personaId]);
         expect(await act(late, "undo-agree", { undoId: last })).toMatchObject({
@@ -401,7 +416,7 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
           undone: { acts: 1, players: [ours.personaId] },
         });
         expect(await say(late, "Still here?")).toMatchObject({ code: "not-joined" });
-        const again = await call("enter_world", {
+        const again = await call("play_join", {
           invitation: ours.invitation,
           token: late.token,
         });
@@ -412,8 +427,7 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
       const everyKind = async () => {
         const { scope, token } = busy;
         const talk = async (text: string) =>
-          (await call("shared_talk", { token, personId: "wick.bettany", text })).value.outcome.reply
-            ?.text;
+          (await call("talk", { token, personId: "wick.bettany", text })).value.outcome.reply?.text;
         await claimAndWater(busy);
         expect(await act(busy, "game-start", { game: "visits" })).toMatchObject({
           status: "committed",
@@ -424,9 +438,9 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
         const state = () =>
           sql(`SELECT document::text || clockgrove.read_partition_rows(tenant_id, timeline_id, partition_id)::text
             FROM clockgrove.partition_states WHERE timeline_id = '${scope.timelineId}'`);
-        const notebook = async () => (await call("shared_notebook", { token })).value.entries;
+        const notebook = async () => (await call("play_notebook", { token })).value.entries;
         const entries = await notebook();
-        const { playing } = (await call("shared_games", { token })).value;
+        const { playing } = (await call("play_games", { token })).value;
         expect(playing).toHaveLength(1);
         const { id: gameId } = playing[0];
         const { pieces } = (await look(busy)).holding;
@@ -436,7 +450,7 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
         expect(await act(busy, "trade-offer", { to: "wick.bettany", ...offer })).toMatchObject({
           status: "committed",
         });
-        await call("shared_stand", { token, instruction: { kind: "wait", perception: "arrival" } });
+        await call("stand", { token, instruction: { kind: "wait", perception: "arrival" } });
         await act(busy, "play", { pieceId: pieces[0].id });
         expect(await talk("What of the bed?")).toBe(LIE);
         expect(await talk("I say you found it dug.")).toBe(DONE);
@@ -459,7 +473,7 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
         await command(scope, busy, "visitor.commons", { ...clash, confirmCommandId });
         // Her no is an act that changed nothing: only its receipt has it, and the notebook reads it there.
         const no = (
-          await call("shared_ask", {
+          await call("ask", {
             token,
             characterId: "wick.bettany",
             act: "take",
@@ -521,7 +535,7 @@ it("brings back a player who died, and all that ended with them", async ({ onTes
       const { act, command, undo, say, look, start, hours } = undoing(world, call, sql);
       const held = await restoredRows(sql);
       const mine = await start();
-      const friend = (await call("enter_world", { invitation: mine.invitation })).value;
+      const friend = (await call("play_join", { invitation: mine.invitation })).value;
       const { scope, token } = mine;
       await act(mine, "plot-claim", { plotId: STILE });
       await hours(mine, 3);
@@ -530,7 +544,7 @@ it("brings back a player who died, and all that ended with them", async ({ onTes
         status: "committed",
       });
       await act(mine, "lift", { objectId: "wick.whistle", personId: friend.personaId });
-      await call("shared_stand", { token, instruction: { kind: "wait", perception: "arrival" } });
+      await call("stand", { token, instruction: { kind: "wait", perception: "arrival" } });
       await command(scope, mine, "visitor.sense", {
         action: { kind: "hide", target: "wick.satchel" },
       });
@@ -602,8 +616,8 @@ it("lets no answer still coming into the world gone back to", async ({ onTestFin
       for (const begun of [false, true]) {
         const mine = await start();
         const talk = async (text: string, talkId = text.replace(/\W+/gu, "-")) =>
-          (await call("shared_talk", { token: mine.token, personId: "wick.bettany", text, talkId }))
-            .value.outcome;
+          (await call("talk", { token: mine.token, personId: "wick.bettany", text, talkId })).value
+            .outcome;
         const inPlay = () =>
           sql(`SELECT string_agg(event_id || payload, ' ' ORDER BY partition_sequence)
             FROM clockgrove.events WHERE timeline_id = '${mine.scope.timelineId}'`);
@@ -662,12 +676,12 @@ it("gives back the time a wait passed, where time moves with play", async ({ onT
   const start = await guestWorlds(onTestFinished);
   const { call, fixture } = await start("undo", true, undefined, { time: "play" });
   // Anyone may come in, but time does not go on by itself here.
-  const { token, world } = (await call("start_world", { entry: "anyone" })).value;
+  const { token, world } = (await call("play_start", { entry: "anyone" })).value;
   /** What came of an act, asked again while the world still lives through its time. */
   const outcome = async (tool: string, args: object) => {
     let { outcome } = (await call(tool, { token, ...args })).value;
     while (outcome.status === "pending")
-      ({ outcome } = (await call("shared_retry", { token, retry: outcome.retry })).value);
+      ({ outcome } = (await call("play_act", { token, retry: outcome.retry })).value);
     return outcome;
   };
   const clock = async () =>
@@ -687,22 +701,22 @@ it("gives back the time a wait passed, where time moves with play", async ({ onT
     };
     return { time, ...rest };
   };
-  const gone = await outcome("shared_go", { exit: "north" });
+  const gone = await outcome("go", { exit: "north" });
   expect(gone).toMatchObject({ status: "committed" });
   const before = await clock();
   const nap = { minutes: 5, key: "nap" };
-  const waited = await outcome("shared_sleep", nap);
+  const waited = await outcome("sleep", nap);
   expect(Number((await clock())[0]) - Number(before[0])).toBe(5 * 60_000);
 
-  expect(await outcome("shared_commons", { kind: "undo" })).toMatchObject({
+  expect(await outcome("action", { kind: "undo" })).toMatchObject({
     status: "committed",
     undone: { acts: 1 },
   });
   expect(stands(await clock())).toEqual(stands(before));
   // The same wait sent again is answered from the record, and passes no time.
-  expect((await outcome("shared_sleep", nap)).simulationTime).toBe(waited.simulationTime);
+  expect((await outcome("sleep", nap)).simulationTime).toBe(waited.simulationTime);
   expect(stands(await clock())).toEqual(stands(before));
   // The next act goes on from there.
-  await outcome("shared_go", { exit: "south" });
+  await outcome("go", { exit: "south" });
   expect(Number((await clock())[0]) - Number(before[0])).toBe(60_000);
 }, 120_000);

@@ -292,14 +292,14 @@ it("uses the living menu for force, bar, brace, leg up, shared lift and gift", a
   ]) {
     const { token } = (await call("play_join")).value;
     if (id === "brace" || id === "give") {
-      const took = await call("shared_carry", { token, act: "pickup", thingId: hammer });
+      const took = await call("carry", { token, act: "pickup", thingId: hammer });
       expect(took.value.outcome, took.text).toMatchObject({ status: "committed" });
     }
     const r = await call("play_act", { token, action: { kind: "game-start", game: id } });
     expect(r.value.outcome, r.text).toMatchObject({ status: "committed" });
     const hint = await call("play_hint", { token, level: "answer" });
     expect.soft(hint.value.hint?.text, id).toBe(expected);
-    if (id === "brace") await call("shared_carry", { token, act: "drop", thingId: hammer });
-    await call("shared_leave", { token });
+    if (id === "brace") await call("carry", { token, act: "drop", thingId: hammer });
+    await call("play_leave", { token });
   }
 });

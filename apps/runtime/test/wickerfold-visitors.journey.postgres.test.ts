@@ -18,6 +18,7 @@ import {
   runLocalWorld,
 } from "../local/world.js";
 import { eventClient, visitor } from "./guest-shared-world.js";
+import { playerRequest, playerValue } from "./player-request.js";
 
 import { advanceWickerfold } from "./wickerfold-world.js";
 
@@ -45,7 +46,7 @@ it("lets Wickerfold guests find, claim, water, share and plant again an open plo
           database: { fixture, mode },
           workerScript,
           pack: await pack,
-          privateGameDirectory: path.join(directory, "games"),
+          guestDirectory: path.join(directory, "games"),
           refereeScript: {},
           reuseSessions: true,
           port: 0,
@@ -65,9 +66,9 @@ it("lets Wickerfold guests find, claim, water, share and plant again an open plo
         ]);
         await client.connect(new StreamableHTTPClientTransport(new URL(`${world.origin}/mcp`)));
         const call: Call = async (name, args = {}) => {
-          const result = await client.callTool({ name, arguments: args });
+          const result = await client.callTool(playerRequest(name, args));
           const { text } = (result.content as { text: string }[])[0]!;
-          return { error: result.isError === true, value: JSON.parse(text) };
+          return { error: result.isError === true, value: playerValue(name, text) };
         };
         return await play(world, call);
       } finally {
@@ -80,7 +81,7 @@ it("lets Wickerfold guests find, claim, water, share and plant again an open plo
     const before = await serve("provision", async (world, call) => {
       const advance = advanceWickerfold(world);
       const commons = async (token: string, args: Record<string, unknown>) =>
-        (await call("shared_commons", { token, ...args })).value.outcome;
+        (await call("action", { token, ...args })).value.outcome;
       const done = {
         status: "committed",
         changeNumber: expect.any(String),
@@ -88,11 +89,11 @@ it("lets Wickerfold guests find, claim, water, share and plant again an open plo
         placeId: "wick.village",
         text: "Done.",
       };
-      const a = (await call("shared_join")).value;
-      const b = (await call("shared_join")).value;
+      const a = (await call("play_join")).value;
+      const b = (await call("play_join")).value;
       expect(a.look.place.id).toBe("wick.village");
       // A guest with no plot finds the open plots' ids to claim.
-      const open = (await call("shared_plot", { token: a.token })).value;
+      const open = (await call("plot", { token: a.token })).value;
       expect(open.plot).toBeNull();
       expect(open.open).toHaveLength(4);
       expect(open.open[0]).toEqual({
@@ -133,7 +134,7 @@ it("lets Wickerfold guests find, claim, water, share and plant again an open plo
         done,
       );
       await advance(13 * HOUR);
-      const c = (await call("shared_join")).value;
+      const c = (await call("play_join")).value;
       expect(await commons(c.token, { kind: "plot-harvest", plotId: STILE, quantity: 3 })).toEqual({
         status: "refused",
         code: "not-allowed",
@@ -143,22 +144,22 @@ it("lets Wickerfold guests find, claim, water, share and plant again an open plo
       expect(await commons(b.token, { kind: "plot-harvest", plotId: STILE, quantity: 3 })).toEqual(
         done,
       );
-      expect((await call("shared_plot", { token: c.token, plotId: STILE })).value).toEqual({
+      expect((await call("plot", { token: c.token, plotId: STILE })).value).toEqual({
         ok: false,
         status: 409,
         error: "not-yours",
         reason: "You neither hold that plot nor help on it.",
       });
-      expect((await call("shared_plot", { token: c.token })).value.open[0]).toMatchObject({
+      expect((await call("plot", { token: c.token })).value.open[0]).toMatchObject({
         id: STILE,
         free: false,
       });
 
       // A returns.
-      const back = (await call("shared_join", { token: a.token })).value;
+      const back = (await call("play_join", { token: a.token })).value;
       expect(back.personaId).toBe(a.personaId);
       const guestB = visitor(b.personaId).name;
-      const plot = (await call("shared_plot", { token: a.token })).value;
+      const plot = (await call("plot", { token: a.token })).value;
       expect(plot).toEqual({
         plot: {
           id: STILE,
@@ -191,7 +192,7 @@ it("lets Wickerfold guests find, claim, water, share and plant again an open plo
         offers: [],
       });
       // B helps on the bed, so may read it too, as the one who watered and harvested it.
-      const helped = (await call("shared_plot", { token: b.token, plotId: STILE })).value;
+      const helped = (await call("plot", { token: b.token, plotId: STILE })).value;
       expect(helped.plot).toEqual(plot.plot);
       expect(helped.report.lines).toEqual([
         "Day 1 06:00 You watered the Stile bed with 4 water.",
@@ -210,7 +211,7 @@ it("lets Wickerfold guests find, claim, water, share and plant again an open plo
       expect(await commons(a.token, { kind: "plot-plant", plotId: STILE })).toMatchObject({
         code: "occupied",
       });
-      const planted = (await call("shared_plot", { token: a.token })).value;
+      const planted = (await call("plot", { token: a.token })).value;
       expect(planted.report.lines.slice(5)).toEqual([
         "Day 1 13:00 You cleared the Stile bed.",
         "Day 1 13:00 You planted the Stile bed again.",
@@ -221,7 +222,7 @@ it("lets Wickerfold guests find, claim, water, share and plant again an open plo
     // Restarted on the same database, the world answers A with the same plot and report.
     const after = await serve(
       "resume",
-      async (_world, call) => (await call("shared_plot", { token: before.token })).value,
+      async (_world, call) => (await call("plot", { token: before.token })).value,
     );
     expect(after).toEqual(before.plot);
   });

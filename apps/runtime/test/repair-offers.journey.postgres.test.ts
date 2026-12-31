@@ -84,7 +84,7 @@ it("pries up a cover and mends a marked desk, then a cracked repair, until the w
   const { may: cracked } = await play(hit);
   const second = { ...mend, materialId: chair };
   expect.soft(cracked.act).toContainEqual(second);
-  const spoken = (await call("shared_attempt", { token, text: words })).value.outcome;
+  const spoken = (await call("attempt", { token, text: words })).value.outcome;
   expect(spoken).toMatchObject({ status: "refused", code: "confirmation-required" });
   // Only the exact repair selected in words can use this confirmation.
   const mended = await play({ ...second, confirm: spoken.confirm });

@@ -11,11 +11,10 @@ import { adminSql } from "./admin-sql.js";
 import { guestWorlds, journalOf, scratch, type World } from "./guest-shared-world.js";
 
 async function player(host: World) {
-  const { token } = (await host.call("shared_join")).value;
+  const { token } = (await host.call("play_join")).value;
   const { read } = journalOf(host);
   return {
-    attempt: async (text: string) =>
-      (await host.call("shared_attempt", { token, text })).value.outcome,
+    attempt: async (text: string) => (await host.call("attempt", { token, text })).value.outcome,
     records: () =>
       read(
         "SELECT reason_code, inputs->'referee' AS evidence FROM clockgrove.authority_decisions WHERE inputs ? 'referee'",

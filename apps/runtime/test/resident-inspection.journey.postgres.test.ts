@@ -27,8 +27,8 @@ it("audits the owner's read of a witness's beliefs and regard", async ({ onTestF
       { version: 1, ...world.scope, actorId },
       token,
     );
-  const player = (await call("shared_join")).value;
-  const other = (await call("shared_join")).value;
+  const player = (await call("play_join")).value;
+  const other = (await call("play_join")).value;
   const { value } = await call("play_act", {
     token: player.token,
     action: { kind: "shove", characterId: actorId },
@@ -74,7 +74,7 @@ it("audits the owner's read of a witness's beliefs and regard", async ({ onTestF
     }),
   );
   expect(JSON.stringify(view)).not.toContain(other.personaId);
-  const solo = (await call("start_world", { entry: "one" })).value;
+  const solo = (await call("play_start", { entry: "one" })).value;
   const acted = await call("play_act", {
     token: solo.token,
     action: { kind: "shove", characterId: actorId },

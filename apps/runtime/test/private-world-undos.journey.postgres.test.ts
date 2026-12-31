@@ -181,7 +181,7 @@ it("takes back fifty acts, keeps what the pack says, frees the busy, and refuses
         await act(mine, "game-start", { game: "hunt" });
         await go(mine, "tea house");
         const score = async () =>
-          (await call("shared_games", { token: mine.token })).value.playing[0].players[0].score;
+          (await call("play_games", { token: mine.token })).value.playing[0].players[0].score;
         expect(await score()).toBe(3);
         expect(await undo(mine)).toMatchObject({
           placeId: "tallowmere.square",
@@ -195,7 +195,7 @@ it("takes back fifty acts, keeps what the pack says, frees the busy, and refuses
         expect(await undo(mine)).toMatchObject({
           text: "Taken back. Kept all the same: 1 on Finds and hints.",
         });
-        expect((await call("shared_games", { token: mine.token })).value.playing).toEqual([]);
+        expect((await call("play_games", { token: mine.token })).value.playing).toEqual([]);
         await act(mine, "game-start", { game: "hunt" });
         expect(await score()).toBe(1);
         // Ids that look like the parts of one Talk make two moves no single act.
@@ -244,7 +244,7 @@ it("takes back fifty acts, keeps what the pack says, frees the busy, and refuses
           FROM clockgrove.undo_points WHERE world_id = '${still.scope.worldId}' AND NOT entry`);
         await tryUndo(still);
         // Its owner starts the town's clock, which a private world then follows.
-        const { token } = (await call("shared_join")).value;
+        const { token } = (await call("play_join")).value;
         const townsman = { token, personaId: "" };
         await say(townsman, "Good day.");
         await tryUndo(townsman, "not-private");

@@ -116,9 +116,6 @@ import {
  * `error` code), so a ban can be told from an expired token.
  */
 export class ApiRefusal extends Error {
-  /** The sequence to complete when the private game recorded this refusal. */
-  declare readonly callSequence?: number;
-
   constructor(
     readonly status: number,
     readonly reason?: string,

@@ -85,10 +85,10 @@ it("previews a warned strike with one result blocked by a private hand", async (
   const before = await head();
   expect(before).toBeDefined();
   for (const [name, args, reason] of [
-    ["shared_try", { ...strike, result: "fair", exit: "up" }, "use does not take exit."],
-    ["shared_order", { act: "hear", place: "beacon.gallery" }, "hear does not take place."],
+    ["try", { ...strike, result: "fair", exit: "up" }, "use does not take exit."],
+    ["order", { act: "hear", place: "beacon.gallery" }, "hear does not take place."],
     [
-      "shared_carry",
+      "carry",
       { act: "pickup", thingId: strike.thingId, toId: "beacon.master" },
       "pickup does not take toId.",
     ],
@@ -124,10 +124,11 @@ it("previews a warned strike with one result blocked by a private hand", async (
       poor: { happens: false, words: "You miss.", score: 0, ending: null },
     },
   });
-  expect((await call("shared_try", { token, ...strike, result: "preview" })).value.outcome).toEqual(
+  expect((await call("try", { token, ...strike, result: "preview" })).value.outcome).toEqual(
     outcome,
   );
-  expect(
-    (await call("shared_try", { token, ...strike, result: "fair" })).value.outcome,
-  ).toMatchObject({ status: "refused", ...warning });
+  expect((await call("try", { token, ...strike, result: "fair" })).value.outcome).toMatchObject({
+    status: "refused",
+    ...warning,
+  });
 });

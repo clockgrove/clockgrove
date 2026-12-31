@@ -360,16 +360,17 @@ it("deletes a world with stored objects at once, and an object only when no worl
   const destinations = new Set<string>();
   let fail = true;
   const bindings = {
-    PRIVATE_GAME_DEFINITION: current,
+    GUEST_DEFINITION: current,
     RUNTIME_ORIGIN: "https://world.example",
     ASSETS_BUCKET: {},
-    PRIVATE_GAME_DO: {
+    GUEST_DO: {
       idFromName: (name: string) => name,
       get: (name: string) => ({
         async fetch(request: Request) {
-          expect(request.headers.get("clockgrove-private-game-digest")).toBe(name);
-          destinations.add(name);
-          return new Response(null, { status: fail && name === previous ? 503 : 204 });
+          expect(name).toBe("living-guests");
+          const digest = request.headers.get("clockgrove-guest-digest")!;
+          destinations.add(digest);
+          return new Response(null, { status: fail && digest === previous ? 503 : 204 });
         },
       }),
     },

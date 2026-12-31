@@ -10,6 +10,7 @@ import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
 import { installRuntime } from "./installed-runtime.js";
 import { mediaRegistry } from "./media-registry.js";
@@ -39,6 +40,7 @@ it("draws a private turn with the release factory and refuses a different engine
     ...(await json(path)),
     allowedMedia: ["picture"],
     guestMedia: ["picture"],
+    privateGuests: true,
   });
   visitors.sha256 = createHash("sha256").update(policy).digest("hex");
   await writeFile(join(cwd, path), policy);
@@ -71,33 +73,33 @@ it("draws a private turn with the release factory and refuses a different engine
   world.stderr.on("data", (chunk) => {
     logs += chunk;
   });
+  const client = new Client({ name: "installed-factory", version: "1.0.0" });
   try {
     const { value } = await createInterface({ input: world.stdout })[Symbol.asyncIterator]().next();
     if (!value) throw new Error(logs);
     const { origin } = JSON.parse(value);
-    const post = async (route: string, body: object, token?: string) => {
-      const response = await fetch(origin + "/v1/private-games" + route, {
-        method: "POST",
-        body: JSON.stringify(body),
-        headers: token ? { authorization: "Bearer " + token } : {},
-      });
-      const text = await response.text();
-      expect(response.status, text).toBe(200);
-      return JSON.parse(text);
-    };
-    const { answer, token } = await post("", {});
-    const { content } = await post(
-      "/" + answer.gameId + "/media/turn",
-      { turnMedia: "pictures", presents: "pictures" },
-      token,
-    );
-    expect(content[0].text).toContain("Lighthouse hall");
-    expect(content[1].mimeType).toBe("image/png");
-    expect(Buffer.from(content[1].data, "base64").subarray(0, 8).toString("hex")).toBe(
+    await client.connect(new StreamableHTTPClientTransport(new URL("/mcp", origin)));
+    const start = await client.callTool({ name: "play_start", arguments: {} });
+    const first = start.content[0];
+    if (first?.type !== "text") throw new Error("Expected private world entry");
+    const { token } = JSON.parse(first.text);
+    const { content } = await client.callTool({
+      name: "play_look",
+      arguments: { token, turnMedia: "pictures", presents: "pictures" },
+    });
+    expect(content[0]).toMatchObject({
+      type: "text",
+      text: expect.stringContaining("Lighthouse hall"),
+    });
+    const image = content.find((part) => part.type === "image");
+    if (!image) throw new Error("Expected a turn picture");
+    expect(image.mimeType).toBe("image/png");
+    expect(Buffer.from(image.data, "base64").subarray(0, 8).toString("hex")).toBe(
       "89504e470d0a1a0a",
     );
   } finally {
     world.kill();
+    await client.close();
     await closed;
   }
   const file = join(

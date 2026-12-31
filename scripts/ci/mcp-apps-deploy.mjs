@@ -126,19 +126,15 @@ function access(asked, allow) {
 }
 
 /**
- * The guest tools the world's `/mcp` lists. It lists them only when it serves private games: the
+ * The guest tools the world's `/mcp` lists. It lists them only when it serves guest play: the
  * pack declares a visitor policy and the Worker binds their Durable Object.
  */
 async function worldGuestTools(directory, wrangler) {
-  const bound = (wrangler.durable_objects?.bindings ?? []).some(
-    ({ name }) => name === "PRIVATE_GAME_DO",
-  );
+  const bound = (wrangler.durable_objects?.bindings ?? []).some(({ name }) => name === "GUEST_DO");
   if (!bound) return [];
   await import("../../packages/simulator/cli/typescript-hooks.mjs");
-  const { hostedPrivateGameDefinition } = await import(
-    "../../apps/runtime/local/hosted-fixture.ts"
-  );
-  if (!(await hostedPrivateGameDefinition(directory))) return [];
+  const { hostedGuestDefinition } = await import("../../apps/runtime/local/hosted-fixture.ts");
+  if (!(await hostedGuestDefinition(directory))) return [];
   const { guestTools } = await import("../../apps/runtime/src/guest-tools/index.ts");
   return guestTools.flatMap(({ names }) => names);
 }

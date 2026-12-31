@@ -3,7 +3,7 @@ import { kind, object, text } from "./schema.js";
 import { after, defineSharedTool } from "./shared-play.js";
 
 defineSharedTool<{ token: string; instruction: StandingInstruction }>({
-  name: "shared_stand",
+  name: "stand",
   destructive: true,
   commands: ["visitor.stand"],
   keyed: true,

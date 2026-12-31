@@ -29,19 +29,19 @@ it("Names the visitor or keeper who lights or puts out a flame", { timeout: 6000
       { subject: "beacon.desk", fact: "material", value: "oak" },
     ],
   });
-  const a = (await call("shared_join")).value,
-    b = (await call("shared_join")).value;
+  const a = (await call("play_join")).value,
+    b = (await call("play_join")).value;
   const name = (p: typeof a) => "Guest " + p.personaId.slice(14, 20);
   const who = name(a);
   const act = async (action: object, p = a) => {
     const out = (await call("play_act", { token: p.token, action })).value.outcome;
     expect(out, JSON.stringify([action, out?.reason])).toMatchObject({ status: "committed" });
   };
-  const seen = async () => (await call("shared_look", { token: b.token })).value.perceived;
+  const seen = async () => (await call("scene", { token: b.token })).value.perceived;
   await act({ kind: "touch" });
   await act({ kind: "touch" }, b);
   for (const verb of ["light", "extinguish"]) {
-    const asked = await call("shared_ask", {
+    const asked = await call("ask", {
       token: a.token,
       characterId: "beacon.master",
       act: verb,

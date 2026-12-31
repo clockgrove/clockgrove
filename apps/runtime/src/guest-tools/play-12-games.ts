@@ -10,5 +10,5 @@ definePlayTool({
   properties: { token: text },
   readOnly: true,
   words: knowledgeWords,
-  run: sharedRun("shared_games"),
+  run: sharedRun("games"),
 });

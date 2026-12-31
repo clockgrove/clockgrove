@@ -35,7 +35,7 @@ import {
   sealKernelPayload,
   verifyJournalRequest,
 } from "../journal-verification.js";
-import { encodePartitionState, scheduleChanges } from "../partition-state.js";
+import { leftState, scheduleChanges } from "../partition-state.js";
 import type { TimelineClockPolicy } from "../timeline-clock.js";
 import { refused } from "../visitor/act.js";
 import { followed } from "../visitor/causing.js";
@@ -356,7 +356,7 @@ export function appendControl(
           ...(remaining && { schedules: remaining }),
         }
       : { ...locked.document, state: recorded(locked.document.state) };
-  const state = live?.state ?? encodePartitionState(after!);
+  const state = live?.state ?? leftState(locked, after!);
   return {
     outcome: "committed",
     ...(privateResponses.length && { privateResponses }),

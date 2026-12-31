@@ -13,13 +13,13 @@ export const words: FamilyWords = {
   script: { [retrieve]: act("take-out", { objectId: stockId, containerId: "beacon.chest" }) },
   says: {
     async before({ call }, token) {
-      await call("shared_go", { token, exit: "south" });
-      await call("shared_attempt", { token, text: retrieve });
+      await call("go", { token, exit: "south" });
+      await call("attempt", { token, text: retrieve });
       for (const thingId of [stockId, tillId]) {
-        await call("shared_carry", { token, act: "pickup", thingId });
-        const claim = await call("shared_commons", { token, kind: "own-claim", objectId: thingId });
+        await call("carry", { token, act: "pickup", thingId });
+        const claim = await call("action", { token, kind: "own-claim", objectId: thingId });
         expect(claim.value.outcome).toMatchObject({ status: "committed" });
-        await call("shared_carry", { token, act: "drop", thingId });
+        await call("carry", { token, act: "drop", thingId });
       }
     },
     words: "Sell these logs for twelve coins each.",

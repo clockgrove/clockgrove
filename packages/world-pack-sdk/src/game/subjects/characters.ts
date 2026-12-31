@@ -1,10 +1,9 @@
 import { fail } from "../../errors.js";
 import { exact, isRecord, nonNegativeInteger, text } from "../../validation/shape.js";
 import type { VisitorEntity } from "../../visitor-policy.js";
-import { bounded, code, LINE_LIMIT, list, positive, reference } from "../parsing.js";
+import { bounded, code, LINE_LIMIT, list, reference } from "../parsing.js";
 import type { GameReading, GameSubject, PrivateGameRules } from "../subject.js";
 import { type KnowHowCause, knowHowCauses } from "./know-how.js";
-import { PRIVATE_GAME_VISITORS_CEILING } from "./visitors.js";
 
 export interface PrivateGameCharacter {
   readonly id: string;
@@ -22,8 +21,6 @@ export interface PrivateGameCharacter {
   };
   /** In an ordinary game: the things and places it owns; a deed against them is against it. */
   readonly owns?: readonly string[];
-  /** In an ordinary game: its day, each place it keeps for some turns, in order, repeating. */
-  readonly rounds?: readonly { readonly placeId: string; readonly turns: number }[];
   /** In an ordinary game: its trust in other characters, in basis points; 5000 for one unlisted. */
   readonly trusts?: Readonly<Record<string, number>>;
 }
@@ -36,12 +33,8 @@ declare module "../subject.js" {
 
 const HELP = ["lift", "leg-up", "hold", "steady"] as const;
 
-// One character per possible visitor; the text bounds keep one talk request small.
-const CHARACTERS_CEILING = PRIVATE_GAME_VISITORS_CEILING;
 const PERSONA_LIMIT = 2000;
 const KNEW_LIMIT = 16;
-/** A day is the game's own turn limit at most, so every round is kept at least once. */
-const ROUNDS_LIMIT = 256;
 
 /** The parts of a visitor entity and mobility policy that say whether a visitor could move it. */
 interface MovableEntity {
@@ -139,8 +132,7 @@ function parseCharacters(value: unknown, path: string, game: GameReading): Priva
   );
   const knowHow = new Set(game.read("knowHow")?.map((rule) => rule.id));
   const raw = list(value, path);
-  if (!raw.length || raw.length > CHARACTERS_CEILING)
-    fail(code, path, `expected 1 to ${CHARACTERS_CEILING} characters`);
+  if (!raw.length) fail(code, path, "expected at least one character");
   const seen = new Set<string>();
   const parsed = raw.map((entry, i) => {
     const at = `${path}[${i}]`;
@@ -148,7 +140,7 @@ function parseCharacters(value: unknown, path: string, game: GameReading): Priva
       entry,
       ["id", "placeId", "persona", "speech", "unavailable"],
       game.kind === "ordinary"
-        ? ["knew", "knows", "declines", "owns", "rounds", "trusts"]
+        ? ["knew", "knows", "declines", "owns", "trusts"]
         : ["knew", "knows", "declines"],
       at,
       code,
@@ -181,20 +173,6 @@ function parseCharacters(value: unknown, path: string, game: GameReading): Priva
         })
       : undefined;
     if (owns && new Set(owns).size !== owns.length) fail(code, `${at}.owns`, "duplicate owned id");
-    const rounds = Object.hasOwn(character, "rounds")
-      ? list(character.rounds, `${at}.rounds`).map((round, j) => {
-          const where = `${at}.rounds[${j}]`;
-          const keeps = exact(round, ["placeId", "turns"], [], where, code);
-          return {
-            placeId: reference(keeps.placeId, `${where}.placeId`, spaces),
-            turns: positive(keeps.turns, `${where}.turns`),
-          };
-        })
-      : undefined;
-    if (rounds && rounds[0]?.placeId !== placeId)
-      fail(code, `${at}.rounds`, "expected a day that begins at the character's placeId");
-    if (rounds && rounds.reduce((sum, round) => sum + round.turns, 0) > ROUNDS_LIMIT)
-      fail(code, `${at}.rounds`, `expected a day of at most ${ROUNDS_LIMIT} turns`);
     let trusts: Record<string, number> | undefined;
     if (Object.hasOwn(character, "trusts")) {
       if (!isRecord(character.trusts)) fail(code, `${at}.trusts`, "expected an object");
@@ -240,7 +218,7 @@ function parseCharacters(value: unknown, path: string, game: GameReading): Priva
       unavailable: bounded(character.unavailable, `${at}.unavailable`, LINE_LIMIT),
       ...(declines && { declines }),
       ...(owns && { owns }),
-      ...(rounds && { rounds }),
+
       ...(trusts && { trusts }),
     };
   });

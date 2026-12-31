@@ -19,7 +19,7 @@ Places, things and groups reserve their names, including singular and plural amo
 Comparison ignores case, spacing differences, default-ignorable Unicode characters and a leading a, an or the.
 Player names also ignore case and spacing and cannot share equivalent Unicode spellings or confusable skeletons. Names are player words, never instructions.
 
-[Shared tools](shared.md) include `shared_media_search {words}`, which suggests visible photos and recordings, best matches first.
+[`play_media`](play/play_media.md) with `find` suggests visible photos and recordings, best matches first.
 
 [`gazette {day}`](../gazette.md), [`news`](../world-news.md), and `make_pass` and `use_pass`
 ([another app](shared.md#make_pass)) go with them.

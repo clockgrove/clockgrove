@@ -87,7 +87,7 @@ definePlayTool({
         before !== undefined
       )
         throw refuse("Pass gameId alone.");
-      const games = await sharedRun("shared_games")(shared, { token }, context);
+      const games = await sharedRun("games")(shared, { token }, context);
       const game = [...list(games.playing), ...list(games.ended)].find((one) => one.id === gameId);
       return { score: game?.score ?? null, ...(!game && { unknown: true }) };
     }
@@ -101,11 +101,7 @@ definePlayTool({
     if (thing !== undefined) {
       if (eventIds !== undefined) throw refuse("Pass eventIds or thing, not both.");
       try {
-        return await sharedRun("shared_who_left")(
-          shared,
-          { token, target: thing, before },
-          context,
-        );
+        return await sharedRun("who_left")(shared, { token, target: thing, before }, context);
       } catch (error) {
         const code = shared.refusalOf(error)?.error;
         if (code !== "not-media" && code !== "unknown-target") throw error;
@@ -128,6 +124,6 @@ definePlayTool({
       asked = list(latest).flatMap((item) => item.eventIds as string[]);
       if (asked.length === 0) return { events: [], unknown: true };
     }
-    return sharedRun("shared_open")(shared, { token, eventIds: asked, day }, context);
+    return sharedRun("open")(shared, { token, eventIds: asked, day }, context);
   },
 });

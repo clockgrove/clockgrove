@@ -131,7 +131,7 @@ it("previews without advancing and resets for discoveries and a resolved pickup"
   expect((await ask(fetch)).level).toBe("nudge");
   expect((await ask({ ...fetch, level: "answer" })).text).toBe("Pick up Axe.");
   const carry = async (thingId: string) => {
-    const result = await call("shared_carry", { token, act: "pickup", thingId });
+    const result = await call("carry", { token, act: "pickup", thingId });
     expect(result.value.outcome, result.text).toMatchObject({ status: "committed" });
   };
   await carry("beacon.hammer");

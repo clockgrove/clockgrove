@@ -43,7 +43,7 @@ it("tears up a hidden picture of the author's by the pack's own rules, and tells
   });
   const { call } = world;
   const { events, replays } = journalOf(world);
-  const { token } = (await call("shared_join")).value;
+  const { token } = (await call("play_join")).value;
   const scope = await guestScope(world.world.origin, token);
   const post = poster(world.world.origin);
   /** The guest's own command over HTTP, its id and its whole answer. */
@@ -67,20 +67,20 @@ it("tears up a hidden picture of the author's by the pack's own rules, and tells
 
   // A light blow marks it first: that is what its mark is put down to, until it is torn.
   const strike = { toolId: "beacon.chair", targetId: target, use: "strike" };
-  expect((await call("shared_use", { token, ...strike })).value.outcome.status).toBe("committed");
-  const taken = await call("shared_carry", { token, act: "pickup", thingId: target });
+  expect((await call("use", { token, ...strike })).value.outcome.status).toBe("committed");
+  const taken = await call("carry", { token, act: "pickup", thingId: target });
   expect(taken.value.outcome.status).toBe("committed");
   const view = { token, target, key: "view-1" };
-  const viewed = (await call("shared_play", view)).value;
+  const viewed = (await call("play", view)).value;
   expect([viewed.media.words, viewed.perceived.join()]).toEqual([
     SKETCH,
     expect.stringContaining(SKETCH),
   ]);
   const open = async () =>
-    (await call("shared_open", { token, eventIds: [viewed.outcome.eventId] })).value.events;
+    (await call("play_why", { token, eventIds: [viewed.outcome.eventId] })).value.events;
   expect(await open()).toMatchObject([{ text: expect.stringContaining(SKETCH) }]);
   // While it is whole, the same key answers as the first call did.
-  expect((await call("shared_play", view)).value).toEqual(viewed);
+  expect((await call("play", view)).value).toEqual(viewed);
 
   // In the light the author's condition refuses the tear, before any warning; in the dark it is warned of.
   const lit = await send("tear", { target });
@@ -88,16 +88,14 @@ it("tears up a hidden picture of the author's by the pack's own rules, and tells
     status: "refused",
     refusal: { code: "state-condition", reason: REASON },
   });
-  expect((await call("shared_go", { token, exit: "north" })).value.outcome.status).toBe(
-    "committed",
-  );
+  expect((await call("go", { token, exit: "north" })).value.outcome.status).toBe("committed");
   const warned = await send("tear", { target });
   expect(warned.answer.value.refusal.code).toBe("confirmation-required");
   // Back in the light, its yes is refused too.
-  await call("shared_go", { token, exit: "south" });
+  await call("go", { token, exit: "south" });
   const early = await send("tear", { target, confirmCommandId: warned.id });
   expect(early.answer.value.refusal.code).toBe("state-condition");
-  await call("shared_go", { token, exit: "north" });
+  await call("go", { token, exit: "north" });
   const again = await send("tear", { target });
   const torn = await send("tear", { target, confirmCommandId: again.id });
   expect(torn.status, torn.text).toBe(200);
@@ -120,7 +118,7 @@ it("tears up a hidden picture of the author's by the pack's own rules, and tells
   const opened = { version: 1, ...scope, event: viewed.outcome.eventId };
   expect((await post("/v1/runtime/media/open", opened, token)).status).toBe(404);
   expect(await open()).toEqual([]);
-  const repeat = await call("shared_play", view);
+  const repeat = await call("play", view);
   expect(repeat.value.outcome).toEqual(viewed.outcome);
   expect(repeat.text).not.toContain(SKETCH);
   await replays();

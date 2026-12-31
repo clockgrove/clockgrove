@@ -51,11 +51,6 @@ const refusal = (category: string) => ({
   category,
   reason: expect.any(String),
 });
-const note = (words: string) =>
-  Buffer.from(JSON.stringify({ tool: "act", app: "text", version: "1", words })).toString(
-    "base64url",
-  );
-
 async function filesUnder(directory: string): Promise<{ path: string; bytes: Buffer }[]> {
   const files: { path: string; bytes: Buffer }[] = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
@@ -176,34 +171,6 @@ it("refuses card numbers, bank accounts, keys and API keys on every visitor door
     });
   expect(await say(`My card is ${card}.`)).toEqual({ status: 422, body: refusal("payment-card") });
 
-  // Game-only fields are screened before lookup, even without a game to read or act in.
-  const game = "/v1/private-games/absent";
-  const act = (action: object, headers: Record<string, string> = {}) =>
-    send(`${game}/act`, {
-      method: "POST",
-      headers: bearer(world.player.credential, headers),
-      body: JSON.stringify(action),
-    });
-  const privateHttp = [
-    [await act({ kind: "say", text: `My card is ${card}.` }), "payment-card"],
-    [
-      await act({ kind: "talk", characterId: "beacon.desk", topic: `Pay ${iban.join(" ")}` }),
-      "bank-account",
-    ],
-    [await act({ kind: "referee", action: `Write ${aws} on the desk.` }), "api-key"],
-    [await act({ kind: "wait" }, { "Clockgrove-Call": note(privateKey) }), "private-key"],
-    [
-      await send(`${game}/way-back?place=${encodeURIComponent(cardDigits.join("-"))}`, {
-        headers: bearer(world.player.credential),
-      }),
-      "payment-card",
-    ],
-  ] as const;
-  for (const [response, category] of privateHttp) {
-    expect(response).toEqual({ status: 422, body: refusal(category) });
-  }
-  expect(await snapshot()).toEqual(before);
-
   const attempt = await tool("play_act", { token, words: `Carve ${github} into the desk.` });
   const speak = await tool("play_act", {
     token,
@@ -222,23 +189,23 @@ it("refuses card numbers, bank accounts, keys and API keys on every visitor door
   expect(await snapshot()).toEqual(before);
 
   // The shared space over the guest MCP and its own HTTP command route.
-  const a = (await tool("shared_join")).value;
-  const b = (await tool("shared_join")).value;
+  const a = (await tool("play_join")).value;
+  const b = (await tool("play_join")).value;
   const scope = await guestScope(world.origin, a.token);
   const guestContext = await contextOf(a.token, scope);
   const memberContext = await contextOf(world.player.credential, world.scope);
   // The local player is refused admission to the member /mcp (403); the owner is the member there.
   const ownerContext = await contextOf(world.owner.credential, world.scope);
-  const keyed = await tool("shared_say", { token: a.token, text: "Hello.", key: aws });
+  const keyed = await tool("say", { token: a.token, text: "Hello.", key: aws });
   expect(keyed.value).toMatchObject({ error: "sensitive-text", category: "api-key" });
   const shared = [
-    [await tool("shared_say", { token: a.token, text: `Card ${card}` }), "payment-card"],
-    [await tool("shared_emote", { token: a.token, text: iban.join("") }), "bank-account"],
+    [await tool("say", { token: a.token, text: `Card ${card}` }), "payment-card"],
+    [await tool("emote", { token: a.token, text: iban.join("") }), "bank-account"],
     [
-      await tool("shared_whisper", { token: a.token, personId: b.personaId, text: privateKey }),
+      await tool("whisper", { token: a.token, personId: b.personaId, text: privateKey }),
       "private-key",
     ],
-    [await tool("shared_attempt", { token: a.token, text: `Use ${aws}.` }), "api-key"],
+    [await tool("attempt", { token: a.token, text: `Use ${aws}.` }), "api-key"],
   ] as const;
   for (const [result, category] of shared) {
     expect(result.value.outcome).toMatchObject({
@@ -359,17 +326,17 @@ it("refuses card numbers, bank accounts, keys and API keys on every visitor door
   expect((await contextOf(world.owner.credential, world.scope)).partitionRevision).toBe(
     ownerContext.partitionRevision,
   );
-  expect((await tool("shared_wait", { token: b.token })).value.speech).toEqual([]);
+  expect((await tool("wait", { token: b.token })).value.speech).toEqual([]);
 
   // The pack's own code is the author's, so it passes on both doors.
   expect((await say(`The vault opens to ${authored}.`)).status).toBe(200);
-  expect((await tool("shared_wait", { token: listener.token })).value.speech).toEqual([
+  expect((await tool("wait", { token: listener.token })).value.speech).toEqual([
     expect.objectContaining({ kind: "say", text: `The vault opens to ${authored}.` }),
   ]);
-  const sharedSaid = await tool("shared_say", { token: a.token, text: `Try ${authored}.` });
+  const sharedSaid = await tool("say", { token: a.token, text: `Try ${authored}.` });
   expect(sharedSaid.value.outcome).toMatchObject({ status: "committed" });
   // The installed pack is read as decoded strings, so a code after a line break is the author's too.
-  const keySaid = await tool("shared_say", { token: a.token, text: `Try ${authoredKey}.` });
+  const keySaid = await tool("say", { token: a.token, text: `Try ${authoredKey}.` });
   expect(keySaid.value.outcome).toMatchObject({ status: "committed" });
   // A random command ID can hold a card-valid digit run; joined to the rest of the ID it is not a
   // card number, so the command goes ahead.

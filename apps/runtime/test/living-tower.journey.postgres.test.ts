@@ -34,10 +34,6 @@ it("starts independent private climbs from a generated tower", async ({ onTestFi
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(fixture, worker, pack, join(work, "games"));
     await serve("provision", async (_world, call) => {
-      expect(await call("start_game")).toMatchObject({
-        error: true,
-        value: { error: "living-only" },
-      });
       const entry = { place: { id: "tower.maker.place-1" } };
       const start = async () => {
         const reply = await call("play_start");

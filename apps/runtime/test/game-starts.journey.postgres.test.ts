@@ -137,14 +137,14 @@ it("gives four players different starts and Jo alone the ferry knot", async ({
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(fixture, worker, pack, path.join(directory, "g"));
     await serve("provision", async (world, call) => {
-      const join = async (): Promise<Guest> => (await call("shared_join")).value;
+      const join = async (): Promise<Guest> => (await call("play_join")).value;
       const captain = await join();
-      const others = [await join(), await join(), await join()];
+      const others = await Promise.all([join(), join(), join()]);
       const late = await join();
-      const games = async ({ token }: Guest) => (await call("shared_games", { token })).value;
-      const look = async ({ token }: Guest) => (await call("shared_look", { token })).value;
+      const games = async ({ token }: Guest) => (await call("play_games", { token })).value;
+      const look = async ({ token }: Guest) => (await call("scene", { token })).value;
       const act = async ({ token }: Guest, kind: string, args: object) => {
-        const { outcome } = (await call("shared_commons", { token, kind, ...args })).value;
+        const { outcome } = (await call("action", { token, kind, ...args })).value;
         return outcome;
       };
       const play = async (guest: Guest, kind: string, args: object) =>
@@ -152,26 +152,26 @@ it("gives four players different starts and Jo alone the ferry knot", async ({
       const invite = (guest: Guest, gameId: string) =>
         play(captain, "game-invite", { gameId, personaId: guest.personaId });
       const open = async ({ token }: Guest) =>
-        (await call("shared_use", { token, toolId, targetId, use: "open" })).value.outcome;
+        (await call("use", { token, toolId, targetId, use: "open" })).value.outcome;
       await play(captain, "game-start", { game: "ferry" });
       const gameId = "game-1";
       for (const guest of others) {
         await invite(guest, gameId);
         await play(guest, "game-join", { gameId });
       }
-      expect((await games(captain)).playing[0].start).toEqual(jo);
-      const own = await look(captain);
+      const [captainGames, own] = await Promise.all([games(captain), look(captain)]);
+      expect(captainGames.playing[0].start).toEqual(jo);
       expect(own.exits).toContainEqual({ id: "east", name: "Wharf", to: "wick.wharf" });
       expect(own.knowHow).toEqual([{ id: "knot", name: "Ferry knot" }]);
       expect(own.inventory.sort()).toEqual(["wick.basket-green-1", "wick.can-green-1"]);
       for (const [index, guest] of others.entries()) {
-        const view = await games(guest);
+        const [view, other] = await Promise.all([games(guest), look(guest)]);
         expect(view.playing[0].start).toEqual({
           body: "visitor",
           id: ["two", "three", "four"][index],
         });
         expect(JSON.stringify(view)).not.toMatch(/Boat keeper|The tide|knot|assignments/);
-        const other = await look(guest);
+
         expect(other.knowHow).toEqual([]);
         expect(other.exits).toContainEqual({ id: "east" });
         expect(await open(guest)).toMatchObject({ code: "know-how" });
@@ -200,13 +200,14 @@ it("gives four players different starts and Jo alone the ferry knot", async ({
       expect((await games(captain)).playing[1].start).toEqual({ body: "visitor", id: "b" });
       await invite(late, choice.gameId);
       await play(late, "game-join", choice);
-      expect((await games(late)).playing[0].start).toEqual({
+      const [lateGames, lateLook] = await Promise.all([games(late), look(late)]);
+      expect(lateGames.playing[0].start).toEqual({
         body: "visitor",
         id: "reserve",
         place: "wick.wharf",
         held: ["wick.basket-green-3"],
       });
-      expect(await look(late)).toMatchObject({
+      expect(lateLook).toMatchObject({
         place: { id: "wick.wharf" },
         inventory: ["wick.basket-green-3"],
       });
@@ -230,7 +231,7 @@ it("gives four players different starts and Jo alone the ferry knot", async ({
       await play(second, "game-join", { gameId: "game-3" });
       const drawn = async (guest: Guest) => (await games(guest)).playing[2].start.id;
       // The wheel starts at [-1,5,-6,7]. Its first draw is 12, swapping the pair.
-      expect([await drawn(captain), await drawn(second)]).toEqual(["b", "a"]);
+      expect(await Promise.all([drawn(captain), drawn(second)])).toEqual(["b", "a"]);
       const at = await guestScope(world.origin, captain.token);
       const post = poster(world.origin);
       const journal = async (body: object) =>

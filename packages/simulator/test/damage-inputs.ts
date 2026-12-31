@@ -80,7 +80,7 @@ const FACTS: PlainFactRecord[] = [
   { subject: "beacon.hammer", fact: "material", status: "confirmed", value: "iron" },
 ];
 
-export async function buildingSource(mode: "living" | "turn" = "living") {
+export async function buildingSource() {
   const source = await buildVisitorWorldSource();
   const { manifest, resources } = source;
   const write = async (path: string, value: unknown) => {
@@ -121,24 +121,16 @@ export async function buildingSource(mode: "living" | "turn" = "living") {
         description: `An oak ${kind}.`,
       })),
     ],
-    ...supports(
-      mode,
-      ROWS.map(([id, part, , , bears, restsOn, joinedTo]) => ({
-        id: full(id),
-        part,
-        bears: bears * 1000,
-        ...(restsOn.length && { restsOn: restsOn.map(full) }),
-        ...(joinedTo.length && { joinedTo: joinedTo.map(full) }),
-      })),
-    ),
+    maximumPlayers: 2,
+    structure: ROWS.map(([id, part, , , bears, restsOn, joinedTo]) => ({
+      id: full(id),
+      part,
+      bears: bears * 1000,
+      ...(restsOn.length && { restsOn: restsOn.map(full) }),
+      ...(joinedTo.length && { joinedTo: joinedTo.map(full) }),
+    })),
   }));
   return source;
-}
-
-function supports(mode: "living" | "turn", structure: unknown) {
-  return mode === "living"
-    ? { structure, maximumPlayers: 2 }
-    : { game: { structure, visitors: { maximum: 2 } } };
 }
 
 type Entity = Parameters<Parameters<typeof lighthouseSource>[0]>[0]["entities"][number];

@@ -1,7 +1,6 @@
 import {
   chosenName,
   definePlayTool,
-  inPlay,
   playerName,
   programProperties,
   refuse,
@@ -71,16 +70,12 @@ definePlayTool({
     }
     if (way.invitation === undefined && way.worldId === undefined)
       return join(shared, resumed, way.allowSkip, chosenName(way.name).name, context.member);
-    const entered = await enterWorld(
+    return enterWorld(
       shared,
       { ...way, ...chosenName(way.name), ...(resumed !== undefined && { token: resumed }) },
       context,
       selected,
       admitted,
     );
-    const { skipQuestion } = entered;
-    return typeof skipQuestion === "string"
-      ? { ...entered, skipQuestion: inPlay(skipQuestion) }
-      : entered;
   },
 });

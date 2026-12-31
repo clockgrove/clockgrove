@@ -307,6 +307,25 @@ export function encodePartitionState(document: PartitionStateDocument): EncodedP
   });
 }
 
+/** The state an act leaves. A trial saves nothing, so only its revision and time are made. */
+export function leftState(
+  { trial }: { readonly trial?: true },
+  document: PartitionStateDocument,
+): EncodedPartitionState {
+  if (!trial) return encodePartitionState(document);
+  const { revision, simulationTime } = document.state;
+  return {
+    revision,
+    simulationTime,
+    documentVersion: PARTITION_STATE_DOCUMENT_VERSION,
+    document: ["null"],
+    documentHash: "",
+    stateHash: "",
+    rows: [],
+    schedules: [],
+  };
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const prototype: unknown = Object.getPrototypeOf(value);

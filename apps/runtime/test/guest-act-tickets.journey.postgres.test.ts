@@ -127,7 +127,11 @@ it("clears held words once for speech, errands, shared tools and a new act", asy
         { action: { kind: "order", characterId: "beacon.master", ...errand } },
         "correction",
       );
-      await clear("shared_order", { characterId: "beacon.pilot", ...errand }, "confirmation");
+      await clear(
+        "play_act",
+        { action: { kind: "order", characterId: "beacon.pilot", ...errand } },
+        "confirmation",
+      );
       const orders =
         await town.sql(`SELECT json_agg(payload->'kernelEvent' ORDER BY partition_sequence)
           FROM clockgrove.events WHERE world_id='${scope.worldId}' AND event_type='order.given'`);
@@ -139,7 +143,7 @@ it("clears held words once for speech, errands, shared tools and a new act", asy
       );
       for (const kind of ["say", "emote"]) {
         await clear("play_act", { action: { kind, text: phone } }, "confirmation");
-        await clear("shared_" + kind, { text: phone }, "correction");
+        await clear("play_act", { action: { kind, text: phone } }, "correction");
       }
       await clear("play_act", { action: { kind: "announce", notice: phone } }, "correction");
       const announcement = { kind: "announce", notice: phone };

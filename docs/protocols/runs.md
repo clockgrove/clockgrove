@@ -73,8 +73,6 @@ run limit is refused before its prompt is stored.
 
 ## Inspector API
 
-Private calls use `runId` and `private_game_call` activation.
-
 POST v1 with tenant, world, timeline, space and a bearer header. Requires `runtime:world-inspect` and
 `operator_evidence` (`403 authorization_refused`). All reads share the inspector limit
 (`429 inspection_rate_limited`) and audit (`inspector_accesses`, subject `agent-runs`).
@@ -205,7 +203,7 @@ Policy comparisons at `POST /v1/runtime/why/counterfactual` require inspection, 
 ## Living client reports
 
 With `LivingWorldClient` from `@clockgrove/client`, pass `report` in the options of any play method.
-For any `play_*` or `shared_*` tool, including app-only tools, use
+For any `play_*` tool, including app-only tools, use
 `play.callTool(name, args, report)` for the raw MCP answer. Optional report
 failures leave the tool's result alone. Entry tools report in the world entered.
 Use a new UUID per request and reuse it on retries. The first receipt wins for that

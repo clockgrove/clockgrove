@@ -48,14 +48,12 @@ async function play(call: Call, key: string, guest?: string) {
     expect(result.error, name + " " + result.value.error).toBe(false);
     return result.value;
   };
-  guest ??= (await call("start_world", { key })).value.token;
-  const { token, world } = await ask("start_world", { key, ...(guest && { token: guest }) });
+  guest ??= (await call("play_start", { key })).value.token;
+  const { token, world } = await ask("play_start", { key, ...(guest && { token: guest }) });
   const act = async (action: object) =>
     expect((await ask("play_act", { token, action })).outcome.status).toBe("committed");
   await act({ kind: "game-start", game: "lift" });
-  const cards = (await ask("shared_look", { token })).holding.pieces.map(
-    ({ id }: { id: string }) => id,
-  );
+  const cards = (await ask("scene", { token })).holding.pieces.map(({ id }: { id: string }) => id);
   await act({ kind: "carry", act: "pickup", thingId: "beacon.hammer" });
   expect((await ask("play_games", { token })).ended).toMatchObject(ending);
   return { token, world, cards };

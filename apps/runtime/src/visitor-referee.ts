@@ -97,7 +97,7 @@ const ANSWER_TOKENS = 1024;
 /** What a provider's request holds beside the state and questions: its keys, types and settings. */
 const ENVELOPE_BYTES = 1024;
 
-/** The questions as a private game's decision step, which the provider holds to its limits. */
+/** The questions as a decision step, which the provider holds to its limits. */
 export function decisionWords(
   alias: DecisionAliasDefinition,
   adapterFor: (asked: Asked) => DecisionAdapter | ScriptedRefusal | undefined,
@@ -304,7 +304,7 @@ const attributionOf = (request: VisitorRefereeRequest): ModelAttribution => ({
 });
 
 /**
- * A player's words and every act open to them as one closed choice, by the private game's own step.
+ * A player's words and every act open to them as one closed choice, in a single decision.
  * The act picked comes back as its place in the list, so nothing the model says reaches a command.
  */
 export function listQuestion(request: WordsRequest) {

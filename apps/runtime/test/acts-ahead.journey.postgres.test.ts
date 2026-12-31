@@ -33,8 +33,8 @@ it("lifts eight hours later and follows until nightfall", { timeout: 60_000 }, a
       { subject: chest, fact: "size", value: "two-person" },
     ],
   });
-  const friend = (await call("start_world", {})).value;
-  const helper = (await call("enter_world", { invitation: friend.invitation, allowSkip: true }))
+  const friend = (await call("play_start", {})).value;
+  const helper = (await call("play_join", { invitation: friend.invitation, allowSkip: true }))
     .value;
   const clock = async () =>
     Number(
@@ -46,23 +46,23 @@ it("lifts eight hours later and follows until nightfall", { timeout: 60_000 }, a
     let { value } = await call(tool, { token, ...args });
     // Resume the same command when the world needs another exchange to catch up.
     while (value.outcome?.code === "world_catching_up")
-      ({ value } = await call("shared_retry", { token, retry: value.outcome.retry }));
+      ({ value } = await call("play_act", { token, retry: value.outcome.retry }));
     expect(value.outcome, tool).toMatchObject({ status: "committed" });
     return value;
   };
   const stand = async (instruction: object, key: string) => {
-    const { look } = await act(helper.token, "shared_stand", { instruction, key });
+    const { look } = await act(helper.token, "stand", { instruction, key });
     expect(look.standing).toEqual({ private: true, instruction });
   };
-  const back = async () => (await call("shared_look", { token: helper.token })).value;
+  const back = async () => (await call("scene", { token: helper.token })).value;
   const request = "Will you lift the chest with me this evening?";
-  await act(helper.token, "shared_whisper", { personId: friend.personaId, text: request });
+  await act(helper.token, "whisper", { personId: friend.personaId, text: request });
   await stand({ kind: "lift", personaId: friend.personaId, objectId: chest }, "morning");
   const morning = await clock();
-  const evening = await act(friend.token, "shared_sleep", { minutes: 480 });
+  const evening = await act(friend.token, "sleep", { minutes: 480 });
   expect(evening.speech).toContainEqual(expect.objectContaining({ private: true, text: request }));
   expect((await clock()) - morning).toBe(28_800_000);
-  const { look, outcome } = await act(friend.token, "shared_commons", {
+  const { look, outcome } = await act(friend.token, "action", {
     kind: "lift",
     personId: helper.personaId,
     objectId: chest,
@@ -75,18 +75,18 @@ it("lifts eight hours later and follows until nightfall", { timeout: 60_000 }, a
   const returned = await back();
   expect(returned.perceived).toContainEqual(expect.stringContaining("It is heavy."));
   expect(returned.standing).toEqual({ private: true, ended: "You lifted it together." });
-  await act(friend.token, "shared_commons", { kind: "let-go" });
+  await act(friend.token, "action", { kind: "let-go" });
   await stand({ kind: "follow", personaId: friend.personaId }, "walk");
   for (const [exit, place] of [
     ["north", "beacon.gallery"],
     ["up", "beacon.tower"],
     ["down", "beacon.gallery"],
   ]) {
-    const { look } = await act(friend.token, "shared_go", { exit });
+    const { look } = await act(friend.token, "go", { exit });
     expect(look.place.id).toBe(place);
     expect(look.people).toMatchObject([{ id: helper.personaId }]);
     expect(look).not.toHaveProperty("standing");
   }
-  await act(friend.token, "shared_sleep", { minutes: 60 });
+  await act(friend.token, "sleep", { minutes: 60 });
   expect((await back()).standing).toEqual({ private: true, ended: night });
 });
