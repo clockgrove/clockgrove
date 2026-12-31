@@ -35,7 +35,12 @@ const terms = z.strictObject({
   learnReturn: z.string().min(1).optional(),
   deadline: time,
 });
+const audience = {
+  witnesses: z.array(id).optional(),
+  playerWitnesses: z.array(id).optional(),
+};
 const entry = terms.extend({
+  ...audience,
   offeredBy: z.enum(["debtor", "creditor"]),
   offeredAt: time,
   acceptedAt: time.optional(),
@@ -49,6 +54,8 @@ export type DeliveryTerms = Readonly<Omit<z.infer<typeof terms>, keyof Parties>>
     readonly deadline: SimTimeMs;
   };
 export type Delivery = DeliveryTerms & {
+  readonly witnesses?: readonly string[];
+  readonly playerWitnesses?: readonly string[];
   readonly offeredBy: "debtor" | "creditor";
   readonly offeredAt: SimTimeMs;
   readonly acceptedAt?: SimTimeMs;
@@ -142,6 +149,7 @@ export function answerDelivery(
   by: Holder,
   action: "accept" | "decline" | "withdraw" | "release",
   at: SimTimeMs,
+  heard: Pick<Delivery, "witnesses" | "playerWitnesses"> = {},
 ): readonly Delivery[] | undefined {
   const d = list.find((one) => one.deliveryId === deliveryId);
   if (!d || at < (d.acceptedAt ?? d.offeredAt) || at >= d.deadline) return;
@@ -155,7 +163,9 @@ export function answerDelivery(
     if (action === "accept") {
       const { learnReturn: _private, ...agreement } = d;
       return list.map((one) =>
-        one === d ? { ...agreement, acceptedAt: at, nextAt: warning(at, d.deadline) } : one,
+        one === d
+          ? { ...agreement, ...heard, acceptedAt: at, nextAt: warning(at, d.deadline) }
+          : one,
       );
     }
   }
@@ -297,6 +307,7 @@ export function parseDeliveryAction(value: unknown) {
 const factSchema = z.union([
   z.strictObject({
     action: z.literal("delivery-offer"),
+    ...audience,
     by: holderSchema,
     terms: terms.extend({ deadline: writtenDeadline }),
     acceptedBy: id.optional(),
@@ -304,6 +315,7 @@ const factSchema = z.union([
   }),
   answer.omit({ kind: true }).extend({
     action: answer.shape.kind,
+    ...audience,
     by: holderSchema,
     moves: z.custom<TradeMoves>((moves) => tradeMovesSchema.safeParse(moves).success).optional(),
   }),
@@ -362,13 +374,21 @@ export function applyDeliveryFact(state: WorldState, fact: DeliveryFact): WorldS
       return applyDeliveryFact(withDeliveries(state, next), {
         action: "delivery-accept",
         deliveryId: fact.terms.deliveryId,
+        ...deliveryAudience(fact),
         by: { kind: "character", objectId: fact.acceptedBy },
         ...(fact.moves && { moves: fact.moves }),
       });
     }
     if (fact.moves) throw new DomainValidationError("delivery.moves", "payment without agreement");
   } else {
-    next = answerDelivery(deliveries, fact.deliveryId, by, deliveryAnswer(fact.action), at);
+    next = answerDelivery(
+      deliveries,
+      fact.deliveryId,
+      by,
+      deliveryAnswer(fact.action),
+      at,
+      deliveryAudience(fact),
+    );
     const accepted =
       fact.action === "delivery-accept"
         ? deliveries.find((d) => d.deliveryId === fact.deliveryId)
@@ -379,4 +399,37 @@ export function applyDeliveryFact(state: WorldState, fact: DeliveryFact): WorldS
   }
   if (!next) throw new DomainValidationError("delivery.action", "invalid consent");
   return withDeliveries(moves ? applyTradeMoves(state, moves) : state, next);
+}
+
+function deliveryAudience(fact: DeliveryFact) {
+  return {
+    ...(fact.witnesses && { witnesses: fact.witnesses }),
+    ...(fact.playerWitnesses && { playerWitnesses: fact.playerWitnesses }),
+  };
+}
+
+/** Only a release can remove a live agreement without settlement before the deadline. */
+export function deliveryChanges(before: WorldState, state: WorldState, release: boolean) {
+  const changes: { delivery: Delivery; outcome: "promised" | "kept" | "defaulted" | "released" }[] =
+    [];
+  if (before.deliveries === state.deliveries) return changes;
+  const active = (world: WorldState) =>
+    new Map(
+      world.deliveries?.filter((d) => d.acceptedAt !== undefined).map((d) => [d.deliveryId, d]),
+    );
+  const was = active(before),
+    now = active(state);
+  for (const [key, delivery] of now)
+    if (!was.has(key)) changes.push({ delivery, outcome: "promised" });
+  for (const [key, delivery] of was)
+    if (!now.has(key))
+      changes.push({
+        delivery,
+        outcome: release
+          ? "released"
+          : state.simulationTime >= delivery.deadline
+            ? "defaulted"
+            : "kept",
+      });
+  return changes;
 }

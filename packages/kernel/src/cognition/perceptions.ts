@@ -14,9 +14,11 @@ import {
   soundBearing,
 } from "@clockgrove/contracts";
 import {
+  deliveryChanges,
   type ElementChange,
   entityIsActive,
   findEntity,
+  type Holder,
   type OwnershipPolicy,
   replayWorldEvents,
   sameCoordinates,
@@ -574,7 +576,99 @@ export function perceiveWorldEvent(
       observed.perceptions,
       observed.episodes,
     );
+  if (before && before.deliveries !== state.deliveries && "kernelEvent" in source) {
+    const { kernelEvent: event } = source;
+    addDeliveryNotices(
+      before,
+      state,
+      { ...source, type: event.type },
+      event.type === "delivery.acted" && event.payload.action === "delivery-release",
+      policy,
+      observed.perceptions,
+      observed.episodes,
+    );
+  }
   return observed;
+}
+
+/** The agreement audience travels with the debt. A gift can already have its own episode. */
+export function addDeliveryNotices(
+  before: WorldState,
+  state: WorldState,
+  source: { eventId: string; commandId: string; type: string },
+  release: boolean,
+  policy: WorldPerceptionPolicy,
+  perceptions: RecordedPerception[],
+  episodes: PerceivedEpisode[],
+) {
+  const changes = deliveryChanges(before, state, release);
+  if (!changes.length) return;
+  const declared = declaredActors(policy);
+  const episodeByActor = new Map<string, number>(episodes.map((e, i) => [e.draft.actorId, i]));
+  const perceptionByActor = new Map<string, number>(
+    perceptions.map((e, i) => [e.draft.actorId, i]),
+  );
+  const person = (who: Holder) => (who.kind === "persona" ? who.personaId : who.objectId);
+  for (const { delivery, outcome } of changes) {
+    const { debtor, creditor, give } = delivery;
+    const audience = new Set(delivery.witnesses);
+    for (const party of [debtor, creditor])
+      if (party.kind === "character") audience.add(party.objectId);
+    const at = cognitionTime(state.simulationTime);
+    const confidence = (policy.deeds ?? DEFAULT_DEED_POLICY).confidence.heard;
+    const deed: ObservedDeed = {
+      deedId: deedIdOf(state.worldId, source.eventId, `delivery:${delivery.deliveryId}`),
+      kind: outcome,
+      confidence,
+      deed: {
+        at,
+        atRevision: Number(state.revision),
+        since: at,
+        source: "heard",
+        thingId: "objectId" in give ? give.objectId : give.kind,
+        ownerId: person(outcome === "released" ? debtor : creditor),
+        doer: {
+          personId: person(outcome === "released" ? creditor : debtor),
+          confidence,
+          source: "heard",
+          since: at,
+        },
+      },
+    };
+    for (const observerId of audience) {
+      const actor = findEntity(state.entities, observerId);
+      if (!actor || !entityIsActive(actor) || !declared.has(observerId)) continue;
+      const index = episodeByActor.get(observerId) ?? -1;
+      const existing = episodes[index];
+      if (existing) {
+        episodes[index] = { ...existing, deeds: [...(existing.deeds ?? []), deed] };
+        continue;
+      }
+      const prior = perceptionByActor.get(observerId) ?? -1;
+      let draft = perceptions[prior]?.draft;
+      if (!draft || draft.payload.detailLevel === "none") {
+        draft = perceptionDraft({
+          source: { ...source, simulationTime: state.simulationTime },
+          reason: { observerId, code: "direct-target", detailLevel: "full" },
+          resolverVersion: "delivery@1",
+          modality: "sound",
+          revision: state.revision,
+          policyVersion: policy.policyVersion,
+          perceived: { spaceId: actor.spaceId, regionIds: [], actorId: null, targetId: null },
+        });
+        const record = { commandId: source.commandId, draft };
+        if (prior < 0) {
+          perceptionByActor.set(observerId, perceptions.length);
+          perceptions.push(record);
+        } else perceptions[prior] = record;
+      }
+      const episode = formEpisode(draft) ?? formDeedEpisode(draft);
+      if (episode) {
+        episodeByActor.set(observerId, episodes.length);
+        episodes.push({ commandId: source.commandId, draft: episode, deeds: [deed] });
+      }
+    }
+  }
 }
 
 function eventObservations(
@@ -1284,7 +1378,7 @@ export function addMarksInNewLight(
     const prior = episodes[index];
     if (prior) episodes[index] = { ...prior, deeds: [...(prior.deeds ?? []), ...deeds] };
     else {
-      const episode = formDeedEpisode(draft);
+      const episode = formEpisode(draft) ?? formDeedEpisode(draft);
       if (episode) episodes.push({ commandId, draft: episode, deeds });
     }
   }

@@ -110,6 +110,18 @@ An actor that keeps no relationships welcomes everyone.
   hungry character looks elsewhere, until it sees the thing returned or meets it. Being told
   its use does not undo it.
 
+## Delivery promises
+
+The second assent records who heard the agreement in full. The two parties and those
+witnesses learn its outcome even after moving away. Someone who sees a later gift can
+know about the gift without knowing it kept a promise. Others can learn by ordinary telling.
+
+Each agreement or ending has a separate deed id, including when one gift settles several
+promises. The debtor makes the promise and keeps or breaks it. The creditor grants a
+release. The deed names the other party and the object or kind of goods. Its confidence
+uses the policy for heard news. By default, keeping one's word earns the trust of a return
+and breaking it costs the trust of a property wrong. Both fade over the same week.
+
 ## The policy resource
 
 A pack may install one `clockgrove.deed-policy` (`schemaVersion` 1). Every other member is optional:
@@ -126,6 +138,9 @@ A pack may install one `clockgrove.deed-policy` (`schemaVersion` 1). Every other
 | `shoved` | −6667 | 0 | 6667 |
 | `gave` | 2500 | 2500 | −2500 |
 | `returned` | 2500 | 0 | −2500 |
+| `promised`, `released` | 0 | 0 | 0 |
+| `kept` | 2500 | 0 | 0 |
+| `defaulted` | −6667 | 0 | 0 |
 
 The defaults for word of deeds are as follows.
 

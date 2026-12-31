@@ -457,6 +457,8 @@ export function runKernel(
           },
         }),
       ...orderFacts(state, locked, placementPolicy),
+      ...(command.type === "delivery.act" &&
+        perception && { deliveryPerception: perception.policy }),
       ...((command.type === "shop.pay" || hasBuyingWork(behavior.policy)) &&
         perception && { salePerception: perception.policy }),
       ...(searchMap && {

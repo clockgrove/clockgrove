@@ -10,6 +10,18 @@ A player’s `look.you` gives their id, name and kind. `people` lists others the
 
 With `roster: true`, current players privately receive `roster` in join order, including players who stepped out. Each entry gives the world persona `id`, public `name` and whether they are the private world's `leader`. The leader also gets each watcher, with `watching: true`. This tells you nothing about their whereabouts. Leaving ends a stay. Returning starts a new one.
 
+## Deliveries
+
+Only the parties see `look.deliveries`. Each record gives the `deliveryId`, your `role`
+(`debtor` or `creditor`), the `other` party, `promised` goods and `deadline` in simulation
+milliseconds, plus any `storeId` or goods `inReturn`. An `offered` record names the role
+that proposed it in `offeredBy`. Only an `accepted` record has a `remaining` balance.
+
+When the deadline approaches, the debtor gets a private `delivery` item and sees
+`dueSoon: true` until the obligation ends. The parties and witnesses receive private
+items when they agree and when the promise is kept, released or broken. Read these
+again in [play_recap](play_recap.md).
+
 ## Shared settings
 
 Where the pack declares votes, `settings` gives each `settingId`, its `name`, the current

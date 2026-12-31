@@ -1166,8 +1166,17 @@ export function resolveVisitorSpeechAudience(
   speakerPersonaId: string,
   modality: "sound" | "sight",
   policy: Readonly<Record<string, unknown>>,
+  listener?: ResolveAudienceOptions["listener"],
 ): ReadonlySet<string> {
-  return speechAudience(state, spaceId, `scene:${speakerPersonaId}`, modality, policy, true);
+  return speechAudience(
+    state,
+    spaceId,
+    `scene:${speakerPersonaId}`,
+    modality,
+    policy,
+    true,
+    listener,
+  );
 }
 
 /** Who hears a resident in full when it says something aloud from where it stands. */
@@ -1176,8 +1185,9 @@ export function resolveResidentSpeechAudience(
   spaceId: string,
   speakerActorId: string,
   policy: Readonly<Record<string, unknown>>,
+  listener?: ResolveAudienceOptions["listener"],
 ): ReadonlySet<string> {
-  return speechAudience(state, spaceId, speakerActorId, "sound", policy, false);
+  return speechAudience(state, spaceId, speakerActorId, "sound", policy, false, listener);
 }
 
 function speechAudience(
@@ -1187,8 +1197,10 @@ function speechAudience(
   modality: "sound" | "sight",
   policy: Readonly<Record<string, unknown>>,
   anchored: boolean,
+  listener?: ResolveAudienceOptions["listener"],
 ): ReadonlySet<string> {
   const heard = visitorAudience("visitor.speech", state, spaceId, actorId, modality, policy, {
+    ...(listener && { listener }),
     ...(anchored && { anchor: { observerId: actorId, spaceId } }),
   });
   return new Set(

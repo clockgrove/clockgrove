@@ -2,6 +2,9 @@ import type { GuestFamily } from "../family.js";
 import { kind, object, text } from "../schema.js";
 
 declare module "../family.js" {
+  interface GuestLook {
+    readonly deliveries?: readonly unknown[];
+  }
   interface GuestFamilies {
     deliveries: true;
   }
@@ -15,6 +18,14 @@ const goods = {
 const answer = { fields: ["deliveryId"] };
 export const deliveriesGuestFamily: GuestFamily<"deliveries"> = {
   id: "deliveries",
+  look: {
+    fields: {
+      deliveries: {
+        order: 36,
+        value: ({ deliveries }) => (Array.isArray(deliveries) ? deliveries : undefined),
+      },
+    },
+  },
   commons: {
     order: 35,
     actions: {

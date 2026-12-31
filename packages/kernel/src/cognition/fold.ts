@@ -53,6 +53,7 @@ import {
 } from "./deeds.js";
 import { guessRulesOf, reviseGuesses } from "./guesses.js";
 import {
+  addDeliveryNotices,
   addMarksInNewLight,
   addWayNotices,
   cognitionTime,
@@ -430,7 +431,7 @@ function heardFully(perceptions: readonly RecordedPerception[], listener: string
 export function withNotices(
   before: WorldState,
   state: WorldState,
-  source: { eventId: string; commandId: string; type: string },
+  source: { eventId: string; commandId: string; type: string; payload?: unknown },
   policy: WorldPerceptionPolicy,
   options: PerceiveOptions,
   recorded: readonly PerceivedCognition[],
@@ -441,6 +442,12 @@ export function withNotices(
   if (before.waySupport !== state.waySupport)
     addWayNotices(before, state, source, policy, perceptions, episodes);
   addMarksInNewLight(before, state, source, policy, perceptions, episodes);
+  if (before.deliveries !== state.deliveries) {
+    const release =
+      (source.payload as { fact?: { action?: string } } | undefined)?.fact?.action ===
+      "delivery-release";
+    addDeliveryNotices(before, state, source, release, policy, perceptions, episodes);
+  }
   return [
     ...perceptions.map((one) => withSeekingFood(state, one, options.seekingFood === true)),
     ...episodes,

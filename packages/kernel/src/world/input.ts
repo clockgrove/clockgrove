@@ -170,6 +170,7 @@ export interface WorldKernelInput
   readonly crossing?: PlaceCrossing;
   /** The owning place has rechecked a journaled call from the entry. */
   readonly recall?: true;
+  readonly deliveryPerception?: import("../cognition/perceptions.js").WorldPerceptionPolicy;
   readonly salePerception?: import("../cognition/perceptions.js").WorldPerceptionPolicy;
   /** What the acts of people read of the installed visitor policy, given to a character's that need it. */
   readonly people?: {

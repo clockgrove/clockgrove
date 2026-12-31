@@ -511,6 +511,7 @@ export function runVisit(
               const lapses = lostOffers({ commandId, attribution, behavior }, state, after);
               agreementChanged ||=
                 lapses.length > 0 ||
+                state.deliveries !== after.deliveries ||
                 state.waySupport !== after.waySupport ||
                 state.holdsFor !== after.holdsFor;
               return lapses;

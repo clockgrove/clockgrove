@@ -23,6 +23,11 @@ import {
   withDeliveries,
   withheldFrom,
 } from "@clockgrove/domain";
+import type { WorldPerceptionPolicy } from "../../cognition/perceptions.js";
+import {
+  resolveResidentSpeechAudience,
+  resolveVisitorSpeechAudience,
+} from "../../perception/resolver.js";
 import { spendsDelivery } from "../../world/delivery-reserve.js";
 import { carriedStore, settleReturn } from "../../world/held-trades.js";
 import type { WorldKernelInput } from "../../world/input.js";
@@ -33,6 +38,7 @@ import { visitorsOf } from "../bodies.js";
 import type { VisitorFamily } from "../family.js";
 import type { InstalledMap } from "../possessions.js";
 import { visitorItemById } from "../things.js";
+import { residentUses } from "../witnesses.js";
 
 declare module "../family.js" {
   interface VisitorFamilies {
@@ -47,7 +53,11 @@ export const deliveriesFamily: VisitorFamily<"deliveries"> = {
         scope: ({ actorId, action }, input) => {
           const asked = parseDeliveryAction(action);
           const things = typeof actorId === "string" ? [actorId] : [];
-          if (asked?.kind !== "delivery-offer") return { things };
+          if (asked?.kind !== "delivery-offer")
+            return {
+              things,
+              ...(asked?.kind === "delivery-accept" && { allVisitors: true as const }),
+            };
           const { other, promised, storeId, inReturn } = asked;
           if (other.kind === "character") things.push(other.objectId);
           if (storeId) things.push(storeId);
@@ -55,7 +65,10 @@ export const deliveriesFamily: VisitorFamily<"deliveries"> = {
             if (goods && "objectId" in goods) things.push(goods.objectId);
           return {
             things,
-            personas: other.kind === "persona" ? [other.personaId] : [],
+            // A resident can accept immediately. Everyone present may hear it.
+            ...(other.kind === "persona"
+              ? { personas: [other.personaId] }
+              : { allVisitors: true as const }),
             named: (input.people?.possessions ?? []).flatMap(({ objectId, holder }) =>
               (holder.kind === "character" && holder.objectId === actorId) ||
               sameHolder(holder, other as Holder)
@@ -98,6 +111,7 @@ export const deliveriesFamily: VisitorFamily<"deliveries"> = {
 };
 
 interface Exchange {
+  perception?: WorldPerceptionPolicy | undefined;
   state: WorldState;
   policy: WorldBehaviorPolicy;
   by: Holder;
@@ -105,6 +119,58 @@ interface Exchange {
   map?: InstalledMap | undefined;
   roles?: readonly string[] | undefined;
   recipientKey?: string;
+}
+
+// The second assent makes the terms public only to those who heard it in full.
+function heardAgreement({ state, spaceId, perception, map }: Exchange, speaker: Holder) {
+  const heard = (listener?: { observerId: string; spaceId: string }) =>
+    !perception
+      ? undefined
+      : speaker.kind === "persona"
+        ? resolveVisitorSpeechAudience(
+            state,
+            spaceId,
+            speaker.personaId,
+            "sound",
+            perception.policy,
+            listener,
+          )
+        : resolveResidentSpeechAudience(
+            state,
+            spaceId,
+            speaker.objectId,
+            perception.policy,
+            listener,
+          );
+  const local = heard();
+  const witnesses =
+    perception?.actors
+      .filter((id) => {
+        const actor = findEntity(state.entities, id);
+        return (
+          local?.has(id) &&
+          actor?.spaceId === spaceId &&
+          isCharacter(actor) &&
+          (!map || residentUses(map, actor, "hearing"))
+        );
+      })
+      .sort() ?? [];
+  const playerWitnesses = new Set<string>();
+  for (const body of state.visitors ?? []) {
+    if (
+      body.spaceId !== spaceId ||
+      body.steppedOut?.mode === "out" ||
+      (speaker.kind === "persona" && body.personaId === speaker.personaId)
+    )
+      continue;
+    const observerId = `scene:${body.personaId}`;
+    if (!perception || heard({ observerId, spaceId })?.has(observerId))
+      playerWitnesses.add(body.personaId);
+  }
+  return {
+    ...(witnesses.length && { witnesses }),
+    ...(playerWitnesses.size && { playerWitnesses: [...playerWitnesses].sort() }),
+  };
 }
 
 function here({ state, spaceId }: Exchange, who: Holder) {
@@ -234,9 +300,10 @@ function decideAs(ctx: Exchange, action: DeliveryAction, id: string, by: Holder)
     return accepted({ action: kind, by, terms: { ...terms, deadline } }, next);
   }
   const { kind, deliveryId } = action;
-  const next = answerDelivery(deliveries, deliveryId, by, deliveryAnswer(kind), at);
+  const audience = kind === "delivery-accept" ? heardAgreement(ctx, by) : {};
+  const next = answerDelivery(deliveries, deliveryId, by, deliveryAnswer(kind), at, audience);
   if (!next) return denied;
-  const fact = { by, action: kind, deliveryId };
+  const fact = { by, action: kind, deliveryId, ...audience };
   if (kind !== "delivery-accept") return accepted(fact, next);
   const d = deliveries.find((one) => one.deliveryId === deliveryId)!;
   if (!here(ctx, d.debtor) || !here(ctx, d.creditor) || !usable(ctx, d)) return denied;
@@ -290,6 +357,8 @@ export function proposeOrAnswerDelivery(ctx: Exchange, action: DeliveryAction, i
   const fact: DeliveryFact = {
     ...offer.fact,
     acceptedBy: other.objectId,
+    ...(agreed.fact.witnesses && { witnesses: agreed.fact.witnesses }),
+    ...(agreed.fact.playerWitnesses && { playerWitnesses: agreed.fact.playerWitnesses }),
     ...(agreed.fact.moves && { moves: agreed.fact.moves }),
   };
   return { ...agreed, fact };
@@ -313,6 +382,7 @@ function residentAct(
     {
       state,
       policy: input.pack.pack.policy,
+      perception: input.deliveryPerception,
       by: { kind: "character", objectId: actor.objectId },
       spaceId: actor.spaceId,
       map: input.people?.policy,
