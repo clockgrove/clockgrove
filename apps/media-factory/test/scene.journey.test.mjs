@@ -181,7 +181,7 @@ test("recipe and three complete request byte digests move together", async () =>
   const scenes = [ada[0], ada[2], bo[1]].map((turn) => paintingScene(turn, thingIds));
   const digests = await Promise.all(scenes.map(async (scene) => hash(await bytes(scene))));
   expect([PAINTING_RECIPE, ...digests]).toEqual([
-    5,
+    6,
     "895cc1798370c01c05d8e436e88df0cac75df7aeda1cc361776c445aace6d2fd",
     "14d109aaff4e6b8d3a9b424ef6c4e0cd084c170f222515f6de846d0dc6083428",
     "3fdbf81eda20e26a4a99254242fa2ed89b86308eebced96416525bf8b4f42eb5",
@@ -301,12 +301,12 @@ test("shipped pair goes out of date after either author file changes", async () 
 
 test("common key stays identical for daylight and lantern turns without states", async () => {
   const cave = paintingScene(answer);
-  expect(await key(cave)).toBe("837b61446d39d0deba4359e97e986a87cec4009f142dc01da8b1968c7f7a8c14");
+  expect(await key(cave)).toBe("5b637426a4f7323bbb18d3bcbd1a04409a1ea4418a069bc28ef1a734247ef35b");
   expect(hash(await bytes(cave))).toBe(
     "a37a376b9f8847c28773781746fa0049338f44e46d809bc6268cd621a4c156af",
   );
   expect(await paintingKey(paintingScene(ada[1], thingIds), pictureLookDigest, "painter")).toBe(
-    "2a8144af63508560dde4cc50ecaba4db97ccb0872b544d43a577dd8c49f76347",
+    "0c2d8ed019eee7f5eeec806a2fd138471b128a4f855d3e6548fa660d9f63c38b",
   );
 });
 
@@ -783,10 +783,10 @@ test("the layout and signed backdrop enlarge the same corner and preserve only i
       .toBuffer({ resolveWithObject: true });
     expect([info.width, info.height]).toEqual([400, 200]);
     const pixel = (x, y) => [...data.subarray((400 * y + x) * 3, (400 * y + x) * 3 + 3)];
-    expect(pixel(190, 100)).toEqual([0, 0, 255]);
-    expect(pixel(210, 100)).toEqual([255, 0, 0]);
-    expect(pixel(117, 117)).toEqual(ref.role === "layout" ? [0, 255, 0] : [0, 0, 255]);
-    expect(pixel(123, 123)).toEqual([0, 0, 255]);
+    expect(pixel(268, 100)).toEqual([0, 0, 255]);
+    expect(pixel(278, 100)).toEqual([255, 0, 0]);
+    expect(pixel(160, 160)).toEqual(ref.role === "layout" ? [0, 255, 0] : [0, 0, 255]);
+    expect(pixel(167, 167)).toEqual([0, 0, 255]);
   }
   const pieces = [
     { kind: "place", words: "Harbour" },

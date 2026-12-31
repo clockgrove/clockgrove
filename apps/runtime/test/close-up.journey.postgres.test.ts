@@ -115,7 +115,7 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
           fact(id(9), "condition", "Hidden from the detail"),
         ],
       };
-      const selected = first ? [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [0, 1, 2, 3, 4];
+      const selected = first ? [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [0, 1, 2, 3];
       const form = (selected: number[], heldBy: Record<number, string> = {}) =>
         JSON.stringify({
           light: crew ? "dark" : "daylight",
@@ -184,7 +184,7 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
       expect(detail.text).not.toContain(name(first ? 17 : 9));
       for (const words of [state, weather]) expect(detail.text).toContain(words);
       const job = inputs.find((input) => input.making && input.answer.look.name === place)!;
-      expect(job.closeUp.frame).toEqual([first ? 160 : 0, 200]);
+      expect(job.closeUp.frame).toEqual([first ? 198 : 34, 225]);
       if (!first) expect(detail.text).not.toContain("Hidden from the detail");
       const sent = job.answer;
       expect((crew ? sent.people : sent.look.entities).map((s: { id: string }) => s.id)).toEqual(
@@ -232,7 +232,7 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
             ?.answer.look.entities.map((item: { id: string }) => item.id),
         ).toEqual(expected.map(id));
 
-        // Focus the first held token at y=280. The seventh sits at 196, the eighth at 182.
+        // Focus the first held token at y=280. The fifth sits at 224, the sixth at 210.
         const stackLook = { ...look, spots: { [id(0)]: [-16, 24] } };
         media.settings = { paid, files, look: stackLook, ...pictureSettings(stackLook, files) };
         const stack = subjects.map((subject, i) => {
@@ -241,21 +241,19 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
             ? subject
             : { ...subject, container: { id: id(parent), name: name(parent) } };
         });
-        reading = form([0, 1, 2, 3, 4, 5, 6, 7], {
+        reading = form([0, 1, 2, 3, 4, 5], {
           1: name(0),
           2: name(1),
           3: name(0),
           4: name(0),
           5: name(0),
-          6: name(0),
-          7: name(0),
         });
         const stacked = await ask("one", [id(1)], {
           ...answer,
           look: { ...answer.look, entities: stack },
         });
         const crop = inputs.filter((input) => input.making).at(-1)?.closeUp;
-        expect(crop.frame).toEqual([160, 186]);
+        expect(crop.frame).toEqual([198, 211]);
         expect(crop.spots).toEqual({
           s00: [-16, 24],
           s01: [-16, 10],
@@ -263,12 +261,10 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
           s03: [-16, -18],
           s04: [-16, -32],
           s05: [-16, -46],
-          s06: [-16, -60],
-          s07: [-16, -74],
         });
         expect(stacked[3]?.type).toBe("image");
         expect(stacked[2]).toEqual(
-          expect.objectContaining({ text: expect.not.stringContaining(name(8)) }),
+          expect.objectContaining({ text: expect.not.stringContaining(name(6)) }),
         );
       }
       if (place !== "Village") continue;
@@ -283,7 +279,7 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
       );
       expect(paints).toBe(start + 1);
       allowance = 2000000;
-      reading = form([2, 3, 4, 5, 6, 7, 8, 9, 10]).replace(weather, "Wrong");
+      reading = form([3, 4, 5, 6, 7, 8, 9]).replace(weather, "Wrong");
       const failed = await ask("three", [id(6)]);
       expect(failed.map((b) => (b.type === "text" ? b.text : b.type))).toEqual([
         expect.stringContaining("verify"),
