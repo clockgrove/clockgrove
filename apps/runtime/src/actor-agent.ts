@@ -37,7 +37,6 @@ import {
   scriptedConversationReply,
 } from "./conversations.js";
 import type { TurnCrisisReferral } from "./crisis-referral.js";
-import { isGuestPrincipal } from "./guest-shared.js";
 import { aloud, spokenTurn } from "./guest-talk.js";
 import { REPLY_JUDGE } from "./reply-claims.js";
 import {
@@ -598,9 +597,7 @@ export class TurnFibers {
             );
             // A guest's talk is aloud, so the reply that is checked and kept is what is said.
             const sayable = (response: ConversationResponse) =>
-              spokenTurn(current) || isGuestPrincipal(participant.principalId)
-                ? aloud(response)
-                : response;
+              spokenTurn(current) ? aloud(response) : response;
             if (current.previewFixtureRunKey !== undefined) {
               // A recovered declared input must select the same local responder even if this owner now has production routes.
               const grant = await this.store(
@@ -799,9 +796,7 @@ export class TurnFibers {
               response = {
                 text: "Model unavailable. I could not finish this turn.",
                 plainReason: "answer not allowed",
-                ...(this.host.research === undefined &&
-                !spokenTurn(current) &&
-                !isGuestPrincipal(participant.principalId)
+                ...(this.host.research === undefined && !spokenTurn(current)
                   ? {}
                   : { outcomeCode: "model_unavailable" }),
               };

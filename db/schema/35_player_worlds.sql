@@ -14,8 +14,17 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog AS $$
   WITH mine AS MATERIALIZED (
     SELECT m.tenant_id,m.world_id,m.timeline_id,m.space_id,m.principal_id,
            m.membership_id,m.persona_id,m.committed_at
-    FROM clockgrove.world_memberships m
-    WHERE m.tenant_id=t AND m.principal_id=clockgrove.runtime_principal_id()
+    FROM clockgrove.world_memberships a
+    LEFT JOIN clockgrove_management.guest_claims c
+      ON (c.tenant_id,c.world_id,c.account_id)=(t,a.world_id,a.principal_id)
+    JOIN clockgrove.world_memberships m
+      ON (m.tenant_id,m.world_id,m.timeline_id,m.space_id,m.principal_id)
+       = (t,a.world_id,a.timeline_id,a.space_id,coalesce(c.guest_id,a.principal_id))
+    WHERE a.tenant_id=t AND a.principal_id=clockgrove.runtime_principal_id()
+      AND clockgrove.membership_in_force(a) AND 'runtime:world-command'=ANY(a.grants)
+      AND NOT ('actor'=ANY(a.roles))
+      AND NOT EXISTS (SELECT FROM clockgrove_management.guest_claims g
+        WHERE (g.tenant_id,g.world_id,g.guest_id)=(t,a.world_id,a.principal_id))
       AND clockgrove.membership_in_force(m) AND 'runtime:world-command'=ANY(m.grants)
       AND NOT ('actor'=ANY(m.roles))
   ), placed AS (

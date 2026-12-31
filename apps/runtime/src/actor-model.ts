@@ -80,7 +80,6 @@ import {
 import { lapseNotice } from "@clockgrove/simulator";
 import { now } from "./clock.js";
 import { observeGateway } from "./engine-telemetry.js";
-import { isGuestPrincipal } from "./guest-shared.js";
 import { spokenSession } from "./guest-talk.js";
 import { type ModelGatewayEnvironment, worldModelGateway } from "./model-gateway-choice.js";
 import { type ModelPlayer, modelPlayers } from "./model-players.js";
@@ -966,7 +965,7 @@ export function actorPreparedResponder(deps: ActorModelDeps): PreparedResponder 
     }`;
     const disclosure = promptDisclosure(prompt);
     const withheld = disclosure?.withheld ?? 0;
-    const aloud = spokenSession(session) || isGuestPrincipal(participant.principalId);
+    const aloud = spokenSession(session);
     // Someone in crisis is helped, whatever is held against them.
     const regard = steering === undefined ? await deps.regard?.(participant, session) : undefined;
     const fixed = `${standingInstructions(grants, configuration, aloud)}\n\n${SOURCE_INSTRUCTIONS}`;

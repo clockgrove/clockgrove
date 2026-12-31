@@ -122,6 +122,7 @@ export const commonsGuestFamily: GuestFamily<"commons"> = {
       name: { fields: ["objectId", "name", "description"] },
       propose: { fields: ["settingId", "optionId"] },
       vote: { fields: ["proposalId", "choice"] },
+      "tell-vote": { fields: ["characterId", "proposalId", "optionId"] },
     },
     schemas: {
       entry: kind("open", "invited"),
@@ -129,6 +130,6 @@ export const commonsGuestFamily: GuestFamily<"commons"> = {
       admit: { type: "array", items: text },
     },
     description:
-      " claim a plot or a room no one owns, tend the claim you stand in (`keep`), give one up (`release`), build rooms on its lots from a space you own, describe them and set who may enter, make things from the world's materials by recipe and name them, propose and vote on settings",
+      " claim a plot or a room no one owns, tend the claim you stand in (`keep`), give one up (`release`), build rooms on its lots from a space you own, describe them and set who may enter, make things from the world's materials by recipe and name them, propose and vote on settings, tell a resident here which option you prefer (`tell-vote`)",
   },
 };

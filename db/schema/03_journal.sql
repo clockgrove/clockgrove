@@ -2231,6 +2231,9 @@ CREATE FUNCTION clockgrove.caller_membership_stamp(t text, w text, tl text, s te
                   JOIN clockgrove_management.principals x ON x.principal_id = k.principal_id
                  WHERE k.external_identity_id = e AND k.principal_id = p
                    AND k.revoked_at IS NULL AND x.revoked_at IS NULL)
+    -- A claimed player's rights rest on two memberships. Resolve both on every act.
+    AND NOT EXISTS (SELECT FROM clockgrove_management.guest_claims c
+      WHERE c.tenant_id=t AND c.world_id=w AND p IN (c.account_id,c.guest_id))
     AND CASE facts.timeline ->> 0 WHEN 'live' THEN facts.own IS NOT NULL
           WHEN 'branch' THEN facts.inherited IS NOT NULL ELSE false END
 $$;
@@ -2689,9 +2692,15 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_cat
        AND e.partition_id=p AND e.space_id=s AND e.event_id=recipient_event
        AND e.event_type='VisitorTransition' AND e.privacy_class='public_scene'
   ), candidates AS MATERIALIZED (
-    SELECT a.is_sender,m.privacy_ceiling
+    SELECT a.is_sender,rights.privacy_ceiling
     FROM route CROSS JOIN participants a JOIN clockgrove.world_memberships m
       USING (principal_id,membership_id,persona_id)
+    LEFT JOIN clockgrove_management.guest_claims c
+      ON (c.tenant_id,c.world_id,c.guest_id)=(t,w,m.principal_id)
+    JOIN clockgrove.world_memberships rights
+      ON (rights.tenant_id,rights.world_id,rights.timeline_id,rights.space_id,rights.principal_id)
+       = (t,w,route.live_id,m.space_id,coalesce(c.account_id,m.principal_id))
+      AND clockgrove.membership_in_force(rights)
     CROSS JOIN LATERAL (SELECT route.members->m.space_id->m.principal_id AS facts, to_jsonb(expected_roles) AS roles_json,
       clockgrove.branch_membership_revoked(t,w,tl,m.space_id,m.principal_id) AS revoked,
       -- Taking one's own deleted thing out needs only the right to observe.
@@ -2701,14 +2710,17 @@ RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_cat
       AND clockgrove.membership_reaches(m.tenant_id,m.world_id,m.space_id,s)
       AND m.principal_id NOT LIKE 'system:%' AND clockgrove.membership_in_force(m)
       AND NOT ('actor'=ANY(m.roles)) AND pinned.needed=ANY(m.grants)
-      AND (NOT a.is_sender OR expected_roles IS NULL OR (m.roles @> expected_roles AND m.roles <@ expected_roles))
+      AND NOT ('actor'=ANY(rights.roles)) AND pinned.needed=ANY(rights.grants)
+      AND NOT EXISTS (SELECT FROM clockgrove_management.guest_claims claimed
+        WHERE (claimed.tenant_id,claimed.world_id,claimed.account_id)=(t,w,m.principal_id))
+      AND (NOT a.is_sender OR expected_roles IS NULL OR (rights.roles @> expected_roles AND rights.roles <@ expected_roles))
       AND (tl=route.live_id OR (
         facts->>'membership'=m.membership_id AND facts->>'persona'=m.persona_id
         AND facts->'grants' ? pinned.needed AND facts->'categories' ? 'public_scene'
         AND (NOT a.is_sender OR expected_roles IS NULL OR
           (facts->'roles' @> roles_json AND facts->'roles' <@ roles_json))
         AND NOT pinned.revoked))
-    FOR SHARE OF m
+    FOR SHARE OF m,rights
   ), valid AS (
     SELECT is_sender FROM candidates
     WHERE privacy_ceiling = jsonb_build_object(
@@ -2755,12 +2767,18 @@ LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path TO pg_catalog AS $$
      WHERE t = clockgrove.runtime_tenant_id() AND (l.tenant_id, l.world_id, l.timeline_id) = (t, w, tl)
        AND clockgrove.visitor_authorized(t, w, tl, p, s, NULL, NULL, NULL, placed))
   SELECT CASE WHEN visit.kind = 'branch' THEN ARRAY(SELECT jsonb_array_elements_text(
-      visit.members #> ARRAY[m.space_id, m.principal_id, 'roles'])) ELSE m.roles END
+      visit.members #> ARRAY[m.space_id, m.principal_id, 'roles'])) ELSE rights.roles END
     FROM visit
     JOIN clockgrove.world_memberships AS m
       ON (m.tenant_id, m.world_id, m.timeline_id, m.principal_id, m.membership_id, m.persona_id)
        = (t, w, visit.live_id, visit.principal_id, visit.membership_id, visit.persona_id)
      AND clockgrove.membership_reaches(m.tenant_id, m.world_id, m.space_id, s)
+    LEFT JOIN clockgrove_management.guest_claims c
+      ON (c.tenant_id,c.world_id,c.guest_id)=(t,w,m.principal_id)
+    JOIN clockgrove.world_memberships rights
+      ON (rights.tenant_id,rights.world_id,rights.timeline_id,rights.space_id,rights.principal_id)
+       = (t,w,visit.live_id,m.space_id,coalesce(c.account_id,m.principal_id))
+      AND clockgrove.membership_in_force(rights)
    WHERE clockgrove.membership_in_force(m)
    ORDER BY m.space_id COLLATE "C" LIMIT 1
 $$;

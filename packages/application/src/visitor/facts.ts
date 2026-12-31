@@ -154,6 +154,15 @@ export function commonsReceipt(event: StoredEvent): StoredEvent {
     work?: unknown;
     miss?: unknown;
   };
+  if (
+    isRecord(payload.fact) &&
+    (payload.fact.action === "tell-vote" ||
+      (payload.fact.action === "propose" && "witnesses" in payload.fact))
+  ) {
+    const { witnesses: _witnesses, residentId: _resident, weight: _weight, ...fact } = payload.fact;
+    const shown = { ...payload, fact };
+    return { ...event, payload: shown, payloadHash: computePayloadHash(shown) };
+  }
   const delivery = parseDeliveryFact(payload.fact);
   if (delivery) {
     const deliveryId =

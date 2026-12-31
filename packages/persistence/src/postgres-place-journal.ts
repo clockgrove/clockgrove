@@ -680,6 +680,13 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       // Whether a name is taken anywhere in the world is asked, and held, in the transaction that commits
       // what is made: one creation after another, so the second of a name finds the first.
       if (memory.live.head.place && namedByCommand(request.command)) return alone();
+      // A resident proposal freezes current membership roles just like a visitor proposal.
+      if (
+        request.command.type === "world.advance" &&
+        visitorPolicy?.commons?.voters?.some((v) => v.proposeAt !== undefined) &&
+        memory.live.visitors.all().length
+      )
+        return alone();
       // Recheck the memberships of standing visitors under the command lock.
       if (memory.live.visitors.instructed?.()) return alone();
       // Whether everyone in a lift may raise the thing, or go where one leads, reads their roles,

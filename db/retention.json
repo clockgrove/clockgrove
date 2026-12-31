@@ -1,10 +1,11 @@
 {
+  "clockgrove_management.guest_claims": "One permanent binding per guest and account in a shared world. Deleted with the world. Only a digest of the pass words is retained for retries.",
   "clockgrove_release.named_upgrades": "grows by one row per named database upgrade, kept for the database lifetime",
   "clockgrove_release.schema_upgrades": "grows by one row per applied database upgrade, kept for the database lifetime",
   "sqlite.homes": "One scope per published town world id, kept for the lifetime of the installation so guests can return across deployments.",
   "sqlite.revoked": "One digest per revoked guest token, cleared on the next revocation after expiry.",
   "sqlite.signing": "One guest signing key for the lifetime of the installation, shared across deployments.",
-  "sqlite.guest_passes": "Guest passes into another app (issue 2087), at most one per guest, holding digests of the words and of the token that asked: deleted on use, when a newer pass replaces it, at the next pass request ten minutes after issue, on world expiry, and on deletion of sqlite.games by cascade.",
+  "sqlite.guest_passes": "Guest passes into another app (issue 2087), at most one per guest, holding digests of the words and of the token that asked: deleted on guest transfer, when a newer pass replaces it, at the next pass request ten minutes after issue, on world expiry, and on deletion of sqlite.games by cascade.",
   "sqlite.ended_tokens": "Digests of guest tokens their visitor ended while carrying on in another app (issue 2087), one row per ended token: deleted at the next pass request after the token's own expiry, at most 365 days after it was issued.",
   "sqlite.guest_actions": "Shared-play guest action keys and their first answers (issue 1876) are deleted on world expiry or at the next guest-actions access after 365 days, the guest token's lifetime.",
   "clockgrove.player_attempt_words": "One wording per referee decision, deleted with the player receipt or decision.",

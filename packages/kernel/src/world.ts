@@ -654,6 +654,7 @@ export function executeWorldKernel(
   // Danger can affect residents absent from both the idle window and the round index.
   const canProject =
     live instanceof LiveWorld &&
+    !input?.voting &&
     !input?.search?.map?.playerNeeds?.dangers?.some((d) => d.residents);
   const window = canProject && !given?.trial ? idleWindow(live, input) : undefined;
   let indexed =
@@ -680,7 +681,8 @@ export function executeWorldKernel(
       report: () => staged.report(),
     });
   };
-  const placeOf = typeof live?.place === "function" ? live.place.bind(live) : undefined;
+  const placeOf =
+    !input?.voting && typeof live?.place === "function" ? live.place.bind(live) : undefined;
   const holding: ExecuteOptions<WorldState> =
     live === undefined
       ? options

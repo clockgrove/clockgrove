@@ -3,7 +3,7 @@ import {
   type WorldMcpAdmission,
   WorldMcpAdmissionRefusedError,
 } from "@clockgrove/application";
-import { isGuestPrincipal } from "./guest-shared.js";
+import { isGuestCredentialPrincipal } from "./guest-shared.js";
 import { type McpExchange, readMcpExchange } from "./mcp-file.js";
 import { memberPlay } from "./member-play.js";
 import { authenticationRefusalBody, authenticationRefusalStatus } from "./trusted-composition.js";
@@ -42,7 +42,7 @@ export async function handleAdmittedWorldMcpRequest(
     const principalId = await admission.begin(credential);
     const playOnly = application.owner !== undefined && principalId !== application.owner;
     const play =
-      application.play && !isGuestPrincipal(principalId)
+      application.play && !isGuestCredentialPrincipal(principalId)
         ? memberPlay(application.play, principalId, credential, new URL(request.url).origin)
         : undefined;
     if (playOnly && !play) return refusal(403, "authorization_refused");
@@ -90,7 +90,7 @@ export async function handleAdmittedWorldMcpRequest(
           name: "clockgrove-player",
           apps: application.play?.apps,
           instructions:
-            "Use play_join or play_start, then pass the returned destination token to play here. Quote the opening before the first look.",
+            "To keep playing as your guest, use_pass with the words from make_pass before joining as someone new. Otherwise use play_join or play_start, then pass the returned destination token to play here. Quote the opening before the first look.",
         },
       );
     }
@@ -102,7 +102,7 @@ export async function handleAdmittedWorldMcpRequest(
         body: body.text,
         signal: request.signal,
       }),
-      isGuestPrincipal(principalId) ? undefined : { principalId, clientOrigins },
+      isGuestCredentialPrincipal(principalId) ? undefined : { principalId, clientOrigins },
       body.sent,
     );
   } catch (error) {

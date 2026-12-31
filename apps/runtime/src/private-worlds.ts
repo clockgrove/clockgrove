@@ -32,7 +32,6 @@ import {
 } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { wordlist } from "@scure/bip39/wordlists/english.js";
-import { isGuestPrincipal } from "./guest-shared.js";
 import { deletionReceipt } from "./player-history.js";
 import type { RuntimeScope } from "./types.js";
 import { visitorPolicyOf } from "./visitors.js";
@@ -337,7 +336,10 @@ export function privateWorldsPort(
             {
               authorization,
               caseId,
-              keeper: { personId: principalId, guest: isGuestPrincipal(principalId) },
+              keeper: {
+                personId: principalId,
+                guest: context.roles.some((role) => role === "world-guest"),
+              },
               pack,
               from: { townWorldId: town.worldId, entry },
               ...(time !== undefined && { time }),

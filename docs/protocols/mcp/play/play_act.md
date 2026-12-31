@@ -106,6 +106,11 @@ continues while the helper stays there.
 
 ## Commons, amounts and owners
 
+Use `tell-vote` with `characterId`, `proposalId` and `optionId` from a choice in `may.act`
+to tell a resident here which option you prefer. Your latest preference replaces your
+earlier one for that resident and proposal. The resident decides how to vote.
+Ask “How will you vote and why?” or “How did you vote and why?” with `talk` to hear their reasons.
+
 Acts [build, make, vote, farm, trade, teach and lift](../../../../packages/kernel/docs/commons.md#on-a-live-world),
 handle [amounts](../../../../packages/domain/docs/amounts.md#visitors), pour and heat
 [materials](../../../../packages/kernel/docs/elements.md), and say

@@ -183,8 +183,12 @@ export class PostgreSqlWorldAuthorizationReader implements WorldAuthorizationPor
       async () => {
         const row = await one(
           this.client,
-          `SELECT * FROM clockgrove.world_memberships WHERE tenant_id = $1
-        AND world_id = $2 AND timeline_id = $3 AND space_id = $4 AND principal_id = $5
+          `SELECT m.*, p.principal_id AS player_id, p.membership_id AS player_membership,
+          p.persona_id AS player_persona, p.signed_in, p.banned AS player_banned
+        FROM clockgrove.world_memberships m
+        LEFT JOIN clockgrove.play_membership($1,$2,$3,$4,$5) p ON true
+        WHERE tenant_id = $1
+        AND world_id = $2 AND timeline_id = $3 AND space_id = $4 AND m.principal_id = $5
         AND (revoked_at IS NULL OR banned_at IS NOT NULL) AND committed_at <= statement_timestamp()
         AND (clockgrove.physical_membership_scope_is_addressable(banned_at IS NOT NULL OR $6::text = 'recorded-read')
           OR ($6 = 'conversation' AND clockgrove.conversation_membership_scope_is_active()))`,
@@ -200,7 +204,11 @@ export class PostgreSqlWorldAuthorizationReader implements WorldAuthorizationPor
         if (row === undefined) return undefined;
         // Voluntary departure bars re-entry too, but carries no removal notice.
         if (Array.isArray(row.roles) && row.roles.includes("player-left")) return undefined;
-        if (row.banned_at !== null && row.banned_at !== undefined)
+        const playing = !metadata?.privateEntry;
+        if (
+          (row.banned_at !== null && row.banned_at !== undefined) ||
+          (playing && row.player_banned === true)
+        )
           return {
             principalId: decodeOpaqueId(row.principal_id, "PrincipalId"),
             tenantId: decodeOpaqueId(row.tenant_id, "TenantId"),
@@ -210,14 +218,26 @@ export class PostgreSqlWorldAuthorizationReader implements WorldAuthorizationPor
             membershipId: decodeOpaqueId(row.membership_id, "WorldMembershipId"),
             banned: true as const,
           };
+        if (playing && !row.player_membership) return undefined;
         return {
           principalId: decodeOpaqueId(row.principal_id, "PrincipalId"),
+          ...(playing && row.signed_in === true && { guestSignedIn: true }),
+          ...(playing &&
+            row.player_id !== row.principal_id && {
+              playerPrincipalId: decodeOpaqueId(row.player_id, "PrincipalId"),
+            }),
           tenantId: decodeOpaqueId(row.tenant_id, "TenantId"),
           worldId: decodeOpaqueId(row.world_id, "WorldId"),
           timelineId: decodeOpaqueId(row.timeline_id, "TimelineId"),
           spaceId: decodeOpaqueId(row.space_id, "SpaceId"),
-          membershipId: decodeOpaqueId(row.membership_id, "WorldMembershipId"),
-          personaId: decodeOpaqueId(row.persona_id, "WorldPersonaId"),
+          membershipId: decodeOpaqueId(
+            playing ? row.player_membership : row.membership_id,
+            "WorldMembershipId",
+          ),
+          personaId: decodeOpaqueId(
+            playing ? row.player_persona : row.persona_id,
+            "WorldPersonaId",
+          ),
           roles: ids(row.roles, "RoleId"),
           grants: ids(
             Array.isArray(row.roles) &&
@@ -351,7 +371,10 @@ export class PostgreSqlGuestAdmission {
       readonly privateEntry?: boolean;
     },
   ): Promise<
-    { readonly principalId: PrincipalId; readonly personaId: string } | "world-full" | "not-shared"
+    | { readonly principalId: PrincipalId; readonly personaId: string }
+    | "world-full"
+    | "not-shared"
+    | "guest-signed-in"
   > {
     try {
       const row = await withClientTransaction(this.client, {}, async () => {
@@ -372,6 +395,8 @@ export class PostgreSqlGuestAdmission {
     } catch (error) {
       const code = (error as { code?: unknown } | null)?.code;
       if (code === "53400") return "world-full";
+      if (code === "42501" && error instanceof Error && error.message === "guest-signed-in")
+        return "guest-signed-in";
       if (code === "42501") return "not-shared";
       throw error;
     }
