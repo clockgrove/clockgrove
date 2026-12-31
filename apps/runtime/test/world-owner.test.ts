@@ -826,7 +826,7 @@ it("asks the journal for the learned read of a perception-only world's learners"
           throw new Error("stop before the transaction");
         },
       },
-      behavior: { behaviorFor: async () => ({}) as never },
+      behavior: { behaviorFor: async () => world.behavior },
       perception: {
         policyFor: async () => declared,
         beliefPolicyFor: async () => worldBeliefPolicy(declared, resources),
