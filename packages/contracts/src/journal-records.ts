@@ -103,6 +103,8 @@ function decodeMobility(value: unknown, path: string) {
 }
 
 export interface AuthorityDecisionInputs {
+  /** The player tried something in their own words, which only they may read. */
+  readonly ownWords?: "redacted";
   readonly mobility?: ReturnType<typeof decodeMobility>;
   readonly principalId?: PrincipalId;
   readonly worldMembershipId?: WorldMembershipId;
@@ -226,11 +228,15 @@ function decodeDecisionInputs(value: unknown, path: string): AuthorityDecisionIn
       "changeset",
       "promotion",
       "mobility",
+      "ownWords",
     ],
     path,
   );
+  if (input.ownWords !== undefined && input.ownWords !== "redacted")
+    throw new ContractDecodeError(`${path}.ownWords`, "expected redacted");
   return freeze(
     withDefined({
+      ownWords: input.ownWords as "redacted" | undefined,
       principalId: optionalId(input, "principalId", "PrincipalId", path),
       worldMembershipId: optionalId(input, "worldMembershipId", "WorldMembershipId", path),
       personaId: optionalId(input, "personaId", "WorldPersonaId", path),

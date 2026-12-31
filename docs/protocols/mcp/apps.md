@@ -32,7 +32,9 @@ An app is an npm package that holds one HTML file and says so in its `package.js
 
 Any other field in `mcpApp` is refused.
 
-Write the page with the official SDK, `@modelcontextprotocol/ext-apps`, and bundle it into the one file. Its `App` hears the tool call the page is shown for (`ontoolinput`, `ontoolresult`) and calls the world's tools with `callServerTool`. Those calls travel over the chat app's own connection, so the world treats them as the player's: the same checks, refusals and budgets. The page knows only what that tool call told it, the player's `gameId` and `token` included. It must keep them in memory and send them nowhere else.
+Write the page with the official SDK, `@modelcontextprotocol/ext-apps`, and bundle it into the one file. Its `App` hears the tool call the page is shown for (`ontoolinput`, `ontoolresult`) and calls the world's tools with `callServerTool`. Those calls travel over the chat app's own connection, so the world treats them as the player's: the same checks, refusals and budgets. The page knows only what that tool call told it, the player's `token` included. It must keep it in memory and send it nowhere else.
+
+Three tools are for pages alone, so a chat app keeps them from the model: [`play_view_state`](play/play_view_state.md) reads the look and the complete choices, [`play_view_act`](play/play_view_act.md) takes one of them, and [`play_view_perceptions`](play/play_view_perceptions.md) waits for what happens next. With these a page can look and act without the model.
 
 - **Put no secret in the page.** Anyone who can reach the world's `/mcp` can read it. The same goes for its `title` and `description`. The deploy refuses a value shaped like a secret and an address that opens something by itself: one with a password, a signature (a presigned link), a token or a long random key in it. It can't know every such address, so look yourself too.
 - **Expect to be given less than you ask for.** The owner may allow no address and no camera, and a chat app may refuse them too.

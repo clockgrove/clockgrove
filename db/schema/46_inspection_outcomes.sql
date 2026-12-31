@@ -86,8 +86,9 @@ CREATE INDEX inspector_accesses_live ON clockgrove.inspector_accesses (tenant_id
 CREATE INDEX inspection_outcomes_due ON clockgrove.inspection_outcomes (expires_at) WHERE expires_at IS NOT NULL;
 CREATE INDEX inspector_accesses_due ON clockgrove.inspector_accesses (expires_at) WHERE expires_at IS NOT NULL;
 
+-- Whoever may delete a world has no right of their own to these records.
 CREATE FUNCTION clockgrove.retire_world_inspections() RETURNS trigger
-LANGUAGE plpgsql SET search_path TO pg_catalog AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog AS $$
 DECLARE deadline timestamptz := statement_timestamp() + interval '90 days';
 BEGIN
   UPDATE clockgrove.inspection_outcomes SET expires_at = deadline

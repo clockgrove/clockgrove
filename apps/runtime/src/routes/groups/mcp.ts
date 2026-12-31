@@ -5,9 +5,12 @@ import {
   safeMcpNetworkRefusal,
 } from "@clockgrove/application";
 import { MCP_INSTALL_GRANT, MCP_ROUTES, type McpRuntimeAction } from "../../mcp.js";
-import { authenticationRefusalBody } from "../../trusted-composition.js";
+import {
+  authenticationRefusalBody,
+  authenticationRefusalStatus,
+} from "../../trusted-composition.js";
 import { type GrantRight, type RouteGroup, type RouteServer, route } from "../group.js";
-import { jsonResponse } from "../requests.js";
+import { BodyTooLargeError, jsonResponse, readBoundedJson } from "../requests.js";
 
 declare module "../group.js" {
   interface RouteGroups {
@@ -38,7 +41,7 @@ async function installation(
     const identified = await server.authenticator.identify(request.clone());
     const context = await server.authenticator.authorize(identified, undefined, right.grant);
     if (!server.bindings.mcp) return jsonResponse({ error: "mcp_unavailable" }, 503);
-    const input: unknown = await request.json();
+    const input: unknown = await readBoundedJson(request);
     if (!input || typeof input !== "object" || Array.isArray(input))
       return jsonResponse({ error: "invalid_mcp_request" }, 400);
     return jsonResponse(
@@ -54,9 +57,12 @@ async function installation(
     );
   } catch (error) {
     if (error instanceof AuthenticationRefusedError)
-      return jsonResponse(authenticationRefusalBody(error), 401);
+      return jsonResponse(authenticationRefusalBody(error), authenticationRefusalStatus(error));
     if (error instanceof AuthorizationRefusedError)
       return jsonResponse({ error: "authorization_refused" }, 403);
+    if (error instanceof BodyTooLargeError)
+      return jsonResponse({ error: "request_too_large" }, 413);
+    if (error instanceof SyntaxError) return jsonResponse({ error: "invalid_mcp_request" }, 400);
     // Closed refusal codes only; no request body, provider text or exception enters logs.
     if (error instanceof PreviewCredentialDenied) return jsonResponse({ error: error.code }, 403);
     const refusal = safeMcpNetworkRefusal(error);

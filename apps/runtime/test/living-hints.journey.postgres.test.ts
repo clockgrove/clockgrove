@@ -3,7 +3,7 @@
 // test-seconds: 7
 // test-claim: Recaps describe goals without targets and guest hints release only cleared hints and refusals.
 import { expect, it } from "vitest";
-import { guestWorlds, journalOf } from "./guest-shared-world.js";
+import { guestWorlds, journalOf, poster } from "./guest-shared-world.js";
 
 it("summarizes hidden goals and screens hints and authored refusals", async ({
   onTestFinished,
@@ -133,7 +133,18 @@ it("summarizes hidden goals and screens hints and authored refusals", async ({
   expect(history[0]).toMatchObject({
     outcome: "refused",
     text: withheld.reason,
+  });
+  expect(history[0]).not.toHaveProperty("ruling");
+  expect(history[0]).not.toHaveProperty("modelStatus");
+  const owned = await poster(host.world.origin)(
+    "/v1/runtime/visitors/hint-history",
+    { version: 1, ...scope },
+    host.world.owner.credential,
+  );
+  expect(((await owned.json()) as { history: object[] }).history[0]).toEqual({
+    ...history[0],
     ruling: "spoiler",
+    modelStatus: "invalid",
   });
   await journalOf(host).read("SELECT clockgrove.configure_referee($1,$2,false,0)", [
     scope.tenantId,

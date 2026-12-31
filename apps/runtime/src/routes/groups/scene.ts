@@ -17,10 +17,19 @@ import {
 } from "@clockgrove/contracts";
 import { signConnectionTicket, verifyConnectionTicket } from "../../connection-tickets.js";
 import { INSPECT_GRANT, OBSERVE_GRANT } from "../../inspector.js";
-import { authenticationRefusalBody } from "../../trusted-composition.js";
+import {
+  authenticationRefusalBody,
+  authenticationRefusalStatus,
+} from "../../trusted-composition.js";
 import { RuntimeRouteNotFoundError } from "../../types.js";
 import { type GrantRight, type RouteGroup, type RouteServer, route } from "../group.js";
-import { jsonResponse, type RequestNote, readMetadata, refusal } from "../requests.js";
+import {
+  jsonResponse,
+  type RequestNote,
+  readBoundedJson,
+  readMetadata,
+  refusal,
+} from "../requests.js";
 
 declare module "../group.js" {
   interface RouteGroups {
@@ -66,7 +75,7 @@ async function connectionTicket(
 ): Promise<Response> {
   try {
     const identified = await server.authenticator.identifyWith(request, async () =>
-      decodeConnectionTicketRequest(await request.json()),
+      decodeConnectionTicketRequest(await readBoundedJson(request)),
     );
     const metadata = readMetadata(identified.correlationHeader);
     note.ids = { ...identified.scope, ...metadata };
@@ -175,7 +184,7 @@ async function joinScene(
     return await server.bindings.sceneConnection(scope, context, interest);
   } catch (error) {
     if (error instanceof AuthenticationRefusedError)
-      return jsonResponse(authenticationRefusalBody(error), 401);
+      return jsonResponse(authenticationRefusalBody(error), authenticationRefusalStatus(error));
     if (error instanceof AuthorizationRefusedError)
       return jsonResponse({ error: "authorization_refused" }, 403);
     if (error instanceof ContractDecodeError)
@@ -194,7 +203,7 @@ async function changeViewedSpace(
   right: GrantRight,
 ): Promise<Response> {
   try {
-    const value: unknown = await request.clone().json();
+    const value: unknown = await readBoundedJson(request.clone());
     const change = decodeChangeViewedSpace(value);
     const decide = server.bindings.changeViewedSpace;
     const metadata = readMetadata(request.headers.get("x-correlation-id"));

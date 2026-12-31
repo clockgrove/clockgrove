@@ -20,6 +20,7 @@ import {
   assertContextScope,
   jsonResponse,
   type RequestNote,
+  readBoundedJson,
   readMetadata,
   refusal,
 } from "../requests.js";
@@ -67,7 +68,7 @@ async function settings(
 ): Promise<Response> {
   try {
     const identified = await server.authenticator.identify(request.clone());
-    const body = await request.json();
+    const body = await readBoundedJson(request);
     const input =
       path === "/v1/runtime/settings"
         ? decodeSettingsRequest(body)

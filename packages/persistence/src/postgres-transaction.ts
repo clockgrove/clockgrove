@@ -249,12 +249,15 @@ class PostgreSqlAuthorizedTransaction implements AuthorizedPersistenceTransactio
     return row === undefined ? undefined : decodeReceiptRow(row);
   }
 
+  /** Of an attempt in the player's own words, only that it was one: the ruling's evidence stays here. */
   async getAuthorityDecision(
     authorityDecisionId: AuthorityDecisionId,
   ): Promise<AuthorityDecision | undefined> {
     const result = await this.client.query(
       `SELECT authority_decision_id, outcome, tenant_id, world_id, timeline_id, command_id,
-              action_id, attribution, inputs - 'referee' AS inputs, reason_code,
+              action_id, attribution, reason_code,
+              CASE WHEN inputs ? 'referee' THEN inputs - 'referee' || '{"ownWords":"redacted"}'
+                ELSE inputs END AS inputs,
               to_char(decided_at AT TIME ZONE 'UTC', ${ISO_UTC}) AS decided_at
          FROM clockgrove.authority_decisions
         WHERE tenant_id = $1 AND authority_decision_id = $2`,

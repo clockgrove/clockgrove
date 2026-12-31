@@ -94,6 +94,7 @@ import {
 } from "@clockgrove/persistence";
 import { now } from "./clock.js";
 import { type DatabaseDistance, databaseDistance } from "./database-distance.js";
+import { isGuestPrincipal } from "./guest-shared.js";
 import type { OwnerMailboxEntryKind, OwnerMailboxState } from "./mailbox.js";
 import { openingCauses } from "./opening-causes.js";
 import { ROUTE_NAME_PREFIX, ROUTE_VERSION } from "./routing.js";
@@ -603,6 +604,26 @@ export class PostgreSqlCausalInspector {
     return this.whyEvidence(input, context, branches, false);
   }
 
+  /**
+   * A recorded Why names commands, decisions and schedules whoever perceived them. Guests and the
+   * players of a private world get theirs from their own perceptions instead.
+   */
+  private async onlyPlays(scope: RuntimeScope, context: TrustedExecutionContext) {
+    if (context.callerKind !== "person" || context.grants.some((grant) => grant === INSPECT_GRANT))
+      return false;
+    if (isGuestPrincipal(context.principalId)) return true;
+    const { rows } = await withClientTransaction(
+      this.client,
+      { authorization: worldAuthorization(context) },
+      () =>
+        this.client.query("SELECT clockgrove.world_unattended($1,$2) IS NOT NULL AS private", [
+          scope.tenantId,
+          scope.worldId,
+        ]),
+    );
+    return (rows[0] as { private: boolean }).private;
+  }
+
   private async whyEvidence(
     asked: CausalEntryInput,
     context: TrustedExecutionContext,
@@ -610,6 +631,10 @@ export class PostgreSqlCausalInspector {
     includeOpening: boolean,
   ) {
     await this.authorize(asked, context, OBSERVE_GRANT);
+    if (await this.onlyPlays(asked.scope, context)) {
+      await this.deny(asked, context.principalId, undefined, context.correlationId);
+      throw new AuthorizationRefusedError("players read why through what they perceived");
+    }
     const operator =
       context.grants.some((grant) => grant === INSPECT_GRANT) &&
       context.privacyCeiling.allowedCategories.includes("operator_evidence");

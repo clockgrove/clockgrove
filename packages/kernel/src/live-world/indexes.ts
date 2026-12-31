@@ -26,6 +26,11 @@ const PLACE_INDEXES = Object.freeze({
   },
   /** What burns, under the one value `"burning"`. */
   burning: { table: "thing", field: (item) => (item.burning === true ? "burning" : undefined) },
+  /** The materials alight, under the one value `"alight"`. */
+  alight: {
+    table: "reading",
+    field: (item) => (item.heat === "burning" ? "alight" : undefined),
+  },
   /** Visitors by the persona they use. */
   persona: { table: "visitor", field: (item) => item.personaId },
   /** Visitors by the room they stand in; one who left the world stands in none. */

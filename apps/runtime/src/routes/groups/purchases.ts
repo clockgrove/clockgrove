@@ -16,7 +16,13 @@ import {
 import { type PreparedCommandFields, WorldOwnerUnavailableError } from "../../world-commands.js";
 import { runRead } from "../audited-reads.js";
 import { type GrantRight, type RouteGroup, type RouteServer, route } from "../group.js";
-import { jsonResponse, type RequestNote, readMetadata, worldResultStatus } from "../requests.js";
+import {
+  jsonResponse,
+  type RequestNote,
+  readBoundedJson,
+  readMetadata,
+  worldResultStatus,
+} from "../requests.js";
 
 declare module "../group.js" {
   interface RouteGroups {
@@ -66,7 +72,7 @@ function purchase(
     request,
     note,
     async (identified) => {
-      const decoded = decodePurchaseRequest(await request.json());
+      const decoded = decodePurchaseRequest(await readBoundedJson(request));
       purchase = decoded;
       const prepareBuilt = server.bindings.worldCommands?.prepareBuilt;
       if (prepareBuilt === undefined) throw new WorldOwnerUnavailableError();

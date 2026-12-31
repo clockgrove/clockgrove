@@ -970,39 +970,40 @@ export function gameHint(
   return reason ? { ...no("no-hint", reason), fallback } : no("no-hint", fallback);
 }
 
-/** Players see that a piece or an earned point decides the ending, never its internal id. */
+/** What kind of thing decides an ending. The ids a condition names may be things its player never found. */
 type PublicCondition =
-  | Exclude<
-      GameCondition,
-      {
-        readonly is:
-          | "earned"
-          | "player-holds-piece"
-          | "player-laid"
-          | "move-is"
-          | "all"
-          | "any"
-          | "not";
-      }
-    >
-  | { readonly is: "earned" | "player-holds-piece" | "player-laid" | "move-is" }
   | { readonly is: "all" | "any"; readonly of: readonly PublicCondition[] }
-  | { readonly is: "not"; readonly of: PublicCondition };
+  | { readonly is: "not"; readonly of: PublicCondition }
+  | { readonly is: "sensed"; readonly what: "sound" | "object" }
+  | Pick<Extract<GameCondition, { is: "thing-state" }>, "is" | "state">
+  | Extract<GameCondition, { is: "score" | "elapsed" }>
+  | Pick<Extract<GameCondition, { is: "tried" }>, "is" | "result">
+  | {
+      readonly is: Exclude<
+        GameCondition["is"],
+        "all" | "any" | "not" | "sensed" | "thing-state" | "score" | "elapsed" | "tried"
+      >;
+    };
 
 function publicCondition(condition: GameCondition): PublicCondition {
   switch (condition.is) {
-    case "earned":
-    case "move-is":
-    case "player-laid":
-    case "player-holds-piece":
-      return { is: condition.is };
     case "all":
     case "any":
       return { is: condition.is, of: condition.of.map(publicCondition) };
     case "not":
       return { is: condition.is, of: publicCondition(condition.of) };
+    case "sensed":
+      return { is: condition.is, what: "sound" in condition ? "sound" : "object" };
+    case "thing-state":
+      return { is: condition.is, state: condition.state };
+    case "score":
+      return { is: condition.is, atLeast: condition.atLeast };
+    case "elapsed":
+      return { is: condition.is, ms: condition.ms };
+    case "tried":
+      return { is: condition.is, result: condition.result };
     default:
-      return condition;
+      return { is: condition.is };
   }
 }
 
@@ -1211,7 +1212,8 @@ export function gamesView(
             question: game.question.map(({ ask, answer }) => ({ ask, answer })),
             ...(open.accountHeld !== undefined && { accountHeld: open.accountHeld }),
           }),
-          ...(game.tests && { tests: game.tests }),
+          // The tested act names its target and the results tell what a claim would cause.
+          ...(game.tests && { tests: game.tests.map(({ id, does }) => ({ id, does })) }),
           ...(game.score && {
             score: {
               ...progress(game.endings, game.score, open.players),

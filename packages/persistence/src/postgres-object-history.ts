@@ -15,6 +15,7 @@ import {
   decodeEventBytes,
   decodeOpaqueId,
   type EventId,
+  type SpaceId,
   type TimelineId,
   type WorldId,
 } from "@clockgrove/contracts";
@@ -73,6 +74,17 @@ function historySegments(
   return to <= cut.coveredPartitionSequence
     ? [inherited]
     : [inherited, { ...own, from: cut.coveredPartitionSequence + 1n }];
+}
+
+/** One attempt in a player's own words. Only its author reads those. */
+export interface JournalAttempt {
+  readonly commandId: string;
+  readonly decidedAt: string;
+  readonly outcome: "accepted" | "refused";
+  readonly code?: string;
+  readonly rule?: string;
+  readonly words: "redacted";
+  readonly withheldReason: "participant_required";
 }
 
 /** The inspector bounds both directions by the same number of journal positions. */
@@ -199,6 +211,68 @@ export class PostgreSqlObjectHistoryReader {
         };
       });
     });
+  }
+
+  /**
+   * What players tried in their own words while a window was written, newest first and one past `limit`
+   * when there is more. A refused attempt has no event, so time places it: from the first readable
+   * event at `from` until the one at `before`, open where either is undefined. Neighbouring windows
+   * share that bound. Only this timeline's own attempts are read, and never their words.
+   */
+  async attempts(
+    authorization: RuntimeAuthorizationContext,
+    scope: PartitionScope & { readonly worldId: WorldId; readonly spaceId: SpaceId },
+    window: {
+      readonly from: bigint | undefined;
+      readonly before: bigint | undefined;
+      readonly limit: number;
+    },
+  ): Promise<readonly JournalAttempt[]> {
+    const { rows } = await withClientTransaction(this.client, { authorization }, () =>
+      this.client.query(
+        `WITH bound AS (
+           SELECT at.sequence, (SELECT event.recorded_at FROM clockgrove.journal_events AS event
+              WHERE event.tenant_id = $1 AND event.timeline_id = $3 AND event.partition_id = $4
+                AND event.partition_sequence >= at.sequence
+              ORDER BY event.partition_sequence LIMIT 1) AS recorded_at
+             FROM (VALUES ($6::bigint), ($7::bigint)) AS at(sequence))
+         SELECT decision.command_id AS "commandId", decision.outcome, decision.reason_code AS reason,
+                to_char(decision.decided_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "decidedAt",
+                receipt.result#>>'{projectionDelta,refusal,code}' AS code,
+                receipt.result#>>'{projectionDelta,refusal,rule}' AS rule
+           FROM clockgrove.authority_decisions AS decision
+           JOIN clockgrove.command_receipts AS receipt USING (tenant_id, command_id)
+          WHERE decision.tenant_id = $1 AND decision.world_id = $2 AND decision.timeline_id = $3
+            AND receipt.routed_space_id = $5 AND decision.inputs ? 'referee'
+            AND ($6::bigint IS NULL OR decision.decided_at >=
+              coalesce((SELECT recorded_at FROM bound WHERE sequence = $6 LIMIT 1), 'infinity'))
+            AND ($7::bigint IS NULL OR decision.decided_at <
+              coalesce((SELECT recorded_at FROM bound WHERE sequence = $7 LIMIT 1), 'infinity'))
+          ORDER BY decision.decided_at DESC, decision.command_id DESC LIMIT $8`,
+        [
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          scope.partitionId,
+          scope.spaceId,
+          window.from ?? null,
+          window.before ?? null,
+          window.limit + 1,
+        ],
+      ),
+    );
+    return (
+      rows as (Record<"commandId" | "outcome" | "decidedAt", string> &
+        Record<"reason" | "code" | "rule", string | null>)[]
+    ).map((row) => ({
+      commandId: row.commandId,
+      decidedAt: row.decidedAt,
+      outcome: row.outcome === "allow" ? ("accepted" as const) : ("refused" as const),
+      ...(row.outcome !== "allow" && { code: row.code ?? row.reason ?? "refused" }),
+      ...(row.rule !== null && { rule: row.rule }),
+      words: "redacted",
+      withheldReason: "participant_required",
+    }));
   }
 
   /** Distinguish an unread cause from a hidden or already consumed one under this place's ceiling. */

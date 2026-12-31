@@ -34,6 +34,7 @@ import worker, {
   expireKeptWorlds,
   guestCitations,
   guestGazette,
+  guestIssuer,
   guestMcpCharge,
   injectRuntimeComposition,
   newsKeys,
@@ -48,10 +49,11 @@ import worker, {
   signalNews,
   sweepDeletedMedia,
   syncWithdrawals,
+  verifyCaller,
 } from "../src/cloudflare-entry.js";
 import { clientOrigins, withCors } from "../src/cors.js";
 import { type CostTotals, mergeCostTotals } from "../src/cost-totals.js";
-import { handleGuestMcpRequest } from "../src/guest-mcp.js";
+import { handleGuestMcpRequest, PROGRAM_HEADER } from "../src/guest-mcp.js";
 import { withHyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
 import {
   handleLocalClockAdvance,
@@ -62,10 +64,12 @@ import {
 } from "../src/local-clock.js";
 import { enableLocalModelLog } from "../src/local-model-log.js";
 import type { ModelCostResult } from "../src/model-costs.js";
+import { admitRequest } from "../src/request-admission.js";
 import { researchArtifactStore } from "../src/research.js";
 import { RunNotFoundError } from "../src/runs.js";
 import { decisionWords, installLocalReferee } from "../src/visitor-referee.js";
 import { isWorldMcpRoute } from "../src/world-mcp-endpoint.js";
+import { LAUNCHER_HEADER } from "./launcher.js";
 import { mcpFixtureNetwork, mcpFixtureOAuthClient } from "./mcp-fixture.js";
 
 export * from "../src/cloudflare-entry.js";
@@ -235,6 +239,7 @@ if (workerEnv.LOCAL_REFEREE_SCRIPT) {
 type LocalEnvironment = RuntimeEnvironment & {
   readonly LOCAL_PLACE_RECOVERY?: string;
   readonly LOCAL_TOWN_WORLD_ID: string;
+  readonly LOCAL_LAUNCHER: string;
   readonly LOCAL_WALL_CLOCK: { fetch(request: Request): Promise<Response> };
   readonly LOCAL_ORIGIN: { fetch(url: string): Promise<Response> };
   readonly PRIVATE_LEDGER_ACCESS?: { fetch(request: Request): Promise<Response> };
@@ -403,8 +408,6 @@ export class McpOperatorDO extends ProductionMcpOperatorDO {
 const ledgerReads = new Set([
   "/v1/runtime/journal",
   "/v1/runtime/causal-chain",
-  "/v1/runtime/why",
-  "/v1/runtime/flashback",
   "/v1/runtime/why/counterfactual",
   "/v1/runtime/runs/inspect",
   "/v1/runtime/runs/search",
@@ -467,6 +470,9 @@ export default {
   },
   fetch: withGuestCitations(async (request: Request, env: LocalEnvironment): Promise<Response> => {
     const { pathname, searchParams } = new URL(request.url);
+    // Work inside an exchange already admitted here is not charged again, as on a hosted world.
+    const { REQUEST_LIMIT: _limit, ...admitted } = env;
+    if (request.headers.get(LAUNCHER_HEADER) === env.LOCAL_LAUNCHER) env = admitted;
     const spend = pathname === "/v1/runtime/spend" ? env.LOCAL_SPEND : undefined;
     const games = env.LIVING_GUESTS
       ? {
@@ -507,8 +513,12 @@ export default {
           : Promise.resolve(new Response(null, { status: 405 })),
       );
     if (games && /^\/v1\/private-games(?:\/|$)/u.test(pathname)) {
-      const response = await withCors(request, clientOrigins(env.CLIENT_ORIGINS), () =>
-        games.fetch(request),
+      const response = await withCors(
+        request,
+        clientOrigins(env.CLIENT_ORIGINS),
+        async () =>
+          (await admitRequest(request, env, verifyCaller(env, guestIssuer(env)))) ??
+          games.fetch(request),
       );
       if (response.headers.has("access-control-allow-headers"))
         response.headers.append("access-control-allow-headers", "clockgrove-call");
@@ -555,14 +565,22 @@ export default {
         const played =
           env.LOCAL_RECORD && request.method === "POST" ? await request.clone().text() : undefined;
         const answer = await withCors(request, origins, async () => {
-          const runtimeEnv = { ...env, RUNTIME_ORIGIN: origin };
+          const refused = await admitRequest(
+            request,
+            env,
+            verifyCaller(env),
+            undefined,
+            request.headers.get(PROGRAM_HEADER),
+          );
+          if (refused) return refused;
+          const runtimeEnv = { ...admitted, RUNTIME_ORIGIN: origin };
           const guest = await handleGuestMcpRequest(request, {
             ...(games && {
               games: (inner: Request) => games.fetch(inner),
               runtime: (inner: Request) => worker.fetch(inner, runtimeEnv),
               retrySecret: env.RUNTIME_SIGNING_SECRET,
               newsKeys: newsKeys(env),
-              charge: guestMcpCharge(runtimeEnv),
+              charge: guestMcpCharge({ ...env, RUNTIME_ORIGIN: origin }),
               gazette: guestGazette(runtimeEnv),
               citations: guestCitations(runtimeEnv),
             }),
@@ -581,7 +599,7 @@ export default {
             });
           return answer;
         }
-        request = owner;
+        return worker.fetch(owner, { ...admitted, RUNTIME_ORIGIN: origin });
       }
       return worker.fetch(request, { ...env, RUNTIME_ORIGIN: origin });
     }

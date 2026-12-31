@@ -69,7 +69,9 @@ function upgradeBefore(after: readonly string[]) {
 
 /** The state as the release before held it: nothing in it says what visitors did. */
 function forgetVisitors({ visitors: _, ...state }: WorldState): WorldState {
-  const entities = state.entities.map(({ heldBy: _held, burning: _lit, ...thing }) => thing);
+  const entities = state.entities.map(
+    ({ heldBy: _held, burning: _lit, light: _light, ...thing }) => thing,
+  );
   return { ...state, entities };
 }
 
@@ -120,9 +122,14 @@ it("gives a stored world the visitors its journal tells of", async () => {
     const before = forgetVisitors(state);
     const old = encodePartitionState({ state: before, schedules: [], randomState });
     expect(written.stateHash).toBe(worldStateHash(state));
-    // The release that first stored visitors predates the movement counter and map observations.
+    // The release that first stored visitors predates the movement counter, map observations and
+    // what a lit source gives off.
     const kept = encodePartitionState({
-      state: { ...state, visitors: state.visitors!.map(({ moves, places, ...body }) => body) },
+      state: {
+        ...state,
+        visitors: state.visitors!.map(({ moves, places, ...body }) => body),
+        entities: state.entities.map(({ light: _light, ...thing }) => thing),
+      },
       schedules: [],
       randomState,
     });

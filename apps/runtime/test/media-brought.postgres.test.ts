@@ -84,6 +84,11 @@ it("brings a passed photo into its player's hands as a thing they carry, hide, p
     const connect: Parameters<typeof passFile>[1] = (run) => withClient(fixture.environment, run);
     const photoFile = Buffer.from(pictureBytes);
     const soundFile = Buffer.from(recordingBytes);
+    // With no filter that asks a model, a photo needs six calls and a recording two. This leaves just that.
+    await sql(`INSERT INTO clockgrove.usage_budgets (tenant_id, world_id, timeline_id, space_id, scope,
+        category, quantity, period, max_quantity, principal_id)
+      VALUES ('${target.tenantId}', '${target.worldId}', '${target.timelineId}', '${route.spaceId}', 'world',
+        'model_call', 'calls', 'total', 6, 'reader')`);
     const photo = await passFile(
       uploads,
       connect,
@@ -93,6 +98,7 @@ it("brings a passed photo into its player's hands as a thing they carry, hide, p
       "words",
       photoFile,
     );
+    await sql("UPDATE clockgrove.usage_budgets SET max_quantity = 8");
     const sound = await passFile(
       uploads,
       connect,
@@ -102,6 +108,8 @@ it("brings a passed photo into its player's hands as a thing they carry, hide, p
       "file",
       soundFile,
     );
+    expect(uploads.intakes.map(({ policy }) => policy.limitCalls)).toEqual([6, 2]);
+    await sql("UPDATE clockgrove.usage_budgets SET max_quantity = 1000");
     expect(uploads.files.has(photo)).toBe(false);
     const keptRecording = uploads.files.get(sound)!.bytes;
     await submit("join");

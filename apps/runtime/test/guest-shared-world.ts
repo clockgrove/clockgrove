@@ -135,6 +135,7 @@ export async function startWorld(
     onRuntimeLog?: LocalWorldOptions["onRuntimeLog"];
     onGuestAction?: LocalWorldOptions["onGuestAction"];
     privateGameNow?: () => number;
+    requestsPerMinute?: number;
     modelsOff?: true;
     database?: LocalWorldOptions["database"];
     refereeScript?: LocalWorldOptions["refereeScript"];
@@ -266,6 +267,7 @@ export async function startWorld(
       ...(extra.database && { database: extra.database }),
       reuseSessions: true,
       port: 0,
+      requestsPerMinute: extra.requestsPerMinute,
       privateGameDirectory: state,
       ...(extra.onGuestAction && { onGuestAction: extra.onGuestAction }),
       ...(extra.privateGameNow && { privateGameNow: extra.privateGameNow }),

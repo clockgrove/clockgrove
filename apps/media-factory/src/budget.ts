@@ -4,9 +4,13 @@ import { ConfigError } from "./settings.js";
 
 // Reserve synchronously, including concurrent line checks. A lost answer never
 // releases its reservation for another call.
-export function budget(limit: unknown) {
+export function budget(limit: unknown, limitCalls: unknown = Number.MAX_SAFE_INTEGER) {
   if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 0)
     throw new ConfigError("limitMicrousd");
+  if (typeof limitCalls !== "number" || !Number.isSafeInteger(limitCalls) || limitCalls < 1)
+    throw new ConfigError("limitCalls");
+  let asked = 0;
+  const bill: GatewayBill = { calls: 0 };
   let charged = 0;
   let pending = 0;
   let unknown = false;
@@ -18,6 +22,13 @@ export function budget(limit: unknown) {
         throw item.stopped;
       }
       item.signal.throwIfAborted();
+      const calls = adapter.calls ?? 1;
+      if (calls > limitCalls - asked) {
+        item.stopped ??= new Refused("budget");
+        throw item.stopped;
+      }
+      asked += calls;
+      if (!adapter.billed) bill.calls += calls;
       charged += max;
       pending++;
       try {
@@ -33,6 +44,5 @@ export function budget(limit: unknown) {
         pending--;
       }
     });
-  const bill: GatewayBill = {};
   return { paid, bill, spent: () => (pending || unknown ? "unknown" : charged) };
 }

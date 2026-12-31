@@ -7,15 +7,17 @@ Only this route submits `visitor.answer`, journaled as `VisitorSpeech` with `spe
 `sources`. Anyone hearing either line perceives it and residents remember it.
 
 Membership authorizes the place. Both must share a room. Outside the membership room,
-the guest's journaled line naming the resident as witness admits their session.
+the player's journaled line naming the resident as witness admits their session, with an account or as a guest.
 
 The resident is told that anyone near can hear. An `x-correlation-id` not in the
 [generated form](personal-details.md#the-doors) is replaced.
 
 The turn holds `world.command` alone, under the pack's actor-command policy. The answer is
-`{version,said,reply,code?,act?,reason?,disclosure?}`:
+`{version,said,referral?,reply,code?,act?,reason?,disclosure?}`:
 
 - `reply` is `{actorId,text,sources?}`, or null with a `reason` when the resident did not hear or answer.
+- `referral` is `{text,resource}`, the world's [crisis referral](conversations.md#crisis-referral), when the words say
+  that the person means to harm themselves. Show both at once, whatever `reply` holds. Nobody near hears it.
 - `sources` is [how the resident knows](answer-grounding.md#how-a-speaker-knows) what it said, without the `record`.
 - When an operator [muted](context-assembly.md#operator-mute) the resident or the conversation, or
   [sanctioned](conversation-fibers.md#sanctions) the guest, no line is spoken for the resident: `reply` is null, with the refusal's `code` and a

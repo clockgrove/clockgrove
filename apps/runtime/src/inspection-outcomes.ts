@@ -1,12 +1,15 @@
 import type { RunWalk } from "@clockgrove/contracts";
 import { sha256Hex } from "@clockgrove/kernel";
 import type { PostgreSqlClient } from "@clockgrove/persistence";
+import { INSPECT_GRANT } from "./inspector.js";
 import type { JournalPage } from "./journal-inspector.js";
 import type { ModelCallPage } from "./model-calls.js";
 import type { OwnerWorldPage } from "./owner-worlds.js";
+import type { Route } from "./routes/group.js";
 import { readBoundedText } from "./routes/requests.js";
 
-const operations = new Set([
+/** Whose selectors and answers are read one by one below; any other keeps only its entry's ids. */
+const detailed = new Set([
   "private-worlds/inspect",
   "private-worlds/list",
   "private-worlds/roster",
@@ -22,6 +25,22 @@ const operations = new Set([
   "previews/point",
   "previews/fork-pair",
 ]);
+
+/** An owner's reads that the observe grant opens to others too. The inspect grant's need no list. */
+const observed = new Set(["why", "flashback", "view-trace", "residents/history"]);
+
+const scopeKeys = new Set(["scope", "tenantId", "worldId", "timelineId", "spaceId"]);
+
+function hashIds(input: unknown, page: Record<string, unknown>) {
+  for (const [key, value] of Object.entries(fields(input))) {
+    if (scopeKeys.has(key) || Array.isArray(value)) continue;
+    if (typeof value === "string") {
+      if (key.endsWith("Id") || key === "path") page[key + "Hash"] = digest(value);
+    } else if (typeof value === "number") {
+      if (key === "draftIndex" || key === "turn") page[key] = value;
+    } else hashIds(value, page);
+  }
+}
 
 interface Disclosure {
   callId: string;
@@ -48,9 +67,13 @@ export class InspectionOutcome {
   private rerunCall?: string;
   copyId?: string;
 
-  static forRoute(path: string) {
+  static forRoute({ path, right }: Pick<Route, "path" | "right">) {
     const operation = path.slice("/v1/runtime/".length);
-    return operations.has(operation) ? new InspectionOutcome(operation) : undefined;
+    return detailed.has(operation) ||
+      observed.has(operation) ||
+      ("grant" in right && right.grant === INSPECT_GRANT)
+      ? new InspectionOutcome(operation)
+      : undefined;
   }
 
   private constructor(private readonly operation: string) {}
@@ -65,6 +88,10 @@ export class InspectionOutcome {
     const data = fields(input);
     if (this.operation === "model-calls/rerun" && typeof data.callId === "string") {
       this.rerunCall = data.callId;
+    }
+    if (!detailed.has(this.operation)) {
+      hashIds(input, this.page);
+      return;
     }
     const { limit, cursor } = fields(data.merged ?? data);
     const { fromMs, toMs, groupBy, feature, eventAfter, beforeSequence, replayTo } = data;
@@ -162,6 +189,11 @@ export class InspectionOutcome {
                 });
               });
           }
+        break;
+      }
+      case "residents/history": {
+        const { archives } = fields(result);
+        this.conversation = Array.isArray(archives) && archives.length > 0;
         break;
       }
       case "runs/inspect":

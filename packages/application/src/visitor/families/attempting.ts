@@ -323,6 +323,8 @@ export interface RefereeEvidence {
   readonly interpreted?: VisitorOffer["act"];
   readonly modelStatus: "picked" | "off" | "budget" | "unavailable" | "invalid" | "not-asked";
   readonly refusal?: { readonly code: string; readonly reason?: string };
+  /** The exact admission answer that withheld the call. Never the player's to read. */
+  readonly cause?: string;
   /** No model receipt exists when dispatch itself was refused. */
   readonly receipt?: Receipt;
   /** The call that found what the act takes from the player's words, when it takes any. */
@@ -747,7 +749,8 @@ export type RefereeAnswer =
   | {
       readonly ok: false;
       readonly pickedOffer?: number;
-      readonly code?: "referee-off" | "referee-budget" | "referee-unavailable";
+      readonly code?: "referee-off" | "referee-budget" | "referee-paused" | "referee-unavailable";
+      readonly cause?: string;
       readonly reason: string;
     }
   | { readonly ok: true; readonly reply: Parameters<typeof settleVisitorReferee>[2] };
@@ -1014,13 +1017,16 @@ export const attemptingFamily: VisitorFamily<"attempting"> = {
           : decision.prepared.request.menu?.acts[answer.pickedOffer];
       return {
         ...refused({ code: answer.code ?? "unavailable", reason: answer.reason }),
-        referee: picked
-          ? {
-              modelStatus: "unavailable",
-              chosen: picked.act,
-              ...(!takesApart(picked) && { action }),
-            }
-          : undecided(),
+        referee: {
+          ...(picked
+            ? {
+                modelStatus: "unavailable" as const,
+                chosen: picked.act,
+                ...(!takesApart(picked) && { action }),
+              }
+            : undecided()),
+          ...(answer.cause && { cause: answer.cause }),
+        },
         visitorDenial: answer.code ?? "unavailable",
       };
     }

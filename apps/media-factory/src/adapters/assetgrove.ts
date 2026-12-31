@@ -33,6 +33,8 @@ export interface AssetgroveRoute {
 }
 
 export interface GatewayBill {
+  /** Provider calls submitted, refused ones too. */
+  calls: number;
   providerRefusal?: MediaProviderRefusal;
 }
 
@@ -101,6 +103,7 @@ export function assetgroveMaker(config: AssetgroveMakerConfig): Maker {
         refused = true;
         throw new Error("Gateway unavailable for this command");
       }
+      if (bill) bill.calls++;
     }
     function observe({ status }: Response) {
       const reason =

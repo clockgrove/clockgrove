@@ -2,14 +2,20 @@
 // test-seconds: 0.1
 // test-claim: A remote power cut changes deck sight, pursuit and sound together while unconditional cave rooms keep their own light.
 
-import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import type { CommandId, ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
+import type { WorldState } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import {
   audibleStandingSounds,
   emptyVisitorSenses,
+  LiveWorld,
   livingLook,
   lookAsVisitor,
+  lookAsVisitorOnLiveWorld,
   pursuitSignals,
+  rowedTables,
+  standingSoundChanges,
+  thingsOf,
   type VisitorMap,
   visitorDark,
 } from "../src/index.js";
@@ -125,5 +131,80 @@ it("unconditional cave darkness and outdoor daylight persist with and without a 
     expect(
       visitorDark(cave, room, state, { ...emptyVisitorSenses, burning: ["lantern" as ObjectId] }),
     ).toBe(false);
+  }
+});
+
+it("a room goes dark when a remote thing is ash, read from a world whose materials are rows", async () => {
+  const policy: VisitorMap = {
+    entrySpaceId: deck,
+    spaces: [
+      {
+        ...label(deck),
+        darkWhen: [{ thing: "generator", state: "gone" }],
+        exits: [{ name: "down", to: bay }],
+      },
+      { ...label(bay), exits: [] },
+    ],
+    entities: [label("generator")],
+    standingSounds: [
+      {
+        id: "alarm",
+        spaceId: deck,
+        radius: 0,
+        silentWhenLit: true,
+        description: "Beeps.",
+        stopped: "Quiet.",
+        returned: "Beeps again.",
+      },
+    ],
+  };
+  const {
+    partition: { state },
+  } = await spatialFixture([mover("generator", [0n, 0n], { spaceId: bay })]);
+  const personas = { personaId, roles: [], presentPersonas: [personaId] };
+  const read = (ash: boolean, materials: number) => {
+    const ids = ["generator", ...Array.from({ length: materials - 1 }, (_, n) => `plank-${n}`)];
+    const elements: WorldState["elements"] = {
+      integratedAt: state.simulationTime,
+      intervalMs: 60_000n,
+      fire: true,
+      covered: [],
+      water: [],
+      spilled: [],
+      fuels: ids.map((id) => ({ id, sealed: [], declared: false, unburnable: false })),
+      things: Object.fromEntries(
+        ids.map((id) => [
+          id,
+          ash && id === "generator"
+            ? { wetness: "dry", heat: "charred", ash: true }
+            : { wetness: "dry", heat: "cold" },
+        ]),
+      ),
+    };
+    const now = { ...state, elements };
+    const live = LiveWorld.from(now);
+    const view = lookAsVisitorOnLiveWorld(policy, deck, live, undefined, {
+      ...personas,
+      senses: emptyVisitorSenses,
+    });
+    return [
+      rowedTables(now).includes("reading"),
+      view.ok && view.exits.map((exit) => exit.name),
+      standingSoundChanges(
+        policy,
+        "act" as CommandId,
+        new Map([[personaId, deck]]),
+        new Set(),
+        new Set(),
+        { before: state, after: thingsOf(live.version()) },
+      ).map(({ text }) => text),
+    ];
+  };
+  for (const [materials, rowed] of [
+    [1, false],
+    [40, true],
+  ] as const) {
+    expect(read(false, materials)).toEqual([rowed, ["down"], []]);
+    expect(read(true, materials)).toEqual([rowed, [], ["Beeps again."]]);
   }
 });

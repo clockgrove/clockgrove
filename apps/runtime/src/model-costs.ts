@@ -83,7 +83,7 @@ export async function queryModelCosts(
       `${modelCallsSql("detail")}
      SELECT CASE WHEN $7 THEN to_char(recorded_at AT TIME ZONE 'UTC','YYYY-MM-DD') ELSE '' END AS day,
        actor_id AS "actorId",feature,reported,
-       count(*)::text AS calls,count(*) FILTER (WHERE cost IS NULL)::text AS "unknownCalls",
+       sum(made)::text AS calls,coalesce(sum(made) FILTER (WHERE cost IS NULL),0)::text AS "unknownCalls",
        coalesce(sum(cost),0)::text AS "knownCostMicrousd",
        coalesce(sum(input),0)::text AS "inputTokens",coalesce(sum(output),0)::text AS "outputTokens",
        coalesce(sum(cached),0)::text AS "cachedInputTokens",coalesce(sum(written),0)::text AS "cacheWriteInputTokens",
@@ -122,7 +122,8 @@ export function modelCallsSql(view: "page" | "detail") {
          ${excludeReruns}
      ), calls AS (
        SELECT actor_id, recorded_at, evidence->>'feature' AS feature,
-         (evidence->>'costMicrousd')::numeric AS cost, tokens.*
+         (evidence->>'costMicrousd')::numeric AS cost, tokens.*,
+         coalesce((evidence->>'calls')::int,1) AS made
        FROM settled CROSS JOIN LATERAL (
          SELECT sum((a->>'inputTokens')::numeric) AS input,sum((a->>'outputTokens')::numeric) AS output,
            sum((a->>'cachedInputTokens')::numeric) AS cached,sum((a->>'cacheWriteInputTokens')::numeric) AS written,
@@ -131,7 +132,7 @@ export function modelCallsSql(view: "page" | "detail") {
        ) tokens
        UNION ALL
        SELECT r.actor_id,s.ended_at,'talk',s.cost_microusd,s.input_tokens,s.output_tokens,
-         s.cached_input_tokens,s.cache_write_input_tokens,s.reasoning_tokens
+         s.cached_input_tokens,s.cache_write_input_tokens,s.reasoning_tokens,1
        FROM clockgrove.run_steps s JOIN clockgrove.agent_runs r USING (tenant_id,run_id)
        WHERE r.tenant_id=$1 AND r.world_id=${world} AND r.timeline_id=${timeline} ${spaces}
          AND s.kind='model_attempt' AND s.ended_at IS NOT NULL AND s.model_calls>0
@@ -145,7 +146,7 @@ export function modelCallsSql(view: "page" | "detail") {
        UNION ALL
        SELECT true, NULL, r.recorded_at, item->>'feature',
          round((item->>'costUsd')::numeric * 1000000),
-         (item->>'inputTokens')::numeric, (item->>'outputTokens')::numeric, NULL, NULL, NULL
+         (item->>'inputTokens')::numeric, (item->>'outputTokens')::numeric, NULL, NULL, NULL, 1
        FROM clockgrove.living_reports r CROSS JOIN LATERAL jsonb_array_elements(r.receipt->'modelCalls') item
        WHERE r.tenant_id=$1 AND r.world_id=${world} AND r.timeline_id=${timeline} ${spaces}
      )`;

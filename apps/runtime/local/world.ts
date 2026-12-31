@@ -59,6 +59,7 @@ import {
   principalRows,
   TEST_OWNER_PRINCIPAL,
 } from "./hosted-fixture.js";
+import { LAUNCHER_HEADER } from "./launcher.js";
 import { openLocalSave } from "./local-save.js";
 import { mcpFixtureEndpoints } from "./mcp-fixture.js";
 import { localCheck, localMedia } from "./media.js";
@@ -182,6 +183,11 @@ export interface LocalWorldOptions {
   readonly safetyRules?: readonly string[] | undefined;
   /** The local owner opts in at startup, outside the pack and the participant API. */
   readonly grantPlayerMoveObject?: boolean | undefined;
+  /**
+   * Requests each caller may make a minute, as a hosted world's `budgets.requestsPerMinute`. The
+   * default is a new world's 60, raised for this repository's own tests and playtests.
+   */
+  readonly requestsPerMinute?: number | undefined;
   /** How long the world and its credentials last. */
   readonly sessionMs: number;
   /**
@@ -798,6 +804,7 @@ export async function runLocalWorld(
                   target,
                   settings.paid?.allowanceMicrousd ?? 0,
                   soundCache,
+                  { scope: target, usageSecret: () => usageSecret },
                 ),
               retain(job) {
                 settling.add(job);
@@ -881,6 +888,7 @@ export async function runLocalWorld(
             provided?.mode === "resume" ? fixtureKeys.get(provided.fixture) : undefined;
           const artifactKey =
             save?.artifact ?? resumed?.artifact ?? randomBytes(32).toString("base64url");
+          const usageSecret = save?.webhook ?? randomBytes(32).toString("hex");
           const signing = save?.signing ?? resumed?.signing ?? randomBytes(32).toString("hex");
           if (provided) fixtureKeys.set(provided.fixture, { artifact: artifactKey, signing });
           const keyring = JSON.stringify({
@@ -892,6 +900,10 @@ export async function runLocalWorld(
             id: artifact.packId,
             version: artifact.version,
           });
+          const launcher = randomBytes(32).toString("hex");
+          const requestsPerMinute =
+            options.requestsPerMinute ??
+            (process.env.VITEST || process.env.CLOCKGROVE_PLAYTEST === "1" ? 10_000 : 60);
           const runtime = new Miniflare(
             convertV4MiniflareOptions({
               name: "clockgrove-world",
@@ -1027,6 +1039,12 @@ export async function runLocalWorld(
                   className: "ConsolidationWorkflow",
                 },
               },
+              ratelimits: {
+                REQUEST_LIMIT: {
+                  namespace_id: "1",
+                  simple: { limit: requestsPerMinute, period: 60 },
+                },
+              },
               hyperdrives: {
                 HYPERDRIVE: connection(fixture.environment, port, "clockgrove_runtime"),
               },
@@ -1102,9 +1120,10 @@ export async function runLocalWorld(
                 // signs scene joins, connection tickets and guest citations.
                 MCP_CREDENTIAL_KEY: save?.mcp ?? randomBytes(32).toString("base64url"),
                 RUNTIME_SIGNING_SECRET: signing,
-                USAGE_WEBHOOK_SECRET: save?.webhook ?? randomBytes(32).toString("hex"),
+                USAGE_WEBHOOK_SECRET: usageSecret,
                 ARTIFACT_KEYRING: keyring,
                 PROVIDER_ENVIRONMENT: "local",
+                LOCAL_LAUNCHER: launcher,
                 DURABLE_OBJECT_LOCATION_HINT: "wnam",
                 ...(divided && !provided?.manualReactions && { LOCAL_PLACE_RECOVERY: "on" }),
                 WORLD_REACTIONS_QUEUE_NAME: REACTIONS_QUEUE,
@@ -1171,7 +1190,12 @@ export async function runLocalWorld(
               );
               await runScenario(
                 scenario,
-                { origin, scope: worldScope, credentials },
+                {
+                  origin,
+                  scope: worldScope,
+                  credentials,
+                  headers: { [LAUNCHER_HEADER]: launcher },
+                },
                 stopping.signal,
               );
               // Stopped before the scenario's state was reached: no ready line.

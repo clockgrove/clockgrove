@@ -28,7 +28,11 @@ it("gives a stored world's open offers their deadlines", async () => {
         await sql(`SELECT jsonb_build_object('stored', ${storedState()}, 'documentHash', document_hash,
           'stateHash', state_hash, 'due', next_process_due_at) FROM clockgrove.partition_states`),
       );
-    const { state, randomState } = decodeStored((await read()).stored);
+    // The lamp's exposure to water would come due before any offer.
+    const {
+      state: { elements: _lamp, ...state },
+      randomState,
+    } = decodeStored((await read()).stored);
     const offer = (tradeId: string) => ({
       ...{ tradeId, personaId: "ada", toPersonaId: "ben", receiveObjectId: "hands" },
       give: { objectId: "logs", kind: "log", quantity: 1 },

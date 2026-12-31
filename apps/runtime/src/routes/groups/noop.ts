@@ -35,10 +35,12 @@ import { type GrantRight, type RouteGroup, type RouteServer, route } from "../gr
 import {
   assertContextScope,
   authenticationRefusal,
+  BodyTooLargeError,
   failure,
   jsonResponse,
   loggableIds,
   type RequestNote,
+  readBoundedJson,
   refusal,
 } from "../requests.js";
 
@@ -115,7 +117,7 @@ async function noOpCommand(
     const identified = await server.authenticator.identify(request.clone());
     let undecodable: unknown;
     try {
-      input = decodeNoOpRequest(await request.json());
+      input = decodeNoOpRequest(await readBoundedJson(request));
     } catch (error) {
       undecodable = error;
     }
@@ -189,6 +191,7 @@ async function noOpCommand(
       note.code = "authorization_refused";
       return jsonResponse(AUTHORIZATION_REFUSED_RESULT, 403);
     }
+    if (error instanceof BodyTooLargeError) return refusal(note, "request_too_large", 413);
     if (
       input === undefined &&
       (error instanceof ContractDecodeError ||

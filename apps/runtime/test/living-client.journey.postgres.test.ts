@@ -12,9 +12,11 @@ import { expect, it } from "vitest";
 import {
   type LivingAction,
   type LivingResult,
+  LivingTurnError,
   LivingWorldClient,
   livingActionChecker,
   livingRefusalCodes,
+  runLivingTurn,
 } from "../../../packages/client/src/index.js";
 import { caveFixture } from "../../../packages/simulator/test/cave-fixture.js";
 import { writePack } from "../../../packages/simulator/test/fixtures/winnability.js";
@@ -69,9 +71,14 @@ it("wins the singing stone together through the living client", async ({ onTestF
       expect(
         check({ kind: "stand", instruction: { kind: "work", type: "try", payload: {}, count: 0 } }),
       ).toMatchObject({ ok: false, field: "/instruction/count" });
+      expect(check({ kind: "injure", agree: ["no"] })).toMatchObject({
+        ok: false,
+        field: "/agree/0",
+      });
+      // Only a world with games lists an order.
       expect(
         check({ kind: "game-orders", gameId: "g", round: 1, orders: [{ type: "", payload: {} }] }),
-      ).toMatchObject({ ok: false, field: "/orders/0/type" });
+      ).toMatchObject({ ok: false, field: "/kind" });
       expect(check({ kind: "shove", characterId: "p", objectId: "rock" })).toMatchObject({
         ok: false,
         field: "/objectId",
@@ -128,6 +135,59 @@ it("wins the singing stone together through the living client", async ({ onTestF
       expect(
         await read(one.giveUp(fresh.token, fresh.world.worldId, give.confirmation)),
       ).toMatchObject({ status: "given-up" });
+
+      // The world acts but its answer is lost. The same turn sent again gets that first answer.
+      const solo = await read(one.start({ entry: "one" }));
+      let lose = true;
+      const lossy = new LivingWorldClient({
+        async callTool(request) {
+          const answer = await connection.callTool(request);
+          if (!lose || request.name !== "play_act") return answer;
+          lose = false;
+          throw new Error("connection lost");
+        },
+      });
+      const walk = {
+        ...{ token: solo.token, look: solo.look, words: "Go out.", key: "walk-1" },
+        ...{ app: "storyteller", version: "1", tool: "walk" },
+        decide: async (): Promise<LivingAction> => ({ kind: "go", exit: "mouth" }),
+        answer: async () => "You are outside.",
+      };
+      const failure = await runLivingTurn(lossy, walk).catch((error: unknown) => error);
+      if (!(failure instanceof LivingTurnError)) throw new Error("Expected a lost answer");
+      expect(failure).toMatchObject({ message: "connection lost", key: "walk-1" });
+      const again = await runLivingTurn(lossy, {
+        ...walk,
+        repeat: failure.repeat,
+        decide: () => Promise.reject(new Error("decided again")),
+      });
+      expect(again).toMatchObject({
+        reportId: failure.reportId,
+        key: "walk-1",
+        answer: "You are outside.",
+        result: { ok: true, value: { look: { place: { id: "cave.mouth" } } } },
+      });
+      expect((await read(one.recap(solo.token))).acts).toMatchObject([
+        { kind: "go", operands: { exit: "mouth" }, outcome: { status: "committed" } },
+      ]);
+      const seen = await read(one.viewState(solo.token));
+      expect(seen.look?.place.id).toBe("cave.mouth");
+      const way = seen.may?.act.find((choice) => choice.kind === "go" && choice.exit === "hut");
+      if (!way) throw new Error("Expected the way back");
+      expect((await read(one.viewAct(solo.token, { action: way }))).look?.place.id).toBe(
+        "cave.hut",
+      );
+      const items = await read(one.viewPerceptions(solo.token, { after: 0 }));
+      expect(items.next).toBeGreaterThan(0);
+      // The world itself refuses a confirmation it never gave.
+      const attempt = await read(one.act(solo.token, { words: "Hum loudly.", confirm: "none" }));
+      expect(attempt.outcome).toMatchObject({ status: "refused", code: "invalid-input" });
+      expect(await read(one.news(solo.token))).toMatchObject({ on: false, handle: null, used: 0 });
+      expect(await read(one.news(solo.token, { limit: 3 }))).toMatchObject({ on: false, limit: 3 });
+      const paper = await one.gazette(1);
+      expect(paper).toMatchObject({ ok: false, code: "no_day_length" });
+      expect(paper).not.toHaveProperty("unknownCode");
+      expect(await read(one.games(solo.token))).toMatchObject({ invitations: [], over: null });
 
       const ada = await read(one.start());
       expect((await read(one.hint(ada.token))).hint?.text).toBe("Take another look around.");

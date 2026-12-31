@@ -292,7 +292,7 @@ export async function run(
   )
     throw new ConfigError("format");
   const free = job === "draw" || (job === "sound" && body.making === undefined);
-  const account = budget(free ? 0 : body.limitMicrousd);
+  const account = budget(free ? 0 : body.limitMicrousd, body.limitCalls);
   const read = async (name: string) => {
     const value = (body.files as Header | undefined)?.[name];
     if (typeof value !== "string") throw new ConfigError("files");
@@ -300,7 +300,8 @@ export async function run(
   };
   if (job === "check") {
     const { check } = await import("./check.js");
-    return { ...(await check(body, file, account.paid)), spentMicrousd: account.spent() };
+    const result = await check(body, file, account.paid);
+    return { ...result, ...account.bill, spentMicrousd: account.spent() };
   }
   const look = body.look === undefined ? undefined : await parseLook(body.look, read);
   if (job === "draw") return picture(body, look, undefined, ready);

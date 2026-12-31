@@ -48,6 +48,9 @@ Call `WorldClient.forkAt(credential, request, signal)` with the live browser sco
 `/v1/runtime/previews/fork` and returns just the new browser scope. An act awaiting rules becomes available once its rule pass settles. The copy
 keeps the original physical heads and perceptions with the settled rule carry.
 
+`WorldClient.copyPoint` finds the position of an act: it posts the live scope, `version: 1` and
+the act's `commandId` to `/v1/runtime/previews/point`, which returns `journalPosition`.
+
 An owner can add `"journalPosition": "123"` to a single fork. Use the positive decimal
 position of a visible event on live. The whole transaction is included across places.
 The town owner or private world's starter uses their live command or author membership

@@ -540,7 +540,7 @@ CREATE INDEX feature_model_calls_command ON clockgrove.feature_model_calls (tena
     WHERE command_id IS NOT NULL;
 
 CREATE INDEX feature_model_calls_moderation_session ON clockgrove.feature_model_calls (tenant_id, session_id)
-    WHERE evidence->>'feature'='moderation-shadow';
+    WHERE evidence->>'feature' IN ('moderation-shadow', 'crisis-referral');
 
 -- Gateway accounting commits independently of the judgement and can finish after deletion.
 CREATE FUNCTION clockgrove.check_moderation_call_session() RETURNS trigger
@@ -558,10 +558,10 @@ END $$;
 
 REVOKE ALL ON FUNCTION clockgrove.check_moderation_call_session() FROM PUBLIC;
 CREATE TRIGGER feature_model_calls_moderation_session_check AFTER INSERT ON clockgrove.feature_model_calls
-    FOR EACH ROW WHEN (NEW.evidence->>'feature'='moderation-shadow')
+    FOR EACH ROW WHEN (NEW.evidence->>'feature' IN ('moderation-shadow', 'crisis-referral'))
     EXECUTE FUNCTION clockgrove.check_moderation_call_session();
 CREATE TRIGGER feature_model_calls_no_delete BEFORE DELETE ON clockgrove.feature_model_calls
-    FOR EACH ROW WHEN (OLD.evidence->>'feature' IS DISTINCT FROM 'moderation-shadow'
+    FOR EACH ROW WHEN ((OLD.evidence->>'feature' IN ('moderation-shadow', 'crisis-referral')) IS NOT TRUE
                        OR current_setting('clockgrove.moderation_retention', true) IS DISTINCT FROM 'purge')
     EXECUTE FUNCTION clockgrove.reject_journal_mutation();
 CREATE TRIGGER feature_model_calls_immutable BEFORE UPDATE OR TRUNCATE

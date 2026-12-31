@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
   InspectorRateLimitedError,
   type RuntimeAuthorizationContext,
@@ -73,11 +74,19 @@ export type InspectorAccess = {
     }
 );
 
+/** Holds for the reads of a subscription's check, which spend an allowance of their own. */
+export const inspectorEventCheck = new AsyncLocalStorage<true>();
+
+async function chargeAllowance(client: PostgreSqlClient) {
+  if (inspectorEventCheck.getStore())
+    await client.query("SELECT set_config('app.inspector_event_check', 'on', true)");
+}
+
 /**
  * Appends the audit row through `record_inspector_access` (migrations 0022, 0031, 0033) in its own
  * transaction, so a denial or a failed read is still recorded. The runtime role cannot read the
- * table. Both calls enforce the per-principal rate limit (migration 0028), shared by every subject,
- * with `InspectorRateLimitedError`.
+ * table. Both calls enforce the per-principal rate limit (migration 0028), shared by every subject
+ * but counted apart for subscription checks, with `InspectorRateLimitedError`.
  */
 export class PostgreSqlInspectorAudit {
   constructor(private readonly client: PostgreSqlClient) {}
@@ -85,6 +94,7 @@ export class PostgreSqlInspectorAudit {
   /** Refuses a tenant member over the limit before anything is read. */
   async admit(authorization: RuntimeAuthorizationContext): Promise<void> {
     const admitted = await withClientTransaction(this.client, { authorization }, async () => {
+      await chargeAllowance(this.client);
       const result = await this.client.query(
         "SELECT clockgrove.inspector_access_admitted() AS admitted",
       );
@@ -96,6 +106,7 @@ export class PostgreSqlInspectorAudit {
   async record(authorization: RuntimeAuthorizationContext, access: InspectorAccess): Promise<void> {
     try {
       await withClientTransaction(this.client, { authorization }, async () => {
+        await chargeAllowance(this.client);
         await this.client.query(
           "SELECT clockgrove.record_inspector_access($1, $2, $3, $4, $5, $6, $7, $8)",
           [

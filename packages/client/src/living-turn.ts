@@ -11,12 +11,41 @@ type TurnResult = Awaited<ReturnType<LivingWorldClient["act"]>>;
 type Visible = LivingResult<Omit<Extract<TurnResult, { ok: true }>["value"], "token">>;
 type Context = { words: string; call: Call };
 
+/** What a failed turn sent. Pass it back whole, as a new decision could choose another act. */
+export interface LivingTurnRepeat {
+  key: string;
+  action: LivingAction;
+  report: LivingReport & { words: string };
+}
+
+/**
+ * The act was sent, but its answer was lost or could not be told. Run the turn again with `repeat`:
+ * the world acts at most once and gives its first answer.
+ */
+export class LivingTurnError extends Error {
+  readonly key: string;
+  readonly reportId: string;
+  constructor(
+    cause: unknown,
+    readonly repeat: LivingTurnRepeat,
+  ) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.name = "LivingTurnError";
+    this.key = repeat.key;
+    this.reportId = repeat.report.reportId;
+  }
+}
+
 export interface LivingTurn extends Pick<LivingReport, "app" | "version" | "tool"> {
   token: string;
   words: string;
   look: ReturnType<typeof livingAnswers.play_look>["look"];
   traceparent?: string;
   now?: () => number;
+  /** Names this act, so repeating it is safe. One is made when left out. */
+  key?: string;
+  /** From a `LivingTurnError`: sends the same act again without deciding anew. */
+  repeat?: LivingTurnRepeat;
   decide(context: Context & { look: LivingTurn["look"] }): Promise<LivingAction | null>;
   answer(context: Context & { result: Visible | null }): Promise<string>;
 }
@@ -74,7 +103,7 @@ function calls(now: () => number) {
 export async function runLivingTurn(
   play: LivingWorldClient,
   turn: LivingTurn,
-): Promise<{ reportId: string; result: TurnResult | null; answer: string }> {
+): Promise<{ reportId: string; key: string; result: TurnResult | null; answer: string }> {
   const {
     token,
     words,
@@ -85,10 +114,12 @@ export async function runLivingTurn(
     decide,
     answer: respond,
     traceparent,
+    repeat,
+    key = repeat?.key ?? crypto.randomUUID(),
     now = () => performance.now(),
   } = turn;
   const start = now();
-  const reportId = crypto.randomUUID();
+  const reportId = repeat?.report.reportId ?? crypto.randomUUID();
   const options = traceparent === undefined ? {} : { traceparent };
   const decision = calls(now);
   const report = async () => ({
@@ -101,7 +132,7 @@ export async function runLivingTurn(
   });
   let action: LivingAction | null;
   try {
-    action = await decide({ words, look, call: decision.call });
+    action = repeat?.action ?? (await decide({ words, look, call: decision.call }));
   } catch (error) {
     const receipt = await report();
     await play
@@ -109,11 +140,18 @@ export async function runLivingTurn(
       .catch(() => undefined);
     throw error;
   }
+  const sent = repeat?.report ?? (await report());
+  const failed = (error: unknown) =>
+    action === null ? error : new LivingTurnError(error, { key, action, report: sent });
   let result: TurnResult | null = null;
   if (action === null) {
-    await play.notUnderstood(token, await report(), options);
+    await play.notUnderstood(token, sent, options);
   } else {
-    result = await play.act(token, { action, report: await report(), ...options });
+    try {
+      result = await play.act(token, { action, key, report: sent, ...options });
+    } catch (error) {
+      throw failed(error);
+    }
   }
   const response = calls(now);
   let answer: string | undefined;
@@ -124,7 +162,9 @@ export async function runLivingTurn(
       visible = { ok: true, value };
     }
     answer = await respond({ words, result: visible, call: response.call });
-    return { reportId, result, answer };
+    return { reportId, key, result, answer };
+  } catch (error) {
+    throw failed(error);
   } finally {
     // A reporting outage must not turn a committed act into a retry.
     await play

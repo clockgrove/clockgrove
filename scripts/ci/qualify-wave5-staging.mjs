@@ -14,7 +14,7 @@ async function local(phase, probe) {
   const ready = Promise.withResolvers();
   const stop = Promise.withResolvers();
   const running = runLocalWorld(
-    { pack: fixture, port: 0, sessionMs: 5 * 60_000 },
+    { pack: fixture, port: 0, requestsPerMinute: 10_000, sessionMs: 5 * 60_000 },
     ready.resolve,
     stop.promise,
   );

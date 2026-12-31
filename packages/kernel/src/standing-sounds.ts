@@ -2,7 +2,7 @@
 
 import type { CommandId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
-import type { ThingLookup } from "./live-world/world-rows.js";
+import { readingOf, type ThingLookup } from "./live-world/world-rows.js";
 import { ambientDark, lightTargets } from "./visitor/light.js";
 import type { VisitorMap } from "./visitor/map.js";
 import { openRooms, type Rooms, routes } from "./visitor/routes.js";
@@ -49,7 +49,7 @@ function source(
       : things?.entities.find((item) => item.objectId === entityId);
   if (entity?.lifecycle && entity.lifecycle.status !== "active") return undefined;
   if (entity?.useCondition?.broken || entity?.useCondition?.consumed) return undefined;
-  if (living && (things?.elements?.things[entityId]?.ash || entity?.resource?.quantity === 0))
+  if (living && (readingOf(things, entityId)?.ash || entity?.resource?.quantity === 0))
     return undefined;
   return entity?.spaceId;
 }

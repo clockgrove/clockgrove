@@ -5,6 +5,8 @@ import {
   type LivingInputs,
   type LivingReport,
   livingAnswers,
+  livingClip,
+  livingContent,
   livingInvitation,
   livingRefusal,
   livingStart,
@@ -28,7 +30,12 @@ export interface LivingConnection {
 
 /** Domain refusals are data. Transport failures and malformed answers reject the call. */
 export type LivingResult<T> = { readonly traceId?: string } & (
-  | { ok: true; value: T }
+  | {
+      ok: true;
+      value: T;
+      /** The pictures, sound and longer words this answer came with, for this player alone. */
+      content?: ReturnType<typeof livingContent>;
+    }
   | {
       ok: false;
       code: string;
@@ -41,11 +48,22 @@ export type LivingResult<T> = { readonly traceId?: string } & (
 type Reporting = TraceOptions & { report?: LivingReport };
 type Options<K extends keyof LivingInputs> = Omit<LivingInputs[K], "token"> & Reporting;
 type Act = Options<"play_act">;
-type ActOptions = Pick<Act, "key" | "ticket"> &
+type ActOptions = Pick<Act, "key" | "ticket" | "turnMedia" | "presents"> &
   (
     | { action: NonNullable<Act["action"]>; words?: never; retry?: never }
-    | (Pick<Act, "toolId" | "targetId"> & { words: string; action?: never; retry?: never })
+    | (Pick<Act, "toolId" | "targetId" | "confirm"> & {
+        words: string;
+        action?: never;
+        retry?: never;
+      })
     | { retry: string; action?: never; words?: never }
+  );
+type Look = Options<"play_look">;
+type HearOptions = Pick<LivingInputs["play_hear"], "presents"> &
+  Reporting &
+  (
+    | { sessionId: string; sequence: number; source: number }
+    | { gameId: string; personId: string; from: number; until: number }
   );
 
 function refusal(content: unknown): LivingResult<never> {
@@ -106,9 +124,9 @@ function receipt(value: unknown, path: string) {
 export class LivingWorldClient {
   constructor(private readonly connection: LivingConnection) {}
 
-  /** Raw MCP answer for any living tool, including shared and app-only tools. */
+  /** Raw MCP answer for any living tool, including shared tools without a typed method. */
   callTool(
-    name: `play_${string}` | `shared_${string}`,
+    name: `play_${string}` | `shared_${string}` | "news" | "gazette",
     args: Record<string, unknown>,
     report?: LivingReport,
     options?: TraceOptions,
@@ -169,11 +187,16 @@ export class LivingWorldClient {
       (reply) => {
         if (reply.isError === true) return refusal(reply.content);
         const value = decode(reply.structuredContent, name);
+        const beside = Array.isArray(reply.content) ? reply.content.slice(1) : [];
+        const content = beside.length
+          ? { content: livingContent(beside, name + ".content") }
+          : undefined;
         // A look can carry the results of queued acts, even on a successful turn.
         const look = (value as { look?: ReturnType<typeof livingAnswers.play_look>["look"] }).look;
         if (look?.acts)
           return {
             ok: true,
+            ...content,
             value: {
               ...value,
               look: {
@@ -184,7 +207,7 @@ export class LivingWorldClient {
               },
             },
           };
-        return { ok: true, value };
+        return { ok: true, value, ...content };
       },
     );
   }
@@ -202,8 +225,10 @@ export class LivingWorldClient {
     return this.call("play_join", options, livingAnswers.play_join);
   }
 
-  list(token: string, options: Reporting = {}) {
-    return this.call("play_worlds", { ...options, token }, livingAnswers.play_worlds);
+  /** A trusted program may name its guest in place of a token, as when starting or joining. */
+  list(who: string | { guest: string }, options: Reporting = {}) {
+    const caller = typeof who === "string" ? { token: who } : { guest: who.guest };
+    return this.call("play_worlds", { ...options, ...caller }, livingAnswers.play_worlds);
   }
 
   invite(
@@ -260,8 +285,21 @@ export class LivingWorldClient {
     );
   }
 
-  look(token: string, options: Omit<Options<"play_look">, "clip"> = {}) {
-    return this.call("play_look", { ...options, token }, livingAnswers.play_look);
+  /** With `clip`, collects a pending radio play as content, without a new look. */
+  look(
+    token: string,
+    options: Pick<Look, "presents" | "report" | "traceparent"> & { clip: string },
+  ): Promise<LivingResult<ReturnType<typeof livingClip>>>;
+  look(
+    token: string,
+    options?: Omit<Look, "clip">,
+  ): Promise<LivingResult<ReturnType<typeof livingAnswers.play_look>>>;
+  look(token: string, options: Look = {}): Promise<LivingResult<object>> {
+    return this.call(
+      "play_look",
+      { ...options, token },
+      options.clip === undefined ? livingAnswers.play_look : livingClip,
+    );
   }
 
   /** Inspect outcome.status even on success. A refused act carries its own code and reason. */
@@ -301,6 +339,58 @@ export class LivingWorldClient {
 
   notebook(token: string, options: Options<"play_notebook"> = {}) {
     return this.call("play_notebook", { ...options, token }, history(livingAnswers.play_notebook));
+  }
+
+  /** Hear what a character said they remember, or a stretch of a game that released its record. */
+  hear(token: string, options: HearOptions) {
+    return this.call("play_hear", { ...options, token }, livingAnswers.play_hear);
+  }
+
+  /** Every upload, or with one option where an upload or appeal stands, a search or the turn settings. */
+  media(token: string, options: Options<"play_media"> = {}) {
+    return this.call("play_media", { ...options, token }, livingAnswers.play_media);
+  }
+
+  /** Pass `agree` only after the player says yes to the notice from `media`. */
+  sendMedia(token: string, { upload, ...options }: Options<"play_media_send">) {
+    // The world reads the file as it arrives, so it must follow every other argument.
+    return this.call(
+      "play_media_send",
+      { ...options, token, upload },
+      livingAnswers.play_media_send,
+    );
+  }
+
+  deleteMedia(token: string, options: Options<"play_media_delete">) {
+    return this.call("play_media_delete", { ...options, token }, livingAnswers.play_media_delete);
+  }
+
+  /** The look and complete choices for a view, without generating pictures. */
+  viewState(token: string, options: Reporting = {}) {
+    return this.call("play_view_state", { ...options, token }, livingAnswers.play_view_state);
+  }
+
+  /** Take one choice exactly as `viewState` offers it in `may.act`. */
+  viewAct(token: string, options: Options<"play_view_act">) {
+    return this.call("play_view_act", { ...options, token }, turn);
+  }
+
+  viewPerceptions(token: string, options: Options<"play_view_perceptions">) {
+    return this.call(
+      "play_view_perceptions",
+      { ...options, token },
+      livingAnswers.play_view_perceptions,
+    );
+  }
+
+  /** Read the player's news agreement, or change only the fields they asked for. */
+  news(token: string, change: Omit<LivingInputs["news"], "token"> & TraceOptions = {}) {
+    return this.call("news", { ...change, token }, livingAnswers.news);
+  }
+
+  /** The world's paper for a finished day. */
+  gazette(day: number, options: TraceOptions = {}) {
+    return this.call("gazette", { ...options, day }, livingAnswers.gazette);
   }
 
   /** Keep the single-use pass private to its player. */

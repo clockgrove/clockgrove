@@ -51,15 +51,31 @@ function sections(tokens) {
   return entries;
 }
 
+// A player's app never meets these: the owner's media route, and the connector tools that operate a
+// world for signed-in members. Each entry names the only files that give its codes.
+const ownerOnly = new Map([
+  ["player-media-owner.ts", ["invalid_request", "media_owner_refused"]],
+  ["world-mcp-commands.ts", ["command_rate_limited", "command_refused", "command_unavailable"]],
+  ["world-mcp-operations.ts", ["changesets_unavailable_until_wave_7", "operation_unavailable"]],
+  ["world-mcp-reads.ts", ["read_unavailable"]],
+]);
+
 // Follow the wire fields and refusal helpers in living handlers. Two modules also
 // serve unrelated APIs, so inspect just their living handlers and refusal helpers.
 function serviceRefusals(root) {
   const runtime = path.join(root, "apps/runtime/src");
-  const codes = new Set();
+  const codes = new Map();
+  let current;
+  const refusals = {
+    add(code) {
+      if (!codes.has(code)) codes.set(code, new Set());
+      codes.get(code).add(current);
+    },
+  };
   const uploads = new Set();
   const maps = new Map([
-    ["MODERATION_REASONS", codes],
-    ["SEND_REFUSALS", codes],
+    ["MODERATION_REASONS", refusals],
+    ["SEND_REFUSALS", refusals],
     ["CHECK_REFUSED", uploads],
     ["NOT_CHECKED", uploads],
     ["NOT_KEPT", uploads],
@@ -73,7 +89,7 @@ function serviceRefusals(root) {
       value.expression.text === "String"
     )
       collect(value.arguments[0]);
-    if (ts.isStringLiteralLike(value)) codes.add(value.text);
+    if (ts.isStringLiteralLike(value)) refusals.add(value.text);
     if (ts.isConditionalExpression(value)) {
       collect(value.whenTrue);
       collect(value.whenFalse);
@@ -134,6 +150,7 @@ function serviceRefusals(root) {
     { cwd: runtime },
   );
   for (const file of [...files, ...handlers.keys()]) {
+    current = file;
     const source = ts.createSourceFile(
       file,
       readFileSync(path.join(runtime, file), "utf8"),
@@ -197,8 +214,29 @@ async function checkLivingPages(root) {
     play.map((name) => [name, `mcp/play/${name}.md`]),
     "List each play tool once in mcp.md, by name and page",
   );
+  const inputs = new Map();
+  for (const tool of guestTools)
+    if (tool.names.some((name) => name.startsWith("play_")))
+      tool.register({
+        server: { registerTool: (name, { inputSchema }) => inputs.set(name, inputSchema) },
+        shared: {},
+        program: {},
+      });
   for (const name of play) {
     const { tokens } = protocol(`mcp/play/${name}`);
+    const code = [
+      ...tokens
+        .map((t) => t.raw)
+        .join("")
+        .matchAll(/`[^`]+`/gu),
+    ].join(" ");
+    const { properties = {} } = inputs
+      .get(name)
+      ["~standard"].jsonSchema.input({ target: "draft-2020-12" });
+    const unnamed = Object.keys(properties).filter(
+      (field) => !new RegExp(`\\b${field}\\b`, "u").test(code),
+    );
+    assert.deepEqual(unnamed, [], `Name each field of ${name} on its page`);
     assert.equal(tokens[0].text, name, `Wrong title for ${name}`);
     assert(
       tokens.filter((t) => t.type === "paragraph").length > 1,
@@ -236,8 +274,36 @@ async function checkLivingPages(root) {
   );
   for (const call of calls) assert(http.get(call), `Missing http.md instructions for ${call}`);
 
+  const ownerCalls = sections(protocol("private-worlds").tokens).get("The owner's calls");
+  for (const { path: address } of routes)
+    if (
+      /^\/v1\/runtime\/(?:journal|causal-chain|why\/|runs\/|model-c|usage\/|world-mode|previews\/(?:point|fork|close)$)/u.test(
+        address,
+      )
+    )
+      assert(
+        ownerCalls?.includes("`" + address.replace("/v1/runtime/", "") + "`"),
+        `Missing owner call in private-worlds.md: ${address}`,
+      );
+
   const service = serviceRefusals(root);
-  const codes = new Set([...livingRefusalCodes, ...service.codes]);
+  const codes = new Set([...livingRefusalCodes, ...service.codes.keys()]);
+  const known = new Set(livingRefusalCodes);
+  const owned = new Map(
+    [...ownerOnly].flatMap(([files, names]) => names.map((name) => [name, files.split(" ")])),
+  );
+  for (const [code, files] of owned) {
+    assert(!known.has(code), `${code}: listed as owner-only and in livingRefusalCodes`);
+    assert.deepEqual(
+      [...(service.codes.get(code) ?? [])].sort(),
+      files,
+      `${code}: owner-only in other files than listed`,
+    );
+  }
+  const unlisted = [...service.codes]
+    .filter(([code]) => !known.has(code) && !owned.has(code))
+    .map(([code, files]) => `${code} (${[...files].join(" ")})`);
+  assert.deepEqual(unlisted.sort(), [], "Add each code a player can meet to livingRefusalCodes");
   let required = codes;
   for (const token of protocol("mcp/refusals").tokens) {
     if (token.type === "heading" && token.depth === 2)

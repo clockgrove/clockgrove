@@ -263,12 +263,13 @@ Results are `encodeCanonicalNode(WorldCommandResult)` with `commandId`, `outcome
 | 401 | `authentication_refused` | No valid session |
 | 403 | `authorization_refused` | Outside the tenant, or owner scope refused |
 | 404 | `space_not_found` | An authorized caller named a space outside the world's partitions |
+| 410 | `world-gone` | The guest token's private world has expired or been lost; start a new one |
 | 409 | `world_not_ready` | Tenant member, world not ready |
 | 409 | `world_command_conflict` (+ `kind`) | Stale epoch or revision; nothing written |
 | 409 | `command_id_reused` | Same command ID with different accepted bytes |
 | 409 | `world_continuation_pending` | The partition's open continuation runs first |
 | 409 | `world_mode_refused` (+ `mode`, `reason`) | The space is `read_only` or `paused` ([world modes](usage.md#world-modes)); nothing ran. Clock controls run in every mode |
-| 413 | `request_too_large` | Body exceeds 128 KiB for an act, 4 KiB for private world start or 2 KiB for guest join. Malformed starts return 400 `invalid_world_command`, malformed joins 400 `invalid_guest_join_request`. |
+| 413 | `request_too_large` | Body exceeds 128 KiB for an act or read, 4 KiB for private world start or 2 KiB for guest join. Malformed starts return 400 `invalid_world_command`, malformed joins 400 `invalid_guest_join_request`. |
 | 422 | `sensitive-text` | [Sensitive](sensitive-text.md) visitor text; nothing recorded |
 | 503 | `world_catching_up` | More than 8 catch-up steps; retry after `Retry-After` |
 | 500 | `durable_state_corrupt` | Stored state failed decoding or verification |

@@ -25,6 +25,8 @@ import {
   serializeNamedRandomState,
   stepOutBody,
   visitorsOf,
+  worldRows,
+  worldValueFromRows,
 } from "@clockgrove/kernel";
 import { expect } from "vitest";
 import {
@@ -394,7 +396,8 @@ export async function living(
       const kept = new Set(append.state.schedules.map(({ scheduleId }) => scheduleId));
       dwelling = dwelling.filter(({ id }) => kept.has(id));
       state = decodeStoredPartitionDocument(append.state).state;
-      expect(replayed).toEqual(state);
+      // Stored rows give many materials in key order, whatever order the replay listed them in.
+      expect(worldValueFromRows(worldRows(replayed))).toEqual(state);
     }
     const result = append.stableResult as {
       refusal?: { code: string; reason: string; actHash?: string };

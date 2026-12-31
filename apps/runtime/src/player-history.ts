@@ -1,4 +1,5 @@
 import type { RuntimeAuthorizationContext } from "@clockgrove/application";
+import { ContractDecodeError } from "@clockgrove/contracts";
 import { type PostgreSqlClient, withClientTransaction } from "@clockgrove/persistence";
 import { playerAssists } from "./player-assists.js";
 import type { RuntimeScope } from "./types.js";
@@ -17,8 +18,37 @@ export type HistoryRequest =
   | { recent: number; beforeAct?: string }
   | { last: true };
 
-/** Only the in-process play adapter can attach a receipt to a runtime request. */
+/** What a request asks of its player's kept play. Only the in-process play adapter may save there. */
 export const historyRequests = new WeakMap<Request, HistoryRequest>();
+
+const MAX_RECENT_ACTS = 50;
+
+/** The one read or change of their own play that a player's app may ask for beside the scope. */
+export function decodeHistoryRequest(asked: Record<string, unknown>): HistoryRequest | undefined {
+  const { assists, recent, beforeAct, refusalId } = asked;
+  const given = [assists, recent, refusalId].filter((value) => value !== undefined).length;
+  if (!given && beforeAct === undefined) return undefined;
+  if (given !== 1 || (beforeAct !== undefined && recent === undefined))
+    throw new ContractDecodeError("context", "expected assists, recent or refusalId alone");
+  if (assists !== undefined) {
+    if (typeof assists !== "boolean" && assists !== "read")
+      throw new ContractDecodeError("context.assists", 'expected a boolean or "read"');
+    return { assists };
+  }
+  const id = (value: unknown, field: string) => {
+    if (typeof value !== "string" || !value.trim() || value.length > 256)
+      throw new ContractDecodeError(`context.${field}`, "expected 1 to 256 characters");
+    return value;
+  };
+  if (refusalId !== undefined) return { refusalId: id(refusalId, "refusalId") };
+  if (!Number.isInteger(recent) || Number(recent) < 1 || Number(recent) > MAX_RECENT_ACTS)
+    throw new ContractDecodeError("context.recent", `expected 1 to ${MAX_RECENT_ACTS}`);
+  return {
+    recent: Number(recent),
+    ...(beforeAct !== undefined && { beforeAct: id(beforeAct, "beforeAct") }),
+  };
+}
+
 export const deletionReads = new WeakSet<Request>();
 // A place can redirect the read to the home partition, copying its context along the way.
 export const deletionReceipt = Symbol("deletion receipt");

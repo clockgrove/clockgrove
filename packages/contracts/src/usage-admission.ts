@@ -66,7 +66,9 @@ export interface UsageAdmissionHookRegistration {
  * a model phrased for the reply, whose usage the step's own event counts (issue 1987), or the
  * personal-details judge's model call, which runs outside any turn (Say, world commands; issue 1889),
  * or a private game's character answering talk or its referee ruling an action, outside any turn
- * too (issues 1925, 1952).
+ * too (issues 1925, 1952). A world's own work outside any turn is a character's choice between its
+ * pack's options (`character_choice`), scoring, summing up and reading what was sent in
+ * (`background`), an `embedding`, or a picture, a sound or a sent file's check (`media`).
  */
 export const USAGE_ADMISSION_SOURCES = [
   "run_step",
@@ -79,13 +81,21 @@ export const USAGE_ADMISSION_SOURCES = [
   "personal_details",
   "private_character",
   "private_referee",
+  "character_choice",
+  "background",
+  "embedding",
+  "media",
 ] as const;
 export type UsageAdmissionSource = (typeof USAGE_ADMISSION_SOURCES)[number];
 /** The sources a model call outside any turn admits, per space (`admit_space_usage`). */
 export type SpaceUsageAdmissionSource =
   | "personal_details"
   | "private_character"
-  | "private_referee";
+  | "private_referee"
+  | "character_choice"
+  | "background"
+  | "embedding"
+  | "media";
 /** The sources a conversation turn admits; a space's own sources are admitted per space instead. */
 export type TurnUsageAdmissionSource = Exclude<UsageAdmissionSource, SpaceUsageAdmissionSource>;
 
@@ -105,6 +115,8 @@ export interface UsageAdmissionRequestBody {
     readonly actorId: string | null;
     readonly sessionId: string | null;
     readonly runId: string | null;
+    /** The most provider calls one job may make, when it may make more than one. */
+    readonly calls?: number;
   };
 }
 

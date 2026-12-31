@@ -1,7 +1,7 @@
 // test-tier: 1
 // test-reason: Runtime Worker and MCP servers handle authenticated HTTP requests.
 // test-seconds: 0.2
-// test-claim: Both MCP doors, private start, acts and guest join distinguish size from malformed input.
+// test-claim: Both MCP doors, private start, acts, reads, talk and guest join distinguish size from malformed input.
 import { WorldMcpAdmission } from "@clockgrove/application";
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
@@ -59,6 +59,9 @@ it("distinguishes oversized bodies from malformed JSON and UTF-8 before play", a
     ["/v1/runtime/private-worlds/start", 4096, "invalid_world_command"],
     ["/v1/runtime/commands", 131072, "invalid_world_command"],
     ["/v1/runtime/guests/join", 2048, "invalid_guest_join_request"],
+    ["/v1/runtime/visitors/look", 131072, "invalid_world_command"],
+    ["/v1/runtime/guests/talk", 131072, "invalid_inspection_request"],
+    ["/v1/runtime/world-directory", 131072, "invalid_inspection_request"],
   ] as const) {
     const mint = path === "/v1/private-games/guest";
     for (const [body, status, error] of [

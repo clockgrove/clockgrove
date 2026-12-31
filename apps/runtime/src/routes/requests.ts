@@ -16,7 +16,7 @@ import { decodeOpaqueId, wireValue } from "@clockgrove/contracts";
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
 import { OPERATE_GRANT } from "../inspector.js";
 import { findSensitiveText } from "../sensitive-text.js";
-import { authenticationRefusalBody } from "../trusted-composition.js";
+import { authenticationRefusalBody, authenticationRefusalStatus } from "../trusted-composition.js";
 import type { RuntimeScope } from "../types.js";
 import { runtimeFailureClass, visitorLogIds } from "../world-commands.js";
 
@@ -59,6 +59,16 @@ export class BodyTooLargeError extends Error {
   }
 }
 
+/** The most bytes of a JSON body a route reads when it states no bound of its own. */
+export const MAX_REQUEST_BYTES = 128 * 1024;
+
+/** The request's JSON body, or `BodyTooLargeError` when it is longer than `max` bytes. */
+export async function readBoundedJson(request: Request, max = MAX_REQUEST_BYTES): Promise<unknown> {
+  const text = await readBoundedText(request, max);
+  if (text === undefined) throw new BodyTooLargeError();
+  return JSON.parse(text);
+}
+
 /**
  * The request body as UTF-8 text, or undefined when it is longer than `max` bytes: a declared
  * Content-Length over the bound is refused unread, and a streamed body stops being read at the bound.
@@ -75,7 +85,8 @@ export async function readBoundedText(request: Request, max: number): Promise<st
     if (done) break;
     length += value.byteLength;
     if (length > max) {
-      await reader.cancel();
+      // Not awaited: a cloned body's cancel settles only once its other copy is cancelled too.
+      reader.cancel().catch(() => undefined);
       return undefined;
     }
     chunks.push(value);
@@ -148,8 +159,9 @@ export function jsonResponse(
 }
 
 export function authenticationRefusal(note: RequestNote, error: unknown): Response {
-  note.code = "authentication_refused";
-  return jsonResponse(authenticationRefusalBody(error), 401);
+  const body = authenticationRefusalBody(error);
+  note.code = body.error;
+  return jsonResponse(body, authenticationRefusalStatus(error));
 }
 
 export function holdsOperateGrant(context: TrustedContext): boolean {

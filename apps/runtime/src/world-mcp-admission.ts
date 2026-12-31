@@ -6,6 +6,7 @@ import {
 import { isGuestPrincipal } from "./guest-shared.js";
 import { type McpExchange, readMcpExchange } from "./mcp-file.js";
 import { memberPlay } from "./member-play.js";
+import { authenticationRefusalBody, authenticationRefusalStatus } from "./trusted-composition.js";
 import type { WorldMcpApplication } from "./world-mcp-commands.js";
 import { memberFileTools } from "./world-mcp-media.js";
 import {
@@ -21,7 +22,8 @@ function refusal(status: number, message: string): Response {
 }
 
 function admissionFailure(error: unknown): Response {
-  if (error instanceof AuthenticationRefusedError) return refusal(401, "authentication_refused");
+  if (error instanceof AuthenticationRefusedError)
+    return refusal(authenticationRefusalStatus(error), authenticationRefusalBody(error).error);
   if (error instanceof WorldMcpAdmissionRefusedError)
     return refusal(error.code === "mcp_rate_limited" ? 429 : 503, error.code);
   return refusal(503, "mcp_admission_unavailable");

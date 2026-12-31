@@ -16,6 +16,7 @@ import {
   runLocalWorld,
 } from "../local/world.js";
 import { startWorld } from "./guest-shared-world.js";
+import { guestTool } from "./guest-world-probe.js";
 import { truthOf } from "./world-fixture.js";
 
 const departure = `dispatch_id IN (SELECT command_id || ':dispatch:world-reactions'
@@ -24,12 +25,14 @@ const arrivals = `SELECT count(*) || '/' || count(*) FILTER (WHERE space_id = 'b
   AND causation_id IN (SELECT event_id FROM clockgrove.events WHERE event_type = 'place.departed'))
   FROM clockgrove.events WHERE event_type = 'place.arrived'`;
 
-for (const scenario of ["local", "deployed", "sleep"]) {
+for (const scenario of ["local", "deployed", "sleep", "private"]) {
   const hosted = scenario === "deployed";
   const title =
     scenario === "sleep"
       ? "recovers a crossing without acting for a sleeping guest after restart"
-      : `finishes a lone crossing once after restart through the ${scenario} Worker`;
+      : scenario === "private"
+        ? "brings a private world's player across once after restart, and they act on there"
+        : `finishes a lone crossing once after restart through the ${scenario} Worker`;
   it(title, async ({ onTestFinished }) => {
     const work = await mkdtemp(join(tmpdir(), "crossing-"));
     onTestFinished(() => rm(work, { recursive: true, force: true }));
@@ -41,6 +44,7 @@ for (const scenario of ["local", "deployed", "sleep"]) {
         time: "play",
         steadyWeather: true,
         modelsOff: true,
+        ...(scenario === "private" && { policy: { livingOnly: true, privateGuests: true } }),
         behavior: {
           places: [
             {
@@ -55,15 +59,19 @@ for (const scenario of ["local", "deployed", "sleep"]) {
         sql(
           `SELECT status || '/' || (consumed_at IS NOT NULL)::text FROM clockgrove.event_dispatches WHERE ${departure}`,
         );
+      let token = "";
       try {
-        const { token } = (await call("play_join")).value;
+        token = (await call(scenario === "private" ? "play_start" : "play_join")).value.token;
         const go = async (exit: string) =>
           (await call("play_act", { token, action: { kind: "go", exit } })).value;
         expect((await go("north")).look.place.id).toBe("beacon.gallery");
-        expect((await go("up")).outcome).toMatchObject({
+        const crossed = await go("up");
+        expect(crossed.outcome).toMatchObject({
           status: "committed",
           crossing: { spaceId: "beacon.tower" },
         });
+        // The passage answers with a token for the place ahead.
+        token = crossed.token ?? token;
         if (scenario === "sleep") {
           // One guest stays awake so departure cannot release the other guest's wait.
           const { personaId } = (await call("play_join", { name: "Cy" })).value;
@@ -103,9 +111,9 @@ for (const scenario of ["local", "deployed", "sleep"]) {
       const workerScript = hosted
         ? await bundleLocalWorker(await mkdtemp(join(work, "hosted-")), HOSTED_ENTRY)
         : await local;
-      const resume = async (check: () => Promise<void>) => {
+      const resume = async (check: (origin: string) => Promise<void>) => {
         const stop = Promise.withResolvers<void>();
-        const ready = Promise.withResolvers<void>();
+        const ready = Promise.withResolvers<string>();
         const running = runLocalWorld(
           {
             pack: join(work, "lighthouse"),
@@ -115,13 +123,12 @@ for (const scenario of ["local", "deployed", "sleep"]) {
             workerScript,
             database: { fixture, mode: "resume" },
           },
-          () => ready.resolve(),
+          ({ origin }) => ready.resolve(origin),
           stop.promise,
           "",
         );
         try {
-          await Promise.race([running, ready.promise]);
-          await check();
+          await check((await Promise.race([running, ready.promise]))!);
         } finally {
           stop.resolve();
           await running;
@@ -136,8 +143,17 @@ for (const scenario of ["local", "deployed", "sleep"]) {
       } else {
         await sql(`DROP TRIGGER hold_ack ON clockgrove.event_dispatches;
       UPDATE clockgrove.event_dispatches SET next_attempt_at=now() WHERE ${departure}`);
-        await resume(async () => {
+        await resume(async (origin) => {
           await expect.poll(status).toBe("delivered/true");
+          if (scenario !== "private") return;
+          const said = await guestTool(origin, "play_act", {
+            token,
+            action: { kind: "say", text: "Still here." },
+          });
+          expect(JSON.parse((said.content as { text: string }[])[0]!.text)).toMatchObject({
+            outcome: { status: "committed" },
+            look: { place: { id: "beacon.tower" } },
+          });
         });
       }
       expect(await sql(arrivals)).toBe("1/1");

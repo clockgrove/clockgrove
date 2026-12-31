@@ -29,12 +29,15 @@ import { engineGateway } from "./engine-telemetry.js";
 import { featureAccounting } from "./model-accounting.js";
 import { type ModelGatewayEnvironment, worldModelGateway } from "./model-gateway-choice.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
+import { holdSpaceCall } from "./space-spend.js";
+import { admittedShadowDecider } from "./usage-admission.js";
 
 export type BeliefCheckRoute = Omit<DecisionShadowScope, "authorization" | "spaceId">;
 
 interface BeliefCheckEnvironment extends ModelGatewayEnvironment {
   readonly BELIEF_CHECK_SHADOW_CONFIG?: string;
   readonly RUNTIME_SIGNING_SECRET?: string;
+  readonly USAGE_WEBHOOK_SECRET?: string;
 }
 
 const micros = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
@@ -116,6 +119,13 @@ export async function recordBeliefChecks(
     safetyIdentifier: modelSafetyIdentifier(env.RUNTIME_SIGNING_SECRET),
     now,
   });
+  const hold = () =>
+    holdSpaceCall({
+      connect: withClient,
+      scope: { ...scope, spaceId },
+      source: "background",
+      usageSecret: env.USAGE_WEBHOOK_SECRET,
+    });
   // Hold no PostgreSQL transaction or connection while awaiting a model response.
   await runBeliefCheckShadow(
     subjects,
@@ -124,35 +134,38 @@ export async function recordBeliefChecks(
       const commandId = subject.commandId;
       const traceId = traces.get(commandId);
       if (traceId === undefined) throw new Error("missing belief check receipt");
-      const decider = gatewayShadowDecider(
-        gateway,
-        {
-          tenantId: scope.tenantId,
-          worldId: scope.worldId,
-          actorId: subject.objectId,
-          principalId: authorization.principalId,
-        },
-        (request, outcome, artifactId) =>
-          withClient(async (client) => {
-            const { tenantId, worldId, timelineId, partitionId } = scope;
-            await storeDecisionEvidence(
-              client,
-              await privateArtifacts(client),
-              {
-                ...authorization,
-                privacyCeiling: { version: 1, allowedCategories: ["private_cognition"] },
-              },
-              decodeBrowserScope({ tenantId, worldId, timelineId, spaceId }),
-              null,
-              "private_cognition",
-              request,
-              outcome,
-              artifactId,
-              partitionId,
-            );
-          }),
+      const decider = admittedShadowDecider(
+        gatewayShadowDecider(
+          gateway,
+          {
+            tenantId: scope.tenantId,
+            worldId: scope.worldId,
+            actorId: subject.objectId,
+            principalId: authorization.principalId,
+          },
+          (request, outcome, artifactId) =>
+            withClient(async (client) => {
+              const { tenantId, worldId, timelineId, partitionId } = scope;
+              await storeDecisionEvidence(
+                client,
+                await privateArtifacts(client),
+                {
+                  ...authorization,
+                  privacyCeiling: { version: 1, allowedCategories: ["private_cognition"] },
+                },
+                decodeBrowserScope({ tenantId, worldId, timelineId, spaceId }),
+                null,
+                "private_cognition",
+                request,
+                outcome,
+                artifactId,
+                partitionId,
+              );
+            }),
+        ),
+        hold,
       );
-      return { pick: (request) => withTrace({ traceId, commandId }, () => decider.pick(request)) };
+      return { pick: (request) => withTrace({ traceId, commandId }, () => decider!.pick(request)) };
     },
     (record) =>
       withClient((client) => {

@@ -22,13 +22,12 @@ import { closeCopyInput, copyPointInput, historicalFork } from "../../world-copy
 import { runRead } from "../audited-reads.js";
 import { type GrantRight, type RouteGroup, type RouteServer, route } from "../group.js";
 import {
-  BodyTooLargeError,
   entryRefusal,
   holdsOperateGrant,
   jsonResponse,
   ownerInterrupted,
   type RequestNote,
-  readBoundedText,
+  readBoundedJson,
   refusal,
 } from "../requests.js";
 
@@ -160,9 +159,7 @@ async function previewCommand(
     const identified = await server.authenticator.identifyWith(
       request,
       async () => {
-        const text = await readBoundedText(request, 64 * 1024);
-        if (text === undefined) throw new BodyTooLargeError();
-        body = JSON.parse(text);
+        body = await readBoundedJson(request, 64 * 1024);
         return body;
       },
       note.inspection,
@@ -336,7 +333,6 @@ async function previewCommand(
       note.outcome = "refused";
       return jsonResponse({ error: error.code }, 409);
     }
-    if (error instanceof BodyTooLargeError) return refusal(note, "invalid_world_command", 413);
     return server.worldCommandFailure(note, error, true);
   }
 }

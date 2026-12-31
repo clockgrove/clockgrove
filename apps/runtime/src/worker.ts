@@ -240,6 +240,7 @@ import {
   loggableIds,
   ownerInterrupted,
   type RequestNote,
+  readBoundedJson,
   readBoundedText,
   readMetadata,
   refusal,
@@ -633,6 +634,7 @@ export class LocalRuntimeOwnerBindings implements RuntimeOwnerBindings {
 /** The outcome each stable error code stands for, when no command outcome was set. */
 const CODE_OUTCOMES: Readonly<Record<RuntimeResponseCode, RuntimeLogOutcome>> = {
   authentication_refused: "refused",
+  "world-gone": "refused",
   authorization_refused: "refused",
   invalid_noop_command: "refused",
   request_too_large: "refused",
@@ -736,7 +738,7 @@ export class RuntimeWorker {
       return route.answer(this, request, { ids: {}, authorization: "not_evaluated" });
     return this.answer(route.logs, async (note) => {
       const write = this.bindings.recordInspection;
-      const inspection = write && InspectionOutcome.forRoute(route.path);
+      const inspection = write && InspectionOutcome.forRoute(route);
       if (!inspection || !write) return route.answer(this, request, note);
       note.inspection = inspection;
       const response = await route.answer(this, request, note);
@@ -1626,7 +1628,7 @@ export class RuntimeWorker {
   ): Promise<Response | undefined> {
     try {
       const identified = await this.authenticator.identify(request.clone());
-      const talk = decodeGuestTalkRequest(await request.clone().json());
+      const talk = decodeGuestTalkRequest(await readBoundedJson(request.clone()));
       const { scope, actorId } = talk;
       // The correlation is logged and journaled, so a caller's own is taken only in the generated form.
       const { correlationHeader } = identified;
@@ -1711,16 +1713,21 @@ export class RuntimeWorker {
       if (say instanceof Response && sayNote.dropped !== true) return say;
       const said = say instanceof Response ? undefined : say;
       note.outcome = "committed";
-      const answered = (body: object) =>
-        jsonResponse({
+      let receipt: TalkReceipt | undefined;
+      const answered = (body: object) => {
+        // For the person who spoke alone, whatever the resident answers: nobody near hears it.
+        const referral = receipt?.message.referral;
+        return jsonResponse({
           version: 1,
           said: said === undefined ? null : { commandId: said.commandId },
+          ...(referral && { referral: { text: referral.text, resource: referral.resource } }),
           ...(said?.value.status === "committed" && {
             changeNumber: said.value.changeNumber,
             revision: said.value.revision,
           }),
           ...body,
         });
+      };
       if (said !== undefined) {
         const spoken = ownEvent(said.events);
         const heard = (spoken?.payload as { witnesses?: unknown } | undefined)?.witnesses;
@@ -1730,7 +1737,6 @@ export class RuntimeWorker {
 
       const turnContext = guestTurnContext(context);
       const participant = { ...turnContext, personaId };
-      let receipt: TalkReceipt | undefined;
       let refused: string | undefined;
       let session: ConversationSession | undefined;
       try {
@@ -2109,6 +2115,7 @@ export class RuntimeWorker {
       note.authorization = "denied";
       return refusal(note, "authorization_refused", 403);
     }
+    if (error instanceof BodyTooLargeError) return refusal(note, "request_too_large", 413);
     if (error instanceof ContractDecodeError || error instanceof SyntaxError)
       return refusal(note, "invalid_inspection_request", 400);
     if (error instanceof DayFeedRefusedError) {
@@ -2173,7 +2180,7 @@ export class RuntimeWorker {
       const identified = await this.authenticator.identifyWith(
         request,
         async () => {
-          if (maxBodyBytes === undefined) body = await request.json();
+          if (maxBodyBytes === undefined) body = await readBoundedJson(request);
           else {
             const text = await readBoundedText(request, maxBodyBytes);
             if (text === undefined) throw new BodyTooLargeError();
@@ -2224,7 +2231,10 @@ export class RuntimeWorker {
       if (route.right.access === "read" && error instanceof BranchRefusedError)
         return refusal(note, error.code, 409);
       if (error instanceof BodyTooLargeError)
-        return route.tooLarge?.() ?? refusal(note, route.invalid, 413);
+        return (
+          route.tooLarge?.() ??
+          refusal(note, maxBodyBytes === undefined ? "request_too_large" : route.invalid, 413)
+        );
       if (error instanceof AuthenticationRefusedError) {
         note.authorization = "unauthenticated";
         return authenticationRefusal(note, error);

@@ -109,7 +109,7 @@ async function hasVisitorPolicy(directory) {
 
 class MissingBindings extends assert.AssertionError {}
 
-function requireBindings(config, runtime, objects, migrations, configPath, fixtureStaging) {
+function requireBindings(config, runtime, objects, queues, migrations, configPath, fixtureStaging) {
   const missing = [];
   for (const [items, key, bindings] of [
     [config.durable_objects?.bindings, "name", objects],
@@ -139,6 +139,11 @@ function requireBindings(config, runtime, objects, migrations, configPath, fixtu
     if (absent.length)
       missing.push(`Durable Object migrations ${tag} new_sqlite_classes [${absent.join(", ")}]`);
   }
+  for (const cron of Object.values(runtime.crons))
+    if (!config.triggers?.crons?.includes(cron)) missing.push(`cron trigger "${cron}"`);
+  for (const { name } of queues)
+    if (!config.queues?.consumers?.some(({ queue }) => queue === name))
+      missing.push(`queue consumer ${name}`);
   if (missing.length)
     throw new MissingBindings({ message: `${configPath}: missing ${missing.join(", ")}` });
 }
@@ -201,7 +206,8 @@ export function verifyWrangler(config, manifest, surface, root, configPath, visi
   const migrations = [classes, Object.values(ownerObjects), Object.values(optionalObjects)]
     .filter((group) => group.length > 0)
     .map((group, index) => ({ tag: `v${index + 1}`, new_sqlite_classes: group }));
-  requireBindings(config, surface.manifest, objects, migrations, configPath, fixtureStaging);
+  const queues = Object.values(manifest.resources.queues);
+  requireBindings(config, surface.manifest, objects, queues, migrations, configPath, fixtureStaging);
   if (fixtureStaging) assert.deepEqual(config.version_metadata, { binding: "QUALIFICATION_VERSION" });
   assert.equal(
     config.vars?.DURABLE_OBJECT_LOCATION_HINT,
@@ -272,7 +278,6 @@ export function verifyWrangler(config, manifest, surface, root, configPath, visi
   assert.equal(config.vars.TRUSTED_ISSUERS, JSON.stringify(manifest.authentication.trustedIssuers));
   assert.equal(config.vars.CLIENT_ORIGINS, JSON.stringify(manifest.authentication.clientOrigins));
   assert.equal(config.vars.SAFETY_RULES, JSON.stringify(manifest.authentication.safetyRules));
-  const queues = Object.values(manifest.resources.queues);
   assert.equal(new Set(config.queues.producers.map(({ queue }) => queue)).size, queues.length * 2);
   assert.equal(config.queues.consumers.length, queues.length);
   for (const [index, binding] of surface.manifest.queues.entries()) {

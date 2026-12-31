@@ -11,7 +11,15 @@ import {
   withClientTransaction,
 } from "@clockgrove/persistence";
 
+import { NO_CALL } from "./character-talk.js";
 import { type MadeSound, type Recordings, type SoundCache, soundShelf } from "./sound-shelf.js";
+import {
+  BOARD_CALLS,
+  countCall,
+  holdSpaceCall,
+  type JobCalls,
+  type SpaceCaller,
+} from "./space-spend.js";
 
 type Connection = <T>(run: (client: PostgreSqlClient) => Promise<T>) => Promise<T>;
 
@@ -34,6 +42,8 @@ export interface MediaRequest {
   readonly moment: string;
   readonly limitMicrousd: number;
   readonly automatic: boolean;
+  /** The provider calls the job may make with its reader still to try on the board; one when absent. */
+  readonly calls?: JobCalls;
   readonly collect?: boolean;
   /** Recheck the same holder's access to this moment, including after a long job. */
   allowed(): Promise<boolean>;
@@ -48,6 +58,8 @@ interface MediaBill {
   readonly rejection?: "budget" | "busy" | "verification";
   readonly drawing?: Uint8Array;
   readonly spentMicrousd: number | "unknown";
+  /** The provider calls it made. Absent from a lost answer, which counts all it was admitted. */
+  readonly calls?: number | undefined;
   /** Only checked, finished results are reusable. */
   readonly frame?: Uint8Array;
 }
@@ -55,6 +67,8 @@ interface MediaBill {
 export type Outcome =
   | { status: "kept" | "made"; frame: Uint8Array }
   | { status: "refused" | "superseded" | "paused" | "spent" | "attempted" | "busy" | "pending" }
+  /** The world's mode, a budget or its admission hook refused the call, for this cause. */
+  | { status: "withheld"; cause: string }
   | { status: "failed"; attempt?: string; lost?: boolean; drawing?: Uint8Array };
 
 /** One invocation per request. A dead host leaves a full charge and no queued work. */
@@ -63,6 +77,8 @@ export function worldMediaStore(
   world: { tenantId: string; worldId: string },
   allowanceMicrousd: number,
   sounds: SoundCache = new Map(),
+  /** Whose mode, budgets and hook the store's calls answer to, beside its own allowance. */
+  spender?: Pick<SpaceCaller, "scope" | "usageSecret">,
 ) {
   const { tenantId, worldId } = world;
   const authorization = {
@@ -91,6 +107,7 @@ export function worldMediaStore(
       limitMicrousd: number,
       qualifiedReader?: string,
       recordings?: Recordings,
+      limitCalls?: number,
     ) => Promise<MediaBill>,
   ): Promise<Outcome> {
     const { holder, medium, moment, limitMicrousd, automatic } = request;
@@ -159,6 +176,38 @@ export function worldMediaStore(
     if (!dispatch) return { status: "refused" };
     // A shelf read precedes any spend. Only an interrupted command has unknown cost.
     let bill: MediaBill = { spentMicrousd: 0 };
+    const cold = request.calls;
+    const asked =
+      cold && admission.qualified
+        ? { least: cold.least - BOARD_CALLS.least, most: cold.most - BOARD_CALLS.most }
+        : cold;
+    const hold =
+      spender &&
+      (await holdSpaceCall({
+        ...spender,
+        connect,
+        source: "media",
+        ...(asked && { calls: asked }),
+      }));
+    if (hold?.admitted === false) {
+      await (shelf
+        ? transaction("SELECT clockgrove.finish_media_shelf($1,$2,$3,$4,$5,$6,$7,$8,$9)", [
+            dispatch,
+            0,
+            null,
+            "busy",
+            readerKey,
+            null,
+            null,
+          ])
+        : transaction("SELECT clockgrove.finish_world_media($1,$2,$3,$4,$5,$6)", [
+            dispatch,
+            0,
+            null,
+            "busy",
+          ]));
+      return { status: "withheld", cause: hold.cause };
+    }
     try {
       const model = medium === "sound" && request.soundModel;
       const cues = model ? await soundShelf(query, sounds, tenantId, dispatch, model) : undefined;
@@ -167,6 +216,7 @@ export function worldMediaStore(
         limitMicrousd,
         admission.qualified ? shelf?.readerModel : undefined,
         cues?.recordings,
+        hold?.calls,
       );
       if (bill.made?.length) {
         try {
@@ -187,6 +237,16 @@ export function worldMediaStore(
       spent <= limitMicrousd
         ? spent
         : null;
+    const calls = bill.calls ?? (spent === 0 ? 0 : (hold?.calls ?? 1));
+    if (spender && calls > 0)
+      await countCall({ connect, scope: spender.scope }, `media-${medium}`, {
+        alias: `media.${medium}`,
+        completed: bill.frame !== undefined,
+        calls,
+        ...(cost === null ? {} : { costMicrousd: cost }),
+      });
+    // Pictures and sounds are not priced in tokens.
+    await hold?.settle?.(calls === 0 ? NO_CALL : { calls, inputTokens: 0, outputTokens: 0 }, cost);
     const frame = bill.frame;
     if (shelf) {
       const failure = bill.checkFailure;

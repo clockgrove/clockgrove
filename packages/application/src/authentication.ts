@@ -67,6 +67,8 @@ export type TokenRefusalReason =
   | "issuer-unavailable"
   /** The principal's membership of the requested world is banned: world state, whatever the token. */
   | "membership-banned"
+  /** The private world this guest token plays in no longer exists: expired, or its database recreated. */
+  | "world-gone"
   /** A scene stream join without a valid connection ticket for its scope. */
   | "invalid-ticket"
   | "ticket-expired";

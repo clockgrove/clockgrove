@@ -112,6 +112,8 @@ export type QueryEmbedding = (
   /** The principal whose turn asks (issue 270): its vendor safety identifier is derived from it. */
   principal?: { readonly tenantId: string; readonly principalId: string },
   players?: readonly PlayerMention[],
+  /** Where the asking session is, whose budgets the call spends. */
+  scope?: Pick<BrowserScope, "tenantId" | "worldId" | "timelineId" | "spaceId">,
 ) => Promise<{
   readonly alias: string;
   readonly version: string;
@@ -778,6 +780,7 @@ export class PostgreSqlActorDocuments {
             turn
               ? [turn.participant, ...(await playerMentions(this.client, turn.request.scope))]
               : [],
+            turn?.request.scope ?? (await this.sessionScope(tenantId, sessionId)),
           );
           signal.throwIfAborted();
         } catch (error) {
@@ -1367,6 +1370,16 @@ export class PostgreSqlActorDocuments {
         ];
       }),
     );
+  }
+
+  private async sessionScope(tenantId: string, sessionId: string) {
+    const { rows } = await this.client.query(
+      `SELECT tenant_id AS "tenantId",world_id AS "worldId",timeline_id AS "timelineId",
+              space_id AS "spaceId"
+         FROM clockgrove.conversation_sessions WHERE tenant_id=$1 AND session_id=$2`,
+      [tenantId, sessionId],
+    );
+    return rows[0] as Parameters<QueryEmbedding>[4];
   }
 
   private async quietFor({ scope, sessionId }: TurnFiber): Promise<ReadonlySet<string>> {

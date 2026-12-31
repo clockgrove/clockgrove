@@ -19,13 +19,13 @@ import {
   decisionAliasThroughGateway,
   InMemoryModelBudget,
 } from "@clockgrove/model-gateway";
-import type { PostgreSqlClient } from "@clockgrove/persistence";
 import { type ActorModelKeys, actorModelConfiguration } from "./actor-model.js";
 import { now } from "./clock.js";
 import { engineGateway } from "./engine-telemetry.js";
 import { type FeatureConnection, featureAccounting } from "./model-accounting.js";
 import { type ModelGatewayEnvironment, worldModelGateway } from "./model-gateway-choice.js";
 import { modelSafetyIdentifier } from "./model-safety-identifier.js";
+import { holdSpaceCall } from "./space-spend.js";
 import { featureCallId, modelTrace } from "./traced-model-gateway.js";
 import { type AdmissionAnswer, admittedShadowDecider } from "./usage-admission.js";
 
@@ -151,7 +151,7 @@ export function gatewayShadowDecider(
  */
 export function turnDecider(
   environment: ModelGatewayEnvironment & { readonly RUNTIME_SIGNING_SECRET?: string },
-  feature: "moderation-shadow" | "reply-judge",
+  feature: "crisis-referral" | "moderation-shadow" | "reply-judge",
   policy: Omit<Parameters<typeof decisionAlias>[0], "alias" | "provider"> & {
     readonly modelAlias: string;
     readonly maxCostMicrousd: number;
@@ -197,6 +197,8 @@ export function turnDecider(
 
 type UtilityScope = Parameters<typeof featureAccounting>[1];
 export interface UtilityDriver {
+  /** Holds one choice of the world's own, on a connection that outlives the step that asked. */
+  admit(scope: UtilityScope): Promise<AdmissionAnswer>;
   character?(
     scope: UtilityScope,
     admit: () => Promise<AdmissionAnswer>,
@@ -205,16 +207,16 @@ export interface UtilityDriver {
     scope: UtilityScope,
     admit: () => Promise<AdmissionAnswer>,
   ): NonNullable<WorldCommandPorts["utilityRun"]>;
-  /** The run for a world whose time moves with play; `admit` gets a connection of its own. */
+  /** The run for a world whose time moves with play. */
   late?(
     scope: UtilityScope,
-    admit: (client: PostgreSqlClient) => Promise<AdmissionAnswer>,
+    admit: () => Promise<AdmissionAnswer>,
   ): NonNullable<WorldCommandPorts["lateUtilityRun"]>;
 }
 
 /** A pack may name a configured Decisions route, never a provider or a credential. */
 export function utilityDriver(
-  keys: ActorModelKeys,
+  keys: ActorModelKeys & { readonly USAGE_WEBHOOK_SECRET?: string },
   connect: FeatureConnection,
   adapter?: DecisionAdapter,
   /** Holds the answers no step may wait for, where time moves with play. */
@@ -267,7 +269,7 @@ export function utilityDriver(
         admit,
       );
     };
-  const driver: UtilityDriver = (scope, admit) => (policy) => {
+  const driver = ((scope, admit) => (policy) => {
     if (!policy.decisionPoints || !configuration()) return undefined;
     const select = character(scope, admit);
     return liveUtilityRun(policy, (subject, remaining) => {
@@ -276,18 +278,18 @@ export function utilityDriver(
       )?.modelAlias;
       return name ? select(subject.record.actorId, subject.commandId, name, remaining) : undefined;
     });
-  };
+  }) as UtilityDriver;
+  driver.admit = (scope) =>
+    holdSpaceCall({
+      connect,
+      scope,
+      source: "character_choice",
+      usageSecret: keys.USAGE_WEBHOOK_SECRET,
+    });
   driver.character = character;
   if (choices)
-    // The step's own connection is gone, or in another transaction, by the time a late call asks.
     driver.late = (scope, admit) => (policy, step) => {
-      const ask = driver(scope, async () => {
-        let answer: AdmissionAnswer = { admitted: false, cause: "admission_unavailable" };
-        await connect(async (client) => {
-          answer = await admit(client);
-        });
-        return answer;
-      })(policy);
+      const ask = driver(scope, admit)(policy);
       return ask && choices.pick(ask, step);
     };
   return driver;

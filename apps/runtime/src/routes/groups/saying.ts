@@ -6,7 +6,7 @@ import { OBSERVE_GRANT } from "../../inspector.js";
 import { sayAudience, scriptedSay } from "../../interactions.js";
 import { refuseOnlooker } from "../../world-commands.js";
 import { type GrantRight, type RouteGroup, type RouteServer, route } from "../group.js";
-import { jsonResponse, type RequestNote, readMetadata } from "../requests.js";
+import { jsonResponse, type RequestNote, readBoundedJson, readMetadata } from "../requests.js";
 
 declare module "../group.js" {
   interface RouteGroups {
@@ -40,7 +40,7 @@ async function say(
 ): Promise<Response> {
   try {
     const identified = await server.authenticator.identify(request.clone());
-    const say = decodeSayRequest(await request.json());
+    const say = decodeSayRequest(await readBoundedJson(request));
     const metadata = readMetadata(identified.correlationHeader);
     note.ids = { ...say.scope, ...metadata };
     const context = await server.authenticator.authorize(identified, metadata, right.grant);

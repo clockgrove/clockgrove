@@ -324,6 +324,12 @@ export class RowStore {
     return [...(this.#tables.get(table)?.keys() ?? [])];
   }
 
+  /** The first key of a table's rows that passes `test`; stops there. */
+  find(table: string, test: (key: string) => boolean): string | undefined {
+    for (const key of this.#tables.get(table)?.keys() ?? []) if (test(key)) return key;
+    return undefined;
+  }
+
   /** Steps counted since the store was built. */
   steps(): RowSteps {
     return Object.freeze({

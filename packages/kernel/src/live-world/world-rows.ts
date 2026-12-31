@@ -52,10 +52,15 @@ interface RowedCollection {
   readonly key: (item: unknown) => string | undefined;
   /**
    * How a thing's rows are found: keyed by the thing's id, or through a place index. Those of
+   * `"material"` are keyed so too, but rules also ask for some whose things are not in the place.
    * `"dead"` belong to no thing, and each place holds all of them. Those of `"persona"` are visitors,
    * and a place holds the ones its seeds name.
    */
-  readonly of: "self" | "thing" | "household" | PlaceIndexName;
+  readonly of: "self" | "material" | "thing" | "household" | PlaceIndexName;
+  /** The collection is a record, whose names are its rows' keys. */
+  readonly record?: true;
+  /** Its items' order means nothing: a rowed world keeps them in key order, never ranked. */
+  readonly unranked?: true;
 }
 
 /** The table holding the one header row: everything in a state outside the rowed collections. */
@@ -101,7 +106,23 @@ export const WORLD_ROW_COLLECTIONS: readonly RowedCollection[] = Object.freeze([
   { table: "asset-binding", path: ["assetBindings"], key: field("bindingId"), of: "subject" },
   { table: "surface-carried", path: ["surfaces", "carried"], key: carriedKey, of: "holder" },
   { table: "visitor", path: ["visitors"], key: visitorRowKey, of: "persona" },
-] as const);
+  { table: "fuel", path: ["elements", "fuels"], key: field("id"), of: "material", unranked: true },
+  {
+    table: "reading",
+    path: ["elements", "things"],
+    key: () => undefined,
+    of: "material",
+    record: true,
+    unranked: true,
+  },
+  {
+    table: "mass",
+    path: ["elements", "masses"],
+    key: (item: unknown) => (Array.isArray(item) ? field("id")({ id: item[0] }) : undefined),
+    of: "material",
+    unranked: true,
+  },
+]);
 
 const ROWED_TABLES: ReadonlySet<string> = new Set(WORLD_ROW_COLLECTIONS.map(({ table }) => table));
 
@@ -146,6 +167,10 @@ function itemsOf(
   const parent = second === undefined ? state : state[first];
   if (!isRecord(parent)) return undefined;
   const items = parent[second ?? first];
+  if (collection.record)
+    return isRecord(items)
+      ? { items: inKeyOrder(Object.entries(items)), ascending: true }
+      : undefined;
   if (!Array.isArray(items)) return undefined;
   const keyed: (readonly [string, unknown])[] = [];
   const seen = new Set<string>();
@@ -158,8 +183,13 @@ function itemsOf(
     seen.add(key);
     keyed.push([key, item]);
   }
-  return { items: keyed, ascending };
+  return collection.unranked && !ascending
+    ? { items: inKeyOrder(keyed), ascending: true }
+    : { items: keyed, ascending };
 }
+
+const inKeyOrder = (items: (readonly [string, unknown])[]) =>
+  items.sort(([left], [right]) => compare(left, right));
 
 interface SplitState {
   readonly header: WorldHeader;
@@ -171,13 +201,50 @@ interface SplitState {
 // when the slice contains only one home.
 const inlineHouseholdsOf = (state: WorldState) => (state.lifecycle?.households.length ?? 0) <= 2;
 
-function split(state: WorldState, inlineHouseholds = inlineHouseholdsOf(state)): SplitState {
+/** Up to this many materials stay in the header, as recorded worlds have them. */
+const INLINE_MATERIALS = 32;
+const inlineMaterialsOf = ({ elements }: WorldState) =>
+  Math.max(elements?.fuels.length ?? 0, elements?.masses?.length ?? 0) <= INLINE_MATERIALS;
+
+/** The small collections a layout leaves in the header. */
+interface Inline {
+  readonly households: boolean;
+  readonly materials: boolean;
+}
+
+const inlineOf = (state: WorldState): Inline => ({
+  households: inlineHouseholdsOf(state),
+  materials: inlineMaterialsOf(state),
+});
+
+/**
+ * `state` with its rowed materials in the order their rows give them, so that a world never read back
+ * from its rows holds the same lists as one that was.
+ */
+function inRowOrder(state: WorldState): WorldState {
+  const { elements } = state;
+  if (elements === undefined || inlineMaterialsOf(state)) return state;
+  const sorted = <T>(items: readonly T[], key: (item: T) => string): readonly T[] =>
+    items.every((item, at) => at === 0 || compare(key(items[at - 1]!), key(item)) < 0)
+      ? items
+      : [...items].sort((left, right) => compare(key(left), key(right)));
+  const fuels = sorted(elements.fuels, ({ id }) => id);
+  const masses = elements.masses && sorted(elements.masses, ([id]) => id);
+  if (fuels === elements.fuels && masses === elements.masses) return state;
+  return Object.freeze({
+    ...state,
+    elements: Object.freeze({ ...elements, fuels, ...(masses && { masses }) }),
+  });
+}
+
+function split(state: WorldState, inline = inlineOf(state)): SplitState {
   const rest: Record<string, unknown> = { ...state };
   const collections = new Map<string, readonly (readonly [string, unknown])[]>();
   const rowed: string[] = [];
   const ordered: string[] = [];
   for (const collection of WORLD_ROW_COLLECTIONS) {
-    if (inlineHouseholds && collection.table === "household") continue;
+    if (inline.households && collection.table === "household") continue;
+    if (inline.materials && collection.of === "material") continue;
     const keyed = itemsOf(state as unknown as Record<string, unknown>, collection);
     if (keyed === undefined) continue;
     rowed.push(collection.table);
@@ -269,10 +336,19 @@ function* splitRows({ header, collections }: SplitState): Generator<Row> {
     for (const [key, item] of items) yield [table, key, item];
 }
 
-/** The exact row layout of recorded simulator artifacts and pre-2737 partition hashes. */
-export function recordedHouseholdFingerprint(state: WorldState): string {
-  return fingerprintOfRows(splitRows(split(physicalWorldState(state), true)));
+/**
+ * The exact row layouts of recorded simulator artifacts and older partition hashes: materials in the
+ * header, and before 2737 households too.
+ */
+export function recordedFingerprints(state: WorldState): readonly string[] {
+  const physical = physicalWorldState(state);
+  return [true, inlineHouseholdsOf(state)].map((households) =>
+    fingerprintOfRows(splitRows(split(physical, { households, materials: true }))),
+  );
 }
+
+/** The tables a state's rows go to. Whole-state. */
+export const rowedTables = (state: WorldState): readonly string[] => split(state).header.rowed;
 
 /** A header row's value without the private members `physicalWorldState` leaves out. */
 function physicalHeader(value: unknown): unknown {
@@ -323,7 +399,8 @@ export function worldValueFromRows(rows: Iterable<Row>): WorldState {
     if (!header.rowed.includes(collection.table)) continue;
     const held = tables.get(collection.table) ?? new Map<string, unknown>();
     // The state drops the keys, so its hash cannot vouch for them.
-    for (const [key, item] of held)
+    // A record keeps them.
+    for (const [key, item] of collection.record ? [] : held)
       if (collection.key(item) !== key)
         throw new RowStoreError(`a row of ${collection.table} is not keyed by its item`);
     const keys = header.ordered.includes(collection.table)
@@ -333,10 +410,7 @@ export function worldValueFromRows(rows: Iterable<Row>): WorldState {
           tables.get(rankTable(collection.table)) ?? new Map<string, unknown>(),
         )
       : [...held.keys()].sort(compare);
-    const items = keys.map((key) => held.get(key));
-    const [first, second] = collection.path;
-    if (second === undefined) state[first] = items;
-    else state[first] = { ...(state[first] as Record<string, unknown>), [second]: items };
+    put(state, collection, keys, held);
   }
   return state as unknown as WorldState;
 }
@@ -418,6 +492,8 @@ export interface PlaceSeeds {
    * the covers a walking actor may pass under. Every actor, and so every life, is read anyway.
    */
   readonly timed?: true;
+  /** Read every material, as `timed` does, but not the things themselves. */
+  readonly materials?: true;
   /** A visitor can notice exposed flames outside their own room. */
   readonly flames?: true;
   /** Component ids: the things that hold them are read as `things` are. */
@@ -492,15 +568,27 @@ export interface LiveWorldSteps extends RowSteps, IndexSteps {
 
 type Changes = ReadonlyMap<string, ReadonlyMap<string, unknown>>;
 
-function itemsAt(state: Readonly<Record<string, unknown>>, collection: RowedCollection) {
+function itemsAt(
+  state: Readonly<Record<string, unknown>>,
+  collection: RowedCollection,
+): readonly (readonly [string | undefined, unknown])[] {
   const [first, second] = collection.path;
   const parent = second === undefined ? state : state[first];
   const items = isRecord(parent) ? parent[second ?? first] : undefined;
-  return Array.isArray(items) ? (items as readonly unknown[]) : [];
+  if (collection.record) return isRecord(items) ? Object.entries(items) : [];
+  return Array.isArray(items) ? items.map((item) => [collection.key(item), item] as const) : [];
 }
 
-function put(state: Record<string, unknown>, collection: RowedCollection, items: unknown[]): void {
+function put(
+  state: Record<string, unknown>,
+  collection: RowedCollection,
+  keys: readonly string[],
+  rows: ReadonlyMap<string, unknown>,
+): void {
   const [first, second] = collection.path;
+  const items = collection.record
+    ? Object.fromEntries(keys.map((key) => [key, rows.get(key)]))
+    : keys.map((key) => rows.get(key));
   if (second === undefined) state[first] = items;
   else state[first] = { ...(state[first] as Record<string, unknown>), [second]: items };
 }
@@ -516,14 +604,28 @@ export interface WorldVersion {
    * state together; `undefined` when there is none.
    */
   readonly item: (table: string, key: string) => unknown;
+  /** The ids of the materials alight, in ascending order, without putting the state together. */
+  readonly alight: () => readonly string[];
 }
 
-/** A thing by id, with the same version's passage placements when reading a world. */
-export type ThingLookup = Pick<WorldState, "fastenings" | "elements" | "environment"> &
-  ((objectId: string) => WorldState["entities"][number] | undefined);
+type Reading = NonNullable<WorldState["elements"]>["things"][string];
+
+/** A thing by id, with the same version's passage placements and materials when reading a world. */
+export type ThingLookup = Pick<WorldState, "fastenings" | "environment"> & {
+  /** What the elements made of a thing. */
+  readonly reading?: (objectId: string) => Reading | undefined;
+  readonly alight?: () => readonly string[];
+} & ((objectId: string) => WorldState["entities"][number] | undefined);
+
+/** What the elements made of a thing, in a state or a version read thing by thing. */
+export const readingOf = (
+  state: Pick<WorldState, "elements"> | ThingLookup | undefined,
+  objectId: string,
+): Reading | undefined =>
+  typeof state === "function" ? state.reading?.(objectId) : state?.elements?.things[objectId];
 
 export function thingsOf(
-  version: Pick<WorldVersion, "item"> & Partial<Pick<WorldVersion, "current">>,
+  version: Pick<WorldVersion, "item"> & Partial<Pick<WorldVersion, "current" | "alight">>,
 ): ThingLookup {
   const lookup = (objectId: string) => version.item("thing", objectId) as ReturnType<ThingLookup>;
   // Fastenings live in the header. Reading them needs no entity scan or state assembly.
@@ -531,7 +633,10 @@ export function thingsOf(
   return Object.assign(lookup, {
     ...(environment && { environment }),
     ...(fastenings && { fastenings }),
-    ...(elements && { elements }),
+    ...(elements && {
+      reading: (objectId: string) => version.item("reading", objectId) as Reading | undefined,
+      ...(version.alight && { alight: version.alight }),
+    }),
   });
 }
 
@@ -540,12 +645,17 @@ function itemsIn(state: WorldState, table: string): ReadonlyMap<string, unknown>
   const collection = WORLD_ROW_COLLECTIONS.find((candidate) => candidate.table === table);
   if (collection === undefined) throw new RowStoreError(`rows of an unknown table ${table}`);
   return new Map(
-    itemsAt(state as unknown as Record<string, unknown>, collection).flatMap((item) => {
-      const key = collection.key(item);
-      return key === undefined ? [] : [[key, item] as const];
-    }),
+    itemsAt(state as unknown as Record<string, unknown>, collection).flatMap(([key, item]) =>
+      key === undefined ? [] : [[key, item] as const],
+    ),
   );
 }
+
+const isAlight = (reading: unknown): boolean => isRecord(reading) && reading.heat === "burning";
+const alightIn = ({ elements }: Partial<WorldState>): string[] =>
+  Object.entries(elements?.things ?? {})
+    .flatMap(([id, reading]) => (isAlight(reading) ? [id] : []))
+    .sort(compare);
 
 /** A state no live world holds, read as a version: the first look in a collection indexes it. */
 export function versionOf(state: WorldState): WorldVersion {
@@ -558,6 +668,7 @@ export function versionOf(state: WorldState): WorldVersion {
       if (items === undefined) tables.set(table, (items = itemsIn(state, table)));
       return items.get(key);
     },
+    alight: () => alightIn(state),
   });
 }
 
@@ -591,7 +702,8 @@ class StateVersion {
   }
 
   static of(state: WorldState): StateVersion {
-    return new StateVersion(undefined, state);
+    const ordered = inRowOrder(state);
+    return new StateVersion(undefined, ordered, ordered === state ? undefined : state);
   }
 
   /** The version a place's rows made, under `header`. */
@@ -639,6 +751,22 @@ class StateVersion {
     return header.rowed.includes(table)
       ? this.value(rows, table, key)
       : itemsIn(header.state as unknown as WorldState, table).get(key);
+  }
+
+  /** The materials alight in this version; `now` are those of the current one. */
+  alight(rows: RowStore, now: readonly string[]): readonly string[] {
+    const header = decodeHeader(this.value(rows, WORLD_HEADER_TABLE, WORLD_HEADER_KEY));
+    if (!header.rowed.includes("reading")) return alightIn(header.state);
+    const ids = new Set(now);
+    const seen = new Set<string>();
+    for (let at = this.#toward; at !== undefined; at = at.next.#toward)
+      for (const [key, reading] of at.held.get("reading") ?? []) {
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (isAlight(reading)) ids.add(key);
+        else ids.delete(key);
+      }
+    return [...ids].sort(compare);
   }
 
   state(rows: RowStore, count: (items: number) => void): WorldState {
@@ -703,6 +831,10 @@ const OWN_ORDER: ReadonlyMap<string, (left: string, right: string) => number> = 
   ],
 ]);
 
+const UNRANKED: ReadonlySet<string> = new Set(
+  WORLD_ROW_COLLECTIONS.flatMap(({ table, unranked }) => (unranked ? [table] : [])),
+);
+
 /** What a change on a place asks of the rows outside it. */
 interface RowsBeside {
   readonly holds: (table: string, key: string) => boolean;
@@ -726,10 +858,20 @@ function placeChanges(
   beside: RowsBeside,
 ): { readonly header: WorldHeader; readonly changes: Changes } {
   const rowedHomes = view.header.rowed.includes("household");
-  const before = split(view.state, !rowedHomes);
-  const after = split(next, !rowedHomes && inlineHouseholdsOf(next));
+  const rowedMaterials = view.header.rowed.includes("fuel");
+  const before = split(view.state, { households: !rowedHomes, materials: !rowedMaterials });
+  const after = split(next, {
+    households: !rowedHomes && inlineHouseholdsOf(next),
+    materials: !rowedMaterials && inlineMaterialsOf(next),
+  });
   if (view.header.rowed.some((table) => !after.header.rowed.includes(table)))
     throw new NotOnAPlace("an act on a place changed how the world is rowed");
+  const total = (table: string) =>
+    beside.count(table) +
+    (after.collections.get(table)?.length ?? 0) -
+    (before.collections.get(table)?.length ?? 0);
+  if (rowedMaterials && Math.max(total("fuel"), total("mass")) <= INLINE_MATERIALS)
+    throw new NotOnAPlace("an act on a place left few enough materials for the header");
   const rowed = after.header.rowed;
   const ordered: string[] = [];
   const changes = new Map<string, Map<string, unknown>>();
@@ -758,6 +900,7 @@ function placeChanges(
             throw new NotOnAPlace("an act on a place gave a component an id held elsewhere");
       }
     if (changed.size > 0) changes.set(table, changed);
+    if (UNRANKED.has(table)) continue;
     const wasOrdered = view.header.ordered.includes(table);
     const kept = now.filter(([key]) => held.has(key)).map(([key]) => key);
     const same = kept.every((key, index) => key === was[index]?.[0]) && kept.length === was.length;
@@ -996,6 +1139,7 @@ const asksOnly = ({ type, payload }: WorldEvent): boolean =>
 function replaySeeds(event: WorldEvent): PlaceSeeds {
   if (event.type === "elements.changed")
     return {
+      materials: true,
       named: event.payload.changes.flatMap((change) =>
         change.kind === "burned" || change.kind === "put-out" ? [change.objectId] : [],
       ),
@@ -1273,6 +1417,7 @@ export class LiveWorld implements LiveRows<WorldState> {
       current: () => version.current(),
       state: () => version.state(this.#rows, this.#count),
       item: (table: string, key: string) => version.item(this.#rows, table, key),
+      alight: () => version.alight(this.#rows, this.#indexes.keys("alight", "alight")),
     });
   }
 
@@ -1649,10 +1794,13 @@ export class LiveWorld implements LiveRows<WorldState> {
       for (const id of this.#indexes.keys("actor", "actor")) want(id);
     for (const id of this.#indexes.keys("portal", "portal")) want(id);
     const elements = (header.state as Partial<WorldState>).elements;
-    if (seeds.flames && !seeds.timed) {
-      if (elements?.fire)
-        for (const { id } of elements.fuels) if (elements.things[id]?.heat === "burning") want(id);
-    }
+    const rowedMaterials = header.rowed.includes("fuel");
+    const alight = rowedMaterials
+      ? this.#indexes.keys("alight", "alight")
+      : alightIn(header.state as Partial<WorldState>);
+    if (seeds.flames && !seeds.timed && elements?.fire) for (const id of alight) want(id);
+    const everyMaterial =
+      rowedMaterials && (seeds.timed || seeds.materials) ? this.#rows.keys("fuel") : [];
     if (this.#indexes.hasTemporaryHolds)
       for (const persona of seeds.personas ?? [])
         for (const id of this.#indexes.keys("heldFor", "for:" + persona)) want(id, true);
@@ -1674,8 +1822,9 @@ export class LiveWorld implements LiveRows<WorldState> {
         for (const { objectId } of this.visitors.held()) want(objectId);
         for (const id of this.visitors.burning()) want(id);
       }
-      for (const fuel of elements?.fuels ?? [])
-        want(fuel.id, !!elements?.waters || elements?.things[fuel.id]?.heat === "burning");
+      const flames = new Set(alight);
+      const fuels = rowedMaterials ? everyMaterial : (elements?.fuels ?? []).map(({ id }) => id);
+      for (const id of fuels) want(id, !!elements?.waters || flames.has(id));
       if (elements)
         for (const part of (header.state as Partial<WorldState>).structure ?? [])
           want(part.id, true);
@@ -1739,6 +1888,24 @@ export class LiveWorld implements LiveRows<WorldState> {
     for (const id of ends) want(id);
     const ids = this.#thingsInOrder(things.keys(), seeds.sought === true);
     const state: Record<string, unknown> = { ...header.state };
+    let materials: readonly string[] = [];
+    if (rowedMaterials) {
+      // Rules ask what is alight and how supports fare wherever they are, and what a gone thing
+      // weighed that an act puts back.
+      const asked = new Set([
+        ...ids,
+        ...everyMaterial,
+        ...alight,
+        ...((header.state as Partial<WorldState>).structure ?? []).map(({ id }) => id),
+        ...(seeds.things ?? []),
+        ...(seeds.named ?? []),
+        ...(seeds.referenced ?? []),
+      ]);
+      // One material of another place tells an act that takes this place's last that more are left.
+      const other = this.#rows.find("fuel", (id) => !things.has(id));
+      if (other !== undefined) asked.add(other);
+      materials = this.#inOrder(asked);
+    }
     for (const collection of WORLD_ROW_COLLECTIONS) {
       if (!header.rowed.includes(collection.table)) continue;
       const rows = new Map<string, unknown>();
@@ -1757,8 +1924,8 @@ export class LiveWorld implements LiveRows<WorldState> {
           for (const key of this.#indexes.keys("persona", persona))
             rows.set(key, transaction.read(collection.table, key));
       else
-        for (const id of ids)
-          for (const key of collection.of === "self"
+        for (const id of collection.of === "material" ? materials : ids)
+          for (const key of collection.of === "self" || collection.of === "material"
             ? [id]
             : this.#indexes.keys(collection.of, id)) {
             const value = transaction.read(collection.table, key);
@@ -1777,13 +1944,9 @@ export class LiveWorld implements LiveRows<WorldState> {
         keys = [...rows.keys()].sort((left, right) => ranks.get(left)! - ranks.get(right)!);
         this.#sorted += keys.length;
         // Rows keyed by the thing's own id were read in the order of the things.
-      } else if (collection.of === "thing" || collection.of === "self") keys = [...rows.keys()];
+      } else if (["thing", "self", "material"].includes(collection.of)) keys = [...rows.keys()];
       else keys = this.#inOrder(rows.keys());
-      put(
-        state,
-        collection,
-        keys.map((key) => rows.get(key)),
-      );
+      put(state, collection, keys, rows);
     }
     const indexes = this.#indexes;
     return {

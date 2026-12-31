@@ -6,7 +6,7 @@ import {
   type WorldEntity,
   type WorldState,
 } from "@clockgrove/domain";
-import type { ThingLookup } from "../live-world/world-rows.js";
+import { readingOf, type ThingLookup } from "../live-world/world-rows.js";
 import { sightInLight } from "./body-senses.js";
 import { lidStates } from "./fastenings.js";
 import type { VisitorSenses } from "./knowledge.js";
@@ -18,8 +18,8 @@ import { op, visit } from "./steps.js";
 
 export { exposed };
 
-function burns(state: Pick<WorldState, "elements">, entity: WorldEntity, lit: boolean) {
-  const material = state.elements?.things[entity.objectId];
+function burns(state: WorldState | ThingLookup, entity: WorldEntity, lit: boolean) {
+  const material = readingOf(state, entity.objectId);
   return !material?.ash && (lit || material?.heat === "burning");
 }
 
@@ -93,8 +93,7 @@ function sourceRooms(
     if (place?.open) spaces.push(place.root.spaceId);
   }
   if (typeof state === "function") {
-    for (const { id } of state.elements?.fuels ?? [])
-      if (state.elements?.things[id]?.heat === "burning") burning.add(id);
+    for (const id of state.alight?.() ?? []) burning.add(id);
     for (const id of burning) {
       if (sourceId && id !== sourceId) continue;
       const entity = state(id);
@@ -133,7 +132,7 @@ export function ambientDark(room: VisitorSpace | undefined, state?: WorldState |
     if ("phase" in when) return state.environment?.phase === when.phase;
     const thing =
       typeof state === "function" ? state(when.thing) : findEntity(state.entities, when.thing);
-    const present = thing && entityIsActive(thing) && !state.elements?.things[when.thing]?.ash;
+    const present = thing && entityIsActive(thing) && !readingOf(state, when.thing)?.ash;
     const matches =
       when.state === "gone"
         ? !present

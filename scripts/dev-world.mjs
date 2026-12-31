@@ -33,6 +33,7 @@ const SAFETY_RULE_NAMES = ["adults-only-free-text-chat"];
 const usage = `Usage: ${standalone ? "clockgrove world dev (--pack <pack-directory> | --example reference|fixture)" : "pnpm dev:world [--pack <pack-directory> | --example reference|fixture]"} [--ephemeral] [--seed <text>] [--port <port>] [--hours <hours>] [--spend-cap <dollars>]
                      [--scenario <name>] [--client-origin <origin>]... [--safety-rule <name>]...
                      [--grant-player-move-object] [--referee-script <file>] [--media-file <file>] [--record <file>]
+                     [--requests-per-minute <count>]
 
        ${standalone ? "clockgrove world" : "pnpm dev:world"} clear-private (--pack <pack-directory> | --example reference|fixture)
                      [--seed <text>] [--scenario <name>] [--grant-player-move-object]
@@ -60,6 +61,9 @@ const usage = `Usage: ${standalone ? "clockgrove world dev (--pack <pack-directo
               world's answers (CORS); repeat it for more. A native client needs none.
   --grant-player-move-object
               let the local player settle movable objects in all spaces for this run
+  --requests-per-minute
+              how many requests each caller may make a minute (default 60, as a new hosted world;
+              at most 10000); raise it for a program that relays many players from this machine
   --safety-rule
               a safety rule the world enables (${SAFETY_RULE_NAMES.join(", ")}); repeat it for
               more. A request it covers is refused unless the token carries the claim it needs.
@@ -99,6 +103,7 @@ async function launch() {
         scenario: { type: "string" },
         "client-origin": { type: "string", multiple: true },
         "grant-player-move-object": { type: "boolean" },
+        "requests-per-minute": { type: "string" },
         "safety-rule": { type: "string", multiple: true },
         help: { type: "boolean", short: "h" },
       },
@@ -186,6 +191,19 @@ async function launch() {
       throw new Error(
         `--hours must be a number of hours above 0 and at most 596, not "${values.hours}"`,
       );
+    const requestsPerMinute =
+      values["requests-per-minute"] === undefined
+        ? undefined
+        : Number(values["requests-per-minute"]);
+    if (
+      requestsPerMinute !== undefined &&
+      !(
+        Number.isInteger(requestsPerMinute) &&
+        requestsPerMinute >= 1 &&
+        requestsPerMinute <= 10_000
+      )
+    )
+      throw new Error("--requests-per-minute must be a whole number from 1 to 10000");
     if (values.seed === "") throw new Error("--seed must not be empty");
     if (values.scenario !== undefined) {
       const scenarios = path.join(pack, "local-scenarios");
@@ -238,6 +256,7 @@ async function launch() {
       spendCapMicrousd,
       clientOrigins,
       safetyRules,
+      requestsPerMinute,
       grantPlayerMoveObject: values["grant-player-move-object"],
       seed: values.seed,
       scenario: values.scenario,

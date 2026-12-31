@@ -10,7 +10,7 @@ import {
   PostgreSqlDispatchStore,
   PostgreSqlWorldCommandJournal,
 } from "@clockgrove/persistence";
-import { createSimulatorPackPorts } from "@clockgrove/simulator";
+import { createSimulatorPackPorts, previewSeedProjection } from "@clockgrove/simulator";
 import {
   decodeResource,
   encodeResource,
@@ -315,9 +315,6 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
       });
     }
   } else if (variant === "two-players" || variant === "falling-light") {
-    if (variant === "falling-light")
-      source.manifest.expectedSeedProjectionHash =
-        "776512634259043d6655f502fc3de7089d15a06bb27b6a5107cd74ce6f4e1210";
     const path = "policies/visitors.json";
     const visitors = parseVisitorPolicy(decodeResource(source.resources[path]!, path));
     await putResource(source, "policies", path, {
@@ -522,6 +519,12 @@ export async function visitorSource(asked?: VisitorVariant, soundCount = 1) {
       (m) => m.modality === variant,
     );
     await putResource(source, "policies", path, perception);
+  }
+  // A light that water can put out starts among the world's materials.
+  if (dark || ["carried-hum", "falling-light", "dark-bearing"].includes(variant ?? "")) {
+    const seed = await previewSeedProjection(source, { sha256: sha256Hex });
+    if (!seed.ok) throw new Error(seed.error.message);
+    source.manifest.expectedSeedProjectionHash = seed.value.actual;
   }
   return source;
 }

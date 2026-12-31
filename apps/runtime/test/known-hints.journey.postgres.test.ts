@@ -3,13 +3,13 @@
 // test-seconds: 12
 // test-claim: With models off a guest can get help about visible and personally discovered things without revealing hidden names or ids.
 import { expect, it } from "vitest";
-import { guestWorlds } from "./guest-shared-world.js";
+import { guestWorlds, poster } from "./guest-shared-world.js";
 
 it("releases known names without a model and keeps discoveries personal", async ({
   onTestFinished,
 }) => {
   const start = await guestWorlds(onTestFinished);
-  const { call } = await start("known", true, undefined, {
+  const { call, world } = await start("known", true, undefined, {
     modelsOff: true,
     time: "play",
     policy: (policy) => ({
@@ -82,9 +82,15 @@ it("releases known names without a model and keeps discoveries personal", async 
   expect(await ada.ask("nudge")).toBe("Look at the Hammer.");
   expect(await ada.ask("pointer")).toBe("Look again.");
   expect(await ada.ask("answer")).toBe("Look again.");
-  expect(
-    (await call("play_hint", { token: ada.token, history: true })).value.history[0],
-  ).toMatchObject({ modelStatus: "off", ruling: "unknown-name" });
+  const rulings = await poster(world.origin)(
+    "/v1/runtime/visitors/hint-history",
+    { version: 1, ...world.scope },
+    world.owner.credential,
+  );
+  expect(((await rulings.json()) as { history: object[] }).history[0]).toMatchObject({
+    modelStatus: "off",
+    ruling: "unknown-name",
+  });
   await ada.act({ kind: "touch" });
   expect(await ada.ask("pointer")).toBe("Pick up the AXE!");
   expect(await ada.ask("answer")).toBe("Look again.");

@@ -1,5 +1,5 @@
 import type { TrustedExecutionContext as TrustedContext } from "@clockgrove/contracts/trusted";
-import { historyRequests } from "../../player-history.js";
+import { decodeHistoryRequest, historyRequests } from "../../player-history.js";
 import type { RuntimeScope } from "../../types.js";
 import type { PostgreSqlCommandOwner } from "../../world-commands.js";
 import { type RouteGroup, route } from "../group.js";
@@ -84,10 +84,16 @@ export const lookingRoutes: RouteGroup<"looking"> = {
           name: "visitorContext",
           // `revision: false` asks only who the caller is there, which no time lived through changes.
           split: (body): { scope: unknown; query: boolean | "stored" } => {
-            const { revision, ...scope } = (body ?? {}) as Record<string, unknown>;
+            const { revision, assists, recent, beforeAct, refusalId, ...scope } = (body ??
+              {}) as Record<string, unknown>;
+            const history = decodeHistoryRequest({ assists, recent, beforeAct, refusalId });
+            if (history) {
+              historyRequests.set(request, history);
+              if (revision === undefined) return { scope, query: false };
+            }
             return revision === false || revision === "stored"
               ? { scope, query: revision }
-              : { scope: body, query: true };
+              : { scope: revision === undefined ? scope : { ...scope, revision }, query: true };
           },
           ask: async (read, scope, context, revision) => ({
             answer: await read(scope, context, revision, historyRequests.get(request)),

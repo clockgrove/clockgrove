@@ -497,8 +497,10 @@ in further uses.
 When a use, a tear included, leaves a new or stronger mark or breaks the object, the condition
 records the public journal event as `damageEventId`. A weaker or equal mark,
 opening or consuming keeps the existing cause. Visitor look returns this ID
-beside the visible target's description. Pass it as `eventId` to
-`POST /v1/runtime/why` under the existing observation grant.
+beside the visible target's description. Guests and players in a private world pass it in
+`eventIds` to [`POST /v1/runtime/guests/perceptions`](mcp/http.md#post-v1runtimeguestsperceptions),
+which explains only what they perceived. `POST /v1/runtime/why` refuses them. A town's members
+pass it there as `eventId` under the existing observation grant.
 
 Strike and pry use gameplay grades. Light implements below 250 g score 1,
 ordinary tools below 750 g score 2 and heavier tools score 3. Add tool hardness

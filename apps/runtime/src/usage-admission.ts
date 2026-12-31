@@ -11,6 +11,7 @@ import {
   type UsageAdmissionRequestBody,
 } from "@clockgrove/contracts";
 import { Webhook } from "standardwebhooks";
+import type { TalkUsage } from "./character-talk.js";
 import { now } from "./clock.js";
 import { observeBudgets } from "./engine-telemetry.js";
 import {
@@ -29,7 +30,14 @@ export type SpendAdmission =
   | { readonly admitted: false; readonly cause: string };
 
 export type AdmissionAnswer =
-  | { readonly admitted: true; readonly reservePreviewRoute?: () => Promise<SpendAdmission> }
+  | {
+      readonly admitted: true;
+      readonly reservePreviewRoute?: () => Promise<SpendAdmission>;
+      /** Records what the call spent, where its admission is held per space (`holdSpaceCall`). */
+      readonly settle?: (usage: TalkUsage, costMicrousd: number | null) => Promise<void>;
+      /** The most provider calls admitted, where a job asked for several (`SpaceCaller.calls`). */
+      readonly calls?: number;
+    }
   | { readonly admitted: false; readonly cause: string };
 
 /** A space's admission outside any turn: its mode and budgets' answer and its hook (`admit_space_usage`). */
@@ -53,6 +61,7 @@ export function spaceAdmission(
     readonly hook_url: string | null;
     readonly principal_id: string;
     readonly persona_id: string | null;
+    readonly calls: number;
   };
   return {
     decision: row.decision,
@@ -73,6 +82,7 @@ export function spaceAdmission(
       actorId: null,
       sessionId: null,
       runId: null,
+      ...(row.calls > 1 && { calls: row.calls }),
     },
   };
 }
@@ -158,7 +168,22 @@ export function admittedShadowDecider(
   return {
     async pick(request) {
       const admission = await admit().catch(() => UNAVAILABLE);
-      if (admission.admitted) return decider.pick(request);
+      if (admission.admitted) {
+        let spent: { usage: TalkUsage; costMicrousd: number | null } = {
+          usage: { calls: 1, inputTokens: null, outputTokens: null },
+          costMicrousd: null,
+        };
+        try {
+          const picked = await decider.pick(request);
+          spent = {
+            usage: picked.usage ?? spent.usage,
+            costMicrousd: picked.costMicrousd ?? null,
+          };
+          return picked;
+        } finally {
+          await admission.settle?.(spent.usage, spent.costMicrousd);
+        }
+      }
       return {
         status: "failed",
         code: `usage_refused:${admission.cause}`,

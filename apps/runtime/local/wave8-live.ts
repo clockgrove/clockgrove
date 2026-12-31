@@ -166,7 +166,13 @@ export async function localObservation() {
   const ready = Promise.withResolvers<LocalWorldReady>();
   const stop = Promise.withResolvers<void>();
   const running = runLocalWorld(
-    { pack: FIXTURE_PACK, port: 0, sessionMs: 3 * bounds.timeoutMs, onRuntimeLog: () => {} },
+    {
+      pack: FIXTURE_PACK,
+      port: 0,
+      requestsPerMinute: 10_000,
+      sessionMs: 3 * bounds.timeoutMs,
+      onRuntimeLog: () => {},
+    },
     ready.resolve,
     stop.promise,
   );

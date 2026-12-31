@@ -139,6 +139,13 @@ identical body and `webhook-id`. Delivery is at least once and in order; dedupe 
 
 ## Admission before spend
 
+**One check goes on when a budget is spent.** The [live crisis referral](decision-shadow.md#live-crisis-referral)
+judge is held to no budget, mode or hook and uses up no budget, so that none of them leaves a person in crisis
+without the world's referral. It makes at most two calls a Talk turn, one for the person's message and, if that
+refers them, one for the reply. Each costs at most `maxCostMicrousd` (1,000, a tenth of a US cent, unless the operator
+[sets it](../runbooks/runtime.md#crisis-referral)). [Model costs](model-costs.md) list them as `crisis-referral`.
+A turn the world refuses, as while it is `paused` or `read_only`, starts none.
+
 The engine asks before a turn's every model call, fallback and tool execution, and before each shadow's and
 the [personal-details](personal-details.md#the-doors) judge's model call. Order: the space's
 [world mode](#world-modes), budgets, then hook. A tool call is asked once, before its effect intent.
@@ -183,7 +190,10 @@ period are first budgeted and continues while off.
 Admission locks the world, checks budgets and reserves one call per session,
 category and source. Committing usage adds actual quantities and releases the reservation.
 Uncaptured reservations expire after 300 s. A `calls` budget counts held reservations,
-preventing concurrent overruns. Token budgets admit below the limit, which the admitted
+preventing concurrent overruns. A picture, a play or a sent file's check is one job of several calls,
+admitted once for the most it may make, or for as many as a `calls` budget has room for. Too few to
+finish refuses the job. The media factory stops at that number and reports the calls it made, which are
+the ones counted. A mode or hook answer that changes meanwhile holds from the next job. Token budgets admit below the limit, which the admitted
 call may exceed. Unknown quantities block their budget until reset.
 
 ### Admission hook
@@ -211,9 +221,11 @@ Each live admission the budgets pass is posted, signed like webhooks:
                  "sessionId": "…", "runId": "…" } }
 ```
 
+A job that may make more than one call adds `calls`, the most it may make.
+
 `source` is `run_step`, `run_fallback`, `wake_triage`, `moderation_shadow`, `actor_reply_shadow`,
 `scene_reference` (a crowded turn's reference decision, reserved apart; unreserved
-usage refused), `reply_judge` (a reply's judge, settled with its step) or `personal_details`/`private_character`/`private_referee` (`actorId`, `sessionId`, `runId` `null`). The hook answers
+usage refused), `reply_judge` (a reply's judge, settled with its step) or `personal_details`/`private_character`/`private_referee`/`character_choice`/`background`/`embedding`/`media` (`actorId`, `sessionId`, `runId` `null`). The hook answers
 2xx `{ "admit": true }` or `{ "admit": false, "reason": "subscription_lapsed" }` (1 to 64 of
 `a-z0-9_`). Anything else, or none within 2 s, refuses.
 

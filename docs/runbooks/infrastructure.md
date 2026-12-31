@@ -123,7 +123,7 @@ An `mcpApps` list names the [MCP App packages](../protocols/mcp/apps.md) the wor
 - `local` and `ci` plan offline without credentials and must be empty.
 - `development` and `staging` need `CLOUDFLARE_API_TOKEN`, `NEON_API_KEY`, routing metadata and the [state settings](#opentofu-state).
 
-`pnpm test:cloud [environment] [--world <dir>]` (default `staging`) plans twice: same digest, no change. A hosted origin must refuse unauthenticated HTTPS requests with 401 and survive missed and duplicate deliveries. `--world` adds its cloud check (queues, recovery, database, limits), on `ci` per environment.
+`pnpm test:cloud [environment] [--world <dir>]` (default `staging`) plans twice: same digest, no change. A hosted origin must refuse unauthenticated HTTPS requests with 401 and survive missed and duplicate deliveries. A guest starts, plays, resumes and gives up a private world there, or is refused where the pack admits none. `--world` adds its cloud check (queues, recovery, database, limits), on `ci` per environment.
 
 ## Setting up a hosted environment
 

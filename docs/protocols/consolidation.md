@@ -124,7 +124,8 @@ The store appends each answer before the job asks its next question. A retry sta
 unrecorded candidate. An interruption between the model call and its database write may repeat
 that call.
 
-A failed model call ends the job `failed` with `consolidation-model-failed`. The LLM writes nothing.
+A failed model call ends the job `failed` with `consolidation-model-failed`. One the world's mode, a budget or its
+admission hook refuses is never made: the job ends with `consolidation-usage-refused`, and the next slot tries again. The LLM writes nothing.
 
 `supports` and `contradicts` become the belief's next revision through the belief policy's
 deterministic maths, as the perception pass computes it. The revision carries
@@ -215,6 +216,7 @@ principal on the read ceiling reads and never writes.
 | `consolidation-manifest-changed` | A manifest item's stored payload no longer matches its hash |
 | `consolidation-policy-changed` | The active policy version or model differs from the recorded inputs |
 | `consolidation-model-failed` | The decision model failed or its route was down |
+| `consolidation-usage-refused` | The world's mode, a usage budget or its admission hook refused the call |
 | `consolidation-step-exhausted` | The Workflow could not complete a step after its retries |
 | `daily-budget-exhausted` | Skip reason: the world's daily consolidation budget is spent |
 

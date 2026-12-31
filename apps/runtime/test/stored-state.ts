@@ -3,11 +3,19 @@ import {
   decodeCanonicalNode,
   decodeStateRows,
   type EncodedPartitionState,
+  encodePartitionRows,
   encodePartitionState,
+  encodeStateDocument,
+  type PartitionStateDocument,
   plainValue,
 } from "@clockgrove/application";
 import type { WorldEntity, WorldState } from "@clockgrove/domain";
-import { WORLD_HEADER_KEY, WORLD_HEADER_TABLE, worldValueFromRows } from "@clockgrove/kernel";
+import {
+  recordedFingerprints,
+  WORLD_HEADER_KEY,
+  WORLD_HEADER_TABLE,
+  worldValueFromRows,
+} from "@clockgrove/kernel";
 import { advanceCommand, kernelModel, type TestWorld } from "./world-fixture.js";
 
 /**
@@ -97,6 +105,54 @@ export function grownWorld(
     entities: arrange([...born.entities.map((e) => (e.objectId === LAMP ? lamp : e)), ...far]),
   };
   return { state, stored: encodePartitionState({ state, schedules, randomState: random }) };
+}
+
+/** A state whose movable things are all materials. */
+export function withMaterials(grown: WorldState): WorldState {
+  const ids = grown.entities.flatMap((e) => (e.physics?.movable ? [e.objectId] : [])).sort();
+  const elements: NonNullable<WorldState["elements"]> = {
+    ...{ integratedAt: grown.simulationTime, intervalMs: 600_000n, fire: true },
+    ...{ covered: [], water: [], spilled: [] },
+    fuels: ids.map((id) => ({
+      id,
+      material: "wood",
+      sealed: [],
+      declared: true,
+      unburnable: false,
+    })),
+    things: Object.fromEntries(ids.map((id) => [id, { wetness: "dry", heat: "cold" }])),
+    masses: ids.map((id) => [id, 5]),
+  };
+  return { ...grown, elements };
+}
+
+/** A document stored as before materials and more than two households had rows of their own. */
+export function storedInHeader(document: PartitionStateDocument): EncodedPartitionState {
+  const { state } = document;
+  const { header, rows } = encodePartitionRows(state);
+  const written = header as Record<"rowed" | "ordered", string[]> & { state: WorldState };
+  const kept = (table: string) => !/^(?:fuel|reading|mass|household)(?:-rank)?$/u.test(table);
+  const { elements, lifecycle } = state;
+  const older = {
+    state: {
+      ...written.state,
+      ...(elements && { elements }),
+      ...(lifecycle && {
+        lifecycle: {
+          ...written.state.lifecycle,
+          households: lifecycle.households,
+        },
+      }),
+    },
+    rowed: written.rowed.filter(kept),
+    ordered: written.ordered.filter(kept),
+  };
+  return Object.assign(encodeStateDocument(older, document), {
+    revision: state.revision,
+    simulationTime: state.simulationTime,
+    stateHash: recordedFingerprints(state)[0]!,
+    rows: rows.filter(({ table }) => kept(table)),
+  });
 }
 
 /** `principal` settling the lamp at `x`, against the partition at `revision`. */

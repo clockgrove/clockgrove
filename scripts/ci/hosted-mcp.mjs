@@ -221,7 +221,11 @@ async function local(options) {
   const { runLocalWorld } = await import("../../apps/runtime/local/world.ts");
   const ready = Promise.withResolvers();
   const stop = Promise.withResolvers();
-  const running = runLocalWorld({ pack: fixture, port: 0, sessionMs }, ready.resolve, stop.promise);
+  const running = runLocalWorld(
+    { pack: fixture, port: 0, requestsPerMinute: 10_000, sessionMs },
+    ready.resolve,
+    stop.promise,
+  );
   try {
     const world = await Promise.race([
       ready.promise,

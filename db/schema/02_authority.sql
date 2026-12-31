@@ -6,19 +6,30 @@ SELECT pg_catalog.set_config('search_path', '', false);
 
 CREATE SCHEMA clockgrove_management;
 
+CREATE FUNCTION clockgrove.inspector_allowance_spent(tenant text, principal text) RETURNS boolean
+    LANGUAGE sql STABLE
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+  -- Subscriptions repeat their check every 15 seconds. They spend an allowance of their own, 3,000 an
+  -- hour (twelve followed kinds), so what an owner follows never stops the owner's own reading.
+  SELECT (SELECT count(*) FROM (
+            SELECT 1 FROM clockgrove.inspector_accesses AS recent
+             WHERE recent.tenant_id = tenant AND recent.principal_id = principal
+               AND recent.event_check = asked.event_check
+               AND recent.accessed_at > statement_timestamp() - interval '1 hour'
+             LIMIT asked.allowance
+          ) AS window_rows) >= asked.allowance
+    FROM (SELECT checking AS event_check, CASE WHEN checking THEN 3000 ELSE 300 END AS allowance
+            FROM (SELECT coalesce(current_setting('app.inspector_event_check', true) = 'on', false) AS checking) AS setting
+         ) AS asked;
+$$;
+
 CREATE FUNCTION clockgrove.inspector_access_admitted() RETURNS boolean
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
   SELECT NOT clockgrove.has_runtime_context(clockgrove.runtime_tenant_id())
-      OR count(*) < 300
-    FROM (
-      SELECT 1 FROM clockgrove.inspector_accesses AS recent
-       WHERE recent.tenant_id = clockgrove.runtime_tenant_id()
-         AND recent.principal_id = clockgrove.runtime_principal_id()
-         AND recent.accessed_at > statement_timestamp() - interval '1 hour'
-       LIMIT 300
-    ) AS window_rows;
+      OR NOT clockgrove.inspector_allowance_spent(clockgrove.runtime_tenant_id(), clockgrove.runtime_principal_id());
 $$;
 
 CREATE FUNCTION clockgrove.record_inspector_access(access_world_id text, access_timeline_id text, access_space_id text, access_command_id text, access_decision text, access_reason_code text) RETURNS void
@@ -71,12 +82,7 @@ BEGIN
     RETURN;
   END IF;
   PERFORM pg_advisory_xact_lock(hashtext(tenant || ':' || principal));
-  IF (SELECT count(*) FROM (
-        SELECT 1 FROM clockgrove.inspector_accesses AS recent
-         WHERE recent.tenant_id = tenant AND recent.principal_id = principal
-           AND recent.accessed_at > statement_timestamp() - interval '1 hour'
-         LIMIT 300
-      ) AS window_rows) >= 300 THEN
+  IF clockgrove.inspector_allowance_spent(tenant, principal) THEN
     IF access_decision IS DISTINCT FROM 'deny' THEN
       RAISE EXCEPTION 'inspector access rate limit reached' USING ERRCODE = 'CG013';
     END IF;
@@ -87,10 +93,11 @@ BEGIN
   END IF;
   INSERT INTO clockgrove.inspector_accesses (
     tenant_id, principal_id, world_id, timeline_id, space_id, command_id, decision, reason_code,
-    subject, entry_id
+    subject, entry_id, event_check
   ) VALUES (
     tenant, principal, access_world_id, access_timeline_id, access_space_id, access_command_id,
-    access_decision, access_reason_code, access_subject, access_entry_id
+    access_decision, access_reason_code, access_subject, access_entry_id,
+    coalesce(current_setting('app.inspector_event_check', true) = 'on', false)
   );
 END;
 $$;
@@ -194,6 +201,7 @@ CREATE TABLE clockgrove.inspector_accesses (
     subject text DEFAULT 'causal-chain'::text NOT NULL,
     entry_id text,
     expires_at timestamptz,
+    event_check boolean DEFAULT false NOT NULL,
     CONSTRAINT inspector_accesses_command_id_check CHECK ((octet_length(command_id) >= 1)),
     CONSTRAINT inspector_accesses_decision_check CHECK ((decision = ANY (ARRAY['allow'::text, 'deny'::text]))),
     CONSTRAINT inspector_accesses_entry_id_check CHECK (((octet_length(entry_id) >= 1) AND ((subject = 'event'::text) OR (octet_length(entry_id) <= 2100)))),
@@ -598,6 +606,7 @@ $$;
 GRANT USAGE ON SCHEMA clockgrove_management TO clockgrove_management_reader;
 GRANT USAGE ON SCHEMA clockgrove_management TO clockgrove_guest_admission;
 
+REVOKE ALL ON FUNCTION clockgrove.inspector_allowance_spent(text,text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION clockgrove.inspector_access_admitted() FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.inspector_access_admitted() TO clockgrove_runtime;
 

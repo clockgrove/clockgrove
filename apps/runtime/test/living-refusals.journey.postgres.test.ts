@@ -1,7 +1,7 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
 // test-seconds: 10
-// test-claim: A living guest gets actionable advice and the owner retains the model outcome and exact refusal, even when admission throws.
+// test-claim: A living guest gets actionable advice and the owner retains the model outcome and exact refusal, even when admission throws or a mode or hook stops the call.
 import { AiSdkDecisionAdapter, decisionAlias, installLocalSpend } from "@clockgrove/model-gateway";
 import { expect, it } from "vitest";
 import { localSpend } from "../local/spend.js";
@@ -91,6 +91,43 @@ it("tells exhaustion from broken admission and records what became of each answe
   expect(kept.find((row) => row.evidence.modelStatus === "picked")?.evidence.receipt.outcome).toBe(
     "completed",
   );
+});
+
+it("says when a mode or hook stops free-form words", async ({ onTestFinished }) => {
+  const start = await guestWorlds(onTestFinished);
+  const host = await start("stopped", true);
+  const { attempt, records } = await player(host);
+  const sql = (query: string) => adminSql(host.fixture!.environment, query);
+  const paused = {
+    status: "refused",
+    code: "referee-paused",
+    reason:
+      "This world isn't taking free-form words right now. Named actions still work; try one of the actions look lists.",
+  };
+  const everywhere = "SELECT DISTINCT tenant_id,world_id,timeline_id,space_id";
+  await sql(`INSERT INTO clockgrove.world_modes (tenant_id,world_id,timeline_id,space_id,mode,principal_id)
+    ${everywhere},'restricted','owner' FROM clockgrove.world_memberships`);
+  expect(await attempt(scratch)).toMatchObject(paused);
+  await sql(`UPDATE clockgrove.world_modes SET mode = 'active';
+    INSERT INTO clockgrove.usage_admission_hooks (tenant_id,world_id,timeline_id,space_id,principal_id,hook_id,url)
+    ${everywhere},'owner','hook-'||space_id,'https://hooks.example.com/admit' FROM clockgrove.world_memberships`);
+  expect(await attempt(scratch)).toMatchObject(paused);
+  const kept = await records();
+  const refusal = {
+    code: "referee-paused",
+    path: "payload",
+    reason: "The referee may not be asked right now.",
+  };
+  expect(kept.map(({ evidence }) => [evidence.modelStatus, evidence.cause ?? null])).toEqual(
+    expect.arrayContaining([
+      ["unavailable", "world_mode_restricted"],
+      ["unavailable", "usage_admission_unavailable"],
+    ]),
+  );
+  expect(kept.filter((row) => row.evidence.cause).map((row) => row.evidence.refusal)).toEqual([
+    refusal,
+    refusal,
+  ]);
 });
 
 it("distinguishes a local cap from a lost permission request before sending words", async ({

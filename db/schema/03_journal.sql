@@ -805,7 +805,7 @@ CREATE FUNCTION clockgrove.visitor_denial_known(p_denial text) RETURNS boolean
     LANGUAGE sql IMMUTABLE PARALLEL SAFE
     AS $$
   SELECT p_denial = ANY (ARRAY['entry-denied','not-joined','policy-denied','not-yours','unavailable',
-    'referee-off','referee-budget','referee-unavailable','anchored','space-only',
+    'referee-off','referee-budget','referee-paused','referee-unavailable','anchored','space-only',
     'invalid-input','invalid-crossing','wrong-placement','not-held','inaccessible','full','gift-refused','absent','group','unknown-target',
     'unknown-use','same-object','tool-unreachable','target-unreachable','tool-unsupported','target-unsupported',
     'missing-physics','unusable','already-opened','too-dark','not-light','state-condition',

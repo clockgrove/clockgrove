@@ -205,8 +205,14 @@ import type { GuestActions, VisitorSql } from "./guest-actions.js";
 import { withGuestCitations } from "./guest-citations.js";
 import { handleGuestMcpRequest, PROGRAM_HEADER } from "./guest-mcp.js";
 import { readGuestPerceptions, readVisitorPage } from "./guest-perceptions.js";
-import { type GuestEnvironment, guestIssuerPort, isGuestRoute } from "./guest-shared.js";
+import {
+  type GuestEnvironment,
+  guestIssuerPort,
+  isGuestRoute,
+  verifiedPrivateWorld,
+} from "./guest-shared.js";
 import { readPlainLine } from "./guest-talk.js";
+import type { SharedGuest } from "./guest-tools/shared-play.js";
 import { heldWordsId } from "./held-words.js";
 import { GUEST_OWNER, hostedGuests, isVisitorRoute, serveVisitors } from "./hosted-guests.js";
 import { createHostedMcpNetwork, isHostedMcpNetwork } from "./hosted-mcp.js";
@@ -372,6 +378,7 @@ import { PostgreSqlRuleFiringInspector } from "./rule-inspector.js";
 import { PostgreSqlRunInspector } from "./runs.js";
 import { recordSalienceScores, type SalienceScoringRoute } from "./salience-scoring.js";
 import { SCENE_JOIN_HEADER, signSceneJoin } from "./scene-connections.js";
+import { countedCall, type SpaceCaller, UsageRefused } from "./space-spend.js";
 import { stanceReader } from "./stance-hearing.js";
 import {
   type CopiedStorage,
@@ -382,6 +389,8 @@ import {
   takeStorageCopy,
 } from "./storage-copy.js";
 import {
+  authenticationRefusalBody,
+  authenticationRefusalStatus,
   type RuntimeAuthenticationDependencies,
   TrustedRuntimeRequestAuthenticator,
 } from "./trusted-composition.js";
@@ -586,16 +595,17 @@ function personalDetailsPort<
 }
 
 function mediaStore(
-  connection: string,
+  { HYPERDRIVE, USAGE_WEBHOOK_SECRET }: RuntimeEnvironment,
   settings: import("./world-media.js").WorldMediaSettings,
 ): import("./world-media.js").WorldMedia["store"] {
   const soundCache: import("./sound-shelf.js").SoundCache = new Map();
   return (scope) =>
     worldMediaStore(
-      (run) => withHyperdrivePostgreSqlClient(connection, run),
+      (run) => withHyperdrivePostgreSqlClient(HYPERDRIVE?.connectionString ?? "", run),
       scope,
       settings.paid?.allowanceMicrousd ?? 0,
       soundCache,
+      { scope, usageSecret: USAGE_WEBHOOK_SECRET },
     );
 }
 
@@ -635,7 +645,7 @@ export class MediaFactoryDO extends DurableObject<RuntimeEnvironment> {
     this.handle = mediaSlot(
       { container: state.container, retain: (work) => state.waitUntil(work) },
       settings.paid ? env.VERCEL_AI_GATEWAY_API_KEY : undefined,
-      mediaStore(env.HYPERDRIVE?.connectionString ?? "", settings),
+      mediaStore(env, settings),
       env.ASSETS_BUCKET,
     );
   }
@@ -649,7 +659,7 @@ function worldFactory(env: RuntimeEnvironment): import("./world-media.js").World
   const settings = JSON.parse(env.WORLD_MEDIA) as import("./world-media.js").WorldMediaSettings & {
     maxInstances: number;
   };
-  const store = mediaStore(env.HYPERDRIVE?.connectionString ?? "", settings);
+  const store = mediaStore(env, settings);
   const common = {
     settings,
     store,
@@ -1267,7 +1277,9 @@ export async function startIngestionWorkflow(
   await binding.createBatch([{ id, params: { ...envelope, traceId } }]);
   const instance = await binding.get(id);
   const execution = await instance.status();
-  if (["errored", "terminated", "complete"].includes(execution.status)) await instance.restart();
+  // One that only waits to try refused model work again must still answer a deletion now.
+  if (["errored", "terminated", "complete", "waiting"].includes(execution.status))
+    await instance.restart();
   return id;
 }
 
@@ -1536,6 +1548,7 @@ export async function composePrivateArtifactStore(
 export function composeConversations(
   env: Pick<
     RuntimeEnvironment,
+    | "USAGE_WEBHOOK_SECRET"
     | "ARTIFACT_KEYRING"
     | "ARTIFACTS_BUCKET"
     | "METRICS"
@@ -1569,7 +1582,7 @@ export function composeConversations(
             conversationMessageLimit(env.CONVERSATION_MESSAGE_LIMIT),
             pairedFixture || !worldModelGateway(modelBindings).key
               ? undefined
-              : async (text, signal, principal, players = []) => {
+              : async (text, signal, principal, players = [], scope) => {
                   // The turn's principal is the cause: the vendor sees its safety identifier.
                   const safetyIdentifier =
                     principal === undefined
@@ -1579,7 +1592,12 @@ export function composeConversations(
                           principal.tenantId,
                           principal.principalId,
                         );
-                  return memoryEmbeddingRoute(modelBindings).embed({
+                  return memoryEmbeddingRoute(
+                    { ...env, ...modelBindings },
+                    undefined,
+                    undefined,
+                    scope,
+                  ).embed({
                     text: modelPlayers(players).mask(text),
                     signal,
                     ...(safetyIdentifier === undefined ? {} : { safetyIdentifier }),
@@ -2087,6 +2105,7 @@ export function withIngestionPorts<T>(
           env.RUNTIME_SIGNING_SECRET,
           undefined,
           choice.name,
+          env.USAGE_WEBHOOK_SECRET,
         ),
       graphRefusal: (record, policyVersion, pending) =>
         recordSourceGraphRefusal(client, record, policyVersion, pending),
@@ -2094,11 +2113,22 @@ export function withIngestionPorts<T>(
       transcription: {
         transcribe: (request) =>
           choice.key
-            ? observeAdapter("transcription", "elevenlabs/scribe-v2", () =>
-                principalTranscription(
-                  new AiSdkTranscriptionAdapter(choice.credentials, undefined, choice.name),
-                  env.RUNTIME_SIGNING_SECRET,
-                ).transcribe(request),
+            ? countedCall(
+                {
+                  connect: (operation) => operation(client),
+                  scope: request.scope!,
+                  source: "background",
+                  usageSecret: env.USAGE_WEBHOOK_SECRET,
+                },
+                "transcription",
+                "elevenlabs/scribe-v2",
+                () =>
+                  observeAdapter("transcription", "elevenlabs/scribe-v2", () =>
+                    principalTranscription(
+                      new AiSdkTranscriptionAdapter(choice.credentials, undefined, choice.name),
+                      env.RUNTIME_SIGNING_SECRET,
+                    ).transcribe(request),
+                  ),
               )
             : observeAdapter("transcription", "scripted-transcription", () =>
                 scriptedVoiceMemo.transcribe(request),
@@ -2992,7 +3022,7 @@ export function runtimeLogger(env: RuntimeEnvironment): RuntimeLogger {
 /**
  * The installation's guest issuer handles verification independently of game definitions.
  */
-function guestIssuer(env: RuntimeEnvironment): TrustedIssuerPort | undefined {
+export function guestIssuer(env: RuntimeEnvironment): TrustedIssuerPort | undefined {
   const local = (env as { LIVING_GUESTS?: { fetch(request: Request): Promise<Response> } })
     .LIVING_GUESTS;
   if (local)
@@ -3072,14 +3102,17 @@ export function guestMcpCharge(env: RuntimeEnvironment) {
   return async (
     token: string,
     bodyBytes: number,
-  ): Promise<{ readonly status: number; readonly error: string } | undefined> => {
+  ): ReturnType<NonNullable<SharedGuest["charge"]>> => {
     const { authentication } = composeRuntime(env);
     const admission = mcpAdmission(env, authentication);
     try {
       await admission.chargeBody(await admission.begin(token), bodyBytes);
     } catch (error) {
       if (error instanceof AuthenticationRefusedError)
-        return { status: 401, error: "authentication_refused" };
+        return {
+          status: authenticationRefusalStatus(error),
+          ...authenticationRefusalBody(error),
+        };
       if (error instanceof WorldMcpAdmissionRefusedError && error.code === "mcp_rate_limited")
         return { status: 429, error: "mcp_rate_limited" };
       return { status: 503, error: "mcp_admission_unavailable" };
@@ -3097,11 +3130,39 @@ export function guestMcpCharge(env: RuntimeEnvironment) {
   };
 }
 
+/** Whether a guest token's private world has expired, or was lost when its database was recreated. */
+const privateWorldGone = (env: RuntimeEnvironment) => async (token: object) => {
+  const world = verifiedPrivateWorld(token);
+  if (world === undefined) return false;
+  const { tenantId, worldId } = world;
+  // Each world's system principal lasts as long as it does, so it can read the row while there is one.
+  const authorization = {
+    tenantId: decodeOpaqueId(tenantId, "TenantId"),
+    principalId: decodeOpaqueId(`system:world:${worldId}`, "PrincipalId"),
+    privacyCeiling: { version: 1, allowedCategories: [] },
+  } as const;
+  return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+    withClientTransaction(client, { authorization }, () =>
+      client.query("SELECT FROM clockgrove.worlds WHERE tenant_id = $1 AND world_id = $2", [
+        tenantId,
+        worldId,
+      ]),
+    ),
+  ).then(
+    ({ rows }) => rows.length === 0,
+    // An outage says nothing of the world.
+    () => false,
+  );
+};
+
 export function composeRuntime(env: RuntimeEnvironment): RuntimeComposition {
   const supplied = suppliedComposition(env);
   const hosted = hostedMcp(env);
   const guest = guestIssuer(env);
-  const provider = composeTrustedIssuers(env, supplied.identityLinks, { guest });
+  const provider = composeTrustedIssuers(env, supplied.identityLinks, {
+    guest,
+    worldGone: privateWorldGone(env),
+  });
   const { memory, ...authentication } = supplied.authentication;
   const injected = {
     ...supplied,
@@ -5348,7 +5409,7 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
  * The request budget's caller check: the world's trusted issuers verify the token as authentication
  * does (signature, issuer, audience, expiry), with no identity link needed to count it.
  */
-const verifyCaller =
+export const verifyCaller =
   (env: RuntimeEnvironment, guest?: TrustedIssuerPort): CallerVerifier =>
   (credential) =>
     composeTrustedIssuers(env, async () => undefined, { guest }).verifyToken(credential);
@@ -6263,12 +6324,19 @@ export function worldReactionConsumers(env: RuntimeEnvironment): RuntimeQueueCon
           new PostgreSqlCognitiveEmbeddings(client, embeddingSentence).index(
             embeddingSystemAuthorization(item.tenantId, item.worldId),
             item,
-            memoryEmbeddingRoute(env, item.worldId, async (text) =>
-              modelPlayers(await playerMentions(client, item)).mask(text),
+            memoryEmbeddingRoute(
+              env,
+              item.worldId,
+              async (text) => modelPlayers(await playerMentions(client, item)).mask(text),
+              item,
             ),
             new AbortController().signal,
           ),
-        ),
+        ).catch((error: unknown) => {
+          // Its row stays pending, so the scheduled sweep sends it again.
+          if (error instanceof UsageRefused) return "refused" as const;
+          throw error;
+        }),
     ),
     worldReactions: new TypedQueueConsumer("world-reactions", {
       async handle(message) {
@@ -6358,9 +6426,10 @@ function embeddingSystemAuthorization(
 type ModelGatewayBinding = "MODEL_GATEWAY" | "VERCEL_AI_GATEWAY_API_KEY" | "OPENROUTER_API_KEY";
 
 function memoryEmbeddingRoute(
-  env: Pick<RuntimeEnvironment, ModelGatewayBinding>,
+  env: Pick<RuntimeEnvironment, ModelGatewayBinding | "HYPERDRIVE" | "USAGE_WEBHOOK_SECRET">,
   worldId?: string,
   project?: (text: string) => Promise<string>,
+  spender?: Omit<SpaceCaller["scope"], "spaceId"> & { readonly spaceId?: string },
 ): CognitiveEmbeddingRoute {
   const choice = worldModelGateway(env);
   const adapter = choice.key
@@ -6368,7 +6437,7 @@ function memoryEmbeddingRoute(
     : offlineEmbeddings;
   return {
     ...adapter.route,
-    embed: ({ text, signal, safetyIdentifier }) => {
+    embed: ({ text, signal, safetyIdentifier, spaceId = spender?.spaceId }) => {
       const invoke = async () =>
         adapter.embed({
           text: project && adapter !== offlineEmbeddings ? await project(text) : text,
@@ -6381,7 +6450,18 @@ function memoryEmbeddingRoute(
       // The offline route counts SHA-256 word buckets without a model call.
       return adapter === offlineEmbeddings
         ? invoke()
-        : observeAdapter("embeddings", adapter.route.model, invoke, worldId);
+        : countedCall(
+            {
+              connect: runtimeConnection(env),
+              scope: { ...spender!, spaceId: spaceId! },
+              source: "embedding",
+              usageSecret: env.USAGE_WEBHOOK_SECRET,
+            },
+            "embedding",
+            adapter.route.model,
+            () => observeAdapter("embeddings", adapter.route.model, invoke, worldId),
+            ({ inputTokens }) => inputTokens,
+          );
     },
   };
 }

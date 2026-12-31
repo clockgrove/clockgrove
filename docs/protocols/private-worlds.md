@@ -2,7 +2,8 @@
 
 A person starts a [world](../world-and-play.md#world) of their own from a town's pack, alone or with
 friends they invite. It is an ordinary world. Its acts, storage, rules, characters, Talk, media,
-`why` and owner's views are the town's code and routes, used with the private world's scope. Only three
+`why` and owner's views are the town's code and routes, used with the private world's scope. Its players read why through
+[what they perceived](mcp/http.md#post-v1runtimeguestsperceptions). Only three
 things differ: who may enter, that its clock may rest, stop or move with play, and that a player may
 [take back their last act](undo.md).
 Each place that tells one kind of world from another gives its reasons in a JSON array under
@@ -90,8 +91,8 @@ owner read requires `runtime:world-inspect` and `operator_evidence` in every tow
 rate limit applies and the audit records `agent-runs` with entry `private-worlds`.
 
 The Worker also writes `clockgrove.inspection_outcomes` before releasing an inspection.
-This operator record covers listings, copy requests, spending, call and run reads,
-journal pages and causes, including refused requests. Player list and roster reads
+This operator record covers every owner read and setting on this page, copy requests, `why`,
+flashbacks, view traces and resident histories, including refused requests. Player list and roster reads
 record only refusals. Unknown principals or unresolved targets are null. A listing
 names the town and returned worlds. Page bounds, cursor fingerprints, call IDs and
 disclosure decisions survive world expiry without retaining the content. Both this record
@@ -114,6 +115,23 @@ New play can move a world ahead of the cursor. Each row gives
 - `cost.knownCostMicrousd` and `cost.unknownCalls` across the live timeline.
 - `scope` for [model costs](model-costs.md) or the owner's `/v1/runtime/journal`.
   Both check the reader's rights again in that world.
+
+## The owner's calls
+
+Each takes the scope that the list above gives for a world, and the owner's bearer. The page linked gives its
+fields, answers, refusals and limits. Reads count toward the run inspector's rate limit.
+
+| `POST /v1/runtime/…` | What it does |
+| --- | --- |
+| `private-worlds/inspect` | Lists the worlds started here, [above](#inspecting-worlds-started-here). [`private.*` events](mcp/owner-events.md) tell of a start, an ending and a quiet world. |
+| `journal`, `causal-chain`, `why/counterfactual` | [The record](living-yard-observation.md), an act's receipt with its rule and inner ids, and what would have happened otherwise |
+| `runs/search`, `runs/inspect`, `model-calls/search` | [Runs, model calls and app reports](runs.md) with their text, or why it is withheld |
+| `model-costs/query` | [Costs](model-costs.md) by feature, day and world |
+| `model-calls/rerun`, `model-calls/rerun-budget` | [Trying a recorded call again](model-costs.md#preview-a-recorded-model-call), within a limit |
+| `previews/point`, `previews/fork`, `previews/close` | [A copy at an earlier point](timelines.md#opening-an-earlier-point), for whoever started the world |
+| `world-mode` | [Pausing or restricting](usage.md#world-modes) |
+| `usage/query`, `usage/budget`, `usage/admission-hook`, `usage/webhook` | [Usage, budgets and the hook](usage.md), set on the town |
+| `usage/referee` | [The allowance for free-form words](visitor-anchors.md) |
 
 ## Leaving a writing
 
@@ -185,7 +203,9 @@ stops the world. Then a private world's clock pauses and its acts are refused. A
 These are set for the town and hold in every world started from it:
 
 - [Budgets](usage.md#budgets), the admission hook and the shared referee's allowance are spent
-  together by the town and its private worlds. They cannot be set on a private world.
+  together by the town and its private worlds. They cannot be set on a private world. The
+  [check for a person in crisis](usage.md#admission-before-spend) alone goes on, at its own small cost, when they are
+  spent or refuse.
 - A town that is [paused or restricted](usage.md#world-modes) is so in its private worlds. One of them
   may also have a mode alone; then what either mode refuses is refused.
 - Moderation terms are copied when a world starts and whenever the town's change.

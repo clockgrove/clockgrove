@@ -6,6 +6,7 @@ import {
   entryRefusal,
   jsonResponse,
   type RequestNote,
+  readBoundedJson,
   readMetadata,
   refusal,
 } from "../requests.js";
@@ -37,7 +38,11 @@ async function residentHistory(
 ): Promise<Response> {
   try {
     const identified = await server.authenticator.identify(request.clone());
-    const input = decodeResidentHistoryRequest(await request.json());
+    if (note.inspection) note.inspection.principalId = identified.principalId;
+    const body = await readBoundedJson(request);
+    note.inspection?.target(body);
+    const input = decodeResidentHistoryRequest(body);
+    note.inspection?.select(input);
     const metadata = readMetadata(identified.correlationHeader);
     note.ids = { ...input, ...metadata };
     const context = await server.authenticator.authorize(
@@ -92,7 +97,9 @@ async function residentHistory(
       );
     }
     note.outcome = "read";
-    return jsonResponse({ ...history, archives });
+    const answer = { ...history, archives };
+    note.inspection?.served(answer);
+    return jsonResponse(answer);
   } catch (error) {
     return entryRefusal(note, error) ?? server.observationRefusal(note, error);
   }

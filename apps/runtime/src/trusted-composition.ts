@@ -1,5 +1,6 @@
 import {
   AuthenticationRefusedError,
+  AuthorizationRefusedError,
   type AuthProviderPort,
   authorizeRuntimePrincipal,
   type IdentityLinkPort,
@@ -19,7 +20,8 @@ import {
 
 import type { CallerAuthorityMemory, RememberedAuthority } from "./caller-authority.js";
 import { isGuestPrincipal } from "./guest-shared.js";
-import type { IssuedToken, TokenVerifierPort } from "./trusted-issuers.js";
+import { readBoundedJson } from "./routes/requests.js";
+import { type IssuedToken, identityWorldGone, type TokenVerifierPort } from "./trusted-issuers.js";
 import type { RuntimeRequestAuthenticator } from "./worker.js";
 
 export interface RuntimeAuthenticationDependencies {
@@ -87,7 +89,7 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
    * decoded between verification and principal mapping. Never resolves world authority.
    */
   async identify(request: Request): Promise<IdentifiedRuntimeRequest> {
-    return this.identifyWith(request, () => request.clone().json());
+    return this.identifyWith(request, () => readBoundedJson(request.clone()));
   }
 
   /**
@@ -119,7 +121,7 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
    */
   async identifyAct(
     request: Request,
-    readBody: () => Promise<unknown> = () => request.clone().json(),
+    readBody: () => Promise<unknown> = () => readBoundedJson(request.clone()),
   ): Promise<IdentifiedRuntimeRequest> {
     const memory = this.dependencies.memory;
     if (memory === undefined) return this.identifyWith(request, readBody);
@@ -166,6 +168,11 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
     return provider.verifyToken(credential);
   }
 
+  /** Whether the private world a verified guest token plays in no longer exists. */
+  async worldGone(token: IssuedToken): Promise<boolean> {
+    return (await this.dependencies.provider.worldGone?.(token)) ?? false;
+  }
+
   private async verifiedIdentity(request: Request): Promise<VerifiedExternalIdentity> {
     return this.dependencies.provider.authenticate(bearer(request));
   }
@@ -201,12 +208,33 @@ export class TrustedRuntimeRequestAuthenticator implements RuntimeRequestAuthent
    * for a caller from `identifyAct`, facts resolved for the same scope and branch use under the same
    * stamp are reused, and any other stamp resolves afresh, mapping a remembered identity again.
    * Every check below runs either way.
+   * A guest whose private world no longer exists is told so instead.
    */
   async authorize(
     identified: IdentifiedRuntimeRequest,
     metadata?: RuntimeRequestMetadata,
+    requiredGrant?: string,
+    branchUse?: BranchUse,
+    standing?: string,
+  ): Promise<TrustedExecutionContext> {
+    try {
+      return await this.resolveAuthority(identified, metadata, requiredGrant, branchUse, standing);
+    } catch (error) {
+      if (
+        (error instanceof AuthorizationRefusedError ||
+          error instanceof AuthenticationRefusedError) &&
+        (await identityWorldGone(identified.identity))
+      )
+        throw new TokenRefusedError("world-gone");
+      throw error;
+    }
+  }
+
+  private async resolveAuthority(
+    identified: IdentifiedRuntimeRequest,
+    metadata?: RuntimeRequestMetadata,
     requiredGrant = "runtime:no-op",
-    branchUse?: "command" | "read" | "recorded-read" | "conversation" | "usage-callback",
+    branchUse?: BranchUse,
     standing?: string,
   ): Promise<TrustedExecutionContext> {
     const requestMetadata = metadata ?? this.metadata(identified);
@@ -339,14 +367,25 @@ function scopeOf(body: unknown): { scope: RuntimeAuthorizationScope; commandId: 
   };
 }
 
+type BranchUse = "command" | "read" | "recorded-read" | "conversation" | "usage-callback";
+
+export const WORLD_GONE =
+  "This world is gone and cannot be brought back. Start a new one without this token.";
+
+const isWorldGone = (error: unknown) =>
+  error instanceof TokenRefusedError && error.reason === "world-gone";
+
+export const authenticationRefusalStatus = (error: unknown) => (isWorldGone(error) ? 410 : 401);
+
 /**
  * An authentication refusal's body. A refused token names its reason (`token-expired`,
  * `unknown-issuer`, `membership-banned`...) so a client can tell a stale token from a foreign one.
  */
 export function authenticationRefusalBody(error: unknown): {
-  error: "authentication_refused";
+  error: "authentication_refused" | "world-gone";
   reason?: string;
 } {
+  if (isWorldGone(error)) return { error: "world-gone", reason: WORLD_GONE };
   return error instanceof TokenRefusedError
     ? { error: "authentication_refused", reason: error.reason }
     : { error: "authentication_refused" };

@@ -200,7 +200,8 @@ the original request and key. Never repeat completed steps with fresh keys.
 | `preview_step_budget` | Preview exceeded its simulation allowance | Preview a shorter interval |
 | `proposal-open` | Another proposal pending | Resolve it first |
 | `referee-budget` | World exhausted its free-form allowance | Use a named action |
-| `referee-off` | Free-form decisions disabled | Choose from the listed actions |
+| `referee-off` | Free-form decisions disabled, as they always are in a copy | Choose from the listed actions |
+| `referee-paused` | World's mode, usage budget or admission hook stops free-form calls | Use a named action |
 | `referee-unavailable` | Free-form decision unavailable | Use a named action or try later |
 | `replace-saved-point` | Saving would overwrite progress | Ask first and use the returned undo ID to approve replacement |
 | `request-unclear` | Intent or target ambiguous | Clarify the action and name the target |
@@ -318,6 +319,7 @@ error arrived. Check the status and any retry hint before trying again.
 | `guests_unavailable` | Guest admission service unavailable | Try joining later |
 | `https_required` | The endpoint refused an insecure request | Use the runtime’s HTTPS address |
 | `inspection_failed` | The runtime failed while inspecting the world or handling a media request (500) | Check upload status before repeating a write. Retry reads later and report persistent failures to the operator |
+| `inspection_rate_limited` | The run inspector's hourly limit is reached for this world's tenant | Wait before inspecting again. Followed events have their own allowance |
 | `inspector_unavailable` | The runtime could not record the inspection | Check the result before retrying and ask the operator to restore the inspection service |
 | `invalid-body` | Guest endpoint could not decode the body | Send a valid JSON object |
 | `invalid-call` | The optional `Clockgrove-Call` header failed validation | Omit it on carry-on or correct the encoded call details |
@@ -392,6 +394,7 @@ error arrived. Check the status and any retry hint before trying again.
 | `turn_interrupted` | Guest talk stopped before the turn finished (503) | Retry the same request with the original `messageId` to resume without repeating speech |
 | `untrusted-host` | World does not trust the caller | Use the world's trusted host |
 | `visitor-absent` | Visitor has no current presence | Rejoin before asking about a thing |
+| `world-gone` | The private world this token plays in has expired or been lost | Start a new world without this token |
 | `world-left` | Start key points to a world permanently left | Request a new invitation or start anew with a fresh key |
 | `world-limit-reached` | Personal world allowance full | Resume an existing world |
 | `world-start-rule-unset` | Operator has yet to configure the world limit | Ask the operator to set it |
@@ -412,6 +415,7 @@ upload ID for status checks.
 | `bank-card` | A bank card is visible | Choose a photo without financial details |
 | `budget` | The world has exhausted its file budget | Continue without the upload or ask the owner about the budget |
 | `busy` | Too many files are being checked | Wait before trying again |
+| `checks-off` | This world isn't checking new files right now | Nothing was kept. Try again later |
 | `check-failed` | The file check failed | Try again later or use another file |
 | `child` | The world disallows photos showing children | Choose another photo |
 | `edited` | The recording could not be cleaned after editing | Save a fresh recording |

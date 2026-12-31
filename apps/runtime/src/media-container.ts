@@ -2,10 +2,10 @@ import { Buffer } from "node:buffer";
 import { now } from "./clock.js";
 import { type Recordings, sendWithSounds } from "./sound-shelf.js";
 import {
+  admittedInput,
   mediaBill,
   mediaRetrySeconds,
   type PaidJob,
-  qualifiedInput,
   type WorldMedia,
 } from "./world-media.js";
 import type { Outcome } from "./world-media-store.js";
@@ -217,10 +217,14 @@ export function mediaSlot(
     // The object alone owns the reservation, command and final transaction.
     const result = await store(scope)(
       { ...request, allowed: async () => true },
-      async (_, qualifiedReader, recordings) => {
+      async (_, qualifiedReader, recordings, limitCalls) => {
         const audio = request.medium === "sound";
         return mediaBill(
-          await run(audio ? "sound" : "paint", qualifiedInput(input, qualifiedReader), recordings),
+          await run(
+            audio ? "sound" : "paint",
+            admittedInput(input, qualifiedReader, limitCalls),
+            recordings,
+          ),
           audio,
           false,
           false,

@@ -15,7 +15,7 @@ import { NO_CALL, talkUsage } from "./character-talk.js";
 import { logModelCall } from "./local-model-log.js";
 import { featureAccounting, recordModelCost } from "./model-accounting.js";
 import { featureCallId, modelTrace } from "./traced-model-gateway.js";
-import { admitSpaceSpend, spaceAdmission } from "./usage-admission.js";
+import { admitSpaceSpend, type SpendAdmission, spaceAdmission } from "./usage-admission.js";
 
 type RecordOfCall = ModelCallRecord | DecisionCallRecord;
 export interface Visit {
@@ -49,6 +49,20 @@ function billed(record: RecordOfCall) {
   return { usage: talkUsage(record), cost: free ? 0 : attempt.costMicrousd, outcome };
 }
 
+/** A call never made. `cause` is the exact admission answer, for the owner's record only. */
+interface Withheld {
+  ruling: string;
+  cause?: string;
+  claimed: boolean;
+}
+
+/** Only a spent allowance is `referee-budget`; a mode, an unknown budget or the hook pauses the words. */
+const withheld = (cause: string, claimed: boolean): Withheld => ({
+  ruling: cause === "usage_budget_exhausted" ? "referee-budget" : "referee-paused",
+  cause,
+  claimed,
+});
+
 /** Commit both holds (and any hint claim) before asking the hook. Never hold locks across the network. */
 export async function runRefereeCall<T extends { record: RecordOfCall }>(
   { client, authorization, visitor: v }: Visit,
@@ -58,7 +72,7 @@ export async function runRefereeCall<T extends { record: RecordOfCall }>(
   usageSecret?: string,
   signal?: AbortSignal,
   hint?: HintClaim,
-): Promise<{ answer: T } | { ruling: string; claimed: boolean }> {
+): Promise<{ answer: T } | Withheld> {
   const ceiling = Math.max(1, Math.ceil(call.ceilingMicrousd));
   if (
     authorization.callerKind !== "person" ||
@@ -90,7 +104,7 @@ export async function runRefereeCall<T extends { record: RecordOfCall }>(
     return result.rows[0] as Record<string, unknown>;
   });
   if (row.decision === "skipped") return { ruling: String(row.cause), claimed: false };
-  if (row.decision !== "admitted") return { ruling: "referee-budget", claimed: false };
+  if (row.decision !== "admitted") return withheld(String(row.cause), false);
 
   const settle = (usage: typeof NO_CALL, cost: number | null) =>
     recordModelCost(feature, featureCallId(callId), "settlement", cost, usage, () =>
@@ -109,12 +123,14 @@ export async function runRefereeCall<T extends { record: RecordOfCall }>(
       ),
     );
   const grant = spaceAdmission(scope, "private_referee", row);
-  const admission = await admitSpaceSpend(grant, globalThis.fetch, usageSecret).catch(() => ({
-    admitted: false,
-  }));
+  const admission = await admitSpaceSpend(grant, globalThis.fetch, usageSecret).catch(
+    (): SpendAdmission => ({ admitted: false, cause: "usage_admission_unavailable" }),
+  );
   if (!admission.admitted || signal?.aborted) {
     await settle(NO_CALL, 0);
-    return { ruling: signal?.aborted ? "failed" : "referee-budget", claimed: true };
+    return signal?.aborted || admission.admitted
+      ? { ruling: "failed", claimed: true }
+      : withheld(admission.cause, true);
   }
   let answer: T;
   try {

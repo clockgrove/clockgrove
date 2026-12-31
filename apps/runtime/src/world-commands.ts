@@ -4065,20 +4065,16 @@ export class PostgreSqlCommandOwner {
         fresh();
       return installed;
     };
-    // Utility decisions have no conversation fiber. Check the space again after releasing the
-    // command locks, immediately before each billable call.
-    const admit = async (owner: PostgreSqlCommandOwner) => {
-      const { mode } = await owner.mode(scope, authorization);
-      return mode === "restricted" || mode === "paused"
-        ? ({ admitted: false, cause: `world_mode_${mode}` } as const)
-        : ({ admitted: true } as const);
-    };
-    const late = this.utility?.late?.(scope, (client) => admit(new PostgreSqlCommandOwner(client)));
+    const { utility } = this;
+    // Utility decisions have no conversation fiber. Hold each against the space after releasing the
+    // command locks, immediately before its billable call.
+    const admit = () => utility!.admit(scope);
+    const late = utility?.late?.(scope, admit);
     return {
-      ...(this.utility ? { utilityRun: this.utility(scope, () => admit(this)) } : {}),
+      ...(utility ? { utilityRun: utility(scope, admit) } : {}),
       ...(late ? { lateUtilityRun: late } : {}),
       // Keep a missing route as a durable no-answer, even if a retry finds a configured one.
-      characterModel: this.utility?.character?.(scope, () => admit(this)) ?? (() => undefined),
+      characterModel: utility?.character?.(scope, admit) ?? (() => undefined),
       behavior: {
         behaviorFor: async () => (await read()).pack,
         visitorPolicyFor: async () => (await read()).visitorPolicy,

@@ -336,7 +336,7 @@ export async function buildBellWorldSource(): Promise<FixtureSource> {
     },
   ])
     manifest.rules.push({ id: rule.id, ...(await write(`rules/${rule.id}.json`, rule)) });
-  manifest.expectedSeedProjectionHash = "cad61e6c404675ebaf9e70169caa1005946a02ec4a335fac0ff808e32d3f14a6";
+  manifest.expectedSeedProjectionHash = "9d758ec7811c50d9ac4d25e926139e6d11dfbac9c92d58213350a73edacb0629";
   return source;
 }
 

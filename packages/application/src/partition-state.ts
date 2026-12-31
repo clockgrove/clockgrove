@@ -4,9 +4,11 @@ import type { ScheduledItem, ScheduleQueue, WorldScheduledPayload } from "@clock
 import {
   canonicalBytes,
   canonicalDocument,
+  canonicalSerialize,
   createScheduleQueue,
   RowStoreError,
-  recordedHouseholdFingerprint,
+  recordedFingerprints,
+  rowedTables,
   sha256Hex,
   WORLD_HEADER_KEY,
   WORLD_HEADER_TABLE,
@@ -123,14 +125,17 @@ export function legacyWorldStateHash(state: WorldState): string {
 }
 
 /**
- * Whether `state` has the recorded hash: its state hash; for a hash recorded before issue 1964, the
+ * Whether `state` has the recorded hash: its state hash; for one an immutable record (a branch's
+ * manifest, a snapshot) took of an older row layout, the fingerprint of that layout, which no upgrade
+ * can record again; for a hash recorded before issue 1964, the
  * SHA-256 of its physical part; for one recorded before issue 483, the hash of the whole state when it
  * holds the cognition that hash covered.
  */
 export function worldStateHashMatches(state: WorldState, recorded: string): boolean {
   return (
     worldStateHash(state) === recorded ||
-    (state.lifecycle !== undefined && recordedHouseholdFingerprint(state) === recorded) ||
+    ((state.lifecycle ?? state.elements) !== undefined &&
+      recordedFingerprints(state).includes(recorded)) ||
     previousWorldStateHash(state) === recorded ||
     (state.scriptedCognition !== undefined && legacyWorldStateHash(state) === recorded)
   );
@@ -443,6 +448,9 @@ export function decodeStoredPartitionDocument(stored: Omit<EncodedPartitionState
     throw error;
   }
   verifyDecodedState(state, stored);
+  // An act writes only the rows it changes, so one on another layout would lose what it left behind.
+  if (canonicalSerialize(rowedTables(state)) !== canonicalSerialize(body.rowed))
+    throw new PartitionStateIntegrityError("malformed-document");
   return { state, randomState, schedulesHash };
 }
 

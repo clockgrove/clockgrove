@@ -504,6 +504,7 @@ const NOT_CHECKED = {
   "check-failed": "This file couldn't be checked, so it was deleted and nothing was kept.",
   timeout: "Checking this file took too long, so it was deleted and nothing was kept.",
   busy: "Too many files are being checked right now. Please try again in a little while.",
+  "checks-off": "This world isn't checking new files right now, so nothing was kept.",
   "photos-off": "Photos can't be accepted right now, so nothing was kept.",
   /** The world never had all of it. */
   unreachable:

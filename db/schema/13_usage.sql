@@ -72,7 +72,17 @@ END $$;
 REVOKE ALL ON FUNCTION clockgrove.require_paired_fixture(text,text,text,text,text,text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION clockgrove.require_paired_fixture(text,text,text,text,text,text,text) TO clockgrove_runtime;
 
-CREATE FUNCTION clockgrove.usage_budget_refusal(f clockgrove.conversation_turn_fibers, sp text, cat text, src text) RETURNS text
+-- What a model call outside any conversation turn is for (`SpaceUsageAdmissionSource`): the one list.
+CREATE FUNCTION clockgrove.is_space_usage_source(src text) RETURNS boolean
+    LANGUAGE sql IMMUTABLE
+    SET search_path TO 'pg_catalog'
+    AS $$
+  SELECT coalesce(src IN ('personal_details', 'private_character', 'private_referee',
+    'character_choice', 'background', 'embedding', 'media'), false)
+$$;
+REVOKE ALL ON FUNCTION clockgrove.is_space_usage_source(src text) FROM PUBLIC;
+
+CREATE FUNCTION clockgrove.usage_budget_refusal(f clockgrove.conversation_turn_fibers, sp text, cat text, src text, wanted integer DEFAULT 1) RETURNS text
     LANGUAGE plpgsql
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
@@ -97,6 +107,8 @@ BEGIN
        AND u.space_id = sp AND u.category = cat AND u.max_quantity IS NOT NULL
        -- A call outside any session (sess NULL) is not held to a session's budget.
        AND (u.scope <> 'session' OR sess IS NOT NULL)
+       -- The world's own calls are no player's.
+       AND (u.scope <> 'player' OR f.principal_id IS DISTINCT FROM 'system:world:' || f.world_id)
      ORDER BY u.scope, u.quantity, u.period
   LOOP
     subject := CASE b.scope WHEN 'world' THEN '' WHEN 'player' THEN f.principal_id ELSE sess END;
@@ -127,11 +139,27 @@ BEGIN
          AND CASE b.scope WHEN 'world' THEN true
            WHEN 'player' THEN v.principal_id = f.principal_id ELSE v.session_id = sess END;
     END IF;
-    IF used + held + 1 > b.max_quantity THEN why := 'usage_budget_exhausted'; EXIT; END IF;
+    IF used + held + (CASE b.quantity WHEN 'calls' THEN wanted ELSE 1 END) > b.max_quantity THEN why := 'usage_budget_exhausted'; EXIT; END IF;
   END LOOP;
   RETURN why;
 END $$;
-REVOKE ALL ON FUNCTION clockgrove.usage_budget_refusal(clockgrove.conversation_turn_fibers,text,text,text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION clockgrove.usage_budget_refusal(clockgrove.conversation_turn_fibers,text,text,text,integer) FROM PUBLIC;
+
+-- How many of the `most` model calls a job may make its budgets have room for, halving down to `fewest`.
+CREATE FUNCTION clockgrove.usage_calls_granted(f clockgrove.conversation_turn_fibers, sp text, src text, fewest integer, most integer) RETURNS integer
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'clockgrove'
+    AS $$
+DECLARE
+  granted integer := most;
+BEGIN
+  WHILE granted > fewest
+    AND clockgrove.usage_budget_refusal(f, sp, 'model_call', src, granted) = 'usage_budget_exhausted' LOOP
+    granted := greatest(fewest, granted / 2);
+  END LOOP;
+  RETURN granted;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.usage_calls_granted(clockgrove.conversation_turn_fibers,text,text,integer,integer) FROM PUBLIC;
 
 CREATE FUNCTION clockgrove.admit_usage(t text, sess text, msg text, cat text, res text, src text, preview_provider_withheld boolean DEFAULT false, audit_paired_provider boolean DEFAULT false) RETURNS TABLE(decision text, cause text, hook_id text, hook_url text, world_id text, timeline_id text, space_id text, principal_id text, persona_id text, actor_id text, run_id text, resource text, preview_model boolean, budget_snapshots jsonb)
     LANGUAGE plpgsql SECURITY DEFINER
@@ -297,12 +325,13 @@ BEGIN
     f.actor_id, f.run_id, res, false, budget_snapshots;
 END $$;
 
--- Admission for a model call outside any conversation turn (the personal-details judge, or a private
--- game's character answering talk or its referee ruling an action): world mode, budgets, then the
--- space's hook, as admit_usage.
+-- Admission for a model call outside any conversation turn (`is_space_usage_source`): world mode,
+-- budgets, then the space's hook, as admit_usage.
 -- Session-scope budgets do not apply. An admitted call holds one reservation, keyed '<src>:<call>',
 -- until settle_space_usage adds its usage to the world and player tallies; it writes no usage event.
-CREATE FUNCTION clockgrove.admit_space_usage(t text, w text, tl text, sp text, src text, call text) RETURNS TABLE(decision text, cause text, hook_id text, hook_url text, principal_id text, persona_id text)
+-- One job that makes several calls is admitted once for them all: for `most` of them, or as many, no
+-- fewer than `fewest`, as the budgets leave room for. `calls` says how many it may make.
+CREATE FUNCTION clockgrove.admit_space_usage(t text, w text, tl text, sp text, src text, call text, fewest integer DEFAULT 1, most integer DEFAULT 1) RETURNS TABLE(decision text, cause text, hook_id text, hook_url text, principal_id text, persona_id text, calls integer)
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'clockgrove'
     AS $$
@@ -314,15 +343,17 @@ DECLARE
   hook clockgrove.usage_admission_hooks%ROWTYPE;
   qualified boolean;
   md text;
+  granted integer := most;
 BEGIN
-  IF src IS NULL OR src NOT IN ('personal_details', 'private_character', 'private_referee') OR coalesce(call, '') = ''
+  IF NOT clockgrove.is_space_usage_source(src) OR coalesce(call, '') = ''
+     OR fewest IS NULL OR most IS NULL OR fewest < 1 OR most < fewest
      OR NOT clockgrove.has_runtime_context(t)
      OR NOT EXISTS (SELECT 1 FROM clockgrove.timelines x WHERE x.tenant_id = t
        AND x.world_id = w AND x.timeline_id = tl AND x.kind = 'live') THEN
     RAISE EXCEPTION 'usage admission refused' USING ERRCODE = '42501';
   END IF;
-  -- The world's system principal asks for its private games' guests, who are no members; it has
-  -- no persona.
+  -- The world's system principal asks for the world's own calls and its private games' guests, who
+  -- are no members; it has no persona.
   IF caller IS DISTINCT FROM 'system:world:' || w THEN
     SELECT m.persona_id INTO pers FROM clockgrove.world_memberships m
      WHERE m.tenant_id = t AND m.world_id = w AND m.timeline_id = tl AND m.space_id = sp
@@ -337,14 +368,17 @@ BEGIN
   DELETE FROM clockgrove.usage_reservations r
    WHERE r.ctid = ANY (ARRAY(SELECT v.ctid FROM clockgrove.usage_reservations v
      WHERE v.tenant_id = t AND v.world_id = w AND v.category = 'model_call'
-       AND v.source IN ('personal_details', 'private_character', 'private_referee') AND v.expires_at <= statement_timestamp() LIMIT 32));
+       AND clockgrove.is_space_usage_source(v.source) AND v.expires_at <= statement_timestamp() LIMIT 32));
   SELECT m.mode INTO md FROM clockgrove.world_mode(t, w, tl, sp) m;
   IF md IN ('restricted', 'paused') THEN why := 'world_mode_' || md; END IF;
   IF why IS NULL THEN
     -- No session: a NULL session_id leaves session-scope budgets out.
+    granted := clockgrove.usage_calls_granted(jsonb_populate_record(
+      NULL::clockgrove.conversation_turn_fibers, jsonb_build_object('tenant_id', t, 'world_id', w,
+        'timeline_id', tl, 'principal_id', caller, 'session_id', NULL)), sp, src, fewest, most);
     why := clockgrove.usage_budget_refusal(jsonb_populate_record(
       NULL::clockgrove.conversation_turn_fibers, jsonb_build_object('tenant_id', t, 'world_id', w,
-        'timeline_id', tl, 'principal_id', caller, 'session_id', NULL)), sp, 'model_call', src);
+        'timeline_id', tl, 'principal_id', caller, 'session_id', NULL)), sp, 'model_call', src, granted);
   END IF;
   SELECT h.* INTO hook FROM clockgrove.usage_admission_hooks h
    WHERE h.tenant_id = t AND (h.world_id, h.timeline_id) =
@@ -365,13 +399,13 @@ BEGIN
   IF why IS NULL THEN
     -- Held against the world and player budgets until settled, or for five minutes.
     INSERT INTO clockgrove.usage_reservations (tenant_id, session_id, category, source,
-      world_id, timeline_id, space_id, principal_id, expires_at)
+      world_id, timeline_id, space_id, principal_id, expires_at, calls)
     VALUES (t, src || ':' || call, 'model_call', src, w, tl, sp, caller,
-      statement_timestamp() + interval '300 seconds')
+      statement_timestamp() + interval '300 seconds', granted)
     ON CONFLICT (tenant_id, session_id, category, source) DO NOTHING;
   END IF;
   RETURN QUERY SELECT CASE WHEN why IS NULL THEN 'admitted' ELSE 'refused' END, why,
-    hook.hook_id, hook.url, caller, pers;
+    hook.hook_id, hook.url, caller, pers, CASE WHEN why IS NULL THEN granted ELSE 0 END;
 END $$;
 
 -- Settles one admitted call outside any turn, once: releases its hold and adds its calls and tokens
@@ -385,7 +419,7 @@ DECLARE
   caller text := clockgrove.runtime_principal_id();
   seen timestamptz := clock_timestamp();
 BEGIN
-  IF src IS NULL OR src NOT IN ('personal_details', 'private_character', 'private_referee') OR NOT clockgrove.has_runtime_context(t) THEN
+  IF NOT clockgrove.is_space_usage_source(src) OR NOT clockgrove.has_runtime_context(t) THEN
     RAISE EXCEPTION 'usage settlement refused' USING ERRCODE = '42501';
   END IF;
   PERFORM clockgrove.usage_admission_lock(t, w);
@@ -405,7 +439,8 @@ BEGIN
          CASE WHEN o IS NULL THEN seen END
     FROM (SELECT DISTINCT x.scope, x.period FROM clockgrove.usage_budgets x
            WHERE x.tenant_id = t AND x.world_id = clockgrove.governing_world(t, w) AND x.category = 'model_call'
-             AND x.scope <> 'session') b
+             AND x.scope <> 'session'
+             AND (x.scope <> 'player' OR caller IS DISTINCT FROM 'system:world:' || w)) b
   ON CONFLICT (tenant_id, world_id, scope, subject_id, category, period, period_start)
   DO UPDATE SET calls = u.calls + EXCLUDED.calls,
                 input_tokens = u.input_tokens + EXCLUDED.input_tokens,
@@ -922,7 +957,7 @@ CREATE TABLE clockgrove.usage_reservations (
     calls integer DEFAULT 1 NOT NULL,
     referee_ceiling_microusd bigint,
     CONSTRAINT usage_reservations_category_check CHECK ((category = ANY (ARRAY['model_call'::text, 'tool_call'::text]))),
-    CONSTRAINT usage_reservations_source_check CHECK ((source = ANY (ARRAY['run_step'::text, 'run_fallback'::text, 'wake_triage'::text, 'moderation_shadow'::text, 'scene_reference'::text, 'reply_judge'::text, 'personal_details'::text, 'private_character'::text, 'private_referee'::text])))
+    CONSTRAINT usage_reservations_source_check CHECK (source IN ('run_step', 'run_fallback', 'wake_triage', 'moderation_shadow', 'scene_reference', 'reply_judge') OR clockgrove.is_space_usage_source(source))
 );
 
 ALTER TABLE ONLY clockgrove.usage_reservations FORCE ROW LEVEL SECURITY;
@@ -1083,8 +1118,8 @@ CREATE POLICY usage_webhooks_registrar_update ON clockgrove.usage_webhooks FOR U
 REVOKE ALL ON FUNCTION clockgrove.admit_usage(t text, sess text, msg text, cat text, res text, src text, preview_provider_withheld boolean, audit_paired_provider boolean) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.admit_usage(t text, sess text, msg text, cat text, res text, src text, preview_provider_withheld boolean, audit_paired_provider boolean) TO clockgrove_runtime;
 
-REVOKE ALL ON FUNCTION clockgrove.admit_space_usage(t text, w text, tl text, sp text, src text, call text) FROM PUBLIC;
-GRANT ALL ON FUNCTION clockgrove.admit_space_usage(t text, w text, tl text, sp text, src text, call text) TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.admit_space_usage(t text, w text, tl text, sp text, src text, call text, fewest integer, most integer) FROM PUBLIC;
+GRANT ALL ON FUNCTION clockgrove.admit_space_usage(t text, w text, tl text, sp text, src text, call text, fewest integer, most integer) TO clockgrove_runtime;
 REVOKE ALL ON FUNCTION clockgrove.settle_space_usage(t text, w text, tl text, sp text, src text, call text, c bigint, i bigint, o bigint) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove.settle_space_usage(t text, w text, tl text, sp text, src text, call text, c bigint, i bigint, o bigint) TO clockgrove_runtime;
 

@@ -1,10 +1,10 @@
 # ADR: Canonical Encoder in the SQL That Splits Stored Worlds
 
 **Status:** Accepted  
-**Version:** 1.1  
-**Date:** December 24, 2026  
-**Applies to:** the database release that creates `partition_state_rows` (in `db/migrations/`), for worlds stored by implementation Wave 9 and earlier, and the one that gives stored worlds their visitors (`*-hold-visitors-in-the-world.sql`)
-**Scope:** the one-time split of stored worlds into rows (issue 1964), and the one-time writing of visitor rows (issue 2170)
+**Version:** 1.2  
+**Date:** December 30, 2026  
+**Applies to:** the database release that creates `partition_state_rows` (in `db/migrations/`), for worlds stored by implementation Wave 9 and earlier, the one that gives stored worlds their visitors (`*-hold-visitors-in-the-world.sql`), and the one that gives materials and households rows (`*-give-materials-rows.sql`)
+**Scope:** the one-time split of stored worlds into rows (issue 1964), the one-time writing of visitor rows (issue 2170), and the one-time move of materials and households out of the header (issue 2845)
 
 ---
 
@@ -41,3 +41,13 @@ Visitors became rows of the state, so each stored world with visitors needs its 
 - **Leaving old worlds without their visitors:** guests would lose their place, what they hold and what they found.
 
 So that release carries the encoder again, with the same two checks. It first recomputes both recorded hashes, in whichever form the state carries (`worldStateHashMatches`), and `apps/runtime/test/visitors-upgrade.postgres.test.ts` compares its rows and hashes with those the application's own commands wrote.
+
+## Third use, weighed again (issue 2845)
+
+More than 32 materials, or more than two households, are now rows instead of part of the header. Each stored state that holds them in its header needs its rows, and its document and state hashes recorded again. So does each older version of it that an undo or a copy can go back to (`undo_images`, `fork_row_changes`), or the version that comes back would be one the application refuses.
+
+- **Converting a state when the application next loads it** was looked at again, and is refused for the reasons above. It would also have to stay for as long as any undo image or copy point.
+
+So that release carries the encoder once more, with the same two checks: it recomputes each document hash before it moves anything, and `apps/runtime/test/material-rows-upgrade.postgres.test.ts` compares the stored state, each undo and each copy point with what the application writes. A state hash is recorded again only where it is the fingerprint of the rows that version had. A state last written before issue 1964 keeps its older hash, in its images and history too.
+
+Branch manifests and snapshots are not rewritten. A manifest is one link of a hash chain that a trigger keeps unchanged, and a snapshot is an encrypted artifact. Only their check of a recorded fingerprint accepts the earlier layout (`worldStateHashMatches`).

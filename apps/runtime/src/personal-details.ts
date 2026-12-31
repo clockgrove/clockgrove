@@ -105,6 +105,9 @@ const OPEN_REASON =
   "That looks like a real phone number, home address, email or full name, and strangers can see this space, so nothing was sent or kept. Leave it out and try again.";
 const UNAVAILABLE_REASON =
   "The check for personal details did not answer, so nothing was sent or kept. Try again in a moment.";
+/** A mode, a budget or the hook keeps refusing, so trying again soon would not help. */
+const WITHHELD_REASON =
+  "This world isn't checking new words right now, so nothing was sent or kept. Acts without words of your own still work.";
 
 export type PersonalDetailsAnswer =
   | {
@@ -197,6 +200,8 @@ interface Attempt {
   asking: boolean;
   /** A refusal was counted; each attempt counts at most one. */
   counted: boolean;
+  /** The world itself refused the call: its mode, a budget or its admission hook. */
+  withheld: boolean;
   /** Admission refused the call for a spent budget. */
   spent?: boolean;
 }
@@ -251,6 +256,7 @@ async function admitted<Caller extends PersonalDetailsCaller>(
   if (attempt.late) return false;
   if (admission.admitted) return true;
   const cause = unadmittedCause(admission.cause);
+  attempt.withheld = cause !== "usage_admission_unavailable";
   attempt.spent = SPENT_CAUSES.includes(cause);
   countUnadmitted(door, port, attempt, cause);
   return false;
@@ -261,6 +267,7 @@ const newCall = () => `personal-details:${crypto.randomUUID()}`;
 const newAttempt = (call = newCall()): Attempt => ({
   call,
   late: false,
+  withheld: false,
   asking: false,
   counted: false,
 });
@@ -386,7 +393,13 @@ export async function personalDetailsDoor<Caller extends PersonalDetailsCaller =
   });
   if (verdict.outcome === "allow") return undefined;
   if (verdict.outcome === "unjudged")
-    return attempt.spent && !attempt.late ? { ...UNAVAILABLE, spent: true } : UNAVAILABLE;
+    return attempt.withheld && !attempt.late
+      ? {
+          status: 503,
+          body: { error: "personal-details-unavailable", reason: WITHHELD_REASON },
+          ...(attempt.spent && { spent: true as const }),
+        }
+      : UNAVAILABLE;
   const { kinds } = verdict;
   // Every kind found goes in the ticket: those it corrects, and the rest, kept for the resend.
   const correction = await signTicket(port.secret, {

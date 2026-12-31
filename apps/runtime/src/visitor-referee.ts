@@ -347,11 +347,23 @@ export function listQuestion(request: WordsRequest) {
   };
 }
 
-function refusal(code: string): Refusal {
+function refusal(code: string, cause?: string): Refusal {
   if (code === "referee-off")
     return { ok: false, code, reason: "The referee is off for this game." };
   if (code === "referee-budget")
-    return { ok: false, code, reason: "The referee has no budget left for this action." };
+    return {
+      ok: false,
+      code,
+      reason: "The referee has no budget left for this action.",
+      ...(cause && { cause }),
+    };
+  if (code === "referee-paused")
+    return {
+      ok: false,
+      code,
+      reason: "The referee may not be asked right now.",
+      ...(cause && { cause }),
+    };
   return UNAVAILABLE;
 }
 
@@ -395,7 +407,7 @@ async function answerWords(
       model.usageSecret,
       signal,
     );
-    if ("ruling" in result) return refusal(result.ruling);
+    if ("ruling" in result) return refusal(result.ruling, result.cause);
     const { answer } = result;
     // An answer outside the options is no answer.
     return answer.status === "completed" &&
@@ -523,7 +535,7 @@ export async function dispatchVisitorReferee(
       model.usageSecret,
       signal,
     );
-    if ("ruling" in result) return refusal(result.ruling);
+    if ("ruling" in result) return refusal(result.ruling, result.cause);
     const reply = result.answer;
     if (reply.status === "failed" && primaryFailure(reply.code, reply.record) !== reply.code)
       return { ok: true, reply: { ...reply, code: "unavailable" } };

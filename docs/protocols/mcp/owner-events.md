@@ -4,7 +4,8 @@ Authenticated `2026-07-28` SDK Events (`io.modelcontextprotocol/events`, SEP-341
 support `events/list`, `events/stream` (push), `events/poll`. Start live or resume
 with identical inputs and cursor. Polls, stream checks, subscriptions, renewals and
 deliveries repeat audited reads (`runtime:world-inspect`, `operator_evidence`).
-Streams/webhooks check every 15s (recommended poll interval).
+Streams/webhooks check every 15s (recommended poll interval). Checks spend an
+allowance of their own (3,000 an hour), never the inspector limit on your own reads.
 
 Webhooks require `MCP_OPERATOR_DO` and `MCP_EVENT_WEBHOOK_URL` (approved HTTPS receiver). No credentials/query/fragment, redirects or retries.
 The SDK verifies destinations and signs POSTs. Renew via `events/subscribe` before

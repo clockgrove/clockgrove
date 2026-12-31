@@ -2,11 +2,13 @@
 
 [Guest play](../guest-play.md) · Pass the player’s `token`.
 
-`play_act {words, toolId?, targetId?, confirm?}` or `{action}`, with `key?`, `turnMedia?` and `presents?`
+`play_act {words, toolId?, targetId?, confirm?}` or `{action}`, with `key?`, `ticket?`, `turnMedia?` and `presents?`
 
 One act, in the player's own [words](../../visitor-anchors.md) or as data. Named operands restrict strikes to that tool, target or pair and exclude discoveries. If others change what the player can do while the words are judged, they are judged again, up to three times. After a warning about a blow, send the same words with its `confirm`. A warning naming an act in `ruling` is confirmed by that act.
 
 When an act commits a world command, `outcome.changeNumber` identifies that command’s receipt as a decimal string. Compare it for equality only. Repeating the key returns the same number. For talk it identifies the player’s line, before the resident answers. The separate `outcome.revision` gives the partition revision as a decimal string, which can repeat when speech leaves physical state unchanged. The accompanying look may already reflect later changes.
+
+Words [held for personal details](../../personal-details.md) are sent again with the refusal's `confirmation` or `correction` as `ticket`.
 
 ## Acting
 
@@ -22,6 +24,8 @@ For a single request in `look.lifts`, `look.wayHelp`, incoming `look.gifts` or p
 words), `refused` (`code` and `reason`; [`sensitive-text`](../../sensitive-text.md) adds `category`), `waiting` (for
 an earlier act to end; it is done then, once, and `look.acts` says how its `id` turned out) or `pending` after
 three failures: pass its `retry` alone within five minutes, or a talk's words again with its `talkId`.
+An outcome of `talk` may hold `referral` (`{text, resource}`): the player said they mean to harm themselves. Give them
+both first and in full; it is [help for the person](../../conversations.md#crisis-referral), not part of the story.
 A repeated `key` returns its first answer; the same key with another act is refused. All rulings by an AI say so
 (`outcome.ruling`).
 

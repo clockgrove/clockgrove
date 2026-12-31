@@ -108,12 +108,12 @@ it("claim 4 refuses untrusted programs with and without a guest name", async ({
   });
   expect(other.personaId).toBeUndefined();
 });
-it("claim 5 refuses a guest signed by a different installation of the same pack", async ({
+it("claim 5 refuses a guest of another installation, and an address past its budget", async ({
   onTestFinished,
 }) => {
   const start = await guestWorlds(onTestFinished);
   const first = await start("a", true, undefined, { policy });
-  const second = await start("b", true, undefined, { policy });
+  const second = await start("b", true, undefined, { policy, requestsPerMinute: 2 });
   const visitor = await first.call("play_join");
   expect(visitor.error).toBe(false);
   const { token } = visitor.value;
@@ -121,6 +121,20 @@ it("claim 5 refuses a guest signed by a different installation of the same pack"
   const refused = await second.call("play_join", { token });
   expect(refused.error).toBe(true);
   expect(refused.value.error).toBe("invalid-token");
+  // Five calls span at most two minutes of two requests each.
+  const answers = [];
+  for (let sent = 0; sent < 5; sent++)
+    answers.push(
+      await fetch(`${second.world.origin}/v1/private-games/guest`, { method: "POST", body: "{}" }),
+    );
+  const over = answers.find(({ status }) => status !== 201);
+  expect([over?.status, over?.headers.get("retry-after"), await over?.json()]).toEqual([
+    429,
+    "60",
+    { error: "rate_limited" },
+  ]);
+  const listed = await fetch(`${second.world.origin}/mcp`, { method: "POST", body: "{}" });
+  expect(listed.status).toBe(429);
 });
 
 it("admits a new program guest by open world ID", async ({ onTestFinished }) => {

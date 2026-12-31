@@ -243,7 +243,9 @@ export interface SharedGuest {
     | ((
         token: string,
         bodyBytes: number,
-      ) => Promise<{ readonly status: number; readonly error: string } | undefined>)
+      ) => Promise<
+        { readonly status: number; readonly error: string; readonly reason?: string } | undefined
+      >)
     | undefined;
   readonly retrySecret?: string | undefined;
 }

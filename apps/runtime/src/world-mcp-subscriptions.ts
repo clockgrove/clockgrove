@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
+import { inspectorEventCheck } from "@clockgrove/persistence";
 import type { fromJsonSchema } from "@modelcontextprotocol/server";
 import {
   type CheckEventDefinition,
@@ -98,7 +99,7 @@ export class WorldEvents extends EventsExtension {
   constructor(delivery?: WebhookDelivery) {
     const leases = new Leases();
     super({
-      // 15-second cadence targets 240 periodic reads of the principal's 300/hour (02_authority.sql).
+      // 240 reads an hour for each kind followed, of the allowance for checks (02_authority.sql).
       checkIntervalMs: delivery?.checkIntervalMs ?? 15_000,
       defaultNextPollMs: 15_000,
       ...(delivery && {
@@ -116,8 +117,12 @@ export class WorldEvents extends EventsExtension {
 
   registerCheck<I extends Schema, P extends Schema>(
     name: string,
-    definition: CheckEventDefinition<I, P>,
+    stated: CheckEventDefinition<I, P>,
   ) {
+    const definition: CheckEventDefinition<I, P> = {
+      ...stated,
+      check: (...asked) => inspectorEventCheck.run(true, () => stated.check(...asked)),
+    };
     this.registerEvent(name, {
       ...definition,
       onSubscribe: (ctx, args) => {

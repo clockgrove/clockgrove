@@ -9,6 +9,7 @@ import {
   FACT_WETNESS,
   type MaterialExposure,
   needsMaterials,
+  type ThingElements,
   type WorldElements,
   withWaterBodies,
 } from "../elements.js";
@@ -145,6 +146,10 @@ function validate(value: WorldElements) {
     throw new DomainValidationError("state.elements.spilled", "duplicate spill");
 }
 
+const READING = Object.keys(schema.shape.things.valueType.shape) as (keyof ThingElements)[];
+const sameReading = (was: ThingElements, now: ThingElements) =>
+  READING.every((name) => was[name] === now[name]);
+
 /** Apply simultaneous losses against the same containment tree, even for nested fires. */
 function burnAway(state: WorldState, changes: readonly ElementChange[]) {
   const { entities } = state;
@@ -206,7 +211,14 @@ export const elementsSection: WorldSection<"elements"> = {
       levels?.length !== before.waters?.length
     )
       throw new DomainValidationError("event.levels", "expected one reading per water body");
-    const next = { ...before, things, spilled, integratedAt: event.simulationTime };
+    // A reading the exposure left alone stays the very one it was, so its row is not written again.
+    const kept = Object.fromEntries(
+      Object.entries(things).map(([id, now]) => {
+        const was = before.things[id];
+        return [id, was && sameReading(was, now) ? was : now];
+      }),
+    );
+    const next = { ...before, things: kept, spilled, integratedAt: event.simulationTime };
     return {
       ...advanced,
       entities: burnAway(advanced, event.payload.changes),

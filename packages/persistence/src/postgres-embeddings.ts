@@ -26,6 +26,8 @@ export interface CognitiveEmbeddingRoute {
     text: string;
     signal: AbortSignal;
     safetyIdentifier?: string;
+    /** The space whose budgets the call spends. */
+    spaceId?: string;
   }): Promise<
     Pick<CognitiveEmbeddingWrite, "alias" | "version" | "model" | "dimension" | "vector">
   >;
@@ -228,11 +230,13 @@ export class PostgreSqlCognitiveEmbeddings {
         [JSON.stringify(item), route.alias, route.version],
       );
       const input = (
-        found.rows[0] as { item: { content: string; sourceSpan: Record<string, unknown> } | null }
+        found.rows[0] as {
+          item: { content: string; sourceSpan: Record<string, unknown>; spaceId: string } | null;
+        }
       ).item;
       if (input === null) return "duplicate";
       const text = item.sourceKind === "source" ? input.content : await this.memoryText(item);
-      const embedded = await route.embed({ text, signal });
+      const embedded = await route.embed({ text, signal, spaceId: input.spaceId });
       signal.throwIfAborted();
       if (embedded.alias !== route.alias || embedded.version !== route.version)
         throw new Error("embedding route mismatch");

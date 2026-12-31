@@ -3,7 +3,13 @@ import { deliveryConsentCall, previewInboxCall } from "../../delivery-routes.js"
 import { OBSERVE_GRANT } from "../../inspector.js";
 import { refuseOnlooker } from "../../world-commands.js";
 import { type GrantRight, type RouteGroup, type RouteServer, route } from "../group.js";
-import { assertContextScope, jsonResponse, type RequestNote, readMetadata } from "../requests.js";
+import {
+  assertContextScope,
+  jsonResponse,
+  type RequestNote,
+  readBoundedJson,
+  readMetadata,
+} from "../requests.js";
 
 declare module "../group.js" {
   interface RouteGroups {
@@ -46,7 +52,7 @@ async function delivery(
   const inbox = sink !== null;
   try {
     const identified = await server.authenticator.identify(request.clone());
-    const body = await request.json();
+    const body = await readBoundedJson(request);
     const call = inbox ? previewInboxCall(body) : deliveryConsentCall(body);
     const metadata = readMetadata(identified.correlationHeader);
     note.ids = { ...call.target.scope, ...metadata };

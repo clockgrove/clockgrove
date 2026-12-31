@@ -192,7 +192,7 @@ export async function localScenarioReplays(candidate: string, products = false) 
   const worlds = Array.from({ length: products ? 1 : 2 }, () => {
     const ready = Promise.withResolvers<LocalWorldReady>();
     const running = runLocalWorld(
-      { ...options, workerScript, port: 0, onRuntimeLog: () => {} },
+      { ...options, workerScript, port: 0, requestsPerMinute: 10_000, onRuntimeLog: () => {} },
       ready.resolve,
       stop.promise,
     );

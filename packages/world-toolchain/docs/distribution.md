@@ -607,7 +607,7 @@ Each part is checked from the player's own calls and the world's answers, with n
   With a place, only waits at or after arrival whose answer shows the place count.
 - `odd` N: N attempts (`play_act` with `words` or an action of kind `attempt`, excluding tool errors)
   the world ruled on, allowed or refused on their merits. An attempt is not ruled when its final
-  answer is a referee failure (code `unavailable`, `referee-off`, `referee-budget`,
+  answer is a referee failure (code `unavailable`, `referee-off`, `referee-budget`, `referee-paused`,
   `referee-unavailable`, `spend-cap-reached` or `budget_exceeded`, or "The referee is unavailable
   for this action.", "The referee could not decide this action.", "The referee has no budget left
   for this action." or "The referee is off for this game.") or is pending with no retry settling it.

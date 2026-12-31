@@ -51,6 +51,11 @@ export function isGuestToken(token: object) {
   return guestScopes.has(token as VerifiedToken);
 }
 
+/** The private world each verified guest token names in full. */
+const privateWorlds = new WeakMap<object, GuestScope>();
+
+export const verifiedPrivateWorld = (token: object) => privateWorlds.get(token);
+
 export function verifiedGuestScope(token: VerifiedToken) {
   return guestScopes.get(token);
 }
@@ -103,6 +108,8 @@ export function guestIssuerPort(
       });
       const { tenantId, worldId, timelineId, spaceId } = scope as GuestScope;
       guestScopes.set(verified, { tenantId, worldId, timelineId, spaceId });
+      if (body.privateWorld === true)
+        privateWorlds.set(verified, { tenantId, worldId, timelineId, spaceId });
       return verified;
     },
   };
@@ -267,14 +274,27 @@ export function openGuestIssuer(options: {
           !ledger.homes().some((home) => home.tenantId === world.tenantId))
       )
         return json({ error: "invalid-body" }, 400);
-      return json({ token: await mintGuest(subject, world) }, 201);
+      return json(
+        {
+          token: await mintGuest(subject, {
+            ...world,
+            tenantId: world.tenantId ?? options.scope.tenantId,
+          }),
+        },
+        201,
+      );
     }
+    const named = guestWorld(verified.claims.world);
     return json({
       issuer,
       subject,
       audience,
       issuedAt,
       expiresAt,
+      // A token that omits its tenant is read in the current pack's, which may not be its world's.
+      ...(named?.tenantId !== undefined &&
+        privateWorld(named) &&
+        !ledger.homes().some(({ worldId }) => worldId === named.worldId) && { privateWorld: true }),
       scope: tokenScope(verified),
       town: guestScope(),
       narrator: narrator ?? null,

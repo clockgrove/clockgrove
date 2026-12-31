@@ -481,6 +481,8 @@ INSERT INTO clockgrove.taken_back_rows (tenant_id, world_id, timeline_id, store,
 
 
 INSERT INTO clockgrove_birth.expired_play (digest) VALUES (clockgrove.media_world_digest('tenant-a', 'gone'));
+INSERT INTO clockgrove_birth.expired_owners (tenant_id, digest, kind, route_ids) VALUES
+  ('tenant-a', clockgrove.media_world_digest('tenant-a', 'gone'), 'world', ARRAY['gone']);
 INSERT INTO clockgrove_birth.expired_objects (tenant_id, storage_key) VALUES
   ('tenant-a', 'object-a'), ('tenant-b', 'object-b');
 

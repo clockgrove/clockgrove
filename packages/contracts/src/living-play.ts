@@ -2,6 +2,7 @@ import type { LivingAction } from "./living-actions.js";
 
 export type { LivingAction } from "./living-actions.js";
 
+import type { ClientPresents } from "./media.js";
 import { decodeNarrator } from "./narrator.js";
 import { decodeNotebookChange, decodeNotebookPage } from "./notebook.js";
 import type { KnownFrom } from "./reply-sources.js";
@@ -42,7 +43,19 @@ export interface LivingReport extends AnswerMeasurements {
 }
 
 type Player = { token: string };
-type Entry = { token?: string; name?: string };
+/** What a turn may end with beside its words. `available` lists what this player can have. */
+export type LivingTurnMedia =
+  | Exclude<ClientPresents, "text">
+  | "painting"
+  | "strip"
+  | "radio"
+  | "available";
+/** `presents` is what the app can show. Pictures and sound come only when it names them. */
+type Shown = { presents?: ClientPresents };
+type Turned = Shown & { turnMedia?: LivingTurnMedia };
+/** A trusted program names its own `guest` in place of the player's `token`. */
+type Caller = { token?: string; guest?: string };
+type Entry = Caller & { name?: string };
 /** A choice that still needs the player's input. */
 type Form<T extends LivingAction> = T extends LivingAction ? Pick<T, "kind"> & Partial<T> : never;
 export type LivingForm = Form<LivingAction>;
@@ -65,7 +78,7 @@ export interface LivingInputs {
     allowSkip?: boolean;
     ticket?: string;
   };
-  play_worlds: { token?: string };
+  play_worlds: Caller;
   play_invite: Player & {
     kind?: "play" | "watch";
     withdraw?: boolean;
@@ -74,33 +87,36 @@ export interface LivingInputs {
   };
   play_remove: Player & { personId: string };
   play_leave: Player & { permanent?: boolean; stepOut?: boolean; peer?: string; follow?: string };
-  play_look: Player & {
-    roster?: boolean;
-    placeId?: string;
-    plot?: { plotId?: string; since?: string };
-    clip?: string;
-  };
-  play_act: Player & {
-    action?: LivingAction;
-    words?: string;
-    toolId?: string;
-    /** The warned command these words confirm. */
-    confirm?: string;
-    targetId?: string;
-    retry?: string;
-    ticket?: string;
-    key?: string;
-  };
-  play_why: Player & {
-    refusalId?: string;
-    eventIds?: readonly string[];
-    day?: number;
-    gameId?: string;
-    thing?: string;
-    damage?: boolean;
-    before?: string;
-    strip?: boolean | string;
-  };
+  play_look: Turned &
+    Player & {
+      roster?: boolean;
+      placeId?: string;
+      plot?: { plotId?: string; since?: string };
+      clip?: string;
+    };
+  play_act: Turned &
+    Player & {
+      action?: LivingAction;
+      words?: string;
+      toolId?: string;
+      /** The warned command these words confirm. */
+      confirm?: string;
+      targetId?: string;
+      retry?: string;
+      ticket?: string;
+      key?: string;
+    };
+  play_why: Shown &
+    Player & {
+      refusalId?: string;
+      eventIds?: readonly string[];
+      day?: number;
+      gameId?: string;
+      thing?: string;
+      damage?: boolean;
+      before?: string;
+      strip?: boolean | string;
+    };
   play_hint: Player & {
     assists?: boolean;
     level?: "nudge" | "pointer" | "answer";
@@ -118,13 +134,49 @@ export interface LivingInputs {
     key?: string;
   };
   play_recap: Player & { beforeAct?: string; before?: string; at?: string; map?: boolean };
-  play_notebook: Player & {
-    about?: string;
-    before?: string;
-    beforeAct?: string;
-    board?: boolean;
-    gameId?: string;
+  play_notebook: Shown &
+    Player & {
+      about?: string;
+      before?: string;
+      beforeAct?: string;
+      board?: boolean;
+      gameId?: string;
+    };
+  /** What a character said they heard, or a stretch of a released game. */
+  play_hear: Shown &
+    Player & {
+      sessionId?: string;
+      sequence?: number;
+      source?: number;
+      gameId?: string;
+      personId?: string;
+      from?: number;
+      until?: number;
+    };
+  /** One question at a time: every upload, one upload, an appeal, a search or the turn settings. */
+  play_media: Player & {
+    uploadId?: string;
+    appealToken?: string;
+    find?: string;
+    pictures?: boolean;
+    sound?: boolean;
   };
+  /** `upload` is the file in base64, sent after every other argument. */
+  play_media_send: Player & { kind: "photo" | "sound"; agree?: string; upload: string };
+  play_media_delete: Player & { thingId?: string; item?: string; uploadId?: string };
+  play_view_state: Player;
+  play_view_act: Player & { action: LivingAction; key?: string };
+  play_view_perceptions: Player & { after: number; waitMs?: number };
+  /** The token alone reads the agreement. Other fields change it, only as the player asked. */
+  news: Player & {
+    on?: boolean;
+    kinds?: readonly string[];
+    timeZone?: string | null;
+    quietHours?: { startMinute: number; endMinute: number } | null;
+    limit?: number;
+    handle?: string | null;
+  };
+  gazette: { day: number };
   make_pass: Player;
   use_pass: { pass: string; endOld?: boolean };
 }
@@ -375,6 +427,8 @@ const committedFields = {
       }),
     ),
   ),
+  /** The world's crisis referral, for the player themselves and nobody near. */
+  referral: maybe(fields({ text: string, resource: string })),
   disclosure: maybe(string),
   saved: maybe(flag),
   undone: maybe(
@@ -849,15 +903,98 @@ const score = fields({
     fields({ worth: integer, says: string, act: string, at: string, commandId: maybe(string) }),
   ),
 });
-const game = fields({
+const seat = fields({ id: string, name: string, you: maybe(flag) });
+export type LivingEndingRule = { is: string; of?: LivingEndingRule | readonly LivingEndingRule[] };
+/** What kind of thing decides an ending, never which thing, place, act or point. */
+const endingRule: ReadField<LivingEndingRule> = (value, path) => {
+  const { of } = fields({ is: string })(value, path) as LivingEndingRule;
+  if (Array.isArray(of)) list(endingRule)(of, path + ".of");
+  else if (of !== undefined) endingRule(of, path + ".of");
+  return value as LivingEndingRule;
+};
+const played = {
   id: string,
+  game: fields({ id: string, name: string, about: maybe(string) }),
   score: maybe(nullable(score)),
   players: list(
-    fields({ id: string, name: string, you: flag, result: maybe(string), score: maybe(integer) }),
+    fields({
+      id: string,
+      name: string,
+      you: flag,
+      status: maybe(string),
+      agrees: maybe(flag),
+      result: maybe(string),
+      score: maybe(integer),
+    }),
   ),
-  ending: maybe(string),
-  says: maybe(string),
+  lastRound: maybe(record),
+};
+const playing = fields({
+  ...played,
+  status: choice("gathering", "playing"),
+  invited: list(seat),
+  turn: nullable(
+    fields({
+      rule: string,
+      player: maybe(seat),
+      acts: maybe(integer),
+      remainingMs: maybe(finiteNumber),
+      round: maybe(integer),
+      of: maybe(integer),
+      asked: maybe(flag),
+      done: flag,
+      yours: maybe(record),
+    }),
+  ),
+  tests: maybe(list(fields({ id: string, does: string }))),
+  endsWhen: list(
+    fields({
+      by: choice("goal", "giving-up", "agreeing"),
+      name: maybe(string),
+      how: string,
+      when: maybe(endingRule),
+      who: maybe(choice("any", "all")),
+      fewerThan: maybe(integer),
+      result: gameResult,
+      others: gameResult,
+    }),
+  ),
 });
+const ended = fields({
+  ...played,
+  ending: string,
+  name: string,
+  says: string,
+  at: string,
+  actor: maybe(person),
+  /** Who believed what, once the ending releases it. */
+  knowledge: maybe(
+    fields({
+      words: string,
+      characters: list(
+        fields({
+          actor: string,
+          facts: list(
+            fields({ words: string, source: string, truth: nullable(flag), said: maybe(string) }),
+          ),
+        }),
+      ),
+      moments: list(record),
+    }),
+  ),
+});
+const offeredGame = { name: string, about: string };
+const upload = fields({
+  uploadId: string,
+  kind: string,
+  state: choice("checking", "passed", "refused", "unchecked"),
+  outcome: maybe(string),
+  reason: maybe(string),
+  item: maybe(string),
+  words: maybe(string),
+  kept: maybe(string),
+});
+const quietHours = fields({ startMinute: integer, endMinute: integer });
 
 const perceivedEvent = fields({
   eventId: string,
@@ -901,6 +1038,18 @@ export const livingWithdrawal = fields({
   kind: choice("play", "watch"),
   withdrawn: flag,
 });
+
+/** A radio play collected by its id: the clip itself follows the answer as content. */
+export const livingClip = fields({ clip: maybe(string), available: maybe(list(string)) });
+
+const contentBlock = fields({
+  type: string,
+  text: maybe(string),
+  data: maybe(string),
+  mimeType: maybe(string),
+});
+/** Pictures, sound and longer words that follow an answer's own JSON. */
+export const livingContent = list(contentBlock);
 
 /** The same structured answers at the world and app boundaries. */
 export const livingAnswers = {
@@ -968,7 +1117,8 @@ export const livingAnswers = {
             text: string,
             cost: integer,
             outcome: choice("given", "quoted", "withheld", "refused"),
-            ruling: string,
+            ruling: maybe(string),
+            modelStatus: maybe(string),
           }),
         ),
       ),
@@ -986,14 +1136,34 @@ export const livingAnswers = {
     })(value, path);
     return { ...answer, outcome: maybe(outcome)(record(value, path).outcome, path + ".outcome") };
   },
-  play_games: fields({ ...state, playing: list(game), ended: list(game) }),
+  play_games: fields({
+    ...state,
+    playing: list(playing),
+    ended: list(ended),
+    invitations: list(
+      fields({
+        id: string,
+        game: fields({ id: string, ...offeredGame }),
+        players: list(person),
+        sideId: maybe(string),
+      }),
+    ),
+    mayStart: list(
+      fields({
+        id: string,
+        ...offeredGame,
+        players: fields({ min: integer, max: integer }),
+      }),
+    ),
+    over: nullable(string),
+  }),
   play_undo: turn,
   play_recap: fields({
     historical: maybe(flag),
     ...state,
     opening: maybe(string),
     look,
-    games: list(game),
+    games: list(playing),
     latest: list(item),
     acts: maybe(list(pastAct)),
     earlierAct: maybe(string),
@@ -1014,6 +1184,55 @@ export const livingAnswers = {
     const did = fields({ ...state, acts: maybe(list(pastAct)), earlierAct: maybe(string) });
     return { ...did(value, path), ...page };
   },
+  /** The sound and its transcript follow the answer as content. */
+  play_hear: fields({ ...state, reason: maybe(string) }),
+  play_media: fields({
+    ...state,
+    notice: maybe(fields({ version: string })),
+    agreed: maybe(flag),
+    uploads: maybe(list(upload)),
+    upload: maybe(upload),
+    candidates: maybe(list(record)),
+    pictures: maybe(flag),
+    sound: maybe(flag),
+  }),
+  play_media_send: fields({ ...state, upload: maybe(upload), appealToken: maybe(string) }),
+  play_media_delete: fields({
+    ...state,
+    erased: maybe(flag),
+    thing: maybe(choice("withdrawn", "elsewhere", "standing")),
+  }),
+  play_view_state: fields({ ...view, available: maybe(list(string)) }),
+  play_view_act: turn,
+  play_view_perceptions: fields({
+    items: list(item),
+    speech: list(speech),
+    perceived: list(string),
+    next: integer,
+  }),
+  news: fields({
+    on: flag,
+    kinds: list(string),
+    timeZone: nullable(string),
+    quietHours: nullable(quietHours),
+    limit: integer,
+    handle: nullable(string),
+    used: integer,
+    offered: list(fields({ kind: string, description: string, staleAfterHours: finiteNumber })),
+  }),
+  gazette: fields({
+    paper: fields({ name: string, masthead: string }),
+    day: integer,
+    items: list(
+      fields({
+        rank: integer,
+        category: string,
+        text: string,
+        eventIds: list(string),
+        names: list(person),
+      }),
+    ),
+  }),
   make_pass: fields({ pass: string, expiresAt: string }),
   use_pass: joinAnswer,
 } satisfies Record<keyof LivingInputs, ReadField<object>>;

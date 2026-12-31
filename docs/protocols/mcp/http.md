@@ -63,6 +63,17 @@ partitionRevision`. Epochs and revision are decimal strings. Add `revision: "sto
 for preview without catch-up or `revision: false` to omit the revision. Refresh before
 acting after a conflict.
 
+Add one of these for the player's own play, as kept by the play tools. The answer omits
+the revision unless you ask for `"stored"`.
+
+| Field | Answer |
+| --- | --- |
+| `assists`: true or false to [switch hints and suggested acts](play/play_hint.md), or `"read"` | `assists` |
+| `recent`: 1–50, optionally with the last `earlierAct` as `beforeAct` | `acts`, oldest first, each with `kind`, `operands` and `outcome`, and `earlierAct` when more remain |
+| `refusalId`: from an act's answer | `refusal` with the same three fields, absent when the player has none by that ID |
+
+Any other value or combination gives 400.
+
 ## POST /v1/runtime/commands
 
 Send the IDs plus `schemaVersion: 1, requireVisitorIdentity: true, routingEpoch,
@@ -142,7 +153,8 @@ See [event data](visitor-events.md). Polling leaves unread perceptions intact.
 Use Observe as a player. Send scope plus `actorId, messageId, text` to a resident in
 the same room. Keep the message ID on retry. Send nonblank text up to
 [1,024 UTF-8 bytes](../../../packages/contracts/src/conversations.ts).
-[Talk](../guest-talk.md) returns `{version,said,reply,code?,act?,reason?,disclosure?}`.
+[Talk](../guest-talk.md) returns `{version,said,referral?,reply,code?,act?,reason?,disclosure?}`.
+Show a `referral`'s `text` and `resource` first: it is help for the person, not part of the story.
 Others can hear both lines. A null reply can mean refusal even if the player spoke.
 When moderation blocks a turn, show the `reason` to the guest and use the
 [refusal code](refusals.md#request-and-service-errors) to decide what to do next.

@@ -3,7 +3,10 @@ import { IDENTITY_LINK_ROUTE } from "@clockgrove/contracts";
 import { guestJoin } from "../../guest-admission.js";
 import { GUEST_JOIN_ROUTE } from "../../guest-shared.js";
 import { identityLink } from "../../identity-links.js";
-import { authenticationRefusalBody } from "../../trusted-composition.js";
+import {
+  authenticationRefusalBody,
+  authenticationRefusalStatus,
+} from "../../trusted-composition.js";
 import { type RouteGroup, type RouteServer, route } from "../group.js";
 import { jsonResponse, type RequestNote, readBoundedText, readMetadata } from "../requests.js";
 
@@ -50,7 +53,9 @@ async function linkIdentity(
     if (!(error instanceof AuthenticationRefusedError)) throw error;
     note.authorization = "unauthenticated";
     note.code = "authentication_refused";
-    return jsonResponse(authenticationRefusalBody(error), 401, { "cache-control": "no-store" });
+    return jsonResponse(authenticationRefusalBody(error), authenticationRefusalStatus(error), {
+      "cache-control": "no-store",
+    });
   }
 }
 
@@ -73,6 +78,8 @@ async function joinAsGuest(
       return server.worldCommandFailure(note, error, true, true);
     note.authorization = "unauthenticated";
     note.code = "authentication_refused";
-    return jsonResponse(authenticationRefusalBody(error), 401, { "cache-control": "no-store" });
+    return jsonResponse(authenticationRefusalBody(error), authenticationRefusalStatus(error), {
+      "cache-control": "no-store",
+    });
   }
 }

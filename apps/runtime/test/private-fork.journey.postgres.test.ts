@@ -1,6 +1,6 @@
 // test-tier: 1
 // test-seconds: 8
-// test-claim: Friends and brought objects block copies. Inspection leaves expiry due. Undoing the original act before the first branch write leaves the copy playable, with its own undo boundary.
+// test-claim: Friends and brought objects block copies. Inspection leaves expiry due. Undoing the original act before the first branch write leaves the copy playable, with its own undo boundary and no referee allowance.
 // test-reason: The fork pins a PostgreSQL snapshot and each timeline restores its own rows.
 import { decodeOpaqueId } from "@clockgrove/contracts";
 import { expect, it } from "vitest";
@@ -98,6 +98,22 @@ it("undoes live before materialization and unwinds only the copy's acts", async 
     const { branchTimelineId } = await fork("copy");
     expect((await undo("undo-live", live)).value).toMatchObject({ undone: { acts: 1 } });
     const timelineId = await playCopy(fixture, world, branchTimelineId);
+    // The town's allowance pays for the live world's words, and a copy has none.
+    await sql(`INSERT INTO clockgrove.referee_budgets(tenant_id,world_id,enabled,limit_microusd)
+      VALUES ('${tenantId}','${worldId}',true,10)
+      ON CONFLICT (tenant_id,world_id) DO UPDATE SET enabled=true,limit_microusd=10`);
+    const ask = (line: string) =>
+      sql(`WITH context AS MATERIALIZED (
+          SELECT set_config('app.tenant_id','${tenantId}',true),
+            set_config('app.principal_id','${identity.principalId}',true),
+            set_config('app.privacy_ceiling','{"version":1,"allowedCategories":["public_scene"]}',true)
+        ), place AS MATERIALIZED (
+          SELECT h.* FROM context, clockgrove.timeline_partitions h
+          WHERE h.timeline_id='${line}' AND h.partition_id='${world.route.partitionId}'
+        ) SELECT clockgrove.reserve_referee_model_call_result(tenant_id,world_id,timeline_id,
+          partition_id,space_id,'${identity.worldMembershipId}','${identity.personaId}',1) FROM place`);
+    expect(await ask(live)).toBe("admitted");
+    expect(await ask(timelineId)).toBe("referee-off");
     const revision = async (line: string) =>
       BigInt(
         await sql(`SELECT revision FROM clockgrove.partition_states WHERE timeline_id='${line}'`),

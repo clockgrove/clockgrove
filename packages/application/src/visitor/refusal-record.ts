@@ -179,6 +179,7 @@ const rules = new Map(
     "proposal-open": "One open proposal",
     "referee-budget": "Referee spending cap",
     "referee-off": "Referee availability",
+    "referee-paused": "World mode, usage budget or admission hook",
     "referee-unavailable": "Referee decision",
     "replace-saved-point": "Confirmation before replacing saved progress",
     "request-unclear": "Clear request",

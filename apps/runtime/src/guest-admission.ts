@@ -93,10 +93,12 @@ export async function guestJoin(
       timelineId: scope.timelineId,
     });
   } catch {
+    if (await authenticator.worldGone(token)) throw new TokenRefusedError("world-gone");
     note.outcome = "unavailable";
     return answer(503, { error: "guests_unavailable" });
   }
   if (admitted === "not-shared") {
+    if (await authenticator.worldGone(token)) throw new TokenRefusedError("world-gone");
     note.authorization = "denied";
     note.outcome = "refused";
     return answer(403, {

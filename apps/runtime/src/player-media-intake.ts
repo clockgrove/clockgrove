@@ -7,6 +7,7 @@ import {
   type R2BucketLike,
   sha256Hex,
 } from "@clockgrove/persistence";
+import { NO_CALL } from "./character-talk.js";
 import { checkUpload } from "./media-container.js";
 import type { PlayerMediaAccess } from "./player-media.js";
 import {
@@ -24,7 +25,20 @@ import {
   type WorldMode,
 } from "./player-media.js";
 import { playerMediaStore } from "./player-media-store.js";
+import { countCall, holdSpaceCall, type JobCalls, type SpaceCaller } from "./space-spend.js";
 import type { RuntimeScope } from "./types.js";
+import { callsOf } from "./world-media.js";
+
+/**
+ * The provider calls a check may make. A recording is written down and screened, and filtered when a
+ * filter that asks a model is on. A photo is sorted by four calls, described, and that screened; one
+ * with readable text has the text screened, and filtered when the hate filter is on.
+ */
+function checkCalls(kind: MediaKind, { violence, hate }: MediaFilters): JobCalls {
+  if (kind === "photo") return { least: 6, most: hate ? 8 : 7 };
+  const calls = violence || hate ? 3 : 2;
+  return { least: calls, most: calls };
+}
 
 export interface Intake {
   connect: Parameters<typeof playerMediaStore>[0];
@@ -32,6 +46,7 @@ export interface Intake {
   slot(): Parameters<typeof checkUpload>[0];
   allowanceMicrousd: number;
   limitMicrousd: number;
+  usageSecret?: string;
   providers: {
     judge: object;
     describe?: object;
@@ -64,9 +79,10 @@ async function checked(response: Response, kind: MediaKind, keep: MediaKeep) {
   const header = record(JSON.parse(new TextDecoder().decode(frame.subarray(0, end))), "check");
   const bytes = frame.subarray(end + 1);
   const { words, times, category, spentMicrousd } = header;
+  const calls = callsOf(header.calls);
   const cost = typeof spentMicrousd === "number" ? spentMicrousd : ("unknown" as const);
   if (header.error === "media-refused" && typeof category === "string" && !bytes.length)
-    return { status: "refused", category, cost } as const;
+    return { status: "refused", category, cost, calls } as const;
   const contentType = kind === "sound" ? "audio/mp4" : "image/jpeg";
   if (
     header.status !== "passed" ||
@@ -80,7 +96,7 @@ async function checked(response: Response, kind: MediaKind, keep: MediaKeep) {
       : bytes.length || header.type !== undefined)
   )
     throw new Error("Invalid check result");
-  return { status: "passed", words, times, bytes, contentType, cost } as const;
+  return { status: "passed", words, times, bytes, contentType, cost, calls } as const;
 }
 
 export async function checkPlayerMedia(
@@ -88,6 +104,10 @@ export async function checkPlayerMedia(
   input: Upload,
   account: ReturnType<typeof playerMediaStore>,
   job: string,
+  /** Called once the check has the whole file, from when it may cost. */
+  sent?: () => void,
+  /** The most provider calls the check may make. */
+  limitCalls?: number,
 ) {
   const { kind, mode, filters, keep, body, signal } = input;
   const policy = {
@@ -97,13 +117,16 @@ export async function checkPlayerMedia(
     filters,
     keep,
     limitMicrousd: intake.limitMicrousd,
+    limitCalls,
   };
   let complete = false;
   try {
     const response = await checkUpload(intake.slot(), policy, body, signal, () => {
       complete = true;
+      sent?.();
     });
-    if (response.status === 402) return { status: "refused", category: "budget", cost: 0 } as const;
+    if (response.status === 402)
+      return { status: "refused", category: "budget", cost: 0, calls: 0 } as const;
     const result = await checked(response, kind, keep);
     signal.throwIfAborted();
     return result;
@@ -125,7 +148,7 @@ export async function takePlayerMedia(
   intake: Intake,
   input: Omit<Upload, "sender">,
 ): Promise<{ appealToken?: string }> {
-  const { authorization, scope, upload, kind, mode, keep } = input;
+  const { authorization, scope, upload, kind, mode, filters, keep } = input;
   const sender = authorization.principalId;
   const store = playerMediaStore(intake.connect, scope, intake.allowanceMicrousd);
   const job = await store.begin(sender, kind, mode, intake.limitMicrousd);
@@ -140,7 +163,52 @@ export async function takePlayerMedia(
     );
     return {};
   }
-  const result = await checkPlayerMedia(intake, { ...input, sender }, store, job);
+  const caller: SpaceCaller = {
+    connect: intake.connect,
+    scope,
+    source: "media",
+    usageSecret: intake.usageSecret,
+    authorization,
+    calls: checkCalls(kind, filters),
+  };
+  const hold = await holdSpaceCall(caller);
+  let result: Awaited<ReturnType<typeof checkPlayerMedia>>;
+  if (hold.admitted) {
+    let spent: number | "unknown" = 0;
+    let calls: number | undefined;
+    try {
+      result = await checkPlayerMedia(
+        intake,
+        { ...input, sender },
+        store,
+        job,
+        () => {
+          spent = "unknown";
+        },
+        hold.calls,
+      );
+      spent = result.cost;
+      calls = result.calls;
+    } finally {
+      const cost = spent === "unknown" ? null : spent;
+      // A lost answer counts all it was admitted.
+      const made = calls ?? (cost === 0 ? 0 : (hold.calls ?? 1));
+      if (made > 0)
+        await countCall(caller, "media-check", {
+          alias: `media.check.${kind}`,
+          completed: cost !== null,
+          calls: made,
+          ...(cost !== null && { costMicrousd: cost }),
+        });
+      await hold.settle?.(
+        made === 0 ? NO_CALL : { calls: made, inputTokens: 0, outputTokens: 0 },
+        cost,
+      );
+    }
+  } else {
+    const category = hold.cause === "usage_budget_exhausted" ? "budget" : "checks-off";
+    result = { status: "refused", category, cost: 0, calls: 0 };
+  }
   async function answer(client: PostgreSqlClient, outcome: MediaUploadAnswer) {
     const row = await new PostgreSqlMediaUploads(client).answerInTransaction(
       authorization,
@@ -155,7 +223,7 @@ export async function takePlayerMedia(
     const outcome = refusedUpload(result.category);
     // As before, an unmatched photo has no clearance to appeal.
     const appealable =
-      kind === "sound" && !["too-large", "budget", "busy"].includes(outcome.outcome);
+      kind === "sound" && !["too-large", "budget", "busy", "checks-off"].includes(outcome.outcome);
     const settled = await store.finish(job, sender, result.cost, {
       result: "refused",
       reason: outcome.outcome,
@@ -215,6 +283,7 @@ type Bucket = R2BucketLike & R2ObjectEraser;
 export interface PlayerMediaEnvironment {
   PLAYER_MEDIA?: string;
   WORLD_MEDIA?: string;
+  USAGE_WEBHOOK_SECRET?: string;
   ARTIFACTS_BUCKET?: Bucket;
   ASSETS_BUCKET?: Pick<R2BucketLike, "get">;
   MEDIA_CHECK_SLOT?: Slot | undefined;
@@ -275,6 +344,7 @@ export function playerMediaAccess(
         allowanceMicrousd,
         limitMicrousd: settings.limitMicrousd,
         providers: settings.providers,
+        ...(env.USAGE_WEBHOOK_SECRET && { usageSecret: env.USAGE_WEBHOOK_SECRET }),
         slot() {
           if (env.MEDIA_CHECK_SLOT) return env.MEDIA_CHECK_SLOT;
           if (!checkSlot) throw new Error("No check container");

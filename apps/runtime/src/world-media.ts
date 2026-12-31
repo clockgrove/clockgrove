@@ -17,6 +17,7 @@ import { turnNarrator } from "@clockgrove/contracts/client";
 import { broughtObjectId } from "@clockgrove/kernel";
 import { readCapped } from "./player-media.js";
 import { type Recordings, sendWithSounds, splitSounds } from "./sound-shelf.js";
+import { BOARD_CALLS, type JobCalls } from "./space-spend.js";
 import type { RuntimeScope } from "./types.js";
 import type { MediaRequest, Outcome, ShelfPrivacy, worldMediaStore } from "./world-media-store.js";
 
@@ -128,6 +129,10 @@ export function availableMedia(factory: WorldMedia | undefined, grant: Grant) {
   });
 }
 
+/** The provider calls a finished command says it made. */
+export const callsOf = (calls: unknown) =>
+  typeof calls === "number" && Number.isSafeInteger(calls) && calls >= 0 ? calls : undefined;
+
 function unpack(frame: Uint8Array, audio: boolean, clip: boolean, painting = false) {
   const end = frame.indexOf(10);
   if (end < 0) throw new Error("Missing command header");
@@ -147,7 +152,14 @@ function unpack(frame: Uint8Array, audio: boolean, clip: boolean, painting = fal
     const refused = panels.find(
       (panel) => panel.why && (panel.painted !== false || !hasDrawing(panel.why)),
     );
-    if (refused) return { spentMicrousd, providerRefusal, why: refused.why, content: undefined };
+    if (refused)
+      return {
+        spentMicrousd,
+        providerRefusal,
+        calls: callsOf(header.calls),
+        why: refused.why,
+        content: undefined,
+      };
     let offset = 0;
     content = panels.flatMap((panel) => {
       const length = panel.length;
@@ -172,6 +184,7 @@ function unpack(frame: Uint8Array, audio: boolean, clip: boolean, painting = fal
   return {
     spentMicrousd,
     providerRefusal,
+    calls: callsOf(header.calls),
     reader: header.reader,
     qualifiedReader: header.qualifiedReader,
     checkFailure: header.checkFailure ?? header.why,
@@ -239,8 +252,42 @@ function blocksFor(
     : undefined;
 }
 
-export function qualifiedInput(input: string, qualifiedReader?: string) {
-  return qualifiedReader ? JSON.stringify({ ...JSON.parse(input), qualifiedReader }) + "\n" : input;
+/** A job's input with what its admission said: a reader already tried, and the most calls it may make. */
+export function admittedInput(input: string, qualifiedReader?: string, limitCalls?: number) {
+  return qualifiedReader || limitCalls
+    ? JSON.stringify({ ...JSON.parse(input), qualifiedReader, limitCalls }) + "\n"
+    : input;
+}
+
+const LINES = new Set(["text", "description"]);
+const NAMES = new Set(["name", "holder"]);
+/**
+ * The provider calls a paid job may make, which the factory holds it to. A picture tries its reader on
+ * a board, paints and reads back, each reading once more if it fails. The store takes the board's off for
+ * a reader that has passed it. A play speaks and checks each
+ * piece of its words, once more if one was misheard, and makes the sounds its set lacks.
+ */
+function jobCalls(turn: Turn, pictures: number, audio: boolean, making: object): JobCalls {
+  if (!audio)
+    return { least: BOARD_CALLS.least + 2 * pictures, most: BOARD_CALLS.most + 3 * pictures };
+  // At most 16 sounds in a memory (`radio/memory.ts`).
+  if (turn.memory) return { least: 1, most: 16 };
+  const { maxMicrousd } = (making as { speech?: { maxMicrousd?: number } }).speech ?? {};
+  // The factory cuts a line at 200 characters, or at what its speech price covers (30 µUSD a byte).
+  const piece = Math.max(1, Math.min(200, Math.floor((maxMicrousd ?? 6000) / 30)));
+  let lines = 1;
+  let bytes = 0;
+  JSON.stringify(turn.radio ?? turn.answer, (key, value: unknown) => {
+    if (typeof value !== "string") return value;
+    if (LINES.has(key)) lines += 1;
+    // Names, those in a list too, are told in one line of who and what is here.
+    if (LINES.has(key) || NAMES.has(key) || /^\d+$/u.test(key))
+      bytes += Buffer.byteLength(value) + 8;
+    return value;
+  });
+  // Cut between words, a piece is at least half full.
+  const pieces = lines + Math.ceil((2 * bytes) / piece);
+  return { least: 2 * lines, most: 4 * pieces + 16 };
 }
 
 // Suggest one warm local clip deadline before asking again. No command is queued.
@@ -281,9 +328,10 @@ export async function mediaBill(
     qualifiedReader,
     checkFailure,
     providerRefusal,
+    calls,
   } = unpack(frame, audio, clip);
-  if (why === "busy") return { made, spentMicrousd, rejection: "busy" as const };
-  const qualification = { reader, qualifiedReader, checkFailure, providerRefusal };
+  if (why === "busy") return { made, spentMicrousd, calls, rejection: "busy" as const };
+  const qualification = { reader, qualifiedReader, checkFailure, providerRefusal, calls };
   if (painting && (!painted || !content || why)) {
     if (!providerRefusal && why === "budget" && spentMicrousd === 0)
       return { ...qualification, spentMicrousd, rejection: "budget" as const };
@@ -454,20 +502,23 @@ async function render(
           },
     ) + "\n";
   let failure: string | undefined;
-  async function run(qualifiedReader?: string, recordings?: Recordings) {
+  async function run(qualifiedReader?: string, recordings?: Recordings, limitCalls?: number) {
     if (free && signal.aborted) return { spentMicrousd: 0 };
     // The direct private binding acknowledges a free job before cold startup.
     const acknowledge = free && !!turn.privateGame && !factory.dispatch;
     const admission = acknowledge ? setTimeout(() => controller.abort(), foregroundMs) : undefined;
     let response: Response;
     try {
-      response = await sendWithSounds(qualifiedInput(input, qualifiedReader), recordings, (body) =>
-        factory.service.fetch("https://factory/" + verb, {
-          method: "POST",
-          body,
-          ...(free && { signal }),
-          ...(acknowledge && { headers: { Prefer: "respond-async" } }),
-        }),
+      response = await sendWithSounds(
+        admittedInput(input, qualifiedReader, limitCalls),
+        recordings,
+        (body) =>
+          factory.service.fetch("https://factory/" + verb, {
+            method: "POST",
+            body,
+            ...(free && { signal }),
+            ...(acknowledge && { headers: { Prefer: "respond-async" } }),
+          }),
       );
     } finally {
       clearTimeout(admission);
@@ -536,6 +587,12 @@ async function render(
       moment: turn.memory ? "memory:" + moment : moment,
       medium: audio ? "sound" : "picture",
       limitMicrousd: paid.limitMicrousd,
+      calls: jobCalls(
+        turn,
+        turn.privateGame && moments && form === "strip" ? moments.length : 1,
+        audio,
+        paid.making,
+      ),
       automatic,
       collect: !!turn.clip,
     };
@@ -551,17 +608,23 @@ async function render(
     } else {
       result = await factory.store(scope)(
         { ...request, allowed },
-        async (_, qualifiedReader, recordings) => {
+        async (_, qualifiedReader, recordings, limitCalls) => {
           pending();
-          return run(qualifiedReader, recordings);
+          return run(qualifiedReader, recordings, limitCalls);
         },
       );
     }
     if (result.status === "busy") return busy();
     if (result.status === "paused") {
       if (scene) collectedFailure?.();
-      return missing();
+      return missing("It can't make new ones just now. Try again in a few minutes.");
     }
+    if (result.status === "withheld")
+      return missing(
+        result.cause === "usage_budget_exhausted"
+          ? MEDIA_REFUSAL_SENTENCES.budget_spent
+          : "This world isn't making new ones right now.",
+      );
     if (result.status === "failed") {
       if (!scene || (!result.attempt && failure)) return missing(failure ?? "The job failed.");
       if (!(await allowed())) return missing();
