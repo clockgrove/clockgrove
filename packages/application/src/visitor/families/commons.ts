@@ -162,6 +162,7 @@ export const commonsFamily: VisitorFamily<"commons"> = {
       roles,
       spaceId,
       now: state.simulationTime,
+      entities: state.entities,
       visitors: state.visitors ?? [],
       ...(state.games && { games: state.games }),
     };
@@ -399,6 +400,7 @@ export const commonsFamily: VisitorFamily<"commons"> = {
         roles,
         spaceId,
         now: state.simulationTime,
+        entities: state.entities,
         visitors:
           commons.kind === "propose" && act.locked.visitorRoles
             ? (state.visitors ?? []).map((body) => ({

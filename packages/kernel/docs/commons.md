@@ -92,9 +92,9 @@ current names and labels in their bounded context. Only `hours` settings affect 
 
 ## Resident ballots
 
-A voter in [the pack](../../world-pack-sdk/docs/visitor-policy/commons.md) joins the
+A living voter in [the pack](../../world-pack-sdk/docs/visitor-policy/commons.md) joins the
 electorate as `resident:<objectId>`, independently of visitor roles and activity.
-On world advance, living voters consider settings in pack order. A voter knows
+Death leaves open electorates unchanged. On world advance, living voters consider settings in pack order. A voter knows
 a proposal witnessed at opening, told by a present player with `tell-vote`, or
 seen on the posting in the same room. Only current and proposed options are
 on the ballot. Each teller has one latest preference, weighted at hearing by
@@ -106,6 +106,7 @@ Compare against the current choice. Only a tie consults heard preferences.
 A voter with `proposeAt` can raise the best option when the difference meets
 that threshold. The first tied option in pack order wins. A decision stands
 for its cooldown or, without one, for one voting period.
+When residents can propose, the clock stops at each expiry to reconsider the choice.
 The clock records each vote with the words behind it. Talk reads this record
 or uses the same comparison for an intended vote.
 

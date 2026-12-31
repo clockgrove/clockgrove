@@ -222,6 +222,7 @@ export function residentBallots(state: WorldState, { map, visitors }: Voting): B
     const body = findEntity(state.entities, voter.residentId);
     if (!isCharacter(body)) return [];
     const actor: CommonsActor = {
+      entities: state.entities,
       personaId: residentPersona(voter.residentId),
       residentId: voter.residentId,
       roles: rules.residentRoles,

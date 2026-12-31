@@ -140,6 +140,19 @@ it("counts the engineer who heard the proposal and the cook who saw the post onc
     proposals: [],
     settings: [{ settingId: "course", optionId: "venus" }],
   });
+  world.set((state) => ({
+    ...state,
+    entities: state.entities.map((entity) =>
+      entity.objectId === master || entity.objectId === pilot
+        ? { ...entity, lifecycle: { status: "dead" as const } }
+        : entity,
+    ),
+  }));
+  await propose(world, "course", "mars");
+  expect(ballot()).toMatchObject({
+    electorate: ["visitor-person-1", "visitor-person-2"],
+    needed: 1,
+  });
 });
 
 it("wins the theatre vote by telling a cast member in another room which play to put on", async () => {
@@ -273,4 +286,17 @@ it("raises water priority at the household's threshold without visitors and resp
     proposals: [],
     settings: [{ settingId: "water", optionId: "hill" }],
   });
+  const before = world.state();
+  await advance(world, 58000n);
+  const caughtUp = world.state().commons;
+  expect(caughtUp).toMatchObject({
+    proposed: 2,
+    proposals: [
+      { openedAt: String(before.simulationTime + 57000n), yes: ["resident:beacon.master"] },
+    ],
+  });
+  world.set(() => before);
+  await advance(world, 57000n);
+  await advance(world);
+  expect(world.state().commons).toEqual(caughtUp);
 });
