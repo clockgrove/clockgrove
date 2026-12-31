@@ -13,6 +13,7 @@ export function leastDue(deadlines: readonly (bigint | null)[]): bigint | null {
  */
 export function processDeadline({
   processes,
+  deliveries,
   promises,
   claims,
   orders,
@@ -25,6 +26,7 @@ export function processDeadline({
   return leastDue([
     exposure !== undefined && exposure <= 0x7fff_ffff_ffff_ffffn ? exposure : null,
     ...(processes ?? []).map(({ nextAt }) => nextAt),
+    ...(deliveries ?? []).map(({ nextAt }) => nextAt),
     ...(promises ?? []).map(({ deadline }) => deadline),
     ...(claims ?? []).map(({ deadline }) => deadline),
     ...(orders ?? []).map(({ nextAt }) => nextAt),

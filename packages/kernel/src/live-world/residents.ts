@@ -155,6 +155,7 @@ export class ResidentIndex {
       state.elements ||
       state.processes?.length ||
       state.orders?.length ||
+      state.deliveries?.length ||
       state.promises?.length ||
       state.trades?.length ||
       state.claims?.length ||
