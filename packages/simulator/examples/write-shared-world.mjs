@@ -41,6 +41,6 @@ await mkdir(join(directory, "scenarios"));
 await writeFile(join(directory, "scenarios/first-shift.json"), encodeResource(scenario));
 await mkdir(join(directory, "goldens"));
 await copyFile(
-  join(import.meta.dirname, world + ".json"),
+  join(import.meta.dirname, "../test/goldens/shared-worlds", world + ".json"),
   join(directory, "goldens/first-shift.json"),
 );
