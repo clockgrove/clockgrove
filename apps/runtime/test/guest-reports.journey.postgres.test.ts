@@ -60,6 +60,15 @@ it("counts admitted private guest reports once across entry retries", async ({
   if (!retry.ok) throw new Error(retry.reason);
   expect(retry.value.world.worldId).not.toBe(world.scope.worldId);
 
+  const later = first.modelCalls.map((call) => ({ ...call, feature: "answer" }));
+  const batch = { reportId: first.reportId, batchId: crypto.randomUUID(), modelCalls: later };
+  for (const attempt of [batch, batch]) {
+    expect(await play.appendCalls(retry.value.token, attempt)).toEqual({
+      ok: true,
+      value: { reportId: first.reportId },
+    });
+  }
+
   const response = await poster(world.origin)(
     "/v1/runtime/model-calls/search",
     { version: 1, ...world.scope, clientReports: {}, limit: 10 },
@@ -76,7 +85,12 @@ it("counts admitted private guest reports once across entry retries", async ({
           wordLength: words.length,
         },
         { ...refused, operation: "play_join", outcome: "refused" },
-        { ...first, operation: "play_start", outcome: "refused" },
+        {
+          ...first,
+          modelCalls: [...first.modelCalls, ...later],
+          operation: "play_start",
+          outcome: "refused",
+        },
         { ...closed, operation: "play_join", outcome: "refused", code: "guests-not-shared" },
       ],
     },

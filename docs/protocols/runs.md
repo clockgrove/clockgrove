@@ -224,7 +224,8 @@ await play.act(token, { action: {kind: "go", exit: "north"}, report });
 
 To include calls made after receiving the answer, start with an empty
 `modelCalls` if necessary. Use the token for that world and the same report ID.
-Use a fresh report ID for each request across all spaces in the timeline.
+After an entry retry succeeds in another world, its token can extend the first
+receipt while you still have command or private entry access in the original world.
 After passage you can use the returned token while you still have command
 access in the departure space. Calls stay with the original receipt there.
 An ambiguous report ID is refused.
