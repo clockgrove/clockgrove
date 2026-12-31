@@ -244,8 +244,9 @@ Returns `status` of `may, registered, ended, none` or 409 `full`.
 ## POST /v1/runtime/guests/model-reports
 
 Send `{scope,operation,report,act?,commandId?,status?,code?}`. **Watchers** may
-report. Here `scope` contains **only the four IDs**. Stay within
-[64 KiB](../../../apps/runtime/src/world-mcp-reads.ts). Use nonempty strings without
+report, as may guests with only private world entry. Here `scope` contains **only the four IDs**.
+The [route](../../../apps/runtime/src/routes/groups/models.ts) allows 256 KiB including forwarded scope and outcome.
+Above 64 KiB it omits player words and keeps usage, marking the words with `wordsWithheldReason: "too_long"`. Use nonempty strings without
 NUL and nonnegative integer counts, byte sizes and timings.
 
 - For `operation`, use `play_` followed by lowercase letters, digits or underscores,

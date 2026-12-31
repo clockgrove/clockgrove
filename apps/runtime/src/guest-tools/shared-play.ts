@@ -1329,7 +1329,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               if (report === undefined || typeof token !== "string" || !name.startsWith("play_"))
                 return;
               try {
-                const scope = await context.shared.authorizedScope(token);
+                const scope = await context.shared.scopeOf(token);
                 const outcome = message(answer?.outcome);
                 const commandId =
                   leaveId ?? (outcome && (receiptId(outcome) ?? answer?.refusalId ?? outcome.id));

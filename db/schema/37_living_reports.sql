@@ -13,10 +13,13 @@ CREATE TABLE clockgrove.living_reports (
   receipt jsonb NOT NULL,
   has_words boolean NOT NULL,
   appended uuid[] NOT NULL DEFAULT '{}',
+  duplicate boolean NOT NULL DEFAULT false,
   PRIMARY KEY (tenant_id,world_id,timeline_id,space_id,principal_id,report_id),
   FOREIGN KEY (tenant_id,world_id,timeline_id)
     REFERENCES clockgrove.timelines(tenant_id,world_id,timeline_id) ON DELETE CASCADE
 );
+CREATE UNIQUE INDEX living_reports_identity ON clockgrove.living_reports
+  (tenant_id,principal_id,report_id) WHERE NOT duplicate AND operation <> 'carried-on';
 CREATE UNIQUE INDEX living_reports_page ON clockgrove.living_reports
   (tenant_id,world_id,timeline_id,space_id,position);
 
@@ -67,7 +70,7 @@ BEGIN
       WHERE clockgrove.has_runtime_context(t)
         AND (tenant_id,world_id,timeline_id,principal_id,report_id)
           = (t,w,tl,clockgrove.runtime_principal_id(),report)
-        AND persona_id=persona AND operation <> 'carried-on'
+        AND NOT duplicate AND persona_id=persona AND operation <> 'carried-on'
       FOR UPDATE;
   EXCEPTION WHEN no_data_found OR too_many_rows THEN
     RETURN NULL;

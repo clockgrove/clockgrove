@@ -41,7 +41,11 @@ const action = {
   status: text.optional(),
   code: text.optional(),
 };
-const stored = receipt.extend({ ...action, wordLength: count.optional() });
+const stored = receipt.extend({
+  ...action,
+  wordLength: count.optional(),
+  wordsWithheldReason: z.literal("too_long").optional(),
+});
 const request = z.union([
   z.strictObject({
     scope: z.unknown(),
@@ -68,7 +72,7 @@ const request = z.union([
       ),
   }),
 ]);
-export function decodeLivingReport(body: unknown) {
+export function decodeLivingReport(body: unknown, omitWords = false) {
   const result = request.safeParse(body);
   if (
     !result.success ||
@@ -76,7 +80,10 @@ export function decodeLivingReport(body: unknown) {
       !("words" in result.data.report && result.data.report.words))
   )
     throw new ContractDecodeError("report", "invalid client report");
-  return { ...result.data, scope: decodeBrowserScope(result.data.scope) };
+  const { report } = result.data;
+  const omittedLength = omitWords && "words" in report ? report.words?.length : undefined;
+  if (omittedLength !== undefined && "words" in report) delete report.words;
+  return { ...result.data, scope: decodeBrowserScope(result.data.scope), omittedLength };
 }
 
 export async function storeLivingReport(
@@ -120,7 +127,7 @@ export async function storeLivingReport(
         return added;
       }
       const { reportId: _id, words, ...data } = input.report;
-      const { scope: _scope, operation, report: _report, ...act } = input;
+      const { scope: _scope, operation, report: _report, omittedLength, ...act } = input;
       const inserted = await client.query(
         `INSERT INTO clockgrove.living_reports
     (tenant_id,world_id,timeline_id,space_id,principal_id,report_id,persona_id,operation,receipt,has_words)
@@ -129,8 +136,14 @@ export async function storeLivingReport(
           ...key,
           context.personaId,
           operation,
-          JSON.stringify({ ...data, ...act, wordLength: words?.length, modelCalls: calls }),
-          words !== undefined,
+          JSON.stringify({
+            ...data,
+            ...act,
+            wordLength: words?.length ?? omittedLength,
+            ...(omittedLength !== undefined && { wordsWithheldReason: "too_long" }),
+            modelCalls: calls,
+          }),
+          words !== undefined || omittedLength !== undefined,
         ],
       );
       if (!inserted.rows.length) {
@@ -207,7 +220,7 @@ export async function reportedPage(
    WHERE e.tenant_id=r.tenant_id AND e.world_id=r.world_id AND e.timeline_id=r.timeline_id
      AND e.command_id=c.command_id AND e.space_id=r.space_id
  ) journal ON true
- WHERE r.tenant_id=$1 AND r.world_id=$2 AND r.timeline_id=$3 AND r.space_id=$4
+ WHERE NOT r.duplicate AND r.tenant_id=$1 AND r.world_id=$2 AND r.timeline_id=$3 AND r.space_id=$4
  AND ($5::bigint IS NULL OR r.position < $5)
  AND ($6::double precision IS NULL OR r.recorded_at >= to_timestamp($6 / 1000))
  AND ($7::double precision IS NULL OR r.recorded_at < to_timestamp($7 / 1000))
