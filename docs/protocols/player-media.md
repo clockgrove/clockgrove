@@ -163,7 +163,10 @@ painting request and reader check.
 
 Backdrops may use 8 MiB each. Other pieces have a 256 KiB limit.
 `"spots": {"box": [40, -20]}` fixes a room token 40 pixels right and 20 up
-from the place centre. Check all pack values with
+from the place centre. A spot under a person's id is where that person stands,
+such as a shopkeeper at the counter. Everyone else takes the row's slots in
+order. Once a look places a person, whatever stands lower in the picture is
+drawn over what stands higher. Check all pack values with
 `clockgrove pack visible --pack pack --look picture/look.json`. Its `coverage` includes
 single values and combinations of distinct selected facts per subject.
 For combinations, `readings` lists the values tried together, `piece` names
@@ -184,6 +187,12 @@ Optional `backdropLettering` maps a backdrop key in `pieces` to a nonempty
 list of signs already painted there. Preserve those signs where visible.
 Only the selected backdrop's strings are exempt from piece counting.
 All other lettering must belong to the requested scene.
+
+Optional `backdropLight` maps a backdrop key to the colour of its light, such
+as `{"place@light=dark": "#8f93c8"}` for a moonlit street or `"#ff9a7a"` for a
+forge. The drawing multiplies the people and things in the place by it, so one
+piece suits every hour. White changes nothing. Carried things keep their own
+colours.
 
 For an explicit painting that exceeds the limits below, keep the drawing of
 the whole place and paint a close-up. Keep the place and its conditions.

@@ -248,7 +248,7 @@ export function paintingScene(
   const pieceOf = ({ id, kind }: (typeof people)[number]) => {
     const states = visible.get(id) ?? [];
     const piece = select(kind, id, states, families?.[id]);
-    const spot = frame && spots && Object.hasOwn(spots, id) && spots[id];
+    const spot = spots && Object.hasOwn(spots, id) && spots[id];
     return {
       ...(spot && { spot }),
       ...(piece !== `person.${kind}` && { piece }),

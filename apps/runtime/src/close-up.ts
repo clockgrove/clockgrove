@@ -110,8 +110,9 @@ export function paintingSubject(
       const point = free[next++];
       if (point) positions.set(item.id, point);
     }
-    people.forEach(({ id }, i) => {
-      const point = spot(id) ?? slots.people[i];
+    let row = 0;
+    people.forEach(({ id }) => {
+      const point = spot(id) ?? slots.people[row++];
       if (point) positions.set(id, point);
     });
     // Match draw.ts: all descendants stack above the same fixed or slotted base.
