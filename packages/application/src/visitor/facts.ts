@@ -167,7 +167,14 @@ export function commonsReceipt(event: StoredEvent): StoredEvent {
   if (delivery) {
     const deliveryId =
       delivery.action === "delivery-offer" ? delivery.terms.deliveryId : delivery.deliveryId;
-    const shown = { ...payload, fact: { action: delivery.action, deliveryId } };
+    const shown = {
+      ...payload,
+      fact: {
+        action: delivery.action,
+        deliveryId,
+        ...(delivery.action === "delivery-offer" && delivery.acceptedBy && { accepted: true }),
+      },
+    };
     return { ...event, payload: shown, payloadHash: computePayloadHash(shown) };
   }
   const trade = parseVisitorTradeFact(payload.fact);

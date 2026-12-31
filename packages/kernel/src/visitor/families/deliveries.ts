@@ -20,7 +20,9 @@ import {
   withDeliveries,
   withheldFrom,
 } from "@clockgrove/domain";
+import { spendsDelivery } from "../../world/delivery-reserve.js";
 import { carriedStore, settleReturn } from "../../world/held-trades.js";
+import { dealRegard } from "../../world/prices.js";
 import { availableForExchange } from "../../world/things.js";
 import { isAsh, usableResource } from "../ash.js";
 import { visitorsOf } from "../bodies.js";
@@ -117,6 +119,7 @@ function payment(ctx: Exchange, d: DeliveryTerms, goods: DeliveryTerms["give"], 
     )
   )
     return;
+  if (spendsDelivery(policy, state, d.creditor, side, receiveObjectId)) return;
   return settleReturn({
     state,
     policy,
@@ -185,4 +188,52 @@ export function decideDelivery(ctx: Exchange, action: DeliveryAction, id: string
   const paid = payment(ctx, d, d.inReturn, d[d.offeredBy]);
   if (!paid?.ok) return denied;
   return accepted({ ...fact, moves: paid.moves }, next, paid.state);
+}
+
+function sameGoods(a: DeliveryTerms["inReturn"], b: DeliveryTerms["inReturn"]) {
+  if (!a || !b) return a === b;
+  return "kind" in a
+    ? "kind" in b && a.kind === b.kind && a.quantity === b.quantity
+    : "objectId" in b && a.objectId === b.objectId;
+}
+
+/** A resident answers in the same transaction. Only the pack can authorize that second act. */
+export function proposeOrAnswerDelivery(ctx: Exchange, action: DeliveryAction, id: string) {
+  const offer = decideDelivery(ctx, action, id);
+  if (
+    !offer.ok ||
+    action.kind !== "delivery-offer" ||
+    action.other.kind !== "character" ||
+    offer.fact.action !== "delivery-offer"
+  )
+    return offer;
+
+  const { other, role, promised, inReturn, storeId, deadline } = action;
+  const { policy, state, by } = ctx;
+  const person = by.kind === "persona" ? by.personaId : by.objectId;
+  const term = BigInt(deadline) - state.simulationTime;
+  const trust = dealRegard(policy, state, other.objectId, person).trust;
+  const allowed = policy.trading?.deliveryRules?.some(
+    (rule) =>
+      rule.actorId === other.objectId &&
+      rule.role !== role &&
+      rule.storeId === storeId &&
+      sameGoods(rule.promised, promised) &&
+      sameGoods(rule.inReturn, inReturn) &&
+      term <= BigInt(rule.maxTermMs) &&
+      trust >= rule.minTrust,
+  );
+  if (!allowed) return denied;
+  const agreed = decideDelivery(
+    { ...ctx, state: offer.state, by: other as Holder },
+    { kind: "delivery-accept", deliveryId: id },
+    id,
+  );
+  if (!agreed.ok || agreed.fact.action !== "delivery-accept") return denied;
+  const fact: DeliveryFact = {
+    ...offer.fact,
+    acceptedBy: other.objectId,
+    ...(agreed.fact.moves && { moves: agreed.fact.moves }),
+  };
+  return { ...agreed, fact };
 }

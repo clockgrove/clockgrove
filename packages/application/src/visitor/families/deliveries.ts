@@ -6,7 +6,11 @@ import {
   sameHolder,
   visitorKey,
 } from "@clockgrove/domain";
-import { decideDelivery, resolveVisitorParty, resolveVisitorSource } from "@clockgrove/kernel";
+import {
+  proposeOrAnswerDelivery,
+  resolveVisitorParty,
+  resolveVisitorSource,
+} from "@clockgrove/kernel";
 import type { VisitorAct } from "../act.js";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
@@ -95,7 +99,7 @@ export const deliveriesFamily: VisitorFamily<"deliveries"> = {
     const { state, spaceId, personaId } = act;
     return recordFact(
       act,
-      decideDelivery(
+      proposeOrAnswerDelivery(
         {
           state,
           policy: act.behavior.policy,

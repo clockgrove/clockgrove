@@ -8,7 +8,7 @@
 //   brought photos and broken pieces follow pack limits on travel and pickup offers;
 //   a talk is finished before a character goes, or broken off and its player told why; and each act
 //   and the world's clock give the same on a live world, putting no whole state together;
-//   delivery agreements, immediate payment, release, gifts and deposits agree on live and replayed worlds.
+//   delivery agreements, resident trust and payment, release, gifts and deposits agree on live and replayed worlds.
 
 import {
   decodeCanonicalNode,
@@ -23,6 +23,7 @@ import {
   createWorldState,
   offerDelivery,
   reduceWorldEvent,
+  validateTradingPolicy,
   type WorldEvent,
   type WorldState,
 } from "@clockgrove/domain";
@@ -32,6 +33,7 @@ import {
   broughtObjectId,
   createDeterministicIdSource,
   createWorldSchedules,
+  DEFAULT_RELATIONSHIP_POLICY,
   emptyVisitorSenses,
   initializeNamedRandomStreams,
   PIECE_ARCHETYPE,
@@ -220,6 +222,7 @@ async function live(
     says = facts as object[],
     holds = {},
     rules = behavior as object,
+    trust = undefined as number | undefined,
     schedules = idleSchedules(state) as object,
     /** The character whose own rule gives the command, in place of Ada. */
     player = visitor,
@@ -270,6 +273,15 @@ async function live(
         ...(by !== player.personaId && { ruleFiringId: "firing", perceivedEventId: "seen" }),
       } as never,
       {
+        ...(trust !== undefined && {
+          perception: {
+            policyFor: async () => undefined,
+            relationshipPolicyFor: async () => ({
+              ...DEFAULT_RELATIONSHIP_POLICY,
+              initialTrust: new Map([["keeper", new Map([[player.personaId, trust]])]]),
+            }),
+          },
+        }),
         visitors: { policy: map, contentHash: pack.contentHash, spaceDefinitions, facts: says },
         behavior: {
           behaviorFor: async () => ({ ...pack, policy: rules }) as never,
@@ -1610,10 +1622,19 @@ it("agrees on delivery with a second yes, pays at once and releases by the credi
   };
   const send = (action: object, state: WorldState) => live("visitor.commons", { action }, state);
   const held = with_("glass", { heldBy: creditor });
-  const proposed = await send(action, held);
+  const player = { personaId: "ben" as WorldPersonaId, principalId: "guest" as PrincipalId };
+  const both = createWorldState({
+    ...held,
+    visitors: [
+      { ...held.visitors![0]!, ...player, worldMembershipId: "guest-member" },
+      ...held.visitors!,
+    ],
+  } as never);
+  const ben = { kind: "persona", personaId: player.personaId } as const;
+  const proposed = await send({ ...action, other: ben }, both);
   expect(proposed.refusal).toBeUndefined();
   expect(proposed.state.deliveries).toMatchObject([
-    { debtor, creditor, offeredBy: "creditor", remaining: 1 },
+    { debtor: ben, creditor, offeredBy: "creditor", remaining: 1 },
   ]);
   expect(proposed.state.deliveries![0]?.acceptedAt).toBeUndefined();
   expect(proposed.of("glass")?.heldBy).toEqual(creditor);
@@ -1627,7 +1648,7 @@ it("agrees on delivery with a second yes, pays at once and releases by the credi
     nextAt: _next,
     ...terms
   } = proposed.state.deliveries![0]!;
-  const deliveries = offerDelivery([], terms, debtor, world.simulationTime)!;
+  const deliveries = offerDelivery([], { ...terms, debtor }, debtor, world.simulationTime)!;
   const short = await send(yes, createWorldState({ ...world, deliveries }));
   expect(short.refusal).toBeDefined();
   expect(short.state.deliveries).toEqual(deliveries);
@@ -1642,27 +1663,79 @@ it("agrees on delivery with a second yes, pays at once and releases by the credi
   expect(released.state.deliveries).toBeUndefined();
   expect(released.of("glass")?.heldBy).toEqual(debtor);
 
-  const player = { personaId: "ben" as WorldPersonaId, principalId: "guest" as PrincipalId };
-  const both = createWorldState({
-    ...held,
-    visitors: [
-      { ...held.visitors![0]!, ...player, worldMembershipId: "guest-member" },
-      ...held.visitors!,
-    ],
-  } as never);
-  const ben = { kind: "persona", personaId: player.personaId } as const;
-  const deal = await send({ ...action, other: ben }, both);
-  expect(deal.refusal).toBeUndefined();
-  const accepted = await live(
-    "visitor.commons",
-    { action: { ...yes, deliveryId: deal.state.deliveries![0]!.deliveryId } },
-    deal.state,
-    [],
-    { player },
-  );
+  const accepted = await live("visitor.commons", { action: yes }, proposed.state, [], { player });
   expect(accepted.refusal).toBeUndefined();
   expect(accepted.of("glass")?.heldBy).toEqual(ben);
   expect(accepted.state.deliveries).toMatchObject([
     { debtor: ben, creditor, storeId: "stone", acceptedAt: 100n },
+  ]);
+});
+
+it("answers delivery only on the resident's terms and at their trust threshold", async () => {
+  const keeper = { kind: "character", objectId: "keeper" } as const;
+  const player = { kind: "persona", personaId: visitor.personaId } as const;
+  const terms = { promised: { objectId: "glass" }, inReturn: { objectId: "lamp" } };
+  const action = {
+    kind: "delivery-offer",
+    role: "debtor",
+    other: keeper,
+    ...terms,
+    deadline: "1000100",
+  };
+  const rule = {
+    actorId: "keeper",
+    role: "creditor",
+    ...terms,
+    minTrust: 6500,
+    maxTermMs: 1000000,
+  };
+  const held = createWorldState({ ...with_("lamp", { heldBy: keeper }), trades: [] });
+  const send = (offer: object, rows: object[], trust = 6500) => {
+    const trading = { schemaVersion: 1, deliveryRules: rows };
+    validateTradingPolicy(trading);
+    return live("visitor.commons", { action: offer }, held, HELD, {
+      trust,
+      rules: { ...behavior, trading },
+    });
+  };
+  for (const result of [
+    await send(action, []),
+    await send(action, [rule], 6499),
+    await send({ ...action, deadline: "1000101" }, [rule]),
+    await send({ ...action, promised: { objectId: "ham" } }, [rule]),
+    await send({ ...action, storeId: "stone" }, [rule]),
+    await send({ ...action, inReturn: { objectId: "stone" } }, [rule]),
+  ]) {
+    expect(result.refusal).toBeDefined();
+    expect(result.state.deliveries).toBeUndefined();
+    expect(result.state.entities.find((e) => e.objectId === "lamp")?.heldBy).toEqual(keeper);
+  }
+  const yes = await send(action, [rule]);
+  expect(yes.refusal).toBeUndefined();
+  expect(yes.state.deliveries).toMatchObject([
+    { debtor: player, creditor: keeper, acceptedAt: 100n, remaining: 1 },
+  ]);
+  expect(yes.of("lamp")?.heldBy).toEqual(player);
+  const owes = await send(
+    {
+      kind: action.kind,
+      deadline: action.deadline,
+      other: keeper,
+      promised: terms.promised,
+      role: "creditor",
+    },
+    [
+      {
+        actorId: "keeper",
+        role: "debtor",
+        promised: terms.promised,
+        minTrust: 6500,
+        maxTermMs: 1000000,
+      },
+    ],
+  );
+  expect(owes.refusal).toBeUndefined();
+  expect(owes.state.deliveries).toMatchObject([
+    { debtor: keeper, creditor: player, acceptedAt: 100n },
   ]);
 });

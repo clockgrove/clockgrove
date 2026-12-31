@@ -68,3 +68,17 @@ rules still apply. If the next round step gives the same named thing to the same
 resident before the deadline, the ordinary `resident.gave` credits it instead.
 Each automatic `delivery.given` records one movement. Replay uses the
 movement to credit the recipient, including partial amounts.
+
+## Resident answers
+
+A resident answers immediately. Add a row to `trading.deliveryRules` for each
+exchange the pack allows. Match the resident's `actorId`, their `role`
+(`creditor` or `debtor`), `promised`, optional `inReturn` and optional `storeId`
+exactly as in the resolved offer. Omitting payment or a store allows only its absence.
+The remaining term must fit within the row's positive `maxTermMs`. The resident's
+current trust in the proposer must meet `minTrust` (0 to 10000, inclusive).
+No matching row means refusal, with no pending offer or payment.
+
+An agreed offer records the answering character in `acceptedBy` with any payment
+moves. The receipt shows `accepted: true`. Replay applies both acts without consulting
+later beliefs. A player recipient still chooses whether to accept.
