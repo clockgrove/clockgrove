@@ -13,7 +13,7 @@ const keeper = "beacon.master";
 const hall = "beacon.hall";
 const hammer = "beacon.hammer";
 const chest = "beacon.chest";
-async function rounds() {
+async function rounds(denyGiving = false) {
   const source = await buildVisitorWorldSource();
   const path = "policies/clock.json";
   const clock = decodeResource(source.resources[path]!, path) as object;
@@ -45,6 +45,11 @@ async function rounds() {
       ),
       mobility: {
         ...policy.mobility!,
+        bindings: policy.mobility!.bindings.map((binding) =>
+          denyGiving && binding.scopeType === "world"
+            ? { ...binding, rules: { ...binding.rules, give: "deny" } }
+            : binding,
+        ),
         archetypes: policy.mobility!.archetypes.map((a) =>
           a.id === "beacon.chest-kind" ? { ...a, mobility: "world" } : a,
         ),
@@ -147,6 +152,19 @@ it("walks back to its round after helping a load into another room", async () =>
     [hall, { actorId: keeper, index: 0, nextAt: 101000n }],
     ["beacon.gallery", { actorId: keeper, index: 0, nextAt: null }],
   ]);
+});
+
+it("keeps handoff advice without the policy identity when a helper cannot take an item", async () => {
+  const world = await rounds(true);
+  await world.act("ada", "visitor.mobility", { action: { kind: "pickup", objectId: hammer } });
+  const answer = await world.act("ada", "visitor.commons", {
+    action: { kind: "hold-for", objectId: hammer, personId: keeper },
+  });
+  expect(answer.refusal).toEqual({
+    code: "policy-denied",
+    path: "payload",
+    reason: "Visitors cannot give objects here. Choose something you may hand over here.",
+  });
 });
 
 it("ends overlapping help together and sets down an absent asker's load", async () => {
