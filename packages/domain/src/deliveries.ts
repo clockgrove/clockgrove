@@ -299,6 +299,8 @@ const factSchema = z.union([
     action: z.literal("delivery-offer"),
     by: holderSchema,
     terms: terms.extend({ deadline: writtenDeadline }),
+    acceptedBy: id.optional(),
+    moves: z.custom<TradeMoves>((moves) => tradeMovesSchema.safeParse(moves).success).optional(),
   }),
   answer.omit({ kind: true }).extend({
     action: answer.shape.kind,
@@ -356,6 +358,15 @@ export function applyDeliveryFact(state: WorldState, fact: DeliveryFact): WorldS
       by,
       at,
     );
+    if (next && fact.acceptedBy) {
+      return applyDeliveryFact(withDeliveries(state, next), {
+        action: "delivery-accept",
+        deliveryId: fact.terms.deliveryId,
+        by: { kind: "character", objectId: fact.acceptedBy },
+        ...(fact.moves && { moves: fact.moves }),
+      });
+    }
+    if (fact.moves) throw new DomainValidationError("delivery.moves", "payment without agreement");
   } else {
     next = answerDelivery(deliveries, fact.deliveryId, by, deliveryAnswer(fact.action), at);
     const accepted =

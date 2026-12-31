@@ -254,7 +254,10 @@ export async function runWorldCommand(
     (gamesMayStop(games?.games) || advances === true) && (await ports.mayStop?.()) === true;
   const beliefs =
     perception !== undefined ? await ports.perception?.beliefPolicyFor?.(worldScope) : undefined;
-  const personal = behavior?.policy.shops?.trustTerms?.length;
+  const personal =
+    behavior?.policy.shops?.trustTerms?.length ||
+    (behavior?.policy.trading?.deliveryRules?.length &&
+      actionOf(visit?.carried?.command.payload ?? command.payload)?.kind === "delivery-offer");
   const relationships =
     perception !== undefined || personal
       ? await ports.perception?.relationshipPolicyFor?.(worldScope)

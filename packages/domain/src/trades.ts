@@ -63,10 +63,24 @@ const visitorOffers = [
 const visitorOffer = z.union(visitorOffers);
 const deadline = z.bigint().min(0n);
 const capacity = z.int().positive().max(MAX_OPEN_TRADES);
+const deliveryGoods = z.union([
+  z.strictObject({ objectId: name }),
+  amountSide.omit({ objectId: true }),
+]);
+const deliveryRule = z.strictObject({
+  actorId: name,
+  role: z.enum(["debtor", "creditor"]),
+  promised: deliveryGoods,
+  inReturn: deliveryGoods.optional(),
+  storeId: name.optional(),
+  minTrust: z.int().min(0).max(10000),
+  maxTermMs: z.int().positive(),
+});
 const policySchema = z.strictObject({
   schemaVersion: z.literal(1),
   offerDurationMs: z.int().positive().optional(),
   maxOpenOffers: capacity.optional(),
+  deliveryRules: z.array(deliveryRule).max(MAX_OPEN_TRADES).optional(),
   maxPlayerOffers: capacity.optional(),
 });
 

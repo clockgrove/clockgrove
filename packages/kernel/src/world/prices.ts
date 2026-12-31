@@ -35,11 +35,9 @@ export function withDealEvidence<T extends Pick<WorldBehaviorPolicy, "shops">>(
   };
 }
 
-function bandFor(policy: Policy, state: WorldState, holderId: string, personId: string) {
-  const bands = policy.shops?.trustTerms;
-  if (!bands?.length) return;
+export function dealRegard(policy: Policy, state: WorldState, holderId: string, personId: string) {
   const evidence = policy[privateEvidence]?.(holderId);
-  const regard = regardFor({
+  return regardFor({
     holderId,
     personId,
     at: Number(state.simulationTime),
@@ -48,6 +46,11 @@ function bandFor(policy: Policy, state: WorldState, holderId: string, personId: 
     relationships: evidence?.relationships ?? [],
     beliefs: Array.from(evidence?.beliefs ?? []).filter((b) => holdsDeed(b, holderId)),
   });
+}
+function bandFor(policy: Policy, state: WorldState, holderId: string, personId: string) {
+  const bands = policy.shops?.trustTerms;
+  if (!bands?.length) return;
+  const regard = dealRegard(policy, state, holderId, personId);
   const band = bands.findLast((row) => row.from <= regard.trust);
   if (!band) return;
   const reason =
