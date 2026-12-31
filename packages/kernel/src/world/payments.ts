@@ -149,6 +149,7 @@ function payment(
     const quote = shopPrice(policy, state, p.stockId);
     if (!quote || quote.actorId !== payeeId || quote.unitPrice !== p.unitPrice)
       return "payload.unitPrice";
+    if (p.quantity > quote.available) return "payload.stockId";
   }
   const kind = find(p.stockId)?.resource?.kind;
   if (!kind || kind === shops.money) return "payload.stockId";

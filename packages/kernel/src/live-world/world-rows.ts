@@ -1020,6 +1020,7 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "trade.offered",
   "trade.settled",
   "delivery.due",
+  "delivery.given",
   "trade.lapsed",
   "trade.declined",
   "trade.withdrawn",
@@ -1186,7 +1187,10 @@ function replaySeeds(event: WorldEvent): PlaceSeeds {
     };
   }
   // What a settlement moves by hand it names itself; everything else of an offer is in the header.
-  if (event.type === "trade.settled" && event.payload.moves !== undefined) {
+  if (
+    (event.type === "delivery.given" || event.type === "trade.settled") &&
+    event.payload.moves !== undefined
+  ) {
     const { changes, hands } = event.payload.moves;
     return {
       things: ids([
@@ -1198,7 +1202,10 @@ function replaySeeds(event: WorldEvent): PlaceSeeds {
         ),
       ]),
       // A visitor stops wearing what they hand over.
-      personas: ids([payload.offererPersonaId]),
+      personas: ids([
+        payload.offererPersonaId,
+        ...hands.map(({ to }) => (to.kind === "persona" ? to.personaId : undefined)),
+      ]),
       referenced,
     };
   }

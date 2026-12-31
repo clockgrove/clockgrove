@@ -29,6 +29,7 @@ import { withAmounts } from "../../visitor/amounts.js";
 import { mannerOf } from "../../visitor/characters.js";
 import { ordinaryRefusal } from "../../world/containment.js";
 import { worldContinuousAt } from "../../world/continuous.js";
+import { spendsDelivery } from "../../world/delivery-reserve.js";
 import { carriedStore, tradeGoods } from "../../world/held-trades.js";
 import { paymentRefusal } from "../../world/payments.js";
 import { vesselCapacity } from "../../world/resources.js";
@@ -594,6 +595,12 @@ export function workOptions(
       return;
     }
     for (const offer of offered) {
+      if (
+        spendsDelivery(policy, state, { kind: "character", objectId: actor.objectId }, offer.give)
+      ) {
+        say(BigInt(job.urgency), "trade.withdraw", { tradeId: offer.tradeId });
+        return;
+      }
       const sides = weighed(offer);
       // Its interests say nothing of any other thing: it stands by such an offer, made when asked to.
       if (sides === undefined) continue;

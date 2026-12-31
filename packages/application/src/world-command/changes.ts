@@ -147,7 +147,7 @@ export function goneTogether(
         taken.map(({ objectId: id }) => id),
       );
       for (const { objectId: id } of cargo.entities) if (!kept.has(id)) gone.add(id);
-    } else if (event.type === "trade.settled") {
+    } else if (event.type === "trade.settled" || event.type === "delivery.given") {
       // What changed hands was judged as it was settled.
       const { changes = [], hands = [] } = event.payload.moves ?? {};
       for (const { objectId } of hands) gone.add(objectId);
