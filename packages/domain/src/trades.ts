@@ -158,7 +158,7 @@ export interface TradeMoves {
 }
 // Decision: a trade has two sides, and each moves one thing or amount. What passes with a thing is
 // bounded by what is in it (`applyTradeMoves`).
-const movesSchema = z.strictObject({
+export const tradeMovesSchema = z.strictObject({
   changes: z
     .array(amountChangeSchema)
     .max(2)
@@ -311,7 +311,7 @@ export function handedOver(
 }
 /** The state once all that a settlement moves has moved, at its own time and revision. */
 export function applyTradeMoves(state: WorldState, moves: TradeMoves): WorldState {
-  if (!movesSchema.safeParse(moves).success)
+  if (!tradeMovesSchema.safeParse(moves).success)
     throw new EnvironmentValidationError("event.moves", "invalid trade settlement");
   const changed = moves.changes.reduce<WorldState>(changeAmounts, state);
   const { passes = [] } = moves;
@@ -414,7 +414,7 @@ const factSchema = z.union([
     personaId: name,
     tradeId: name,
     receiveObjectId: name.optional(),
-    moves: movesSchema.optional(),
+    moves: tradeMovesSchema.optional(),
   }),
   z.strictObject({
     action: z.enum(["trade-decline", "trade-withdraw"]),

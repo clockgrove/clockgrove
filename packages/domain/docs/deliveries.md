@@ -34,3 +34,19 @@ store by joining amounts. Only the units that fit count. The giver must hold or 
 source before the move. Rearranging loose or creditor-owned stock earns no credit. Direct containment and resource
 commands record the acting holder as `handedBy` on the event so replay can distinguish
 the giver from an operator or a scheduled flow. These facts contain no agreement ids.
+
+## Making an agreement
+
+A joined player sends a `visitor.commons` action with kind `delivery-offer`. Give their
+`role` (`debtor` or `creditor`), the `other` holder, `give` and a future `deadline` in
+decimal simulation milliseconds. Goods are either `{objectId}` or `{kind, quantity}`.
+The optional `storeId` is a receiving container or matching resource store both approve.
+Optional `inReturn` goods go from creditor to debtor at acceptance. The command id
+identifies the offer. The receipt gives the action and delivery id.
+
+Use `delivery-accept`, `delivery-decline`, `delivery-withdraw` or `delivery-release`
+with `deliveryId`. Both parties must be together to offer and accept. No stock is
+locked. Acceptance checks immediate payment against current holdings and the usual
+hand trade rules. A quantity comes from a single pile, with food or water poured
+into a matching store. Payment and acceptance share one fact. If payment fails,
+the offer stands and nothing moves. Each act takes the same default time as a trade.

@@ -1,0 +1,164 @@
+import {
+  amountKind,
+  answerDelivery,
+  type Delivery,
+  type DeliveryAction,
+  type DeliveryFact,
+  type DeliveryTerms,
+  deliveryAnswer,
+  findEntity,
+  type Holder,
+  handedOver,
+  hasCharacter,
+  isBuiltInKind,
+  isCharacter,
+  offerDelivery,
+  type TradeSide,
+  visitorTradeHolder,
+  type WorldBehaviorPolicy,
+  type WorldState,
+  withDeliveries,
+  withheldFrom,
+} from "@clockgrove/domain";
+import { carriedStore, settleReturn } from "../../world/held-trades.js";
+import { availableForExchange } from "../../world/things.js";
+import { isAsh, usableResource } from "../ash.js";
+import { visitorsOf } from "../bodies.js";
+import type { VisitorFamily } from "../family.js";
+import type { InstalledMap } from "../possessions.js";
+
+declare module "../family.js" {
+  interface VisitorFamilies {
+    deliveries: true;
+  }
+}
+export const deliveriesFamily: VisitorFamily<"deliveries"> = {
+  id: "deliveries",
+  lengths: {
+    "delivery-offer": 60000,
+    "delivery-accept": 60000,
+    "delivery-decline": 60000,
+    "delivery-withdraw": 60000,
+    "delivery-release": 60000,
+  },
+};
+
+interface Exchange {
+  state: WorldState;
+  policy: WorldBehaviorPolicy;
+  by: Holder;
+  spaceId: string;
+  map?: InstalledMap | undefined;
+  roles?: readonly string[] | undefined;
+  recipientKey?: string;
+}
+
+function here({ state, spaceId }: Exchange, who: Holder) {
+  if (who.kind === "persona")
+    return visitorsOf(state)
+      .using(who.personaId)
+      .some((body) => body.spaceId === spaceId);
+  const body = findEntity(state.entities, who.objectId);
+  return isCharacter(body) && body.spaceId === spaceId && body.movement?.status !== "active";
+}
+
+function usable({ state, policy }: Exchange, terms: DeliveryTerms) {
+  const { give, storeId } = terms;
+  if ("objectId" in give) {
+    const thing = findEntity(state.entities, give.objectId);
+    if (
+      !thing ||
+      hasCharacter(thing) ||
+      !availableForExchange(thing) ||
+      isAsh(state, thing.objectId)
+    )
+      return false;
+  } else if (!isBuiltInKind(give.kind) && !amountKind(policy, give.kind)) return false;
+  if (!storeId) return true;
+  const store = findEntity(state.entities, storeId);
+  if (!store || !availableForExchange(store) || isAsh(state, store.objectId) || hasCharacter(store))
+    return false;
+  return (
+    !!store.containment?.capacity ||
+    ("kind" in give && usableResource(state, store)?.kind === give.kind)
+  );
+}
+
+function payment(ctx: Exchange, d: DeliveryTerms, goods: DeliveryTerms["give"], offerer: Holder) {
+  const { state, policy, by, spaceId, map, roles, recipientKey } = ctx;
+  const store = (who: Holder, kind: string) =>
+    carriedStore(state, who, kind)?.objectId ??
+    (who.kind === "persona"
+      ? visitorTradeHolder(policy, state, who.personaId, kind)?.objectId
+      : undefined);
+  let side: TradeSide;
+  let receiveObjectId: string | undefined;
+  if ("kind" in goods) {
+    const objectId = store(d.creditor, goods.kind);
+    if (!objectId) return;
+    side = { ...goods, objectId };
+    if (isBuiltInKind(goods.kind)) receiveObjectId = store(d.debtor, goods.kind);
+  } else side = goods;
+  if (
+    handedOver(state, side, receiveObjectId).some((id) =>
+      withheldFrom(state, policy.ownership, id, d.creditor),
+    )
+  )
+    return;
+  return settleReturn({
+    state,
+    policy,
+    spaceId,
+    self: by,
+    offerer,
+    payer: d.creditor,
+    side,
+    receiveObjectId,
+    map,
+    ...(roles && { roles }),
+    recipientKey,
+  });
+}
+
+const denied = {
+  ok: false,
+  code: "unavailable",
+  reason: "That delivery cannot be agreed or changed now.",
+} as const;
+
+/** Names have been resolved by the caller. The acting holder comes from its authority. */
+export function decideDelivery(ctx: Exchange, action: DeliveryAction, id: string) {
+  const { by, state } = ctx;
+  const { deliveries = [], simulationTime: at } = state;
+  const accepted = (fact: DeliveryFact, next: readonly Delivery[], changed = state) => ({
+    ok: true as const,
+    fact,
+    state: withDeliveries(changed, next),
+  });
+  if (action.kind === "delivery-offer") {
+    const { role, other, kind, deadline, ...goods } = action;
+    const parties =
+      role === "debtor" ? { debtor: by, creditor: other } : { debtor: other, creditor: by };
+    const terms = {
+      ...goods,
+      ...parties,
+      deadline: BigInt(deadline),
+      deliveryId: id,
+    } as DeliveryTerms;
+    const next = offerDelivery(deliveries, terms, by, at);
+    if (!next || !here(ctx, terms.debtor) || !here(ctx, terms.creditor) || !usable(ctx, terms))
+      return denied;
+    return accepted({ action: kind, by, terms: { ...terms, deadline } }, next);
+  }
+  const { kind, deliveryId } = action;
+  const next = answerDelivery(deliveries, deliveryId, by, deliveryAnswer(kind), at);
+  if (!next) return denied;
+  const fact = { by, action: kind, deliveryId };
+  if (kind !== "delivery-accept") return accepted(fact, next);
+  const d = deliveries.find((one) => one.deliveryId === deliveryId)!;
+  if (!here(ctx, d.debtor) || !here(ctx, d.creditor) || !usable(ctx, d)) return denied;
+  if (!d.inReturn) return accepted(fact, next);
+  const paid = payment(ctx, d, d.inReturn, d[d.offeredBy]);
+  if (!paid?.ok) return denied;
+  return accepted({ ...fact, moves: paid.moves }, next, paid.state);
+}

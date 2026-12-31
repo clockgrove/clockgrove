@@ -8,7 +8,7 @@
 //   brought photos and broken pieces follow pack limits on travel and pickup offers;
 //   a talk is finished before a character goes, or broken off and its player told why; and each act
 //   and the world's clock give the same on a live world, putting no whole state together;
-//   completed gifts and deposits credit agreed deliveries on live and replayed worlds.
+//   delivery agreements, immediate payment, release, gifts and deposits agree on live and replayed worlds.
 
 import {
   decodeCanonicalNode,
@@ -222,17 +222,23 @@ async function live(
     rules = behavior as object,
     schedules = idleSchedules(state) as object,
     /** The character whose own rule gives the command, in place of Ada. */
-    by = "ada",
+    player = visitor,
+    by = player.personaId as string,
     clock = undefined as object | undefined,
   } = {},
 ) {
   const submit = async (warningActHash?: string) => {
     const request = fixtureRequest(
-      { ...FIXTURE_SCOPE, ...visitor, spaceId: hall } as never,
+      { ...FIXTURE_SCOPE, ...player, spaceId: hall } as never,
       warningActHash ? type + "-yes" : type,
       [],
     );
-    const identity = { ...visitor, worldMembershipId: "member" };
+    const identity = {
+      ...player,
+      worldMembershipId:
+        state.visitors?.find((v) => v.personaId === player.personaId)?.worldMembershipId ??
+        "member",
+    };
     const caller = { callerKind: "person", authentication: { method: "issuer-token" } };
     const held = (objectId: string, holder: object) => ({ objectId, holder });
     let append!: WorldCommandAppend;
@@ -261,7 +267,7 @@ async function live(
             ...(warningActHash && { confirmCommandId: type }),
           },
         },
-        ...(by !== "ada" && { ruleFiringId: "firing", perceivedEventId: "seen" }),
+        ...(by !== player.personaId && { ruleFiringId: "firing", perceivedEventId: "seen" }),
       } as never,
       {
         visitors: { policy: map, contentHash: pack.contentHash, spaceDefinitions, facts: says },
@@ -282,14 +288,19 @@ async function live(
               revision: state.revision,
               packContentHash: pack.contentHash,
               visitorAnchor: hall,
-              visitorSenses: sensesOf(visitorsOf(state), state.visitors?.[0]),
+              visitorSenses: sensesOf(
+                visitorsOf(state),
+                state.visitors?.find((v) => v.personaId === player.personaId),
+              ),
               // As the journal does, world time is given holdings only where characters want things.
               holdings:
                 !type.startsWith("visitor.") && !Object.keys(holds).length
                   ? undefined
                   : {
                       possessions: [
-                        ...carries.map((id) => held(id, { kind: "persona", personaId: "ada" })),
+                        ...carries.map((id) =>
+                          held(id, { kind: "persona", personaId: player.personaId }),
+                        ),
                         ...Object.entries({ lamp: "keeper", ...holds }).map(([id, objectId]) =>
                           held(id, { kind: "character", objectId }),
                         ),
@@ -1583,4 +1594,75 @@ it("lets the keeper use a hidden tool received by trade or gift without borrowin
     entities: map.entities.map((e) => (e.id === "stone" ? { ...e, discoverBy: "touch" } : e)),
   });
   expect(pointed.of("stone")?.carriage?.residents).toBeUndefined();
+});
+
+it("agrees on delivery with a second yes, pays at once and releases by the creditor's word", async () => {
+  const debtor = { kind: "character", objectId: "keeper" as ObjectId } as const;
+  const creditor = { kind: "persona", personaId: visitor.personaId } as const;
+  const action = {
+    kind: "delivery-offer",
+    role: "creditor",
+    other: debtor,
+    give: { objectId: "lamp" },
+    storeId: "stone",
+    deadline: "1000000",
+    inReturn: { objectId: "glass" },
+  };
+  const send = (action: object, state: WorldState) => live("visitor.commons", { action }, state);
+  const held = with_("glass", { heldBy: creditor });
+  const proposed = await send(action, held);
+  expect(proposed.refusal).toBeUndefined();
+  expect(proposed.state.deliveries).toMatchObject([
+    { debtor, creditor, offeredBy: "creditor", remaining: 1 },
+  ]);
+  expect(proposed.state.deliveries![0]?.acceptedAt).toBeUndefined();
+  expect(proposed.of("glass")?.heldBy).toEqual(creditor);
+  const deliveryId = proposed.state.deliveries![0]!.deliveryId;
+  const yes = { kind: "delivery-accept", deliveryId };
+  expect((await send(yes, proposed.state)).refusal).toBeDefined();
+  const {
+    offeredAt: _at,
+    offeredBy: _by,
+    remaining: _remaining,
+    nextAt: _next,
+    ...terms
+  } = proposed.state.deliveries![0]!;
+  const deliveries = offerDelivery([], terms, debtor, world.simulationTime)!;
+  const short = await send(yes, createWorldState({ ...world, deliveries }));
+  expect(short.refusal).toBeDefined();
+  expect(short.state.deliveries).toEqual(deliveries);
+  const agreed = await send(yes, createWorldState({ ...held, deliveries }));
+  expect(agreed.refusal).toBeUndefined();
+  expect(agreed.of("glass")?.heldBy).toEqual(debtor);
+  expect(agreed.state.deliveries).toMatchObject([
+    { acceptedAt: 100n, deadline: 1000000n, remaining: 1 },
+  ]);
+  const released = await send({ kind: "delivery-release", deliveryId }, agreed.state);
+  expect(released.refusal).toBeUndefined();
+  expect(released.state.deliveries).toBeUndefined();
+  expect(released.of("glass")?.heldBy).toEqual(debtor);
+
+  const player = { personaId: "ben" as WorldPersonaId, principalId: "guest" as PrincipalId };
+  const both = createWorldState({
+    ...held,
+    visitors: [
+      { ...held.visitors![0]!, ...player, worldMembershipId: "guest-member" },
+      ...held.visitors!,
+    ],
+  } as never);
+  const ben = { kind: "persona", personaId: player.personaId } as const;
+  const deal = await send({ ...action, other: ben }, both);
+  expect(deal.refusal).toBeUndefined();
+  const accepted = await live(
+    "visitor.commons",
+    { action: { ...yes, deliveryId: deal.state.deliveries![0]!.deliveryId } },
+    deal.state,
+    [],
+    { player },
+  );
+  expect(accepted.refusal).toBeUndefined();
+  expect(accepted.of("glass")?.heldBy).toEqual(ben);
+  expect(accepted.state.deliveries).toMatchObject([
+    { debtor: ben, creditor, storeId: "stone", acceptedAt: 100n },
+  ]);
 });

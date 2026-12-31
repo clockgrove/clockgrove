@@ -3,6 +3,7 @@ import {
   DomainValidationError,
   giftFact,
   holdFact,
+  parseDeliveryFact,
   parseHoldFact,
   parseStallFact,
   parseVisitorElementFact,
@@ -153,6 +154,13 @@ export function commonsReceipt(event: StoredEvent): StoredEvent {
     work?: unknown;
     miss?: unknown;
   };
+  const delivery = parseDeliveryFact(payload.fact);
+  if (delivery) {
+    const deliveryId =
+      delivery.action === "delivery-offer" ? delivery.terms.deliveryId : delivery.deliveryId;
+    const shown = { ...payload, fact: { action: delivery.action, deliveryId } };
+    return { ...event, payload: shown, payloadHash: computePayloadHash(shown) };
+  }
   const trade = parseVisitorTradeFact(payload.fact);
   if (trade?.action === "trade-offer" && trade.offer.learnWant) {
     const { learnWant: _private, ...offer } = trade.offer;

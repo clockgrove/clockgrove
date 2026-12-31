@@ -9,6 +9,7 @@ import { findEntity } from "./entity-list.js";
 import { MAX_ORDERS } from "./orders.js";
 import { sameHolder } from "./people.js";
 import { MAX_SIM_TIME } from "./state-checks.js";
+import { applyTradeMoves, type TradeMoves, tradeMovesSchema } from "./trades.js";
 import { type Holder, holderSchema } from "./visitor-body.js";
 import type { WorldEvent, WorldState } from "./world.js";
 
@@ -209,6 +210,10 @@ export function settleDelivery(state: WorldState, move: DeliveredGoods): WorldSt
   const before = state.deliveries;
   if (deliveries.length === before.length && deliveries.every((d, i) => d === before[i]))
     return state;
+  return withDeliveries(state, deliveries);
+}
+
+export function withDeliveries(state: WorldState, deliveries: readonly Delivery[]): WorldState {
   const { deliveries: _before, ...rest } = state;
   return deliveries.length ? { ...rest, deliveries } : rest;
 }
@@ -258,4 +263,102 @@ export function deliveryDue(d: Delivery): DeliveryEventData["payload"] {
     deliveryId: d.deliveryId,
     outcome: d.acceptedAt === undefined ? "lapsed" : d.nextAt < d.deadline ? "warning" : "broken",
   };
+}
+
+const writtenDeadline = z
+  .string()
+  .regex(/^(0|[1-9]\d{0,18})$/u)
+  .refine((s) => BigInt(s) <= MAX_SIM_TIME);
+const answer = z.strictObject({
+  kind: z.enum(["delivery-accept", "delivery-decline", "delivery-withdraw", "delivery-release"]),
+  deliveryId: id,
+});
+const proposal = z.strictObject({
+  kind: z.literal("delivery-offer"),
+  other: holderSchema,
+  role: z.enum(["debtor", "creditor"]),
+  give: goods,
+  deadline: writtenDeadline,
+  inReturn: goods.optional(),
+  storeId: id.optional(),
+});
+const actionSchema = z.union([proposal, answer]);
+export type DeliveryAction = z.infer<typeof actionSchema>;
+export function parseDeliveryAction(value: unknown) {
+  return actionSchema.safeParse(value).data;
+}
+
+const factSchema = z.union([
+  z.strictObject({
+    action: z.literal("delivery-offer"),
+    by: holderSchema,
+    terms: terms.extend({ deadline: writtenDeadline }),
+  }),
+  answer.omit({ kind: true }).extend({
+    action: answer.shape.kind,
+    by: holderSchema,
+    moves: z.custom<TradeMoves>((moves) => tradeMovesSchema.safeParse(moves).success).optional(),
+  }),
+]);
+export type DeliveryFact = z.infer<typeof factSchema>;
+export function parseDeliveryFact(value: unknown) {
+  return factSchema.safeParse(value).data;
+}
+
+export function deliveryAnswer(kind: z.infer<typeof answer>["kind"]) {
+  return (
+    {
+      "delivery-accept": "accept",
+      "delivery-decline": "decline",
+      "delivery-withdraw": "withdraw",
+      "delivery-release": "release",
+    } as const
+  )[kind];
+}
+
+function matchesReturn(state: WorldState, d: Delivery, moves: TradeMoves) {
+  const goods = d.inReturn;
+  if (!goods || moves.changes.length > 1) return false;
+  const [change] = moves.changes;
+  if (change?.type === "resource.transferred")
+    return (
+      !moves.hands.length &&
+      "kind" in goods &&
+      change.payload.kind === goods.kind &&
+      change.payload.quantity === goods.quantity
+    );
+  const [hand] = moves.hands;
+  if (!hand || moves.hands.length !== 1 || !sameHolder(hand.to, d.debtor)) return false;
+  if ("objectId" in goods) return !change && hand.objectId === goods.objectId;
+  if (change && (change.type !== "amount.divided" || change.payload.objectId !== hand.objectId))
+    return false;
+  const amount = change?.payload ?? findEntity(state.entities, hand.objectId)?.resource;
+  return amount?.kind === goods.kind && amount.quantity === goods.quantity;
+}
+
+/** Replay the second assent and any payment together, without consulting today's policy. */
+export function applyDeliveryFact(state: WorldState, fact: DeliveryFact): WorldState {
+  const { deliveries = [], simulationTime: at } = state;
+  const by = fact.by as Holder;
+  let next: readonly Delivery[] | undefined;
+  let moves: TradeMoves | undefined;
+  if (fact.action === "delivery-offer") {
+    next = offerDelivery(
+      deliveries,
+      { ...fact.terms, deadline: BigInt(fact.terms.deadline) } as DeliveryTerms,
+      by,
+      at,
+    );
+  } else {
+    next = answerDelivery(deliveries, fact.deliveryId, by, deliveryAnswer(fact.action), at);
+    const accepted =
+      fact.action === "delivery-accept"
+        ? deliveries.find((d) => d.deliveryId === fact.deliveryId)
+        : undefined;
+    moves = fact.moves;
+    if (moves ? !accepted || !matchesReturn(state, accepted, moves) : !!accepted?.inReturn)
+      throw new DomainValidationError("delivery.moves", "payment disagrees with agreement");
+  }
+  if (!next) throw new DomainValidationError("delivery.action", "invalid consent");
+  return withDeliveries(moves ? applyTradeMoves(state, moves) : state, next);
 }

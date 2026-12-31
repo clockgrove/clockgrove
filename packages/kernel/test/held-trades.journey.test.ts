@@ -6,12 +6,14 @@
 
 import type { ObjectId, SimTimeMs, WorldPersonaId } from "@clockgrove/contracts";
 import {
+  applyDeliveryFact,
   applyGameFact,
   createWorldState,
   decodeWorldScenario,
   endPlotClaim,
   type Holder,
   OFFER_STANDS_MS,
+  parseDeliveryFact,
   parseVisitorAmountFact,
   reduceWorldEvent,
   splitIntoPlaces,
@@ -32,6 +34,7 @@ import {
 } from "../src/index.js";
 import { possessionOf } from "../src/visitor/bodies.js";
 import { decideVisitorAmount, mostVisitorAmount } from "../src/visitor/families/amounts.js";
+import { decideDelivery } from "../src/visitor/families/deliveries.js";
 import { emptyVisitorSenses } from "../src/visitor/knowledge.js";
 import { decideVisitorMobility } from "../src/visitor/mobility.js";
 import type { InstalledMap } from "../src/visitor/possessions.js";
@@ -908,4 +911,65 @@ it("asks for carried goods in a market without plots", async () => {
     code: "short",
     reason: "You need to carry something that holds those goods.",
   });
+});
+
+it("takes just the promised return at agreement in a crew or between players", async () => {
+  for (const [debtor, creditor] of [
+    [resident("subject"), resident("peer")],
+    [player("a"), player("b")],
+  ] as const) {
+    const { state } = await roomOf(debtor, creditor);
+    const visitors = [debtor, creditor].flatMap((who) =>
+      who.kind === "persona"
+        ? [
+            {
+              personaId: who.personaId,
+              principalId: who.personaId,
+              worldMembershipId: who.personaId,
+              spaceId: body.spaceId,
+              placedBy: "joined",
+              turn: 1,
+              discoveries: [],
+              crossings: [],
+            },
+          ]
+        : [],
+    );
+    const before = visitors.length ? createWorldState({ ...state, visitors } as never) : state;
+    const ctx = { policy, spaceId: body.spaceId };
+    const proposed = decideDelivery(
+      { ...ctx, by: creditor, state: before },
+      {
+        kind: "delivery-offer",
+        role: "creditor",
+        other: debtor,
+        give: { kind: "log", quantity: 4 },
+        deadline: "1000000",
+        inReturn: { kind: "coin", quantity: 3 },
+      },
+      "deal",
+    );
+    expect(proposed.ok).toBe(true);
+    if (!proposed.ok) throw Error(proposed.reason);
+    const yes = { kind: "delivery-accept", deliveryId: "deal" } as const;
+    const paid = decideDelivery({ ...ctx, by: debtor, state: proposed.state }, yes, "answer");
+    expect(paid.ok).toBe(true);
+    if (!paid.ok) throw Error(paid.reason);
+    const fact = parseDeliveryFact(JSON.parse(JSON.stringify(paid.fact)))!;
+    expect(applyDeliveryFact(proposed.state, fact)).toEqual(paid.state);
+    if (fact.action === "delivery-accept" && fact.moves) {
+      const wrong = {
+        ...fact,
+        moves: {
+          ...fact.moves,
+          hands: fact.moves.hands.map((hand) => ({ ...hand, to: creditor })),
+        },
+      };
+      expect(() => applyDeliveryFact(proposed.state, wrong)).toThrow("payment disagrees");
+    }
+    expect(inHand(paid.state, debtor)).toEqual(["20 log", "3 coin", "drum"]);
+    expect(inHand(paid.state, creditor)).toEqual(["9 coin", "hat"]);
+    expect(paid.state.deliveries).toMatchObject([{ remaining: 4, acceptedAt: 0n }]);
+    expect(decideDelivery({ ...ctx, by: debtor, state: paid.state }, yes, "again").ok).toBe(false);
+  }
 });
