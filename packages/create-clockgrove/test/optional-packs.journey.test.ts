@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
+import "./replay-browser.js";
 
 it("scaffolds another free world when an add-on is installed only in the first world", async () => {
   const scratch = await mkdtemp(path.join(process.env.TMPDIR ?? tmpdir(), "optional-world-"));

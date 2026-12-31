@@ -1,9 +1,7 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
-import { launchBrowser } from "../../../templates/game-target/scripts/browser.mjs";
 
 const scratch = await mkdtemp(
   path.join(process.env.TMPDIR ?? tmpdir(), "create-world-test-package-"),
@@ -11,12 +9,7 @@ const scratch = await mkdtemp(
 try {
   const unavailableCache = path.join(scratch, "unavailable-npm-cache");
   await writeFile(unavailableCache, "not a directory\n");
-  // A runner's first Chromium start reads it from a cold disk. Do that here, while packing, so it
-  // does not count against a scaffold's time limit. Files that need the browser report its absence.
-  const browserStart = launchBrowser(scratch)
-    .then((browser) => browser.close())
-    .catch((error) => console.warn(`Chromium did not start before the tests: ${error.message}`));
-  const packing = promisify(execFile)(
+  const tarball = execFileSync(
     process.execPath,
     [path.resolve(import.meta.dirname, "../release/pack.mjs"), scratch],
     {
@@ -27,8 +20,7 @@ try {
         npm_config_cache: unavailableCache,
       },
     },
-  ).finally(() => browserStart);
-  const tarball = (await packing).stdout.trim();
+  ).trim();
   const env = { ...process.env, NODE_COMPILE_CACHE: path.join(scratch, "node-compile-cache") };
   const npmCache = path.join(scratch, "npm-cache");
   execFileSync(
