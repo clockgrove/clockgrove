@@ -3,6 +3,24 @@ import { effectiveCognition } from "../systems/utility/score.js";
 import { isAsh } from "../visitor/ash.js";
 import { active, availableForExchange } from "./things.js";
 
+type Shops = NonNullable<WorldBehaviorPolicy["shops"]>;
+
+// package-export
+export function shopAmount(
+  state: WorldState,
+  terms:
+    | Shops["listings"][number]
+    | Pick<NonNullable<Shops["stallFees"]>[number], "amount" | "bySetting">,
+) {
+  const table = terms.bySetting;
+  if (table) {
+    const option = state.commons?.settings.find((row) => row.settingId === table.settingId);
+    if (option && Object.hasOwn(table.amounts, option.optionId))
+      return table.amounts[option.optionId]!;
+  }
+  return "unitPrice" in terms ? terms.unitPrice : terms.amount;
+}
+
 /** The seller's standing terms, recomputed from the same snapshot that a payment checks. */
 // package-export
 export function shopPrice(
@@ -12,7 +30,8 @@ export function shopPrice(
 ) {
   const listing = policy.shops?.listings.find((row) => row.stockId === stockId);
   if (!listing || isAsh(state, stockId)) return undefined;
-  const { actorId, unitPrice, pricing } = listing;
+  const { actorId, pricing } = listing;
+  const unitPrice = shopAmount(state, listing);
   const seller = state.entities.find((row) => row.objectId === actorId);
   const stock = state.entities.find((row) => row.objectId === stockId);
   if (!seller || !active(seller) || !stock?.resource || !availableForExchange(stock))

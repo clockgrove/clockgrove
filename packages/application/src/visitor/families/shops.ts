@@ -6,8 +6,10 @@ import {
   perceiveVisitorSpeech,
   resolveVisitorTarget,
   type StallAction,
+  shopAmount,
   shopPrice,
   shopStockTag,
+  stallTerms,
   usableResource,
   visitorDark,
   visitorInView,
@@ -94,7 +96,11 @@ function decide(act: VisitorAct, action: StallAction) {
   const stockId = stock.objectId;
   if (action.kind === "stall-post") {
     const till = resolve(action.tillId);
-    return till.ok ? judge({ ...action, stockId, tillId: till.objectId }) : till;
+    if (!till.ok) return till;
+    const post = { ...action, stockId, tillId: till.objectId };
+    if (!action.purseId) return judge(post);
+    const purse = resolve(action.purseId);
+    return purse.ok ? judge({ ...post, purseId: purse.objectId }) : purse;
   }
   const purse = resolve(action.purseId);
   if (!purse.ok) return purse;
@@ -111,8 +117,19 @@ export const shopsFamily: VisitorFamily<"shops"> = {
   perceived: true,
   decode({ payload }) {
     if (!holdsOnly(payload, "action")) return undefined;
-    const stall = decodeAction<StallAction>(fields, payload.action, (key, value) =>
-      key === "unitPrice"
+    const action = payload.action;
+    const accepted =
+      isRecord(action) && action.kind === "stall-post"
+        ? {
+            ...fields,
+            "stall-post": [
+              ...fields["stall-post"],
+              ...["fee", "renewFee", "purseId"].filter((key) => Object.hasOwn(action, key)),
+            ],
+          }
+        : fields;
+    const stall = decodeAction<StallAction>(accepted, action, (key, value) =>
+      key === "unitPrice" || key === "fee" || key === "renewFee"
         ? Number.isSafeInteger(value) && Number(value) > 0
         : typeof value === "string" && value.length > 0,
     );
@@ -122,7 +139,12 @@ export const shopsFamily: VisitorFamily<"shops"> = {
     if (!behavior.shops) return [];
     const { money } = behavior.shops;
     const offers: VisitorOffer[] = [];
-    if (state.stalls?.some((row) => row.personaId === personaId)) {
+    if (
+      state.stalls?.some(
+        (row) =>
+          row.personaId === personaId && (!row.until || BigInt(row.until) > state.simulationTime),
+      )
+    ) {
       const action = { kind: "stall-withdraw" } as const;
       offers.push(offer(action, "withdraw your stall", VISITOR_COMMONS, { action }));
     }
@@ -178,7 +200,7 @@ export const shopsFamily: VisitorFamily<"shops"> = {
             };
             says = `buy one ${kind} from ${resident.name}`;
           } else {
-            const base = { offerId: terms.id, purseId, unitPrice: terms.amount };
+            const base = { offerId: terms.id, purseId, unitPrice: shopAmount(state, terms) };
             if (terms.purpose === "rent") {
               action = { ...base, kind: "shop-rent" };
               says = `pay ${resident.name} for ${terms.name}`;
@@ -202,17 +224,31 @@ export const shopsFamily: VisitorFamily<"shops"> = {
           }
         }
     }
+    const fee = stallTerms(state, behavior.shops, personaId);
+    const postingChoices = [
+      ...(!fee || fee.paid ? [{ payment: {}, cost: "" }] : []),
+      ...(fee && (!fee.paid || fee.durationMs)
+        ? purses.map((purse) => ({
+            payment: {
+              purseId: purse.id,
+              ...(fee.paid ? { renewFee: fee.amount } : { fee: fee.amount }),
+            },
+            cost: ` and ${fee.paid ? "renew for" : "pay"} ${fee.amount} ${money} from ${purse.name}`,
+          }))
+        : []),
+    ];
     for (const stock of things) {
       const supply = usableResource(state, stock.entity);
       if (stock.held || !stock.loose || !supply || supply.kind === money) continue;
       const stockId = stock.id;
       if (till && mine(stock.objectId)) {
-        const action = { kind: "stall-post", stockId, tillId: till.id } as const;
-        if (decide(act, { ...action, unitPrice: 1 }).ok) {
+        for (const { payment, cost } of postingChoices) {
+          const action = { kind: "stall-post", stockId, tillId: till.id, ...payment } as const;
+          if (!decide(act, { ...action, unitPrice: 1 }).ok) continue;
           offers.push(
             offer(
               action,
-              `post ${stock.name} for sale with ${till.name} as till`,
+              `post ${stock.name} for sale with ${till.name} as till${cost}`,
               VISITOR_COMMONS,
               { action },
               {
@@ -224,6 +260,7 @@ export const shopsFamily: VisitorFamily<"shops"> = {
               },
             ),
           );
+          if (cost) break;
         }
       }
       const row = state.stalls?.find((s) => s.stockId === stock.objectId);

@@ -31,6 +31,7 @@ import {
   isBuiltInKind,
   ordinaryWorkKind,
   ownershipDisagreement,
+  placeOfSpace,
   pourRules,
   regionContains,
   resolveEffectiveObject,
@@ -2688,6 +2689,47 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
     const positions = new Map(
       actorDefinitions.map(({ located, placement }) => [located.entry.id, placement]),
     );
+    for (const group of ["listings", "playerOffers", "stallFees"] as const) {
+      for (const [index, { bySetting }] of behaviorPolicy.shops[group]?.entries() ?? []) {
+        if (!bySetting || !settingIds) continue;
+        const setting = visitorPolicy?.commons?.settings.find(
+          ({ id }) => id === bySetting.settingId,
+        );
+        const path = `policy.shops.${group}.${index}.bySetting`;
+        if (!setting)
+          conflicts.report("INVALID_POLICY", path + ".settingId", "expected a declared setting");
+        else if (
+          setting.options.length !== Object.keys(bySetting.amounts).length ||
+          setting.options.some(({ id }) => !Object.hasOwn(bySetting.amounts, id))
+        )
+          conflicts.report(
+            "INVALID_POLICY",
+            path + ".amounts",
+            "expected one amount for each setting option",
+          );
+      }
+    }
+    const maximumAmount = (base: number, table?: { amounts: Readonly<Record<string, number>> }) =>
+      table ? Object.values(table.amounts).reduce((a, b) => Math.max(a, b), 0) : base;
+    const charging = new Set<string | undefined>();
+    for (const [index, fee] of behaviorPolicy.shops.stallFees?.entries() ?? []) {
+      if (unsure.has(fee.tillId)) continue;
+      const account = accounts.get(fee.tillId);
+      const path = `policy.shops.stallFees.${index}.tillId`;
+      const maximum = maximumAmount(fee.amount, fee.bySetting);
+      if (!account || account.room < maximum) {
+        conflicts.report(
+          "INVALID_POLICY",
+          path,
+          "expected a placed money pile with room for the fee",
+        );
+        continue;
+      }
+      const place = placeOfSpace(behaviorPolicy, account.placement.space.id)?.placeId;
+      if (charging.has(place))
+        conflicts.report("INVALID_POLICY", path, "expected one stall fee per place");
+      charging.add(place);
+    }
     behaviorPolicy.shops.listings.forEach((listing, index) =>
       checkGroup(conflicts.report, () => {
         if (listing.tillId !== undefined) return;
@@ -2700,7 +2742,7 @@ async function validateSource(input: unknown, ports: WorldPackPorts, conflicts: 
           seller.coordinates.every((value, i) => value === place.coordinates[i]);
         const path = `policy.shops.listings.${index}`;
         const maximum =
-          listing.unitPrice +
+          maximumAmount(listing.unitPrice, listing.bySetting) +
           (listing.pricing?.replacementCost ?? 0) +
           (listing.pricing?.premium ?? 0);
         const owner = behaviorPolicy.ownership?.belongings?.find(
