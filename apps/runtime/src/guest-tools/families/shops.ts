@@ -1,5 +1,5 @@
 import type { GuestFamily } from "../family.js";
-import { list } from "../schema.js";
+import { list, message } from "../schema.js";
 
 declare module "../family.js" {
   interface GuestFamilies {
@@ -92,8 +92,9 @@ export const shopsGuestFamily: GuestFamily<"shops"> = {
       stallFee: {
         order: 51,
         value: ({ stallFee }) => {
-          if (!stallFee) return;
-          const { amount, money, paid, durationMs, until, notice } = stallFee;
+          const fields = message(stallFee);
+          if (!fields) return;
+          const { amount, money, paid, durationMs, until, notice } = fields;
           return {
             amount,
             money,
