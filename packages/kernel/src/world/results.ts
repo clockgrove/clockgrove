@@ -6,6 +6,7 @@ import {
   type AuthoredRuleChange,
   type AuthoredSpaceChange,
   deriveComfort,
+  type Holder,
   type InstalledSuccessorPolicy,
   reduceWorldEvent,
   type StructuralRelationshipChange,
@@ -101,7 +102,11 @@ export function immediateCommandResult(
 
 export function physicalEmitter(context: WorldContext) {
   const { state, input } = context;
-  return (data: { type: string; payload: unknown }): "harm.consent" | undefined => {
+  return (data: {
+    type: string;
+    payload: unknown;
+    handedBy?: Holder;
+  }): "harm.consent" | undefined => {
     const event = {
       schemaVersion: 1,
       tenantId: state.tenantId,

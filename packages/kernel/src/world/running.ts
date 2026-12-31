@@ -696,6 +696,13 @@ export function runWorld(
     }
     return true;
   }
+  function fireProposals(at: SimTimeMs): boolean {
+    if (!current().commons?.proposals.some((proposal) => BigInt(proposal.closesAt) <= at))
+      return true;
+    if (context.eventCount() >= payload.maxEvents) return false;
+    emit(event("time.advanced", at, {}));
+    return true;
+  }
   /** Ends the claims nobody tended in time; a crop that restarts is settled first. */
   function fireClaims(at: SimTimeMs): boolean {
     for (const claim of current().claims ?? []) {
@@ -2458,12 +2465,14 @@ export function runWorld(
             : earliest,
         undefined,
       );
-      // Promises expire, and untended claims and unanswered offers lapse, at their own deadlines.
       let deadlineTime: SimTimeMs | undefined;
       for (const { deadline } of [
         ...(current().promises ?? []),
         ...(current().claims ?? []),
         ...(current().trades ?? []),
+        ...(current().commons?.proposals.map(({ closesAt }) => ({
+          deadline: BigInt(closesAt) as SimTimeMs,
+        })) ?? []),
       ])
         if (deadline <= target && (deadlineTime === undefined || deadline < deadlineTime))
           deadlineTime = deadline;
@@ -2661,6 +2670,7 @@ export function runWorld(
           const fired =
             goingTime === deadlineTime
               ? fireDeliveries(goingTime) &&
+                fireProposals(goingTime) &&
                 firePromises(goingTime) &&
                 fireClaims(goingTime) &&
                 fireTrades(goingTime)
@@ -3352,6 +3362,7 @@ export function runWorld(
       declared.promises?.length ||
       declared.trades?.length ||
       declared.claims?.length ||
+      declared.commons?.proposals.length ||
       schedules.some((item) => isDwellItem(item) || !Object.isFrozen(item.payload))
     )
       return;

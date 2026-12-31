@@ -49,6 +49,7 @@ the original request and key. Never repeat completed steps with fresh keys.
 | `confirm` | Act risks a fatal outcome | Explain the risk and ask before confirming |
 | `confirm-fatal` | Fatal harm needs explicit consent | Confirm only if the player accepts that consequence |
 | `confirmation-required` | Act needs confirmation | Show the warning and use the supplied confirmation only on assent |
+| `cooldown` | Decision still stands | Wait until the stated world time |
 | `declined` | Character declined the request or gift | Respect the answer |
 | `does-not-fit` | Holder cannot accommodate the load | Choose a suitable holder |
 | `ecology-bound` | An ecological limit applies | Reduce the impact or wait for recovery |
@@ -207,6 +208,7 @@ the original request and key. Never repeat completed steps with fresh keys.
 | `request-unclear` | Intent or target ambiguous | Clarify the action and name the target |
 | `retry-unavailable` | Retry cannot be resolved now | Keep the original handle and check progress before acting again |
 | `revision-conflict` | Expected revision out of date | Read the current revision and reconsider the act |
+| `room-limit` | Built room limit reached | Release a share or wait for the limit to change |
 | `round-closed` | Round no longer accepts orders | Wait for the next round |
 | `round-not-open` | No active round | Wait for the round to open |
 | `runtime_unreachable` | Runtime gave no usable answer | Reconnect and check whether the act took effect |
@@ -234,6 +236,7 @@ the original request and key. Never repeat completed steps with fresh keys.
 | `talk-unanswered` | No answer to the conversation | Wait or speak to someone available |
 | `target-unreachable` | Target beyond reach | Get closer or clear the obstruction |
 | `target-unsupported` | Target lacks a required capability | Choose a compatible target |
+| `terms` | Participation requirements unmet | Follow the reason or wait for the next proposal |
 | `time-runs-on` | World time advances by itself | Let time pass |
 | `tired` | Too little energy | Rest before acting |
 | `token-needed` | Play token missing | Supply the token returned on entry |

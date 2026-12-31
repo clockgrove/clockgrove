@@ -11,6 +11,7 @@ import type {
   AssignedStart,
   HoldingFact,
   SealedFact,
+  VisitorActivityFact,
   WorldEntity,
   WorldState,
 } from "@clockgrove/domain";
@@ -80,6 +81,10 @@ export type Settlement = Parameters<typeof settleVisitorSenses>[0];
 export interface ControlRecord {
   /** Confirmed care already applied to the state used to construct the departure cargo. */
   readonly beforeDeparture?: object;
+  readonly activity?: (
+    state: WorldState,
+    events: readonly JournalEventDraft[],
+  ) => readonly VisitorActivityFact[];
   readonly wages?: (
     state: WorldState,
     events: readonly JournalEventDraft[],
@@ -335,6 +340,13 @@ export function appendControl(
       next = reconcile(next);
     }
   }
+  if (record.activity && events.length) {
+    for (const fact of record.activity(next ?? recorded(locked.document.state), events)) {
+      const event = holdingEvent(request, events, simulationTime, fact, offset);
+      events.push(event);
+      if (next) next = recordVisitorFacts(next, event);
+    }
+  }
   // What the world does of itself after an act is close the life of whoever died by it, and only
   // `lifecycle` holds a death. An offer that merely lapses (`following`) asks for no reaction.
   const dispatches =
@@ -472,7 +484,7 @@ export const holdingEvent = (
   request: JournalExecuteRequest,
   before: readonly JournalEventDraft[],
   simulationTime: SimTimeMs,
-  fact: HoldingFact | AssignedStart | SealedFact,
+  fact: HoldingFact | AssignedStart | SealedFact | VisitorActivityFact,
   offset = 0,
 ) =>
   followingEvent(request, before, VISITOR_HOLDING, fact, {

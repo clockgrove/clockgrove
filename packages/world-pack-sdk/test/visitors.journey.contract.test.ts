@@ -868,6 +868,43 @@ it("checks a crew voting on course, a guild with roles and a town with lots", as
     },
   ];
   const crew = { settings, quorum: 3 };
+  const vote = {
+    action: "vote",
+    signedIn: true,
+    days: 3,
+    withinMs: 4000,
+    acts: { names: ["wait"], count: 2 },
+  };
+  const course = {
+    ...crew,
+    quorum: { share: 1, outOf: 4 },
+    votingMs: 6000,
+    cooldownMs: 9000,
+    terms: [vote],
+  };
+  const check = async (commons: unknown, day = true) =>
+    validateWorldPack(await source({ ...policy, commons }, false, day), {
+      ...ports,
+      visitorActKinds: ["move"],
+    });
+  expect((await check(course)).ok).toBe(true);
+  expect(parseVisitorPolicy({ ...policy, commons: course }).commons).toMatchObject(course);
+  for (const [commons, day, field] of [
+    [course, false, "terms[0].days"],
+    [
+      { ...course, terms: [{ ...vote, acts: { names: ["warp"], count: 2 } }] },
+      true,
+      "terms[0].acts.names[0]",
+    ],
+    [{ ...course, quorum: { share: 5, outOf: 4 } }, true, "quorum.share"],
+    [{ ...course, terms: [vote, vote] }, true, "terms[1]"],
+    [{ ...course, votingMs: 0 }, true, "votingMs"],
+    [{ ...course, terms: [{ ...vote, maxRooms: 2 }] }, true, "terms[0].maxRooms"],
+  ] as const)
+    expect(await check(commons, day)).toMatchObject({
+      ok: false,
+      error: { code: "INVALID_POLICY", path: `manifest.policies[0].commons.${field}` },
+    });
   const guild = { residentRoles: ["weaver"] };
   for (const commons of [crew, guild]) {
     expect((await validateWorldPack(await source({ ...policy, commons }), ports)).ok).toBe(true);

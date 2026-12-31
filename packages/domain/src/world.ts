@@ -38,6 +38,7 @@ import { type AuthoredMove, applyAuthoredMove } from "./changesets/placement.js"
 import { type AuthoredPortal, applyPortalComponent } from "./changesets/portal.js";
 import type { AuthoredRuleChange } from "./changesets/rule.js";
 import { withoutExchangesOf } from "./characters.js";
+import { closeCommonsProposals } from "./commons.js";
 import {
   type ContainmentState,
   containmentSchema,
@@ -53,7 +54,7 @@ import {
   type ResourceState,
   resourceSchema,
 } from "./components/catalog/index.js";
-import { validateDeliveriesAt } from "./deliveries.js";
+import { settleHandover, validateDeliveriesAt } from "./deliveries.js";
 import { settleArrivals } from "./ecology/ecology.js";
 import {
   changesFrom,
@@ -142,7 +143,7 @@ import {
   type SurfaceRainSettlement,
 } from "./surface.js";
 import { type UtilityEventData } from "./utility/utility.js";
-import { applyVitals, type PlayerVitals } from "./visitor-body.js";
+import { applyVitals, type Holder, type PlayerVitals } from "./visitor-body.js";
 
 /** First physical-behavior capability; this is not the complete World Pack manifest. */
 export interface WorldBehaviorPack {
@@ -283,6 +284,7 @@ export interface DecisionTrace {
 }
 
 export interface WorldEventScope {
+  readonly handedBy?: Holder;
   readonly onRound?: true;
   readonly waterHarm?: { readonly changes: readonly HarmChange[]; readonly criticalHealth: number };
   readonly playerVitals?: readonly PlayerVitals[];
@@ -947,10 +949,16 @@ function ownedSortedEntities(entities: WorldState["entities"]): WorldState["enti
 function advancedBy(
   state: Pick<
     WorldState,
-    "tenantId" | "worldId" | "timelineId" | "partitionId" | "revision" | "simulationTime"
+    | "tenantId"
+    | "worldId"
+    | "timelineId"
+    | "partitionId"
+    | "revision"
+    | "simulationTime"
+    | "commons"
   >,
   event: WorldEvent,
-): Pick<WorldState, "revision" | "simulationTime"> {
+): Pick<WorldState, "revision" | "simulationTime" | "commons"> {
   if (event.schemaVersion !== worldEventVersion(event.type))
     throw new DomainValidationError("event.schemaVersion", "unsupported schema version");
   for (const key of ["tenantId", "worldId", "timelineId", "partitionId"] as const) {
@@ -967,7 +975,10 @@ function advancedBy(
     requireName(name, "event.policyVersions.key");
     requireName(version, `event.policyVersions.${name}`);
   }
-  return { revision: state.revision + 1n, simulationTime: event.simulationTime };
+  const advanced = { revision: state.revision + 1n, simulationTime: event.simulationTime };
+  if (event.type === "time.advanced" && state.commons?.proposals.length)
+    return { ...advanced, commons: closeCommonsProposals(state.commons, event.simulationTime) };
+  return advanced;
 }
 
 function requireNoPayload(event: WorldEvent): void {
@@ -976,8 +987,7 @@ function requireNoPayload(event: WorldEvent): void {
 }
 
 /**
- * What `time.advanced` changes of a state, from the state's own fields alone: time moving on changes
- * no thing or record, and cannot skip a pending deadline. `reduceWorldEvent` gives the same.
+ * Replay a clock advance from the world header, closing votes and checking pending deadlines.
  */
 export function advanceWorldClock(
   state: Pick<
@@ -991,9 +1001,10 @@ export function advanceWorldClock(
     | "deliveries"
     | "promises"
     | "orders"
+    | "commons"
   >,
   event: Extract<WorldEvent, { type: "time.advanced" }>,
-): Pick<WorldState, "revision" | "simulationTime"> {
+): Pick<WorldState, "revision" | "simulationTime" | "commons"> {
   const advanced = advancedBy(state, event);
   requireNoPayload(event);
   if (state.deliveries) validateDeliveriesAt(state.deliveries, advanced.simulationTime);
@@ -1020,6 +1031,10 @@ export function reducePlaceEvent(
   elsewhere: Elsewhere,
 ): WorldState {
   let next = reduceContact(state, event, elsewhere);
+  if (event.handedBy && next.deliveries) {
+    const settled = settleHandover(next, event.handedBy, event);
+    if (settled !== next) next = nextWorldState(next, settled);
+  }
   const wellbeing = wellbeingAfterMovement(next, event);
   if (wellbeing) next = nextWorldState(next, { ...next, wellbeing });
   return event.waterHarm

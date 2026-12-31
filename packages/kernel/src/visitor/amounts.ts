@@ -10,10 +10,12 @@ import {
   amountKind,
   applyOwnershipPass,
   changeAmounts,
+  characterHolder,
   countInWords,
   createWorldState,
   DomainValidationError,
   personaHolder,
+  settleDelivery,
   type VisitorAmountFact,
   type WorldBehaviorPolicy,
   type WorldEntity,
@@ -284,6 +286,20 @@ export function applyVisitorAmountFact(state: WorldState, fact: VisitorAmountFac
   }
   const changed = fact.changes.reduce((at, change) => changeAmounts(at, change), state);
   const next = passes.reduce(applyOwnershipPass, changed);
+  const [first] = fact.changes;
+  if (next.deliveries && fact.giverKind && !tradeId && first?.type === "amount.joined") {
+    const { toObjectId, kind, quantity } = first.payload;
+    return createWorldState(
+      settleDelivery(next, {
+        from:
+          fact.giverKind === "character"
+            ? characterHolder(fact.personaId as ObjectId)
+            : personaHolder(fact.personaId as WorldPersonaId),
+        to: { storeId: toObjectId },
+        amount: { kind, quantity },
+      }),
+    );
+  }
   if (tradeId === undefined) return createWorldState(next);
   // Trades by hand were once recorded so, and replay as they were settled.
   if (!state.trades?.some((open) => open.tradeId === tradeId))

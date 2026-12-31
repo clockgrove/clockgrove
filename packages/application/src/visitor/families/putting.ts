@@ -1,4 +1,5 @@
 import { decodeOpaqueId } from "@clockgrove/contracts";
+import { deliverObject } from "@clockgrove/domain";
 import { actingHolder, isAsh, type MobilityAction, recordDiscovery } from "@clockgrove/kernel";
 import { heldBy, refused } from "../act.js";
 import { holderFacts } from "../bodies.js";
@@ -103,6 +104,13 @@ export const puttingFamily: VisitorFamily<"putting"> = {
     [VISITOR_MOBILITY](state, { payload }) {
       const action = decodePutting(actionOf(payload));
       if (!action) return;
+      if (action.kind === "placeInContainer" && state.deliveries)
+        state = deliverObject(
+          state,
+          actorHolding(payload),
+          { storeId: action.containerId },
+          action.objectId,
+        );
       const next = holderFacts(
         state,
         action.objectId,

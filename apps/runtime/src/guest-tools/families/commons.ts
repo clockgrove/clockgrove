@@ -91,13 +91,19 @@ export const commonsGuestFamily: GuestFamily<"commons"> = {
         order: 50,
         value: ({ proposals }) =>
           Array.isArray(proposals)
-            ? list(proposals).map(({ id, settingId, optionId, yes, no }) => ({
-                id,
-                settingId,
-                optionId,
-                yes,
-                no,
-              }))
+            ? list(proposals).map(
+                ({ id, settingId, optionId, yes, no, closesAt, needed, eligible, reason }) => ({
+                  id,
+                  settingId,
+                  optionId,
+                  yes,
+                  no,
+                  closesAt,
+                  needed,
+                  eligible,
+                  ...(reason !== undefined && { reason }),
+                }),
+              )
             : undefined,
       },
     },

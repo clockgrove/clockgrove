@@ -1,8 +1,12 @@
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   type AmountRecipe,
+  characterHolder,
   isBuiltInKind,
+  ownerOf,
+  owns,
   passTo,
+  personaHolder,
   type WorldBehaviorPolicy,
   type WorldEntity,
 } from "@clockgrove/domain";
@@ -60,6 +64,7 @@ export type VisitorAmountAction =
   | { readonly kind: "amount-make"; readonly recipeId: string; readonly times: number };
 
 interface Asker {
+  readonly resident?: boolean;
   readonly personaId: WorldPersonaId;
   readonly spaceId: SpaceId;
   readonly senses: VisitorSenses;
@@ -178,7 +183,19 @@ export function decideVisitorAmount(
         toObjectId: action.withObjectId,
       });
       if (!joined.ok) return ruled(joined);
-      return carried(amountDecision(current, { personaId, changes: [joined.change] }));
+      const actor = visitor.resident
+        ? characterHolder(personaId as string as ObjectId)
+        : personaHolder(personaId);
+      const owner = ownerOf(state, world.ownership, action.objectId)?.owner;
+      const gives =
+        holding.has(action.objectId) || (owner && owns(state, world.ownership, owner, actor));
+      return carried(
+        amountDecision(current, {
+          personaId,
+          ...(gives && { giverKind: actor.kind }),
+          changes: [joined.change],
+        }),
+      );
     }
     case "amount-give": {
       const from = atHand(action.objectId, "give");
