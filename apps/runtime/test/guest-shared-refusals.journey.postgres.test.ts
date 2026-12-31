@@ -22,15 +22,15 @@ it("keeps guests out of the shared space of a world without the opt-in or a visi
   // world's plain reason (never an authorization challenge).
   for (const [name, args] of [
     ["play_join", {}],
-    ["shared_look", { token: "t" }],
-    ["shared_go", { token: "t", exit: "north" }],
-    ["shared_attempt", { token: "t", text: scratch }],
-    ["shared_emote", { token: "t", text: "waves" }],
-    ["shared_say", { token: "t", text: "Hi." }],
-    ["shared_whisper", { token: "t", personId: "p", text: "Hi." }],
-    ["shared_wait", { token: "t" }],
-    ["shared_retry", { token: "t", retry: "e30" }],
-    ["shared_open", { token: "t", eventIds: ["event"] }],
+    ["scene", { token: "t" }],
+    ["go", { token: "t", exit: "north" }],
+    ["attempt", { token: "t", text: scratch }],
+    ["emote", { token: "t", text: "waves" }],
+    ["say", { token: "t", text: "Hi." }],
+    ["whisper", { token: "t", personId: "p", text: "Hi." }],
+    ["wait", { token: "t" }],
+    ["play_act", { token: "t", retry: "e30" }],
+    ["play_why", { token: "t", eventIds: ["event"] }],
   ] as const) {
     const replies = await Promise.all([closed.call(name, args), plain.call(name, args)]);
     for (const refused of replies) {

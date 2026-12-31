@@ -1,21 +1,12 @@
 import { requestRefused, SharedRefusal } from "./accepted.js";
-import { guestTools } from "./registry.js";
+import { sequenceSteps } from "./played-acts.js";
 import { FILE_WORDS, type Fields, KEY_REUSED, message, text } from "./schema.js";
 import { defineSharedTool } from "./shared-play.js";
 
 // Only ordinary player acts. Adding a tool never implicitly makes it callable here.
 const steps = new Map(
-  [
-    "shared_attempt",
-    "shared_carry",
-    "shared_emote",
-    "shared_examine",
-    "shared_go",
-    "shared_say",
-    "shared_use",
-    "shared_whisper",
-  ].map((name) => {
-    const step = guestTools.find((tool) => tool.names.includes(name))?.step;
+  ["attempt", "carry", "emote", "examine", "go", "say", "use", "whisper"].map((name) => {
+    const step = sequenceSteps.get(name);
     if (!step) throw new Error(`Missing sequence act ${name}`);
     return [name, step] as const;
   }),
@@ -24,10 +15,10 @@ const steps = new Map(
 type Sequence = { token: string; acts: (Fields & { tool: string })[] };
 
 defineSharedTool<Sequence>({
-  name: "shared_sequence",
+  name: "play_sequence",
   destructive: true,
   description:
-    "For several acts in one message, send them in order with each tool's own fields and a fresh key per act. Use shared_attempt for the player's exact words. Report each numbered result, including skipped acts after a refusal or pending answer. An act that waits for an earlier one keeps its place. Never repeat completed acts with new keys." +
+    "For several acts in one message, send them in order with each tool's own fields and a fresh key per act. Use attempt for the player's exact words. Report each numbered result, including skipped acts after a refusal or pending answer. An act that waits for an earlier one keeps its place. Never repeat completed acts with new keys." +
     FILE_WORDS,
   properties: {
     token: text,

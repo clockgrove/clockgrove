@@ -36,7 +36,7 @@ it("reclaims an idle place at the owner’s limit and remembers the returning gu
   const full = { error: true, value: { error: "world-full" } };
   expect(await call("play_join")).toMatchObject(full);
   const sleep = async (minutes: number) => {
-    const { value } = await call("shared_sleep", { token: ben.token, minutes });
+    const { value } = await call("sleep", { token: ben.token, minutes });
     expect(value.outcome).toMatchObject({ status: "committed" });
   };
   await sleep(1439);

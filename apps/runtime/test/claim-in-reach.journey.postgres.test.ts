@@ -22,26 +22,26 @@ it("claims things in reach and shows the claim only to witnesses", async ({ onTe
   const run = async ({ token }: { token: string }, tool: string, args = {}) =>
     (await call(tool, { token, ...args })).value;
   const own = async (who: typeof a, objectId: string, kind = "own-claim", to?: string) =>
-    (await run(who, "shared_commons", { kind, objectId, ...(to && { to }) })).outcome;
+    (await run(who, "action", { kind, objectId, ...(to && { to }) })).outcome;
   const carry = async (who: typeof a, thingId: string, act = "pickup", toId?: string) =>
-    (await run(who, "shared_carry", { act, thingId, ...(toId && { toId }) })).outcome;
+    (await run(who, "carry", { act, thingId, ...(toId && { toId }) })).outcome;
   const done = { status: "committed" };
   const refused = (code: string, reason: string) => ({ status: "refused", code, reason });
   const beyond = refused(
     "target-unreachable",
     "Choose a thing within reach that nobody else is holding.",
   );
-  expect((await run(away, "shared_go", { exit: "north" })).outcome).toMatchObject(done);
+  expect((await run(away, "go", { exit: "north" })).outcome).toMatchObject(done);
   expect(await own(away, desk)).toMatchObject(beyond);
   expect(await carry(a, desk)).toMatchObject({ status: "refused" });
   expect(await own(a, desk)).toMatchObject(done);
-  const seen = await run(b, "shared_look");
+  const seen = await run(b, "scene");
   const name = "Guest " + a.personaId.slice("persona-guest-".length, "persona-guest-".length + 6);
   expect(seen.perceived).toContain(`${name} claims Desk.`);
   expect(seen.owners).toContainEqual(
     expect.objectContaining({ id: desk, by: "claim", whose: name }),
   );
-  const absent = await run(away, "shared_look");
+  const absent = await run(away, "scene");
   expect(absent.perceived.join(" ")).not.toContain("claims");
   expect(absent.owners).toBeUndefined();
   expect(await own(away, desk)).toMatchObject(beyond);
@@ -59,13 +59,13 @@ it("claims things in reach and shows the claim only to witnesses", async ({ onTe
   });
   expect(await own(a, hammer)).toMatchObject(done);
   expect(await carry(a, hammer, "give", b.personaId)).toMatchObject(done);
-  expect(await carry(b, (await run(b, "shared_look")).gifts[0].id, "accept")).toMatchObject(done);
+  expect(await carry(b, (await run(b, "scene")).gifts[0].id, "accept")).toMatchObject(done);
   expect(await carry(b, hammer, "drop")).toMatchObject(done);
-  await run(a, "shared_look");
+  await run(a, "scene");
   expect(await own(a, hammer)).toMatchObject(
     refused("not-yours", "Hammer belongs to another player."),
   );
-  expect((await run(b, "shared_look")).owners).toContainEqual(
+  expect((await run(b, "scene")).owners).toContainEqual(
     expect.objectContaining({ id: hammer, by: "gift", yours: true }),
   );
 

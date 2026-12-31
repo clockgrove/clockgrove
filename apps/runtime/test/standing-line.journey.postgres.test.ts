@@ -23,7 +23,7 @@ it("takes the whole line from the hall to the tower", async ({ onTestFinished })
     [middle, head],
   ]) {
     const instruction = { kind: "follow", personaId: leader.personaId };
-    const { value } = await call("shared_stand", { token: who.token, instruction });
+    const { value } = await call("stand", { token: who.token, instruction });
     expect(value.look.standing).toEqual({ private: true, instruction });
   }
   const company = (look: { people: { id: string }[] }) => {
@@ -32,10 +32,10 @@ it("takes the whole line from the hall to the tower", async ({ onTestFinished })
     );
     expect(look).not.toHaveProperty("standing");
   };
-  const walk = (await call("shared_go", { token: head.token, exit: "north" })).value;
+  const walk = (await call("go", { token: head.token, exit: "north" })).value;
   expect(walk.look.place.id).toBe("beacon.gallery");
   company(walk.look);
-  const climb = (await call("shared_go", { token: head.token, exit: "up" })).value;
+  const climb = (await call("go", { token: head.token, exit: "up" })).value;
   expect(climb.outcome).toMatchObject({
     status: "committed",
     crossing: { spaceId: "beacon.store" },
@@ -44,7 +44,7 @@ it("takes the whole line from the hall to the tower", async ({ onTestFinished })
   await expect
     .poll(async () => (await journal.events()).filter(({ type }) => type === "place.arrived"))
     .toHaveLength(1);
-  const tower = (await call("shared_look", { token: climb.token })).value;
+  const tower = (await call("scene", { token: climb.token })).value;
   expect(tower.place.id).toBe("beacon.tower");
   company(tower);
 });

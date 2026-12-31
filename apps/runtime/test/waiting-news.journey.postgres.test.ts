@@ -48,7 +48,7 @@ it.concurrent("tells only of a skip still waiting for Ada's word", async ({ onTe
   });
   const ask = async (key: string) => {
     expect(
-      (await call("shared_sleep", { token: bo.token, minutes: 7, key })).value.outcome.waitingFor,
+      (await call("sleep", { token: bo.token, minutes: 7, key })).value.outcome.waitingFor,
     ).toEqual([ada.personaId]);
   };
   // A request is personal skip news. Bo chose it too, but already voted.
@@ -70,7 +70,7 @@ it.concurrent("tells only of a skip still waiting for Ada's word", async ({ onTe
   expect(posts).toHaveLength(1);
   expect(JSON.parse(posts[0]!.body).data).toEqual({ handle });
   expect(await sweep(5 * HOUR)).toEqual([]);
-  const read = (await call("shared_wait", { token })).value;
+  const read = (await call("wait", { token })).value;
   expect(read.items).toContainEqual(
     expect.objectContaining({
       category: "skip",
@@ -98,11 +98,10 @@ it.concurrent("sends a together turn once when the other player opens the next r
   await register(ada.token);
   const pass = async (token: string) =>
     expect(
-      (await call("shared_commons", { token, kind: "game-pass", gameId: "game-1" })).value.outcome
-        .status,
+      (await call("action", { token, kind: "game-pass", gameId: "game-1" })).value.outcome.status,
     ).toBe("committed");
   // A skip is visible to Ada, but she chose turns alone.
-  await call("shared_sleep", { token: bo.token, minutes: 7 });
+  await call("sleep", { token: bo.token, minutes: 7 });
   expect(await sweep(11 * MINUTE)).toEqual([]);
   expect(await decided()).toBe("");
   await pass(ada.token);
@@ -117,7 +116,7 @@ it.concurrent("sends a together turn once when the other player opens the next r
   await pass(bo.token);
   expect(await sweep(3 * HOUR)).toHaveLength(1);
   expect(await sweep(4 * HOUR)).toEqual([]);
-  expect((await call("shared_wait", { token: ada.token })).value.items).toContainEqual(
+  expect((await call("wait", { token: ada.token })).value.items).toContainEqual(
     expect.objectContaining({
       category: "turn",
       private: true,
@@ -153,7 +152,7 @@ it.concurrent("signals speech, visitors, acts and outcomes independently", async
   await choose("friend", "turn", "skip", "speech", "visitor", "act", "outcome");
   await choose("speech");
   await say(ada.token, "Goodbye.");
-  const wave = () => call("shared_emote", { token: bo.token, text: "waves." });
+  const wave = () => call("emote", { token: bo.token, text: "waves." });
   await wave();
   expect(await sweep(15 * MINUTE)).toEqual([]);
   await say(bo.token, "Goodbye.");
@@ -169,7 +168,7 @@ it.concurrent("signals speech, visitors, acts and outcomes independently", async
   await choose("outcome");
   await wave();
   expect(await sweep(210 * MINUTE)).toEqual([]);
-  const move = await call("shared_go", { token: bo.token, exit: "north" });
+  const move = await call("go", { token: bo.token, exit: "north" });
   expect(move.value.outcome.endings, move.text).toHaveLength(1);
   await sent(4, "outcome");
 });
@@ -183,7 +182,7 @@ it.concurrent("separates a visitor's knock from the keeper's spoken reply", asyn
   town.answers(feed.createWebhookHandler());
   await register(ada.token);
   await call("news", { token: ada.token, kinds: ["act", "speech"], quietHours: null });
-  const knock = await call("shared_attempt", { token: bo.token, text: "Knock." });
+  const knock = await call("attempt", { token: bo.token, text: "Knock." });
   expect(knock.value.outcome.status, knock.text).toBe("committed");
   expect(await sweep(HOUR)).toHaveLength(1);
   expect(
@@ -213,8 +212,7 @@ it.concurrent("asks an away friend once for each undo or restart that needs thei
   const { quietHours } = (await call("news", { token: ada.token })).value;
   await call("news", { token: friend, on: true, kinds: ["skip"], timeZone: "UTC", quietHours });
   await register(friend);
-  const undo = async () =>
-    (await call("shared_commons", { token, kind: "undo" })).value.outcome.undoId;
+  const undo = async () => (await call("action", { token, kind: "undo" })).value.outcome.undoId;
   const restart = (as: string, confirmation?: string) =>
     call("play_start", {
       ...{ token: as, privateWorldId: world.worldId, operation: "restart" },
@@ -231,12 +229,12 @@ it.concurrent("asks an away friend once for each undo or restart that needs thei
   expect(await sweep(4 * HOUR)).toEqual([]);
 
   // Declined before a failed post is tried again, it is not sent.
-  await call("shared_commons", { token: friend, kind: "undo-decline", undoId });
+  await call("action", { token: friend, kind: "undo-decline", undoId });
   const second = await undo();
   town.receives(async () => 503);
   expect(await sweep(5 * HOUR)).toHaveLength(1);
   town.receives(async () => 200);
-  await call("shared_commons", { token: friend, kind: "undo-decline", undoId: second });
+  await call("action", { token: friend, kind: "undo-decline", undoId: second });
   expect(await sweep(6 * HOUR)).toEqual([]);
 
   // Play since the question ends it; asking again is another.
@@ -275,7 +273,7 @@ it.concurrent("tells whoever still owes a round's orders again at its reminder",
     town.sql(`SELECT string_agg(payload #>> '{fact,news}', ',' ORDER BY partition_sequence)
       FROM clockgrove.events WHERE payload #>> '{fact,news}' IS NOT NULL`);
   const look = async () => {
-    await call("shared_look", { token: bo.token });
+    await call("scene", { token: bo.token });
     return told();
   };
   const waits = (last: string) =>

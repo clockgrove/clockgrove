@@ -53,7 +53,7 @@ it("warns before a spoken strike and ignition and tells witnesses what the fire 
   const { token } = (await call("play_join")).value;
   const witness = (await call("play_join")).value.token;
   const away = (await call("play_join")).value.token;
-  expect((await call("shared_go", { token: away, exit: "north" })).value.outcome).toMatchObject({
+  expect((await call("go", { token: away, exit: "north" })).value.outcome).toMatchObject({
     status: "committed",
   });
   const play = async (action: object) => (await call("play_act", { token, action })).value.outcome;
@@ -83,13 +83,12 @@ it("warns before a spoken strike and ignition and tells witnesses what the fire 
     reason: "This will set the target on fire. It can burn to ash. This will bring down Chest.",
   });
   expect(await play({ ...flame, confirm: warning.confirm })).toMatchObject({ status: "committed" });
-  for (const guest of [witness, away])
-    await call("shared_sleep", { token: guest, allowSkip: true });
+  for (const guest of [witness, away]) await call("sleep", { token: guest, allowSkip: true });
   expect(await play({ kind: "sleep", minutes: 3 })).toMatchObject({ status: "committed" });
-  const seen = (await call("shared_look", { token: witness })).value.perceived;
+  const seen = (await call("scene", { token: witness })).value.perceived;
   expect(seen).toContain("Chest falls onto Axe.");
   expect(seen).toContain("Axe breaks into 2 shards and grit.");
   expect(seen).not.toContain("Chair falls.");
-  const distant = (await call("shared_look", { token: away })).value.perceived ?? [];
+  const distant = (await call("scene", { token: away })).value.perceived ?? [];
   expect(distant.join(" ")).not.toMatch(/Chest falls|Axe breaks/);
 });

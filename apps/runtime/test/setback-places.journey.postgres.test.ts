@@ -39,12 +39,12 @@ it("wakes across places with retained belongings", async ({ onTestFinished }) =>
   const { call } = running;
   const recover = async (token: string) => {
     for (const thingId of [hammer, chair])
-      expect(
-        (await call("shared_carry", { token, act: "pickup", thingId })).value.outcome.status,
-      ).toBe("committed");
-    let reply = (await call("shared_sleep", { token, minutes: 5, key: "nap" })).value;
+      expect((await call("carry", { token, act: "pickup", thingId })).value.outcome.status).toBe(
+        "committed",
+      );
+    let reply = (await call("sleep", { token, minutes: 5, key: "nap" })).value;
     while (reply.outcome.status === "pending")
-      reply = (await call("shared_retry", { token, retry: reply.outcome.retry })).value;
+      reply = (await call("play_act", { token, retry: reply.outcome.retry })).value;
     const fatal = async (confirm?: string) =>
       (await call("play_act", { token, action: { kind: "fatal", ...(confirm && { confirm }) } }))
         .value;

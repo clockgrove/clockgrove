@@ -4,7 +4,7 @@ Only invited or starting players in a begun [game with tests](../../world-pack-s
 can report a result. Send `visitor.try {gameId, result, type, action, confirmCommandId?}` with
 `type` one of `visitor.move`, `visitor.use`, `visitor.mobility` or `visitor.sense` and `action` its payload fields.
 
-Preview with `result: "preview"` on `visitor.try` or `shared_try`, or a `try` through `play_act`. Expect `status: "preview"` and
+Preview with `result: "preview"` on `visitor.try` or `play_act.action.kind: "try"`, or a `try` through `play_act`. Expect `status: "preview"` and
 `stakes: {test, does, results}`. Each of `good`, `fair` and `poor` gives `words` and `happens`. Unless
 the author sets `preview: "words"`, it gives your `score` and `ending` result (null if still
 playing). A blocked result gives `code: "needs-piece"` and the player-facing `reason` instead.

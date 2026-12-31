@@ -127,7 +127,7 @@ it("keeps what a player perceived and was told, and by whom", {
       };
       const join = async () => (await call("play_join")).value;
       const friend = await join();
-      await act("shared_say", { token: friend.token, text: "The bridge is out." });
+      await act("say", { token: friend.token, text: "The bridge is out." });
       const asker = await join();
       const { token } = asker;
 
@@ -161,24 +161,24 @@ it("keeps what a player perceived and was told, and by whom", {
           .toBe("1");
       await remembers(bettany.id, NEWS);
 
-      await act("shared_say", { token: friend.token, text: "The miller has two keys." });
+      await act("say", { token: friend.token, text: "The miller has two keys." });
       const letter = "A letter is under the larder.";
-      await act("shared_whisper", {
+      await act("whisper", {
         token: friend.token,
         personId: asker.personaId,
         text: letter,
       });
-      await act("shared_emote", { token: friend.token, text: "points at the well" });
-      await act("shared_examine", { token, target: well.id });
-      await act("shared_talk", { token, personId: bettany.id, text: WELL });
+      await act("emote", { token: friend.token, text: "points at the well" });
+      await act("examine", { token, target: well.id });
+      await act("talk", { token, personId: bettany.id, text: WELL });
       await remembers(corwin.id, fromBettany.said);
-      await act("shared_talk", { token, personId: corwin.id, text: WELL });
+      await act("talk", { token, personId: corwin.id, text: WELL });
       expect((await call("play_leave", { token })).error).toBe(false);
-      await act("shared_say", { token: friend.token, text: "They have gone." });
+      await act("say", { token: friend.token, text: "They have gone." });
       expect((await call("play_join", { token })).error).toBe(false);
 
       const read = async (query: object = {}, by = token) =>
-        (await call("shared_notebook", { token: by, ...query })).value;
+        (await call("play_notebook", { token: by, ...query })).value;
       const mine = visitor(friend.personaId);
       const theirs = visitor(asker.personaId);
       const glimpse = seen(
@@ -242,7 +242,7 @@ it("keeps what a player perceived and was told, and by whom", {
       expect(page).toEqual({ version: 1, ...larder });
 
       // A source is in the last line that says some of it, and the journal keeps which said the rest.
-      await act("shared_talk", { token, personId: corwin.id, text: LONG });
+      await act("talk", { token, personId: corwin.id, text: LONG });
       const [greeting, source] = (await read({ about: corwin.id })).entries.slice(-2);
       expect([greeting.sources, source.sources]).toEqual([undefined, fromCorwin.sources]);
       const pairs: [string, string][] = JSON.parse(
@@ -256,8 +256,7 @@ it("keeps what a player perceived and was told, and by whom", {
 
       // Her model's words are no answer, so she says her author's line, and how she knows it only when asked.
       const ask = async (text: string) =>
-        (await call("shared_talk", { token: token, personId: bettany.id, text })).value.outcome
-          .reply.text;
+        (await call("talk", { token: token, personId: bettany.id, text })).value.outcome.reply.text;
       const line = await ask(BABBLE);
       // One who came between the two never heard what she is the source of.
       const late = (await join()).token;
@@ -278,7 +277,7 @@ it("keeps what a player perceived and was told, and by whom", {
     });
 
     await serve("resume", async (_world, call) => {
-      const read = async () => (await call("shared_notebook", { token: kept.token })).value;
+      const read = async () => (await call("play_notebook", { token: kept.token })).value;
       expect(await read()).toEqual(kept.page);
       // Taking acts back is #2172's; to every reader it takes their stretch out of the journal in play.
       // This hides that stretch from the runtime: a whisper, a gesture and the player's own close look.

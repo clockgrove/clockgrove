@@ -69,8 +69,8 @@ it.concurrent("chooses one sense in town and private play without advancing time
       });
     expect((await read(b.personaId, "look")).text).toBe("They are tall.");
     expect(
-      (await call("shared_examine", { token, target: b.personaId, sense: "touch" })).value.outcome
-        .examined.facts,
+      (await call("examine", { token, target: b.personaId, sense: "touch" })).value.outcome.examined
+        .facts,
     ).toEqual([]);
   }
   expect(
@@ -109,16 +109,16 @@ it.concurrent("hears laden steps from both ends of one-way passages", async ({
     up = await join(),
     east = await join();
   const go = async (token: string, exit: string) =>
-    expect((await call("shared_go", { token, exit })).value.outcome.status).toBe("committed");
+    expect((await call("go", { token, exit })).value.outcome.status).toBe("committed");
   await go(up, "stairs");
   await go(east, "east");
   expect(
-    (await call("shared_carry", { token: mover, act: "pickup", thingId: "beacon.hammer" })).value
-      .outcome.status,
+    (await call("carry", { token: mover, act: "pickup", thingId: "beacon.hammer" })).value.outcome
+      .status,
   ).toBe("committed");
   await go(mover, "north");
   for (const token of [up, east])
-    expect((await call("shared_look", { token })).value.perceived).toContain(
+    expect((await call("scene", { token })).value.perceived).toContain(
       "You hear heavy footsteps nearby.",
     );
 });
@@ -139,7 +139,7 @@ it.concurrent("finds force marks without learning another visitor's discovery", 
   const target = (await play({ kind: "touch" })).found[0].id;
   expect((await play({ kind: "force", target })).fastening).toBe("forced");
   const read = async (sense: string) =>
-    (await call("shared_examine", { token: other, target: "here", sense })).value.outcome.examined;
+    (await call("examine", { token: other, target: "here", sense })).value.outcome.examined;
   expect((await read("look")).text).toBe(
     "Wet coats hang beside the iron stairs. A blue door opens onto the gallery. There is a way north. There is a way east. Rain falls here. There are marks of force on something.",
   );

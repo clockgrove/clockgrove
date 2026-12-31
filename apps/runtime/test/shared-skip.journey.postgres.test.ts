@@ -22,7 +22,7 @@ it("skips only with every player's word", { timeout: 120_000 }, async ({ onTestF
   const born = await clock();
   const minutes = async () => ((await clock()) - born) / 60_000;
   const sleep = async (who: string, fields: object) => {
-    const { value } = await call("shared_sleep", { token: who, ...fields });
+    const { value } = await call("sleep", { token: who, ...fields });
     expect(value.outcome).toMatchObject({ status: "committed" });
     return value.outcome;
   };
@@ -35,7 +35,7 @@ it("skips only with every player's word", { timeout: 120_000 }, async ({ onTestF
   expect(await minutes()).toBe(4);
   expect((await sleep(token, held)).waitingFor).toEqual([friend.personaId]);
   expect((await sleep(token, { minutes: 6 })).waitingFor).toEqual([friend.personaId]);
-  expect((await call("shared_say", { token, text: "Still awake." })).value.outcome.status).toBe(
+  expect((await call("say", { token, text: "Still awake." })).value.outcome.status).toBe(
     "committed",
   );
   expect((await sleep(friend.token, { allowSkip: true })).allowSkip).toBe(true);
@@ -93,7 +93,7 @@ it("skips only with every player's word", { timeout: 120_000 }, async ({ onTestF
   await sleep(token, { allowSkip: true });
   await sleep(friend.token, { allowSkip: false });
   expect((await act({ kind: "wait", minutes: 2 })).waitingFor).toEqual([friend.personaId]);
-  await call("shared_say", { token: friend.token, text: "Good night." });
+  await call("say", { token: friend.token, text: "Good night." });
   expect(await minutes()).toBe(15);
   await call("play_leave", { token: friend.token });
   expect(await minutes()).toBe(17);

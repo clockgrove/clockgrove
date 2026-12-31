@@ -14,8 +14,6 @@ const root = fileURLToPath(new URL("../../../", import.meta.url));
 const PAGES = "docs/protocols/mcp/play";
 const GUEST = "apps/runtime/src/guest-tools";
 const RECORDED = "apps/runtime/test/goldens/guest-mcp-surface/tools";
-/** The older tool and the one that plays any world: both take the families' acts. */
-const TOOLS = ["shared_commons", "play_act"];
 
 /** What each branch adds; `beside` is in the paragraph of the tool’s page its sentence ends. */
 const features = [
@@ -39,7 +37,7 @@ const features = [
   },
 ];
 
-/** Prints what a client is told of each of `TOOLS`, and what is recorded of it. */
+/** Prints what a client is told of `play_act`, and what is recorded of it. */
 const TOLD = `
   const { guestTools } = await import("./${GUEST}/registry.ts");
   await import("./${GUEST}/index.ts");
@@ -50,12 +48,9 @@ const TOLD = `
     const { input } = inputSchema["~standard"].jsonSchema;
     told = { description, properties: input({ target: "draft-2020-12" }).properties };
   };
-  const both = ${JSON.stringify(TOOLS)}.map((tool) => {
-    guestTools.find(({ names }) => names[0] === tool).register({ server: { registerTool } });
-    const { description, inputSchema } = tools.find(({ name }) => name === tool);
-    return [told, { description, properties: inputSchema.properties }];
-  });
-  console.log(JSON.stringify(both));
+  guestTools.find(({ names }) => names[0] === "play_act").register({ server: { registerTool } });
+  const { description, inputSchema } = tools.find(({ name }) => name === "play_act");
+  console.log(JSON.stringify([told, { description, properties: inputSchema.properties }]));
 `;
 
 it("merges two features that each add an act and its words and edit a play tool and its page", async ({
@@ -91,15 +86,10 @@ it("merges two features that each add an act and its words and edit a play tool 
     const family = `export const ${id}GuestFamily = ${JSON.stringify({ id, commons })};\n`;
     await put(`${GUEST}/families/${id}.ts`, () => family);
     const needed = { [`${id}Id`]: { type: "string", minLength: 1 } };
-    const recorded = { ...part, kinds: [act], needed, optional: {} };
     const properties = { kind: { type: "string", const: act }, ...needed };
     const schema = { type: "object", properties, required: ["kind", `${id}Id`] };
     const played = { ...part, acts: [{ ...schema, additionalProperties: false }] };
-    for (const [tool, said] of [recorded, played].entries())
-      await put(
-        `${RECORDED}/${TOOLS[tool]}/${id}.json`,
-        () => `${JSON.stringify(said, null, 2)}\n`,
-      );
+    await put(`${RECORDED}/play_act/${id}.json`, () => `${JSON.stringify(played, null, 2)}\n`);
     // The sentence ends its paragraph.
     await put(`${GUEST}/${source}`, (text) => text.replace(phrase, `${says} ${phrase}`));
     await put(`${PAGES}/play_${tool}.md`, (text) => {
@@ -118,14 +108,14 @@ it("merges two features that each add an act and its words and edit a play tool 
   for (const modules of ["node_modules", "apps/runtime/node_modules"])
     await symlink(path.join(root, modules), path.join(directory, modules));
   const hooks = "./packages/simulator/cli/typescript-hooks.mjs";
-  const both = JSON.parse(run("node", "--import", hooks, "--input-type=module", "-e", TOLD));
-  for (const [told, recorded] of both) {
-    expect(told).toEqual(recorded);
-    expect(told.description).toContain("; or Anglers cast.; or Weavers may win too.");
-  }
+  const [told, recorded] = JSON.parse(
+    run("node", "--import", hooks, "--input-type=module", "-e", TOLD),
+  );
+  expect(told).toEqual(recorded);
+  expect(told.description).toContain("; or Anglers cast.; or Weavers may win too.");
   const acts = features.map(({ act }) => act);
-  const [[shared], [played]] = both;
-  expect(shared.properties.kind.enum.slice(-2)).toEqual(acts);
-  const kinds = played.properties.action.oneOf.map(({ properties }: any) => properties.kind.const);
+  const kinds = told.properties.action.oneOf.map(
+    ({ properties }: { properties: { kind: { const: string } } }) => properties.kind.const,
+  );
   expect(kinds.filter((kind: string) => acts.includes(kind))).toEqual(acts);
 });

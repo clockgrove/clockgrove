@@ -13,7 +13,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const GUEST_RETRY_MS = 5 * 60 * 1000;
 
 /**
- * The longest a guest request may work under a keyed shared action's claim: the `shared_retry`
+ * The longest a guest request may work under a keyed shared action's claim: the `play_act`
  * window. The store enforces it: past it, the holder's bytes step and its check before observing
  * are refused, so the holder neither submits nor reads perceptions again.
  */

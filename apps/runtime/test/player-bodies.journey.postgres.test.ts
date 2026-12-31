@@ -111,10 +111,8 @@ it("gives each investigator their own abilities and explains a possible lift", a
     b = await join(),
     c = await join();
   const act = async (token: string, kind: string, args: object) =>
-    expect((await call("shared_commons", { token, kind, ...args })).value.outcome.status).toBe(
-      "committed",
-    );
-  const look = async (token: string) => (await call("shared_look", { token })).value;
+    expect((await call("action", { token, kind, ...args })).value.outcome.status).toBe("committed");
+  const look = async (token: string) => (await call("scene", { token })).value;
   expect((await look(a.token)).abilities).toMatchObject({ body: "visitor", strength: "ordinary" });
   await act(a.token, "game-start", { game: "case", startId: "reader" });
   const gameId = "game-1";
@@ -137,8 +135,7 @@ it("gives each investigator their own abilities and explains a possible lift", a
   expect((await look(c.token)).abilities).toMatchObject({ body: "porter", hands: 2 });
   const objectId = "beacon.chest";
   const lift = async (personId: string) =>
-    (await call("shared_commons", { token: a.token, kind: "lift", objectId, personId })).value
-      .outcome;
+    (await call("action", { token: a.token, kind: "lift", objectId, personId })).value.outcome;
   expect(await lift(b.personaId)).toMatchObject({ code: "cannot-help" });
   expect(await lift(c.personaId)).toMatchObject({ status: "committed" });
   await act(c.token, "accept", { help: "lift", objectId, personId: a.personaId });
@@ -149,15 +146,14 @@ it("gives each investigator their own abilities and explains a possible lift", a
     (await call("play_act", { token, action: { kind: "force", target: "north" } })).value.outcome;
   expect(await force(b.token)).toMatchObject({ fastening: "held" });
   expect(await force(a.token)).toMatchObject({ fastening: "forced" });
-  const go = async (token: string) =>
-    (await call("shared_go", { token, exit: "sill" })).value.outcome;
+  const go = async (token: string) => (await call("go", { token, exit: "sill" })).value.outcome;
   expect(await go(b.token)).toMatchObject({
     code: "out-of-reach",
     reason: expect.stringContaining("leg up"),
   });
   expect(await go(c.token)).toMatchObject({ status: "committed" });
   const take = async (token: string) =>
-    (await call("shared_carry", { token, act: "pickup", thingId: hammer })).value.outcome;
+    (await call("carry", { token, act: "pickup", thingId: hammer })).value.outcome;
   expect(await take(b.token)).toMatchObject({
     code: "too-much",
     reason: expect.stringContaining("different build"),

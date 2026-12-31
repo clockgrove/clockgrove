@@ -140,7 +140,7 @@ export async function nightTown(
     await ahead.run(begun + after - Date.now(), () => sweepNewsSignals(runtime, options));
     return posts.slice(before);
   };
-  const say = (token: string, text: string) => call("shared_say", { token, text });
+  const say = (token: string, text: string) => call("say", { token, text });
   const decided = () =>
     sql(
       `SELECT string_agg((decision ->> 'status') || ':' || (decision ->> 'reason'), ',' ORDER BY decided_at)

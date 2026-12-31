@@ -43,24 +43,22 @@ it("keeps each friend's view of the hall through darkness and undo", { timeout: 
     expect(answer.outcome, tool).toMatchObject({ status: "committed" });
   };
   // A can address B by voice. C arrives too late to have heard it.
-  await doAct(b, "shared_say", { text: "Here." });
+  await doAct(b, "say", { text: "Here." });
   const c = await join();
-  const look = () => run(c, "shared_look");
+  const look = () => run(c, "scene");
   const notebook = async () =>
-    (await run(c, "shared_notebook")).entries.map(({ text }: { text: string }) => text);
+    (await run(c, "play_notebook")).entries.map(({ text }: { text: string }) => text);
   const carry = (p: Player, act: string, toId?: string) =>
-    doAct(p, "shared_carry", { act, thingId: hammer, ...(toId && { toId }) });
+    doAct(p, "carry", { act, thingId: hammer, ...(toId && { toId }) });
   const flame = (kind: string) => doAct(a, "play_act", { action: { kind, target: hammer } });
-  const whisper = (text: string) => doAct(a, "shared_whisper", { personId: b.personaId, text });
+  const whisper = (text: string) => doAct(a, "whisper", { personId: b.personaId, text });
   const dark = await look();
   expect(dark.people).toEqual([]);
   await whisper("In darkness");
-  expect((await run(b, "shared_look")).speech).toMatchObject([
-    { text: "In darkness", private: true },
-  ]);
+  expect((await run(b, "scene")).speech).toMatchObject([{ text: "In darkness", private: true }]);
   await carry(a, "pickup");
   expect((await look()).perceived).toEqual([]);
-  const unseen = await run(c, "shared_carry", { act: "pickup", thingId: hammer });
+  const unseen = await run(c, "carry", { act: "pickup", thingId: hammer });
   expect(unseen.outcome.status).toBe("refused");
   expect(unseen.outcome.reason).not.toContain(name(a));
   await flame("light");
@@ -75,16 +73,16 @@ it("keeps each friend's view of the hall through darkness and undo", { timeout: 
   expect(JSON.stringify(first)).not.toContain("Just us");
   await carry(a, "pickup");
   const taken = `${name(a)} takes Hammer.`;
-  const refused = await run(c, "shared_carry", { act: "pickup", thingId: hammer });
+  const refused = await run(c, "carry", { act: "pickup", thingId: hammer });
   expect(refused.outcome).toMatchObject({
     status: "refused",
     reason: expect.stringContaining(taken),
   });
   expect((await look()).perceived).toEqual([taken]);
   await carry(a, "give", b.personaId);
-  await doAct(b, "shared_carry", {
+  await doAct(b, "carry", {
     act: "accept",
-    thingId: (await run(b, "shared_look")).gifts[0].id,
+    thingId: (await run(b, "scene")).gifts[0].id,
   });
   const history = (await run(b, "play_why", { thing: hammer })).entries;
   expect(history).toContainEqual(
@@ -93,9 +91,9 @@ it("keeps each friend's view of the hall through darkness and undo", { timeout: 
   expect(history).toContainEqual(expect.objectContaining({ text: "You accepted Hammer." }));
   expect(history).not.toContainEqual(expect.objectContaining({ text: "You gave away Hammer." }));
   await carry(b, "give", a.personaId);
-  await doAct(a, "shared_carry", {
+  await doAct(a, "carry", {
     act: "accept",
-    thingId: (await run(a, "shared_look")).gifts[0].id,
+    thingId: (await run(a, "scene")).gifts[0].id,
   });
   await doAct(a, "play_act", {
     action: { kind: "put", objectId: hammer, containerId: "beacon.chest" },
@@ -116,10 +114,10 @@ it("keeps each friend's view of the hall through darkness and undo", { timeout: 
   expect(before).toContain(taken);
   expect(before.join(" ")).not.toMatch(/Just us|In darkness/u);
   expect(await notebook()).toEqual(before);
-  await doAct(a, "shared_commons", { kind: "undo" });
+  await doAct(a, "action", { kind: "undo" });
   expect(await notebook()).not.toContain(put);
   await flame("extinguish");
-  await doAct(a, "shared_go", { exit: "north" });
+  await doAct(a, "go", { exit: "north" });
   expect((await look()).perceived).toEqual([
     `${name(a)} puts out Hammer. It is dark here now.`,
     "You hear heavy footsteps.",

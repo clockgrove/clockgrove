@@ -49,9 +49,9 @@ it("offers, answers and hands over only a still permitted gift", async ({ onTest
     expect(result.error, result.text).toBe(false);
     return result.value;
   };
-  const look = (p: Player) => run(p, "shared_look");
+  const look = (p: Player) => run(p, "scene");
   const carry = async (p: Player, act: string, thingId: string, toId?: string) =>
-    (await run(p, "shared_carry", { act, thingId, ...(toId && { toId }) })).outcome;
+    (await run(p, "carry", { act, thingId, ...(toId && { toId }) })).outcome;
   const ok = { status: "committed" };
   const offer = async (id: string) => {
     expect(await carry(a, "give", id, b.personaId)).toMatchObject(ok);
@@ -89,11 +89,11 @@ it("offers, answers and hands over only a still permitted gift", async ({ onTest
   expect(await carry(b, "accept", dropped)).toMatchObject(ended);
   for (const who of [a, b]) {
     const pending = await offer(chest);
-    expect((await run(who, "shared_go", { exit: "north" })).outcome).toMatchObject(ok);
+    expect((await run(who, "go", { exit: "north" })).outcome).toMatchObject(ok);
     expect((await look(who === a ? b : a)).perceived).toContain(
       `${giver}'s offer of Chest to ${receiver} ends.`,
     );
-    expect((await run(who, "shared_go", { exit: "south" })).outcome).toMatchObject(ok);
+    expect((await run(who, "go", { exit: "south" })).outcome).toMatchObject(ok);
     expect(await carry(b, "accept", pending)).toMatchObject(ended);
   }
   const empty = await offer(chest);

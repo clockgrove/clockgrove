@@ -13,15 +13,15 @@ import { guestScope } from "./guest-shared-world.js";
 import { growersModel, STILE, serving, wickerfold } from "./wickerfold-world.js";
 import { truthOf } from "./world-fixture.js";
 
-const commons = (args: object) => ["shared_commons", args] as const;
+const commons = (args: object) => ["action", args] as const;
 const water = (quantity: number) => commons({ kind: "plot-water", plotId: STILE, quantity });
 const offer = { give: "water", giveQuantity: 1, want: "water", wantQuantity: 1 };
 /** Bettany's own turn answers the offer: her act takes no time. */
 const trade = [
   commons({ kind: "trade-offer", to: "wick.bettany", ...offer }),
-  ["shared_talk", { personId: "wick.bettany", text: "Will you take my offer?" }],
+  ["talk", { personId: "wick.bettany", text: "Will you take my offer?" }],
 ] as const;
-const morning = ["shared_sleep", { until: "morning" }] as const;
+const morning = ["sleep", { until: "morning" }] as const;
 
 /**
  * Both worlds act, and live through each night, side by side, each on a server of its own: one
@@ -146,7 +146,7 @@ it("passes each night as a town passes it", { timeout: 300_000 }, async ({ onTes
           let { error, value } = await call(tool, { token, ...args });
           // A long night outlasts one answer, which says how to ask for the rest.
           while (value.outcome?.code === "world_catching_up")
-            ({ error, value } = await call("shared_retry", { token, retry: value.outcome.retry }));
+            ({ error, value } = await call("play_act", { token, retry: value.outcome.retry }));
           expect(value.outcome, JSON.stringify([tool, args, value])).toMatchObject({
             status: "committed",
           });

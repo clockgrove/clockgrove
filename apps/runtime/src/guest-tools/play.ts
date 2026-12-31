@@ -8,6 +8,7 @@ import { accepted } from "./accepted.js";
 import { lookActs } from "./look-acts.js";
 import { offeredWords, withoutSentenceMark } from "./offered-words.js";
 import { playedActs } from "./played-acts.js";
+
 import type { GuestToolContext } from "./registry.js";
 import { type Fields, list, message, text } from "./schema.js";
 import { defineSharedTool, type SharedPlay, SharedRefusal } from "./shared-play.js";
@@ -182,21 +183,6 @@ type ArgumentsOf<Name extends string> = Name extends keyof LivingInputs
 export const definePlayTool = <Name extends string>(
   spec: Spec<ArgumentsOf<Name>> & { name: Name },
 ) => defineSharedTool<ArgumentsOf<Name>>({ tell, ...spec });
-
-/** The tool that now does what an older one an act's description names did, unless it is an act. */
-const NOW: Readonly<Record<string, string>> = {
-  games: "play_games",
-  look: "play_look",
-  open: "play_why",
-  plot: "play_look",
-  who_left: "play_why",
-};
-export const inPlay = (description: string) =>
-  description.replaceAll(/`?shared_(\w+)`?/gu, (_, name: string) => {
-    const now = playedActs.has(name) ? name : NOW[name];
-    if (now === undefined) throw new Error(`No play tool does what shared_${name} does`);
-    return `\`${now}\``;
-  });
 
 export const refuse = (reason: string) =>
   new SharedRefusal({ ok: false, status: 422, error: "invalid_tool_input", reason });

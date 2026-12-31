@@ -126,7 +126,7 @@ export class LivingWorldClient {
 
   /** Raw MCP answer for any living tool, including shared tools without a typed method. */
   callTool(
-    name: `play_${string}` | `shared_${string}` | "news" | "gazette",
+    name: `play_${string}` | "news" | "gazette",
     args: Record<string, unknown>,
     report?: LivingReport,
     options?: TraceOptions,

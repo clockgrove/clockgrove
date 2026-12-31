@@ -31,7 +31,7 @@ definePlayTool({
       });
     }
     if (find !== undefined)
-      return sharedRun("shared_media_search")(shared, { token, words: find }, context);
+      return sharedRun("media_search")(shared, { token, words: find }, context);
     if (appealToken !== undefined) {
       const { ok: _ok, ...appeal } = await shared.required(
         "runtime",
@@ -41,10 +41,6 @@ definePlayTool({
       );
       return appeal;
     }
-    return sharedRun(args.uploadId === undefined ? "shared_media" : "shared_media_bring")(
-      shared,
-      args,
-      context,
-    );
+    return sharedRun(args.uploadId === undefined ? "media" : "media_bring")(shared, args, context);
   },
 });

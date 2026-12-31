@@ -17,11 +17,11 @@ it("screens a known player from examination by name and id", async ({ onTestFini
   });
   const { token, invitation } = (await call("play_start", { entry: "invited" })).value;
   const other = (await call("play_join", { invitation })).value;
-  const [known] = (await call("shared_look", { token })).value.people;
+  const [known] = (await call("scene", { token })).value.people;
   expect(known.id).toBe(other.personaId);
   expect(known.name).toBeTruthy();
   const examine = async (target: string) =>
-    (await call("shared_examine", { token, target })).value.outcome;
+    (await call("examine", { token, target })).value.outcome;
   expect((await examine(known.id)).examined.facts).toContainEqual({
     fact: "height",
     value: "tall",

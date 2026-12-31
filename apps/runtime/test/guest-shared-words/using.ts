@@ -7,7 +7,7 @@ export const words: FamilyWords = {
   says: {
     words: "Whack the glass with that hammer!",
     picks: act("use", strike),
-    confirm: { tool: "shared_use", fields: strike },
+    confirm: { tool: "use", fields: strike },
     records: [{ type: "visitor.use", payload: { targetId: "beacon.glass" } }],
   },
 };

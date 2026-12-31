@@ -210,7 +210,7 @@ it("tells who asked a resident only to those who heard, and a seated one's own m
   const run = async (name: string, args: object) => (await call(name, { ...args })).value;
   const ada = await run("play_start", {});
   const { token } = ada;
-  const gameId = (await run("shared_games", { token })).playing[0].id;
+  const gameId = (await run("play_games", { token })).playing[0].id;
   const why = async (
     token: string,
     text: string,
@@ -220,7 +220,7 @@ it("tells who asked a resident only to those who heard, and a seated one's own m
     expect(eventIds, JSON.stringify(items)).toBeDefined();
     return (await run("play_why", { token, eventIds })).events[0].why.explanation;
   };
-  const { items } = await run("shared_commons", { token, gameId, kind: "game-pass" });
+  const { items } = await run("action", { token, gameId, kind: "game-pass" });
   expect(await why(token, "Keeper drops Hammer.", items)).toBe("It was their choice.");
   expect(await run("play_why", { token, thing: hammer })).toMatchObject({
     by: { id: keeper, name: "Keeper", kind: "inhabitant" },

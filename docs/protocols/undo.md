@@ -11,7 +11,7 @@ The act is a `visitor.commons` command: `{ kind: "undo" }`, `{ kind: "undo-agree
 
 ## Saved points
 
-In a private world, use `shared_commons` or the same `visitor.commons` action with
+In a private world, use `play_undo` with `point: "save"` or the `visitor.commons` action with
 `kind: "undo-save"`. Each player has one point. Saving again asks first (`replace-saved-point`).
 Send `undo-replace` with that `undoId` to replace it, or leave it alone.
 

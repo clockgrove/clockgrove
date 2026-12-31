@@ -18,6 +18,7 @@ import {
 import { sha256Hex } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import { localWorldSource } from "../local/world-pack.js";
 import { guestScope, guestWorlds, poster } from "./guest-shared-world.js";
+import { playerRequest } from "./player-request.js";
 import { recordedFactory } from "./recorded-factory.js";
 import { wickerfold } from "./wickerfold-world.js";
 
@@ -115,7 +116,7 @@ it("keeps the account shut through play and opens it only to the players on surr
   await client.connect(new StreamableHTTPClientTransport(new URL(`${world.origin}/mcp`)));
   onTestFinished(() => client.close());
   const call = async (name: string, args: Record<string, unknown>) => {
-    const result = await client.callTool({ name, arguments: args });
+    const result = await client.callTool(playerRequest(name, args));
     const content = result.content as { text: string }[];
     return { result, content, value: JSON.parse(content[0]!.text) };
   };
@@ -127,13 +128,13 @@ it("keeps the account shut through play and opens it only to the players on surr
   }
   const a = await play("play_join");
   expect(
-    (await play("shared_talk", { token: a.token, personId, text: "The seed?" })).outcome.reply.text,
+    (await play("talk", { token: a.token, personId, text: "The seed?" })).outcome.reply.text,
   ).toBe(lie);
   const b = await play("play_join");
   const c = await play("play_join");
   const gameId = "game-1";
   const act = async (token: string, kind: string, extra: object = {}) => {
-    const result = await play("shared_commons", { token, kind, ...extra });
+    const result = await play("action", { token, kind, ...extra });
     expect(result.outcome.status).toBe("committed");
   };
   await act(a.token, "game-start", { game: "seed" });
@@ -164,7 +165,7 @@ it("keeps the account shut through play and opens it only to the players on surr
   });
   expect((await post("/v1/runtime/commands", body, a.token)).status).toBe(200);
   const whisperText = "Keep this between us.";
-  const whisper = await play("shared_whisper", {
+  const whisper = await play("whisper", {
     token: b.token,
     personId: c.personaId,
     text: whisperText,
@@ -172,25 +173,17 @@ it("keeps the account shut through play and opens it only to the players on surr
   expect(whisper.outcome.text).toContain(whisperText);
   const privateWords = "About the seed, old friend?";
   expect(
-    (await play("shared_talk", { token: b.token, personId, text: privateWords })).outcome.reply
-      .text,
+    (await play("talk", { token: b.token, personId, text: privateWords })).outcome.reply.text,
   ).toBe(lie);
   for (const { token } of [a, b, c]) {
-    for (const name of [
-      "shared_look",
-      "shared_wait",
-      "shared_games",
-      "shared_notebook",
-      "shared_media",
-      "shared_plot",
-    ])
+    for (const name of ["scene", "wait", "play_games", "play_notebook", "play_media", "plot"])
       await play(name, { token });
-    await play("shared_who_left", { token, target: "absent" });
-    await play("shared_open", { token, eventIds: ["absent"] });
-    await play("shared_commons", { token, kind: "game-join", gameId: "absent" });
+    await play("provenance", { token, target: "absent" });
+    await play("play_why", { token, eventIds: ["absent"] });
+    await play("action", { token, kind: "game-join", gameId: "absent" });
   }
   await act(a.token, "game-give-up", { gameId });
-  await play("shared_games", { token: c.token });
+  await play("play_games", { token: c.token });
   // The outsider's own notebook cannot stand in for a game they never played.
   const foreign = await sdk.readTurnMedia(
     async () => c.token,
@@ -201,7 +194,7 @@ it("keeps the account shut through play and opens it only to the players on surr
   expect(foreign.content).toEqual([]);
   expect(inputs).toHaveLength(0);
   for (const { token } of [a, b]) {
-    const answer = await call("shared_games", { token });
+    const answer = await call("play_games", { token });
     expect(answer.result.isError).not.toBe(true);
     expect(answer.result.structuredContent).toEqual(answer.value);
     expect(JSON.stringify(answer)).not.toContain(whisperText);

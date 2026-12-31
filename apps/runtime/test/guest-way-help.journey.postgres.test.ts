@@ -25,9 +25,9 @@ it("tells only the participants which way is held until letting go", async ({ on
   const ada = await join("Ada"),
     bo = await join("Bo"),
     cy = await join("Cy");
-  const look = async (token: string) => (await world.call("shared_look", { token })).value;
+  const look = async (token: string) => (await world.call("scene", { token })).value;
   const commons = async (token: string, kind: string, fields = {}) =>
-    (await world.call("shared_commons", { token, kind, ...fields })).value;
+    (await world.call("action", { token, kind, ...fields })).value;
   const request = { help: "steady", exit: "rope", personId: ada.personaId };
   expect(
     (await commons(ada.token, "steady", { exit: "rope", personId: bo.personaId })).outcome,
@@ -58,9 +58,10 @@ it("tells only the participants which way is held until letting go", async ({ on
   expect((await world.call("play_look", { token: ada.token })).value.look.wayHelp).toEqual([
     { ...request, actions, personId: bo.personaId, personName: "Bo", state: "ready" },
   ]);
-  expect(
-    (await world.call("shared_go", { token: ada.token, exit: "rope" })).value.outcome,
-  ).toMatchObject({ status: "committed", placeId: "beacon.gallery" });
+  expect((await world.call("go", { token: ada.token, exit: "rope" })).value.outcome).toMatchObject({
+    status: "committed",
+    placeId: "beacon.gallery",
+  });
   const after = await look(bo.token);
   expect(after.wayHelp).toEqual([{ ...request, actions, personName: "Ada", state: "helping" }]);
   expect(after.people ?? []).not.toContainEqual(expect.objectContaining({ id: ada.personaId }));

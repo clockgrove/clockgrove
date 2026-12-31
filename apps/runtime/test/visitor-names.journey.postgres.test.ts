@@ -36,7 +36,7 @@ it("keeps name readings in looks, exits and witnessed handling", async ({ onTest
   });
   const a = (await call("play_join")).value,
     b = (await call("play_join")).value;
-  const before = (await call("shared_look", { token: b.token })).value;
+  const before = (await call("scene", { token: b.token })).value;
   expect(before.place).toMatchObject({ proper: true });
   expect(before.exits).toContainEqual(expect.objectContaining({ article: "yon" }));
   expect(before.things).toEqual(
@@ -63,7 +63,7 @@ it("keeps name readings in looks, exits and witnessed handling", async ({ onTest
   expect((await call("play_act", { token: a.token, action: go })).value.outcome).toMatchObject({
     status: "committed",
   });
-  const after = (await call("shared_look", { token: b.token })).value;
+  const after = (await call("scene", { token: b.token })).value;
   // Its walk and its meals are told in words, by the name it was given.
   expect(after.perceived).toContain("The Watch stops.");
   expect(after.perceived).toContain("The Watch uses some of Larder.");

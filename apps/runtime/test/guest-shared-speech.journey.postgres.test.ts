@@ -30,8 +30,8 @@ it("lets guests in a shared world say, whisper and emote to each other within th
   const c = (await call("play_join")).value;
 
   const [{ value: hall }, { value: otherHall }, poll, stream, bystanderSpeech] = await Promise.all([
-    call("shared_look", { token: a.token }),
-    call("shared_look", { token: b.token }),
+    call("scene", { token: a.token }),
+    call("scene", { token: b.token }),
     open.listen("visitor.speech", { token: b.token }, "poll"),
     open.listen("visitor.speech", { token: b.token }, "push"),
     open.listen("visitor.speech", { token: c.token }, "poll"),
@@ -58,7 +58,7 @@ it("lets guests in a shared world say, whisper and emote to each other within th
   expect(hall.actions).not.toContainEqual({ kind: "go", exit: "east" });
   expect(otherHall.people).toContainEqual(visitor(a.personaId));
 
-  const said = await call("shared_say", { token: a.token, text: "Hello there." });
+  const said = await call("say", { token: a.token, text: "Hello there." });
   expect(said.value.outcome).toMatchObject({
     status: "committed",
     placeId: "beacon.hall",
@@ -68,7 +68,7 @@ it("lets guests in a shared world say, whisper and emote to each other within th
   expect(said.value.perceived).not.toContain(`${a.personaId} said: Hello there.`);
   const aloud = { kind: "say", speakerId: a.personaId, text: "Hello there." };
   const [heard] = await Promise.all([
-    call("shared_wait", { token: b.token }),
+    call("wait", { token: b.token }),
     poll(aloud, false),
     stream(aloud, false),
     bystanderSpeech(aloud, false),
@@ -82,12 +82,12 @@ it("lets guests in a shared world say, whisper and emote to each other within th
   ]);
   expect(JSON.stringify(heard.value.perceived)).not.toContain("Hello there.");
   // Read once: the next call reports only what happened since.
-  expect((await call("shared_wait", { token: b.token })).value).toMatchObject({
+  expect((await call("wait", { token: b.token })).value).toMatchObject({
     perceived: [],
     speech: [],
   });
 
-  const whisper = await call("shared_whisper", {
+  const whisper = await call("whisper", {
     token: a.token,
     personId: b.personaId,
     text: "Psst.",
@@ -98,8 +98,8 @@ it("lets guests in a shared world say, whisper and emote to each other within th
   const whispered = { ...line(a.personaId, "Psst.", "whisper"), private: true };
   const secret = { kind: "whisper", speakerId: a.personaId, text: "Psst.", private: true };
   const [recipient, bystander] = await Promise.all([
-    call("shared_wait", { token: b.token }),
-    call("shared_wait", { token: c.token }),
+    call("wait", { token: b.token }),
+    call("wait", { token: c.token }),
     poll(secret),
     stream(secret),
   ]);
@@ -110,12 +110,12 @@ it("lets guests in a shared world say, whisper and emote to each other within th
   expect(bystander.value.speech).toEqual([hello]);
   expect(JSON.stringify(bystander.value)).not.toContain("Psst.");
 
-  const emote = await call("shared_emote", { token: a.token, text: "waves" });
+  const emote = await call("emote", { token: a.token, text: "waves" });
   expect(emote.value.outcome).toMatchObject({ status: "committed", text: "You emoted: waves" });
   const seen = line(a.personaId, "waves", "emote");
   const [looked, waited] = await Promise.all([
-    call("shared_look", { token: b.token }),
-    call("shared_wait", { token: c.token }),
+    call("scene", { token: b.token }),
+    call("wait", { token: c.token }),
     // The bystander's next event must skip the whisper.
     bystanderSpeech({ kind: "emote", speakerId: a.personaId, text: "waves" }, false),
   ]);
@@ -124,9 +124,9 @@ it("lets guests in a shared world say, whisper and emote to each other within th
 
   const checkLimits = async () => {
     // The runtime's own limits and ids: 512 characters of speech, people only by a listed id.
-    const long = await call("shared_say", { token: a.token, text: "x".repeat(513) });
+    const long = await call("say", { token: a.token, text: "x".repeat(513) });
     expect(long.value.outcome.status).toBe("refused");
-    const stranger = await call("shared_whisper", {
+    const stranger = await call("whisper", {
       token: a.token,
       personId: "persona-nobody",
       text: "Hi.",
@@ -135,13 +135,13 @@ it("lets guests in a shared world say, whisper and emote to each other within th
   };
   // A token acts only as its own guest; another string is no one.
   const [forged] = await Promise.all([
-    call("shared_say", { token: `${b.token}x`, text: "As someone." }),
+    call("say", { token: `${b.token}x`, text: "As someone." }),
     checkLimits(),
-    call("shared_say", { token: b.token, text: "From B." }),
+    call("say", { token: b.token, text: "From B." }),
   ]);
   expect(forged.error).toBe(true);
   const [fromB] = await Promise.all([
-    call("shared_wait", { token: a.token }),
+    call("wait", { token: a.token }),
     bystanderSpeech({ kind: "say", speakerId: b.personaId, text: "From B." }),
   ]);
   expect(fromB.value.speech).toEqual([line(b.personaId, "From B.")]);
@@ -204,7 +204,7 @@ it("lets guests in a shared world say, whisper and emote to each other within th
       signed.listen("visitor.speech", scope, "push"),
     ]);
     expect(pollResponse).toMatchObject({ result: { nextPollMs: 1000 } });
-    await call("shared_say", { token: b.token, text: "Welcome." });
+    await call("say", { token: b.token, text: "Welcome." });
     const greeting = { kind: "say", speakerId: b.personaId, text: "Welcome." };
     await Promise.all([memberPoll(greeting), memberStream(greeting)]);
   } finally {

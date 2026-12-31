@@ -47,7 +47,7 @@ it("renews a kept world only for its players’ activity", async () => {
       upload: btoa("boat"),
       agree: notice.version,
     });
-    const { thingId } = (await tool("shared_bring", { token, item: upload.item })).outcome;
+    const { thingId } = (await tool("bring", { token, item: upload.item })).outcome;
     expect(thingId).toBeTypeOf("string");
     await age();
     expect(await activity()).toBe("0");

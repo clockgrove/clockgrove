@@ -140,9 +140,9 @@ it("keeps one agreement for each member and world beside the world, and decides 
   expect((await signal(adaId, "old"))[1]).toBe("stale");
 
   // Ada plays on. Her zone and handle are in her own agreement and nowhere else.
-  await call("shared_say", { token: ada, text: "Good night." });
+  await call("say", { token: ada, text: "Good night." });
   const others = [];
-  for (const tool of ["news", "shared_wait", "shared_look", "shared_plot"])
+  for (const tool of ["news", "wait", "scene", "plot"])
     others.push((await call(tool, { token: bo })).text);
   expect(JSON.parse(others[0]!)).toEqual({ ...none, used: 0, offered });
   expect(others.join()).toContain("Good night.");

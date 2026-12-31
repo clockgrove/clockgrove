@@ -1,6 +1,6 @@
 # Living refusals
 
-For living `play_*` and `shared_*` calls, check the tool error's `error` and, even on success,
+For living `play_*` calls, check the tool error's `error` and, even on success,
 the act's `outcome.status` and `outcome.code`. Check each sequence step for a nested `outcome.refusal.error` too. A [visitor command](../runtime-world-commands.md)
 can return `refusal.code`. Keep the exact code and the world's `reason`, including when
 the client marks an unfamiliar code with `unknownCode: true`.

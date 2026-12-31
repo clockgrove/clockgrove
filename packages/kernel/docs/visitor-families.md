@@ -14,7 +14,7 @@ merge side by side.
 | `apps/runtime/src/guest-tools/families/<id>.ts` | What guest tools show, say and ask, if anything |
 | `apps/runtime/src/visitor-looks/families/<id>.ts` | What it adds to a look, if anything |
 | `apps/runtime/test/guest-shared-words/<id>.ts` | Its words' case |
-| `apps/runtime/test/goldens/guest-mcp-surface/tools/<tool>/<id>.json` | Its recorded acts, if any, in `shared_commons` and in `play_act` |
+| `apps/runtime/test/goldens/guest-mcp-surface/tools/<tool>/<id>.json` | Its recorded acts, if any, in `play_act` and in `play_act` |
 
 The application's `act.ts` is one act's locked state and its answers. The kernel's
 `things.ts` finds things by name, `knowledge.ts` holds what a visitor knows, `scene.ts` reads out

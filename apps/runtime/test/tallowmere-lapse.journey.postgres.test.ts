@@ -79,11 +79,11 @@ it("frees a Tallowmere lot whose room nobody tended, and strands no one in it", 
       const b = (await call("play_join")).value;
       const go = async (token: string, ...exits: string[]) => {
         let value: any;
-        for (const exit of exits) value = (await call("shared_go", { token, exit })).value;
+        for (const exit of exits) value = (await call("go", { token, exit })).value;
         return value;
       };
       const commons = async (token: string, kind: string, args = {}) =>
-        (await call("shared_commons", { token, kind, ...args })).value.outcome;
+        (await call("action", { token, kind, ...args })).value.outcome;
       const room = { exit: "door", returnExit: "back", name: "Loom Room", description: "Reeds." };
 
       await go(a.token, "yard", "east plot");
@@ -91,7 +91,7 @@ it("frees a Tallowmere lot whose room nobody tended, and strands no one in it", 
       expect(await commons(a.token, "build", room)).toMatchObject({ status: "committed" });
       await go(a.token, "door", "back");
       await go(b.token, "yard", "east plot", "door");
-      const claims = async () => (await call("shared_look", { token: a.token })).value.claims;
+      const claims = async () => (await call("scene", { token: a.token })).value.claims;
       const built = Number((await claims())[0].lapsesAt) - 30 * TICK;
       // A keeps the plot two ticks on and never goes back to the room.
       await advance(built + 2 * TICK);
@@ -116,7 +116,7 @@ it("frees a Tallowmere lot whose room nobody tended, and strands no one in it", 
       });
 
       await advance(built + 30 * TICK);
-      const left = (await call("shared_look", { token: b.token })).value;
+      const left = (await call("scene", { token: b.token })).value;
       expect(left.perceived).toContain("Nobody tended this place, and the claim on it has lapsed.");
       expect(left.exits).toMatchObject([{ id: "out", to: "tallowmere.square" }]);
       expect((await go(b.token, "out", "yard", "west plot")).look.place.id).toBe(

@@ -79,7 +79,7 @@ it("explains only my points and what I perceived, through undo", async ({ onTest
   const gameId = initial.id;
   const zero = { name: "Finds", yours: 0, shared: 0, maximum: 8, rank: "Visitor", changes: [] };
   expect(initial.score).toEqual(zero);
-  await ask("shared_examine", { token, target: "beacon.desk" });
+  await ask("examine", { token, target: "beacon.desk" });
   const history = async (by: string) =>
     (await ask("play_why", { token: by, thing: "beacon.desk" })).entries;
   expect(await history(token)).toContainEqual(
@@ -87,7 +87,7 @@ it("explains only my points and what I perceived, through undo", async ({ onTest
   );
   expect(JSON.stringify(await history(other))).not.toContain("You look closely");
   const thing = "beacon.hammer";
-  await ask("shared_carry", { token, act: "pickup", thingId: thing });
+  await ask("carry", { token, act: "pickup", thingId: thing });
   expect((await ask("play_why", { token, thing })).entries).toContainEqual(
     expect.objectContaining({ text: expect.stringMatching(/^You picked up /u) }),
   );

@@ -15,18 +15,18 @@ import { HAWTHORN, HOUR, STILE, serving, wickerfold } from "./wickerfold-world.j
 import { truthOf } from "./world-fixture.js";
 
 type Args = Record<string, unknown>;
-const commons = (kind: string, args: Args = {}) => ["shared_commons", { kind, ...args }] as const;
+const commons = (kind: string, args: Args = {}) => ["action", { kind, ...args }] as const;
 const offer = (to: string, giveQuantity: number) =>
   commons("trade-offer", { to, give: "food", giveQuantity, want: "water", wantQuantity: 1 });
 /** What A (0) and B (1) do, in order; a number alone moves the clock on to that hour. */
 const ACTS: readonly (number | readonly [0 | 1, string, Args] | readonly [0 | 1, string])[] = [
-  [0, "shared_look"],
-  [0, "shared_say", { text: "Is this bed free?" }],
-  [1, "shared_whisper", { personId: "A", text: "Take it." }],
-  [1, "shared_emote", { text: "points at the Stile bed" }],
-  [0, "shared_go", { exit: "north" }],
-  [0, "shared_attempt", { text: "Whistle for rain." }],
-  [0, "shared_play", { target: "wick.well" }],
+  [0, "scene"],
+  [0, "say", { text: "Is this bed free?" }],
+  [1, "whisper", { personId: "A", text: "Take it." }],
+  [1, "emote", { text: "points at the Stile bed" }],
+  [0, "go", { exit: "north" }],
+  [0, "attempt", { text: "Whistle for rain." }],
+  [0, "play", { target: "wick.well" }],
   [0, ...commons("plot-claim", { plotId: STILE })],
   [1, ...commons("plot-claim", { plotId: STILE })],
   [1, ...commons("plot-claim", { plotId: HAWTHORN })],
@@ -49,13 +49,13 @@ const ACTS: readonly (number | readonly [0 | 1, string, Args] | readonly [0 | 1,
   [1, ...commons("plot-plant", { plotId: STILE })],
   [0, ...commons("plot-clear", { plotId: STILE })],
   [0, ...commons("plot-plant", { plotId: STILE })],
-  [0, "shared_plot"],
-  [1, "shared_wait"],
+  [0, "plot"],
+  [1, "wait"],
   [1, "play_leave"],
-  [1, "shared_say", { text: "Goodbye." }],
-  [0, "shared_look"],
+  [1, "say", { text: "Goodbye." }],
+  [0, "scene"],
   30,
-  [0, "shared_plot"],
+  [0, "plot"],
 ];
 
 it("gives the same acts the same outcome in a shared and a private Wickerfold", async ({
@@ -111,7 +111,7 @@ it("gives the same acts the same outcome in a shared and a private Wickerfold", 
           }
           const [who, tool, args = {}] = act;
           const plot = JSON.stringify(args).includes("OFFER")
-            ? (await call("shared_plot", { token: tokens[0] })).value
+            ? (await call("plot", { token: tokens[0] })).value
             : undefined;
           const named = JSON.stringify(args)
             .replace('"A"', JSON.stringify(people[0]))
@@ -146,9 +146,7 @@ it("gives the same acts the same outcome in a shared and a private Wickerfold", 
       // Not alike because nothing happened: most of the acts were done.
       expect(shared.answers.filter((line) => line.includes('"committed"'))).toHaveLength(17);
       // Words that fit no act are refused, in either world.
-      expect(shared.answers.find((line) => line.startsWith("shared_attempt"))).toContain(
-        '"no-effect"',
-      );
+      expect(shared.answers.find((line) => line.startsWith("attempt"))).toContain('"no-effect"');
     });
   });
 }, 900_000);

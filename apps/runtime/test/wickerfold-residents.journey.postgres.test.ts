@@ -64,9 +64,9 @@ it("answers a visitor to Wickerfold: growers who tended their plots unasked help
       };
       const { token, personaId } = (await call("play_join")).value;
       const commons = async (args: Record<string, unknown>) =>
-        (await call("shared_commons", { token, ...args })).value.outcome;
+        (await call("action", { token, ...args })).value.outcome;
       const read = async (args: Record<string, unknown> = {}) =>
-        (await call("shared_plot", { token, ...args })).value;
+        (await call("plot", { token, ...args })).value;
       const done = {
         status: "committed",
         changeNumber: expect.any(String),
@@ -91,8 +91,7 @@ it("answers a visitor to Wickerfold: growers who tended their plots unasked help
         code: "unwilling",
         reason: "They will help you only to water.",
       });
-      const say = async (text: string) =>
-        (await call("shared_attempt", { token, text })).value.outcome;
+      const say = async (text: string) => (await call("attempt", { token, text })).value.outcome;
       expect(await say(PICK)).toMatchObject({
         status: "refused",
         code: "no-effect",

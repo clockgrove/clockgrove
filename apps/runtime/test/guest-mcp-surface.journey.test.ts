@@ -1,8 +1,8 @@
 // test-tier: 0
 // test-seconds: 0.5
 // test-claim: A guest's MCP client is told the instructions, tools, schemas, descriptions and
-//   events main told it, byte for byte and in the same order, on both protocol versions, and every
-//   act the shared tools send has a length
+//   events in the golden, byte for byte and in the same order, on both protocol versions, and every
+//   act the guest tools send has a length
 
 import { visitorActKind } from "@clockgrove/application";
 import { TENDING_USES, VISITOR_ACT_KINDS } from "@clockgrove/kernel";
@@ -11,6 +11,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
 import { expect, it } from "vitest";
 import { handleGuestMcpRequest } from "../src/guest-mcp.js";
+import { guestFamilies } from "../src/guest-tools/listed-families.js";
 import { sharedFeatures } from "../src/guest-tools/shared-features.js";
 import { retryableCommands } from "../src/guest-tools/shared-play.js";
 import { guestSurfaceGolden } from "./guest-surface-golden.js";
@@ -109,11 +110,11 @@ async function surface(
 it("tells a guest the same instructions, tools, schemas and events in the same order", async () => {
   const golden = await guestSurfaceGolden();
   const seen = { current: await surface("2026-07-28"), legacy: await surface("2025-11-25") };
-  // Byte for byte, key order included: the golden is what main served.
+  // Byte for byte, key order included.
   expect(JSON.stringify(seen)).toBe(JSON.stringify(golden));
 });
 
-it("lets shared_retry resend exactly the commands the shared tools declare", () => {
+it("lets play_act retry exactly the declared visitor commands", () => {
   expect([...retryableCommands].sort()).toEqual([
     "visitor.ask",
     "visitor.bar",
@@ -151,15 +152,30 @@ it("lets shared_retry resend exactly the commands the shared tools declare", () 
   ]);
 });
 
-it("gives every act the shared tools send a length where time moves with play", async () => {
-  const { tools } = (await surface("2026-07-28"))["tools/list"] as {
-    tools: { name: string; inputSchema: { properties: Record<string, { enum?: string[] }> } }[];
+const commonsKinds = guestFamilies.flatMap(({ commons }) => Object.keys(commons?.actions ?? {}));
+
+function playAct(raw: Record<string, unknown>) {
+  type Action = {
+    properties: { kind: { const: string }; act?: { enum: string[] }; help?: unknown };
   };
-  const choices = (tool: string, field: string) =>
-    tools.find(({ name }) => name === tool)!.inputSchema.properties[field]!.enum!;
+  const { tools } = raw["tools/list"] as {
+    tools: {
+      name: string;
+      description: string;
+      inputSchema: { properties: { action: { oneOf: Action[] } } };
+    }[];
+  };
+  const play = tools.find(({ name }) => name === "play_act")!;
+  return { description: play.description, actions: play.inputSchema.properties.action.oneOf };
+}
+
+it("gives every act the guest tools send a length where time moves with play", async () => {
+  const { actions } = playAct(await surface("2026-07-28"));
+  const choices = (kind: string) =>
+    actions.find(({ properties }) => properties.kind.const === kind)!.properties.act!.enum;
   const payloads: Record<string, unknown[]> = {
-    "visitor.commons": choices("shared_commons", "kind").map((kind) => ({ action: { kind } })),
-    "visitor.mobility": [...choices("shared_carry", "act"), "placeInContainer"].map((kind) => ({
+    "visitor.commons": commonsKinds.map((kind) => ({ action: { kind } })),
+    "visitor.mobility": [...choices("carry"), "placeInContainer"].map((kind) => ({
       action: { kind },
     })),
     "visitor.sense": [
@@ -170,7 +186,7 @@ it("gives every act the shared tools send a length where time moves with play", 
     "visitor.use": ["strike", "open", "pry", "consume", ...TENDING_USES, "pack-use"].map((use) => ({
       use,
     })),
-    "visitor.ask": choices("shared_ask", "act").map((kind) => ({ action: { kind } })),
+    "visitor.ask": choices("ask").map((kind) => ({ action: { kind } })),
   };
   // A wait's length is what its player asks for, and a try's is that of the act it carries.
   const own = (type: string) => type !== "visitor.wait" && type !== "visitor.try";
@@ -179,7 +195,7 @@ it("gives every act the shared tools send a length where time moves with play", 
       expect(VISITOR_ACT_KINDS).toContain(visitorActKind(type, payload));
 });
 
-it("lists only this world's shared acts on both play tools", async () => {
+it("lists only this world's shared acts on play_act", async () => {
   const bridge = { id: "crew.bridge", name: "Bridge", description: "Stations.", exits: [] };
   const crew = {
     settings: [
@@ -231,90 +247,37 @@ it("lists only this world's shared acts on both play tools", async () => {
       ...(commons && { commons }),
     });
     const raw = await surface("2026-07-28", sharedFeatures(policy, null, false, false));
-    const { tools } = raw["tools/list"] as {
-      tools: {
-        name: string;
-        description: string;
-        inputSchema: {
-          properties: Record<
-            string,
-            {
-              enum?: string[];
-              oneOf?: { properties: { kind: { const: string }; help?: unknown } }[];
-            }
-          >;
-        };
-      }[];
-    };
-    const shared = tools.find(({ name }) => name === "shared_commons");
-    expect(shared?.inputSchema.properties.kind?.enum ?? []).toEqual(expected);
-    const play = tools.find(({ name }) => name === "play_act")!;
-    const kinds = play.inputSchema.properties.action!.oneOf!.map(
-      ({ properties }) => properties.kind.const,
-    );
+    const { description, actions } = playAct(raw);
+    const kinds = actions.map(({ properties }) => properties.kind.const);
+    const all = [
+      ...commonsKinds.map((kind) => (kind === "play" ? "play-piece" : kind)),
+      "game-account",
+      "game-writing",
+      "amount-clash",
+    ];
+    expect(kinds.filter((kind) => all.includes(kind))).toEqual(expected);
     if (way) {
       const help =
         "high" in way
           ? { type: "string", const: "leg-up" }
           : { type: "string", enum: ["steady", "hold-open"] };
-      expect(shared?.inputSchema.properties.help).toEqual(help);
-      for (const { properties } of play.inputSchema.properties.action!.oneOf!) {
+      for (const { properties } of actions) {
         if (["accept", "decline"].includes(properties.kind.const))
           expect(properties.help).toEqual(help);
       }
     }
-    const all = [
-      "claim",
-      "keep",
-      "release",
-      "build",
-      "describe",
-      "share",
-      "access",
-      "make",
-      "name",
-      "propose",
-      "vote",
-      "plot-claim",
-      "stall-buy",
-      "trade-accept",
-      "game-start",
-      "game-account",
-      "game-writing",
-      "amount-clash",
-      "lift",
-      "leg-up",
-      "steady",
-      "hold-open",
-      "accept",
-      "decline",
-      "let-go",
-      "hold-for",
-      "ask-hold",
-      "teach",
-      "own-claim",
-      "encounter",
-      "lay",
-      "pour",
-      "amount-divide",
-    ];
-    expect(kinds.filter((kind) => all.includes(kind))).toEqual(expected);
-    for (const tool of [shared, play]) {
-      if (!tool) continue;
-      expect(tool.description).not.toMatch(/town|market|recipe|stall|harvest/iu);
-      if (commons === crew) {
-        expect(tool.description).toContain("propose, vote");
-        expect(tool.description).not.toMatch(/claim|build/iu);
-        expect(Object.keys(shared!.inputSchema.properties)).toEqual([
-          "token",
-          "kind",
-          "settingId",
-          "optionId",
-          "proposalId",
-          "choice",
-          "ticket",
-        ]);
-      }
+    expect(description).not.toMatch(/town|market|recipe|stall|harvest/iu);
+    if (commons === crew) {
+      expect(description).toContain("propose, vote");
+      expect(description).not.toMatch(/claim|build/iu);
+      expect(
+        actions
+          .filter(({ properties }) => ["propose", "vote"].includes(properties.kind.const))
+          .map(({ properties }) => Object.keys(properties)),
+      ).toEqual([
+        ["kind", "settingId", "optionId"],
+        ["kind", "proposalId", "choice"],
+      ]);
     }
   }
 });

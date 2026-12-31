@@ -98,7 +98,7 @@ export interface GuestCommonsAction {
   readonly played?: { readonly kind: string; readonly description: string };
 }
 
-/** A family's part of the `shared_commons` tool; the families' parts go by `order`. */
+/** A family's part of the `play_act` tool; the families' parts go by `order`. */
 export interface GuestCommons extends Ordered {
   /** Its acts, in the order clients see them. */
   readonly actions: Readonly<Record<string, GuestCommonsAction>>;
@@ -156,7 +156,7 @@ export interface GuestPlay {
   readonly refusalOf: (error: unknown) => Fields | undefined;
 }
 
-/** What `shared_talk` answers; one family gives it. */
+/** What `talk` answers; one family gives it. */
 export interface GuestTalk {
   /** The refusal of a resident the current look does not list. */
   readonly unlisted: string;

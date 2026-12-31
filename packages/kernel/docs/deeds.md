@@ -193,7 +193,7 @@ Omitted questions refer to the kind of deed without naming anyone.
 
 A visitor can ask a visible resident here to keep quiet about the visitor's own
 persona. Use `visitor.ask` with `characterId` and `action: {kind: "quiet"}`, or
-`shared_ask` with `act: "quiet"`. The resident must learn and use relationships
+`play_act.action.kind: "ask"` with `act: "quiet"`. The resident must learn and use relationships
 in a world with tell or warn enabled.
 
 The decision uses the most recent deeds attributed to that persona, up to the

@@ -80,5 +80,5 @@ For a clash, each side sees the rule and its own matching operands, even if it w
 clash it sees its own targets. Each of these cites the closing as its cause. An opening or a reminder is an entry of category `turn` in the
 account of whoever owes orders, marked private and told even while they are stepped out, and [news](../../../docs/protocols/world-news.md) of kind `turn`.
 
-An account entry clips a long result. The game's view (`shared_games`) tells `chosen` and `lastRound` whole,
+An account entry clips a long result. The game's view (`play_games`) tells `chosen` and `lastRound` whole,
 also once the game has ended.

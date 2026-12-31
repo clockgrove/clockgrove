@@ -2,7 +2,7 @@ import { text } from "./schema.js";
 import { after, defineSharedTool } from "./shared-play.js";
 
 defineSharedTool({
-  name: "shared_say",
+  name: "say",
   commands: ["visitor.say"],
   keyed: true,
   description: `Say something aloud to everyone here.${after}`,

@@ -35,7 +35,7 @@ it("moves a guest between shared places only as itself, telling those it leaves 
       };
     }),
   );
-  const gone = await call("shared_go", { token: a.token, exit: "north" });
+  const gone = await call("go", { token: a.token, exit: "north" });
   expect(gone.value).toMatchObject({
     outcome: {
       status: "committed",
@@ -88,19 +88,19 @@ it("moves a guest between shared places only as itself, telling those it leaves 
     }
   };
   const [afterDeparture] = await Promise.all([
-    call("shared_look", { token: b.token }),
+    call("scene", { token: b.token }),
     checkStaleSuggestions(),
   ]);
   expect(afterDeparture.value.people).toEqual([visitor(c.personaId)]);
   for (const word of hidden) expect(JSON.stringify(afterDeparture.value)).not.toContain(word);
   // Up to the room the hall cannot see, and back down, before returning to the hall.
-  expect((await call("shared_go", { token: a.token, exit: "up" })).value.outcome).toMatchObject({
+  expect((await call("go", { token: a.token, exit: "up" })).value.outcome).toMatchObject({
     status: "committed",
     placeId: "beacon.tower",
     text: "You arrive in Lantern room.",
   });
-  await call("shared_go", { token: a.token, exit: "down" });
-  await call("shared_go", { token: a.token, exit: "south" });
+  await call("go", { token: a.token, exit: "down" });
+  await call("go", { token: a.token, exit: "south" });
   // A guest's token submits only its own visitor commands: a world command naming another
   // guest as its actor is refused before it reaches the journal.
   const post = poster(world.origin);
@@ -141,7 +141,7 @@ it("moves a guest between shared places only as itself, telling those it leaves 
     expect(spoofed.status).toBe(403);
   };
   const [caughtUp] = await Promise.all([
-    call("shared_wait", { token: c.token }),
+    call("wait", { token: c.token }),
     checkSpoof(),
     ...resume.map((check) => check()),
   ]);

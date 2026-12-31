@@ -126,7 +126,7 @@ declare module "../family.js" {
     readonly over: string;
   }
   interface LookReads {
-    /** The world's games as this visitor may read them (`shared_games`). */
+    /** The world's games as this visitor may read them (`play_games`). */
     visitorGames(): ReturnType<typeof withGameKnowledge>;
     /** Help with a game this visitor plays: the one named, else the first that has any to give. */
     visitorHint(

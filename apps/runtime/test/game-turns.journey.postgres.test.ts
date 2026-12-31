@@ -58,7 +58,7 @@ it("closes an unattended round at its deadline and earns its length once", async
   const now = () =>
     sql(`SELECT simulation_time FROM clockgrove.partition_states WHERE world_id='${worldId}'`);
   const before = BigInt(await now());
-  const turn = async () => (await call("shared_games", { token })).value.playing[0].turn;
+  const turn = async () => (await call("play_games", { token })).value.playing[0].turn;
   const opened = await turn();
   expect(opened).toMatchObject({ id: "orders", deadline: expect.any(String) });
   expect((await call("play_leave", { token, stepOut: true })).value.outcome.status).toBe(

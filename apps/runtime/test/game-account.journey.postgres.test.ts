@@ -48,11 +48,11 @@ it("checks one supported account for everyone still playing", async ({ onTestFin
   const join = async () => (await call("play_join")).value as { token: string; personaId: string };
   const first = await join();
   const second = await join();
-  const gamesOf = async () => (await call("shared_games", { token: first.token })).value;
+  const gamesOf = async () => (await call("play_games", { token: first.token })).value;
   expect((await gamesOf()).playing[0].question).toEqual(
     question.map(({ event: _event, ...claim }) => claim),
   );
-  await call("shared_go", { token: second.token, exit: "north" });
+  await call("go", { token: second.token, exit: "north" });
   const scope = await guestScope(world.origin, first.token);
   const confirm = async (
     { token }: typeof first,
@@ -96,7 +96,7 @@ it("checks one supported account for everyone still playing", async ({ onTestFin
   const who = first.personaId;
   const where = "beacon.gallery";
   const notes = async (token: string) =>
-    (await call("shared_notebook", { token })).value.entries.map(
+    (await call("play_notebook", { token })).value.entries.map(
       (e: { eventId: string }) => e.eventId,
     );
   // A notebook signs its ids. Only the first player saw the first arrival, and both saw the walk.
@@ -106,7 +106,7 @@ it("checks one supported account for everyone still playing", async ({ onTestFin
   const [arrivalNote, ...others] = seen.filter((id: string) => !late.includes(id));
   expect(others).toEqual([]);
   // The exact answers and real event ids, but only the other player saw that arrival.
-  await call("shared_commons", { token: second.token, kind: "game-start", game: "solo" });
+  await call("action", { token: second.token, kind: "game-start", game: "solo" });
   expect(await confirm(second, who, where, arrival!, walk!, "game-2")).toEqual({
     ...no,
     gameId: "game-2",

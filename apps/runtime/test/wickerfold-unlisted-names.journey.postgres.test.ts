@@ -89,12 +89,12 @@ it("never names an id to Wickerfold guests trading things the visitor policy doe
         text: "Done.",
       };
       const commons = async (token: string, args: Record<string, unknown>) =>
-        (await call("shared_commons", { token, ...args })).value.outcome;
+        (await call("action", { token, ...args })).value.outcome;
       const advance = advanceWickerfold(world);
       // Everything a guest reads: its plot, offers and report, every name and line checked.
       const reads: unknown[] = [];
       const read = async (token: string) => {
-        const value = (await call("shared_plot", { token })).value;
+        const value = (await call("plot", { token })).value;
         reads.push(value);
         return value as {
           plot: { water: number; food: number };

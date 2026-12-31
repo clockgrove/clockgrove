@@ -173,7 +173,7 @@ it("records no yes or no for arguments their tool doesn't take, as guest or memb
     for (const agree of [false, null, "", "A".repeat(64), 1]) {
       expect((await post(call(upload, { ...ARGUMENTS, agree }), 16_384)).asked).toEqual([]);
       for (const [name, args] of [
-        ["shared_media_send", { token: "guest", kind: "photo", agree }],
+        ["play_media_send", { token: "guest", kind: "photo", agree }],
         ["media_send", { scope, kind: "photo", agree }],
       ] as const) {
         const asked: string[] = [];

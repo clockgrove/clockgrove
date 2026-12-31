@@ -52,7 +52,7 @@ it("lets a guest with no account join an opted-in world's shared space, hear arr
   expect(a.speech).toEqual([]);
   // Joining again with its token resumes the same guest: no second visitor, no second cap place,
   // and what it perceived since its last call is reported, not dropped.
-  await call("shared_say", { token: c.token, text: "Before the resume." });
+  await call("say", { token: c.token, text: "Before the resume." });
   const resumed = (await call("play_join", { token: a.token })).value;
   expect(resumed).toMatchObject({ token: a.token, personaId: a.personaId });
   expect(resumed.speech).toEqual([line(c.personaId, "Before the resume.")]);

@@ -51,12 +51,12 @@ it("makes a guest's sound heard as far as it carries, and nothing more", {
   const { call, world } = running;
   const join = async () => (await call("play_join")).value;
   const [maker, near, next, far] = [await join(), await join(), await join(), await join()];
-  const go = (token: string, exit: string) => call("shared_go", { token, exit });
+  const go = (token: string, exit: string) => call("go", { token, exit });
   await go(next.token, "north");
   await go(far.token, "north");
   await go(far.token, "up");
   const heard = async ({ token }: { token: string }) =>
-    (await call("shared_wait", { token })).value.items
+    (await call("wait", { token })).value.items
       .filter(({ category }: { category: string }) => category === "sound")
       .map(({ category: _category, eventIds: _ids, ...item }: Record<string, unknown>) => item);
   const { events, replays } = journalOf(running);
@@ -96,7 +96,7 @@ it("makes a guest's sound heard as far as it carries, and nothing more", {
   };
   for (const { words, told, doing, at, gallery = true, tower = false } of cases) {
     const count = (await events()).length;
-    const { outcome } = (await call("shared_attempt", { token: maker.token, text: words })).value;
+    const { outcome } = (await call("attempt", { token: maker.token, text: words })).value;
     expect(outcome, words).toMatchObject({ status: "committed", text: `You ${told}.` });
     expect((await events()).slice(count).map(({ type }) => type)).toEqual(
       words === KEEPER ? ["visitor.sound", "exchange.opened"] : ["visitor.sound"],
@@ -166,7 +166,7 @@ it("makes a guest's sound heard as far as it carries, and nothing more", {
   await go(maker.token, "north");
   await go(maker.token, "up");
   await heard(far);
-  await call("shared_attempt", { token: maker.token, text: HUM });
+  await call("attempt", { token: maker.token, text: HUM });
   expect(await heard(far)).toEqual([{ text: "You hear someone humming here." }]);
 
   await replays();
@@ -204,14 +204,14 @@ it("is answered by the resident it is made at, who is told a sound and not the p
       const singer = (await call("play_join")).value;
       const other = (await call("play_join")).value;
       const bettany = { id: "wick.bettany", name: "Bettany Crake", proper: true };
-      const sung = (await call("shared_attempt", { token: singer.token, text: WORDS })).value;
+      const sung = (await call("attempt", { token: singer.token, text: WORDS })).value;
       expect(sung.outcome).toMatchObject({
         status: "committed",
         ruling: { act: { kind: "sing", at: bettany.id } },
         text: "You sing aloud toward Bettany Crake.",
         reply: { speaker: bettany, text: "A fine tune!" },
       });
-      const { perceived, speech } = (await call("shared_wait", { token: other.token })).value;
+      const { perceived, speech } = (await call("wait", { token: other.token })).value;
       expect(perceived).toContain(
         `${visitor(singer.personaId).name} is singing toward Bettany Crake.`,
       );
@@ -223,7 +223,7 @@ it("is answered by the resident it is made at, who is told a sound and not the p
         .poll(
           async () => {
             const asked = { personId: bettany.id, text: "Did you hear that sound?" };
-            await call("shared_talk", { token: singer.token, ...asked });
+            await call("talk", { token: singer.token, ...asked });
             return prompts.at(-1);
           },
           { timeout: 60_000, interval: 500 },
@@ -233,7 +233,7 @@ it("is answered by the resident it is made at, who is told a sound and not the p
       expect(prompts.join()).not.toContain(WORDS);
       // The reply offers her memory of it to the one she told, in words where the world has no sound.
       const asked = { token: singer.token, personId: bettany.id, text: HEARD };
-      const told = (await call("shared_talk", asked)).value.outcome.reply;
+      const told = (await call("talk", asked)).value.outcome.reply;
       const { hear } = told.sources.find((source: { memory?: object }) => source.memory);
       expect((await call("play_hear", { token: singer.token, ...hear })).content).toEqual([
         "Clip transcript: wick.bettany’s memory of singing.",

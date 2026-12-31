@@ -69,7 +69,7 @@ it.concurrent("tells the one registered storyteller once, in its player's mornin
   expect(await sweep(3 * HOUR)).toEqual([]);
 
   // Reading is Ada's own, from where she left off, whatever became of the signal.
-  const heard = async () => JSON.stringify((await call("shared_wait", { token: ada.token })).value);
+  const heard = async () => JSON.stringify((await call("wait", { token: ada.token })).value);
   const account = await heard();
   expect(account).toContain("The gallery door is open.");
   expect(account).toContain("Someone is on the stairs.");
@@ -122,11 +122,11 @@ it.concurrent("keeps a registration and the news that waits through whatever cha
   const handle = await registered();
 
   // Ada can see Bo wave in the dark gallery, for the lamp she lit in the hall burns.
-  const lit = await call("shared_attempt", { token: ada.token, text: "Light the lamp." });
+  const lit = await call("attempt", { token: ada.token, text: "Light the lamp." });
   expect(lit.value.outcome, lit.text).toMatchObject({ status: "committed" });
   for (const { token } of [bo, ada])
-    expect((await call("shared_go", { token, exit: "north" })).error).toBe(false);
-  await call("shared_emote", { token: bo.token, text: "waves." });
+    expect((await call("go", { token, exit: "north" })).error).toBe(false);
+  await call("emote", { token: bo.token, text: "waves." });
   expect(await sweep(15 * MINUTE)).toEqual([]);
   const told =
     "SELECT string_agg(k, ',' ORDER BY k) FROM clockgrove.member_news_signals, jsonb_object_keys(told) k";

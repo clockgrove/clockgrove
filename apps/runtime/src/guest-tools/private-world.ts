@@ -79,7 +79,7 @@ export async function enterWorld(
         ...(entered.skipQuestion && allowSkip === undefined
           ? {
               skipQuestion:
-                "If time moves with play, may the others skip ahead without you? Use shared_sleep with allowSkip to answer.",
+                "If time moves with play, may the others skip ahead without you? Use `sleep` with allowSkip to answer.",
             }
           : {}),
         ...(await join(shared, bound, allowSkip, name, context.member).catch((error: unknown) => {

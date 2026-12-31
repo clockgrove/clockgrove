@@ -9,37 +9,37 @@ import { guestWorlds } from "./guest-shared-world.js";
 it("answers every act in order and stops at the first refusal", async ({ onTestFinished }) => {
   const { call } = await (await guestWorlds(onTestFinished))("sequence", true);
   const { token } = (await call("play_join")).value;
-  const go = (exit: string) => ({ tool: "shared_go", exit, key: `walk-${exit}` });
-  const sequence = (...acts: object[]) => call("shared_sequence", { token, acts });
+  const go = (exit: string) => ({ tool: "go", exit, key: `walk-${exit}` });
+  const sequence = (...acts: object[]) => call("play_sequence", { token, acts });
   const other = (await call("play_join")).value;
-  await call("shared_say", { token: other.token, text: "Safe travels." });
+  await call("say", { token: other.token, text: "Safe travels." });
   const there = await sequence(go("north"), go("up"));
   expect(there.value).toEqual(there.structured);
   const words = there.value.results[0].items.find(
     (item: { category: string }) => item.category === "say",
   );
   expect(words.eventIds).toEqual([expect.stringMatching(/^perceived:[a-f0-9]{64}$/u)]);
-  const opened = await call("shared_open", { token, eventIds: words.eventIds });
+  const opened = await call("play_why", { token, eventIds: words.eventIds });
   expect(opened.value.events).toMatchObject([{ eventId: words.eventIds[0], speech: words.speech }]);
   expect(there.structured).toMatchObject({
     results: [
       {
         position: 1,
-        tool: "shared_go",
+        tool: "go",
         outcome: { status: "committed", placeId: "beacon.gallery" },
       },
-      { position: 2, tool: "shared_go", outcome: { status: "committed", placeId: "beacon.tower" } },
+      { position: 2, tool: "go", outcome: { status: "committed", placeId: "beacon.tower" } },
     ],
   });
-  const back = [go("down"), go("nowhere"), go("south"), { tool: "shared_say", text: "Home!" }];
+  const back = [go("down"), go("nowhere"), go("south"), { tool: "say", text: "Home!" }];
   const answer = await sequence(...back);
   expect(answer.value).toEqual(answer.structured);
   expect(answer.structured).toMatchObject({
     results: [
       { position: 1, outcome: { status: "committed", placeId: "beacon.gallery" } },
       { position: 2, outcome: { status: "refused", code: "no-exit" } },
-      { position: 3, tool: "shared_go", outcome: { status: "skipped", stoppedAt: 2 } },
-      { position: 4, tool: "shared_say", outcome: { status: "skipped", stoppedAt: 2 } },
+      { position: 3, tool: "go", outcome: { status: "skipped", stoppedAt: 2 } },
+      { position: 4, tool: "say", outcome: { status: "skipped", stoppedAt: 2 } },
     ],
   });
   expect((await sequence(...back)).structured).toEqual(answer.structured);
@@ -51,7 +51,7 @@ it("answers every act in order and stops at the first refusal", async ({ onTestF
     ],
   });
   const refused = await sequence(
-    { tool: "shared_whisper", personId: "absent", text: "Hello." },
+    { tool: "whisper", personId: "absent", text: "Hello." },
     go("south"),
   );
   expect(refused.structured).toMatchObject({
@@ -60,5 +60,5 @@ it("answers every act in order and stops at the first refusal", async ({ onTestF
       { position: 2, outcome: { status: "skipped", stoppedAt: 1 } },
     ],
   });
-  expect((await call("shared_look", { token })).value.place.id).toBe("beacon.gallery");
+  expect((await call("scene", { token })).value.place.id).toBe("beacon.gallery");
 });

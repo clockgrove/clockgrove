@@ -943,7 +943,7 @@ describe("personal details at the runtime's doors", () => {
     expect(visitorHint).not.toHaveBeenCalled();
   });
 
-  it("a keyed shared_go keeps no exit the judge has not cleared", async () => {
+  it("a keyed go keeps no exit the judge has not cleared", async () => {
     const kept: unknown[] = [];
     const { play } = guestPlay(
       () => HELD,

@@ -38,9 +38,9 @@ it("lets Wickerfold guests clear, replant from seed and refill in a live world, 
       text: "Done.",
     };
     const commons = async (call: Call, token: string, args: Record<string, unknown>) =>
-      (await call("shared_commons", { token, plotId: STILE, ...args })).value.outcome;
+      (await call("action", { token, plotId: STILE, ...args })).value.outcome;
     const read = async (call: Call, token: string) =>
-      (await call("shared_plot", { token, plotId: STILE })).value as Plot;
+      (await call("plot", { token, plotId: STILE })).value as Plot;
     const holds = ({ sources }: Plot, id: string) =>
       sources.find((source) => source.id === id)!.water;
 

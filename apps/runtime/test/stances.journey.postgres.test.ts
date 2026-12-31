@@ -155,13 +155,12 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
       const ann: Guest = (await call("play_join", { name: "Hazel Pippin" })).value;
       const [bo, cy] = [await join(), await join()];
       const act = async (who: Guest, kind: string, args: object) => {
-        const { outcome } = (await call("shared_commons", { token: who.token, kind, ...args }))
-          .value;
+        const { outcome } = (await call("action", { token: who.token, kind, ...args })).value;
         expect(outcome.status, JSON.stringify(outcome)).toBe("committed");
       };
       const talk = async (who: { readonly token: string }, text: string) => {
         const args = { token: who.token, personId: BETTANY, text };
-        const { value } = await call("shared_talk", args);
+        const { value } = await call("talk", args);
         return value.outcome.reply?.text ?? JSON.stringify(value);
       };
       // What Bettany is told on the green is a memory of the green, which her subject is about.
@@ -314,7 +313,7 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
         ["I think you dug it.", TELL],
       ])
         expect(
-          (await call("shared_talk", { token, personId: BETTANY, text })).value.outcome.reply.text,
+          (await call("talk", { token, personId: BETTANY, text })).value.outcome.reply.text,
         ).toBe(line);
     });
   });

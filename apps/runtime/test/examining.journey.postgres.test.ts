@@ -104,22 +104,22 @@ it.concurrent("tells the same plain facts in a town and in a private world of it
     const act = async ({ token }: Guest, name: string, args: object) =>
       (await call(name, { token, ...args })).value.outcome;
     const examine = async (who: Guest, target: string) => {
-      const { status, code, reason, examined } = await act(who, "shared_examine", { target });
+      const { status, code, reason, examined } = await act(who, "examine", { target });
       return examined ?? { status, code, reason };
     };
     const lit = [];
     for (const target of ["beacon.axe-01", "Chair", "beacon.chest", "beacon.desk"])
       lit.push(await examine(one, target));
-    await act(one, "shared_use", {
+    await act(one, "use", {
       toolId: "beacon.hammer",
       targetId: "beacon.desk",
       use: "strike",
     });
     const marked = [await examine(one, "beacon.desk"), await examine(other, "beacon.desk")];
-    await act(one, "shared_carry", { act: "pickup", thingId: "beacon.axe-01" });
-    await act(one, "shared_go", { exit: "north" });
+    await act(one, "carry", { act: "pickup", thingId: "beacon.axe-01" });
+    await act(one, "go", { exit: "north" });
     const inHand = await examine(one, "beacon.axe-01");
-    await act(one, "shared_carry", { act: "drop", thingId: "beacon.axe-01" });
+    await act(one, "carry", { act: "drop", thingId: "beacon.axe-01" });
     const lost = [await examine(one, "beacon.axe-01"), await examine(one, "beacon.no-such")];
     return { lit, marked, inHand, lost };
   };
@@ -215,7 +215,7 @@ it.concurrent("is seen by whoever could see the player, characters included, and
   const { call, world } = running;
   const join = async () => (await call("play_join")).value as Guest;
   const [looker, near, next] = [await join(), await join(), await join()];
-  await call("shared_go", { token: next.token, exit: "north" });
+  await call("go", { token: next.token, exit: "north" });
   const { events, read, replays } = journalOf(running);
   const post = poster(world.origin);
   const scope = await guestScope(world.origin, looker.token);
@@ -228,7 +228,7 @@ it.concurrent("is seen by whoever could see the player, characters included, and
     return (await post("/v1/runtime/commands", body, looker.token)).json();
   };
   const saw = async ({ token }: Guest) =>
-    (await call("shared_wait", { token })).value.items.filter(
+    (await call("wait", { token })).value.items.filter(
       ({ category }: { category: string }) => category === "examine",
     );
   const { partitionRevision } = await context();
@@ -238,7 +238,7 @@ it.concurrent("is seen by whoever could see the player, characters included, and
   const receipt = decodeVisitorReceipt(answer);
   expect(receipt.examined?.name).toBe("Axe");
   expect(receipt.examined?.facts[0]).toMatchObject({ fact: "mass", value: "weighty" });
-  const { outcome } = (await call("shared_attempt", { token: looker.token, text: WORDS })).value;
+  const { outcome } = (await call("attempt", { token: looker.token, text: WORDS })).value;
   expect(outcome).toMatchObject({
     status: "committed",
     text: `You look closely at Desk. ${DESK} It is freshly planed. It feels dry. It feels cold.`,
@@ -290,16 +290,16 @@ it.concurrent("is seen by whoever could see the player, characters included, and
   ]);
 
   // What the player divided off or brought is named to those who can see it, never by its words.
-  await call("shared_carry", { token: looker.token, act: "pickup", thingId: "beacon.hammer" });
+  await call("carry", { token: looker.token, act: "pickup", thingId: "beacon.hammer" });
   const { thingId: coins } = (
-    await call("shared_commons", {
+    await call("action", {
       token: looker.token,
       kind: "amount-divide",
       objectId: "beacon.hammer",
       quantity: 4,
     })
   ).value.outcome;
-  await call("shared_say", { token: looker.token, text: "Hello." });
+  await call("say", { token: looker.token, text: "Hello." });
   const [guest] = await read(
     "SELECT tenant_id,world_id,principal_id FROM clockgrove.events WHERE event_type='VisitorSpeech'",
   );
@@ -310,17 +310,16 @@ it.concurrent("is seen by whoever could see the player, characters included, and
     [...Object.values(guest!), item],
     guest!.principal_id,
   );
-  const { thingId: print } = (await call("shared_bring", { token: looker.token, item })).value
-    .outcome;
+  const { thingId: print } = (await call("bring", { token: looker.token, item })).value.outcome;
   for (const thingId of [coins, print]) {
-    await call("shared_carry", { token: looker.token, act: "drop", thingId });
+    await call("carry", { token: looker.token, act: "drop", thingId });
     expect(decodeVisitorReceipt(await named(thingId)).examined?.targetId).toBe(thingId);
   }
   expect(await saw(near)).toEqual([seen("a few coins"), seen("Print")]);
 
   // Where it is dark nobody sees it, though they stand beside the player.
-  await call("shared_carry", { token: looker.token, act: "pickup", thingId: "beacon.axe-01" });
-  await call("shared_go", { token: looker.token, exit: "north" });
+  await call("carry", { token: looker.token, act: "pickup", thingId: "beacon.axe-01" });
+  await call("go", { token: looker.token, exit: "north" });
   const count = (await events()).length;
   await named("beacon.axe-01");
   expect(await looks(count)).toEqual([
@@ -346,10 +345,10 @@ it.concurrent("tells a body that only hears nothing by sight, in the answer or t
     (await call("play_join")).value as Guest,
   ];
   const strike = { toolId: "beacon.hammer", targetId: "beacon.desk", use: "strike" };
-  await call("shared_use", { token: other.token, ...strike });
-  await call("shared_say", { token: other.token, text: "Hello." });
-  await call("shared_emote", { token: other.token, text: "points at the deep mark" });
-  const answer = (await call("shared_examine", { token: one.token, target: "beacon.desk" })).value;
+  await call("use", { token: other.token, ...strike });
+  await call("say", { token: other.token, text: "Hello." });
+  await call("emote", { token: other.token, text: "points at the deep mark" });
+  const answer = (await call("examine", { token: one.token, target: "beacon.desk" })).value;
   const { outcome, look } = answer;
   expect(outcome.examined).toMatchObject({
     text: "You notice nothing more about it.",
@@ -362,8 +361,8 @@ it.concurrent("tells a body that only hears nothing by sight, in the answer or t
   /** What a player's look and close look tell of the twenty logs in their hands. */
   const holding = async (at: typeof call, token: string) => {
     const logs = "beacon.axe-01";
-    const { look } = (await at("shared_carry", { token, act: "pickup", thingId: logs })).value;
-    const { outcome } = (await at("shared_examine", { token, target: logs })).value;
+    const { look } = (await at("carry", { token, act: "pickup", thingId: logs })).value;
+    const { outcome } = (await at("examine", { token, target: logs })).value;
     const amount = outcome.examined.facts.find(({ fact }: { fact: string }) => fact === "amount");
     return { counted: look.counted, makes: look.makes, amount: amount?.value };
   };
@@ -376,11 +375,11 @@ it.concurrent("tells a body that only hears nothing by sight, in the answer or t
   });
   // They may still try, and are answered as anyone is.
   const cut = { kind: "amount-divide", objectId: "beacon.axe-01", quantity: 4 };
-  const divided = (await call("shared_commons", { token: one.token, ...cut })).value;
+  const divided = (await call("action", { token: one.token, ...cut })).value;
   expect(divided.outcome.status).toBe("committed");
   expect(divided.look).not.toHaveProperty("counted");
   // Nor do they see another look closely.
-  const { items } = (await call("shared_wait", { token: other.token })).value;
+  const { items } = (await call("wait", { token: other.token })).value;
   expect(items.filter(({ category }: { category: string }) => category === "examine")).toEqual([]);
 });
 
@@ -398,28 +397,28 @@ it.concurrent("names what was divided off alike, one or two, to a body that cann
       (await call("play_join")).value as Guest,
     ];
     const logs = "beacon.axe-01";
-    await call("shared_carry", { token: cutter.token, act: "pickup", thingId: logs });
+    await call("carry", { token: cutter.token, act: "pickup", thingId: logs });
     const told = [];
     for (const quantity of [1, 2]) {
       const cut = { kind: "amount-divide", objectId: logs, quantity };
-      const { outcome } = (await call("shared_commons", { token: cutter.token, ...cut })).value;
+      const { outcome } = (await call("action", { token: cutter.token, ...cut })).value;
       const { thingId } = outcome;
-      await call("shared_carry", { token: cutter.token, act: "drop", thingId });
+      await call("carry", { token: cutter.token, act: "drop", thingId });
       const { outcome: near, look } = (
-        await call("shared_examine", { token: other.token, target: thingId })
+        await call("examine", { token: other.token, target: thingId })
       ).value;
-      const byName = (await call("shared_examine", { token: other.token, target: "log" })).value;
+      const byName = (await call("examine", { token: other.token, target: "log" })).value;
       told.push({
         look: look.things.find(({ id }: { id: string }) => id === thingId)?.name,
         examined: near.examined.name,
         log: byName.outcome.code ?? byName.outcome.examined.name,
       });
-      await call("shared_carry", { token: cutter.token, act: "pickup", thingId });
-      await call("shared_go", { token: cutter.token, exit: "north" });
-      await call("shared_carry", { token: cutter.token, act: "drop", thingId });
-      await call("shared_go", { token: cutter.token, exit: "south" });
+      await call("carry", { token: cutter.token, act: "pickup", thingId });
+      await call("go", { token: cutter.token, exit: "north" });
+      await call("carry", { token: cutter.token, act: "drop", thingId });
+      await call("go", { token: cutter.token, exit: "south" });
     }
-    const said = (await call("shared_attempt", { token: cutter.token, text: CUT })).value;
+    const said = (await call("attempt", { token: cutter.token, text: CUT })).value;
     return { told, said: said.outcome.text };
   };
   const [unseen, seen] = await Promise.all(
@@ -453,18 +452,18 @@ it.concurrent("keeps counting a pile found by touch under its own handle in the 
   const { call } = await lighthouse(onTestFinished, FACTS, pile, STACKS, [CORD]);
   const { token } = (await call("play_join")).value as Guest;
   const pickup = async (thingId: string) =>
-    (await call("shared_carry", { token, act: "pickup", thingId })).value;
+    (await call("carry", { token, act: "pickup", thingId })).value;
   await pickup("beacon.hammer");
-  await call("shared_attempt", { token, text: FEEL });
+  await call("attempt", { token, text: FEEL });
   const { look: dark } = await pickup(handle);
-  const { outcome: byTouch } = (await call("shared_examine", { token, target: handle })).value;
+  const { outcome: byTouch } = (await call("examine", { token, target: handle })).value;
   const amount = byTouch.examined.facts.find(({ fact }: { fact: string }) => fact === "amount");
   expect(amount.value).toBe(20);
   expect(dark.counted).toEqual([{ id: handle, count: 20, unit: "logs" }]);
   expect(dark.makes).toEqual([{ id: "cord", name: "A cord" }]);
 
-  await call("shared_attempt", { token, text: KINDLE });
-  const { outcome, look } = (await call("shared_examine", { token, target: handle })).value;
+  await call("attempt", { token, text: KINDLE });
+  const { outcome, look } = (await call("examine", { token, target: handle })).value;
   expect(look.place.name).toBe("Lighthouse hall");
   expect(outcome.examined.facts).toContainEqual(
     expect.objectContaining({ fact: "amount", value: 20 }),

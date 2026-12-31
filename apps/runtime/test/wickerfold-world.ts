@@ -11,6 +11,7 @@ import {
   runLocalWorld,
 } from "../local/world.js";
 import { eventClient, type guestScope, poster } from "./guest-shared-world.js";
+import { playerRequest, playerValue } from "./player-request.js";
 import { recordedResponse } from "./referee-scenarios.js";
 import { judgeResponse, type Verdicts } from "./reply-judge.js";
 
@@ -150,10 +151,10 @@ export function serving(
       ]);
       await client.connect(new StreamableHTTPClientTransport(new URL(`${world.origin}/mcp`)));
       const call: Call = async (name, args = {}) => {
-        const result = await client.callTool({ name, arguments: args });
+        const result = await client.callTool(playerRequest(name, args));
         const { text } = (result.content as { text: string }[])[0]!;
         const content = (result.content as { text: string }[]).slice(1).map(({ text }) => text);
-        return { error: result.isError === true, value: JSON.parse(text), content };
+        return { error: result.isError === true, value: playerValue(name, text), content };
       };
       return await play({ ...world, expectedCitation: citation }, call);
     } finally {
@@ -206,7 +207,7 @@ export async function settled(call: Call, token: string, outcome: any): Promise<
     // It says how soon it can start; asking all the while would spend the guest's own requests.
     const wait = Math.min(Math.max(now.startsInMs ?? 0, 1000), 60_000);
     await new Promise((resolve) => setTimeout(resolve, wait));
-    const { look } = (await call("shared_wait", { token })).value;
+    const { look } = (await call("wait", { token })).value;
     now = look.acts.find(({ id }: { id: string }) => id === outcome.id);
   }
 }

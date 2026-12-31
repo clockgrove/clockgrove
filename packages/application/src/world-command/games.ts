@@ -100,7 +100,7 @@ export function refusedAfterTheEnd(
 
 /**
  * The events of an act's receipt (`visitorCommand` its type, when a visitor's) without what the act did to the world's games: whoever may perceive
- * that does, wherever they stand, and the players read it (`shared_games`). A visitor's own `visitor.commons`
+ * that does, wherever they stand, and the players read it (`play_games`). A visitor's own `visitor.commons`
  * act on a game stays, without who anyone is beside their persona. The clock a game's ending paused is
  * the world's, never a visitor's; the time a visitor's own act took is theirs. Other players' schedules stay private.
  */

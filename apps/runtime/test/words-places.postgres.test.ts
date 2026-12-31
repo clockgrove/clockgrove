@@ -26,18 +26,18 @@ it("takes a guest through a permitted way in their own words", async ({ onTestFi
   const { token, personaId } = (await call("play_join")).value;
   const friend = (await call("play_join")).value;
   expect(friend.look.people).toContainEqual(expect.objectContaining({ id: personaId }));
-  const follow = await call("shared_stand", {
+  const follow = await call("stand", {
     token: friend.token,
     instruction: { kind: "follow", personaId },
   });
   expect(follow.value.outcome.status).toBe("committed");
   const attempt = async (text: string, key: string) =>
-    (await call("shared_attempt", { token, text, key })).value;
+    (await call("attempt", { token, text, key })).value;
   expect((await attempt(enter, "store")).outcome).toMatchObject({
     status: "refused",
     code: "entry-denied",
   });
-  expect((await call("shared_go", { token, exit: "north" })).value.outcome).toMatchObject({
+  expect((await call("go", { token, exit: "north" })).value.outcome).toMatchObject({
     status: "committed",
     placeId: "beacon.gallery",
   });
@@ -61,7 +61,7 @@ it("takes a guest through a permitted way in their own words", async ({ onTestFi
         .map(({ type }) => type),
     )
     .toEqual(["place.departed", "place.arrived"]);
-  const destination = (await call("shared_look", { token: again.token })).value;
+  const destination = (await call("scene", { token: again.token })).value;
   expect((await call("play_recap", { token: again.token })).value.attempts).toEqual([
     { words: enter, interpretation: { kind: "move", exit: "east" } },
     { words: climb, interpretation: { kind: "move", exit: "up" } },

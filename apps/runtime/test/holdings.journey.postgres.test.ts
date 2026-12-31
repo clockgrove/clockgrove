@@ -181,12 +181,12 @@ it("shows a hand and a role to their holder alone, and to the owner on record", 
       const nameOf = ({ personaId }: Guest) =>
         `Guest ${personaId.slice("persona-guest-".length, "persona-guest-".length + 6)}`;
       const holding = async (who: Guest) =>
-        (await ask(who, "shared_look")).holding as {
+        (await ask(who, "scene")).holding as {
           pieces: Piece[];
           others?: { id: string; name: string; count: number }[];
         };
       const told = async (who: Guest) => {
-        const { items, perceived } = await ask(who, "shared_wait");
+        const { items, perceived } = await ask(who, "wait");
         // The plain text, which has no mark, tells nothing that is for one player alone.
         const open = (items as Item[]).filter(({ text, private: alone }) => text && !alone);
         expect(perceived).toEqual(open.map(({ text }) => text));
@@ -197,7 +197,7 @@ it("shows a hand and a role to their holder alone, and to the owner on record", 
       const act = async (
         who: Guest,
         { kind, ...args }: { kind: string; [field: string]: unknown },
-      ) => (await ask(who, "shared_commons", { kind, ...args })).outcome;
+      ) => (await ask(who, "action", { kind, ...args })).outcome;
       const done = { status: "committed" };
 
       // Each is dealt their own two, marked as theirs alone, and is told only how many the others hold.
@@ -234,13 +234,13 @@ it("shows a hand and a role to their holder alone, and to the owner on record", 
       );
       // Their notebooks keep the same, by whom, with the same mark.
       const noted = async (who: Guest) =>
-        (await ask(who, "shared_notebook", { about: ada.personaId })).entries
+        (await ask(who, "play_notebook", { about: ada.personaId })).entries
           .filter(({ text }: Item) => /showed|passed|played/u.test(text ?? ""))
           .map(({ text, private: alone }: Item) => [text, alone]);
       expect(await noted(bo)).toEqual(heard.bo.map(({ text, private: alone }) => [text, alone]));
       expect(await noted(cal)).toEqual(heard.cal.map(({ text }) => [text, undefined]));
       expect(await noted(ada)).toEqual([]);
-      const dealt = (await ask(cal, "shared_notebook")).entries.filter(({ text }: Item) =>
+      const dealt = (await ask(cal, "play_notebook")).entries.filter(({ text }: Item) =>
         text?.startsWith("You are dealt"),
       );
       expect(dealt).toMatchObject([{ kind: "perceived", private: true }]);
@@ -253,9 +253,9 @@ it("shows a hand and a role to their holder alone, and to the owner on record", 
       expect(await act(ada, { ...play, pieceId: others3[0]!.id })).toMatchObject(refusal);
       expect(await act(ada, { ...show, pieceId: "nothing" })).toMatchObject(refusal);
       // Opened again, what one was shown is still theirs alone, and an onlooker's id opens no more.
-      const opened = await ask(bo, "shared_open", { eventIds: heard.bo[0]!.eventIds });
+      const opened = await ask(bo, "play_why", { eventIds: heard.bo[0]!.eventIds });
       expect(opened.events).toMatchObject([{ private: true, text: news.bo[0] }]);
-      const looked = await ask(cal, "shared_open", { eventIds: heard.bo[0]!.eventIds });
+      const looked = await ask(cal, "play_why", { eventIds: heard.bo[0]!.eventIds });
       expect(looked.events).toMatchObject([{ text: news.cal[0] }]);
       const kept = [second, ...others3].filter(({ id }) => id !== first.id);
       const calKnows = JSON.stringify(answers.get(cal.token));
@@ -266,7 +266,7 @@ it("shows a hand and a role to their holder alone, and to the owner on record", 
 
       // A moot deals its two players a role each; nobody else can tell that they have one.
       expect(await act(ada, { kind: "game-start", game: "moot" })).toMatchObject(done);
-      const { playing } = await ask(ada, "shared_games");
+      const { playing } = await ask(ada, "play_games");
       expect(playing[0].endsWhen[0].when).toEqual({
         is: "all",
         of: [
@@ -296,16 +296,10 @@ it("shows a hand and a role to their holder alone, and to the owner on record", 
       const found = (value: unknown) =>
         [...new Set(JSON.stringify(value).match(SECRET) ?? [])].sort();
       for (const who of [ada, bo, cal]) {
-        for (const tool of [
-          "shared_look",
-          "shared_wait",
-          "shared_games",
-          "shared_who_left",
-          "shared_notebook",
-        ])
+        for (const tool of ["scene", "wait", "play_games", "provenance", "play_notebook"])
           await ask(who, tool);
         const text = "Who holds what?";
-        const talk = await ask(who, "shared_talk", { personId: "wick.bettany", text });
+        const talk = await ask(who, "talk", { personId: "wick.bettany", text });
         expect(talk.outcome.status).toBe("committed");
       }
       const paper = await call("gazette", { day: 1 });
@@ -347,7 +341,7 @@ it("shows a hand and a role to their holder alone, and to the owner on record", 
 
       // A deal too long to tell in one scene caption names what fits, and says how many more there are.
       expect(await act(cal, { kind: "game-start", game: "solo" })).toMatchObject(done);
-      await ask(cal, "shared_wait");
+      await ask(cal, "wait");
       // Whichever answer came first told it.
       const caption = (answers.get(cal.token) as { items?: Item[] }[])
         .flatMap(({ items }) => items ?? [])

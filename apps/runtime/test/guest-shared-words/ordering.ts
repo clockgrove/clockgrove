@@ -11,10 +11,10 @@ export const words: FamilyWords = {
     /** The keeper is sent on an errand. */
     async before({ call }, token) {
       // They go nowhere while they are about to lift something, or with the chair in their arms.
-      await call("shared_commons", { token, kind: "let-go" });
+      await call("action", { token, kind: "let-go" });
       const keeper = { token, characterId: "beacon.master" };
-      await call("shared_ask", { ...keeper, act: "drop", thingId: "beacon.chair" });
-      const sent = await call("shared_order", {
+      await call("ask", { ...keeper, act: "drop", thingId: "beacon.chair" });
+      const sent = await call("order", {
         ...keeper,
         act: "send",
         place: "beacon.gallery",

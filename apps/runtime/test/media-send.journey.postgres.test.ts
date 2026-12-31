@@ -84,7 +84,7 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       const join = async () => String((await guestApp.tool("play_join", {})).value.token);
       const token = await join();
       const member = live.player.credential;
-      const follow = async () => (await guestApp.tool("shared_media", { token })).value;
+      const follow = async () => (await guestApp.tool("play_media", { token })).value;
       const uploadOf = (answer: { body: Body }) => answer.body.upload as Record<string, string>;
       /** One raw exchange with /mcp, its file streamed. */
       const post = async (body: ReadableStream<Uint8Array>, bearer?: string) => {
@@ -171,7 +171,7 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       await refusedSends(member, 403, { worldId: `${live.scope.worldId}-other` });
       // The same over /mcp, whose answer comes before the file was read.
       for (const bad of [`${token}x`, leaver]) {
-        const head = call("shared_media_send", { ...shared, token: bad });
+        const head = call("play_media_send", { ...shared, token: bad });
         expect(await post(unfinished(LONG, head))).toMatchObject({ status: 401, body: { id: 1 } });
       }
       const place = { kind: "photo", scope: live.scope };
@@ -179,7 +179,7 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       expect((await post(unfinished(LONG, call("media_send", place)), lapsed)).status).toBe(401);
       // Without the player's token there is nobody to ask for: a small file is refused as well.
       const anonymous = { ...shared, upload: base64(PHOTO) };
-      expect((await guestApp.tool("shared_media_send", { ...anonymous, token: "x" })).error).toBe(
+      expect((await guestApp.tool("play_media_send", { ...anonymous, token: "x" })).error).toBe(
         true,
       );
       expect(uploads.intakes.length).toBe(0);
@@ -187,7 +187,7 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       // The app alone is offered the tools that take a file; the model never sees them.
       const appOnly = { ui: { visibility: ["app"] } };
       const guestTools = await guestApp.tools();
-      for (const tool of ["shared_media_send", "play_media_send"])
+      for (const tool of ["play_media_send"])
         expect(guestTools.find((one) => one.name === tool)?._meta).toMatchObject(appOnly);
       // The local world admits its owner alone to /mcp as a signed-in member.
       const memberApp = await app(live.owner.credential);
@@ -198,12 +198,7 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
           [
             "play_media",
             "play_media_send",
-            "shared_media_send",
-            "shared_media_bring",
             "play_act",
-            "shared_play",
-            "shared_retry",
-            "shared_wait",
             "play_look",
             "play_view_perceptions",
             "use_pass",
@@ -225,7 +220,7 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
 
       // A guest's app sends a photo larger than an exchange may otherwise be; the yes comes with it.
       const large = randomBytes(1024 * 1024 + 1);
-      const sent = await guestApp.tool("shared_media_send", {
+      const sent = await guestApp.tool("play_media_send", {
         token,
         ...shared,
         upload: base64(large),
@@ -273,7 +268,7 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
         body: { ...tooLarge, upload: { state: "refused", outcome: "too-large" } },
       });
       const over = await post(
-        unfinished(Math.ceil(LIMIT / 3) * 4 + 8, call("shared_media_send", { ...shared, token })),
+        unfinished(Math.ceil(LIMIT / 3) * 4 + 8, call("play_media_send", { ...shared, token })),
       );
       expect(over).toMatchObject({ status: 413, body: { error: { data: tooLarge } } });
       expect(uploads.files.size).toBe(1);
@@ -300,7 +295,7 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       await sql("UPDATE clockgrove.media_uploads SET expires_at = issued_at");
 
       // Refused by the checker, in its own words, over /mcp and in the player's list.
-      const bad = await guestApp.tool("shared_media_send", {
+      const bad = await guestApp.tool("play_media_send", {
         token,
         kind: "photo",
         upload: base64(`${MARKER} personal details`),
@@ -324,16 +319,14 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
         body: { error: "media_upload_not_found" },
       });
       expect(await send(token, PHOTO)).toEqual({ status: 403, body: PLAYER_LIMIT });
-      const brought = (await guestApp.tool("shared_media_bring", { token, uploadId })).value;
+      const brought = (await guestApp.tool("play_media", { token, uploadId })).value;
       const { item } = brought.upload as { item: string };
       expect(brought).toEqual({
         upload: { ...checked, item },
         words: "A lamp.",
         kept: "file",
       });
-      expect((await guestApp.tool("shared_media_bring", { token, uploadId })).value).toEqual(
-        brought,
-      );
+      expect((await guestApp.tool("play_media", { token, uploadId })).value).toEqual(brought);
       expect(uploads.files.get(item)?.bytes.toString()).toBe(PHOTO);
 
       // A signed-in member sends through /mcp as themselves, and fills the world.
@@ -359,7 +352,7 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       const unchecked = { state: "unchecked", outcome: "unreachable", reason: NOT_CHECKED };
       expect(uploadOf(await send(member, PHOTO))).toMatchObject(unchecked);
       uploads.state.down = false;
-      expect((await guestApp.tool("shared_look", { token })).value.place).toBeDefined();
+      expect((await guestApp.tool("play_look", { token })).value).toHaveProperty("look.place");
 
       // A muted player may bring nothing, and a yes taken back is no yes.
       await sql(`SET session_replication_role = replica;
@@ -372,9 +365,9 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       expect(await send(token, PHOTO)).toEqual({ status: 403, body: NEEDS_YES });
 
       // The item joins the world by its own player's act, and they delete it from the same app.
-      const bring = await guestApp.tool("shared_bring", { token, item });
+      const bring = await guestApp.tool("play_act", { token, action: { kind: "bring", item } });
       const { thingId } = bring.value.outcome as Body;
-      expect((await guestApp.tool("shared_media_delete", { token, thingId })).value).toEqual({
+      expect((await guestApp.tool("play_media_delete", { token, thingId })).value).toEqual({
         erased: true,
         thing: "withdrawn",
       });
@@ -416,12 +409,18 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
       expect(uploads.files.get(own)?.bytes.equals(large)).toBe(true);
       const over2 = await send(game.token, unfinished(LIMIT), ownScope);
       expect(over2).toMatchObject({ status: 413, body: tooLarge });
-      const held = await guestApp.tool("shared_bring", { ...game, item: own });
+      const held = await guestApp.tool("play_act", {
+        ...game,
+        action: { kind: "bring", item: own },
+      });
       expect(held.value.outcome).toMatchObject({ thingId: expect.any(String) });
       const look = held.value.look as Body;
       const print = (held.value.outcome as Body).thingId;
       expect(look.inventory).toEqual([print]);
-      const dropped = await guestApp.tool("shared_carry", { ...game, act: "drop", thingId: print });
+      const dropped = await guestApp.tool("play_act", {
+        ...game,
+        action: { kind: "carry", act: "drop", thingId: print },
+      });
       expect((dropped.value.look as Body).things).toContainEqual(
         expect.objectContaining({ id: print, name: "Print" }),
       );

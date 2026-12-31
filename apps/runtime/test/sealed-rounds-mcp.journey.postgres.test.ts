@@ -84,7 +84,7 @@ it("keeps a planted order out of every other guest's answers and seats a late gu
   });
   expect(await gamesOf(bo.token)).toEqual(before);
   const answers: string[] = [];
-  for (const tool of ["play_look", "play_games", "play_recap", "shared_look", "shared_notebook"])
+  for (const tool of ["play_look", "play_games", "play_recap", "scene", "play_notebook"])
     answers.push((await call(tool, { token: bo.token })).text);
   answers.push(JSON.stringify(await give(bo.token, [mobility("beacon.nothing")], 7)));
   expect(answers.join("\n")).toContain("Round 7 has not opened. Round 1 is open now.");
@@ -95,7 +95,7 @@ it("keeps a planted order out of every other guest's answers and seats a late gu
   expect((await turnOf(ada.token)).yours).toEqual({ private: true, orders: [] });
   expect(await gamesOf(bo.token)).toEqual(before);
   for (const token of [ada.token, bo.token])
-    for (const tool of ["play_games", "play_recap", "shared_notebook"])
+    for (const tool of ["play_games", "play_recap", "play_notebook"])
       expect((await call(tool, { token })).text).not.toContain(PLANTED);
 
   // Ada takes theirs back, which the round waits for again, and gives them once Bo is done. The world's

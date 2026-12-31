@@ -93,9 +93,9 @@ it("traces damage only as far as the player knows it", async ({ onTestFinished }
       const town = await ask("play_join");
       await play(town.token, pickup);
       await play(town.token, light);
-      expect(
-        (await ask("shared_attempt", { token: town.token, text: scratch })).outcome.status,
-      ).toBe("committed");
+      expect((await ask("attempt", { token: town.token, text: scratch })).outcome.status).toBe(
+        "committed",
+      );
       expect((await history(town.token, desk)).changes).toMatchObject([
         { how: "try", tool: toolId, from: "whole", to: "marked" },
       ]);
@@ -201,8 +201,8 @@ it("traces damage only as far as the player knows it", async ({ onTestFinished }
       await play(friend.token, { kind: "go", exit: "south" });
       expect((await history(friend.token, board)).changes).toEqual([{ kind: "missed" }]);
       expect(
-        (await ask("shared_commons", { token: friend.token, kind: "own-claim", objectId: board }))
-          .outcome.status,
+        (await ask("action", { token: friend.token, kind: "own-claim", objectId: board })).outcome
+          .status,
       ).toBe("committed");
       expect((await history(friend.token, board)).changes).toEqual(
         (await history(starter.token, board)).changes,

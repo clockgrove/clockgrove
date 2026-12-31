@@ -36,7 +36,7 @@ it("remembers the room before leaving and the names known at a recap event", asy
   expect((await play("play_act", { token, action: { kind: "touch" } })).outcome.status).toBe(
     "committed",
   );
-  expect((await play("shared_attempt", { token, text: scratch })).outcome.status).toBe("committed");
+  expect((await play("attempt", { token, text: scratch })).outcome.status).toBe("committed");
   const live = (await play("play_look", { token })).look;
   await say("After");
   const earlier = await recall(at);

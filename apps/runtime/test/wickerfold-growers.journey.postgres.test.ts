@@ -78,11 +78,11 @@ it("lets Wickerfold's AI growers clear, replant and refill through their own Tal
       const advance = advanceWickerfold(world);
       // A guest holding a plot reads how much water the barrels hold.
       const { token } = (await call("play_join")).value;
-      await call("shared_commons", { token, kind: "plot-claim", plotId: STILE });
+      await call("action", { token, kind: "plot-claim", plotId: STILE });
       const laneWater = async () =>
-        (
-          (await call("shared_plot", { token })).value.sources as { id: string; water: number }[]
-        ).find((source) => source.id === "wick.barrel-lane")!.water;
+        ((await call("plot", { token })).value.sources as { id: string; water: number }[]).find(
+          (source) => source.id === "wick.barrel-lane",
+        )!.water;
 
       // Left alone, Bettany's bed grows on rain and has spoiled by day twelve. She allows Corwin to
       // plant it, clears it herself, and he plants its starting seed.

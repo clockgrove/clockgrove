@@ -36,11 +36,11 @@ it("pays the seller from a visitor quote without a listed till", async ({ onTest
     const serve = serving(fixture, worker, pack, join(directory, "games"));
     await serve("provision", async (_world, call) => {
       const { token } = (await call("play_join")).value;
-      await call("shared_go", { token, exit: "yard" });
+      await call("go", { token, exit: "yard" });
       const purseId = "tallowmere.purse",
         goodsId = "tallowmere.hamper";
       for (const thingId of [purseId, goodsId]) {
-        const { outcome } = (await call("shared_carry", { token, act: "pickup", thingId })).value;
+        const { outcome } = (await call("carry", { token, act: "pickup", thingId })).value;
         expect(outcome).toMatchObject({ status: "committed" });
       }
       const { look, may } = (await call("play_look", { token })).value;

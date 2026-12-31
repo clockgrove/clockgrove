@@ -5065,7 +5065,7 @@ export default {
           if (!guestMcp) return today(request);
           const program = request.headers.get(PROGRAM_HEADER);
           if (!guestGames || games === undefined) {
-            // Admitted first, as every request is, and charged once: only a shared_* call is
+            // Admitted first, as every request is, and charged once: only a play_* call is
             // answered here, with the world's refusal; anything else is handed back unchanged to
             // today's path and its challenge.
             const refused = await admitRequest(

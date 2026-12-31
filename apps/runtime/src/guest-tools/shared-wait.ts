@@ -2,7 +2,7 @@ import { text } from "./schema.js";
 import { after, defineSharedTool } from "./shared-play.js";
 
 defineSharedTool({
-  name: "shared_wait",
+  name: "wait",
   act: true,
   description: `Wait, doing nothing. The look's \`acts\` say how your acts that waited turned out.${after}`,
   properties: { token: text, placeId: text },

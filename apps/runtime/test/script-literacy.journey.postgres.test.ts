@@ -56,12 +56,11 @@ it("keeps a cipher separate from the message a reader tells", async ({ onTestFin
   const run = async (token: string, tool: string, args = {}) =>
     (await call(tool, { token, ...args })).value;
   const examine = async (token: string, target = chair) =>
-    (await run(token, "shared_examine", { target })).outcome.examined;
-  const act = async (token: string, args: object) =>
-    (await run(token, "shared_commons", args)).outcome;
+    (await run(token, "examine", { target })).outcome.examined;
+  const act = async (token: string, args: object) => (await run(token, "action", args)).outcome;
   const read = (token: string, objectId: string) => act(token, { kind: "read", objectId });
   const teach = (knowHow: string) => act(a.token, { kind: "teach", knowHow, to: b.personaId });
-  const look = (token: string) => run(token, "shared_look");
+  const look = (token: string) => run(token, "scene");
   const wood = {
     fact: "material",
     value: "wood",
@@ -71,7 +70,7 @@ it("keeps a cipher separate from the message a reader tells", async ({ onTestFin
   const unreadable =
     "A high-backed oak chair. It is made of wood. There is writing here you cannot read.";
   expect(await examine(b.token)).toMatchObject({ text: unreadable, facts: [wood] });
-  const refused = await run(b.token, "shared_commons", { kind: "read", objectId: chair });
+  const refused = await run(b.token, "action", { kind: "read", objectId: chair });
   expect(refused.outcome).toMatchObject({
     status: "refused",
     code: "know-how",
@@ -80,7 +79,7 @@ it("keeps a cipher separate from the message a reader tells", async ({ onTestFin
   expect(JSON.stringify(refused)).not.toContain(words);
   expect((await look(b.token)).knowHow).toEqual([]);
   expect(await read(a.token, "beacon.chest")).toMatchObject({ learned: [cipher.id] });
-  const examined = (await run(a.token, "shared_examine", { target: chair })).outcome;
+  const examined = (await run(a.token, "examine", { target: chair })).outcome;
   expect(examined.examined).toMatchObject({
     facts: [
       wood,
@@ -95,9 +94,7 @@ it("keeps a cipher separate from the message a reader tells", async ({ onTestFin
   expect(JSON.stringify(await look(b.token))).not.toContain(words);
   const id = (await look(a.token)).knowHow[1].id;
   expect(examined.learned).toEqual([id]);
-  expect((await run(a.token, "shared_examine", { target: chair })).outcome).not.toHaveProperty(
-    "learned",
-  );
+  expect((await run(a.token, "examine", { target: chair })).outcome).not.toHaveProperty("learned");
   expect(await act(b.token, { kind: "teach", knowHow: id, to: a.personaId })).toMatchObject({
     status: "refused",
     code: "not-known",
@@ -114,7 +111,7 @@ it("keeps a cipher separate from the message a reader tells", async ({ onTestFin
   expect((await look(b.token)).exits).toEqual([gallery, store]);
   expect((await examine(b.token)).text).toContain(words);
   expect(JSON.stringify(await examine(a.token, desk))).not.toContain(second);
-  await run(a.token, "shared_carry", { act: "pickup", thingId: "beacon.hammer" });
+  await run(a.token, "carry", { act: "pickup", thingId: "beacon.hammer" });
   expect((await look(a.token)).knowHow).toContainEqual({
     ...runes,
     source: "worked-out",

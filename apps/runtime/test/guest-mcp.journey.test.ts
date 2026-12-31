@@ -6,6 +6,7 @@ import { base64url, decodeJwt } from "jose";
 import { expect, it } from "vitest";
 import { installRuntimeClock, offsetClock } from "../src/clock.js";
 import { type GuestMcp, handleGuestMcpRequest } from "../src/guest-mcp.js";
+import { playerRequest } from "./player-request.js";
 
 // Shared play's command recovery, against a runtime that leaves commands unanswered.
 const WORLD = "https://world.example";
@@ -60,6 +61,8 @@ function sharedWorld(
         );
       }
       reads.push(path);
+      if (path === "/v1/runtime/visitors/world")
+        return Response.json({ time: { moves: "own", running: true }, refused: [] });
       const status = observations.shift() ?? 200;
       if (status >= 500) return Response.json({ error: "database_unavailable" }, { status });
       if (path === "/v1/runtime/visitors/look")
@@ -71,7 +74,7 @@ function sharedWorld(
             ? [{ name: "south", destination: "Chart gallery", to: "beacon.gallery" }]
             : [],
           enterable: ["south"],
-          people: [{ id: "persona-guest-abcdef", name: "Guest Robin" }],
+          people: [{ id: "persona-guest-abcdef", name: "Guest Robin", kind: "visitor" }],
         });
       const acted = unread;
       unread = [];
@@ -90,7 +93,7 @@ function sharedWorld(
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
-          params: { name, arguments: args },
+          params: playerRequest(name, args),
         }),
       }),
       guest,
@@ -117,9 +120,9 @@ it("keeps earlier answers when a sequence loses a scope read or a receipt", asyn
       if (step === fault) return new Response(null, { status: step === "check" ? 401 : 503 });
       return Response.json({ state: "run", holder: "holder" });
     });
-    const say = { tool: "shared_say", text: "Hello." };
+    const say = { tool: "say", text: "Hello." };
     const second = fault === "scope" ? say : { ...say, key: "second" };
-    const answer = await call("shared_sequence", {
+    const answer = await call("play_sequence", {
       token: "guest-token",
       acts: [say, second, say],
     });
@@ -142,7 +145,7 @@ it("keeps earlier answers when a sequence loses a scope read or a receipt", asyn
 it("keeps an unanswered command's identity so asking again never applies it twice", async () => {
   const { submitted, call } = sharedWorld([503, 503, 503, 200], []);
   // The say applies at once, but every answer to it times out.
-  const said = await call("shared_say", { token: "guest-token", text: "Hello." });
+  const said = await call("say", { token: "guest-token", text: "Hello." });
   // Three attempts of the very same bytes (one command id, one envelope), then pending, not refused.
   expect(submitted).toHaveLength(3);
   expect(new Set(submitted).size).toBe(1);
@@ -150,10 +153,10 @@ it("keeps an unanswered command's identity so asking again never applies it twic
   // A pending outcome leaves the feed checkpoint: its act is not read, so not lost, here.
   expect(said).not.toHaveProperty("perceived");
   expect(said.outcome).not.toHaveProperty("text");
-  expect((await call("shared_wait", { token: "guest-token" })).outcome).toEqual({
+  expect((await call("wait", { token: "guest-token" })).outcome).toEqual({
     status: "waited",
   });
-  const again = await call("shared_retry", { token: "guest-token", retry: said.outcome.retry });
+  const again = await call("play_act", { token: "guest-token", retry: said.outcome.retry });
   expect(submitted).toHaveLength(4);
   expect(submitted[3]).toBe(submitted[0]);
   // The say appears once, in the retry's text.
@@ -162,7 +165,7 @@ it("keeps an unanswered command's identity so asking again never applies it twic
     placeId: "beacon.hall",
     text: "You said: Hello.",
   });
-  expect((await call("shared_wait", { token: "guest-token" })).outcome).toEqual({
+  expect((await call("wait", { token: "guest-token" })).outcome).toEqual({
     status: "waited",
   });
 });
@@ -170,7 +173,7 @@ it("keeps an unanswered command's identity so asking again never applies it twic
 it("sounds a retried move once while keeping another completed move", async () => {
   const { call, submitted, acts } = sharedWorld([503, 503, 503, 200], []);
   const token = "guest-token";
-  const gone = await call("shared_go", { token, exit: "south" });
+  const gone = await call("go", { token, exit: "south" });
   const { commandId } = decodeCanonicalNode(JSON.parse(submitted[0]!).command) as {
     commandId: string;
   };
@@ -183,7 +186,7 @@ it("sounds a retried move once while keeping another completed move", async () =
       value: { visitorSpaceId: "beacon.hall" },
       performed,
     });
-  const again = await call("shared_retry", { token, retry: gone.outcome.retry });
+  const again = await call("play_act", { token, retry: gone.outcome.retry });
   expect(again.outcome.performed).toEqual(performed);
   expect(again.look.acts).toHaveLength(2);
   expect(again.look.acts[0].performed).toEqual(performed);
@@ -197,9 +200,9 @@ it("names where a retried move arrived as the reply's exits name it, and never b
     ["beacon.tower", "You arrive."],
   ] as const) {
     const { call } = sharedWorld([503, 503, 503, 200], [], [], arrival);
-    const gone = await call("shared_go", { token: "guest-token", exit: "south" });
+    const gone = await call("go", { token: "guest-token", exit: "south" });
     expect(gone.outcome).toMatchObject({ status: "pending" });
-    const again = await call("shared_retry", { token: "guest-token", retry: gone.outcome.retry });
+    const again = await call("play_act", { token: "guest-token", retry: gone.outcome.retry });
     expect(again.outcome).toEqual({ status: "committed", placeId: arrival, text });
   }
 });
@@ -219,7 +222,6 @@ it("gives a guest who goes to another place of the world a token that plays ther
   const { worldId, timelineId } = SCOPE;
   // Nothing is looked at with the token of the place they left; `may` is read where they are going.
   for (const [name, args, read] of [
-    ["shared_go", { exit: "up" }, []],
     ["play_act", { action: { kind: "go", exit: "up" } }, ["world", "look"]],
   ] as const) {
     expect(await call(name, { token, ...args }), name).toMatchObject({ ...on, outcome });
@@ -228,8 +230,8 @@ it("gives a guest who goes to another place of the world a token that plays ther
       ["Bearer guest-token", { world: { worldId, timelineId, ...crossing } }],
     ]);
   }
-  const acts = [{ tool: "shared_go", exit: "up" }];
-  const { results } = await call("shared_sequence", { token, acts });
+  const acts = [{ tool: "go", exit: "up" }];
+  const { results } = await call("play_sequence", { token, acts });
   expect(results).toMatchObject([{ ...on, outcome }]);
   expect(reads).toEqual([]);
 
@@ -254,9 +256,9 @@ it("tells a guest how many a use took: named, asked of a character or in their o
   const answer = { characterId: "keeper", outcome: "done" };
   const ruling = { changed: true, act: { kind: "ask" }, reason: "ask the keeper to strike" };
   for (const [name, args, told] of [
-    ["shared_use", { toolId: "stick", ...use }, {}],
-    ["shared_ask", { characterId: "keeper", act: "use", thingId: "stick", ...use }, { answer }],
-    ["shared_attempt", { text: "Have the keeper drive them off." }, { answer, ruling }],
+    ["use", { toolId: "stick", ...use }, {}],
+    ["ask", { characterId: "keeper", act: "use", thingId: "stick", ...use }, { answer }],
+    ["attempt", { text: "Have the keeper drive them off." }, { answer, ruling }],
   ] as const) {
     const { call } = sharedWorld([200], [], [], undefined, { lost, ...told });
     const { outcome } = await call(name, { token: "guest-token", ...args });
@@ -266,14 +268,14 @@ it("tells a guest how many a use took: named, asked of a character or in their o
 
 it("resubmits only the guest's own visitor command in its own space, within the argument limit", async () => {
   const { submitted, call } = sharedWorld([503, 503, 503], []);
-  const said = await call("shared_say", { token: "guest-token", text: "Hello." });
+  const said = await call("say", { token: "guest-token", text: "Hello." });
   const bytes = submitted[0]!;
   const envelope = JSON.parse(bytes);
   const command = decodeCanonicalNode(envelope.command) as {
     readonly attribution: Record<string, unknown>;
   };
   const retry = (value: unknown) =>
-    call("shared_retry", {
+    call("play_act", {
       token: "guest-token",
       retry: btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(value)))),
     });
@@ -283,15 +285,15 @@ it("resubmits only the guest's own visitor command in its own space, within the 
   expect(edited.bytes).not.toBe(bytes);
   const invalid = { refused: { ok: false, status: 422, error: "invalid-retry" } };
   expect(
-    await call("shared_retry", {
+    await call("play_act", {
       token: "guest-token",
       retry: [header, base64url.encode(JSON.stringify(edited)), mac].join("."),
     }),
   ).toEqual(invalid);
-  expect(await call("shared_retry", { token: "other-guest", retry: signed })).toEqual(invalid);
+  expect(await call("play_act", { token: "other-guest", retry: signed })).toEqual(invalid);
   installRuntimeClock(offsetClock(() => 5 * 60_000));
   try {
-    expect(await call("shared_retry", { token: "guest-token", retry: signed })).toEqual(invalid);
+    expect(await call("play_act", { token: "guest-token", retry: signed })).toEqual(invalid);
   } finally {
     installRuntimeClock(undefined);
   }
@@ -317,7 +319,7 @@ it("resubmits only the guest's own visitor command in its own space, within the 
   expect(submitted).toHaveLength(3);
   expect(said.outcome.status).toBe("pending");
   // The argument limit a signed-in visitor's command tools hold their input to (64 KiB).
-  const big = await call("shared_retry", { token: "guest-token", retry: "A".repeat(65 * 1024) });
+  const big = await call("play_act", { token: "guest-token", retry: "A".repeat(65 * 1024) });
   expect(big).toEqual({ refused: { ok: false, status: 400, error: "invalid_tool_input" } });
   expect(submitted).toHaveLength(3);
 });
@@ -325,16 +327,16 @@ it("resubmits only the guest's own visitor command in its own space, within the 
 it("returns a command's outcome even when the observation after it fails", async () => {
   // A pending outcome reads only the look, which fails here.
   const pending = sharedWorld([503, 503, 503], [503]);
-  const said = await pending.call("shared_say", { token: "guest-token", text: "Hello." });
+  const said = await pending.call("say", { token: "guest-token", text: "Hello." });
   expect(said.outcome).toMatchObject({ status: "pending", retry: expect.any(String) });
   expect(said.unobserved).toMatchObject({ status: 503, error: "database_unavailable" });
 
   const committed = sharedWorld([200], [200, 503]);
-  const done = await committed.call("shared_say", { token: "guest-token", text: "Hello." });
+  const done = await committed.call("say", { token: "guest-token", text: "Hello." });
   expect(done.outcome).toEqual({ status: "committed", placeId: "beacon.hall" });
   expect(done.unobserved).toMatchObject({ status: 503 });
 
-  const whisper = await sharedWorld([200], [200, 503]).call("shared_whisper", {
+  const whisper = await sharedWorld([200], [200, 503]).call("whisper", {
     token: "guest-token",
     personId: "persona-guest-abcdef",
     text: "Psst.",
@@ -352,9 +354,9 @@ it("preserves unread speech when a resumed guest's look fails", async () => {
   const guest = { token: "guest-token" };
   expect((await call("play_join", guest)).refused).toMatchObject({ status: 503, ...guest });
   expect(reads).toEqual(["/v1/runtime/visitors/look"]);
-  const next = await call("shared_wait", guest);
+  const next = await call("wait", guest);
   expect(next.perceived).toEqual(["visitor said: Still here."]);
   expect(next.look.exits).toEqual([{ id: "south" }]);
-  expect(next.look.actions).toContainEqual({ kind: "go", exit: "south" });
-  expect((await call("shared_wait", guest)).perceived).toEqual([]);
+  expect(next.may.act).toContainEqual({ kind: "go", exit: "south" });
+  expect((await call("wait", guest)).perceived).toEqual([]);
 });

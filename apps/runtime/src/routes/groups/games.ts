@@ -21,7 +21,7 @@ declare module "../visitor-read.js" {
       context: TrustedContext,
       before?: string,
     ): ReturnType<typeof hintHistory>;
-    /** The world's games as one visitor may read them (`shared_games`). */
+    /** The world's games as one visitor may read them (`play_games`). */
     visitorGames?(
       scope: RuntimeScope,
       context: TrustedContext,

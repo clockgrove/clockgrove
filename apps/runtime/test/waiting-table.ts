@@ -46,7 +46,7 @@ export async function atTables(
   town.answers(feed.createWebhookHandler());
   await register(town.ada.token);
   const pass = async (token: string, gameId: string) => {
-    const result = await town.call("shared_commons", { token, kind: "game-pass", gameId });
+    const result = await town.call("action", { token, kind: "game-pass", gameId });
     expect(result.value.outcome?.status, result.text).toBe("committed");
   };
   return { ...town, pass };

@@ -3,10 +3,10 @@ import { text } from "./schema.js";
 import { after, defineSharedTool } from "./shared-play.js";
 
 defineSharedTool({
-  name: "shared_write",
+  name: "write",
   commands: ["visitor.write"],
   keyed: true,
-  description: `Write on a photo or recording that a player brought and you have in your hands: whoever views or plays it later reads your words with it. \`target\` is its id or name from shared_look, \`text\` at most ${WRITING_LENGTH} characters, checked like anything you say here. It can't be unwritten; a thing holds five writings.${after}`,
+  description: `Write on a photo or recording that a player brought and you have in your hands: whoever views or plays it later reads your words with it. \`target\` is its id or name from \`play_look\`, \`text\` at most ${WRITING_LENGTH} characters, checked like anything you say here. It can't be unwritten; a thing holds five writings.${after}`,
   properties: {
     token: text,
     target: text,

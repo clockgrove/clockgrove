@@ -5,7 +5,7 @@ import { guestFamilies, inOrder } from "./listed-families.js";
 import { refuse } from "./play.js";
 import { definePlayedAct, sharedRun } from "./played-acts.js";
 import { requestReplies } from "./request-reply.js";
-import { FILE_WORDS, type Fields, kind, message, text, ticket } from "./schema.js";
+import { FILE_WORDS, type Fields, kind, message, text } from "./schema.js";
 import { after, defineSharedTool } from "./shared-play.js";
 
 const families = inOrder(
@@ -29,10 +29,6 @@ for (const family of families)
     }
     actions.set(name, { ...action, properties });
   }
-
-const needed = [...actions.values()].flatMap(({ fields }) => fields);
-const optional = [...actions.values()].flatMap(({ optional = [] }) => optional);
-const fields = [...new Set([...needed, ...optional])];
 
 type Args = Record<string, unknown> & { token?: string; kind?: string };
 
@@ -86,35 +82,11 @@ export function listedPlay(features: ReadonlySet<string>) {
 }
 
 defineSharedTool<Args>({
-  name: "shared_commons",
+  name: "commons",
   destructive: true,
   commands: ["visitor.commons"],
   description: `${toldOf(families)}${after}${FILE_WORDS}`,
-  properties: {
-    token: text,
-    kind: kind(...actions.keys()),
-    ...Object.fromEntries(fields.map((field) => [field, schemas.get(field)!])),
-    ticket,
-  },
-  optional: [...fields, "ticket"],
-  discover(features, description, properties) {
-    const scoped = listed(features, families);
-    if (!scoped.names.size) return;
-    const used = new Set(
-      [...scoped.names].flatMap((name) => Object.keys(actions.get(name)!.properties)),
-    );
-    return {
-      description: description.replace(toldOf(families), () => scoped.description),
-      properties: Object.fromEntries(
-        Object.entries(properties)
-          .filter(([field]) => !schemas.has(field) || used.has(field))
-          .map(([field, schema]) => {
-            if (field === "help") return [field, listedHelp(features)];
-            return [field, field === "kind" ? kind(...scoped.names) : schema];
-          }),
-      ),
-    };
-  },
+  properties: {},
   run: async ({ scopeOf, perform, lookAt, observe }, args) => {
     const { token: player, kind, ...given } = args;
     const taken = actions.get(kind!);
@@ -179,6 +151,5 @@ for (const [act, { optional = [], played: as }] of played.flatMap(({ actions }) 
     ...(as && { description: as.description }),
     properties: actions.get(act)!.properties,
     optional,
-    run: (shared, args, context) =>
-      sharedRun("shared_commons")(shared, { ...args, kind: act }, context),
+    run: (shared, args, context) => sharedRun("commons")(shared, { ...args, kind: act }, context),
   });

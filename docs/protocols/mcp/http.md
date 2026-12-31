@@ -242,7 +242,7 @@ report. Here `scope` contains **only the four IDs**. Stay within
 [64 KiB](../../../apps/runtime/src/world-mcp-reads.ts). Use nonempty strings without
 NUL and nonnegative integer counts, byte sizes and timings.
 
-- For `operation`, use `play_` or `shared_` followed by lowercase letters, digits or underscores,
+- For `operation`, use `play_` followed by lowercase letters, digits or underscores,
   or `not-understood` with `report.words`. Send
   `report: {reportId,tool,app,version,modelCalls,words?,elapsedMs?,answerBytes?}`
   with a UUID `reportId` and string `version`.

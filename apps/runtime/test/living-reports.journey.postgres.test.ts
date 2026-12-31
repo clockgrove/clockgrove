@@ -364,7 +364,7 @@ it("reports entry, play and shared tools, appends once, and isolates watcher and
   const games = { ...report(), modelCalls: [initial] };
   expect(await play.games(token, { report: games })).toMatchObject({ ok: true });
   const shared = report();
-  expect(await play.callTool("shared_look", { token }, shared)).toHaveProperty("structuredContent");
+  expect(await play.callTool("play_look", { token }, shared)).toHaveProperty("structuredContent");
   const batch = { reportId: games.reportId, batchId: crypto.randomUUID(), modelCalls: [call] };
   for (const attempt of [
     { ...batch, elapsedMs: 300 },
@@ -393,7 +393,7 @@ it("reports entry, play and shared tools, appends once, and isolates watcher and
   expect(limited).toMatchObject({
     clientReports: {
       reports: [
-        { operation: "shared_look" },
+        { operation: "play_look" },
         {
           modelCalls: [
             { input: { privacyClass: "private_cognition", text: "redacted" } },
@@ -412,7 +412,7 @@ it("reports entry, play and shared tools, appends once, and isolates watcher and
   expect(await (await inspect()).json()).toMatchObject({
     clientReports: {
       reports: [
-        { ...shared, operation: "shared_look" },
+        { ...shared, operation: "play_look" },
         {
           ...games,
           operation: "play_games",

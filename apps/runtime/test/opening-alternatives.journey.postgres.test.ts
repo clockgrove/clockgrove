@@ -13,6 +13,7 @@ import {
   temporaryDirectory,
 } from "../../../packages/simulator/test/cli/helpers.js";
 import { guestWorlds } from "./guest-shared-world.js";
+import { playerRequest } from "./player-request.js";
 
 it("compares arrivals only for players after the reveal", async ({ onTestFinished }) => {
   const scratch = await temporaryDirectory();
@@ -81,7 +82,7 @@ it("compares arrivals only for players after the reveal", async ({ onTestFinishe
   await client.connect(new StreamableHTTPClientTransport(new URL(`${world.origin}/mcp`)));
   onTestFinished(() => client.close());
   const call = async (name: string, args: Record<string, unknown>) => {
-    const result = await client.callTool({ name, arguments: args });
+    const result = await client.callTool(playerRequest(name, args));
     const content = result.content as { text: string }[];
     return { result, content, value: JSON.parse(content[0]!.text) };
   };
@@ -94,12 +95,12 @@ it("compares arrivals only for players after the reveal", async ({ onTestFinishe
     (await call(name, args)).value;
   const gameId = "game-1";
   const act = async (token: string, kind: string, extra: object = {}) => {
-    const result = await play("shared_commons", { token, kind, ...extra });
+    const result = await play("action", { token, kind, ...extra });
     expect(result.outcome.status).toBe("committed");
   };
   await act(a.token, "game-start", { game: "seed" });
 
-  const read = (token: string) => call("shared_games", { token });
+  const read = (token: string) => call("play_games", { token });
   expect(JSON.stringify(await read(a.token))).not.toContain("hall.quiet");
   await act(a.token, "game-give-up", { gameId });
   expect(JSON.stringify(await read(c.token))).not.toContain("hall.quiet");

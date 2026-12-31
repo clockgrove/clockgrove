@@ -74,7 +74,7 @@ it("moves time by each act's length and by nothing else", {
   const north = async ({ call, fixture }: typeof play, started: object) => {
     const { token, world } = (await call("play_start", { entry: "one", ...started })).value;
     const before = await clockOf(world.worldId, fixture);
-    const gone = await call("shared_go", { token, exit: "north" });
+    const gone = await call("go", { token, exit: "north" });
     expect(gone.value.outcome).toMatchObject({ status: "committed" });
     return Number((await clockOf(world.worldId, fixture)).now) - Number(before.now);
   };
@@ -83,7 +83,7 @@ it("moves time by each act's length and by nothing else", {
   const timed = (await play.call("play_start", { entry: "one" })).value;
   const stopped = async (minutes: number) => {
     const nap = { token: timed.token, minutes, key: `nap-${minutes}` };
-    const { outcome } = (await play.call("shared_sleep", nap)).value;
+    const { outcome } = (await play.call("sleep", nap)).value;
     const { now, clock } = await clockOf(timed.world.worldId, play.fixture);
     expect([outcome.simulationTime ?? now, String(clock.simulationAnchor)]).toEqual([now, now]);
     return [outcome.code ?? outcome.status, clock.running];
@@ -91,7 +91,7 @@ it("moves time by each act's length and by nothing else", {
   expect(await stopped(4)).toEqual(["committed", true]);
   expect(await stopped(1)).toEqual(["committed", false]);
   expect(await stopped(2)).toEqual(["world-over", false]);
-  expect((await play.call("shared_games", { token: timed.token })).value.over).toBe("game-1");
+  expect((await play.call("play_games", { token: timed.token })).value.over).toBe("game-1");
   // The choice is the world's from birth: its key gives the same world, or none with another clock.
   expect(await north(either, { time: "own" })).toBe(0);
 
@@ -129,9 +129,9 @@ it("moves time by each act's length and by nothing else", {
   const refused = { status: "refused" };
 
   // An accepted act takes its kind's length, the engine's or the pack's.
-  await takes(MINUTE, "shared_attempt", { text: scratch }, { ...done, ruling: { changed: true } });
-  await takes(2 * MINUTE, "shared_go", { exit: "north" }, done);
-  await takes(2 * MINUTE, "shared_go", { exit: "south" }, done);
+  await takes(MINUTE, "attempt", { text: scratch }, { ...done, ruling: { changed: true } });
+  await takes(2 * MINUTE, "go", { exit: "north" }, done);
+  await takes(2 * MINUTE, "go", { exit: "south" }, done);
   // So does a try that fails: the referee rules on the hammer and the desk, and nothing changes.
   expect(await send({ kind: "referee", action: gold, ...pair })).toMatchObject({
     value: { status: "committed" },
@@ -142,19 +142,19 @@ it("moves time by each act's length and by nothing else", {
   });
   await took(MINUTE, "a failed try");
   // What can't be done, fits no act here or wasn't understood takes no time.
-  await takes(0, "shared_attempt", { text: gold }, refused);
-  await takes(0, "shared_go", { exit: "nowhere" }, refused);
-  await takes(0, "shared_attempt", { text: "Make it disappear." }, refused);
-  await takes(0, "shared_attempt", { text: "Mark the moon." }, refused);
+  await takes(0, "attempt", { text: gold }, refused);
+  await takes(0, "go", { exit: "nowhere" }, refused);
+  await takes(0, "attempt", { text: "Make it disappear." }, refused);
+  await takes(0, "attempt", { text: "Mark the moon." }, refused);
 
   // Talk takes no time, and whoever is there perceives it.
   const { token: friend, personaId: friendId } = (
     await call("play_join", { invitation: mine.invitation })
   ).value;
-  const { people } = (await call("shared_look", { token })).value;
-  await takes(0, "shared_say", { text: "Good evening." }, done);
-  await takes(0, "shared_whisper", { personId: people[0].id, text: "Quietly now." }, done);
-  await takes(0, "shared_emote", { text: "holds up a shell." }, done);
+  const { people } = (await call("scene", { token })).value;
+  await takes(0, "say", { text: "Good evening." }, done);
+  await takes(0, "whisper", { personId: people[0].id, text: "Quietly now." }, done);
+  await takes(0, "emote", { text: "holds up a shell." }, done);
   // A close look is seen too, though what it finds is the visitor's own.
   for (const kind of ["listen", "touch"] as const) {
     expect(await send({ kind: "sense", action: { kind } } as never)).toMatchObject({
@@ -162,9 +162,9 @@ it("moves time by each act's length and by nothing else", {
     });
     await took(0, kind);
   }
-  const [thing] = (await call("shared_look", { token })).value.things;
-  await takes(0, "shared_examine", { target: thing.id }, done);
-  const { speech } = (await call("shared_wait", { token: friend })).value;
+  const [thing] = (await call("scene", { token })).value.things;
+  await takes(0, "examine", { target: thing.id }, done);
+  const { speech } = (await call("wait", { token: friend })).value;
   expect(speech.map(({ text }: { text: string }) => text)).toEqual([
     "Good evening.",
     "Quietly now.",
@@ -173,39 +173,39 @@ it("moves time by each act's length and by nothing else", {
     "feels around with their hands.",
   ]);
   // One player can't sleep the time of another away.
-  await takes(0, "shared_sleep", { minutes: 5 }, { ...done, waitingFor: [friendId] });
+  await takes(0, "sleep", { minutes: 5 }, { ...done, waitingFor: [friendId] });
   await call("play_leave", { token: friend });
   await took(5 * MINUTE, "the last blocker leaves");
 
   // Reading takes no time and leaves nothing behind: a look, why something happened, and a recap.
-  const [left] = (await call("shared_wait", { token })).value.items;
+  const [left] = (await call("wait", { token })).value.items;
   const before = await clockOf(worldId!);
-  expect((await call("shared_look", { token })).value.place).toBeDefined();
-  const { events } = (await call("shared_open", { token, eventIds: left.eventIds })).value;
+  expect((await call("scene", { token })).value.place).toBeDefined();
+  const { events } = (await call("play_why", { token, eventIds: left.eventIds })).value;
   expect(events).toMatchObject([{ eventId: left.eventIds[0], why: expect.anything() }]);
   const recap = await post("/v1/runtime/away-summary", { version: 1, ...mine.world }, token);
   expect(recap.status).toBe(200);
   expect(await clockOf(worldId!)).toEqual(before);
 
   // A wait passes the time it names, or ends when something the pack marks happens.
-  const quiet = await takes(5 * MINUTE, "shared_sleep", { minutes: 5 }, done);
+  const quiet = await takes(5 * MINUTE, "sleep", { minutes: 5 }, done);
   expect(quiet).toMatchObject({ simulationTime: String(now) });
   expect(quiet).not.toHaveProperty("roused");
   const dusk = DAY / 2 - (now % DAY);
   const roused = { ...done, simulationTime: String(now + dusk), roused: nightfall.text };
-  await takes(dusk, "shared_sleep", { minutes: 600, key: "dusk" }, roused);
+  await takes(dusk, "sleep", { minutes: 600, key: "dusk" }, roused);
   // Asked again, the same wait passes no more time and answers the same.
-  await takes(0, "shared_sleep", { minutes: 600, key: "dusk" }, roused);
-  await takes(0, "shared_sleep", { until: "teatime" }, { ...refused, code: "unknown-time" });
-  await takes(DAY / 2, "shared_sleep", {}, { ...done, roused: nightfall.text });
+  await takes(0, "sleep", { minutes: 600, key: "dusk" }, roused);
+  await takes(0, "sleep", { until: "teatime" }, { ...refused, code: "unknown-time" });
+  await takes(DAY / 2, "sleep", {}, { ...done, roused: nightfall.text });
   // So it does once the clock has moved on since.
-  await takes(0, "shared_sleep", { minutes: 600, key: "dusk" }, roused);
+  await takes(0, "sleep", { minutes: 600, key: "dusk" }, roused);
 
   // A look taken while the world lives through a wait shows it once it has.
-  const sleeping = takes(5 * MINUTE, "shared_sleep", { minutes: 5 }, done);
+  const sleeping = takes(5 * MINUTE, "sleep", { minutes: 5 }, done);
   const asleepAt = String(now);
   while ((await clockOf(worldId!)).now === asleepAt);
-  await call("shared_look", { token });
+  await call("scene", { token });
   const seen = await clockOf(worldId!);
   expect(BigInt(seen.now)).toBe(seen.clock!.simulationAnchor);
   await sleeping;
@@ -214,7 +214,7 @@ it("moves time by each act's length and by nothing else", {
   const other = (await call("play_join", { invitation: mine.invitation })).value.token;
   const from = now;
   const goes = async (who: string): Promise<object> => {
-    const { outcome } = (await call("shared_go", { token: who, exit: "north" })).value;
+    const { outcome } = (await call("go", { token: who, exit: "north" })).value;
     return outcome.code === "world_command_conflict" ? goes(who) : outcome;
   };
   expect(await Promise.all([token, other].map(goes))).toMatchObject([done, done]);
@@ -227,7 +227,7 @@ it("moves time by each act's length and by nothing else", {
   expect(turns).toBe(`0,${2 * MINUTE}`);
 
   // On the way back the second receipt shows elapsed time without either player's busy end.
-  await takes(2 * MINUTE, "shared_go", { token: other, exit: "south" }, done);
+  await takes(2 * MINUTE, "go", { token: other, exit: "south" }, done);
   const receipt = (await send({ kind: "move", exit: "south" })) as {
     events: { type: string; payload: { clockPolicy: unknown }; payloadHash: string }[];
   };

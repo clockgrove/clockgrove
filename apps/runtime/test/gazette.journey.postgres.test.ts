@@ -3,7 +3,7 @@
 // test-seconds: 11
 // test-claim: Private and shared guests read a finished day's paper, pack-named or default, as that
 //   day's ranked public feed with names, hidden entities unnamed, and event ids that play_why and
-//   shared_open resolve for a guest joining later, identical twice, and an unfinished day is
+//   play_why resolve for a guest joining later, identical twice, and an unfinished day is
 //   refused with its reason
 import { decodeWorldDayFeed } from "@clockgrove/contracts";
 import { withClientTransaction } from "@clockgrove/persistence";
@@ -184,7 +184,7 @@ it("prints a finished day's paper from its public feed to private and shared gue
   const late = (await shared.call("play_join")).value as { token: string };
   const lead = edition.items[0]!;
   const open = (args: Record<string, unknown>) =>
-    shared.call("shared_open", { token: late.token, eventIds: lead.eventIds, ...args });
+    shared.call("play_why", { token: late.token, eventIds: lead.eventIds, ...args });
   expect((await open({})).value).toEqual({
     events: [],
     unknown: true,

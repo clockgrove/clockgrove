@@ -86,7 +86,7 @@ it("pages private worlds under the town owner's inspection rights", async ({ onT
   ]);
   const { token, world: scope } = (await call("play_start", { entry: "one" })).value;
   const { token: second, world: other } = (await call("play_start", { entry: "one" })).value;
-  expect(await call("shared_sleep", { token: second, minutes: 5, key: "nap" })).toMatchObject({
+  expect(await call("sleep", { token: second, minutes: 5, key: "nap" })).toMatchObject({
     error: false,
   });
   const first = await page();
@@ -98,7 +98,7 @@ it("pages private worlds under the town owner's inspection rights", async ({ onT
   expect(playerPseudonym).toMatch(/^[a-z]+( [a-z]+){3}$/);
   expect(first.worlds[0].playerPseudonym).not.toBe(playerPseudonym);
   expect(prior.worlds[0].status).toBe("playing");
-  expect(await call("shared_go", { token, exit: "north", key: "step" })).toMatchObject({
+  expect(await call("go", { token, exit: "north", key: "step" })).toMatchObject({
     error: false,
   });
   await sql(`INSERT INTO clockgrove.feature_model_calls

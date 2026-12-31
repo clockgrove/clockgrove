@@ -6,7 +6,7 @@ declare module "../family.js" {
     plots: true;
   }
   interface LookReads {
-    /** The open plot a visitor holds or helps on, and its away report (`shared_plot`). */
+    /** The open plot a visitor holds or helps on, and its away report (`play_look`). */
     visitorPlot(query: VisitorPlotQuery): ReturnType<typeof readVisitorPlot>;
   }
 }

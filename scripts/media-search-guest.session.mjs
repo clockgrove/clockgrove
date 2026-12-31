@@ -32,24 +32,26 @@ for (const search of ["room", "world"]) {
           expect(answer.error, JSON.stringify(answer.value)).toBe(false);
           return answer.value;
         };
-        const { notice } = await tool("shared_media");
+        const { notice } = await tool("play_media");
         expect(notice.checkedBy.at(-1).service).toContain("GroveIndex");
-        const sent = await tool("shared_media_send", {
+        const sent = await tool("play_media_send", {
           kind: "sound",
           agree: notice.version,
           upload: Buffer.from(fixture("voice-memo.m4a")).toString("base64"),
         });
         expect(sent.upload.state).toBe("passed");
-        const { thingId } = (await tool("shared_bring", { item: sent.upload.item })).outcome;
+        const { thingId } = (
+          await tool("play_act", { action: { kind: "bring", item: sent.upload.item } })
+        ).outcome;
         expect(thingId).toBe(broughtObjectId(sent.upload.item));
-        await tool("shared_carry", { act: "drop", thingId });
+        await tool("play_act", { action: { kind: "carry", act: "drop", thingId } });
         const { tenantId, worldId } = live.scope;
         const index = mediaSearchIndex({
           MEDIA_SEARCH: JSON.stringify({ tenantId, worldId, url: server.url }),
           MEDIA_SEARCH_KEY: secret,
         });
         await index.reconcile(withSqlClient);
-        const find = () => tool("shared_media_search", { words: "cat" });
+        const find = () => tool("play_media", { find: "cat" });
         const matched = {
           status: "ok",
           message: "These might match, best matches first.",
@@ -86,7 +88,7 @@ for (const search of ["room", "world"]) {
         await index.reconcile(withSqlClient);
         expect(await seek()).toEqual([carried.outcome.thingId]);
         expect(await find()).toEqual(matched);
-        await tool("shared_go", { exit: "north" });
+        await tool("play_act", { action: { kind: "go", exit: "north" } });
         expect(await find()).toEqual(
           search === "world"
             ? matched
@@ -98,7 +100,7 @@ for (const search of ["room", "world"]) {
             status: "unavailable",
             message: "Media search is unavailable. Try again later.",
           });
-          expect((await tool("shared_look")).place).toBeDefined();
+          expect((await tool("play_look")).look.place).toBeDefined();
         }
       },
       { mediaSearch: { url: server.url, key: secret } },

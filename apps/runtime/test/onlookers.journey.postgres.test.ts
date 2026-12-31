@@ -125,15 +125,15 @@ it("remembers what spilled in sight and names the presenter", async ({ onTestFin
     b = await join(),
     c = await join(),
     who = name(a.personaId);
-  const look = async (token: string) => (await call("shared_look", { token })).value;
+  const look = async (token: string) => (await call("scene", { token })).value;
   const act = async (action: object) => {
     const { value } = await call("play_act", { token: a.token, action });
     expect(value.outcome, JSON.stringify([action, value.outcome])).toMatchObject({
       status: "committed",
     });
   };
-  await call("shared_go", { token: c.token, exit: "north" });
-  for (const target of [chest, desk]) await call("shared_play", { token: a.token, target });
+  await call("go", { token: c.token, exit: "north" });
+  for (const target of [chest, desk]) await call("play", { token: a.token, target });
   await act({ kind: "touch" });
   await act({ kind: "carry", act: "pickup", thingId: "visitor-object-9" });
   await act({ kind: "put", objectId: "visitor-object-9", containerId: chest });
@@ -163,7 +163,7 @@ it("remembers what spilled in sight and names the presenter", async ({ onTestFin
   expect(spill, JSON.stringify(spill)).toContain(
     "Chest breaks into 2 boards and splinters. Axe comes out. Hammer comes out.",
   );
-  await call("shared_go", { token: c.token, exit: "south" });
+  await call("go", { token: c.token, exit: "south" });
   // It lies in the open now, so whoever comes later sees it too.
   for (const { token } of [b, c])
     expect(JSON.stringify((await look(token)).things)).toContain("visitor-object-9");
@@ -191,15 +191,15 @@ it("names who says whose a thing is, releases a load or leaves", async ({ onTest
   const a = await join(),
     b = await join(),
     c = await join();
-  const look = async () => (await call("shared_look", { token: c.token })).value.perceived;
+  const look = async () => (await call("scene", { token: c.token })).value.perceived;
   const lift = async () => {
-    await call("shared_commons", {
+    await call("action", {
       token: a.token,
       kind: "lift",
       objectId: chest,
       personId: b.personaId,
     });
-    await call("shared_commons", {
+    await call("action", {
       token: b.token,
       kind: "accept",
       help: "lift",
@@ -209,7 +209,7 @@ it("names who says whose a thing is, releases a load or leaves", async ({ onTest
   };
   // Whose a thing is and whom its owner lets use it: the one named is told, and whoever is there.
   const own = async (kind: string, to?: string) => {
-    const { value } = await call("shared_commons", {
+    const { value } = await call("action", {
       token: a.token,
       kind,
       objectId: hammer,
@@ -221,7 +221,7 @@ it("names who says whose a thing is, releases a load or leaves", async ({ onTest
   await own("own-allow", b.personaId);
   await own("own-disallow", b.personaId);
   await own("own-release");
-  const told = (await call("shared_look", { token: b.token })).value.perceived;
+  const told = (await call("scene", { token: b.token })).value.perceived;
   const [ada, bo] = [a, b].map(({ personaId }) => name(personaId));
   for (const [perceived, to] of [
     [told, "you"],
@@ -236,7 +236,7 @@ it("names who says whose a thing is, releases a load or leaves", async ({ onTest
       ]),
     );
   await lift();
-  await call("shared_commons", { token: b.token, kind: "let-go" });
+  await call("action", { token: b.token, kind: "let-go" });
   expect(await look()).toContain(
     `${name(b.personaId)} lets go of Chest, and ${name(a.personaId)} and ${name(b.personaId)} set it down.`,
   );

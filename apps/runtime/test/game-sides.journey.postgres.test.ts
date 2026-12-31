@@ -77,10 +77,10 @@ it("hands a valley to an invited guest who plays to the ending", async ({ onTest
         await join(),
         await join(),
       ];
-      const games = async ({ token }: Guest) => (await call("shared_games", { token })).value;
-      const look = async ({ token }: Guest) => (await call("shared_look", { token })).value;
+      const games = async ({ token }: Guest) => (await call("play_games", { token })).value;
+      const look = async ({ token }: Guest) => (await call("scene", { token })).value;
       const act = async ({ token }: Guest, kind: string, args: object) => {
-        const { value } = await call("shared_commons", { token, kind, ...args });
+        const { value } = await call("action", { token, kind, ...args });
         expect(value.outcome?.status).toBe("committed");
       };
       await act(north, "game-start", { game: "valleys", sideId: "north" });

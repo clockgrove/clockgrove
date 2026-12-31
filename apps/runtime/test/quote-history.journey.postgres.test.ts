@@ -35,15 +35,15 @@ it("refuses restored prices and stock before moving either payment leg", async (
     const serve = serving(fixture, worker, pack, path.join(directory, "games"));
     await serve("provision", async (world, call) => {
       const { token } = (await call("play_join")).value;
-      await call("shared_go", { token, exit: "yard" });
+      await call("go", { token, exit: "yard" });
       const purseId = "tallowmere.purse",
         goodsId = "tallowmere.hamper";
       const look = async () => (await call("play_look", { token })).value;
       const original = (await look()).look.quotes[0];
       for (const thingId of [purseId, goodsId]) {
-        expect(
-          (await call("shared_carry", { token, act: "pickup", thingId })).value.outcome.status,
-        ).toBe("committed");
+        expect((await call("carry", { token, act: "pickup", thingId })).value.outcome.status).toBe(
+          "committed",
+        );
       }
       const offer = async () => {
         const { look: scene, may } = await look();
@@ -74,13 +74,12 @@ it("refuses restored prices and stock before moving either payment leg", async (
         ["tallowmere.barrels", 1, 6],
       ] as const) {
         const stale = await offer();
-        const split = (
-          await call("shared_commons", { token, kind: "amount-divide", objectId, quantity })
-        ).value.outcome;
+        const split = (await call("action", { token, kind: "amount-divide", objectId, quantity }))
+          .value.outcome;
         expect(split, split.reason).toMatchObject({ status: "committed" });
         await attempt(stale, price);
         const joined = (
-          await call("shared_commons", {
+          await call("action", {
             token,
             kind: "amount-join",
             objectId: split.thingId,

@@ -41,9 +41,9 @@ it("lets Wickerfold guests trade their plots' food and water with each other and
       text: "Done.",
     };
     const commons = async (call: Call, token: string, args: Record<string, unknown>) =>
-      (await call("shared_commons", { token, ...args })).value.outcome;
+      (await call("action", { token, ...args })).value.outcome;
     const plot = async (call: Call, token: string) =>
-      (await call("shared_plot", { token })).value as {
+      (await call("plot", { token })).value as {
         plot: { water: number; food: number };
         offers: { id: string }[];
       };
@@ -180,7 +180,7 @@ it("lets Wickerfold guests trade their plots' food and water with each other and
       expect(await holdings(call, before.a)).toEqual({ water: 5, food: 1 });
       // A reads the trade on its return, naming no holder of Bettany's that visitors are not shown.
       const lines = async () =>
-        (await call("shared_plot", { token: before.a })).value.report.lines as string[];
+        (await call("plot", { token: before.a })).value.report.lines as string[];
       const told = await lines();
       expect(told.join("\n")).not.toMatch(/basket-bettany|can-bettany/u);
       expect(told.slice(-3).map((line) => line.replace(/^Day \d+ \d\d:\d\d /u, ""))).toEqual([

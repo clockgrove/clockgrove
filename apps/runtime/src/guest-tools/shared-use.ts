@@ -2,7 +2,7 @@ import { text } from "./schema.js";
 import { after, defineSharedTool } from "./shared-play.js";
 
 defineSharedTool({
-  name: "shared_use",
+  name: "use",
   destructive: true,
   commands: ["visitor.use"],
   keyed: true,

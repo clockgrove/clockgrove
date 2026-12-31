@@ -46,7 +46,7 @@ it("answers an act that waits at once, and does it once at its turn", async ({
         FROM clockgrove.events WHERE event_type='visitor.commons'`);
     let token = "";
     const plot = async (call: Call, kind: string, args: object = {}) =>
-      (await call("shared_commons", { token, kind, plotId: STILE, ...args })).value.outcome;
+      (await call("action", { token, kind, plotId: STILE, ...args })).value.outcome;
 
     const send = async (world: LocalWorldReady, body: unknown) => {
       const answer = await poster(world.origin)("/v1/runtime/commands", body, token);
@@ -109,7 +109,7 @@ it("answers an act that waits at once, and does it once at its turn", async ({
       ]);
       // The same command again is the same act, in the same place.
       expect(await send(world, body)).toMatchObject({ commandId, ahead: 0 });
-      const said = (await call("shared_say", { token, text: "Lovely day." })).value;
+      const said = (await call("say", { token, text: "Lovely day." })).value;
       expect(said.outcome.status).toBe("committed");
       // Its id is its own until it is done: nothing else is said or done under it.
       const reused = async (body: { command: unknown }, change: object) => {
@@ -140,7 +140,7 @@ it("answers an act that waits at once, and does it once at its turn", async ({
            WHERE command_id = '${spoken.commandId}'`);
       const { type, payload } = command as Record<string, unknown>;
       expect(await reused(spoken.body, { type, payload })).toEqual([409, "command_id_reused"]);
-      const { acts: listed } = (await call("shared_wait", { token })).value.look;
+      const { acts: listed } = (await call("wait", { token })).value.look;
       expect(listed).toMatchObject([
         { id: commandId, act: "plot-water", status: "waiting", startsAt: claimed.nextFreeAt },
         { id: second.id, act: "plot-release", status: "waiting", startsAt: second.startsAt },
@@ -178,7 +178,7 @@ it("answers an act that waits at once, and does it once at its turn", async ({
         const passed = await poster(world.origin)(pathname, body, world.owner.credential);
         expect(await passed.json()).toMatchObject({ complete: true });
       };
-      const acts = async () => (await call("shared_wait", { token })).value.look.acts;
+      const acts = async () => (await call("wait", { token })).value.look.acts;
       await pass(60_000);
       await expect.poll(done, { timeout: 30_000 }).toBe("plot-claim plot-water");
       expect((await acts())[1].status).toBe("waiting");

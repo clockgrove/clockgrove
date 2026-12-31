@@ -71,16 +71,16 @@ it("warns of danger through play and undoes the confirmed fall alone and with fr
     command(scope, mine, "visitor.care", { action, confirmCommandId });
   await command(scope, mine, "visitor.care", { action }, "not-fatal");
   expect(
-    (await call("shared_carry", { token, act: "pickup", thingId: hammer })).value.outcome.status,
+    (await call("carry", { token, act: "pickup", thingId: hammer })).value.outcome.status,
   ).toBe("committed");
   expect(
     (await call("play_act", { token, action: { kind: "light", target: hammer } })).value.outcome
       .status,
   ).toBe("committed");
-  let reply = (await call("shared_sleep", { token, minutes: 5, key: "nap" })).value;
+  let reply = (await call("sleep", { token, minutes: 5, key: "nap" })).value;
   const items = [...reply.items];
   while (reply.outcome.status === "pending") {
-    reply = (await call("shared_retry", { token, retry: reply.outcome.retry })).value;
+    reply = (await call("play_act", { token, retry: reply.outcome.retry })).value;
     items.push(...reply.items);
   }
   expect(items.filter((item) => item.category === "danger")).toMatchObject(

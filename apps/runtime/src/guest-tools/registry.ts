@@ -1,4 +1,4 @@
-import type { JsonSchemaType, McpServer } from "@modelcontextprotocol/server";
+import type { McpServer } from "@modelcontextprotocol/server";
 import type { GuestEdition, PublishedCitations } from "../gazette.js";
 import type { Fields } from "./schema.js";
 import type { Claim, SharedPlay } from "./shared-play.js";
@@ -51,11 +51,6 @@ export interface GuestToolContext {
 export interface GuestTool {
   /** The tool names this module registers, in the order it registers them. */
   readonly names: readonly string[];
-  /** A single visitor act that can also run inside an ordered message. */
-  readonly step?: {
-    schema: JsonSchemaType;
-    run(context: GuestToolContext, args: Record<string, unknown>): Promise<Record<string, unknown>>;
-  };
   register(context: GuestToolContext): void;
 }
 

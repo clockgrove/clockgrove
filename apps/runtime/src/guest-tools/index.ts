@@ -1,7 +1,6 @@
 // Each line registers one guest tool; their order here is the order tools/list shows them in.
 import "./news.js";
 import "./gazette.js";
-import "./shared-look.js";
 import "./shared-notebook.js";
 import "./shared-examine.js";
 import "./shared-go.js";
@@ -22,20 +21,18 @@ import "./shared-whisper.js";
 import "./shared-talk.js";
 import "./shared-wait.js";
 import "./shared-sleep.js";
-import "./shared-retry.js";
 import "./shared-open.js";
 import "./shared-commons.js";
 import "./shared-plot.js";
 import "./shared-games.js";
 import "./shared-try.js";
 import "./shared-media.js";
-import "./shared-media-send.js";
 import "./shared-media-bring.js";
 import "./shared-media-delete.js";
 import "./shared-media-search.js";
 import "./pass.js";
 import "./shared-stand.js";
-import "./shared-sequence.js";
+import "./play-sequence.js";
 import "./play.list.js";
 
 export { type GuestTool, type GuestToolContext, guestTools } from "./registry.js";

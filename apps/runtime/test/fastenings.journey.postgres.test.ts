@@ -114,7 +114,7 @@ it("holds against the recorded mass sum and gives to a pry in town and private p
         ).toMatchObject({ status: "committed" });
     }
     if (!timed) {
-      const { items } = (await call("shared_wait", { token: first.token })).value;
+      const { items } = (await call("wait", { token: first.token })).value;
       expect(items).toContainEqual(
         expect.objectContaining({
           category: "sound",

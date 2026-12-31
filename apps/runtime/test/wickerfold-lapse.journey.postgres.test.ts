@@ -26,9 +26,9 @@ it("lets one visitor claim the Wickerfold plot another left to lapse", {
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(fixture, workerScript, await pack, path.join(directory, "games"));
     const act = async (call: Call, token: string, kind: string, args = {}) =>
-      (await call("shared_commons", { token, kind, plotId: STILE, ...args })).value.outcome;
+      (await call("action", { token, kind, plotId: STILE, ...args })).value.outcome;
     const read = async (call: Call, token: string, args = {}) =>
-      (await call("shared_plot", { token, ...args })).value;
+      (await call("plot", { token, ...args })).value;
 
     const before = await serve("provision", async (world, call) => {
       const advance = advanceWickerfold(world);
@@ -57,12 +57,12 @@ it("lets one visitor claim the Wickerfold plot another left to lapse", {
         "The claim on the Stile bed lapses at Day 37 00:00 unless it is tended.",
       );
       expect(await act(call, b.token, "plot-claim")).toMatchObject({ code: "held" });
-      await call("shared_look", { token: b.token });
+      await call("scene", { token: b.token });
 
       await advance(36 * DAY + HOUR);
       expect(await read(call, a.token)).toMatchObject({ plot: null });
       const lapse = "Nobody tended the Stile bed, and the claim on it has lapsed.";
-      expect((await call("shared_look", { token: b.token })).value.perceived).toContain(lapse);
+      expect((await call("scene", { token: b.token })).value.perceived).toContain(lapse);
       expect(await act(call, a.token, "plot-water", { quantity: 1 })).toMatchObject({
         code: "not-allowed",
       });

@@ -40,7 +40,7 @@ it("shows who shuts the lid or covers a lit opening", { timeout: 60000 }, async 
   const a = (await call("play_join")).value,
     b = (await call("play_join")).value;
   const who = "Guest " + a.personaId.slice(14, 20);
-  const seen = async () => (await call("shared_look", { token: b.token })).value.perceived;
+  const seen = async () => (await call("scene", { token: b.token })).value.perceived;
   const act = async (action: object) => {
     const { value } = await call("play_act", { token: a.token, action });
     expect(value.outcome, JSON.stringify([action, value.outcome?.reason])).toMatchObject({

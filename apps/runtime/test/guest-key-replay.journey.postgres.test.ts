@@ -105,14 +105,14 @@ it("leaves later speech for the next act after takeover of a wait or talk", asyn
     skew += GUEST_ACTION_CLAIM_MS + 1;
     const winner = await act();
     const text = "After " + key + ".";
-    await call("shared_say", { token: other.token, text });
+    await call("say", { token: other.token, text });
     release.resolve();
     const late = await lost;
     expect(winner.value.outcome?.status, key).toBe(
       key === "talk" || key === "speech" ? "committed" : "waited",
     );
     expect.soft(late.value.outcome, key).toEqual(winner.value.outcome);
-    const heard = (await call("shared_wait", { token })).value.speech;
+    const heard = (await call("wait", { token })).value.speech;
     expect.soft(heard, key).toEqual([line(other.personaId, text)]);
   }
 });

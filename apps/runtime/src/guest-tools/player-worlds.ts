@@ -5,7 +5,7 @@ import { SharedRefusal, sharedScope } from "./shared-play.js";
 
 type Player = Pick<GuestToolContext, "shared" | "member">;
 
-/** Exchanges the guest's token for one whose every shared_* call is in the world `answer` names. */
+/** Exchanges the guest's token for one whose every play_* call is in the world `answer` names. */
 export async function inWorld(
   { shared: { required }, member }: Player,
   token: string,

@@ -78,7 +78,7 @@ it("continues the deal across games and births and refuses ranked claims", async
       status: "committed",
     });
   const hand = async (token: string) =>
-    (await ask("shared_look", { token })).holding.pieces.map(({ id }: { id: string }) => id);
+    (await ask("scene", { token })).holding.pieces.map(({ id }: { id: string }) => id);
   const deal = async (token: string) => {
     await act(token, { kind: "game-start", game: "lift" });
     return { gameId: (await ask("play_games", { token })).playing[0].id, cards: await hand(token) };
@@ -130,7 +130,7 @@ it("continues the deal across games and births and refuses ranked claims", async
   });
   const score = async (token: string) => (await ask("play_why", { token, gameId })).score;
   expect(
-    (await ask("shared_try", { token, gameId, result: "good", act: "pickup", thingId })).outcome,
+    (await ask("try", { token, gameId, result: "good", act: "pickup", thingId })).outcome,
   ).toMatchObject({ status: "refused", code: "no-skill-test" });
   expect(await score(token)).toMatchObject({ yours: 0, shared: 0 });
   await act(other.token, { kind: "carry", act: "pickup", thingId });

@@ -65,7 +65,7 @@ it("explains a tested pickup and who finished the game", async ({ onTestFinished
   expect(score.maximum).toBe(5);
   await act(token, { kind: "game-invite", gameId, personaId: other.personaId });
   await act(other.token, { kind: "game-join", gameId });
-  const { outcome } = await ask("shared_try", {
+  const { outcome } = await ask("try", {
     token: other.token,
     gameId,
     result: "good",

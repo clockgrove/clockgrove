@@ -205,7 +205,7 @@ Policy comparisons at `POST /v1/runtime/why/counterfactual` require inspection, 
 ## Living client reports
 
 With `LivingWorldClient` from `@clockgrove/client`, pass `report` in the options of any play method.
-For any `play_*` or `shared_*` tool, including app-only tools, use
+For any `play_*` tool, including app-only tools, use
 `play.callTool(name, args, report)` for the raw MCP answer. Optional report
 failures leave the tool's result alone. Entry tools report in the world entered.
 Use a new UUID per request and reuse it on retries. The first receipt wins for that

@@ -30,12 +30,12 @@ it("hears the cooper blame oak and the sawyer blame the cooper", { timeout: 300_
     );
     await serve("provision", async (world, call) => {
       const { token } = (await call("play_join")).value;
-      const look = async () => (await call("shared_look", { token })).value;
+      const look = async () => (await call("scene", { token })).value;
       const quotes = async () => (await look()).quotes;
       const square = await look();
       expect(square.quotes).toBeUndefined();
       expect(square.shopOffers).toBeUndefined();
-      await call("shared_go", { token, exit: "yard" });
+      await call("go", { token, exit: "yard" });
       const stock = { stockId: "tallowmere.barrels", money: "coin", stockTag: expect.any(String) };
       expect(await quotes()).toEqual([
         {
@@ -49,7 +49,7 @@ it("hears the cooper blame oak and the sawyer blame the cooper", { timeout: 300_
       const purseId = "tallowmere.purse",
         hamper = "tallowmere.hamper";
       const pickup = async (thingId: string) => {
-        const { outcome } = (await call("shared_carry", { token, act: "pickup", thingId })).value;
+        const { outcome } = (await call("carry", { token, act: "pickup", thingId })).value;
         expect(outcome, outcome?.reason).toMatchObject({ status: "committed" });
       };
       await pickup(purseId);
@@ -65,7 +65,7 @@ it("hears the cooper blame oak and the sawyer blame the cooper", { timeout: 300_
           .digest("hex"),
       );
       const divided = (
-        await call("shared_commons", {
+        await call("action", {
           token,
           kind: "amount-divide",
           objectId: "tallowmere.oak",
@@ -157,14 +157,14 @@ it("hears the cooper blame oak and the sawyer blame the cooper", { timeout: 300_
         { id: "tallowmere.cooper", words: "I sold one barrel for 9 coins." },
       ]);
       const other = (await call("play_join")).value;
-      await call("shared_go", { token: other.token, exit: "yard" });
+      await call("go", { token: other.token, exit: "yard" });
       for (const thingId of [purseId, hamper]) {
-        expect(
-          (await call("shared_carry", { token, act: "drop", thingId })).value.outcome,
-        ).toMatchObject({ status: "committed" });
+        expect((await call("carry", { token, act: "drop", thingId })).value.outcome).toMatchObject({
+          status: "committed",
+        });
         expect(
           (
-            await call("shared_commons", {
+            await call("action", {
               token: other.token,
               kind: "own-claim",
               objectId: thingId,

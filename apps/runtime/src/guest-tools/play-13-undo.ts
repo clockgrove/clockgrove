@@ -21,13 +21,13 @@ definePlayTool({
     if (point !== undefined) {
       if (answer !== undefined || undoId !== undefined)
         throw refuse("Ask for a point or answer a question separately.");
-      return sharedRun("shared_commons")(shared, { kind: `undo-${point}`, token }, context);
+      return sharedRun("commons")(shared, { kind: `undo-${point}`, token }, context);
     }
     if ((undoId === undefined) !== (answer === undefined))
       throw refuse(
         "Pass undoId and answer together, or neither to take back the player's own act.",
       );
     const act = answer === undefined ? { kind: "undo" } : { kind: `undo-${answer}`, undoId };
-    return sharedRun("shared_commons")(shared, { ...act, token }, context);
+    return sharedRun("commons")(shared, { ...act, token }, context);
   },
 });

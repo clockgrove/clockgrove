@@ -586,7 +586,7 @@ export async function answerStatelessMcp(
     const living =
       method === "tools/call" &&
       typeof eventName === "string" &&
-      /^(?:play_|shared_|make_pass$|use_pass$)/u.test(eventName);
+      /^(?:play_|make_pass$|use_pass$)/u.test(eventName);
     const meta = params?._meta;
     const parent =
       meta && typeof meta === "object" && "traceparent" in meta ? meta.traceparent : undefined;

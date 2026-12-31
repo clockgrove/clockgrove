@@ -14,7 +14,7 @@ export const words: FamilyWords = {
         [token, objectId],
         [caller, "beacon.hammer"],
       ]) {
-        const pickup = await call("shared_carry", { token: player, act: "pickup", thingId });
+        const pickup = await call("carry", { token: player, act: "pickup", thingId });
         expect(pickup.value.outcome.status).toBe("committed");
       }
     },

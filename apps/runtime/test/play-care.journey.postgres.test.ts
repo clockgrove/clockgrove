@@ -152,8 +152,8 @@ it("cares for two players without models", async ({ onTestFinished }) => {
     "At 300000 ms you stopped being cold.",
   );
   const examine = async () =>
-    (await call("shared_examine", { token: ben.token, target: personaId, sense: "look" })).value
-      .outcome.examined.text;
+    (await call("examine", { token: ben.token, target: personaId, sense: "look" })).value.outcome
+      .examined.text;
   const glance = (await call("play_look", { token: ben.token })).value.look.visibleFacts;
   expect(glance).toContainEqual({
     subject: personaId,

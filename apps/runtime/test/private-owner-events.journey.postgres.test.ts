@@ -96,8 +96,8 @@ it("follows private play once across undo, resumed delivery and a full town", as
   await expect(subscribe("ended", won)).rejects.toMatchObject({ kind: "invalidParams" });
   const { token, world: scope } = (await call("play_start", { entry: "one" })).value;
   const { token: second, world: other } = (await call("play_start", { entry: "one" })).value;
-  expect((await call("shared_go", { token, exit: "north", key: "step" })).error).toBe(false);
-  expect((await call("shared_sleep", { token: second, minutes: 5, key: "nap" })).error).toBe(false);
+  expect((await call("go", { token, exit: "north", key: "step" })).error).toBe(false);
+  expect((await call("sleep", { token: second, minutes: 5, key: "nap" })).error).toBe(false);
   const time = async (id: string, column: string, from: string) =>
     new Date(
       await sql(`SELECT ${column} FROM clockgrove.${from} WHERE world_id='${id}'`),
@@ -108,7 +108,7 @@ it("follows private play once across undo, resumed delivery and a full town", as
   const whenEnded = await sql(
     `SELECT recorded_at FROM clockgrove.events WHERE world_id='${other.worldId}' AND payload#>>'{fact,action}'='game-ended'`,
   );
-  const undo = await call("shared_commons", { token, kind: "undo" });
+  const undo = await call("action", { token, kind: "undo" });
   expect(undo.value.outcome, undo.value.error).toMatchObject({
     status: "committed",
     undone: { acts: 1 },
@@ -196,7 +196,7 @@ it("follows private play once across undo, resumed delivery and a full town", as
   const quietSub = await subscribe("idle", idle, "poll", delay);
   await read(quietSub, quiet.scope, new Date(quiet.lastPlayedAtMs + delay).toISOString());
   await quietSub.cancel();
-  expect((await call("shared_go", { token, exit: "north", key: "again" })).error).toBe(false);
+  expect((await call("go", { token, exit: "north", key: "again" })).error).toBe(false);
   const next = await subscribe("won", resume);
   const latest = await sql(
     `SELECT max(recorded_at) FROM clockgrove.events WHERE world_id='${scope.worldId}' AND payload#>>'{fact,action}'='game-ended'`,

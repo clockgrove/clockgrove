@@ -133,7 +133,7 @@ it("refuses new invitations when play stops and tells a late arrival", async ({
     },
   });
   const { token, invitation } = (await call("play_start", {})).value;
-  expect((await call("shared_sleep", { token, minutes: 5, key: "nap" })).value.outcome.status).toBe(
+  expect((await call("sleep", { token, minutes: 5, key: "nap" })).value.outcome.status).toBe(
     "committed",
   );
   expect((await call("play_invite", { token })).value).toMatchObject({

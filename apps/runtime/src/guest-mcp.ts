@@ -24,7 +24,7 @@ export const GUEST_MCP_TOOLS: readonly string[] = guestTools.flatMap(({ names })
  * tool argument, which the storyteller's model would see.
  */
 export const PROGRAM_HEADER = "clockgrove-program";
-const SHARED_TOOLS = GUEST_MCP_TOOLS.filter((name) => /^(?:play|shared)_/u.test(name));
+const PLAY_TOOLS = GUEST_MCP_TOOLS.filter((name) => name.startsWith("play_"));
 
 export interface GuestMcp {
   /**
@@ -68,14 +68,14 @@ export async function handleGuestMcpRequest(
   guest: GuestMcp,
 ): Promise<Response | Request> {
   if (guest.games === undefined) {
-    // No guest issuer here: hand back everything but a play_* or shared_* call, for today's path.
+    // No guest issuer here: hand back everything but a play_* call, for today's path.
     if (request.method !== "POST") return request;
     let named: unknown;
     try {
       const input = message(JSON.parse((await boundedWorldMcpBody(request.clone())).text));
       if (input?.method === "tools/call") named = message(input.params)?.name;
     } catch {}
-    if (!(SHARED_TOOLS as readonly unknown[]).includes(named)) return request;
+    if (!(PLAY_TOOLS as readonly unknown[]).includes(named)) return request;
   }
   const origin = request.headers.get("origin");
   if (origin !== null && origin !== guest.ownOrigin && !guest.clientOrigins?.has(origin))

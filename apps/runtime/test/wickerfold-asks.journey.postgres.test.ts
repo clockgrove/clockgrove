@@ -109,7 +109,7 @@ it("does what a guest asks by a grower's own rules, and answers plainly when it 
       const { tenantId, worldId } = world.scope;
       const asker = (await call("play_join")).value;
       const talk = async (text: string, token = asker.token) =>
-        (await call("shared_talk", { token, personId: "wick.bettany", text })).value;
+        (await call("talk", { token, personId: "wick.bettany", text })).value;
 
       const recorded = (summary: string) =>
         sql(
@@ -156,7 +156,7 @@ it("does what a guest asks by a grower's own rules, and answers plainly when it 
         sources: long.sources,
       });
       const commons = async (args: object) =>
-        (await call("shared_commons", { token: asker.token, ...args })).value.outcome;
+        (await call("action", { token: asker.token, ...args })).value.outcome;
       expect(await commons({ kind: "plot-claim", plotId: STILE })).toMatchObject({
         status: "committed",
       });
@@ -164,7 +164,7 @@ it("does what a guest asks by a grower's own rules, and answers plainly when it 
       expect(await commons({ kind: "trade-offer", to: "wick.bettany", ...offer })).toMatchObject({
         status: "committed",
       });
-      const held = async () => (await call("shared_plot", { token: asker.token })).value;
+      const held = async () => (await call("plot", { token: asker.token })).value;
       expect(await held()).toMatchObject({ plot: { water: 10 }, offers: [{}] });
       expect((await talk("Will you take my offer?")).outcome).toMatchObject({
         reply: { text: "A fair trade." },
@@ -252,7 +252,7 @@ it("does what a guest asks by a grower's own rules, and answers plainly when it 
     )("provision", async (_world, call) => {
       const { token } = (await call("play_join")).value;
       const talk = { token, personId: "wick.bettany", text: HELLO };
-      expect((await call("shared_talk", talk)).value.outcome).toEqual(plainly);
+      expect((await call("talk", talk)).value.outcome).toEqual(plainly);
       expect(
         (
           await database.psqlQuery(
@@ -264,7 +264,7 @@ it("does what a guest asks by a grower's own rules, and answers plainly when it 
       ).toBe("Author's line (models off)");
       // Asked how she knows, and asked again, the line she answers for is still her author's.
       for (const text of ["How do you know?", "But how do you know that?"])
-        expect((await call("shared_talk", { ...talk, text })).value.outcome.reply).toEqual({
+        expect((await call("talk", { ...talk, text })).value.outcome.reply).toEqual({
           ...plainly.reply,
           text: "I've always known it.",
         });

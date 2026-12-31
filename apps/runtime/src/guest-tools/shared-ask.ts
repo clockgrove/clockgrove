@@ -3,7 +3,7 @@ import { kind, text } from "./schema.js";
 import { after, defineSharedTool } from "./shared-play.js";
 
 defineSharedTool({
-  name: "shared_ask",
+  name: "ask",
   destructive: true,
   commands: ["visitor.ask"],
   keyed: true,

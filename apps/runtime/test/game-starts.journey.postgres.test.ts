@@ -141,10 +141,10 @@ it("gives four players different starts and Jo alone the ferry knot", async ({
       const captain = await join();
       const others = [await join(), await join(), await join()];
       const late = await join();
-      const games = async ({ token }: Guest) => (await call("shared_games", { token })).value;
-      const look = async ({ token }: Guest) => (await call("shared_look", { token })).value;
+      const games = async ({ token }: Guest) => (await call("play_games", { token })).value;
+      const look = async ({ token }: Guest) => (await call("scene", { token })).value;
       const act = async ({ token }: Guest, kind: string, args: object) => {
-        const { outcome } = (await call("shared_commons", { token, kind, ...args })).value;
+        const { outcome } = (await call("action", { token, kind, ...args })).value;
         return outcome;
       };
       const play = async (guest: Guest, kind: string, args: object) =>
@@ -152,7 +152,7 @@ it("gives four players different starts and Jo alone the ferry knot", async ({
       const invite = (guest: Guest, gameId: string) =>
         play(captain, "game-invite", { gameId, personaId: guest.personaId });
       const open = async ({ token }: Guest) =>
-        (await call("shared_use", { token, toolId, targetId, use: "open" })).value.outcome;
+        (await call("use", { token, toolId, targetId, use: "open" })).value.outcome;
       await play(captain, "game-start", { game: "ferry" });
       const gameId = "game-1";
       for (const guest of others) {

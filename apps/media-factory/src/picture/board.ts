@@ -30,7 +30,7 @@ function thread(entry: NotebookEntry, look: Look | undefined): Thread {
   };
 }
 
-/** One read, with at most the words already released to this player by shared_games. */
+/** One read, with at most the words already released to this player by play_games. */
 export function notebookBoard(body: Record<string, unknown>, look: Look | undefined) {
   if (Object.keys(body).some((key) => key !== "notebook" && key !== "revealed")) return;
   const { revealed } = body;

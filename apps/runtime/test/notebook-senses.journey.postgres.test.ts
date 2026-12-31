@@ -49,15 +49,15 @@ it("keeps what a player finds, hears and brings about, and nothing from another 
   });
   const join = async () => (await call("play_join")).value.token as string;
   const [token, other] = [await join(), await join()];
-  const attempt = (text: string) => call("shared_attempt", { token, text });
+  const attempt = (text: string) => call("attempt", { token, text });
   await attempt("Listen");
   await attempt("Feel");
-  await call("shared_carry", { token, act: "pickup", thingId: "beacon.hammer" });
+  await call("carry", { token, act: "pickup", thingId: "beacon.hammer" });
   await attempt("Kindle");
   await attempt(scratch);
-  await call("shared_go", { token, exit: "north" });
-  await call("shared_say", { token: other, text: "Alone at last." });
-  const { entries } = (await call("shared_notebook", { token })).value;
+  await call("go", { token, exit: "north" });
+  await call("say", { token: other, text: "Alone at last." });
+  const { entries } = (await call("play_notebook", { token })).value;
   expect(entries.map(({ text }: { text: string }) => text)).toEqual([
     "You come into Darkness. It is too dark to see.",
     "You listen. Mice scratch in the wall.",
@@ -72,8 +72,8 @@ it("keeps what a player finds, hears and brings about, and nothing from another 
   const hears = await unsighted;
   const { token: listener } = (await hears.call("play_join")).value;
   const { token: speaker } = (await hears.call("play_join")).value;
-  await hears.call("shared_say", { token: speaker, text: "Still here." });
-  const [came, told] = (await hears.call("shared_notebook", { token: listener })).value.entries;
+  await hears.call("say", { token: speaker, text: "Still here." });
+  const [came, told] = (await hears.call("play_notebook", { token: listener })).value.entries;
   expect(came.text).toBe("You come into Somewhere. You cannot see.");
   const place = { kind: "place", id: "beacon.hall", name: "Somewhere" };
   expect(came.about).toEqual([place]);
@@ -98,9 +98,9 @@ it("lets a watcher see an emote by a player's held lamp", async ({ onTestFinishe
   const { invitation } = (await call("play_invite", { token, kind: "watch" })).value;
   const watcher = (await call("play_join", { invitation })).value;
   expect(watcher.as).toBe("watch");
-  await call("shared_carry", { token, act: "pickup", thingId: "beacon.hammer" });
-  await call("shared_attempt", { token, text: "Kindle" });
-  await call("shared_emote", { token, text: "waves" });
-  const seen = (await call("shared_look", { token: watcher.token })).value;
+  await call("carry", { token, act: "pickup", thingId: "beacon.hammer" });
+  await call("attempt", { token, text: "Kindle" });
+  await call("emote", { token, text: "waves" });
+  const seen = (await call("scene", { token: watcher.token })).value;
   expect(seen.speech).toContainEqual(expect.objectContaining({ text: "waves" }));
 });

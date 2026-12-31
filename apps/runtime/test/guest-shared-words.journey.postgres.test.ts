@@ -104,7 +104,7 @@ async function sayEach(world: World, token: string, cases: Readonly<Record<strin
     await one.before?.(world, token);
     const before = (await events()).length;
     const from = passesTime === undefined ? 0 : await now();
-    const { structured, value } = await world.call("shared_attempt", { token, text: words });
+    const { structured, value } = await world.call("attempt", { token, text: words });
     if (one.confirm) {
       expect(structured).toMatchObject({
         outcome: { status: "refused", code: "confirmation-required", confirm: expect.any(String) },
@@ -152,7 +152,7 @@ async function sayEach(world: World, token: string, cases: Readonly<Record<strin
         writing: "written",
         interpretation: became ?? picks.act,
       });
-      const refused = (await world.call("shared_attempt", { token, text: UNSIGNED })).value.outcome;
+      const refused = (await world.call("attempt", { token, text: UNSIGNED })).value.outcome;
       expect(refused).toMatchObject({
         code: "no-effect",
         reason: expect.stringContaining("leave something out"),
@@ -190,7 +190,7 @@ it("turns a guest's own words into one act of every family, or none", {
   const { token } = (await call("play_join")).value;
   const { events, head, read, replays } = journalOf(world);
   // The guest passed a photo at the world, whose row only they may write.
-  await call("shared_say", { token, text: "Hello." });
+  await call("say", { token, text: "Hello." });
   const [guest] = await read(
     "SELECT tenant_id,world_id,principal_id FROM clockgrove.events WHERE event_type='VisitorSpeech'",
   );
@@ -203,8 +203,8 @@ it("turns a guest's own words into one act of every family, or none", {
 
   // Words that fit nothing change nothing and take no time; the answer names what is open.
   const still = await head();
-  const looked = (await call("shared_look", { token })).value;
-  const none = (await call("shared_attempt", { token, text: NONE })).value;
+  const looked = (await call("scene", { token })).value;
+  const none = (await call("attempt", { token, text: NONE })).value;
   expect(none.outcome).toEqual({
     status: "refused",
     code: "no-effect",
@@ -214,7 +214,7 @@ it("turns a guest's own words into one act of every family, or none", {
   });
   expect(looked).toMatchObject(none.look);
   // An act keeps its own rules: a way that is closed to a named move is closed to words.
-  const closed = (await call("shared_attempt", { token, text: STORE })).value;
+  const closed = (await call("attempt", { token, text: STORE })).value;
   expect(closed.outcome).toEqual({
     status: "refused",
     code: "entry-denied",
@@ -226,7 +226,7 @@ it("turns a guest's own words into one act of every family, or none", {
   // What they wrote is on the print and in no record, and goes with it when their words tear it up.
   const brought = (await events()).find(({ type }) => type === "visitor.brought");
   const print = { token, target: brought!.payload.objectId };
-  expect((await call("shared_play", print)).value.media.words).toBe(
+  expect((await call("play", print)).value.media.words).toBe(
     `Written on it: “${NOTE}”\nA pier in the rain.`,
   );
   // Before a choice, neither a dispatch refusal nor a failed call rules out writing.
@@ -234,7 +234,7 @@ it("turns a guest's own words into one act of every family, or none", {
     [BUDGET, "referee-budget"],
     [FAILED, "unavailable"],
   ] as const) {
-    const attempt = await call("shared_attempt", { token, text });
+    const attempt = await call("attempt", { token, text });
     expect(attempt.value.outcome).toMatchObject({ status: "refused", code });
     expect((await call("play_recap", { token })).value.attempts.at(-1)).toEqual({
       words: null,
@@ -242,7 +242,7 @@ it("turns a guest's own words into one act of every family, or none", {
     });
   }
   // The first writing may have left the latest page by now.
-  const againWritten = await call("shared_attempt", {
+  const againWritten = await call("attempt", {
     token,
     text: `I scribble ${NOTE} across my snap.`,
   });
@@ -263,12 +263,12 @@ it("turns a guest's own words into one act of every family, or none", {
   const witness = (await call("play_join")).value.token;
   expect((await call("play_recap", { token: witness })).value).not.toHaveProperty("attempts");
   // Words that would tear it up are only warned of: it is torn by naming the thing on the player's yes.
-  const warned = (await call("shared_attempt", { token, text: TEAR })).value.outcome;
+  const warned = (await call("attempt", { token, text: TEAR })).value.outcome;
   expect(warned).toMatchObject({ status: "refused", code: "confirmation-required" });
-  expect((await call("shared_play", print)).value.media.words).toContain(NOTE);
-  const tear = await call("shared_tear", { ...print, confirm: warned.confirm });
+  expect((await call("play", print)).value.media.words).toContain(NOTE);
+  const tear = await call("tear", { ...print, confirm: warned.confirm });
   expect(tear.value.outcome.status).toBe("committed");
-  expect((await call("shared_play", print)).value.outcome.code).toBe("unplayable");
+  expect((await call("play", print)).value.outcome.code).toBe("unplayable");
 
   const afterTear = (await call("play_recap", { token })).value.attempts;
   expect(afterTear).toContainEqual({
@@ -303,24 +303,24 @@ it("turns a guest's own words into one act of every family, or none", {
   expect(mine.world.worldId).not.toBe(world.world.scope.worldId);
   // Its author's picture is torn up there by whoever holds it, and is no player's to write on.
   const own = { token: mine.token, target: "beacon.axe-01" };
-  await call("shared_carry", { token: mine.token, act: "pickup", thingId: own.target });
-  const refused = (await call("shared_write", { ...own, text: NOTE })).value.outcome;
+  await call("carry", { token: mine.token, act: "pickup", thingId: own.target });
+  const refused = (await call("write", { ...own, text: NOTE })).value.outcome;
   expect(refused).toMatchObject({ code: "not-media", reason: expect.stringContaining("a player") });
-  const viewed = (await call("shared_play", own)).value;
+  const viewed = (await call("play", own)).value;
   expect(viewed.media.words).toBe(SKETCH);
   const open = async () => {
     const event = { version: 1, ...scope, ...mine.world, event: viewed.outcome.eventId };
     return (await post("/v1/runtime/media/open", event, mine.token)).status;
   };
   expect(await open()).toBe(200);
-  const loss = (await call("shared_tear", own)).value.outcome;
+  const loss = (await call("tear", own)).value.outcome;
   expect(loss.reason).toContain("nobody in this world can view or play it again");
-  const torn = (await call("shared_tear", { ...own, confirm: loss.confirm })).value.outcome;
+  const torn = (await call("tear", { ...own, confirm: loss.confirm })).value.outcome;
   expect(torn.status).toBe("committed");
   expect(await open()).toBe(404);
-  expect((await call("shared_play", own)).value.outcome.code).toBe("unplayable");
+  expect((await call("play", own)).value.outcome.code).toBe("unplayable");
   const { words } = lighthouse.moving!;
-  const went = (await call("shared_attempt", { token: mine.token, text: words })).value;
+  const went = (await call("attempt", { token: mine.token, text: words })).value;
   expect(went).toMatchObject({
     outcome: { status: "committed", ruling: { act: moveNorth, disclosure } },
     look: { place: { id: "beacon.gallery" } },
@@ -329,12 +329,12 @@ it("turns a guest's own words into one act of every family, or none", {
   const guild = await market;
   const maker = (await guild.call("play_join")).value.token;
   await sayEach(guild, maker, casesOf("town"));
-  for (const exit of ["yard", "east plot"]) await guild.call("shared_go", { token: maker, exit });
+  for (const exit of ["yard", "east plot"]) await guild.call("go", { token: maker, exit });
   const { claim, ...composed } = building;
   await sayEach(guild, maker, { claim });
   // Words that fit an act but leave out what it takes do nothing, and the answer says what to add.
   const before = await journalOf(guild).head();
-  const unsaid = (await guild.call("shared_attempt", { token: maker, text: UNSAID })).value;
+  const unsaid = (await guild.call("attempt", { token: maker, text: UNSAID })).value;
   expect(unsaid.outcome).toEqual({
     status: "refused",
     code: "no-effect",
@@ -342,7 +342,7 @@ it("turns a guest's own words into one act of every family, or none", {
   });
   expect(await journalOf(guild).head()).toEqual(before);
   // A way already called what a stand-in might be leaves building open.
-  const named = await guild.call("shared_commons", {
+  const named = await guild.call("action", {
     token: maker,
     kind: "build",
     exit: "a way in",
@@ -355,8 +355,7 @@ it("turns a guest's own words into one act of every family, or none", {
   // An invitation is given to someone here, and taken back once they have gone.
   const friend = (await guild.call("play_join")).value;
   const { invite, revoke } = inviting(friend.personaId);
-  for (const exit of ["yard", "east plot"])
-    await guild.call("shared_go", { token: friend.token, exit });
+  for (const exit of ["yard", "east plot"]) await guild.call("go", { token: friend.token, exit });
   await sayEach(guild, maker, { invite });
   await guild.call("play_leave", { token: friend.token });
   await sayEach(guild, maker, { revoke, leave });
@@ -372,7 +371,7 @@ it("turns a guest's own words into one act of every family, or none", {
   const farmer = (await lane.call("play_join")).value;
   await sayEach(lane, farmer.token, casesOf("farm"));
   const kept = await journalOf(lane).head();
-  const over = (await lane.call("shared_attempt", { token: farmer.token, text: OVER })).value;
+  const over = (await lane.call("attempt", { token: farmer.token, text: OVER })).value;
   expect(over.outcome).toEqual({
     status: "refused",
     code: "no-effect",
@@ -381,7 +380,7 @@ it("turns a guest's own words into one act of every family, or none", {
   expect(await journalOf(lane).head()).toEqual(kept);
   await lane.call("play_join");
   await sayEach(lane, farmer.token, help);
-  const talked = (await lane.call("shared_attempt", { token: farmer.token, text: TALK })).value;
+  const talked = (await lane.call("attempt", { token: farmer.token, text: TALK })).value;
   expect(talked.outcome).toMatchObject({
     status: "committed",
     ruling: { act: { kind: "talk", to: "wick.bettany" } },

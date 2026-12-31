@@ -19,9 +19,9 @@ import { truthOf } from "./world-fixture.js";
 const piece = "beacon.hammer";
 const ordered = { rule: "ordered", end: { count: 1 } };
 const game = async (call: Call, token: string) =>
-  (await call("shared_games", { token })).value.playing[0];
+  (await call("play_games", { token })).value.playing[0];
 const pass = async (call: Call, token: string) =>
-  (await call("shared_commons", { token, kind: "game-pass", gameId: "game-1" })).value.outcome;
+  (await call("action", { token, kind: "game-pass", gameId: "game-1" })).value.outcome;
 it("rotates a town table and preserves a private turn across idle expiry and restart", async ({
   onTestFinished,
 }) => {
@@ -88,7 +88,7 @@ it("rotates a town table and preserves a private turn across idle expiry and res
         player: { you: true },
       });
       const take = async (token: string, thingId = piece) =>
-        (await call("shared_carry", { token, act: "pickup", thingId })).value.outcome;
+        (await call("carry", { token, act: "pickup", thingId })).value.outcome;
       expect(await take(a.token)).toMatchObject({
         code: "out-of-turn",
         reason: `It is ${b.personaId}'s turn.`,
@@ -96,7 +96,7 @@ it("rotates a town table and preserves a private turn across idle expiry and res
       expect(await take(watch.token)).toMatchObject({ code: "not-playing" });
       expect(await take(a.token, "beacon.axe-01")).toMatchObject({ status: "committed" });
       const notices = async (token: string) =>
-        (await call("shared_notebook", { token })).value.entries.filter(
+        (await call("play_notebook", { token })).value.entries.filter(
           (entry: { text: string }) => entry.text === "It is your turn in Table.",
         );
       expect(await notices(b.token)).toMatchObject([{ private: true }]);

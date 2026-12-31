@@ -37,8 +37,8 @@ it("hears and sees a laden arrival across places", { timeout: 60000 }, async ({
   const a = await join(),
     b = await join();
   const go = async (token: string) => {
-    await call("shared_go", { token, exit: "north" });
-    const { value } = await call("shared_go", { token, exit: "up" });
+    await call("go", { token, exit: "north" });
+    const { value } = await call("go", { token, exit: "up" });
     expect(value.outcome, value.outcome?.reason).toMatchObject({ status: "committed" });
     const [dispatch] = await journalOf(running).read(
       "SELECT tenant_id, command_id FROM clockgrove.events WHERE event_type='place.departed' ORDER BY journal_position DESC LIMIT 1",
@@ -56,11 +56,11 @@ it("hears and sees a laden arrival across places", { timeout: 60000 }, async ({
     return value.token ?? token;
   };
   const token = await go(b.token);
-  expect((await call("shared_look", { token })).value.place?.id).toBe("beacon.tower");
-  await call("shared_carry", { token: a.token, act: "pickup", thingId: hammer });
+  expect((await call("scene", { token })).value.place?.id).toBe("beacon.tower");
+  await call("carry", { token: a.token, act: "pickup", thingId: hammer });
   await call("play_act", { token: a.token, action: { kind: "light", target: hammer } });
   await go(a.token);
-  const { value } = await call("shared_look", { token });
+  const { value } = await call("scene", { token });
   const who = "Guest " + a.personaId.slice(14, 20);
   expect(value.perceived, value.error).toEqual([
     `${who} carries a light in. Light reaches you now.`,

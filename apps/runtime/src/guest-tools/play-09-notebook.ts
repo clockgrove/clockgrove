@@ -27,7 +27,7 @@ definePlayTool({
     if (board && asked.about !== undefined)
       throw refuse("A board shows a whole page, without about.");
     const { token, about, before } = asked;
-    let page = await sharedRun("shared_notebook")(shared, asked, context);
+    let page = await sharedRun("notebook")(shared, asked, context);
     // An older page and a page about one thing are of entries alone, unless acts are asked for.
     if ((about === undefined && before === undefined) || beforeAct !== undefined) {
       const { acts, earlierAct } = await shared.observe(

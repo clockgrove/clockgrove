@@ -50,9 +50,9 @@ import {
   withReceipt,
 } from "./outcomes.js";
 import { withPassage } from "./passage.js";
-import { definePlayedAct, keepRun, type Run } from "./played-acts.js";
+import { definePlayedAct, keepRun, type Run, sequenceSteps } from "./played-acts.js";
 import { namedPersona } from "./recipient.js";
-import { defineGuestTool, type GuestTool, type GuestToolContext } from "./registry.js";
+import { defineGuestTool, type GuestToolContext } from "./registry.js";
 import {
   appOnly,
   FILE_WORDS,
@@ -395,7 +395,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
   /**
    * Submits one command's exact bytes, again on a 5xx as the runtime asks (same command id, same
    * envelope), and answers it as an outcome. Still unanswered, the outcome is `pending` with a
-   * `retry` that `shared_retry` resubmits unchanged, so a repeat can never apply it twice.
+   * `retry` that `play_act` resubmits unchanged, so a repeat can never apply it twice.
    */
   async function submit(
     token: string,
@@ -970,7 +970,7 @@ function request(tool: string, args: Fields) {
 
 const retryable = new Set<string>();
 
-/** The command types the defined `shared_*` tools build, and so the only ones `shared_retry` resubmits. */
+/** The command types the player operations build, and so the only ones `play_act` resubmits. */
 export const retryableCommands: ReadonlySet<string> = retryable;
 
 /**
@@ -991,7 +991,7 @@ async function withOpened(
   return { result: { ...kept, media }, ...(shown && { shown }) };
 }
 
-/** Defines one `shared_*` tool: its refusals answered as the tool's error, its result as structured content. */
+/** Internal operations supply play_act and the read tools. Only play_* names reach MCP. */
 export function defineSharedTool<Args = Record<string, string>>(spec: {
   readonly name: string;
   readonly description: string;
@@ -1007,7 +1007,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
   readonly destructive?: boolean;
   /** Plain-language supplements to the standard structured answer and JSON text. */
   readonly words?: (result: Fields) => string[];
-  /** Each `visitor.*` command type the tool submits; a pending one of these `shared_retry` resends. */
+  /** Each `visitor.*` command type the tool submits; a pending one of these `play_act` resends. */
   readonly commands?: readonly string[];
   /**
    * The tool may play a photo or recording: it takes an optional `presents`, and a committed play is
@@ -1022,7 +1022,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
   readonly keyed?: boolean;
   /** Only the player's app is offered the tool, never the model. */
   readonly appOnly?: boolean;
-  /** `play_act` takes it as the act of its name; by default each `keyed` `shared_*` tool. */
+  /** `play_act` takes it as the act of its name; by default each keyed internal operation. */
   readonly act?: boolean;
   /**
    * Adds what every answer of the tool says, once it is known; asked anew on every repeat. `fresh`:
@@ -1036,7 +1036,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
   ) => Promise<Fields>;
   /** Optional fields only a program that plays for guests is offered. */
   readonly programProperties?: Record<string, JsonSchemaType>;
-}): GuestTool {
+}): void {
   const {
     name,
     readOnly = false,
@@ -1046,7 +1046,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
     turns = false,
     makes = false,
   } = spec;
-  const played = spec.act ?? (keyed && name.startsWith("shared_"));
+  const played = spec.act ?? (keyed && !name.startsWith("play_"));
   const description =
     spec.description + (keyed ? KEYED : "") + (played && !opens ? FILE_WORDS : "");
   const extra = {
@@ -1084,7 +1084,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
   };
   keepRun(name, run);
   if (played)
-    definePlayedAct(name.slice("shared_".length), {
+    definePlayedAct(name, {
       description: spec.description.replace(after, ""),
       properties: spec.properties,
       optional: spec.optional ?? [],
@@ -1167,18 +1167,19 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
     );
     return { answered, fresh: answered === made };
   }
-  const { token: _token, ...fields } = properties as Record<string, JsonSchemaType>;
-  return defineGuestTool({
+  if (!name.startsWith("play_")) {
+    if (played && keyed && !opens) {
+      const { token: _token, ...fields } = properties as Record<string, JsonSchemaType>;
+      sequenceSteps.set(name, {
+        schema: object({ tool: kind(name), ...fields }, optional),
+        run: async (context, args) =>
+          withPassage(context, String(args.token), (await invoke(context, args)).answered),
+      });
+    }
+    return;
+  }
+  defineGuestTool({
     names: [name],
-    ...(keyed &&
-      !opens &&
-      !spec.appOnly && {
-        step: {
-          schema: object({ tool: kind(name), ...fields }, optional),
-          run: async (context, args) =>
-            withPassage(context, String(args.token), (await invoke(context, args)).answered),
-        },
-      }),
     register: (context) => {
       const listing =
         context.sharedFeatures && spec.discover
@@ -1265,11 +1266,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
 
             let leaveId: string | undefined;
             const attach = async (token: unknown, answer?: Fields) => {
-              if (
-                report === undefined ||
-                typeof token !== "string" ||
-                !(name.startsWith("play_") || name.startsWith("shared_"))
-              )
+              if (report === undefined || typeof token !== "string" || !name.startsWith("play_"))
                 return;
               try {
                 const scope = await context.shared.authorizedScope(token);
@@ -1286,7 +1283,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
                         ? given.retry
                           ? "retry"
                           : "attempt"
-                        : name.replace(/^(play|shared)_/u, "")),
+                        : name.replace(/^play_/u, "")),
                     commandId,
                     status: outcome.status,
                     code: outcome.code,
@@ -1374,7 +1371,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               return fields;
             };
             citeAnswer(said);
-            if (name === "shared_sequence" && Array.isArray(said.results)) {
+            if (name === "play_sequence" && Array.isArray(said.results)) {
               said.results = said.results.map((step) => citeAnswer({ ...step }));
             }
             const answer = {
