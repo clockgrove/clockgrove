@@ -119,6 +119,7 @@ import {
   PostgreSqlRuntimeStateReader,
   PostgreSqlSnapshotStore,
   PostgreSqlTimelineForks,
+  PostgreSqlVisitorModeration,
   PostgreSqlWorldAuthorizationReader,
   PostgreSqlWorldMcpAdmission,
   PostgreSqlWorldOwnerReader,
@@ -236,6 +237,7 @@ import { recordModelCost } from "./model-accounting.js";
 import { worldModelGateway } from "./model-gateway-choice.js";
 import { modelPlayers, privateDecision } from "./model-players.js";
 import { principalSafetyIdentifier, principalTranscription } from "./model-safety-identifier.js";
+import { moderate } from "./moderation.js";
 import { moderationShadowPolicy } from "./moderation-shadow.js";
 import { sweepNewsSignals } from "./news-signals.js";
 import { readNotebook } from "./notebook.js";
@@ -323,6 +325,7 @@ import {
   refusingRuntimeQueueConsumers,
   TypedQueueConsumer,
 } from "./queues.js";
+import { reportEvidence } from "./report-evidence.js";
 import {
   ADMITTED_HEADER,
   admitGuestRequest,
@@ -4425,6 +4428,24 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
               composeBranchTimelines(env, client),
             ).read(request, context),
           ),
+      },
+      moderate: async (asked, caller, request) => {
+        const { scope, context } =
+          request.operation === "report"
+            ? await atHome(env, asked, caller)
+            : { scope: asked, context: caller };
+        return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+          moderate(new PostgreSqlVisitorModeration(client), scope, context, request, (target) =>
+            reportEvidence(
+              client,
+              composeWorldOwnerReader(env, client),
+              composeArtifactStore(env, client),
+              scope,
+              context,
+              target,
+            ),
+          ),
+        );
       },
       // Membership rows are visible only to the world reader, through its directory function.
       worldDirectory: (principalId) => {

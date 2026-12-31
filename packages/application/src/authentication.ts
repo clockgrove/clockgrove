@@ -327,6 +327,9 @@ export async function authorizeRuntimePrincipal(
   if (world.guestSignedIn) throw new TokenRefusedError("guest-signed-in");
   const roles = callerRoles(world.roles, identity.facts.role);
   if (
+    !(
+      requiredGrant === "runtime:moderation-review" && world.roles.some((role) => role === "owner")
+    ) &&
     !world.grants.some(
       (grant) =>
         grant === requiredGrant ||

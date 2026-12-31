@@ -59,6 +59,8 @@ BEGIN
   END IF;
   -- Fence joins and removals across all spaces, then read the journal after
   -- waiting for any player act which had already locked a membership.
+  PERFORM clockgrove.lock_visitor_admission(t,w,p)
+    FROM unnest(ARRAY[person,guest]) p ORDER BY p COLLATE "C";
   PERFORM FROM clockgrove.world_memberships m
     WHERE (m.tenant_id,m.world_id,m.timeline_id)=(t,w,tl)
       AND m.principal_id IN (person,guest) AND clockgrove.membership_in_force(m)

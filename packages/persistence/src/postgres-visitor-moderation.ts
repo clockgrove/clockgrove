@@ -4,11 +4,11 @@ import {
 } from "@clockgrove/application";
 import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
 
-export type VisitorModerationAction = "warn" | "mute" | "remove";
+export type VisitorModerationAction = "dismiss" | "warn" | "mute" | "remove";
 
 export interface VisitorModerationEntry {
   readonly id: string;
-  readonly eventId: string;
+  readonly eventId: string | null;
   readonly speaker: string;
   readonly targets: readonly string[];
   readonly text: string;
@@ -20,8 +20,18 @@ export interface VisitorModerationEntry {
 
 export interface VisitorModerationNotice {
   readonly id: string;
-  readonly eventId: string;
-  readonly kind: "flagged" | VisitorModerationAction;
+  readonly eventId: string | null;
+  readonly kind: "flagged" | "handled" | "lifted" | Exclude<VisitorModerationAction, "dismiss">;
+  readonly reason?: string;
+  readonly requestId?: string;
+}
+
+export interface VisitorReport extends VisitorModerationEntry {
+  readonly reporter: string;
+  readonly reportedAt: string;
+  readonly note: string | null;
+  readonly evidence: unknown;
+  readonly reopens: string | null;
 }
 
 export class PostgreSqlVisitorModeration {
@@ -53,6 +63,46 @@ export class PostgreSqlVisitorModeration {
     );
   }
 
+  /** File only evidence derived by the runtime from the caller's perceptions. */
+  async report(
+    authorization: RuntimeAuthorizationContext,
+    worldId: string,
+    personId: string,
+    eventId: string | null,
+    note: string | null,
+    evidence: unknown,
+    requestId: string,
+  ): Promise<string> {
+    const [id] = await this.call<string>(
+      authorization,
+      worldId,
+      "SELECT clockgrove.report_visitor($1,$2,$3,$4,$5,$6,$7) AS item",
+      [personId, eventId, note, evidence, requestId],
+    );
+    if (!id) throw new Error("Missing report receipt");
+    return id;
+  }
+
+  /** The open player reports in the visitor queue, oldest first. */
+  reports(authorization: RuntimeAuthorizationContext, worldId: string, afterId = "0") {
+    return this.call<VisitorReport>(
+      authorization,
+      worldId,
+      "SELECT clockgrove.visitor_reports($1,$2,$3,true) AS item",
+      [afterId],
+    );
+  }
+
+  async latestReport(authorization: RuntimeAuthorizationContext, worldId: string): Promise<string> {
+    const [id] = await this.call<string>(
+      authorization,
+      worldId,
+      "SELECT clockgrove.latest_visitor_report($1,$2) AS item",
+      [],
+    );
+    return id ?? "0";
+  }
+
   notices(
     authorization: RuntimeAuthorizationContext,
     worldId: string,
@@ -71,10 +121,23 @@ export class PostgreSqlVisitorModeration {
     worldId: string,
     id: string,
     action: VisitorModerationAction,
+    reason: string | null = null,
   ): Promise<void> {
-    await this.call(authorization, worldId, "SELECT clockgrove.act_on_visitor_flag($1,$2,$3,$4)", [
+    await this.call(
+      authorization,
+      worldId,
+      "SELECT clockgrove.act_on_visitor_flag($1,$2,$3,$4,$5)",
+      [id, action, reason],
+    );
+  }
+
+  async undo(
+    authorization: RuntimeAuthorizationContext,
+    worldId: string,
+    id: string,
+  ): Promise<void> {
+    await this.call(authorization, worldId, "SELECT clockgrove.undo_visitor_action($1,$2,$3)", [
       id,
-      action,
     ]);
   }
 

@@ -289,6 +289,49 @@ export async function provisionHostedWorld(
 }
 
 /**
+ * Sets how many private worlds one person may keep in the world `pack` seeds, from its environment's
+ * `privateWorlds`. A hosted world whose owner has no sign-in has nobody to send `rule`, and without
+ * one no player can start a world. Run at every deploy, so a recreated database has it too.
+ */
+export async function setHostedWorldStarts(
+  pack: string,
+  connectionString: string,
+  rule: {
+    readonly worldsPerPerson: number;
+    readonly guestIdleDays?: number;
+    readonly personIdleDays?: number;
+    readonly guestLimit?: number;
+  },
+): Promise<void> {
+  const { birth } = await packWorld(pack);
+  const client = new Client({ connectionString });
+  client.on("error", () => {});
+  await client.connect();
+  try {
+    await client.query(
+      `WITH rule AS (
+         INSERT INTO clockgrove_birth.world_start_rules (tenant_id, worlds_per_person, guest_idle_days, person_idle_days)
+         VALUES ($1, $2, coalesce($3::integer, 14), coalesce($4::integer, 365))
+         ON CONFLICT (tenant_id) DO UPDATE SET worlds_per_person = excluded.worlds_per_person,
+           guest_idle_days = excluded.guest_idle_days, person_idle_days = excluded.person_idle_days
+         RETURNING tenant_id)
+       INSERT INTO clockgrove_birth.guest_limits (tenant_id, guest_limit)
+       SELECT tenant_id, coalesce($5::integer, 1024) FROM rule
+       ON CONFLICT (tenant_id) DO UPDATE SET guest_limit = excluded.guest_limit`,
+      [
+        birth.world.tenantId,
+        rule.worldsPerPerson,
+        rule.guestIdleDays ?? null,
+        rule.personIdleDays ?? null,
+        rule.guestLimit ?? null,
+      ],
+    );
+  } finally {
+    await client.end().catch(() => undefined);
+  }
+}
+
+/**
  * The test owner's principal, identity link and memberships in this world, each kept when it is
  * already there (an earlier pack version's world leaves the principal and link). A link of the
  * same issuer and subject to another principal is refused, not taken over.

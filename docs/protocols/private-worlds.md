@@ -58,7 +58,8 @@ the scope. For `list`, `start` and `enter` alone, `runtime:private-world-entry` 
   preserves that place. The original keeper still spends the quota slot. A player's look gives
   `leader` with `id`, `name` and, for the leader, a `notice`. Refusals name the leader to other players.
   Town removal stays with the owner. Removal ends all invitations. Even in an open world the removed player needs a later single-use play invitation addressed to their persona with `personId`.
-- `rule` is the town owner's. Until it is set, nobody may start a world.
+- `rule` is the town owner's. Until it is set, nobody may start a world. A hosted world can have its
+  [environment](../runbooks/infrastructure.md#private-worlds) set it at each deploy instead.
 
 Refusals: 409 `world-start-rule-unset`, `world-limit-reached`, `time-not-offered`, `key-used`, `world-left` or `one-person`; 403 `not-invited`, which
 doesn't say why of a `privateWorldId`, or `not-yours`; 409 `not-watching`.

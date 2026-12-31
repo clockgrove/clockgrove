@@ -827,18 +827,36 @@ export function worldFailureReason(error) {
 // workspace exists, else `held`.
 // The world's pack loads, builds, seeds and declares a space the deploy can provision: checked
 // before any account changes, so a pack the provisioning step would refuse never gets that far.
-export async function assertProvisionableWorld(directory) {
+export async function assertProvisionableWorld(directory, config) {
+  let pack;
+  let privateGuests;
   try {
     await import("../../packages/simulator/cli/typescript-hooks.mjs");
     // The pack toolchain alone: the runtime's provisioning and Workflows load only to provision.
-    const { packWorld, packMediaFiles } = await import("../../apps/runtime/local/world-pack.ts");
-    const { artifact, birth } = await packWorld(directory);
-    return { artifact, world: birth.world, media: await packMediaFiles(directory) };
+    const { packWorld, packMediaFiles, guestDefinition } = await import(
+      "../../apps/runtime/local/world-pack.ts"
+    );
+    const { artifact, birth, source } = await packWorld(directory);
+    pack = { artifact, world: birth.world, media: await packMediaFiles(directory) };
+    const guests = await guestDefinition(source, birth);
+    // As the runtime reads it: an open town offers private worlds too unless the pack says not.
+    const policy = guests?.definition.policy;
+    privateGuests = (policy?.privateGuests ?? policy?.sharedGuests) === true;
   } catch (error) {
     throw new assert.AssertionError({
       message: `world pack cannot be provisioned; ${worldFailureReason(error)}; other sensitive details withheld`,
     });
   }
+  // Only a signed-in owner can send the rule for private worlds. With no issuer to sign in through
+  // and no rule here, every guest's start would be refused by a world that looks healthy.
+  assert(
+    !privateGuests ||
+      !config ||
+      config.privateWorlds ||
+      config.authentication.trustedIssuers.length > 0,
+    'the world pack lets guests start private worlds, but nobody could start one: set "privateWorlds": { "worldsPerPerson": … } in this environment, trust an issuer its owner signs in through, or set the pack\'s privateGuests to false',
+  );
+  return pack;
 }
 
 export async function checkProvisioningCase({ connectionString, pack, target, config }) {
@@ -999,13 +1017,21 @@ export async function deployDatabase({
   let outcome;
   try {
     await import("../../packages/simulator/cli/typescript-hooks.mjs");
-    const { provisionHostedWorld } = await import("../../apps/runtime/local/hosted-fixture.ts");
+    const { provisionHostedWorld, setHostedWorldStarts } = await import(
+      "../../apps/runtime/local/hosted-fixture.ts"
+    );
     outcome = await provisionHostedWorld(
       world.directory,
       connections.MIGRATION_DATABASE_URL,
       config.authentication.testOwner,
       target,
     );
+    if (config.privateWorlds)
+      await setHostedWorldStarts(
+        world.directory,
+        connections.MIGRATION_DATABASE_URL,
+        config.privateWorlds,
+      );
   } catch (error) {
     throw new assert.AssertionError({
       message: `world provisioning failed; ${worldFailureReason(error)}; other sensitive details withheld`,
@@ -1038,6 +1064,8 @@ export async function activateRelease(previous, publish, restore, lock, destinat
     await publish();
     await lock?.markRetired();
   } catch (error) {
+    // The restore below can fail for its own reason and end the deploy: say this one first.
+    if (error instanceof assert.AssertionError) output.error(error.message);
     if (previous) {
       try {
         // A disconnected candidate may already have accepted writes.
@@ -1142,7 +1170,7 @@ export async function runDeployment() {
         env.RUNTIME_SIGNING_SECRET.trim() === env.RUNTIME_SIGNING_SECRET,
       "invalid RUNTIME_SIGNING_SECRET",
     );
-    const pack = await assertProvisionableWorld(world.directory);
+    const pack = await assertProvisionableWorld(world.directory, config);
     const keyring = artifactKeyring(env.ARTIFACT_KEYRING);
     const search = mediaSearchBindings(config, declarations, env, pack.world);
     const factory = await planFactory(config, declarations, env, root, world.directory);

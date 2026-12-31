@@ -102,10 +102,12 @@ export function carriedStore(
   state: WorldState,
   who: Holder,
   kind: string,
+  fits?: (resource: NonNullable<WorldEntity["resource"]>) => boolean,
 ): WorldEntity | undefined {
   if (who.kind === "character" && isBuiltInKind(kind)) {
     const own = carriedHolder(state, who.objectId, kind);
-    if (own !== undefined) return thingIn(state, own);
+    const store = own !== undefined && thingIn(state, own);
+    if (store && store.resource && (!fits || fits(store.resource))) return store;
   }
   const plants = new Set<string>(state.ecology?.plants.map(({ objectId }) => objectId));
   return state.entities
@@ -113,6 +115,7 @@ export function carriedStore(
       (thing) =>
         !isAsh(state, thing.objectId) &&
         thing.resource?.kind === kind &&
+        (!fits || fits(thing.resource)) &&
         thing.individual === undefined &&
         thing.actor === undefined &&
         !plants.has(thing.objectId) &&
@@ -160,11 +163,11 @@ export interface HandsRefusal {
   readonly side: "give" | "want";
 }
 
-export interface HandsTradeAsked {
+interface Exchange {
   readonly recipientKey?: string | undefined;
   readonly policy: WorldBehaviorPolicy;
   readonly state: WorldState;
-  readonly open: TradeOffer;
+
   /** The store of theirs that whoever accepts takes `give` into; by hand without one. */
   readonly receiveObjectId: string | undefined;
   /** Where whoever accepts stands: both sides' goods must be there. */
@@ -175,9 +178,13 @@ export interface HandsTradeAsked {
   readonly roles?: readonly string[];
 }
 
+export interface HandsTradeAsked extends Exchange {
+  readonly open: TradeOffer;
+}
+
 /** Why `from` may not hand `id` to `to`, by the rules of a gift. */
 function handingDenial(
-  { map, state, spaceId, open, roles = [] }: HandsTradeAsked,
+  { map, state, spaceId, self, roles = [] }: Exchange & { self: Holder },
   id: ObjectId,
   from: Holder,
   to: Holder,
@@ -188,7 +195,7 @@ function handingDenial(
     const giver = {
       personaId: from.personaId,
       spaceId: spaceId as SpaceId,
-      roles: sameHolder(from, tradeParties(open).to) ? roles : [],
+      roles: sameHolder(from, self) ? roles : [],
       senses: sensesOf(visitorsOf(state), undefined),
       presentPersonas: [],
     };
@@ -237,15 +244,69 @@ export function receiptTitle(
 export function settleByHand(
   asked: HandsTradeAsked,
 ): { readonly ok: true; readonly moves: TradeMoves; readonly state: WorldState } | HandsRefusal {
-  const { policy, state, open, receiveObjectId, spaceId, map } = asked;
+  const { open, receiveObjectId } = asked;
   const { from: offerer, to: self } = tradeParties(open);
+  return settleExchange({
+    ...asked,
+    self,
+    offerer,
+    sides: [
+      { name: "give", side: open.give, from: offerer, to: self, into: receiveObjectId },
+      {
+        name: "want",
+        side: open.want,
+        from: self,
+        to: offerer,
+        into: offererStore(open),
+        learn: isVisitorTradeOffer(open) ? open.learnWant : undefined,
+      },
+    ],
+  });
+}
+
+interface ExchangeSide {
+  name: "give" | "want";
+  side: TradeSide;
+  from: Holder;
+  to: Holder;
+  into: string | undefined;
+  learn?: string | undefined;
+}
+
+/** Immediate consideration is a single leg of the same exchange, never a gift. */
+export function settleReturn(
+  asked: Exchange & {
+    self: Holder;
+    offerer: Holder;
+    side: TradeSide;
+    payer: Holder;
+    learnReturn?: string | undefined;
+  },
+) {
+  const { self, offerer, side, payer, receiveObjectId: into } = asked;
+  const mine = sameHolder(payer, self);
+  return settleExchange({
+    ...asked,
+    sides: [
+      {
+        name: mine ? "want" : "give",
+        side,
+        from: mine ? self : offerer,
+        to: mine ? offerer : self,
+        learn: asked.learnReturn,
+        into,
+      },
+    ],
+  });
+}
+
+function settleExchange(
+  asked: Exchange & { self: Holder; offerer: Holder; sides: ExchangeSide[] },
+): { readonly ok: true; readonly moves: TradeMoves; readonly state: WorldState } | HandsRefusal {
+  const { policy, state, spaceId, map, self, offerer, sides } = asked;
   const changes: AmountChange[] = [];
   const receipts: OwnershipPass[] = [];
   const given: { readonly objectId: ObjectId; readonly from: Holder; readonly to: Holder }[] = [];
-  const sides = [
-    { name: "give", side: open.give, from: offerer, to: self, into: receiveObjectId },
-    { name: "want", side: open.want, from: self, to: offerer, into: offererStore(open) },
-  ] as const;
   /** The things that leave `who` themselves, and not only some of what they hold. */
   const leaving = (who: Holder) =>
     sides.flatMap(({ side, from, into }) =>
@@ -374,8 +435,8 @@ export function settleByHand(
     hands: given.map(({ objectId, to }) => {
       const item = map && visitorItemById(map, objectId);
       const learn =
-        to === offerer && isVisitorTradeOffer(open) && objectId === open.want.objectId
-          ? open.learnWant
+        to === offerer
+          ? sides.find(({ side }) => side.objectId === objectId)?.learn
           : to === self && (item?.discoverBy || item?.group)
             ? asked.recipientKey
             : undefined;

@@ -72,6 +72,10 @@ Hosted pre-apply checks compare provisioning-case pack id, version and hash. Con
 
 Only `staging` or `"disposableData": true` in `deploy/environments/<name>.json` recreates mismatches, including known releases. Matching schemas retain cases and run data-only upgrades. For an already served town recreation starts empty in the inactive database. On first installation recreation drops all `clockgrove` and `clockgrove_…` schemas (worlds, games, accounts, journals), preserves roles, `vector` and database, applies `db/schema`, reprovisions and logs `<environment> database recreated: … (the <environment> environment's data is disposable)`. Never enable for persistent player data.
 
+### Private worlds
+
+`privateWorlds` in `deploy/environments/<name>.json` sets the [rule](../protocols/private-worlds.md) for starting private worlds at every deploy: `worldsPerPerson`, and optionally `guestIdleDays` (14), `personIdleDays` (365) and `guestLimit` (1024). It replaces a rule the owner sent. Without it the owner's rule stays. A pack whose [guests](../../packages/world-pack-sdk/docs/visitor-policy/guests.md) may start private worlds, as they may in any open town by default, needs it or a trusted issuer its owner signs in through. The deploy and `--plan` refuse otherwise.
+
 ## Secrets
 
 The `<environment>.secrets.json` beside each manifest declares names and consumers; `local` and `ci` declare none. Hosted environments declare these:

@@ -110,6 +110,10 @@ export const ALLOWED = new Map([
 // The only sites that may call the rule in another form than `(alias)`, which can admit bans.
 export const BANS = new Map([
   [
+    "clockgrove.restore_visitor(text,text,text):m",
+    "Only the owner reversal restores the memberships stamped by a matching removal, after the last active removal.",
+  ],
+  [
     "clockgrove.play_membership(text,text,text,text,text):m",
     "Tell the claiming member when the owner banned the player. Returns only identity and ban status.",
   ],
@@ -138,6 +142,14 @@ export const BANS = new Map([
 // function's body cannot change without this list changing, under review. A failure prints the
 // statement's digest.
 export const PINNED = new Map([
+  [
+    "bcad554c4391519eebb235f14d0dfa53",
+    "guard_visitor_admission locks and checks the joining principal for active removal.",
+  ],
+  [
+    "06522534bd6b51ac49771c202090d350",
+    "guard_visitor_admission runs on insertion and reactivation, before admitting a player.",
+  ],
   [
     "93e1e999ab7b347bcb5f3fe9a8831ee5",
     "owner_join observes only current non-actor command memberships on accepted entry.",

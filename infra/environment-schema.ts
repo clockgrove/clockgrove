@@ -14,6 +14,8 @@ const environmentName = z.union([
   z.string().regex(/^[a-z][a-z0-9-]{0,30}$/),
 ]);
 const requestsPerMinute = z.number().int().min(1).max(10000);
+// As the `rule` route accepts them (apps/runtime/src/private-worlds.ts, `count`).
+const ruleCount = z.number().int().min(1).max(100_000);
 const safe = z
   .string()
   .min(1)
@@ -203,6 +205,16 @@ const manifestShape = z.strictObject({
     // When true a deploy recreates a database that holds another clockgrove schema:
     // for worlds whose data players do not keep (docs/runbooks/database.md).
     disposableData: z.boolean().optional(),
+    // Who may start private worlds here (docs/protocols/private-worlds.md): set at each deploy, for a
+    // world whose owner has no sign-in to send `rule` with. Absent leaves the owner's own rule.
+    privateWorlds: z
+      .strictObject({
+        worldsPerPerson: ruleCount,
+        guestIdleDays: ruleCount.max(36_500).optional(),
+        personIdleDays: ruleCount.max(36_500).optional(),
+        guestLimit: ruleCount.optional(),
+      })
+      .optional(),
     compatibilityDate: z.iso.date(),
     modelAliases: z.strictObject({
       default: z.enum(["fixture", "interactive-standard"]),

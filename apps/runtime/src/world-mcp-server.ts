@@ -24,6 +24,7 @@ import { withParentTrace } from "./request-trace.js";
 import { submitWorldMcpCommand, type WorldMcpApplication } from "./world-mcp-commands.js";
 import { worldMcpEvents } from "./world-mcp-events.js";
 import { registerMediaTools } from "./world-mcp-media.js";
+import { registerModerationTools } from "./world-mcp-moderation.js";
 import {
   operateWorldMcpTool,
   WORLD_MCP_OPERATION_TOOLS,
@@ -420,6 +421,7 @@ export async function handleWorldMcpRequest(
           },
         );
       }
+      registerModerationTools(server, application, credential, fail);
       play?.register(server, fail, sent, features);
       registerMediaTools(server, { application, credential, fail, sent });
       server.registerTool(

@@ -51,6 +51,8 @@
         "play_view_act",
         "play_view_perceptions",
         "play_hear",
+        "play_report",
+        "play_notices",
         "play_muted",
         "play_mute",
         "play_unmute"
@@ -385,6 +387,8 @@
         "play_view_act",
         "play_view_perceptions",
         "play_hear",
+        "play_report",
+        "play_notices",
         "play_muted",
         "play_mute",
         "play_unmute"
