@@ -49,7 +49,13 @@ interface SceneThing extends States {
   readonly count?: number;
 }
 
+// The 45% trial in #3371 kept neighbouring plots legible on both axes.
+export const CLOSE_UP_SHARE = 0.45;
+type Point = readonly [number, number];
 export interface PaintingScene extends States {
+  readonly frame?: Point;
+  readonly captionedLight?: true;
+  readonly backdropLettering?: readonly string[];
   readonly lightWords?: string;
   readonly place: string;
   readonly placePiece?: string;
@@ -59,6 +65,7 @@ export interface PaintingScene extends States {
   /** A visitor is named by a neutral label: a player's name never reaches a model. */
   readonly people: readonly (States & {
     name: string;
+    spot?: Point;
     kind: "visitor" | "inhabitant";
     piece?: string;
   })[];
@@ -108,6 +115,8 @@ export function fitCaption(text: string, whole: Iterable<string> = []): string {
 }
 
 export interface PictureArt {
+  readonly frame?: Point;
+  readonly backdropLettering?: Readonly<Record<string, readonly string[]>>;
   readonly facts?: readonly string[];
   readonly families?: Readonly<Record<string, string>>;
   readonly spots?: Readonly<Record<string, readonly [number, number]>>;
@@ -193,7 +202,7 @@ export function paintingScene(
 ): PaintingScene | undefined {
   const { look, light, guestId, people } = answer;
   if (!look.ok || light === "dark") return;
-  const { thingIds, namedPieces, facts, families, spots }: PictureArt =
+  const { thingIds, namedPieces, facts, families, spots, frame, backdropLettering }: PictureArt =
     "length" in art ? { thingIds: art } : art;
   const keys = new Set([...(thingIds ?? []).map((id) => "thing:" + id), ...(namedPieces ?? [])]);
   const select = pictureSelector(keys);
@@ -238,7 +247,12 @@ export function paintingScene(
   const pieceOf = ({ id, kind }: (typeof people)[number]) => {
     const states = visible.get(id) ?? [];
     const piece = select(kind, id, states, families?.[id]);
-    return { ...(piece !== `person.${kind}` && { piece }), ...captions(states) };
+    const spot = frame && spots && Object.hasOwn(spots, id) && spots[id];
+    return {
+      ...(spot && { spot }),
+      ...(piece !== `person.${kind}` && { piece }),
+      ...captions(states),
+    };
   };
   const residents = others
     .filter((p) => p.kind === "inhabitant")
@@ -260,7 +274,11 @@ export function paintingScene(
     things.some((t) => t.states) ||
     residents.some((p) => p.states) ||
     visitors.some((p) => p.states);
+  const lettering = backdropLettering?.[tile];
   return {
+    ...(frame && { frame }),
+    ...(lettering && { backdropLettering: lettering }),
+    ...(conditions.some((s) => s.fact === "light") && { captionedLight: true }),
     place,
     ...(tile !== `place.${category}` && { placePiece: tile }),
     light: hasStates ? lighting : light,

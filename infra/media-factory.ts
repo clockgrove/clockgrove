@@ -69,7 +69,17 @@ const sha256 = (value: string | Uint8Array) => createHash("sha256").update(value
 const byKey = ([a]: [string, unknown], [b]: [string, unknown]) => (a < b ? -1 : 1);
 
 const name = z.string().trim().min(1).max(256);
+const point = z.tuple([z.int(), z.int()]);
+export const closeUp = z.object({
+  frame: point,
+  spots: z.record(z.string(), point),
+});
 export const pictureRules = z.object({
+  backdropLettering: z.record(
+    z.string().regex(/^place(?:[:@].+|\.(?:daylight|illuminated|dark))$/),
+    // Same limit as a painted name in painting-fit.
+    z.array(name.max(64)).min(1),
+  ).optional(),
   facts: z.array(name).default([]),
   families: z.record(name, name.regex(/^[^@]+$/)).optional(),
   spots: z.record(name, z.tuple([z.int(), z.int()])).optional(),
@@ -88,6 +98,7 @@ export function picturePieces(keys: Iterable<string>, look?: object) {
     ...(namedPieces.length && { namedPieces }),
     ...(rules && { facts: rules.facts }),
     ...(rules?.families && { families: rules.families }),
+    ...(rules?.backdropLettering && { backdropLettering: rules.backdropLettering }),
     ...(rules?.spots && { spots: rules.spots }),
   };
 }
@@ -104,16 +115,19 @@ export function pictureSettings(look?: Record<string, unknown>, files?: Record<s
     return [key, sha256(Buffer.from(data, "base64"))];
   });
   // The worker plans the same references and text as the factory even when assets are remote.
-  const point = z.tuple([z.int(), z.int()]);
-  const { style, slots, places } = z.object({
+  const geometry = z.object({
     style: z.string(),
+    size: point,
+    token: point,
+    kind: z.string(),
+    cell: z.int().optional(),
     slots: z.object({ you: point, things: z.array(point), people: z.array(point) }),
-    places: z.record(z.string(), z.object({ sign: z.string() })),
+    places: z.record(z.string(), z.object({ sign: z.string(), at: point.optional() })),
   }).parse(look);
   return {
     pictureLookDigest: pictureDigest(look, pieces),
     ...picturePieces(keys, look),
-    paintingLayout: { style, keys, slots, places },
+    paintingLayout: { keys, ...geometry },
   };
 }
 

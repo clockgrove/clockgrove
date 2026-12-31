@@ -147,6 +147,7 @@ async function picture(
           holder,
           {
             answer: body.answer,
+            closeUp: body.closeUp,
             before: body.before,
             seen: body.seen,
             asked: body.asked ?? "look",

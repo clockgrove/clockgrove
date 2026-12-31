@@ -59,11 +59,21 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
         name: name(i),
         description: noun,
       }));
+      const first = place === "Harbour market";
       const look = {
         ...ink,
-        places: { [place]: ink.places["Lighthouse hall"] },
-        facts: ["sky", "condition"],
-        spots: Object.fromEntries(subjects.map(({ id }, i) => [id, [-16 + i * 5, 24]])),
+        places: {
+          [place]: ink.places["Lighthouse hall"],
+          ...(place === "Village" && {
+            Meadow: { ...ink.places["Chart gallery"], at: [60, 300] },
+            "Oil store": ink.places["Oil store"],
+          }),
+        },
+        facts: ["sky", "condition", "light"],
+        ...(first && { backdropLettering: { "place.daylight": ["Harbour Stores"] } }),
+        spots: Object.fromEntries(
+          subjects.map(({ id }, i) => [id, [first ? -16 + i * 5 : -180 + i * 30, 24]]),
+        ),
         pieces: {
           ...ink.pieces,
           ...Object.fromEntries(
@@ -89,24 +99,30 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
           name: place,
           description: place,
           entities: crew ? [] : subjects,
-          exits: [],
+          exits:
+            place === "Village"
+              ? [
+                  { name: "east", destination: "Oil store", to: "store" },
+                  { name: "west", destination: "Meadow", to: "meadow" },
+                ]
+              : [],
         },
         people: crew ? subjects.map(({ id, name }) => ({ id, name, kind: "inhabitant" })) : [],
         visibleFacts: [
           fact("here", "sky", weather),
+          ...(crew ? [fact("here", "light", "Dim")] : []),
           fact(id(0), "condition", state),
           fact(id(9), "condition", "Hidden from the detail"),
         ],
       };
-      const first = place === "Harbour market";
-      const selected = first
-        ? [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
-        : [0, 1, 2, 3, 4, 5, 6, 12, 13, 14, 15, 16, 17];
+      const selected = first ? [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [0, 1, 2, 3, 4];
       const form = (selected: number[], heldBy: Record<number, string> = {}) =>
         JSON.stringify({
-          light: "daylight",
+          light: crew ? "dark" : "daylight",
           pieces: [
-            { kind: "place", words: place, states: [weather] },
+            { kind: "place", words: place, states: crew ? ["Dim", weather] : [weather] },
+            ...(first ? [{ kind: "way", words: "Harbour Stores" }] : []),
+            ...(place === "Village" ? [{ kind: "way", words: "Meadow" }] : []),
             ...selected.map((i) => ({
               kind: crew ? "person" : "thing",
               words: name(i),
@@ -120,7 +136,7 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
           ],
         });
       reading = form(selected);
-      const ask = async (holder: string, focus = first ? [] : [id(0), id(17)], view = answer) => {
+      const ask = async (holder: string, focus = first ? [] : [id(0)], view = answer) => {
         const send = () =>
           worldTurn(
             media,
@@ -128,8 +144,8 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
               scope: owner.scope as RuntimeScope,
               holder,
               answer: { ...view, guestId: holder },
-              focus: focus.slice(0, 1),
-              ...(focus[1] && { lastAct: { targetId: focus[1] } }),
+              focus: crew ? [] : focus,
+              ...(crew && { lastAct: { targetId: id(0) } }),
               ...(!first && {
                 shelfPrivacy: {
                   personal: true,
@@ -167,27 +183,32 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
       for (const n of selected) expect(detail.text).toContain(name(n));
       expect(detail.text).not.toContain(name(first ? 17 : 9));
       for (const words of [state, weather]) expect(detail.text).toContain(words);
-      const sent = inputs.find((input) => input.making && input.answer.look.name === place)!.answer;
+      const job = inputs.find((input) => input.making && input.answer.look.name === place)!;
+      expect(job.closeUp.frame).toEqual([first ? 160 : 0, 200]);
+      if (!first) expect(detail.text).not.toContain("Hidden from the detail");
+      const sent = job.answer;
       expect((crew ? sent.people : sent.look.entities).map((s: { id: string }) => s.id)).toEqual(
         selected.map(id),
       );
       const charged = await bill();
       expect(Number(charged)).toBeGreaterThan(0);
       expect((await ask("two"))[3]).toEqual(result[3]);
+      expect(await bill()).toEqual(charged);
+      expect(paints).toBe(start + 1);
       if (first) {
-        // The same visible scene as a whole look hits the very same row, without the detail label.
+        // The same names in a whole painting require the uncropped references.
         const wholeLook = await ask("three", [], {
           ...answer,
           look: { ...answer.look, entities: subjects.slice(0, 13) },
         });
-        expect(wholeLook[1]).toEqual(result[3]);
+        expect(wholeLook[1]?.type).toBe("image");
+        expect(inputs.filter((input) => input.making).at(-1)).not.toHaveProperty("closeUp");
         expect(wholeLook[0]).not.toEqual(
           expect.objectContaining({ text: expect.stringContaining("Close-up") }),
         );
       }
-      expect(await bill()).toEqual(charged);
-      expect(paints).toBe(start + 1);
       if (first) {
+        expect(paints).toBe(start + 2);
         // The focused item needs two distant holders. With one slot left, skip 10 and its holder.
         const holders = new Map([
           [0, 16],
@@ -210,8 +231,49 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
             .at(-1)
             ?.answer.look.entities.map((item: { id: string }) => item.id),
         ).toEqual(expected.map(id));
+
+        // Focus the first held token at y=280. The seventh sits at 196, the eighth at 182.
+        const stackLook = { ...look, spots: { [id(0)]: [-16, 24] } };
+        media.settings = { paid, files, look: stackLook, ...pictureSettings(stackLook, files) };
+        const stack = subjects.map((subject, i) => {
+          const parent = i === 2 ? 1 : 0;
+          return i === 0
+            ? subject
+            : { ...subject, container: { id: id(parent), name: name(parent) } };
+        });
+        reading = form([0, 1, 2, 3, 4, 5, 6, 7], {
+          1: name(0),
+          2: name(1),
+          3: name(0),
+          4: name(0),
+          5: name(0),
+          6: name(0),
+          7: name(0),
+        });
+        const stacked = await ask("one", [id(1)], {
+          ...answer,
+          look: { ...answer.look, entities: stack },
+        });
+        const crop = inputs.filter((input) => input.making).at(-1)?.closeUp;
+        expect(crop.frame).toEqual([160, 186]);
+        expect(crop.spots).toEqual({
+          s00: [-16, 24],
+          s01: [-16, 10],
+          s02: [-16, -4],
+          s03: [-16, -18],
+          s04: [-16, -32],
+          s05: [-16, -46],
+          s06: [-16, -60],
+          s07: [-16, -74],
+        });
+        expect(stacked[3]?.type).toBe("image");
+        expect(stacked[2]).toEqual(
+          expect.objectContaining({ text: expect.not.stringContaining(name(8)) }),
+        );
       }
       if (place !== "Village") continue;
+      expect(detail.text).toContain("Meadow");
+      expect(detail.text).not.toContain("Oil store");
       permitted = false;
       expect((await ask("two")).some((b) => b.type === "image")).toBe(false);
       permitted = true;
@@ -221,13 +283,44 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
       );
       expect(paints).toBe(start + 1);
       allowance = 2000000;
-      reading = form([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]).replace(state, "Wrong");
-      const failed = await ask("three", [id(0)]);
+      reading = form([2, 3, 4, 5, 6, 7, 8, 9, 10]).replace(weather, "Wrong");
+      const failed = await ask("three", [id(6)]);
       expect(failed.map((b) => (b.type === "text" ? b.text : b.type))).toEqual([
         expect.stringContaining("verify"),
         expect.stringContaining(name(17)),
         "image",
       ]);
+
+      // Without artwork the plain map still paints the subset that fits.
+      media.settings = { paid };
+      // The focused plot, first 111 handles and Meadow fill the 4096-byte form.
+      const plots = Array.from({ length: 114 }, (_, i) => ({
+        id: "plot" + String(i).padStart(3, "0"),
+        name: name(i),
+        description: noun,
+      }));
+      const included = [...Array.from({ length: 111 }, (_, i) => i), 113];
+      reading = form(included);
+      const plain = await ask("four", ["plot113"], {
+        ...answer,
+        visibleFacts: [
+          fact("here", "sky", weather),
+          fact("plot000", "condition", state),
+          fact("plot009", "condition", "Hidden from the detail"),
+        ],
+        look: {
+          ...answer.look,
+          entities: plots,
+          exits: answer.look.exits.slice(1),
+        },
+      });
+      expect(plain[3]?.type).toBe("image");
+      expect(plain[2]).toEqual(
+        expect.objectContaining({ text: expect.stringContaining("Meadow") }),
+      );
+      expect(inputs.filter((input) => input.making).at(-1)?.answer.look.entities).toEqual(
+        included.map((i) => plots[i]),
+      );
     }
   });
 });

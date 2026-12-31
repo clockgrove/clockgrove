@@ -90,6 +90,62 @@
     "wick.zeb": "plaits",
     "wick.ansel": "spectacles"
   },
+  "backdropLettering": {
+    "place.dark": [
+      "Wickerfold",
+      "THE GREEN",
+      "MILLBROOK ROW",
+      "LANTERN LANE"
+    ],
+    "place.daylight": [
+      "Wickerfold",
+      "THE GREEN",
+      "MILLBROOK ROW",
+      "LANTERN LANE"
+    ],
+    "place.illuminated": [
+      "Wickerfold",
+      "THE GREEN",
+      "MILLBROOK ROW",
+      "LANTERN LANE"
+    ],
+    "place@light=bright@sky=clear": [
+      "Wickerfold",
+      "THE GREEN",
+      "MILLBROOK ROW",
+      "LANTERN LANE"
+    ],
+    "place@light=bright@sky=rain": [
+      "Wickerfold",
+      "THE GREEN",
+      "MILLBROOK ROW",
+      "LANTERN LANE"
+    ],
+    "place@light=dark@sky=clear": [
+      "Wickerfold",
+      "THE GREEN",
+      "MILLBROOK ROW",
+      "LANTERN LANE"
+    ],
+    "place@light=dark@sky=rain": [
+      "Wickerfold",
+      "THE GREEN",
+      "MILLBROOK ROW",
+      "LANTERN LANE"
+    ],
+    "place@light=dim@sky=clear": [
+      "Wickerfold",
+      "THE GREEN",
+      "MILLBROOK ROW",
+      "LANTERN LANE"
+    ],
+    "place@light=dim@sky=rain": [
+      "Wickerfold",
+      "THE GREEN",
+      "MILLBROOK ROW",
+      "LANTERN LANE"
+    ]
+  },
   "spots": {
     "wick.crop-nell": [
       -633,

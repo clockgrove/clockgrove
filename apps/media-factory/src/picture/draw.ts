@@ -2,6 +2,7 @@
 // same record always gives the same picture (docs/adr/2026-12-23-media-factory-svg-pictures.md).
 import { visibleLines } from "@clockgrove/client";
 import {
+  CLOSE_UP_SHARE,
   type PaintingScene,
   pictureSelector,
   pictureShows,
@@ -54,6 +55,7 @@ function styled(
   look: Look,
   captionChanges: boolean,
   scene?: PaintingScene,
+  backdropOnly = false,
 ): string | undefined {
   const here = look.places.get(view.place);
   if (here === undefined) return undefined;
@@ -71,6 +73,15 @@ function styled(
     return found;
   };
   const body: string[] = [];
+  // Both references use the same viewport. Captions remain below it at their usual size.
+  const crop = () => {
+    if (!scene?.frame) return;
+    const [x, y] = scene.frame;
+    body.unshift(
+      `<svg width="${width}" height="${height}" viewBox="${x} ${y} ${width * CLOSE_UP_SHARE} ${height * CLOSE_UP_SHARE}" overflow="hidden">`,
+    );
+    body.push("</svg>");
+  };
   let bottomLabel = height;
   const annotation = (x: number, y: number, words: string, anchor = "middle") => {
     body.push(label(x, y, words, anchor));
@@ -80,6 +91,7 @@ function styled(
     const entry = look.places.get(name);
     if (entry === undefined) return;
     body.push(image(piece(key), at, look.tile));
+    if (backdropOnly) return;
     body.push(image(piece(entry.sign), [at[0], at[1] - (look.tile[1] >> 1)], look.sign));
     if (!scene) annotation(at[0], at[1] + (look.tile[1] >> 1) + 16, entry.short);
   };
@@ -117,6 +129,10 @@ function styled(
     return key;
   };
   place(view.place, at, scene?.placePiece ?? art("place", view.spaceId ?? ""));
+  if (backdropOnly) {
+    crop();
+    return svg(width, height, body);
+  }
   const token = (key: string, slot: Point, isNew: boolean | undefined) => {
     body.push(image(piece(key), slot, look.token));
     if (isNew)
@@ -211,12 +227,18 @@ function styled(
       token(thingKey(entry), [base[0], base[1] - (look.token[1] >> 1) * height], entry.new);
     }
   };
-  row(view.people, look.slots.people.map(relative), (person: SeenPerson, index) =>
-    scene ? (scene.people[index]!.piece ?? `person.${person.kind}`) : art(person.kind, person.id),
+  row(
+    view.people,
+    scene?.frame
+      ? scene.people.map((person) => relative(person.spot!))
+      : look.slots.people.map(relative),
+    (person: SeenPerson, index) =>
+      scene ? (scene.people[index]!.piece ?? `person.${person.kind}`) : art(person.kind, person.id),
   );
   if (!scene) token("you", relative(look.slots.you), false);
   things(view.things, look.slots.things.map(relative));
   things(view.carried, look.slots.carried);
+  crop();
   const shown = (subject: string, reading: { fact: string; value: string }) =>
     pictureShows(drawn.get(subject) ?? "", reading);
   const readings = view.visibleFacts ?? [];
@@ -441,7 +463,7 @@ export function draw(view: View, look: Look | undefined, captionChanges = false)
 }
 
 /** Reconstitute only the sorted layout inputs. No visitor, history or inventory row. */
-export function sceneLayout(scene: PaintingScene, look: Look | undefined) {
+export function sceneLayout(scene: PaintingScene, look: Look | undefined, backdropOnly = false) {
   const view: View = {
     place: scene.place,
     light: scene.light,
@@ -460,7 +482,7 @@ export function sceneLayout(scene: PaintingScene, look: Look | undefined) {
     people: scene.people.map((p) => ({ ...p, id: p.name })),
     carried: [],
   };
-  return (look && styled(view, look, false, scene)) ?? plainMap(view, true, scene);
+  return (look && styled(view, look, false, scene, backdropOnly)) ?? plainMap(view, true, scene);
 }
 
 const THREADS = {

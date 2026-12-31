@@ -518,6 +518,7 @@ async function render(
                 ? turn.radio
                 : {
                     answer: part ?? answer,
+                    ...(subject?.closeUp && { closeUp: subject.closeUp }),
                     ...(!audio && !part && { before: turn.before }),
                     // Others share a painting, so what is new to this player stays out of it.
                     ...(form === "pictures" && { seen: turn.seen }),
