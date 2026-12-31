@@ -47,14 +47,13 @@ async function disposablePack(directory, packId) {
   const file = path.join(directory, "manifest.json");
   const manifest = JSON.parse(await readFile(file, "utf8"));
   manifest.id = packId;
-  await writeFile(file, JSON.stringify(manifest));
+  const { authorManifest } = await import("../../packages/simulator/cli/manifest.ts");
+  await writeFile(file, authorManifest(manifest));
   const { previewSeedProjection } = await import("../../packages/simulator/src/index.ts");
   const { localWorldSource } = await import("../../apps/runtime/local/world-pack.ts");
   const sha256 = async (bytes) => createHash("sha256").update(bytes).digest("hex");
   const preview = await previewSeedProjection(await localWorldSource(directory), { sha256 });
   assert(preview.ok, "the disposable pack cannot be seeded");
-  manifest.expectedSeedProjectionHash = preview.value.actual;
-  await writeFile(file, JSON.stringify(manifest));
 }
 
 /** One short-lived connection for `operation`, so no idle one keeps the database awake. */

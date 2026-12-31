@@ -11,6 +11,7 @@ import { type CommandSpec, type Options, optionValue } from "../args.js";
 import { packArtifactDocument, readPackArtifact } from "../artifact.js";
 import { failed, type Outcome, type Refusal, succeed, usage } from "../envelope.js";
 import { isDirectory, isFileSystemError, pathExists, readCanonicalFile } from "../input.js";
+import { builtManifest } from "../manifest.js";
 import { type PackFiles, readableSdkSource, readPackDirectory } from "../pack-source.js";
 import { packPorts, ports } from "../ports.js";
 import { readingOption } from "../reading.js";
@@ -31,7 +32,11 @@ async function readPack(
     const files = await readPackDirectory(path);
     const built = await buildWorldPack(readableSdkSource(files), packPorts);
     return built.ok
-      ? { ok: true, artifact: built.value.artifact, files }
+      ? {
+          ok: true,
+          artifact: built.value.artifact,
+          files: { ...files, manifest: builtManifest(built.value) },
+        }
       : { ok: false, refusal: built.error };
   }
   const file = readPackArtifact(await readCanonicalFile(path));

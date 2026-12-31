@@ -1,4 +1,13 @@
-import { access, cp, readdir, readFile, rename, symlink, writeFile } from "node:fs/promises";
+import {
+  access,
+  cp,
+  readdir,
+  readFile,
+  rename,
+  symlink,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { canonicalBytes, sha256Hex } from "@clockgrove/kernel";
 import {
@@ -34,12 +43,12 @@ beforeAll(async () => {
 });
 afterAll(() => scratch.dispose());
 
-/** A copy of the fixture pack with one resource byte appended, so its manifest sha256 no longer matches. */
+/** A copy of the fixture pack with one required file missing. */
 async function mismatchedPack(name: string): Promise<string> {
   const directory = join(scratch.path, name);
   await cp(join(REPO_ROOT, "worlds/fixture"), directory, { recursive: true });
   const resource = join(directory, "resources/archetypes/keeper.json");
-  await writeFile(resource, Buffer.concat([await readFile(resource), Buffer.from(" ")]));
+  await unlink(resource);
   return directory;
 }
 
@@ -57,7 +66,7 @@ describe("pack validate", () => {
       refusal: null,
       result: {
         packId: "clockgrove.test-world",
-        version: "1.7.0",
+        version: "1.8.0",
         findings: [],
       },
     });
@@ -72,7 +81,7 @@ describe("pack build", () => {
     const result = envelope.result as { artifact: Record<string, string>; bundleHash: string };
     expect(result.artifact).toMatchObject({
       packId: "clockgrove.test-world",
-      version: "1.7.0",
+      version: "1.8.0",
       buildToolVersion: WORLD_PACK_BUILD_TOOL_VERSION,
     });
     const decoded = decodeCanonicalBytes(new Uint8Array(await readFile(out)));
@@ -115,18 +124,15 @@ describe("pack build", () => {
     expect(run.exitCode).toBe(1);
     expect(envelope.status).toBe("failed");
     expect(envelope.refusal).toMatchObject({
-      code: "HASH_MISMATCH",
-      path: "manifest.archetypes[0].sha256",
+      code: "MISSING_RESOURCE",
+      path: "manifest.archetypes[1].path",
     });
     await expect(access(out)).rejects.toMatchObject({ code: "ENOENT" });
   });
 });
 
 /** A copy of the fixture pack whose keeper archetype declares physics with a free-text material. */
-async function physicalPack(
-  name: string,
-  material: "generic" | "ice" = "generic",
-): Promise<string> {
+async function physicalPack(name: string): Promise<string> {
   const directory = join(scratch.path, name);
   await cp(join(REPO_ROOT, "worlds/fixture"), directory, { recursive: true });
   const path = "archetypes/keeper.json";
@@ -154,13 +160,7 @@ async function physicalPack(
     components: { type: string; version: number }[];
   };
   manifest.components.push({ type, version: 1 });
-  // The keeper's added physics changes the seed projection, including the chosen class.
-  const expectedSeedProjectionHash =
-    material === "ice"
-      ? "24f0657c6ff69197a02a717e591508883896ec8c367a46c2248775be6fff1963"
-      : "7859c4429fa1c6091e791cc47fe22ba7e400bd588bb4d5a217ee99adf1bd2639";
-  for (const entry of manifest.archetypes) if (entry.path === path) entry.sha256 = sha256Hex(bytes);
-  await writeFile(manifestPath, encodeResource({ ...manifest, expectedSeedProjectionHash }));
+  await writeFile(manifestPath, encodeResource(manifest));
   return directory;
 }
 
@@ -191,7 +191,7 @@ describe("pack build records material classes in the pack", () => {
   });
 
   it("decides once with a decision model; the rebuild of the written pack makes no call", async () => {
-    const pack = await physicalPack("decided", "ice");
+    const pack = await physicalPack("decided");
     const asked: string[] = [];
     const decision: MaterialDecisionPort = {
       budget: 4,
@@ -228,7 +228,7 @@ describe("pack build records material classes in the pack", () => {
   });
 
   it("refuses, keeping the newer manifest, when the author saves it during the build", async () => {
-    const pack = await physicalPack("edited", "ice");
+    const pack = await physicalPack("edited");
     const manifestPath = join(pack, "manifest.json");
     let saved: Uint8Array = new Uint8Array();
     const command = packBuildCommand({
@@ -337,7 +337,7 @@ describe("pack test", () => {
       },
       failing: "artifact-integrity",
       scenario: null,
-      refusal: { code: "HASH_MISMATCH", path: "manifest.archetypes[0].sha256" },
+      refusal: { code: "HASH_MISMATCH", path: "manifest.archetypes[1].sha256" },
       skipped: [
         "seed-genesis",
         "scenario-assertions",

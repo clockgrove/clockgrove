@@ -101,7 +101,7 @@ export async function seedProvisioningBirth(
     schedules: bundle.schedules,
     state: bundle.state,
     randomState: bundle.randomState,
-    expectedSeedProjectionHash: pack.expectedSeedProjectionHash,
+    expectedSeedProjectionHash: bundle.seedProjection.expected,
   };
   return { ok: true, birth };
 }

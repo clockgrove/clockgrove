@@ -77,7 +77,7 @@ Extend what the canonical scripts already run:
 | Command | What it does |
 | --- | --- |
 | `pnpm test:long-run` | Long-horizon simulations in `*.long-run.test.ts` (one-year runs, full Node/workerd differential). Each package's `vitest.long-run.config.ts` includes them and `vitest.config.ts` excludes them; `pnpm test` keeps short variants. |
-| `pnpm run goldens:regenerate` | Replays, side by side, each golden whose pack, scenario, reference or simulation code changed since it was proven, and rewrites differing references; exits 0 only if they then pass. Full outputs stay in `.scenario-outputs/worlds/<dir>/` ([pack conformance](../../packages/simulator/docs/conformance.md#golden-review-workflow)). |
+| `pnpm run goldens:regenerate` | Replays, side by side, each golden whose pack, scenario, reference or simulation code changed since it was proven, and rewrites differing references; exits 0 only if they then pass. Year-long scenarios are excluded from both replay passes. Full outputs stay in `.scenario-outputs/worlds/<dir>/` ([pack conformance](../../packages/simulator/docs/conformance.md#golden-review-workflow)). |
 | `pnpm run record:scene-messages` | Records the native runtime's scene frames into `packages/client/test/fixtures/scene-messages.json`, which `recorded-scene.journey.contract.test.ts` replays. Needs PostgreSQL. Rerun when the scene protocol changes; never edit the fixture by hand. |
 | `pnpm dev:world` | Runs a local world ([Local world](#local-world)). |
 
@@ -94,7 +94,7 @@ Focused subsets of canonical suites:
 | Command | Writes |
 | --- | --- |
 | `pnpm run qualify:wave0` | Wave 0 evidence ([Local qualification](#local-qualification)). |
-| `pnpm run qualify:wave1:long-runs [<dir>] [--concurrency <n>]` | `wave1-long-runs.json`: 30-day and one-year runs on Node and workerd. Bundles must be byte-identical; each run's wall time and peak memory must stay within `WAVE1_LONG_RUN_BUDGETS` (`scripts/ci/qualify-wave1-long-runs.mjs`). |
+| `pnpm run qualify:wave1:long-runs [<dir>] [--concurrency <n>]` | `wave1-long-runs.json`: 30-day and one-year runs on Node and workerd. Only 30-day runs compare against committed recordings. Both horizons must pass invariants and small-step versus aggregate checks. Node and workerd bundles must be byte-identical; each run's wall time and peak memory must stay within `WAVE1_LONG_RUN_BUDGETS` (`scripts/ci/qualify-wave1-long-runs.mjs`). |
 | `pnpm run qualify:wave1 [--qualification <dir>] [--long-runs <dir>] [--out <dir>]` | `wave1-evidence-manifest.json`; exit items: `scripts/ci/wave1-exit-checklist.json`. |
 | `pnpm run qualify:wave2 [--qualification <dir>] [--wave2 <dir>] [--out <dir>]` | `wave2-evidence-manifest.json`; exit items: `scripts/ci/wave2-exit-checklist.json`. `test:db` and `test:long-run` write its inputs only when `CLOCKGROVE_WAVE2_EVIDENCE` names a directory. |
 | `pnpm run qualify:wave3:load-curves [<dir>]` | `wave3-load-curves.json`: the §19 load fixture alone, with a 10-minute wall-time bound ([runtime.md](runtime.md#runtime-budgets-and-load-curves)). |

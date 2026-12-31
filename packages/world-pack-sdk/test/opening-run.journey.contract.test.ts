@@ -16,6 +16,7 @@ import {
 
 const ports: WorldPackPorts = {
   canonicalBytes: encodeResource,
+  seedProjection: async () => "4e846cb1aa479ebb74187edc9cdef902edb1e58b91097cfe3b0463a7e2b4d180",
   commandCatalog: [{ type: "world.weather.set", version: 2 }],
   async sha256(bytes) {
     return createHash("sha256").update(bytes).digest("hex");

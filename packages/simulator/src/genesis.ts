@@ -85,6 +85,7 @@ import {
   validateAndBuildWorldPack,
   WORLD_PACK_ENGINE_VERSION,
   type WorldPackArtifactRef,
+  WorldPackError,
   type WorldPackLimits,
   type WorldPackPorts,
 } from "@clockgrove/world-pack-sdk";
@@ -214,6 +215,16 @@ function toRefusal(error: unknown): SeedFailure {
 export function createSimulatorPackPorts(ports: SimulatorPorts): WorldPackPorts {
   return {
     canonicalBytes,
+    async seedProjection(pack, artifact, source) {
+      try {
+        checkPolicy(pack);
+        return (await execute(pack, artifact, ports, source)).projection;
+      } catch (error) {
+        if (error instanceof Refusal)
+          throw new WorldPackError(error.code, error.path, error.message);
+        throw error;
+      }
+    },
     sha256: (bytes) => ports.sha256(bytes),
     commandCatalog: worldRegistryIdentity().commands.map(([type, version]) => ({ type, version })),
     visitorActs: TIMED_ACT_KINDS,

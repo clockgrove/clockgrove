@@ -20,7 +20,7 @@ These codes are stable.
 Example paths include `manifest.actors[0].archetype` or
 `manifest.archetypes[0]#traits[["routine.ghost",1]]`; a number that is not a safe integer is
 `MALFORMED_RESOURCE` at its own path, such as `manifest.policies[5]#bringing.recording.perVisitor`. `HASH_MISMATCH` messages state both values:
-`declared hash differs from the supplied bytes: expected <sha256>, actual <sha256>`.
+`<path>: declared hash differs from the supplied bytes: expected <sha256>, actual <sha256>`.
 
 `checkCapabilityCommand` refuses with `CAPABILITY_NOT_HELD` at `capability` and
 `CAPABILITY_COMMAND_UNDECLARED` at `type`, or `CAPABILITY_ACTOR_MISMATCH` at

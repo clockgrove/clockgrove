@@ -2,6 +2,7 @@ import { readdir, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
   decodeResource,
+  encodeResource,
   namedMediaFiles,
   PACK_MEDIA_DIRECTORY,
   type PackMedia,
@@ -9,6 +10,7 @@ import {
 } from "@clockgrove/world-pack-sdk";
 import { isFileSystemError, readBytes, UnreadableInput } from "./input.js";
 
+import { collectEntries } from "./manifest.js";
 export interface NamedBytes {
   readonly name: string;
   readonly bytes: Uint8Array;
@@ -19,6 +21,7 @@ export interface PackFiles {
   /** Commitment to the private opening record, present on built artifacts only. */
   readonly openingRunHash?: string;
   readonly manifest: Uint8Array;
+  readonly originalManifest?: Uint8Array;
   /** Resource bytes by manifest path. */
   readonly resources: Readonly<Record<string, Uint8Array>>;
   /** The `media/` files its things name and it has, by their path there; absent when none. */
@@ -134,9 +137,21 @@ export async function readPackDirectory(directory: string): Promise<PackFiles> {
   const manifest = await readBytes(join(directory, "manifest.json"));
   const resources: Record<string, Uint8Array> = {};
   await walk(join(directory, "resources"), "", resources);
+  let expanded: Uint8Array | undefined;
+  if (Object.keys(resources).some((path) => path.endsWith(".entry.json"))) {
+    try {
+      const document = decodeResource(manifest, "manifest.json");
+      collectEntries(document, resources);
+      expanded = encodeResource(document);
+    } catch (error) {
+      if (error instanceof WorldPackError) throw new UnreadableInput("NOT_PACK_SOURCE");
+      throw error;
+    }
+  }
   const media = await mediaFiles(directory, resources);
   return {
-    manifest,
+    manifest: expanded ?? manifest,
+    ...(expanded && { originalManifest: manifest }),
     resources,
     ...(Object.keys(media).length > 0 && { media }),
     scenarios: await jsonFiles(join(directory, "scenarios"), null),

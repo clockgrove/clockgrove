@@ -157,6 +157,15 @@ it("refuses a journal run whose final hash is not its golden's, and an incomplet
   await expect(build()).rejects.toThrow("golden mismatch");
   await writeJournal((runs) => runs.slice(1));
   expect((await build()).journal.status).toBe("incomplete");
+
+  await writeJournal((runs) => {
+    const year = runs.find((run) => run.scenario === "long-run-one-year");
+    year.checks[0].passed = false;
+    return runs;
+  });
+  expect((await build()).journal.status).toBe("failed");
+  await writeJournal((runs) => runs.filter((run) => run.scenario !== "long-run-one-year"));
+  expect((await build()).journal.status).toBe("incomplete");
 });
 
 it("defers RW-0209's prior-release items to issue 584, never passes them, and digests db/schema", async () => {

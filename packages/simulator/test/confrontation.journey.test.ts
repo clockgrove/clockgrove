@@ -15,12 +15,7 @@ import { expect, it } from "vitest";
 import { parse } from "yaml";
 import { briefPack } from "../cli/brief-pack.js";
 import type { NamedBrief } from "../cli/commands/brief.js";
-import {
-  createInMemoryWorldHost,
-  createSimulatorPackPorts,
-  previewSeedProjection,
-  seedGenesis,
-} from "../src/index.js";
+import { createInMemoryWorldHost, createSimulatorPackPorts, seedGenesis } from "../src/index.js";
 import { REPO_ROOT } from "./cli/helpers.js";
 
 const ports = {
@@ -128,7 +123,6 @@ async function confrontationWorld(nonOrigin = false) {
         state: { rainProtection: 10000, coverRadius: 1n },
       });
     source.resources[entry.path] = encodeResource(actor);
-    entry.sha256 = await ports.sha256(source.resources[entry.path]!);
   }
   const behavior = source.manifest.policies.find((e) => e.id === "brief.behavior")!;
   const document = decodeResource(source.resources[behavior.path]!, behavior.path) as {
@@ -136,10 +130,6 @@ async function confrontationWorld(nonOrigin = false) {
   };
 
   source.resources[behavior.path] = encodeResource(document);
-  behavior.sha256 = await ports.sha256(source.resources[behavior.path]!);
-  const preview = await previewSeedProjection(source, ports);
-  if (!preview.ok) throw new Error(JSON.stringify(preview.error));
-  source.manifest.expectedSeedProjectionHash = preview.value.actual;
   const built = await buildWorldPack(source, createSimulatorPackPorts(ports));
   if (!built.ok) throw new Error(JSON.stringify(built.error));
   const artifact = built.value.artifact;
@@ -325,9 +315,6 @@ it("uses each fixture brief outcome as the resident's next destination with the 
       { ...fixture.confrontations![0]!, id: "beacon.rematch" },
     ],
   });
-  const preview = await previewSeedProjection(source, ports);
-  if (!preview.ok) throw new Error(JSON.stringify(preview.error));
-  source.manifest.expectedSeedProjectionHash = preview.value.actual;
   const built = await buildWorldPack(source, createSimulatorPackPorts(ports));
   if (!built.ok) throw new Error(JSON.stringify(built.error));
   const artifact = built.value.artifact;
@@ -431,9 +418,6 @@ it("refuses generated travel that moves a resident other than the capability hol
     ...brief,
     actors: [...brief.actors, { id: "spectator", sentence: "A spectator", personality: "quiet" }],
   });
-  const preview = await previewSeedProjection(source, ports);
-  if (!preview.ok) throw new Error(JSON.stringify(preview.error));
-  source.manifest.expectedSeedProjectionHash = preview.value.actual;
   const built = await buildWorldPack(source, createSimulatorPackPorts(ports));
   if (!built.ok) throw new Error(JSON.stringify(built.error));
   const artifact = built.value.artifact;
@@ -495,9 +479,6 @@ it("does not look up encounter declarations when scoring an unrelated actor", as
         resident: `resident-${i}`,
       })),
     });
-    const preview = await previewSeedProjection(source, ports);
-    if (!preview.ok) throw new Error(JSON.stringify(preview.error));
-    source.manifest.expectedSeedProjectionHash = preview.value.actual;
     const built = await buildWorldPack(source, createSimulatorPackPorts(ports));
     if (!built.ok) throw new Error(JSON.stringify(built.error));
     const seeded = await seedGenesis({ artifact: built.value.artifact, source }, ports);

@@ -640,7 +640,7 @@ it("checks refill object roles against the expedition's actual fuel processes an
   const manifest = decodeResource(readFileSync(join(root, "manifest.json")), "manifest.json") as {
     policies: { path: string; sha256: string }[];
   };
-  const entry = manifest.policies[2]!;
+  const entry = manifest.policies[3]!;
   const visitor = decodeResource(resources[entry.path]!, entry.path) as object;
   async function danger(spaceId: string) {
     const dangers = [{ spaceId, warnings: [{ afterMs: 1, text: "Beware." }], fatalAfterMs: 2 }];
@@ -653,7 +653,7 @@ it("checks refill object roles against the expedition's actual fuel processes an
   expect(valid.ok || valid.error).toBe(true);
   expect(await danger("cave.seep")).toMatchObject({
     ok: false,
-    error: { code: "INVALID_POLICY", path: "manifest.policies[2].playerNeeds.dangers[0].spaceId" },
+    error: { code: "INVALID_POLICY", path: "manifest.policies[3].playerNeeds.dangers[0].spaceId" },
   });
 });
 

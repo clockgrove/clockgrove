@@ -2,6 +2,19 @@
 
 `clockgrove` is the headless simulator CLI. It adds no world semantics.
 
+## Editing a pack
+
+Edit a resource in place and build. Keep hashes out of `manifest.json`. The tools write sorted keys
+and one entry per block in identity order, preserving command order and the required order of records.
+
+For a new file, put its declaration beside it so independent additions merge without touching
+the same list. For example, add `resources/traits/quiet.json` and
+`resources/traits/quiet.json.entry.json` containing
+`{"field":"traits","id":"example.quiet","version":1}`. The suffix is reserved for declarations.
+The path comes from the filename. Use the same collection names as the manifest, including
+`cognitiveSeeds` and `migrations`. Declare each file exactly once, either beside it or in the manifest.
+Build and check expand these declarations into the same inventory and report missing or unused files.
+
 ## Invocation
 
 The executable is `packages/simulator/cli/clockgrove.mjs`, the `clockgrove` bin of
@@ -86,8 +99,8 @@ document:
   bundleHash }
 ```
 
-`artifact` holds the eight artifact reference fields. `source` holds the exact manifest and resource
-bytes. Nothing in it is of the pack's `media/` files, not even a hash: the build checked them, and the artifact rebuilds without them only as the same `contentHash`. `scenarios` and `goldens` hold the pack's `scenarios/*.json` and `goldens/*.json` bytes as
+`artifact` holds the eight artifact reference fields. `source` holds the canonical built manifest,
+including resource and seed hashes, and exact resource bytes. Nothing in it is of the pack's `media/` files, not even a hash: the build checked them, and the artifact rebuilds without them only as the same `contentHash`. `scenarios` and `goldens` hold the pack's `scenarios/*.json` and `goldens/*.json` bytes as
 committed, in name order; a golden is the scenario's reference file of hashes, not its bundle.
 `bundleHash` is the SHA-256 of the canonical bytes without that field. Bytes that are not exactly the
 canonical encoding, another `kind`, or an open document are unreadable.
@@ -141,7 +154,7 @@ byte-exact. `goldens/*.actual.json` review copies are ignored.
   Only the world toolchain's `clockgrove` has it.
 - `pack validate --pack <dir>`: runs `validateWorldPack` and `lintWorldPack`. `result` is
   `{ packId, version, findings }`; lint `findings` are advisory and never change the exit code. An SDK
-  refusal (for example `HASH_MISMATCH` with its manifest path) exits 1. A directory without a readable
+  refusal (for example `MISSING_RESOURCE` with the file name) exits 1. A directory without a readable
   `manifest.json`, or whose manifest is not SDK resource JSON, is unreadable (`--pack`).
 - `pack build --pack <dir> --out <file>`: runs `buildWorldPack` and writes the pack artifact file
   exclusively. An existing `--out` exits 2, unchanged. `result` is

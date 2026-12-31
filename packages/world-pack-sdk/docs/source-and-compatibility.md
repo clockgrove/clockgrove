@@ -6,7 +6,8 @@
 
 - `manifest` uses `id`; only the built artifact has `packId`.
 - `resources` maps normalized relative paths (no `..`, no leading `/`, at most 256 characters) to
-  `Uint8Array` bytes, within the [size limits](#size-limits). Each resource must match its sole manifest entry’s `sha256`.
+  `Uint8Array` bytes, within the [size limits](#size-limits). Each resource has exactly one declaration with `id`, `version` and `path`.
+  The SDK hashes the exact bytes during validation. The built copy includes `sha256` for each resource.
 - `media` maps paths to `{ bytes, type? }`, exactly the files the visitor policy's
   [found media](visitor-policy/found-media.md) name (`namedMediaFiles`); their reader finds `type` from the bytes.
 - `builtAs` marks a copy without those files, as a pack artifact: the `contentHash` of the build that
@@ -35,7 +36,7 @@ non-integer numbers and malformed `$bigint` text are `MALFORMED_RESOURCE` (`enco
 - Pack versions are explicit `A.B.C`. Docs name a pack by id and major version
   (`fixture-hall@1`).
 - Changing committed content increments the minor version (`1.0.0` to `1.1.0`, keeping `@1`),
-  affecting seed projection and derived identities. Re-record `expectedSeedProjectionHash`, update
+  affecting seed projection and derived identities. Update
   scenario and long-run `pack.version`, and regenerate scenario references
   ([pack conformance](../../simulator/docs/conformance.md#reviewing-a-changed-reference)).
 - Dependencies resolve from the supplied artifacts. None for the id is `MISSING_DEPENDENCY`; none
@@ -46,8 +47,9 @@ non-integer numbers and malformed `$bigint` text are `MALFORMED_RESOURCE` (`enco
   definitions, cycles and invalid overrides.
 - Exactly one [clock](../../../docs/world-and-play.md#time) policy and at least one named random stream are required. Streams use
   `pure-rand@8.4.2/xoroshiro128plus` version 1: four int32 words, not all zero.
-- `expectedSeedProjectionHash` is a lowercase SHA-256, copied verbatim; it is the simulator's
-  genesis projection hash.
+- The build derives `expectedSeedProjectionHash` through the simulator's `seedProjection` port.
+  Use `createSimulatorPackPorts` to build author source. Store the returned `WorldPackBuild.source`
+  with the artifact. Rebuilding that copy verifies its resource pins and genesis verifies the projection.
 - Schema 2 adds spaces, rules, capabilities and seed commands ([collections](collections.md)) and
   [migrations](migrations.md). A schema-1 manifest with any of these nonempty is
   `UNSUPPORTED_CAPABILITY`.
