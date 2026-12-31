@@ -1,5 +1,10 @@
 import { ContractDecodeError, type SpaceId } from "@clockgrove/contracts";
-import { applyWorldCommonsFact, type CommonsFact, spaceOccupied } from "@clockgrove/domain";
+import {
+  applyWorldCommonsFact,
+  type CommonsFact,
+  recipeAllowance,
+  spaceOccupied,
+} from "@clockgrove/domain";
 import { type CommonsAction, decideCommons, visitorRoomSight } from "@clockgrove/kernel";
 import { VISITOR_COMMONS } from "../events.js";
 import { recordFact, replayFact } from "../facts.js";
@@ -72,12 +77,14 @@ const COMMONS_STANDINGS: readonly unknown[] = ["stays", "clears"];
 function commonsFact(record: unknown): CommonsFact | undefined {
   if (!isRecord(record)) return undefined;
   const fields = fieldsOf(COMMONS_FACT_FIELDS, record.action);
+  const timed = record.action === "make" && "renewsAt" in record;
   const tends = record.action === "build" && "tends" in record;
   if (
     fields &&
     typeof record.personaId === "string" &&
     Object.keys(record).length ===
-      fields.length + 2 + ("term" in record ? 1 : 0) + (tends ? 1 : 0) &&
+      fields.length + 2 + ("term" in record ? 1 : 0) + (tends ? 1 : 0) + (timed ? 1 : 0) &&
+    (!timed || typeof record.renewsAt === "string") &&
     termed(record) &&
     (!tends || record.tends === true) &&
     fields.every((field) =>
@@ -115,7 +122,13 @@ export const commonsFamily: VisitorFamily<"commons"> = {
     const rules = policy.commons;
     if (!rules) return [];
     const roles = act.request.authorityDecision.inputs.roles.map(String);
-    const actor = { personaId, roles, spaceId, ...(state.games && { games: state.games }) };
+    const actor = {
+      personaId,
+      roles,
+      spaceId,
+      world: state,
+      ...(state.games && { games: state.games }),
+    };
     const open = (
       action: CommonsAction & Readonly<Record<string, string>>,
       says: string,
@@ -251,9 +264,16 @@ export const commonsFamily: VisitorFamily<"commons"> = {
           "the place",
         ),
       ]),
-      ...rules.recipes.flatMap(({ id, name }) =>
-        open({ kind: "make", recipeId: id }, `make ${name} from the world's materials`),
-      ),
+      ...rules.recipes.flatMap((recipe) => {
+        const allowance = recipeAllowance(recipe, state, personaId);
+        const detail = allowance
+          ? ` (${allowance.remaining} left, renews at simulation time ${allowance.renewsAt} ms)`
+          : "";
+        return open(
+          { kind: "make", recipeId: recipe.id },
+          `make ${recipe.name} from the world's materials${detail}`,
+        );
+      }),
       ...(state.commons?.objects ?? []).flatMap(({ objectId, name }) =>
         composed(
           { kind: "name", objectId, ...NAME },
@@ -293,7 +313,7 @@ export const commonsFamily: VisitorFamily<"commons"> = {
     const decision = decideCommons(
       policy,
       state.commons,
-      { personaId, roles, spaceId, ...(state.games && { games: state.games }) },
+      { personaId, roles, spaceId, world: state, ...(state.games && { games: state.games }) },
       commons,
       (id) => spaceOccupied(state, id),
     );

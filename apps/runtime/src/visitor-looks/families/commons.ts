@@ -1,5 +1,5 @@
 import { sentenceName } from "@clockgrove/contracts";
-import { commonsClaimsOf, commonsSettings } from "@clockgrove/domain";
+import { commonsClaimsOf, commonsSettings, recipeAllowance } from "@clockgrove/domain";
 import { commonsVisitorMap, visitorRoomSight } from "@clockgrove/kernel";
 import { lapseNotice } from "@clockgrove/simulator";
 import { livingLook } from "../../visitor-look.js";
@@ -10,6 +10,12 @@ declare module "../family.js" {
     commons: true;
   }
   interface LookFields {
+    readonly recipeLimits: readonly {
+      recipeId: string;
+      name: string;
+      remaining: number;
+      renewsAt: string;
+    }[];
     /** The visitor's own spaces whose claims lapse untended, each with its notice once it is due. */
     readonly claims: readonly {
       spaceId: string;
@@ -92,7 +98,31 @@ export const commonsLookFamily: LookFamily<"commons"> = {
       order: 50,
       show(look) {
         const { made } = livingLook(look);
-        return made.length > 0 ? { made } : {};
+        const {
+          state,
+          visitor: { personaId },
+          roles,
+          sight: {
+            policy: { commons },
+          },
+        } = look;
+        const recipeLimits =
+          commons && roles?.some((role) => commons.residentRoles.includes(role))
+            ? commons.recipes.flatMap((recipe) => {
+                const allowance = recipeAllowance(recipe, state, personaId);
+                return allowance
+                  ? [
+                      {
+                        recipeId: recipe.id,
+                        name: recipe.name,
+                        remaining: allowance.remaining,
+                        renewsAt: String(allowance.renewsAt),
+                      },
+                    ]
+                  : [];
+              })
+            : [];
+        return { ...(made.length && { made }), ...(recipeLimits.length && { recipeLimits }) };
       },
     },
     {
