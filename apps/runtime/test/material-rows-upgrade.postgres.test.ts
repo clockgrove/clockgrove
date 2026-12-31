@@ -3,12 +3,22 @@
 // test-seconds: 8
 // test-claim: the upgrade that gives materials and households rows stores each world, and every state an undo or a copy goes back to, as the application writes it, keeps a hash older than rows, and refuses a changed document
 import { readdirSync, readFileSync } from "node:fs";
-import { decodeStateRows, encodePartitionState, previousWorldStateHash } from "@clockgrove/application";
+import {
+  decodeStateRows,
+  encodePartitionState,
+  previousWorldStateHash,
+} from "@clockgrove/application";
 import type { WorldState } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import * as database from "../../../scripts/database/lib.mjs";
-import { grownWorld, LAMP, replaceStoredState, storedInHeader, withMaterials } from "./stored-state.js";
+import {
+  grownWorld,
+  LAMP,
+  replaceStoredState,
+  storedInHeader,
+  withMaterials,
+} from "./stored-state.js";
 import {
   type DatabaseFixture,
   kernelModel,
