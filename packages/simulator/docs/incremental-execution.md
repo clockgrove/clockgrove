@@ -14,8 +14,11 @@ does not promise rollback. A rejected overlapping call leaves the active call ru
 
 Memory questions must be supplied in `preparedSteps` before earlier evidence is processed; the
 batch wrapper supplies the entire plan. The context and steps are internal, already validated
-simulator structures. This module export is groundwork for an in-page host, not yet a public
-package entry or a scene transport.
+simulator structures. The [in-page host](in-page-host.md) starts the same execution directly.
+Both paths send commands to the production kernel. The simulator supplies the evidence a
+command needs, such as a witnessed invitation, and records the outcome. Put act handlers
+in the kernel. The repository feature check traces the calls and checks simulator source
+against registered command names and visitor acts.
 
 Latest-step snapshot event capture is opt-in with `{ captureStepEvents: true }`, as used by the
 in-page host. Without it, snapshots contain no events and summarised batch runs stream event

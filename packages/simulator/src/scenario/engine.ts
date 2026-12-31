@@ -55,6 +55,7 @@ import {
   goingAlong,
   kernelEventAbout,
   LiveWorld,
+  leadInvitation,
   learnedCognition,
   learningOn,
   openLiveWorld,
@@ -1473,15 +1474,8 @@ export function createPlanExecution(
     if (authored) by = decodeAttributionEnvelope({ ...by, ...ctx.authoredBranch });
     if (behavior === null) throw new Error("a kernel call needs a behaviour policy");
     const reads = learnedReads();
-    const leadFields: unknown = command.payload;
-    const witnessed =
-      ["social.lead", "social.follow", "social.refuse"].includes(String(command.type)) &&
-      leadFields !== null &&
-      typeof leadFields === "object" &&
-      "invitationId" in leadFields &&
-      typeof leadFields.invitationId === "string"
-        ? witnessedLeads.get(leadFields.invitationId)
-        : undefined;
+    const invitation = leadInvitation(command.type, command.payload);
+    const witnessed = invitation && witnessedLeads.get(invitation.invitationId);
     return {
       partition: {
         schemaVersion: 1,
