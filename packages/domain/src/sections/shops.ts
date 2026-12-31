@@ -18,6 +18,27 @@ const id = z
   .max(512)
   .refine((value) => value.trim() === value);
 const positive = materialQuantitySchema.refine((price) => price > 0);
+const bySetting = z
+  .strictObject({
+    settingId: id,
+    amounts: z.record(id, positive).readonly(),
+  })
+  .readonly()
+  .optional();
+const stallFee = z
+  .strictObject({
+    tillId: id,
+    amount: positive,
+    bySetting,
+    durationMs: positive.optional(),
+    warnMs: positive.optional(),
+  })
+  .refine(
+    ({ durationMs, warnMs }) =>
+      durationMs === undefined ? warnMs === undefined : warnMs !== undefined && warnMs < durationMs,
+    "a timed fee needs a warning shorter than the paid period",
+  )
+  .readonly();
 const pricing = z
   .strictObject({
     inputId: id,
@@ -34,6 +55,7 @@ const listing = z
     actorId: id,
     stockId: id,
     unitPrice: positive,
+    bySetting,
     pricing: pricing.optional(),
     tillId: id.optional(),
   })
@@ -74,6 +96,10 @@ export function quoteChangesOf(payload: unknown) {
 
 const stall = z
   .strictObject({
+    until: z
+      .string()
+      .regex(/^[1-9][0-9]*$/)
+      .optional(),
     personaId: id,
     spaceId: id,
     stockId: id,
@@ -130,7 +156,11 @@ const stallFact = z.discriminatedUnion("action", [
   z.strictObject({ action: z.enum(["shop-sell", "shop-work"]), ...exchange, offerId: id }),
   z.strictObject({ action: z.literal("shop-service"), ...payment, receipt, offerId: id }),
   z.strictObject({ action: z.literal("shop-rent"), ...payment, offerId: id }),
-  z.strictObject({ action: z.literal("stall-post"), stall }),
+  z.strictObject({
+    action: z.literal("stall-post"),
+    stall,
+    payment: z.strictObject({ purseId: id, tillId: id, amount: positive }).optional(),
+  }),
   z.strictObject({ action: z.literal("stall-withdraw"), personaId: id }),
   z.strictObject({
     action: z.literal("stall-buy"),
@@ -216,6 +246,7 @@ const paymentTerms = {
   actorId: id,
   tillId: id,
   amount: positive,
+  bySetting,
 };
 const playerOffer = z
   .union([
@@ -234,6 +265,7 @@ const shops = z
     schemaVersion: z.literal(1),
     money: resourceKindSchema,
     listings: z.array(listing).max(MAX_STALLS).readonly(),
+    stallFees: z.array(stallFee).max(MAX_STALLS).readonly().optional(),
     playerOffers: z.array(playerOffer).max(MAX_STALLS).readonly().optional(),
   })
   .readonly();
@@ -335,6 +367,7 @@ export const shopsSection: WorldSection<"shops"> = {
       const stall = paid.stalls?.find((row) => row.stockId === p.goods.fromObjectId);
       if (
         !stall ||
+        (stall.until && BigInt(stall.until) <= advanced.simulationTime) ||
         stall.personaId !== p.stallOwnerId ||
         p.payeeId !== stall.personaId ||
         stall.tillId !== p.money.toObjectId ||
@@ -346,8 +379,21 @@ export const shopsSection: WorldSection<"shops"> = {
         throw new DomainValidationError("event.payload", "no matching stall");
       if (!settled.entities.find((row) => row.objectId === stall.stockId)?.resource?.quantity) {
         const { stalls, ...rest } = settled;
-        const remaining = stalls?.filter((row) => row.stockId !== stall.stockId);
+        const remaining = stalls?.filter(
+          (row) =>
+            row.stockId !== stall.stockId &&
+            (!row.until || BigInt(row.until) > advanced.simulationTime),
+        );
         settled = remaining?.length ? { ...rest, stalls: remaining } : rest;
+        if (stall.until && settled.visitors)
+          settled = {
+            ...settled,
+            visitors: settled.visitors.map((body) =>
+              body.personaId === stall.personaId && body.stallTerm
+                ? { ...body, stallTerm: { ...body.stallTerm, posted: false } }
+                : body,
+            ),
+          };
       }
     }
     const participants = [
@@ -411,7 +457,11 @@ export const shopsSection: WorldSection<"shops"> = {
             if (
               entry.pricing &&
               !Number.isSafeInteger(
-                entry.unitPrice + entry.pricing.replacementCost + entry.pricing.premium,
+                (entry.bySetting
+                  ? Object.values(entry.bySetting.amounts).reduce((a, b) => Math.max(a, b), 0)
+                  : entry.unitPrice) +
+                  entry.pricing.replacementCost +
+                  entry.pricing.premium,
               )
             )
               bad(`.listings.${index}.pricing`, "price exceeds safe units");

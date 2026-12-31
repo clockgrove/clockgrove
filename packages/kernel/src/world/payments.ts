@@ -209,6 +209,7 @@ export const paymentActs: WorldActs = {
         );
         return {
           named: named ?? [],
+          personas: typeof payload.payeeId === "string" ? [payload.payeeId] : [],
           ...thingsScope(
             "actorId",
             "payeeId",

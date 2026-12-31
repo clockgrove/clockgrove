@@ -1,11 +1,17 @@
 // test-tier: 0
 // test-seconds: 2
 // test-claim: Posted stock authorizes exactly one unit at the owner's terms and sells out on replay.
-import type { WorldPersonaId } from "@clockgrove/contracts";
+import type {
+  EventId,
+  PrincipalId,
+  WorldMembershipId,
+  WorldPersonaId,
+} from "@clockgrove/contracts";
 import { reduceWorldEvent, type WorldState } from "@clockgrove/domain";
 import { expect, it } from "vitest";
 import { LiveWorld } from "../src/index.js";
 import { decideStall } from "../src/visitor/families/shops.js";
+import { paymentRefusal } from "../src/world/payments.js";
 import { executeWorldKernel, type WorldKernelInput } from "../src/world.js";
 import { containmentInput } from "./containment.scenario.js";
 import { advanceInput } from "./environment.scenario.js";
@@ -38,24 +44,51 @@ it("settles a resident's purchase on a player's authority alone", async () => {
     { kind: "stall-post", stockId: "stock", tillId: "till", unitPrice: 3 },
   );
   if (!post.ok) throw new Error(JSON.stringify(post));
-  const live = LiveWorld.from(post.state);
+  const until = state.simulationTime + 1n;
+  const timed: WorldState = {
+    ...post.state,
+    stalls: [{ ...post.state.stalls![0]!, until: String(until) }],
+    visitors: [
+      {
+        personaId: owner.personaId,
+        principalId: "ada" as PrincipalId,
+        worldMembershipId: "ada" as WorldMembershipId,
+        placedBy: "joined" as EventId,
+        spaceId: null,
+        turn: 1,
+        discoveries: [],
+        crossings: [],
+        stallTerm: { until, posted: true },
+      },
+    ],
+  };
+  const live = LiveWorld.from(timed);
+  const sale = {
+    schemaVersion: 1,
+    purpose: "sale",
+    actorId: "buyer",
+    payeeId: "ada",
+    purseId: "wallet",
+    tillId: "till",
+    stockId: "stock",
+    receiveId: "basket",
+    quantity: 1,
+    unitPrice: 3,
+  };
+  expect(paymentRefusal(policy, timed, sale, "buyer")).toBeUndefined();
+  expect(
+    paymentRefusal(
+      policy,
+      { ...timed, simulationTime: until as WorldState["simulationTime"] },
+      sale,
+      "buyer",
+    ),
+  ).toBe("payload.stockId");
   const pay = (terms: object) => {
     const input = containmentInput(
       advanceInput({ ...world, state: live.state }, "buy", 0n),
       "shop.pay",
-      {
-        schemaVersion: 1,
-        purpose: "sale",
-        actorId: "buyer",
-        payeeId: "ada",
-        purseId: "wallet",
-        tillId: "till",
-        stockId: "stock",
-        receiveId: "basket",
-        quantity: 1,
-        unitPrice: 3,
-        ...terms,
-      },
+      { ...sale, ...terms },
       "buy",
     );
     if (input.input.kind !== "command") throw new Error("command required");
@@ -92,14 +125,15 @@ it("settles a resident's purchase on a player's authority alone", async () => {
       },
     },
   ]);
-  const replay = LiveWorld.from(post.state);
+  const replay = LiveWorld.from(timed);
   for (const event of result.result.events) replay.replay(event);
   for (const after of [
     live.state,
     replay.state,
-    result.result.events.reduce(reduceWorldEvent, post.state),
+    result.result.events.reduce(reduceWorldEvent, timed),
   ]) {
     expect(after.stalls).toBeUndefined();
+    expect(after.visitors?.[0]?.stallTerm).toEqual({ until, posted: false });
     expect(after.saleStories?.map((row) => row.actorId)).not.toContain("ada");
     expect(
       ["stock", "basket", "wallet", "till"].map(

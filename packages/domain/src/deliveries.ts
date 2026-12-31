@@ -1,0 +1,206 @@
+// package-export: *
+
+import type { SimTimeMs } from "@clockgrove/contracts";
+import { z } from "zod";
+import { DomainValidationError } from "./actor-process.js";
+import { materialQuantitySchema, resourceKindSchema } from "./components/catalog/index.js";
+import { MAX_ORDERS } from "./orders.js";
+import { sameHolder } from "./people.js";
+import { MAX_SIM_TIME } from "./state-checks.js";
+import { type Holder, holderSchema } from "./visitor-body.js";
+
+// Use the trade name limit for offer and object identifiers.
+const id = z
+  .string()
+  .min(1)
+  .max(512)
+  .refine((value) => value.trim() === value);
+const time = z.bigint().min(0n).max(MAX_SIM_TIME);
+const quantity = materialQuantitySchema.refine((n) => n > 0);
+const goods = z.union([
+  z.strictObject({ objectId: id }),
+  z.strictObject({ kind: resourceKindSchema, quantity }),
+]);
+const terms = z.strictObject({
+  deliveryId: id,
+  debtor: holderSchema,
+  creditor: holderSchema,
+  give: goods,
+  storeId: id.optional(),
+  inReturn: goods.optional(),
+  deadline: time,
+});
+const entry = terms.extend({
+  offeredBy: z.enum(["debtor", "creditor"]),
+  offeredAt: time,
+  acceptedAt: time.optional(),
+  remaining: quantity,
+  nextAt: time,
+});
+
+type Parties = { readonly debtor: Holder; readonly creditor: Holder };
+export type DeliveryTerms = Readonly<Omit<z.infer<typeof terms>, keyof Parties>> &
+  Parties & {
+    readonly deadline: SimTimeMs;
+  };
+export type Delivery = DeliveryTerms & {
+  readonly offeredBy: "debtor" | "creditor";
+  readonly offeredAt: SimTimeMs;
+  readonly acceptedAt?: SimTimeMs;
+  readonly remaining: number;
+  readonly nextAt: SimTimeMs;
+};
+export type DeliveryEventData = {
+  readonly type: "delivery.due";
+  readonly payload: {
+    readonly deliveryId: string;
+    readonly outcome: "warning" | "lapsed" | "broken";
+  };
+};
+
+const units = ({ give }: DeliveryTerms) => ("quantity" in give ? give.quantity : 1);
+function warning(at: bigint, deadline: bigint): SimTimeMs {
+  // The last quarter, rounded up to a tick, capped at one simulation hour.
+  const lead = (deadline - at + 3n) / 4n;
+  return (deadline - (lead > 3_600_000n ? 3_600_000n : lead)) as SimTimeMs;
+}
+
+function valid(d: Delivery): boolean {
+  return (
+    entry.safeParse(d).success &&
+    !sameHolder(d.debtor, d.creditor) &&
+    d.offeredAt < d.deadline &&
+    d.remaining <= units(d) &&
+    (d.acceptedAt === undefined
+      ? d.nextAt === d.deadline && d.remaining === units(d)
+      : d.acceptedAt >= d.offeredAt &&
+        d.acceptedAt < d.deadline &&
+        (d.nextAt === d.deadline || d.nextAt === warning(d.acceptedAt, d.deadline)))
+  );
+}
+
+export function validateDeliveriesAt(list: readonly Delivery[], at: SimTimeMs): void {
+  for (const d of list)
+    if (
+      (d.acceptedAt ?? d.offeredAt) > at ||
+      d.nextAt < at ||
+      (d.acceptedAt !== undefined &&
+        d.nextAt === d.deadline &&
+        warning(d.acceptedAt, d.deadline) > at)
+    )
+      throw new DomainValidationError("state.deliveries.nextAt", "invalid delivery time");
+}
+
+export function validateDeliveries(list: readonly Delivery[]): void {
+  if (
+    !Array.isArray(list) ||
+    !list.length ||
+    list.length > MAX_ORDERS ||
+    list.some((d, i) => !valid(d) || (i > 0 && list[i - 1]!.deliveryId >= d.deliveryId))
+  )
+    throw new DomainValidationError("state.deliveries", "invalid delivery");
+}
+
+/** Only an offer. The caller resolves both parties and any store in their place. */
+export function offerDelivery(
+  list: readonly Delivery[],
+  proposal: DeliveryTerms,
+  by: Holder,
+  at: SimTimeMs,
+): readonly Delivery[] | undefined {
+  if (
+    list.length >= MAX_ORDERS ||
+    !terms.safeParse(proposal).success ||
+    list.some((d) => d.deliveryId === proposal.deliveryId)
+  )
+    return;
+  const offeredBy = sameHolder(by, proposal.debtor) ? "debtor" : "creditor";
+  if (!sameHolder(by, proposal[offeredBy])) return;
+  const d: Delivery = {
+    ...proposal,
+    offeredBy,
+    offeredAt: at,
+    remaining: units(proposal),
+    nextAt: proposal.deadline,
+  };
+  if (!valid(d)) return;
+  return [...list, d].sort((a, b) => (a.deliveryId < b.deliveryId ? -1 : 1));
+}
+
+/** The other party accepts or declines, the proposer can withdraw, and only a creditor releases. */
+export function answerDelivery(
+  list: readonly Delivery[],
+  deliveryId: string,
+  by: Holder,
+  action: "accept" | "decline" | "withdraw" | "release",
+  at: SimTimeMs,
+): readonly Delivery[] | undefined {
+  const d = list.find((one) => one.deliveryId === deliveryId);
+  if (!d || at < (d.acceptedAt ?? d.offeredAt) || at >= d.deadline) return;
+  if (action === "release") {
+    if (d.acceptedAt === undefined || !sameHolder(by, d.creditor)) return;
+  } else {
+    const proposer = d[d.offeredBy];
+    const other = d.offeredBy === "debtor" ? d.creditor : d.debtor;
+    if (d.acceptedAt !== undefined || !sameHolder(by, action === "withdraw" ? proposer : other))
+      return;
+    if (action === "accept")
+      return list.map((one) =>
+        one === d ? { ...d, acceptedAt: at, nextAt: warning(at, d.deadline) } : one,
+      );
+  }
+  return list.filter((one) => one !== d);
+}
+
+/** A committed gift or deposit. A split transfers units but not the named source object. */
+export type DeliveredGoods = {
+  readonly from: Holder;
+  readonly to: Holder | { readonly storeId: string };
+  readonly wholeObjectId?: string;
+  readonly amount?: { readonly kind: string; readonly quantity: number };
+};
+
+export function creditDelivery(list: readonly Delivery[], move: DeliveredGoods, at: SimTimeMs) {
+  const { from, to, wholeObjectId, amount } = move;
+  if (amount && !quantity.safeParse(amount.quantity).success)
+    throw new DomainValidationError("delivery.quantity", "invalid quantity");
+  let left = amount?.quantity ?? 0;
+  const eligible = list
+    .filter(
+      (d) =>
+        d.acceptedAt !== undefined &&
+        at >= d.acceptedAt &&
+        at < d.deadline &&
+        sameHolder(d.debtor, from) &&
+        ("storeId" in to ? d.storeId === to.storeId : sameHolder(d.creditor, to)),
+    )
+    .sort((a, b) => (a.deadline === b.deadline ? 0 : a.deadline < b.deadline ? -1 : 1));
+  const credits = new Map<Delivery, number>();
+  for (const d of eligible) {
+    if ("objectId" in d.give) {
+      if (d.give.objectId !== wholeObjectId || credits.size) continue;
+      credits.set(d, 1);
+      break;
+    }
+    if (d.give.kind !== amount?.kind || left <= 0) continue;
+    const paid = Math.min(left, d.remaining);
+    left -= paid;
+    credits.set(d, paid);
+  }
+  const kept: Delivery[] = [];
+  const deliveries = list.flatMap((d) => {
+    const paid = credits.get(d);
+    if (!paid) return [d];
+    if (paid < d.remaining) return [{ ...d, remaining: d.remaining - paid }];
+    kept.push(d);
+    return [];
+  });
+  return { deliveries, kept };
+}
+
+export function deliveryDue(d: Delivery): DeliveryEventData["payload"] {
+  return {
+    deliveryId: d.deliveryId,
+    outcome: d.acceptedAt === undefined ? "lapsed" : d.nextAt < d.deadline ? "warning" : "broken",
+  };
+}

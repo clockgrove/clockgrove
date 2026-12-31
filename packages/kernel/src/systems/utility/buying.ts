@@ -6,6 +6,7 @@ import { residentUses } from "../../visitor/witnesses.js";
 import { carriedStore } from "../../world/held-trades.js";
 import type { WorldKernelInput } from "../../world/input.js";
 import { shopPrice } from "../../world/prices.js";
+import { standingStall } from "../../world/stalls.js";
 
 /** Only installed data, without runtime guard callbacks. */
 export type ShopView = Partial<Pick<NonNullable<WorldKernelInput["search"]>, "map" | "perception">>;
@@ -73,7 +74,12 @@ export function offersHere(
   }
   for (const stall of state.stalls ?? []) {
     const stock = byId.get(stall.stockId);
-    if (stall.spaceId === actor.spaceId && stock && visible(stock))
+    if (
+      stall.spaceId === actor.spaceId &&
+      stock &&
+      visible(stock) &&
+      standingStall(state, policy.ownership, stall)
+    )
       offers.push({
         stock,
         unitPrice: stall.unitPrice,

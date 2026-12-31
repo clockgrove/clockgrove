@@ -31,6 +31,7 @@ export function standingStall(
   policy: WorldBehaviorPolicy["ownership"],
   row: Stall,
 ) {
+  if (row.until && BigInt(row.until) <= state.simulationTime) return false;
   const owner = { kind: "persona", personaId: row.personaId as WorldPersonaId } as const;
   return [row.stockId, row.tillId].every((id) => {
     const thing = pile(state, id, row.spaceId);

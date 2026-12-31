@@ -2,8 +2,10 @@ import { amountKind } from "@clockgrove/domain";
 import {
   isSightless,
   knownVisitorItem,
+  shopAmount,
   shopPrice,
   shopStockTag,
+  stallTerms,
   standingStall,
   visitorDark,
   visitorInView,
@@ -35,6 +37,14 @@ declare module "../family.js" {
       unitPrice: number;
       speakers: readonly { id: string; reason: string }[];
     }[];
+    readonly stallFee: {
+      amount: number;
+      money: string;
+      paid: boolean;
+      durationMs?: number;
+      until?: string;
+      notice?: string;
+    };
     readonly stalls: readonly { stockId: string; money: string; unitPrice: number }[];
   }
 }
@@ -62,10 +72,31 @@ export const shopsLookFamily: LookFamily<"shops"> = {
       order: 21,
       show({
         state,
+        visitor: { personaId },
         resources: { shopQuoteSalt },
         view: { spaceId },
         sight: { policy, possessions, observer },
       }) {
+        const shops = policy.shops;
+        const terms = shops && stallTerms(state, shops, personaId);
+        const notice = terms?.closed
+          ? "Your stall closed when its paid time ended."
+          : terms?.warning && terms.until !== undefined
+            ? `Your stall closes in ${terms.until - state.simulationTime} world milliseconds unless you renew.`
+            : undefined;
+        const fee =
+          terms && shops
+            ? {
+                stallFee: {
+                  amount: terms.amount,
+                  money: shops.money,
+                  paid: terms.paid,
+                  ...(terms.durationMs !== undefined && { durationMs: terms.durationMs }),
+                  ...(terms.until !== undefined && { until: terms.until.toString() }),
+                  ...(notice && { notice }),
+                },
+              }
+            : {};
         if (
           (!state.stalls?.length &&
             !policy.shops?.listings.length &&
@@ -74,13 +105,12 @@ export const shopsLookFamily: LookFamily<"shops"> = {
           isSightless(policy) ||
           visitorDark(policy, spaceId, state, observer.senses)
         )
-          return {};
+          return fee;
         const visible = visitorInView(policy, { state, possessions }, observer, spaceId);
         const known = (id: string) => {
           const item = visible?.has(id) && visitorItemById(policy, id);
           return item ? knownVisitorItem(policy, observer, item)?.id : undefined;
         };
-        const shops = policy.shops;
         const saleStories = state.saleStories?.flatMap((row) => {
           const id = known(row.actorId);
           const kind = amountKind(policy, row.kind);
@@ -119,7 +149,7 @@ export const shopsLookFamily: LookFamily<"shops"> = {
               purpose: row.purpose,
               name: row.name,
               money: shops.money,
-              unitPrice: row.amount,
+              unitPrice: shopAmount(state, row),
               ...(when && { service: when.is === "acted" ? when.act : row.name }),
               ...(targetId && { targetId }),
               ...(goods && { goods }),
@@ -168,6 +198,7 @@ export const shopsLookFamily: LookFamily<"shops"> = {
           return seen ? [{ stockId: seen.id, money: row.money, unitPrice: row.unitPrice }] : [];
         });
         return {
+          ...fee,
           ...(saleStories?.length && { saleStories }),
           ...(shopOffers?.length && { shopOffers }),
           ...(stalls?.length && { stalls }),

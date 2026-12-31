@@ -157,7 +157,7 @@ export function witnessedVisit(
 /** What stays with a person whichever place they next stand in. */
 export type PersonAsLeft = Pick<
   VisitorBody,
-  "playerName" | "needs" | "knowHow" | "lessons" | "tiredUntil" | "moves"
+  "playerName" | "needs" | "knowHow" | "lessons" | "tiredUntil" | "moves" | "stallPaidOnce"
 >;
 
 function placeHalf(value: unknown): PlaceHalf {

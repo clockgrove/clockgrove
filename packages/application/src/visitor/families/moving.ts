@@ -438,6 +438,7 @@ export const movingFamily: VisitorFamily<"moving"> = {
         ...((last || ended || namingNewVisitor) && {
           from: encodeCanonicalNode({
             ...(name && { playerName: name }),
+            ...(last?.stallPaidOnce && { stallPaidOnce: true }),
             ...(last?.moves && { moves: last.moves }),
             ...(last?.needs && { needs: last.needs }),
             ...(last?.knowHow && { knowHow: last.knowHow }),

@@ -82,6 +82,8 @@ export class KeptLooks implements GlancedPlace {
     const installed = installedVisitors(resources, facts);
 
     const named = [
+      // A fee pile may be in another room, outside the visitor's ordinary view.
+      ...(installed.policy.shops?.stallFees ?? []).map(({ tillId }) => tillId),
       ...installed.policy.spaces.flatMap(
         (room) => room.darkWhen?.flatMap((when) => ("thing" in when ? [when.thing] : [])) ?? [],
       ),

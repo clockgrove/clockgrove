@@ -21,7 +21,8 @@ import { canonicalBytes } from "../../canonical.js";
 import { sha256Hex } from "../../perception/sha256.js";
 import { passAmountPath } from "../../world/amount-rules.js";
 import { carries, receiptTitle } from "../../world/held-trades.js";
-import { shopPrice } from "../../world/prices.js";
+import { shopAmount, shopPrice } from "../../world/prices.js";
+import { stallTerms } from "../../world/stall-fees.js";
 import { pile, standingStall } from "../../world/stalls.js";
 import { active, samePose } from "../../world/things.js";
 import { transferAvailablePath, transferBatchPath } from "../../world/transfers.js";
@@ -48,7 +49,15 @@ type PlayerPayment = { purseId: string; unitPrice: number } & (
 
 export type StallAction =
   | PlayerPayment
-  | { kind: "stall-post"; stockId: string; tillId: string; unitPrice: number }
+  | {
+      kind: "stall-post";
+      stockId: string;
+      tillId: string;
+      unitPrice: number;
+      purseId?: string;
+      fee?: number;
+      renewFee?: number;
+    }
   | { kind: "stall-withdraw" }
   | { kind: "stall-buy"; stockId: string; purseId: string; receiveId: string; unitPrice: number };
 
@@ -107,12 +116,40 @@ function legs(fact: Extract<StallFact, { action: "stall-buy" }> | PaymentFact) {
   ];
 }
 
+function openStalls(state: WorldState) {
+  return (state.stalls ?? []).filter(
+    (row) => !row.until || BigInt(row.until) > state.simulationTime,
+  );
+}
+
 export function applyStallFact(state: WorldState, fact: StallFact): WorldState {
-  const { stalls = [], ...rest } = state;
+  const { stalls: _rows, ...rest } = state;
+  const stalls = openStalls(state);
   const without = (who: string) => stalls.filter((row) => row.personaId !== who);
   if (fact.action === "stall-post") {
     const other = without(fact.stall.personaId).filter((row) => row.stockId !== fact.stall.stockId);
-    return { ...state, stalls: [...other, fact.stall] };
+    const { payment, stall } = fact;
+    if (payment) {
+      state = changeAmounts(state, {
+        type: "resource.transferred",
+        payload: move(payment.purseId, payment.tillId, stall.money, payment.amount),
+      });
+    }
+    if (payment || stall.until) {
+      if (!state.visitors?.some((body) => body.personaId === stall.personaId))
+        throw new DomainValidationError("stall", "no keeper for this payment");
+      state = {
+        ...state,
+        visitors: state.visitors.map((body) =>
+          body.personaId !== stall.personaId
+            ? body
+            : stall.until
+              ? { ...body, stallTerm: { until: BigInt(stall.until), posted: true } }
+              : { ...body, stallPaidOnce: true as const },
+        ),
+      };
+    }
+    return { ...state, stalls: [...other, stall] };
   }
   if ("receipt" in fact && fact.receipt) {
     const { owner, objectId, by, from } = fact.receipt;
@@ -179,7 +216,17 @@ export function applyStallFact(state: WorldState, fact: StallFact): WorldState {
   }
   const kept = without(fact.personaId);
   if (kept.length === stalls.length) throw new DomainValidationError("stall", "no posting");
-  return kept.length ? { ...rest, stalls: kept } : rest;
+  const after = kept.length ? { ...rest, stalls: kept } : rest;
+  if (!state.visitors || !stalls.find((row) => row.personaId === fact.personaId)?.until)
+    return after;
+  return {
+    ...after,
+    visitors: state.visitors.map((body) =>
+      body.personaId === fact.personaId && body.stallTerm
+        ? { ...body, stallTerm: { ...body.stallTerm, posted: false } }
+        : body,
+    ),
+  };
 }
 
 // A non-holder can prove which quote they saw without learning the count or revision.
@@ -273,8 +320,8 @@ function residentPayment(
           ])
     )
       return missing;
-    if (terms.amount !== unitPrice)
-      return `The posted amount is now ${terms.amount} ${shops.money}.`;
+    const amount = shopAmount(state, terms);
+    if (amount !== unitPrice) return `The posted amount is now ${amount} ${shops.money}.`;
   }
   if (playerPile(purseId)?.kind !== shops.money) return "Use a held purse and an available till.";
   // Permission to use someone else's pile does not make it the seller's account.
@@ -394,7 +441,7 @@ export function payForService(
       current,
       spaceId,
       personaId,
-      { kind: "shop-service", offerId: offer.id, purseId, unitPrice: offer.amount },
+      { kind: "shop-service", offerId: offer.id, purseId, unitPrice: shopAmount(state, offer) },
       undefined,
     );
     if (typeof fact === "string") continue;
@@ -415,7 +462,7 @@ export function decideStall(
 ) {
   const { state } = current;
   const { shops } = policy;
-  const rows = state.stalls ?? [];
+  const rows = openStalls(state);
   const accept = (fact: StallFact) =>
     ({ ok: true, fact, state: applyStallFact(state, fact) }) as const;
   if (!shops) return refuse("There are no shops here.");
@@ -453,7 +500,40 @@ export function decideStall(
       return refuse("Put down your own stock and till here.");
     if (!mine && rows.length >= MAX_STALLS && !rows.some((row) => row.stockId === stockId))
       return refuse("No room for another stall.");
-    return accept({ action: action.kind, stall });
+    const terms = stallTerms(state, shops, personaId);
+    if (!terms || (terms.paid && action.renewFee === undefined)) {
+      if (action.fee !== undefined || action.renewFee !== undefined || action.purseId !== undefined)
+        return refuse("No fee is due for this posting.");
+      return accept({
+        action: action.kind,
+        stall: { ...stall, ...(terms?.until && { until: String(terms.until) }) },
+      });
+    }
+    const { amount, tillId, durationMs, paid, until } = terms;
+    const cost = `The stall fee is ${amount} ${shops.money}.`;
+    if (
+      paid
+        ? !durationMs || action.renewFee !== amount || action.fee !== undefined
+        : action.fee !== amount || action.renewFee !== undefined
+    )
+      return refuse(cost);
+    const { purseId } = action;
+    const account = findEntity(state.entities, tillId);
+    if (
+      !account ||
+      account.heldBy ||
+      !pile(state, tillId, account.spaceId) ||
+      !purseId ||
+      usablePile(policy, state, spaceId, purseId, personaId)?.kind !== shops.money ||
+      !canTransfer(policy, state, move(purseId, tillId, shops.money, amount))
+    )
+      return refuse(`${cost} Use a held purse with enough money and an available fee pile.`);
+    const end = durationMs && (paid && until ? until : state.simulationTime) + BigInt(durationMs);
+    return accept({
+      action: action.kind,
+      stall: { ...stall, ...(end && { until: String(end) }) },
+      payment: { purseId, tillId, amount },
+    });
   }
   const stall = rows.find((row) => row.stockId === stockId);
   if (

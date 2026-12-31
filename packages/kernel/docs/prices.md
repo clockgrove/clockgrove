@@ -50,6 +50,18 @@ Put both down in the same space. Use these `visitor.commons` actions while joine
   together. A stale price or insufficient funds moves nothing.
 - `stall-withdraw` ends your posting. Selling the last unit also ends it.
 
+Where a fee applies, the look shows `stallFee` with the current amount, currency,
+paid status and any duration and deadline. Include the quoted `fee` and a held
+`purseId` on the first paid post. One fact records the transfer and posting.
+A changed amount, short purse or unavailable receiving pile refuses the whole act.
+
+Repost for free while paid, even after withdrawal or selling out. To extend
+a timed posting, supply `renewFee` and `purseId` instead. The new period starts
+at the paid deadline. During the warning period the keeper sees the remaining
+time. At the deadline the posting stops counting toward the limit, disappears
+from sale and leaves a closure notice for the keeper. This uses world time on
+read and replay, so an idle world needs no wake. Neither pile moves.
+
 Leaving the world does not close a stall. The piles must remain loose in that space and
 belong to the seller at purchase time. Normal claim lapse rules still apply.
 
