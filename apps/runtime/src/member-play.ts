@@ -10,7 +10,7 @@ import type { Fields } from "./guest-tools/schema.js";
 import { listedFeatures } from "./guest-tools/shared-features.js";
 import { retrySubject, sharedPlay, sharedScope } from "./guest-tools/shared-play.js";
 
-export type MemberPlay = Pick<GuestMcp, "apps" | "citations"> & {
+export type MemberPlay = Pick<GuestMcp, "apps" | "citations" | "entryHome"> & {
   games(request: Request): Promise<Response>;
   runtime(request: Request): Promise<Response>;
   retrySecret: string;
@@ -88,6 +88,7 @@ export function memberPlay(
           sharedFeatures,
           fail,
           shared,
+          entryHome: port.entryHome,
           member: {
             home,
             bind,

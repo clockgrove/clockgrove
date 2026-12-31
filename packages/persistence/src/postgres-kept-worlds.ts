@@ -50,6 +50,17 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
     private readonly metrics?: RuntimeMetrics,
   ) {}
 
+  /** Locate only the issuing town or an open destination, including ended invitations. */
+  async entryHome(tenants: string[], way: { invitation: string } | { worldId: string }) {
+    const { rows } = await this.client.query(
+      'SELECT tenant_id AS "tenantId", town AS "worldId" FROM clockgrove.entry_home($1,$2,$3)',
+      "invitation" in way
+        ? [tenants, null, await digest(way.invitation)]
+        : [tenants, way.worldId, null],
+    );
+    return rows.length === 1 ? (rows[0] as { tenantId: string; worldId: string }) : undefined;
+  }
+
   // A restart wraps birth in the same transaction as surrender. Report only
   // after that transaction commits, and never on a repeated case or confirmation.
   private async birthTransaction<T>(

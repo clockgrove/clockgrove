@@ -31,7 +31,9 @@ export async function playerWorlds(
   priorOnly = false,
 ) {
   const { shared } = context;
-  await shared.charge(token);
+  // An unlisted ID may belong to a first-time program guest. Charge after choosing
+  // their town, once they have an identity there.
+  if (!priorOnly) await shared.charge(token);
   const { scope, homes } = await shared.required("games", "/internal/guest-scope");
   const town = home ?? sharedScope(scope);
   const towns = [
@@ -62,7 +64,9 @@ export async function playerWorlds(
       }
     }),
   );
-  return groups.flat().sort((a, b) => String(b.lastVisit).localeCompare(String(a.lastVisit)));
+  const worlds = groups.flat();
+  if (priorOnly && worlds.length) await shared.charge(token);
+  return worlds.sort((a, b) => String(b.lastVisit).localeCompare(String(a.lastVisit)));
 }
 
 /** Use the ordinary look so that cover, light and the player's senses still apply. */
