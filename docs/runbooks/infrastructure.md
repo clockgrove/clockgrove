@@ -96,7 +96,6 @@ The `<environment>.secrets.json` beside each manifest declares names and consume
 | `BACKUP_DATABASE_URL` | Backup verification connection. |
 | `RUNTIME_SIGNING_SECRET` | Signs the runtime's connection tickets and internal scene join assertions; at least 32 characters. |
 | `MANAGEMENT_DATABASE_URL` | Generated direct PostgreSQL `clockgrove_management_reader` connection. |
-| `WORLD_AUTHORIZATION_DATABASE_URL` | Generated direct PostgreSQL `clockgrove_world_reader` connection. |
 | `MODEL_PROVIDER_API_KEY` | AI Gateway stored provider key; never an ordinary Worker variable. |
 | `TURNSTILE_SECRET_KEY` | Public abuse verification consumer, once composed. |
 | `CF_ACCESS_CLIENT_SECRET` | Operations Access service-token consumer. |
@@ -308,7 +307,7 @@ Database owner `clockgrove_migrator` is the sole Neon API role (`neon_role.datab
 After provisioning, deployment waits up to 180 seconds for Neon. `clockgrove_migrator` runs [`deployment-grants.sql`](../../scripts/database/deployment-grants.sql) atomically.
 
 1. It rejects restricted roles with memberships or outside `clockgrove_migrator` administration.
-2. It creates any missing `clockgrove_runtime`, `clockgrove_support`, `clockgrove_backup`, `clockgrove_management_reader`, `clockgrove_world_reader`, `clockgrove_guest_admission` and `clockgrove_mcp_secrets`, with no elevated attributes.
+2. It creates any missing `clockgrove_runtime`, `clockgrove_support`, `clockgrove_backup`, `clockgrove_management_reader`, `clockgrove_guest_admission` and `clockgrove_mcp_secrets`, with no elevated attributes.
 3. It sets passwords from `random_password.database["<key>"]`. Only fixture staging enables `clockgrove_mcp_secrets` (`mcpSecrets`) and creates `clockgrove_research_executor` (`researchExecutor`) logins.
 4. It refuses any role left elevated, then revokes `CREATE` on schema `public` and the database from `PUBLIC`.
 

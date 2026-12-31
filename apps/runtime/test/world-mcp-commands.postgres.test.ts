@@ -40,7 +40,7 @@ fixtureIt(
               (client) =>
                 new PostgreSqlWorldAuthorizationReader(client).resolveWorld(principal, scope),
               environment.PGDATABASE,
-              "clockgrove_world_reader",
+              "clockgrove_runtime",
             ),
         },
         codeVersion: "mcp-command-proof",

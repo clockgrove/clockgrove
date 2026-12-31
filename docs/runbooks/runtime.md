@@ -113,7 +113,7 @@ claim grants no grants. Features the database guards on a stored `owner` role (p
 webhooks, MCP installations) still need `owner` in the membership.
 
 **Bans.** A ban is a membership with `banned_at` set (also a revocation, by the
-`world_memberships_ban_revokes` CHECK). The world reader returns a banned row with no roles or grants,
+`world_memberships_ban_revokes` CHECK). The caller check returns a banned row with no roles or grants,
 so callers must rule the ban out first. Every request and ticket exchange then answers 401
 `membership-banned`, whatever the token; an open stream closes with `disconnect/unauthorized` at its
 next delivery. The SDK treats it as final.

@@ -78,7 +78,9 @@ import {
   activationEventSubscribers,
   activationPerceptionSubscribers,
   beginMediaDeletion,
+  type CallerTarget,
   type CognitiveEmbeddingRoute,
+  checkCaller,
   claimGuestOpening,
   controlPreviewRun,
   conversationMessageLimit,
@@ -157,7 +159,7 @@ import {
 import { readAuthoringWorkflow } from "./authoring-observation.js";
 import { startAuthoringWorkflow } from "./authoring-workflow-admission.js";
 import { type BeliefCheckRoute, recordBeliefChecks } from "./belief-check-shadow.js";
-import { CallerAuthorityMemory } from "./caller-authority.js";
+
 import {
   type CanonicalRuntimeStateSource,
   PostgreSqlCanonicalRuntimeStateSource,
@@ -199,7 +201,12 @@ import { PostgreSqlGraphInspector } from "./graph-inspector.js";
 import type { VisitorSql } from "./guest-actions.js";
 import { handleGuestMcpRequest, PROGRAM_HEADER } from "./guest-mcp.js";
 import { readGuestPerceptions, readVisitorPage } from "./guest-perceptions.js";
-import { type GuestEnvironment, guestIssuerPort, verifiedPrivateWorld } from "./guest-shared.js";
+import {
+  type GuestEnvironment,
+  guestIssuerPort,
+  verifiedGuestScope,
+  verifiedPrivateWorld,
+} from "./guest-shared.js";
 import { readPlainLine } from "./guest-talk.js";
 import type { GuestToolContext } from "./guest-tools/registry.js";
 import type { SharedGuest } from "./guest-tools/shared-play.js";
@@ -378,6 +385,7 @@ import {
   TrustedRuntimeRequestAuthenticator,
 } from "./trusted-composition.js";
 import {
+  checkedCaller,
   composeTrustedIssuers,
   type IdentityLinkResolver,
   oidcIssuers,
@@ -1785,19 +1793,27 @@ export function composeTurnOwners(
   };
 }
 
+function runtimeMembership<T>(
+  env: Pick<RuntimeEnvironment, "HYPERDRIVE">,
+  operation: Parameters<typeof withHyperdrivePostgreSqlClient<T>>[1],
+) {
+  return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", operation, {
+    confirm: true,
+  }).catch(() => {
+    throw new AuthenticationRefusedError("authentication refused");
+  });
+}
+
 function physicalReadWorld(env: RuntimeEnvironment): RuntimeAuthenticationDependencies["world"] {
   return {
     resolveWorld: (principal, scope, metadata) =>
-      authenticationRead(
-        env.WORLD_AUTHORIZATION_DATABASE_URL,
-        "clockgrove_world_reader",
-        (client) =>
-          new PostgreSqlWorldAuthorizationReader(client).resolvePhysicalWorld(
-            principal,
-            scope,
-            "read",
-            metadata,
-          ),
+      runtimeMembership(env, (client) =>
+        new PostgreSqlWorldAuthorizationReader(client).resolvePhysicalWorld(
+          principal,
+          scope,
+          "read",
+          metadata,
+        ),
       ),
   };
 }
@@ -2007,15 +2023,12 @@ export function withIngestionPorts<T>(
         withOwner: (callback) => withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", callback),
         worldAuthority: {
           resolveWorld: (principal, scope, metadata) =>
-            authenticationRead(
-              env.WORLD_AUTHORIZATION_DATABASE_URL,
-              "clockgrove_world_reader",
-              (reader) =>
-                new PostgreSqlWorldAuthorizationReader(reader).resolveWorld(
-                  principal,
-                  scope,
-                  metadata,
-                ),
+            runtimeMembership(env, (reader) =>
+              new PostgreSqlWorldAuthorizationReader(reader).resolveWorld(
+                principal,
+                scope,
+                metadata,
+              ),
             ),
         },
         submit: (input, context) => submitOwnedWorldCommand(env, input, context),
@@ -2229,11 +2242,7 @@ export async function retireModerationRecords(env: RuntimeEnvironment) {
 export function composeRunInspector(
   env: Pick<
     RuntimeEnvironment,
-    | "WORLD_AUTHORIZATION_DATABASE_URL"
-    | "ARTIFACT_KEYRING"
-    | "ARTIFACTS_BUCKET"
-    | "METRICS"
-    | "HYPERDRIVE"
+    "ARTIFACT_KEYRING" | "ARTIFACTS_BUCKET" | "METRICS" | "HYPERDRIVE"
   > &
     RerunEnvironment,
 ): RuntimeOwnerBindings["runs"] {
@@ -2245,16 +2254,13 @@ export function composeRunInspector(
     inspector((runs) => runs.deny(input, principalId, denial, correlationId));
   const spaces: WorldAuthorizationPort = {
     resolveWorld: (principal, scope, metadata) =>
-      authenticationRead(
-        env.WORLD_AUTHORIZATION_DATABASE_URL,
-        "clockgrove_world_reader",
-        (reader) =>
-          new PostgreSqlWorldAuthorizationReader(reader).resolvePhysicalWorld(
-            principal,
-            scope,
-            "read",
-            metadata,
-          ),
+      runtimeMembership(env, (reader) =>
+        new PostgreSqlWorldAuthorizationReader(reader).resolvePhysicalWorld(
+          principal,
+          scope,
+          "read",
+          metadata,
+        ),
       ),
   };
   return {
@@ -2574,7 +2580,6 @@ export interface RuntimeEnvironment extends RequestAdmissionEnvironment {
    * admits shared-play guests (`admit_world_guest`). Absent, guests never join a shared space.
    */
   readonly GUEST_ADMISSION_DATABASE_URL?: string;
-  readonly WORLD_AUTHORIZATION_DATABASE_URL?: string;
   /** The token issuers this world trusts (issue 669): a JSON list of trusted issuer settings. */
   readonly TRUSTED_ISSUERS?: string;
   /** A JSON list of the browser origins whose pages may read answers (CORS); `cors.ts`. */
@@ -2760,12 +2765,7 @@ export const runtimeBindingManifest = {
   rateLimits: ["REQUEST_LIMIT", "RELAY_REQUEST_LIMIT"],
   /** Binding to its `resources.buckets` key in `infra/environments/<env>.json`. */
   r2Buckets: { ARTIFACTS_BUCKET: "artifacts", ASSETS_BUCKET: "assets" },
-  secrets: [
-    "RUNTIME_SIGNING_SECRET",
-    "MANAGEMENT_DATABASE_URL",
-    "WORLD_AUTHORIZATION_DATABASE_URL",
-    "ARTIFACT_KEYRING",
-  ],
+  secrets: ["RUNTIME_SIGNING_SECRET", "MANAGEMENT_DATABASE_URL", "ARTIFACT_KEYRING"],
   durableObjects: {
     WORLD_DO: "WorldDO",
     SPACE_DO: "SpaceDO",
@@ -3023,7 +3023,7 @@ export function composeRuntime(env: RuntimeEnvironment): RuntimeComposition {
     guest,
     worldGone: privateWorldGone(env),
   });
-  const { memory, ...authentication } = supplied.authentication;
+  const authentication = supplied.authentication;
   const injected = {
     ...supplied,
     ...(hosted && { researchConfiguration: hosted.researchConfiguration }),
@@ -3032,20 +3032,6 @@ export function composeRuntime(env: RuntimeEnvironment): RuntimeComposition {
       ...authentication,
       provider,
       guestActivity: supplied.identityLinking?.admitGuest,
-      // A remembered identity holds only under the verification settings it was verified with
-      // (issue 1970); a provider that refuses every token remembers nothing.
-      ...(memory === undefined || provider === refusingAuthenticationProvider
-        ? {}
-        : {
-            memory: memory.within(
-              JSON.stringify([
-                env.TRUSTED_ISSUERS ?? "",
-                env.TRUSTED_ISSUER_KEYS ?? "",
-                env.PROVIDER_ENVIRONMENT ?? "",
-                guest?.issuer ?? "",
-              ]),
-            ),
-          }),
     },
   };
   // The world MCP server needs the runtime's own origin and identity links to admit anyone.
@@ -3602,57 +3588,60 @@ function defaultRuntimeComposition(
     inspection?: "recorded-read" | "conversation",
   ): RuntimeAuthenticationDependencies["world"] => ({
     resolveWorld: (principal, scope, metadata) =>
-      authenticationRead(
-        env.WORLD_AUTHORIZATION_DATABASE_URL,
-        "clockgrove_world_reader",
-        (client) =>
-          new PostgreSqlWorldAuthorizationReader(client).resolveWorld(
-            principal,
-            scope,
-            metadata,
-            inspection,
-          ),
+      runtimeMembership(env, (client) =>
+        new PostgreSqlWorldAuthorizationReader(client).resolveWorld(
+          principal,
+          scope,
+          metadata,
+          inspection,
+        ),
       ),
   });
+  const lookup = (issuer: string, subject: string, target?: CallerTarget) => {
+    const read = () =>
+      withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", (client) =>
+        checkCaller(client, issuer, subject, target),
+      );
+    const scope = target?.scope;
+    return (
+      admissionChecks()?.caller(
+        [issuer, subject, scope?.tenantId, scope?.worldId, scope?.timelineId, scope?.spaceId],
+        read,
+      ) ?? read()
+    );
+  };
   const authentication: RuntimeAuthenticationDependencies = {
     provider: refusingAuthenticationProvider,
+    checkCaller: lookup,
     mapping: {
-      resolvePrincipal: (identity) => {
-        const read = () => management((reader) => reader.resolvePrincipal(identity));
-        return admissionChecks()?.principal([identity.externalIdentityId], read) ?? read();
+      async resolvePrincipal(identity) {
+        const facts =
+          checkedCaller(identity) ??
+          (identity.tokenSubject
+            ? await lookup(identity.authentication.issuer, identity.tokenSubject)
+            : undefined);
+        return facts?.externalIdentityId === identity.externalIdentityId
+          ? facts.principalId
+          : undefined;
       },
     },
-    workspace: {
-      resolveWorkspace: (principal, tenant, metadata) =>
-        management((reader) => reader.resolveWorkspace(principal, tenant, metadata)),
-    },
+    // Workspace facts require a verified pair and travel with the scoped caller check.
+    workspace: { resolveWorkspace: async () => undefined },
     world: membershipReader(),
     recordedReadWorld: membershipReader("recorded-read"),
     conversationWorld: membershipReader("conversation"),
     physicalWorld: {
       resolveWorld: (principal, scope, metadata) =>
-        authenticationRead(
-          env.WORLD_AUTHORIZATION_DATABASE_URL,
-          "clockgrove_world_reader",
-          (client) =>
-            new PostgreSqlWorldAuthorizationReader(client).resolvePhysicalWorld(
-              principal,
-              scope,
-              "command",
-              metadata,
-            ),
+        runtimeMembership(env, (client) =>
+          new PostgreSqlWorldAuthorizationReader(client).resolvePhysicalWorld(
+            principal,
+            scope,
+            "command",
+            metadata,
+          ),
         ),
     },
     physicalReadWorld: physicalReadWorld(env),
-    // Acts remember who is asking per composition's databases (issue 1970); `composeRuntime`
-    // narrows it to the issuers that verify tokens, or drops it when none can.
-    memory: new CallerAuthorityMemory(
-      JSON.stringify([
-        env.HYPERDRIVE?.connectionString ?? "",
-        env.MANAGEMENT_DATABASE_URL ?? "",
-        env.WORLD_AUTHORIZATION_DATABASE_URL ?? "",
-      ]),
-    ),
     codeVersion: "wave0",
     requestMetadata: (commandId) => ({
       requestId: commandId,
@@ -3663,36 +3652,44 @@ function defaultRuntimeComposition(
   let identityLinking: IdentityLinkPort | undefined;
   try {
     const environment = env.PROVIDER_ENVIRONMENT ?? "";
-    for (const [connection, role] of [
-      [env.MANAGEMENT_DATABASE_URL, "clockgrove_management_reader"],
-      [env.WORLD_AUTHORIZATION_DATABASE_URL, "clockgrove_world_reader"],
-    ])
-      assertReaderConnection(connection, role!);
+    assertReaderConnection(env.MANAGEMENT_DATABASE_URL, "clockgrove_management_reader");
     // `local` and `ci` are Clockgrove's; any other well-formed name is the world's own environment.
     if (!/^[a-z][a-z0-9-]{0,30}$/u.test(environment))
       throw new IdentityConfigurationError("invalid authentication configuration");
     const managementStorage = new URL(env.MANAGEMENT_DATABASE_URL!);
-    const worldStorage = new URL(env.WORLD_AUTHORIZATION_DATABASE_URL!);
-    if (
-      worldStorage.hostname !== managementStorage.hostname ||
-      worldStorage.port !== managementStorage.port ||
-      worldStorage.pathname !== managementStorage.pathname ||
-      worldStorage.searchParams.get("host") !== managementStorage.searchParams.get("host")
-    )
-      throw new IdentityConfigurationError("mismatched authority storage");
     const deployed = !["local", "ci"].includes(environment);
     assertCanonicalConnection(env.HYPERDRIVE?.connectionString, managementStorage, deployed);
     if (deployed) {
-      for (const connection of [managementStorage, worldStorage])
-        if (
-          connection.searchParams.get("sslmode") !== "verify-full" ||
-          connection.searchParams.has("host")
-        )
-          throw new IdentityConfigurationError("invalid direct PostgreSQL transport");
+      const connection = managementStorage;
+      if (
+        connection.searchParams.get("sslmode") !== "verify-full" ||
+        connection.searchParams.has("host")
+      )
+        throw new IdentityConfigurationError("invalid direct PostgreSQL transport");
     }
-    identityLinks = (issuer, subject) => {
-      const read = () => management((reader) => reader.resolveIdentity(issuer, subject));
-      return admissionChecks()?.identity([issuer, subject], read) ?? read();
+    identityLinks = async (issuer, subject, target, token) => {
+      // MCP charges the principal before reading the body. Use the verified guest destination
+      // or the installation's town, and never reuse those facts for another scope.
+      if (!target && admissionChecks()) {
+        const guest = token && verifiedGuestScope(token);
+        if (guest) target = { scope: decodeBrowserScope(guest), activity: "list" };
+        else {
+          const games = internalGuests(env, true);
+          if (games) {
+            const response = await games(
+              new Request(
+                new URL("/internal/guest-scope", env.RUNTIME_ORIGIN ?? "https://runtime.invalid"),
+              ),
+            );
+            if (response.ok)
+              target = {
+                scope: decodeBrowserScope(((await response.json()) as { scope: unknown }).scope),
+                activity: null,
+              };
+          }
+        }
+      }
+      return lookup(issuer, subject, target);
     };
     identityLinking = {
       linkIdentity: (issuer, subject, principalId, linkedBy) =>
@@ -4490,17 +4487,13 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
           ),
         );
       },
-      // Membership rows are visible only to the world reader, through its directory function.
+      // Directory functions expose only the principal’s observable scopes.
       worldDirectory: (principalId) => {
-        const connection = env.WORLD_AUTHORIZATION_DATABASE_URL;
-        assertReaderConnection(connection, "clockgrove_world_reader");
         return withHyperdrivePostgreSqlClient(connection, (client) =>
           readWorldDirectory(client, principalId),
         );
       },
       worldReadiness: (principalId, scope) => {
-        const connection = env.WORLD_AUTHORIZATION_DATABASE_URL;
-        assertReaderConnection(connection, "clockgrove_world_reader");
         return withHyperdrivePostgreSqlClient(connection, (client) =>
           readWorldReadiness(client, principalId, scope),
         );
@@ -4948,9 +4941,9 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             ),
           );
         },
-        prepare: (input, principalId, externalIdentityId, screening) =>
+        prepare: (input, principalId, screening) =>
           withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-            owner.prepare(input, principalId, externalIdentityId, screening),
+            owner.prepare(input, principalId, screening),
           ),
         deny: (input, principalId, denial) =>
           withCommandOwner(

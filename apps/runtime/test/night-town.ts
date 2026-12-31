@@ -1,5 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { PostgreSqlWorldOwnerReader, WebCryptoKeyring } from "@clockgrove/persistence";
+import {
+  PostgreSqlWorldAuthorizationReader,
+  PostgreSqlWorldOwnerReader,
+  WebCryptoKeyring,
+} from "@clockgrove/persistence";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { EventsClientExtension } from "@modelcontextprotocol/client/ext/events";
 import type { WebhookSender } from "@modelcontextprotocol/server/ext/events";
@@ -83,7 +87,7 @@ export async function nightTown(
         .then((body) => answer(new Request(url, { method, headers: [...headers], body })));
     },
   });
-  const { runtime, world: memberships, keyring } = fixture!;
+  const { runtime, authority, keyring } = fixture!;
   const sql = await worldDatabase(runtime);
   const join = async () => (await call("play_join")).value as { token: string; personaId: string };
   const [ada, bo] = [await join(), await join()];
@@ -126,7 +130,7 @@ export async function nightTown(
   const sweep = async (after: number, keys = keyring) => {
     const options = {
       reader: new PostgreSqlWorldOwnerReader(runtime),
-      world: memberships,
+      world: new PostgreSqlWorldAuthorizationReader(authority),
       codeVersion: "test",
       keys: await WebCryptoKeyring.fromJson(keys),
       clientOrigins: new Set([ORIGIN]),

@@ -110,10 +110,10 @@ describe("readiness gating of runtime entry and world authority reads", () => {
         withClient(environment, (client) =>
           new PostgreSqlCanonicalRuntimeStateSource(client).loadReadyRuntimeState(context, scope),
         );
-      const asWorldReader = <T>(operation: Parameters<typeof withClient<T>>[1]) =>
-        withClient(environment, operation, environment.PGDATABASE, "clockgrove_world_reader");
+      const asRuntime = <T>(operation: Parameters<typeof withClient<T>>[1]) =>
+        withClient(environment, operation, environment.PGDATABASE, "clockgrove_runtime");
       const resolve = () =>
-        asWorldReader((client) =>
+        asRuntime((client) =>
           new PostgreSqlWorldAuthorizationReader(client).resolveWorld(
             decodeOpaqueId(PRINCIPAL, "PrincipalId"),
             scope,
@@ -188,12 +188,12 @@ describe("readiness gating of runtime entry and world authority reads", () => {
         privacyCeiling,
       });
 
-      // The world reader still reads nothing but memberships.
-      await asWorldReader(async (client) => {
-        await expect(client.query("SELECT 1 FROM clockgrove.worlds")).rejects.toThrow();
+      // The runtime still cannot select memberships directly.
+      await asRuntime(async (client) => {
+        await expect(client.query("SELECT 1 FROM clockgrove.world_memberships")).rejects.toThrow();
       });
 
-      // Another tenant's and another world's memberships stay invisible to the world reader.
+      // Another tenant's and another world's memberships stay outside the scoped result.
       await truth(
         `INSERT INTO clockgrove.worlds (tenant_id, world_id, lifecycle_status) VALUES ('${OTHER_TENANT}', '${OTHER_WORLD}', 'ready'),
                                                                                     ('${tenantId}', '${OTHER_WORLD}', 'ready');
@@ -203,7 +203,8 @@ describe("readiness gating of runtime entry and world authority reads", () => {
          VALUES ('${OTHER_TENANT}', '${OTHER_WORLD}', 'timeline-other-tenant', '${spaceId}', '${PRINCIPAL}', 'membership-other-tenant', 'persona-other', ARRAY[]::text[], ARRAY[]::text[], '{"version":1,"allowedCategories":["public_scene"]}', now()),
                 ('${tenantId}', '${OTHER_WORLD}', 'timeline-other-world', '${spaceId}', '${PRINCIPAL}', 'membership-other-world', 'persona-other', ARRAY[]::text[], ARRAY[]::text[], '{"version":1,"allowedCategories":["public_scene"]}', now())`,
       );
-      await asWorldReader(async (client) => {
+      expect(await resolve()).toMatchObject({ membershipId: "membership-readiness" });
+      await asRuntime(async (client) => {
         await client.query("BEGIN");
         try {
           for (const [key, value] of Object.entries({
@@ -214,19 +215,12 @@ describe("readiness gating of runtime entry and world authority reads", () => {
             "app.space_id": spaceId,
           }))
             await client.query("SELECT set_config($1, $2, true)", [key, value]);
-          const scoped = await client.query(
-            "SELECT membership_id FROM clockgrove.world_memberships ORDER BY membership_id",
-          );
-          expect(scoped.rows).toEqual([{ membership_id: "membership-readiness" }]);
+          await expect(
+            client.query("SELECT membership_id FROM clockgrove.world_memberships"),
+          ).rejects.toThrow();
         } finally {
           await client.query("ROLLBACK");
         }
-      });
-      await asWorldReader(async (client) => {
-        const visible = await client.query(
-          "SELECT membership_id FROM clockgrove.world_memberships",
-        );
-        expect(visible.rows).toEqual([]);
       });
     });
   }, 120_000);

@@ -57,12 +57,12 @@ describe("Hyperdrive PostgreSQL adapter", () => {
         });
       expect(Object.values(await isolation()).every((value) => value === true)).toBe(true);
       // Negative control: a reader that inherits the runtime role is reported.
-      await psql(tools, environment, "GRANT clockgrove_runtime TO clockgrove_world_reader");
+      await psql(tools, environment, "GRANT clockgrove_runtime TO clockgrove_management_reader");
       expect(await isolation()).toMatchObject({
         readers_scoped_select: false,
         readers_cannot_write: false,
       });
-      await psql(tools, environment, "REVOKE clockgrove_runtime FROM clockgrove_world_reader");
+      await psql(tools, environment, "REVOKE clockgrove_runtime FROM clockgrove_management_reader");
       await psql(tools, environment, seedSql);
       await psql(
         tools,
@@ -83,7 +83,6 @@ describe("Hyperdrive PostgreSQL adapter", () => {
       const env = {
         HYPERDRIVE: { connectionString: connection("clockgrove_runtime") },
         MANAGEMENT_DATABASE_URL: connection("clockgrove_management_reader"),
-        WORLD_AUTHORIZATION_DATABASE_URL: connection("clockgrove_world_reader"),
         TRUSTED_ISSUERS: JSON.stringify([issuer.setting]),
         PROVIDER_ENVIRONMENT: "local",
       } as RuntimeEnvironment;
@@ -227,25 +226,28 @@ describe("Hyperdrive PostgreSQL adapter", () => {
         ).stdout;
       let terminated = "";
       const query = HyperdrivePostgreSqlClient.prototype.query;
-      // The identity link read confirms: a termination after its COMMIT refuses the token.
-      const afterLinkCommit = vi
+      // Termination before the caller statement refuses the token. The old confirmation
+      // query after COMMIT would itself be a second trip on the pooled path.
+      const beforeCaller = vi
         .spyOn(HyperdrivePostgreSqlClient.prototype, "query")
         .mockImplementation(async function (this: HyperdrivePostgreSqlClient, text, values) {
-          const result = await query.call(this, text, values);
-          if (text === "COMMIT") terminated = terminate("usename = 'clockgrove_management_reader'");
-          return result;
+          if (text.includes("clockgrove.check_caller(")) {
+            const { rows } = await query.call(this, "SELECT pg_backend_pid() AS pid");
+            terminated = terminate(`pid = ${(rows[0] as { pid: number }).pid}`);
+          }
+          return query.call(this, text, values);
         });
       await expect(
         dependencies.authentication.provider.authenticate(fixtureCredential),
       ).rejects.toMatchObject({ name: "TokenRefusedError", reason: "issuer-unavailable" });
-      afterLinkCommit.mockRestore();
+      beforeCaller.mockRestore();
       expect(terminated).toBe("t\n");
       // An operation-owned client that confirms, as authentication reads do, refuses the same
       // ordering after its last query. Over loopback TCP Node reads the server's termination
       // (57P01) before the socket closes, so the refusal keeps that SQLSTATE.
       await expect(
         withHyperdrivePostgreSqlClient(
-          connection("clockgrove_world_reader"),
+          connection("clockgrove_runtime"),
           async (client) => {
             const { rows } = await client.query("SELECT pg_backend_pid() AS pid");
             terminated = terminate(`pid = ${(rows[0] as { pid: number }).pid}`);
@@ -274,21 +276,21 @@ describe("Hyperdrive PostgreSQL adapter", () => {
         client.query("SELECT 1 AS one").then(({ rows }) => rows);
       for (const confirm of [false, true])
         expect(
-          await withHyperdrivePostgreSqlClient(connection("clockgrove_world_reader"), read, {
+          await withHyperdrivePostgreSqlClient(connection("clockgrove_runtime"), read, {
             confirm,
           }),
         ).toEqual([{ one: 1 }]);
       // Every opening form counts: the authority reads open with BEGIN READ ONLY.
       for (const begin of ["BEGIN", "BEGIN READ ONLY"])
         await expect(
-          withHyperdrivePostgreSqlClient(connection("clockgrove_world_reader"), async (client) => {
+          withHyperdrivePostgreSqlClient(connection("clockgrove_runtime"), async (client) => {
             await client.query(begin);
             return read(client);
           }),
         ).rejects.toThrow("PostgreSQL connection failed");
       failingEnd.mockRestore();
       await expect(
-        withHyperdrivePostgreSqlClient(connection("clockgrove_world_reader"), async (client) => {
+        withHyperdrivePostgreSqlClient(connection("clockgrove_runtime"), async (client) => {
           const rows = await read(client);
           (client as unknown as { client: Client }).client.emit("error", new Error("lost"));
           return rows;
@@ -306,7 +308,7 @@ describe("Hyperdrive PostgreSQL adapter", () => {
         .spyOn(HyperdrivePostgreSqlClient.prototype, "query")
         .mockImplementation(async function (this: HyperdrivePostgreSqlClient, text, values) {
           const result = await query.call(this, text, values);
-          if (text === "COMMIT") terminated = terminate("usename = 'clockgrove_world_reader'");
+          if (text === "COMMIT") terminated = terminate("usename = 'clockgrove_runtime'");
           return result;
         });
       await expect(
@@ -324,8 +326,7 @@ describe("Hyperdrive PostgreSQL adapter", () => {
       };
       const unavailable = composeRuntime({
         ...env,
-        MANAGEMENT_DATABASE_URL: outage("clockgrove_management_reader"),
-        WORLD_AUTHORIZATION_DATABASE_URL: outage("clockgrove_world_reader"),
+        HYPERDRIVE: { connectionString: outage("clockgrove_runtime") },
       });
       expect(
         (
@@ -399,7 +400,7 @@ describe("Hyperdrive PostgreSQL adapter", () => {
       for (const invalid of [
         { TRUSTED_ISSUERS: "" },
         { TRUSTED_ISSUERS: "not JSON" },
-        { WORLD_AUTHORIZATION_DATABASE_URL: connection("clockgrove_runtime") },
+        { MANAGEMENT_DATABASE_URL: connection("clockgrove_runtime") },
         { MANAGEMENT_DATABASE_URL: "" },
         {
           MANAGEMENT_DATABASE_URL: connection("clockgrove_management_reader").replace(
@@ -416,50 +417,44 @@ describe("Hyperdrive PostgreSQL adapter", () => {
         );
         expect((await denied.fetch(request())).status).toBe(401);
       }
-      await withHyperdrivePostgreSqlClient(
-        connection("clockgrove_management_reader"),
-        async (client) => {
-          const reader = new PostgreSqlManagementReaders(client);
-          expect(
-            await reader.resolveIdentity("https://other.issuer.test", "local-subject"),
-          ).toBeUndefined();
-          expect(await reader.resolveIdentity(issuer.issuer, "unmapped-subject")).toBeUndefined();
-          expect(
-            await reader.resolvePrincipal({
-              externalIdentityId: decodeOpaqueId("unknown", "ExternalIdentityId"),
-              authentication: { issuer: issuer.issuer, authenticatedAt: 0, expiresAt: 0 },
-              facts: {},
-            }),
-          ).toBeUndefined();
-          const cleared = await client.query(
-            "SELECT nullif(current_setting('lookup.issuer', true), '') AS issuer",
-          );
-          expect(cleared.rows).toEqual([{ issuer: null }]);
-          await expect(
-            client.query(
-              "INSERT INTO clockgrove.tenant_principals VALUES ('tenant-runtime', 'unauthorized')",
-            ),
-          ).rejects.toThrow();
-        },
-      );
-      await withHyperdrivePostgreSqlClient(
-        connection("clockgrove_world_reader"),
-        async (client) => {
-          expect(
-            await new PostgreSqlWorldAuthorizationReader(client).resolveWorld(principal, scope),
-          ).toBeUndefined();
-          expect(
-            (await client.query("SELECT count(*)::int AS count FROM clockgrove.world_memberships"))
-              .rows,
-          ).toEqual([{ count: 0 }]);
-          await expect(
-            client.query("UPDATE clockgrove_management.identity_links SET revoked_at = NULL"),
-          ).rejects.toThrow();
-          await expect(
-            client.query("UPDATE clockgrove.world_memberships SET revoked_at = NULL"),
-          ).rejects.toThrow();
-        },
-      );
+      await withHyperdrivePostgreSqlClient(connection("clockgrove_runtime"), async (client) => {
+        const reader = new PostgreSqlManagementReaders(client);
+        expect(
+          await reader.resolveIdentity("https://other.issuer.test", "local-subject"),
+        ).toBeUndefined();
+        expect(await reader.resolveIdentity(issuer.issuer, "unmapped-subject")).toBeUndefined();
+        expect(
+          await reader.resolvePrincipal({
+            tokenSubject: "local-subject",
+            externalIdentityId: decodeOpaqueId("unknown", "ExternalIdentityId"),
+            authentication: { issuer: issuer.issuer, authenticatedAt: 0, expiresAt: 0 },
+            facts: {},
+          }),
+        ).toBeUndefined();
+        const cleared = await client.query(
+          "SELECT nullif(current_setting('lookup.issuer', true), '') AS issuer",
+        );
+        expect(cleared.rows).toEqual([{ issuer: null }]);
+        await expect(
+          client.query(
+            "INSERT INTO clockgrove.tenant_principals VALUES ('tenant-runtime', 'unauthorized')",
+          ),
+        ).rejects.toThrow();
+      });
+      await withHyperdrivePostgreSqlClient(connection("clockgrove_runtime"), async (client) => {
+        expect(
+          await new PostgreSqlWorldAuthorizationReader(client).resolveWorld(principal, scope),
+        ).toBeUndefined();
+        await expect(
+          client.query("SELECT count(*) FROM clockgrove.world_memberships"),
+        ).rejects.toThrow();
+        await expect(
+          client.query("UPDATE clockgrove_management.identity_links SET revoked_at = NULL"),
+        ).rejects.toThrow();
+        await expect(
+          client.query("UPDATE clockgrove.world_memberships SET revoked_at = NULL"),
+        ).rejects.toThrow();
+      });
       // A failed operation still releases its connection.
       await expect(
         withHyperdrivePostgreSqlClient(connection("clockgrove_runtime"), async (client) => {
@@ -472,7 +467,7 @@ describe("Hyperdrive PostgreSQL adapter", () => {
           await psqlQuery(
             tools,
             environment,
-            "SELECT count(*) FROM pg_stat_activity WHERE usename IN ('clockgrove_runtime', 'clockgrove_management_reader', 'clockgrove_world_reader')",
+            "SELECT count(*) FROM pg_stat_activity WHERE usename IN ('clockgrove_runtime', 'clockgrove_management_reader')",
           )
         ).trim(),
       ).toBe("0");

@@ -31,6 +31,7 @@ export type ApprovalCallBinding = Pick<
 >;
 
 export interface EffectControlsConfiguration {
+  readonly operatorOnly?: boolean | undefined;
   /** Server authentication only: this port must never be supplied by a model or tool result. */
   readonly authenticate: () => Promise<RuntimeAuthorizationContext | null>;
   /** A dedicated privileged client per operation; never a shared runtime connection. */
@@ -92,7 +93,10 @@ export function composeEffectControls(configuration: EffectControlsConfiguration
     operator: boolean,
   ) {
     const found = await client.query(
-      `SELECT m.grants,m.persona_id AS "personaId",m.privacy_ceiling AS "privacyCeiling"
+      configuration.operatorOnly
+        ? `SELECT m.grants,m.persona_id AS "personaId",m.privacy_ceiling AS "privacyCeiling"
+       FROM clockgrove.recovery_operator($1,$2,$3,$4) m WHERE m.principal_id=$5`
+        : `SELECT m.grants,m.persona_id AS "personaId",m.privacy_ceiling AS "privacyCeiling"
        FROM clockgrove.world_memberships m
        WHERE m.tenant_id=$1 AND m.world_id=$2 AND m.timeline_id=$3 AND m.space_id=$4
          AND m.principal_id=$5 AND m.revoked_at IS NULL AND m.committed_at<=clock_timestamp()

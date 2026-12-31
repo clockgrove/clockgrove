@@ -3,6 +3,7 @@
 // checked here with jose (signature, issuer, audience, expiry) and mapped from (issuer, subject) to
 // the Management identity link. Nothing past this file sees the token.
 import {
+  AuthenticationRefusedError,
   type AuthProviderPort,
   type IssuerPort,
   type TokenRefusalReason,
@@ -17,6 +18,7 @@ import {
   MEDIA_KINDS,
   type MediaKind,
 } from "@clockgrove/contracts";
+import type { CallerTarget, CheckedCaller } from "@clockgrove/persistence";
 import {
   base64url,
   createLocalJWKSet,
@@ -520,6 +522,9 @@ function sharedKey(value: string): Uint8Array {
   return base64url.decode(value);
 }
 
+// Bound to the verified object for this request only. Tickets must resolve their pair again.
+const callers = new WeakMap<VerifiedExternalIdentity, CheckedCaller>();
+export const checkedCaller = (identity: VerifiedExternalIdentity) => callers.get(identity);
 const goneChecks = new WeakMap<VerifiedExternalIdentity, () => Promise<boolean>>();
 
 /** Whether the private world of the guest token behind `identity` no longer exists. */
@@ -535,10 +540,7 @@ export class TrustedIssuers implements AuthProviderPort, TokenVerifierPort {
 
   constructor(
     issuers: readonly TrustedIssuerPort[],
-    private readonly resolveIdentity: (
-      issuer: string,
-      subject: string,
-    ) => Promise<ExternalIdentityId | undefined>,
+    private readonly resolveIdentity: IdentityLinkResolver,
     private readonly gone?: TokenVerifierPort["worldGone"],
   ) {
     this.byIssuer = new Map(issuers.map((issuer) => [issuer.issuer, issuer]));
@@ -567,14 +569,20 @@ export class TrustedIssuers implements AuthProviderPort, TokenVerifierPort {
     return { issuer, token: await issuer.verify(credential) };
   }
 
-  async authenticate(credential: string): Promise<VerifiedExternalIdentity> {
+  async authenticate(
+    credential: string,
+    target?: () => Promise<CallerTarget>,
+  ): Promise<VerifiedExternalIdentity> {
     const { issuer, token } = await this.verified(credential);
-    let externalIdentityId: ExternalIdentityId | undefined;
+    const scope = await target?.();
+    let result: ExternalIdentityId | CheckedCaller | undefined;
     try {
-      externalIdentityId = await this.resolveIdentity(token.issuer, token.subject);
+      result = await this.resolveIdentity(token.issuer, token.subject, scope, token);
     } catch {
+      if (scope) throw new AuthenticationRefusedError("authentication refused");
       throw new TokenRefusedError("issuer-unavailable");
     }
+    const externalIdentityId = typeof result === "object" ? result.externalIdentityId : result;
     const gone = () => this.worldGone(token);
     if (externalIdentityId === undefined)
       throw new TokenRefusedError((await gone()) ? "world-gone" : "unmapped-identity");
@@ -589,6 +597,7 @@ export class TrustedIssuers implements AuthProviderPort, TokenVerifierPort {
       ...(issuer.callerKind === "service" ? { callerKind: "service" as const } : {}),
       tokenSubject: token.subject,
     });
+    if (typeof result === "object") callers.set(identity, result);
     goneChecks.set(identity, gone);
     return identity;
   }
@@ -598,7 +607,9 @@ export class TrustedIssuers implements AuthProviderPort, TokenVerifierPort {
 export type IdentityLinkResolver = (
   issuer: string,
   subject: string,
-) => Promise<ExternalIdentityId | undefined>;
+  target?: CallerTarget,
+  token?: VerifiedToken,
+) => Promise<ExternalIdentityId | CheckedCaller | undefined>;
 
 /**
  * A token's signature, issuer, audience and expiry checked by the world's trusted issuers, with no

@@ -22,8 +22,6 @@ import {
 } from "@clockgrove/contracts";
 import { CONSOLIDATION_PAGE } from "@clockgrove/kernel";
 import {
-  PostgreSqlManagementReaders,
-  PostgreSqlWorldAuthorizationReader,
   PostgreSqlWorldProvisioningStore,
   type R2BucketLike,
   type R2ObjectEraser,
@@ -135,8 +133,7 @@ export interface LocalWorldOptions {
     spaceStorage(route: string): Promise<{ keys: number; alarm: number | null }>;
     environment: LocalDatabaseFixture["environment"];
     runtime: HyperdrivePostgreSqlClient;
-    management: PostgreSqlManagementReaders;
-    world: PostgreSqlWorldAuthorizationReader;
+    authority: HyperdrivePostgreSqlClient;
     /** The run's `ARTIFACT_KEYRING`. */
     keyring: string;
   }) => void;
@@ -695,7 +692,7 @@ export async function runLocalWorld(
             port,
             "clockgrove_management_reader",
           );
-          const worldUrl = connection(fixture.environment, port, "clockgrove_world_reader");
+          const worldUrl = connection(fixture.environment, port, "clockgrove_runtime");
           // Miniflare resolves port zero only after startup. Never trust the request Host as our origin.
           let origin: string;
           const resumed =
@@ -880,7 +877,6 @@ export async function runLocalWorld(
                 WAKE_TRIAGE_CONFIG: JSON.stringify({ model: "scripted/wake-triage" }),
                 ...(spend ? { VERCEL_AI_GATEWAY_API_KEY: randomBytes(32).toString("hex") } : {}),
                 MANAGEMENT_DATABASE_URL: managementUrl,
-                WORLD_AUTHORIZATION_DATABASE_URL: worldUrl,
                 GUEST_ADMISSION_DATABASE_URL: connection(
                   fixture.environment,
                   port,
@@ -953,8 +949,7 @@ export async function runLocalWorld(
                 },
                 environment: fixture.environment,
                 runtime: open(adminConnection(fixture.environment)),
-                management: new PostgreSqlManagementReaders(open(managementUrl)),
-                world: new PostgreSqlWorldAuthorizationReader(open(worldUrl)),
+                authority: open(worldUrl),
                 keyring,
               });
             }

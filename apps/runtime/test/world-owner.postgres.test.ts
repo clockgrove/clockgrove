@@ -977,7 +977,7 @@ describe("authenticated native physical owner", () => {
       await withNativeWorldOwner(async (owner) => {
         expect(
           await owner.sql(
-            "SELECT count(*) FROM pg_stat_activity WHERE usename IN ('clockgrove_runtime','clockgrove_management_reader','clockgrove_world_reader')",
+            "SELECT count(*) FROM pg_stat_activity WHERE usename IN ('clockgrove_runtime','clockgrove_management_reader')",
           ),
         ).toBe("0");
       });

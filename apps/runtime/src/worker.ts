@@ -422,8 +422,6 @@ export interface RuntimeOwnerBindings extends RouteBindings {
     prepare(
       input: WorldCommandInput,
       principalId: import("@clockgrove/contracts").PrincipalId,
-      /** The caller's external identity: with it, `standing` is read (issue 1970). */
-      externalIdentityId?: string,
       screening?: ActScreening,
     ): Promise<
       {
@@ -432,8 +430,6 @@ export interface RuntimeOwnerBindings extends RouteBindings {
         readonly stored?: WorldCommandResult;
         /** The space's mode, read for a command not yet decided (0085). */
         readonly mode?: WorldModeState;
-        /** The caller's membership stamp, read with its tenant membership (issue 1970). */
-        readonly standing?: string;
         /** Its live place was found with the rest, so `submit` need not ask for it (issue 2051). */
         readonly placed?: true;
       } & Pick<PreparedBuiltCommand, "authored" | "branchMember" | "judgement">
@@ -1191,7 +1187,9 @@ export class RuntimeWorker {
     // before its place does (issue 2051).
     const afterwards: (() => void)[] = [];
     try {
-      const identified = await this.authenticator.identifyAct(request, options.readBody);
+      const identified = options.readBody
+        ? await this.authenticator.identifyWith(request, options.readBody)
+        : await this.authenticator.identify(request);
       const decoded = await decode(identified);
       // A reuse conflict reveals placement just as a missing route or unready partition does.
       // Exact retries still replay their stored receipt below.
@@ -1243,7 +1241,6 @@ export class RuntimeWorker {
         (await bindings.prepare(
           input,
           identified.principalId,
-          identified.identity.externalIdentityId,
           await this.screening(request, input.scope, identified.principalId, decoded),
         ));
       // A preview must never enter the receipt replay path, which can finish a turn.
@@ -1294,7 +1291,6 @@ export class RuntimeWorker {
               ? "read"
               : "command"
             : undefined,
-          prepared.standing,
         );
       } catch (error) {
         if (
@@ -1675,7 +1671,6 @@ export class RuntimeWorker {
             payload: { schemaVersion: 1, ...first.fields },
           },
           context.principalId,
-          identified.identity.externalIdentityId,
         );
         return said.stored?.value.status === "committed";
       };
@@ -1919,7 +1914,6 @@ export class RuntimeWorker {
       invited,
     }: BuiltVisitorCommand,
     principalId: PrincipalId,
-    externalIdentityId?: string,
     screening?: ActScreening,
   ): Promise<PreparedBuiltCommand> {
     const prepareBuilt = this.bindings.worldCommands?.prepareBuilt;
@@ -1964,7 +1958,6 @@ export class RuntimeWorker {
       {
         ...(revision && { revision }),
         correlationId,
-        ...(externalIdentityId !== undefined && { externalIdentityId }),
         ...(screening !== undefined && { screening }),
       },
     );
@@ -1981,7 +1974,7 @@ export class RuntimeWorker {
     return this.submitWorldCommand(
       request,
       note,
-      async (identified) => {
+      async () => {
         const texts = {
           ...(heard !== undefined && { heard }),
           ...(heard?.some((text) => findSensitiveText(text).length > 0) && { sensitive: heard }),
@@ -1989,7 +1982,6 @@ export class RuntimeWorker {
         const prepared = await this.prepareVisitorCommand(
           built,
           built.who.principalId,
-          identified.identity.externalIdentityId,
           await this.screening(request, built.scope, built.who.principalId, texts),
         );
         if (prepared.input === undefined)

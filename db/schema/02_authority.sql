@@ -385,15 +385,7 @@ CREATE POLICY timeline_fork_writer ON clockgrove.timelines AS RESTRICTIVE FOR IN
 
 ALTER TABLE clockgrove_management.identity_links ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY identity_lookup ON clockgrove_management.identity_links FOR SELECT TO clockgrove_management_reader USING (((revoked_at IS NULL) AND (((issuer = current_setting('lookup.issuer'::text, true)) AND (subject = current_setting('lookup.subject'::text, true))) OR (external_identity_id = current_setting('lookup.identity'::text, true)))));
-
-CREATE POLICY principal_lookup ON clockgrove_management.principals FOR SELECT TO clockgrove_management_reader USING (((revoked_at IS NULL) AND ((principal_id = current_setting('app.principal_id'::text, true)) OR (EXISTS ( SELECT 1
-   FROM clockgrove_management.identity_links link
-  WHERE ((link.principal_id = principals.principal_id) AND (((link.issuer = current_setting('lookup.issuer'::text, true)) AND (link.subject = current_setting('lookup.subject'::text, true))) OR (link.external_identity_id = current_setting('lookup.identity'::text, true)))))))));
-
 ALTER TABLE clockgrove_management.principals ENABLE ROW LEVEL SECURITY;
-
-CREATE POLICY workspace_lookup ON clockgrove_management.workspace_memberships FOR SELECT TO clockgrove_management_reader USING (((revoked_at IS NULL) AND (tenant_id = current_setting('app.tenant_id'::text, true)) AND (principal_id = current_setting('app.principal_id'::text, true))));
 
 ALTER TABLE clockgrove_management.workspace_memberships ENABLE ROW LEVEL SECURITY;
 
@@ -656,9 +648,3 @@ GRANT ALL ON FUNCTION clockgrove_management.link_identity(link_issuer text, link
 
 REVOKE ALL ON FUNCTION clockgrove_management.admit_world_guest(guest_issuer text, guest_subject text, guest_tenant_id text, guest_world_id text, guest_timeline_id text) FROM PUBLIC;
 GRANT ALL ON FUNCTION clockgrove_management.admit_world_guest(guest_issuer text, guest_subject text, guest_tenant_id text, guest_world_id text, guest_timeline_id text) TO clockgrove_guest_admission;
-
-GRANT SELECT ON TABLE clockgrove_management.identity_links TO clockgrove_management_reader;
-
-GRANT SELECT ON TABLE clockgrove_management.principals TO clockgrove_management_reader;
-
-GRANT SELECT ON TABLE clockgrove_management.workspace_memberships TO clockgrove_management_reader;

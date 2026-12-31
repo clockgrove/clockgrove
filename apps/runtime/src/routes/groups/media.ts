@@ -266,7 +266,6 @@ async function withdrawMedia(
         }),
         {
           correlationId: metadata.correlationId,
-          externalIdentityId: identified.identity.externalIdentityId,
         },
       );
       if (prepared.input === undefined)

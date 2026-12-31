@@ -65,15 +65,11 @@ function guest({
   const fixture = authenticationFixture(undefined, "observer");
   const principalId = decodeOpaqueId("guest:one", "PrincipalId");
   const { authenticator } = fixture;
-  for (const step of ["identify", "identifyAct"] as const) {
-    const identify = authenticator[step].bind(authenticator);
-    vi.spyOn(authenticator, step).mockImplementation(
-      async (request: Request, readBody?: () => Promise<unknown>) => ({
-        ...(await identify(request, readBody)),
-        principalId,
-      }),
-    );
-  }
+  const identify = authenticator.identifyWith.bind(authenticator);
+  vi.spyOn(authenticator, "identifyWith").mockImplementation(async (...args) => ({
+    ...(await identify(...args)),
+    principalId,
+  }));
   vi.spyOn(authenticator, "authorize").mockResolvedValue(
     constructTrustedExecutionContext({
       ...trustedTestContext(),

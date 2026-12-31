@@ -145,9 +145,10 @@ it("preserves journal entries and the player's read cursor across a deploy upgra
     const added = tables(/^CREATE TABLE (clockgrove\w*\.\w+)/gmu);
     const widened = tables(/^ALTER TABLE (clockgrove\w*\.\w+) ADD COLUMN/gmu);
     const renamed = changes(/^ALTER TABLE (clockgrove\w*)\.(\w+) RENAME TO (\w+);/gmu);
-    // This Worker cannot play without a table that its own upgrade adds. The world is then played on
+    // This Worker cannot play without a table or caller function its own upgrade adds. The world is then played on
     // this checkout's schema, and every row the older schema has a table for is copied into it.
-    const { before } = await (added.length === 0
+    const callerMissing = changes(/^CREATE FUNCTION (clockgrove\.check_caller)\(/gimu).length > 0;
+    const { before } = await (added.length === 0 && !callerMissing
       ? provision(fixture)
       : database.withDisposableDatabase(async (played: LocalDatabaseFixture) => {
           await database.applyMigrations(played.tools, played.environment);
@@ -205,7 +206,7 @@ it("preserves journal entries and the player's read cursor across a deploy upgra
       `ALTER ROLE clockgrove_migrator LOGIN CREATEROLE
       PASSWORD '${database.scramVerifier(migrator)}';
       GRANT clockgrove_runtime, clockgrove_support, clockgrove_backup, clockgrove_management_reader,
-        clockgrove_world_reader, clockgrove_guest_admission, clockgrove_mcp_secrets
+        clockgrove_guest_admission, clockgrove_mcp_secrets
         TO clockgrove_migrator WITH ADMIN TRUE, INHERIT FALSE, SET FALSE`,
     );
     await fixture.withLoopbackTransport(async (port) => {
@@ -236,7 +237,6 @@ it("preserves journal entries and the player's read cursor across a deploy upgra
           MIGRATION_DATABASE_URL: url("migrator", migrator),
           DATABASE_URL: url("runtime", rolePasswords.runtime),
           MANAGEMENT_DATABASE_URL: url("management_reader", rolePasswords.management),
-          WORLD_AUTHORIZATION_DATABASE_URL: url("world_reader", rolePasswords.worldAuthorization),
           GUEST_ADMISSION_DATABASE_URL: url("guest_admission", rolePasswords.guestAdmission),
         },
         rolePasswords,

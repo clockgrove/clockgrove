@@ -78,6 +78,7 @@ export async function handleEffectEndpoint(
     });
     const controls = composeEffectControls({
       ...ports.configuration,
+      operatorOnly: ports.operatorOnly,
       authenticate: async () => context,
       admitCall: ports.research.admitApproval,
     });

@@ -229,7 +229,7 @@ async function testSessionReuse() {
         );
         const inTransaction = (await sql(`BEGIN; ${pid}`)).split("\n").at(-1);
         assert((await sql(pid)) !== inTransaction, "a session left in a transaction was reused");
-        const reader = { ...bridged, PGUSER: "clockgrove_world_reader" };
+        const reader = { ...bridged, PGUSER: "clockgrove_management_reader" };
         assert((await sql(pid, reader)) !== (await sql(pid)), "another role's session was reused");
         // A place's write is one message of tens of megabytes (issue 2291): joining what had arrived
         // again for each chunk outlasted its statement timeout.

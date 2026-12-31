@@ -32,7 +32,7 @@ non-public classes, ambiguous decimals, duplicate IDs and poses that do not matc
 `{"version":1}` (`WorldDirectoryRequest`) and names no scope. The Worker authenticates the bearer
 session first (`TrustedRuntimeRequestAuthenticator.authenticatePrincipal`), without reading the body.
 
-The world reader calls `clockgrove.observable_world_scopes`: per space of a `ready` world, the
+The runtime calls `clockgrove.observable_world_scopes`: per space of a `ready` world, the
 caller's unrevoked, committed `runtime:world-observe` membership on its oldest such live timeline.
 
 `WorldDirectory` is `{ version: 1, entries }`. Each entry has the four scope IDs, `worldLabel` and
@@ -52,7 +52,7 @@ A refusal carries only its code. Each response is logged as `scene_observation_a
 ## World readiness
 
 `POST /v1/runtime/world-readiness` says whether an observable world is ready, provisioning or failed.
-The body is `ObservationRequest`; the Worker authenticates first. The world reader calls
+The body is `ObservationRequest`; the Worker authenticates first. The runtime calls
 `clockgrove.observable_world_readiness`, keyed on `app.principal_id`. It answers only when that
 principal holds an unrevoked, committed membership for exactly that scope with the observe grant:
 
