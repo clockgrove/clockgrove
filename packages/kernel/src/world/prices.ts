@@ -1,5 +1,5 @@
 import { DEFAULT_DEED_POLICY } from "@clockgrove/contracts";
-import type { WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
+import type { WorldBehaviorPack, WorldBehaviorPolicy, WorldState } from "@clockgrove/domain";
 import { holdsDeed, type RegardInput, regardFor } from "../cognition/regard.js";
 import { DEFAULT_RELATIONSHIP_POLICY } from "../cognition/relationships.js";
 import { effectiveCognition } from "../systems/utility/score.js";
@@ -33,6 +33,13 @@ export function withDealEvidence<T extends Pick<WorldBehaviorPolicy, "shops">>(
       relationships: ties.get(holder) ?? [],
     }),
   };
+}
+
+/** Keep the command's private evidence out of the pinned manifest in routine captures. */
+export function withoutDealEvidence(pack: WorldBehaviorPack): WorldBehaviorPack {
+  if (!(privateEvidence in pack.policy)) return pack;
+  const { [privateEvidence]: _, ...policy } = pack.policy;
+  return { ...pack, policy };
 }
 
 export function dealRegard(policy: Policy, state: WorldState, holderId: string, personId: string) {

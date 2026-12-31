@@ -159,6 +159,7 @@ import { MAX_TIME } from "./limits.js";
 import { executeWorldKernel } from "./nested.js";
 import { hearsWord, nextOrder, orderStep, orderWords, orderWork } from "./orders.js";
 import { withheldFromCharacter } from "./ownership.js";
+import { withoutDealEvidence } from "./prices.js";
 import { commandRefusal, processCommandId, processWorldIdentity } from "./processes.js";
 import { afterSearch, characterWalk, nextPursuit, searchMove } from "./pursuit.js";
 import { type ExposureChange, residentDangers } from "./resident-danger.js";
@@ -200,6 +201,7 @@ export function runWorld(
   const startRevision = startState.revision;
   const pack = input.pack.pack;
   const policy = pack.policy;
+  let manifest: typeof pack | undefined;
   const salePerception = input.salePerception ?? input.search?.perception;
   const shopView =
     (input.search || salePerception) && policy.utility?.work
@@ -3142,10 +3144,11 @@ export function runWorld(
       }
       if (selection?.live) utilityDecisions.push(selection.live);
       if (input.retainUtilityInputs && utilityPolicy !== undefined) {
+        manifest ??= withoutDealEvidence(pack);
         utilityInputs.push({
           schemaVersion: 1,
           evaluator: { name: UTILITY_SCORER, version: UTILITY_SCORER_VERSION },
-          manifest: pack,
+          manifest,
           state: withoutHoldings(scoringState),
           actorId: actor.objectId,
           commandId: decodeOpaqueId(
