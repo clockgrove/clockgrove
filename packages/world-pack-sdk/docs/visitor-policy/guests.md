@@ -5,10 +5,8 @@ private worlds and invite friends while the town stays closed. Set `sharedGuests
 By default `privateGuests` follows `sharedGuests`, so an open town offers both unless you set
 `privateGuests: false`. With neither flag guests cannot enter living worlds.
 
-Set `livingOnly: true` to refuse starts through the old private-game engine. Players use `play_start` for a private world. This setting grants no access.
-
 Optional `guestMedia` grants guests distinct kinds within `allowedMedia`, charged to the owner's budget.
-It applies to [private games](../../../../docs/protocols/private-games/media.md) even without `sharedGuests`.
+It applies to [private worlds](../../../../docs/protocols/player-media.md) even without `sharedGuests`.
 Without `guestMedia`, guests get words alone.
 
 ```json

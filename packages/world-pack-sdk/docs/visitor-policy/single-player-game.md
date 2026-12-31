@@ -1,13 +1,7 @@
 # Single-player game
 
-The visitor policy can include a `game` ([what a game is](../../../../docs/world-and-play.md#game)) for [private play](../../../simulator/docs/private-game.md).
-For retrieval, see the [living game](../../../simulator/test/fixtures/expedition/resources/policies/visitors.json).
-The old engine accepts `expedition` inside `game`, optionally with `characters` and `fire`.
-Name two distinct entities (`lightId`, `treasureId`) and two distinct spaces
-(`source`, `hazard`). Return the treasure to the entry space to win. The light
-and reservoir each hold `capacity` units (1–6 to bound exhaustive search).
-Supply the goal text in `goal`. The game combines `litWarning` or `darkWarning`
-with `retreat` on first exposure, then `urgent` on the next.
+The visitor policy can include a `game` ([what a game is](../../../../docs/world-and-play.md#game)) for a [private world](../../../../docs/protocols/private-worlds.md).
+See [games](games.md) for goals and scoring and the [expedition fixture](../../../simulator/test/fixtures/expedition/resources/policies/visitors.json) for retrieval.
 
 For example, given a standing sound with id `signal`, this game awards two points
 when the player hears it stop and one for listening. Both awards are needed to win.
@@ -24,19 +18,14 @@ when the player hears it stop and one for listening. Both awards are needed to w
 }
 ```
 
-An ordinary game or a `cave` can declare how many visitors may share it with
-`"visitors": { "maximum": 3 }`. Without it, a game has one visitor. The engine
-sets the ceiling at 8, and validation refuses a maximum above it. An `expedition`
-game takes no `visitors`.
-
 Fire is off unless the game, a `cave` or an `expedition` included, says `"fire": true` (any
 other value is refused
 `INVALID_POLICY`). Then dry fuel catches, spreads and burns
-([fire, water, heat and cold](../../../simulator/docs/private-game.md#fire-water-heat-and-cold)).
+([fire, water, heat and cold](../../../kernel/docs/elements.md)).
 
 Nobody's body is harmed in an ordinary game unless it declares `"harm": true`. Then
 every player must agree to harm when they start or join, or they are refused
-([breakage](../../../simulator/docs/breakage.md)). Any other value is refused.
+([breakage](../../../kernel/docs/breakage.md)). Any other value is refused.
 
 Each point id is distinct and pays once. Values are positive safe integers, defaulting
 to one. The maximum defaults to the sum and must cover all points. Ranks use distinct
@@ -81,36 +70,12 @@ decide. A point or the win that names `{ "kind": "skill", "test": "swing", "resu
 earned by that result alone. So that a player without an app that runs the test can still finish,
 the `fair` result must let the act happen, and the win (or a point it requires) cannot name a
 `good` or `poor` result. A game with `ranks` cannot declare tests, since a claimed try is the
-player's own word. Caves and expeditions take none. See [how a game plays a test](../../../simulator/docs/private-game.md#tests-of-skill).
+player's own word. Caves and expeditions take none.
 
 ## Rounds
 
-An ordinary game can be played in [rounds](../../../simulator/docs/rounds.md) of secret orders
-settled together. Declare them in `game.rounds`:
-
-```json
-"rounds": {
-  "orderers": "everyone",
-  "orders": { "maximum": 2, "kinds": ["say", "drop", "pickup", "move"] },
-  "sequence": ["say", "drop", "pickup", "move"],
-  "conflicts": "seat",
-  "waitMinutes": 1440,
-  "missing": "hold"
-}
-```
-
-| Field | Meaning |
-| --- | --- |
-| `orderers` | Who gives orders: `everyone` present when a round opens (default), or the `leader` alone |
-| `orders.maximum` | Orders per visitor per round, 1 to 16 |
-| `orders.kinds` | The actions orders may contain, each once: `move`, `pickup`, `drop`, `put`, `use`, `give`, `say`, `whisper`, `wait`, `listen`, `touch`, `light`, `extinguish` |
-| `sequence` | The same kinds in the order a step settles them; defaults to `orders.kinds` |
-| `conflicts` | What happens when orders in a step name the same thing: `none` (none of them happens, the default), `seat` (the earliest-joined visitor's does) or `lot` (a seeded draw picks one) |
-| `waitMinutes` | How long a round waits for orders, 1 to 43,200 (30 days) |
-| `missing` | What happens to an orderer who gave none in time: `hold` (default) or `leave` |
-
-Sixteen orders keep 8 visitors' rounds well within a game's 256 turns. A round that sits
-longer than 30 days is abandoned. Both limits are decisions of #1973.
+Use a [sealed phase](../../../domain/docs/sealed-rounds.md) to collect orders in secret and
+settle them together. The phase sets the deadline and the rules for conflicts and missing orders.
 
 ## Hints
 
@@ -144,7 +109,7 @@ An ordinary game, a `cave` or an `expedition` can list `characters` that
 visitors talk to. Beside `cave`, a character cannot be the cave's lantern, one
 of its items, its hermit, its tinker or a guard's target, and beside
 `expedition` it cannot be the light or the treasure: the game plays those by
-its own rules. Validation and `createPrivateGameWorld` refuse such a pack with
+its own rules. Validation refuses such a pack with
 a message naming the character and its entity, such as `character
 bellwater.key stands as entity "key" (bellwater.key), which is an item the
 cave lets a visitor carry; …`.
@@ -185,28 +150,21 @@ game and from `knew`, the things it knew before the game began. When no model
 answers, because models are off, the budget is spent or the model failed, the
 character says `unavailable`.
 
-In an ordinary game, a character can also carry what the simulator's
-[word of deeds](../../../simulator/docs/private-game.md#word-of-deeds) reads:
+In an ordinary game, a character can also carry what the kernel's
+[word of deeds](../../../kernel/docs/deeds.md) reads:
 
 - `owns`: distinct ids of things and places of this visitor policy that are
   the character's. Taking one, forcing a fastening on one, or bringing one
   back is a deed toward the character.
-- `rounds`: its day, `[{ "placeId": "hall", "turns": 4 }, ...]`, each place it
-  keeps for a positive number of the game's turns, in order, repeating. The
-  first is its `placeId`; a day lasts at most 256 turns, the game's own limit.
-- `trusts`: its trust in other characters by id, integers 0 to 10000; one not
-  listed is trusted 5000.
+- `trusts`: its trust in other characters by id, integers 0 to 10000. An unlisted character starts at 5000.
 
-Beside a cave or an expedition, which play their characters by their own
-rules, these fields are refused. The game can also say when rain falls, `rain:
-{ "every": 10, "lasts": 1 }`: the last `lasts` turns of every `every` (both
-positive, `lasts` at most `every`). Rain takes the prints soft ground keeps.
+See [resident rounds](../../../kernel/docs/resident-rounds.md) for schedules.
 
 ## Fastenings
 
 An ordinary game uses the visitor policy's [fastenings](objects.md#fastenings)
 unless you list `fastenings` inside `game`. That list accepts the same fields
-except `alternateKeys` and `allowWhisper`. See [private games](../../../simulator/docs/private-game.md#fastenings).
+except `alternateKeys` and `allowWhisper`. See [fastenings](../../../kernel/docs/fastenings.md).
 
 A character can also hold know-how from before the game in `knows`, each entry
 naming a `knowHow` id of this game and how the character came by it (`cause`:
@@ -216,7 +174,7 @@ naming a `knowHow` id of this game and how the character came by it (`cause`:
 ## Structures
 
 An ordinary game can list a `structure`: up to 64 parts of a building that hold each
-other up. The simulator's [structures](../../../simulator/docs/structures.md) settle them.
+other up. See [breakage](../../../kernel/docs/breakage.md).
 
 Use the [structure fields](objects.md#structures) for each part.
 
@@ -231,11 +189,11 @@ to learn from. Optional `workedOutBy` takes an event like a point's `when`.
 
 An ordinary game can turn on tiredness with `"tiredness": { "limit": 3 }`, a
 limit from 1 to 8, and optional `warm`, a list of places of this policy where
-rest is warm. See [private games](../../../simulator/docs/private-game.md#know-how-and-tiredness)
+rest is warm. See [people](../../../domain/docs/people.md#tiredness)
 for how it rises and passes. A `cave` or `expedition` game takes neither
 `knowHow` nor `tiredness`.
 
-## Private game holdings
+## Holdings
 
 An ordinary game can deal each visitor `holdings`: pieces only they and the rules know, such as a
 hand of cards, a secret role or a sealed bid.
@@ -270,8 +228,7 @@ hand of cards, a secret role or a sealed bid.
 - Optional `needs` refuses an act to a visitor who does not hold `piece`, with the `refusal`
   words. `when` is an event as a point's, but never a sound's.
 
-A cave or an expedition takes no `holdings`. [Private games](../../../simulator/docs/private-game.md#holdings)
-describes play.
+A cave or an expedition takes no `holdings`.
 
 **Holdings are hidden from other visitors, not from the world's owner.** The host keeps every
 game's whole journal and state, which name every visitor's pieces, and anyone with the pack's

@@ -127,14 +127,14 @@ A pack may install one `clockgrove.deed-policy` (`schemaVersion` 1). Every other
 | `gave` | 2500 | 2500 | −2500 |
 | `returned` | 2500 | 0 | −2500 |
 
-The defaults are the private game's rules for word of deeds (`packages/simulator/src/word.ts`):
+The defaults for word of deeds are as follows.
 
 - 9000: its certainty of what is seen or heard.
 - 6667: its two thirds of a harm's certainty. One theft seen (6000) refuses, and one told by a
   stranger (2500) questions.
 - 2500: what one good turn gives back there.
 - 5000: the fear or distrust at which its characters act. Any distrust above 0 questions.
-- A week, 604800000 ms: that game eased 100 a turn, and a world has no turns. The default
+- A week, 604800000 ms. The default
   relationship policy decays weekly too.
 
 ## Encounter choices

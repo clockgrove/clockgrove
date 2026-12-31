@@ -15,7 +15,10 @@ it("keeps guests out of the shared space of a world without the opt-in or a visi
     start("closed", false),
     start("plain", false, playground),
   ]);
-  expect(closed.instructions).toContain("No narrator voice is declared.");
+  expect(closed.instructions).toContain(
+    "Use only the current world's narrator style when present.",
+  );
+  expect(closed.instructions).not.toContain("No narrator voice is declared.");
   const off = (await closed.call("start_game")).value;
   expect(off.narrator).toBeNull();
   const refused = await closed.call("act", {

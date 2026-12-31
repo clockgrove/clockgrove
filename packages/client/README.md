@@ -234,8 +234,7 @@ The local-world journeys in `apps/runtime/test/` exercise this SDK against a run
 
 ## Pictures and sound
 
-Call `WorldClient.readTurnMedia(credential, scope, request, signal)` or
-`PrivateGameClient.readTurnMedia(gameId, token, request)` on the same world.
+Call `WorldClient.readTurnMedia(credential, scope, request, signal)` with the current world's scope.
 Start with `{ turnMedia: "available" }` for the player's list. Choose
 `pictures`, `painting`, `strip`, `sound`, `both` (drawing and sound) or `radio`.
 Optional `presents` defaults to `both`. Read the current `answer` and ordered
@@ -253,4 +252,4 @@ and excludes `until`. `hearingWindow` also gives the timed transcript locally.
 Call `SoundVisits.returning()` on one instance per player for each message to
 choose a clip after a break. The default is 30 minutes. Pass `now` and
 `returnAfterMs` to the constructor to change it. Bound a read with
-`AbortSignal.timeout(ms)` as the shared signal or private `options.signal`.
+`AbortSignal.timeout(ms)` as the signal.

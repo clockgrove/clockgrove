@@ -52,10 +52,6 @@ The caller's workflow token cannot read Clockgrove runs. The world's `CLOCKGROVE
 
 Manually dispatch **Guarded release** (`release.yml`) for the fixture with `environment`, `candidate` (fixture pin), `quality_run_id` and optional `artifact_id`. Clockgrove has no `production` deployment.
 
-### Private games
-
-To serve [private games](../protocols/private-games/deploy-files.md), a [world](../world-and-play.md#world)'s Wrangler files bind `PRIVATE_GAME_DO` (`PrivateGameDO`) and append its SQLite migration.
-
 ### Database upgrades
 
 [Each baseline change adds one named upgrade file](database.md#schema-upgrades). `pnpm check` freezes those on `main`; `pnpm run db:verify` compares fresh and upgraded schemas, roles and grants.

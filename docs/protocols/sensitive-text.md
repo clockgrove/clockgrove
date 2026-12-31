@@ -49,12 +49,12 @@ Nothing is stored, logged or sent to a model, and the detail is never echoed bac
 
 Text the author wrote into the pack never counts. A hit is ignored when the same recognisers
 find the same normalised value in any string of the world's installed pack (each resource
-decoded as the pack reader decodes it), or of the private game's definition. A code that
+decoded as the pack reader decodes it). A code that
 belongs to a puzzle works.
 
 ## No switch and no model
 
-The screen covers the private-game door and the member doors. A
+The screen covers guest and member requests. A
 request's caller-sent ids that hold a hit are left out of its log record, and a shared command
 that holds a hit is never put in a retry token.
 

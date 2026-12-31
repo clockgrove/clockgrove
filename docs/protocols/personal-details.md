@@ -82,27 +82,6 @@ become speech is then judged as that speech, before anyone hears it. Their calle
 not in the generated form still wait: the command ID names what others are delivered. A hit logs one line,
 `personal-details-seen`, with the world, the principal and the kinds, never the text.
 
-### Private games
-
-`POST /v1/private-games/{gameId}/act` uses the same
-door: the same verdict, deadline, usage admission, opt-out, answers, tickets and correction. After
-the sensitive-text screen and the body's validation, and before any referee call, store write or
-call record, it holds `say` and `whisper` text and a `talk` topic in a game with more than one
-visitor or with a character where the visitor is. A held act records nothing, and a keyed act keeps
-no answer under its action id, so the resend with the ticket goes ahead. The action id stays
-reserved while the judge decides, so a retry under it meanwhile answers `duplicate-action`, and
-`act` over `/mcp` waits for the first call's answer. An action id the game already committed
-answers `duplicate-action` without being judged again. The players of one game are
-invited whatever `sharedGuests` says, so a confirmable kind asks the sender to confirm once. The
-names and places are the game definition's visitor-policy entity and space names, and the judge's
-space is the world's first space. The ticket names the player's game identity, the world and the
-text. In a game with one visitor and no character where they are, that text, and a `referee` action's text in
-every game, is sender-only and judged in the background. The deployed world binds the door for
-its private games, admitting the judge's call as the world's system principal, since a guest is no
-member; its budgets and hook are the space's, as below, and its hook payload names that principal with
-`personaId` `null`. The local world binds no personal-details
-door, so nothing is judged there.
-
 ### Living worlds
 
 In a [private world](private-worlds.md) with entry `invited` or `one`, only the starter and
@@ -187,7 +166,6 @@ the ticket names can use it.
   `apps/runtime/src/worker.ts`; the judge's model call:
   `apps/runtime/src/personal-details-decider.ts`; the world's names and entry rule:
   `personalDetailsWorld` in `apps/runtime/src/world-commands.ts`.
-- The private-game door: `apps/runtime/src/private-games.ts`.
 
 The rule for the words the engine's own models write is in
 [the model gateway](../../packages/model-gateway/docs/model-gateway.md).

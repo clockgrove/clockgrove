@@ -20,7 +20,6 @@ after a CORS preflight is answered and before any route, passes `request-admissi
   or invalid token spends its sender's address budget, never the subject it names. An exhausted
   budget answers `429 {"error":"rate_limited"}` with `retry-after: 60`. Each world has its own
   namespace and key prefix, so worlds never share budgets, and players behind one address are counted apart.
-  A private-game guest token is verified, and charged, in its game's Durable Object, which holds its key.
   Cloudflare counts per location, so the limit is approximate. `pnpm dev:world` counts the
   same way, 60 requests a minute unless `--requests-per-minute` raises it.
 
@@ -432,7 +431,7 @@ Cloudflare places an owner once, when it is first asked for, and never moves it.
   creates eight owners each way and prints each one's data center and median round trip, then the
   better setting (`owner-placement.json`). The Worker's own round trip, printed first, is
   Hyperdrive's part. If it says `hint`, set that in staging's Wrangler file and deploy.
-- **Far owners.** Each space, actor and private-game owner measures itself once a day: the
+- **Far owners.** Each space and actor owner measures itself once a day: the
   median of seven `SELECT 1`, `near` under `NEAR_DATABASE_MS` (10 ms). A far one logs
   `owner_far_from_database`. One whose data center can't be read logs `owner_measurement_failed` and
   measures again within the hour. All
@@ -443,12 +442,9 @@ Cloudflare places an owner once, when it is first asked for, and never moves it.
   generation, so only one owner can ever write. Calls that wait go on to the new owner; scene
   sockets reconnect. An actor in the middle of a turn answers `owner_busy`, and so does an owner
   that another request replaced meanwhile: send it again later. The move's audit row commits with it.
-- **Private games.** A game owner's SQLite storage is its games' only record, so it is copied to the
-  new object before the seat is given, and dropped after. Requests wait meanwhile. Games that take
-  over ten seconds to finish a request or to copy stay, and answer `owner_busy`.
 
 `apps/runtime/test/owner-replacement.postgres.test.ts` proves the move, a crash in the middle of it
-included, and `private-game-move.journey.postgres.test.ts` a private game's.
+included.
 
 ### Timeline clock operation
 
@@ -809,7 +805,7 @@ Points contain blobs `[name, tenantId, worldId, label]`, doubles `[value, count]
 | `catch_up_starts` | Workflow start | `workflow` | 1 / 0 |
 | `catch_up_step_ms` | each catch-up step (`SpaceDO.catchUp`) | `continue`, `complete`, `superseded`, `failed` | enqueue-to-settle ms / commands |
 | `owner_initializations` | once per owner incarnation | `rehydrated`, `reconciled`, `unchanged` | 1 / 0 |
-| `owner_db_round_trip_ms` | each owner, once a day | `world`, `space`, `actor-agent`, `private-game` | median ms / 0 |
+| `owner_db_round_trip_ms` | each owner, once a day | `world`, `space`, `actor-agent` | median ms / 0 |
 | `mailbox_wait_ms` | each settled mailbox entry (`owner-activation.ts`) | `command`, `resume`, `inspect`, `alarm`, `reconcile-alarm`, `catch-up` | enqueue-to-start ms / 0 |
 | `mailbox_service_ms` | as above | entry kind | start-to-settle ms / 0 |
 | `activation_commands` | as above | entry kind | transactions run / autonomous ones |

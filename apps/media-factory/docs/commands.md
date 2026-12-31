@@ -4,7 +4,7 @@ The npm package `@clockgrove/media-factory` provides the `clockgrove-media` exec
 
 Each invocation takes one UTF-8 JSON object on a single line ending in LF, then the original bytes for an upload. Close stdin. Read one JSON line and take the rest of stdout as bytes. A refusal has a header and exits zero. A command error has only stderr and a nonzero exit.
 
-The examples run from the checkout root after `pnpm install --frozen-lockfile` and use Bash and jq. With the npm package, set `media=clockgrove-media` and supply your own input. Supply a saved private game answer in `answer.json` or try the included fixture.
+The examples run from the checkout root after `pnpm install --frozen-lockfile` and use Bash and jq. With the npm package, set `media=clockgrove-media` and supply your own input. Supply a saved turn answer in `answer.json` or try the included fixture.
 
 ```bash
 media=apps/media-factory/clockgrove-media

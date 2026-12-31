@@ -1,6 +1,6 @@
 # Decision shadow
 
-Shadow [decisions](../adr/clockgrove-adr-actor-decision-ladder.md) only record choices. [Live cave decisions](../../packages/simulator/docs/private-game.md#host-a-cave-session) affect play.
+Shadow [decisions](../adr/clockgrove-adr-actor-decision-ladder.md) only record choices.
 
 Code: `packages/application/src/decision-shadow.ts`; gateway adapter `gatewayShadowDecider` in
 `apps/runtime/src/decision-shadow.ts`; model call `ModelGateway.decide`
