@@ -13,6 +13,7 @@ import { newsWebhooks, registerNewsEvent } from "./visitor-news.js";
 import { type Subscriber, visitorWebhooks } from "./visitor-webhooks.js";
 import type { WorldMcpApplication } from "./world-mcp-commands.js";
 import { registerModelEvents } from "./world-mcp-event-sources.js";
+import { registerReportEvent } from "./world-mcp-moderation.js";
 import { readWorldMcpTool } from "./world-mcp-reads.js";
 import { registerRuntimeEvents } from "./world-mcp-runtime-events.js";
 import type { EventsCall } from "./world-mcp-server.js";
@@ -176,6 +177,7 @@ export function worldMcpEvents(
   });
   registerModelEvents(extension, application, bearer);
   registerOwnerEvents(extension, application, bearer);
+  registerReportEvent(extension, application, bearer);
   registerRuntimeEvents(extension, application, bearer);
   return extension;
 }

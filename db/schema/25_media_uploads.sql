@@ -64,9 +64,7 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_catalog
         AND expires_at > statement_timestamp()
   )
   SELECT jsonb_build_object(
-    'muted', EXISTS (SELECT FROM clockgrove.visitor_moderator_actions a
-      WHERE a.tenant_id = t AND a.world_id = w AND a.action = 'mute'
-        AND a.speaker = clockgrove.runtime_principal_id()),
+    'muted', clockgrove.visitor_restricted(t,w,clockgrove.runtime_principal_id(),'mute'),
     'mine', (SELECT count(*) FROM held WHERE principal_id = clockgrove.runtime_principal_id()),
     'world', (SELECT count(*) FROM held))
   WHERE clockgrove.has_runtime_context(t)

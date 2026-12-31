@@ -66,8 +66,7 @@ BEGIN
   -- recording is off. Nobody in the source room is a recipient.
   SELECT * INTO opts FROM clockgrove.visitor_moderation_settings
     WHERE tenant_id=t AND world_id=w FOR UPDATE;
-  IF EXISTS (SELECT FROM clockgrove.visitor_moderator_actions
-    WHERE tenant_id=t AND world_id=w AND speaker=person AND action='mute')
+  IF clockgrove.visitor_restricted(t,w,person,'mute')
     THEN RETURN false; END IF;
 
   -- Assign publication order under the collection lock so concurrent games cannot exceed keep.
@@ -156,8 +155,7 @@ RETURNS SETOF text LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO pg_ca
       'principalId',player.principal_id,'worldMembershipId',player.membership_id,'personaId',player.persona_id))
     AND NOT EXISTS (SELECT FROM clockgrove.game_writings g WHERE g.tenant_id=t AND g.event_id=e.event_id)
     AND NOT EXISTS (SELECT FROM clockgrove.world_mode(t,w,tl,s) WHERE mode IN ('read_only','paused'))
-    AND NOT EXISTS (SELECT FROM clockgrove.visitor_moderator_actions a
-      WHERE a.tenant_id=t AND a.world_id=w AND a.speaker=player.principal_id AND a.action='mute')
+    AND NOT clockgrove.visitor_restricted(t,w,player.principal_id,'mute')
   ORDER BY e.partition_sequence
 $$;
 REVOKE ALL ON FUNCTION clockgrove.game_writing_offers(text,text,text,text) FROM PUBLIC;

@@ -8,7 +8,7 @@ import {
   VISITOR_MEDIA,
   VISITOR_TRANSITION,
 } from "@clockgrove/application";
-import { NO_SCENE_INTEREST } from "@clockgrove/contracts";
+import { NO_SCENE_INTEREST, type ScenePerception } from "@clockgrove/contracts";
 import { heardDoor } from "@clockgrove/contracts/client";
 import type { TrustedExecutionContext } from "@clockgrove/contracts/trusted";
 import { gameEndingFor, gameFactOf } from "@clockgrove/domain";
@@ -161,6 +161,8 @@ export type GuestPerceptionQuery =
   | { readonly eventIds: readonly string[] }
   | {
       readonly latest: number;
+      /** Internal review reads the same admitted items, before recap pagination. */
+      report?(item: Perception, frame: ScenePerception, source: PerceivedSource): void;
       readonly attempts?: true;
       readonly before?: number;
       readonly at?: string;
@@ -227,7 +229,7 @@ export async function readGuestPerceptions(
     const policies = installed.resources.map(({ content, path }) => decodeResource(content, path));
     entryPolicy = visitorPolicyOf(policies);
     partitioned = !!behaviorPolicyOf(policies)?.places;
-    if (page && !page.at && entryPolicy)
+    if (page && !page.at && !page.report && entryPolicy)
       pageable = await keepsNotebook(client, authorization, scope, entryPolicy.notebook);
   }
   if (
@@ -385,6 +387,10 @@ export async function readGuestPerceptions(
                     ...(source.hearing && { change: source.hearing }),
                     ...subject,
                   };
+            if (page?.report) {
+              page.report(item, frame, source);
+              return;
+            }
             const { eventId } = source;
             if (history) {
               history.perceived(eventId, "speech" in item ? item.speech : undefined);
@@ -546,7 +552,8 @@ export async function readGuestPerceptions(
       if (result) items.push(result.item);
     }
   }
-  if (page && !isWorldWatcher(context)) await recordGuestVisit(client, authorization, scope);
+  if (page && !page.report && !isWorldWatcher(context))
+    await recordGuestVisit(client, authorization, scope);
   const attempts =
     page?.attempts && !isWorldWatcher(context)
       ? await visitorAttempts(client, authorization, place, page.latest, stays.length > 0)
