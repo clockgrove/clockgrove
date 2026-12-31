@@ -2,7 +2,6 @@
 // test-reason: Starts a database
 // test-seconds: 5
 // test-claim: Private starts share the installed arrival projection, with independent live identities and replay.
-import { createHash } from "node:crypto";
 import { cp, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -162,11 +161,6 @@ it("keeps the cat's pending dwell keyed by object and region at arrival", async 
       dwell: { durationMs: { $bigint: "60000" } },
     });
     await writeFile(path, JSON.stringify(square));
-    manifest.spaces[0].sha256 = createHash("sha256")
-      .update(await readFile(path))
-      .digest("hex");
-    manifest.expectedSeedProjectionHash =
-      "ed7916021c95edf1fa6ce04942e861764ff9960cba162848a0a90d06c52a7bc9";
     await writeFile(join(pack, "manifest.json"), JSON.stringify(manifest));
     const built = await packBuild(pack, join(pack, "artifact.json"));
     expect(built.run.exitCode, JSON.stringify(built.envelope)).toBe(0);

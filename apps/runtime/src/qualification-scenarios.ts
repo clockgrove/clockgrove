@@ -9,29 +9,29 @@ import { journalScenario } from "./qualification-products.js";
 // path-sorted resources and scenario from this revision, keeping them out of the Worker bundle.
 export const QUALIFICATION_INPUTS: ReadonlySet<string> = new Set([
   // fixture/reference/favorite-snack-house
-  "bf77e564673ab863bc549d3086b4bb396b11b5d88e0d44b679d16dd8a5d4638f",
+  "2f1dae0ff626db0a88566e64a5b8270cbfa1867ef5cee9a9230162f1deda55e7",
   // fixture/reference/rain-shelter-comfort
-  "7b7d30aa8be5c94cce86e93af9caf7044dc8fbcb47ee0c21a9a9f0f6d734e202",
+  "cc474f5c9212e99a490732b04d7f09fb9427c5eabaf25772cc4e87da6c37180f",
   // fixture/reference/food-decay-and-conservation
-  "649f98a9f40b01f7d49c1a4e8bb8054ab0f7b68adec2abde948abda1f6fa26bc",
+  "4270a78fde6fcc5769c5109b61c4240bea3b9507590efc071a73f0a721306cc1",
   // fixture/reference/cedar-growth
-  "5317442a78df299aa8ea5c204e4825d8d953ce70ed093e78d195f57cb76a3099",
+  "b83a32282c808d29d85cdf3b2c91cced89411f78f556972fba11341e6c241e01",
   // fixture/reference/birth-and-parentage
-  "0af3b138b10a60844f96bfe1afcedefd65b8b195b5b714e6d94dfe29c29e588f",
+  "051efed45b21ae612dc9ad9990f91e252e17ba7192ad7477fd604bdfea00cd21",
   // fixture/reference/social-learning
-  "02a8b8ac0b94e21e7425771d62c3e1282e74059ee21303107b056140839a8d03",
+  "5e067cf13c6162a8971861f6a1b2f260ffde9528fb4cb4315cea88cb94f77269",
   // fixture/reference/death-and-successor
-  "c448891b8262542d289cc54d52ec24146ff9fefd98551115fb2e435d0ab8addc",
+  "09c86dcb41281f1bc8fd022d4f76612e60e5dfb92e962bab0834c4d9a58c66c1",
   // fixture/reference/months-fast-forward
-  "1f91c615d01150f7ecabc56f3665fb2261905b8ee23a62054b79aa418ad8811b",
+  "340dcb0ccb63b51d60240dfd7d1b6a8572b8257d9cdcecb73a36964116080d7b",
   // fixture/reference/differential-perception
-  "ad7b9258936600730b9cb0cd91d3e49245812351e3fcffcc56629fa641990514",
+  "a7896930fb4ec786271b74fe3bc19de892cb8c643b7acf1030c240cf94b41b59",
   // fixture/neutral-conformance
-  "c603a47cbd2cb2723c04764758aad83ee2b4768352a78ed39f48c107d5a4798e",
+  "c17be4d921f8dc806ec54c266f4e4bf3035016b84cdc54c3a43bc9dbb37f1587",
   // mirror-room/mirror-room-traces
-  "7e46ebcaa1c0fae1bc1dc20abf97bea668b876274ea8bc367c3637692cfc3cd7",
+  "cda639d707f3084d113be5dd88c1813e3a9c43225573a65a6f2d19e4b812cbc7",
   // playground/weathered-rock
-  "20280c746d65f1d7f45b52e06956d0a8f6629e95417e8b6389738d8f2db86c15",
+  "6b569bcdd17b632fd412cac3c83b7eec1dbadf9ce4a453db0b307c6b0da6fb37",
 ]);
 
 export async function qualifyScenario(

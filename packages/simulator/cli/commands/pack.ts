@@ -4,7 +4,7 @@ import { open, realpath, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import {
   buildWorldPack,
-  encodeResource,
+  decodeResource,
   lintWorldPack,
   validateWorldPack,
   type WorldPackBuild,
@@ -16,7 +16,8 @@ import { encodePackArtifact, readPackArtifact } from "../artifact.js";
 import { failed, succeed, usage } from "../envelope.js";
 import { fromBrief } from "../from-brief.js";
 import { isFileSystemError, pathExists, readCanonicalFile } from "../input.js";
-import { type PackFiles, readableSdkSource, readPackDirectory, sdkSource } from "../pack-source.js";
+import { authorManifest, builtManifest } from "../manifest.js";
+import { readableSdkSource, readPackDirectory, sdkSource } from "../pack-source.js";
 import { buildPorts, packPorts, ports as simulatorPorts } from "../ports.js";
 import { readingOption } from "../reading.js";
 import { knowledge } from "./knowledge.js";
@@ -36,19 +37,18 @@ const validate: CommandSpec = {
     }),
 };
 
-/**
- * The pack's files with `manifest.json` carrying the build's recorded `materialClasses`, `facts`
- * and `elementClasses`, and whether that changed the manifest bytes. A pack with no record is left as it is.
- */
-function recordedFiles(
-  files: PackFiles,
-  built: WorldPackBuild,
-): { files: PackFiles; changed: boolean } {
+/** Record decisions without copying generated hashes or adjacent declarations into source. */
+function recordedManifest(bytes: Uint8Array, built: WorldPackBuild) {
   if (![built.materialClasses, built.facts, built.elementClasses].some(({ length }) => length))
-    return { files, changed: false };
-  const manifest = encodeResource((built.source as { manifest: unknown }).manifest);
-  const changed = Buffer.compare(manifest, files.manifest) !== 0;
-  return { files: changed ? { ...files, manifest } : files, changed };
+    return;
+  const original = decodeResource(bytes, "manifest.json") as Record<string, unknown>;
+  const manifest = authorManifest({
+    ...original,
+    ...(built.materialClasses.length && { materialClasses: built.materialClasses }),
+    ...(built.facts.length && { facts: built.facts }),
+    ...(built.elementClasses.length && { elementClasses: built.elementClasses }),
+  });
+  return Buffer.compare(manifest, bytes) === 0 ? undefined : manifest;
 }
 
 /** Stage every write before committing. Keep the old manifest until the last rename succeeds. */
@@ -156,7 +156,8 @@ export function packBuildCommand(ports: WorldPackPorts | (() => WorldPackPorts))
         const read = await readPackDirectory(directory);
         const built = await buildWorldPack(readableSdkSource(read), resolved);
         if (!built.ok) return failed(built.error);
-        const { files, changed } = recordedFiles(read, built.value);
+        const { originalManifest, ...original } = read;
+        const files = { ...original, manifest: builtManifest(built.value) };
         // The built pack's seed world passes every state check over the whole of it (#1964), so a
         // pack a world could not be born from is not written.
         const { seedGenesis } = await import("../../src/genesis.js");
@@ -186,8 +187,8 @@ export function packBuildCommand(ports: WorldPackPorts | (() => WorldPackPorts))
           directory,
           out,
           file.bytes,
-          read.manifest,
-          changed ? files.manifest : undefined,
+          originalManifest ?? read.manifest,
+          recordedManifest(originalManifest ?? read.manifest, built.value),
           opening,
         );
         if (refusal) return refusal;

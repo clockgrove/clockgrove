@@ -1,6 +1,5 @@
 import { DomainValidationError, parseDestination } from "@clockgrove/domain";
 import { buildWorldPack, encodeResource } from "@clockgrove/world-pack-sdk";
-import { previewSeedProjection } from "../src/genesis.js";
 import { runScenario } from "../src/scenario/index.js";
 import { type CommandSpec, optionValue } from "./args.js";
 import { briefPack, FRAME } from "./brief-pack.js";
@@ -9,6 +8,7 @@ import { checkBrief, type NamedBrief } from "./commands/brief.js";
 import { failed, succeed, usage } from "./envelope.js";
 import { savePack } from "./from-text.js";
 import { isFileSystemError, pathExists } from "./input.js";
+import { authorManifest } from "./manifest.js";
 import { packPorts, ports } from "./ports.js";
 import { referenceBytes, scenarioReference } from "./reference.js";
 
@@ -40,16 +40,16 @@ export const fromBrief: CommandSpec = {
       }
     }
     const source = await briefPack(brief);
-    const preview = await previewSeedProjection(source, ports);
-    if (!preview.ok) return failed(preview.error);
-    source.manifest.expectedSeedProjectionHash = preview.value.actual;
     const built = await buildWorldPack(source, packPorts);
     if (!built.ok) return failed(built.error);
     const scenario = briefScenario(brief, {
       id: source.manifest.id,
       version: source.manifest.version,
     });
-    const run = await runScenario({ source, artifact: built.value.artifact, scenario }, ports);
+    const run = await runScenario(
+      { source: built.value.source, artifact: built.value.artifact, scenario },
+      ports,
+    );
     if (!run.ok) return failed(run.error);
     if (run.value.bundle.assertions.some((assertion) => assertion.passed !== true))
       return failed({
@@ -58,7 +58,7 @@ export const fromBrief: CommandSpec = {
         message: "the generated quest did not complete",
       });
     const files: Record<string, Uint8Array> = {
-      "manifest.json": encodeResource(source.manifest),
+      "manifest.json": authorManifest(source.manifest),
       "scenarios/quest.json": encodeResource(scenario),
       "goldens/quest.json": referenceBytes(scenarioReference(run.value.bytes)),
       ...Object.fromEntries(

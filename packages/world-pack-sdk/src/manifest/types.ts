@@ -46,6 +46,12 @@ export interface WorldPackArtifactRef {
 
 /** Composition ports: the SDK itself performs no hashing or I/O. */
 export interface WorldPackPorts {
+  /** Simulator genesis, needed when building an unpinned author manifest. */
+  readonly seedProjection?: (
+    pack: ValidatedWorldPack,
+    artifact: WorldPackArtifactRef,
+    source: unknown,
+  ) => Promise<string>;
   /** Author checks also validate living objectives on packs with no guest or clock mode yet. */
   readonly requireLivingObjectives?: boolean;
   /** Deterministic, type-preserving bytes for a plain value (strings, safe integers, bigint). */

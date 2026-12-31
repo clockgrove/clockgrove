@@ -5,6 +5,7 @@ import {
   type WorldPackIssue,
 } from "@clockgrove/world-pack-sdk";
 import { runScenario } from "../src/scenario/index.js";
+import { builtManifest } from "./manifest.js";
 import { packPorts, ports } from "./ports.js";
 
 /**
@@ -52,6 +53,7 @@ export async function toWireRequest(input: {
   readonly media: Readonly<Record<string, PackMedia>> | undefined;
   readonly scenarioBytes: Uint8Array;
 }): Promise<WireRequest> {
+  let manifest = input.manifestBytes;
   let checked: Pick<WireRequest, "builtAs" | "refused"> = {};
   if (input.media) {
     const built = await buildWorldPack(
@@ -63,10 +65,11 @@ export async function toWireRequest(input: {
       },
       packPorts,
     );
+    if (built.ok) manifest = builtManifest(built.value);
     checked = built.ok ? { builtAs: built.value.artifact.contentHash } : { refused: built.error };
   }
   return {
-    manifest: toBase64(input.manifestBytes),
+    manifest: toBase64(manifest),
     resources: Object.fromEntries(
       Object.entries(input.resourceBytes).map(([path, bytes]) => [path, toBase64(bytes)]),
     ),
@@ -105,7 +108,10 @@ export async function runWire(request: WireRequest): Promise<WireResponse> {
   if (request.refused) return { ok: false, stage: "build", ...request.refused };
   const built = await buildWorldPack(source, packPorts);
   if (!built.ok) return { ok: false, stage: "build", ...built.error };
-  const ran = await runScenario({ artifact: built.value.artifact, source, scenario }, ports);
+  const ran = await runScenario(
+    { artifact: built.value.artifact, source: built.value.source, scenario },
+    ports,
+  );
   if (!ran.ok) return { ok: false, stage: "scenario", ...ran.error };
   return { ok: true, bundle: toBase64(ran.value.bytes) };
 }

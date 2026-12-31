@@ -23,8 +23,6 @@
  * whole words, case-insensitively. A name shared by several entries counts as perceived when
  * any of them is perceivable. Each (call, id) is reported once, with the first field naming it.
  */
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 
 /** @typedef {{id:string, name?:string}} Entry */
 /** @typedef {{player:number, runId:string, call:number, tool:string, id:string, name:string|null, field:string}} Violation */
@@ -54,10 +52,12 @@ const speech =
  * @returns {Promise<any>}
  */
 export async function readVisitorPolicy(packDir) {
-  const manifest = JSON.parse(await readFile(join(packDir, "manifest.json"), "utf8"));
+  const { readPackDirectory } = await import("../../simulator/cli/pack-source.ts");
+  const files = await readPackDirectory(packDir);
+  const manifest = JSON.parse(new TextDecoder().decode(files.manifest));
   for (const entry of Array.isArray(manifest?.policies) ? manifest.policies : []) {
     if (typeof entry?.path !== "string") continue;
-    const policy = JSON.parse(await readFile(join(packDir, "resources", entry.path), "utf8"));
+    const policy = JSON.parse(new TextDecoder().decode(files.resources[entry.path]));
     if (policy?.type === visitorPolicyType) return policy;
   }
   return undefined;

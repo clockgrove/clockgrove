@@ -138,7 +138,11 @@ export async function localWorldBirth(source: PackSource) {
   const built = await buildWorldPack(packInput(source), createSimulatorPackPorts(hashPorts));
   if (!built.ok) throw new WorldRefusal(`the pack does not build: ${refusedFor(built.error)}`);
   const { artifact } = built.value;
-  const seeded = await seedProvisioningBirth(artifact, source);
+  const pinned = {
+    ...(built.value.source as PackSource),
+    ...(source.openingBytes && { openingBytes: source.openingBytes }),
+  };
+  const seeded = await seedProvisioningBirth(artifact, pinned);
   if (!seeded.ok) throw new WorldRefusal(`the pack cannot be seeded: ${seeded.refusal.code}`);
   return { artifact, birth: seeded.birth };
 }

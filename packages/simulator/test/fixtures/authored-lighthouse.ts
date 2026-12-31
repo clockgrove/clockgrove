@@ -39,7 +39,6 @@ export async function writeAuthoredLighthouse(
   await writeFile(at, bytes);
   const manifest = JSON.parse(await readFile(join(pack, "manifest.json"), "utf8"));
   if (options.id) manifest.id = options.id;
-  manifest.policies.find((one: { path: string }) => one.path === VISITORS).sha256 = sha256(bytes);
   await writeFile(join(pack, "manifest.json"), JSON.stringify(manifest));
   for (const [name, content] of Object.entries(files)) {
     await mkdir(dirname(join(pack, "media", name)), { recursive: true });

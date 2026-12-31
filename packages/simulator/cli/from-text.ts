@@ -18,12 +18,12 @@ import {
   parseVisitorPolicy,
   WorldPackError,
 } from "@clockgrove/world-pack-sdk";
-import { previewSeedProjection } from "../src/genesis.js";
 import { runScenario } from "../src/scenario/index.js";
 import { type CommandSpec, optionValue } from "./args.js";
 import { BRIEF_DECISION_INTERVAL_MS, briefWellbeing } from "./brief-pack.js";
 import { failed, usage } from "./envelope.js";
 import { isFileSystemError, pathExists, readBytes } from "./input.js";
+import { authorManifest } from "./manifest.js";
 import { packPorts, ports } from "./ports.js";
 import { readingOption } from "./reading.js";
 import { referenceBytes, scenarioReference } from "./reference.js";
@@ -68,7 +68,7 @@ export function savePack(out: string, files: Files): void {
   }
 }
 
-async function textSource(value: unknown) {
+function textSource(value: unknown) {
   const known = ["id", "time", "policy", "placements", "presentation", "economy", "facts"];
   if (
     !record(value) ||
@@ -137,10 +137,10 @@ async function textSource(value: unknown) {
       throw new WorldPackError("invalid-input", `economy.amounts.${entity}`, "expected an entity");
 
   const resources: Record<string, Uint8Array> = {};
-  async function add(path: string, id: string, data: unknown) {
+  function add(path: string, id: string, data: unknown) {
     const bytes = encodeResource(data);
     resources[path] = bytes;
-    return { id, version: 1, path, sha256: await ports.sha256(bytes) };
+    return { id, version: 1, path };
   }
 
   const actors = [];
@@ -160,7 +160,7 @@ async function textSource(value: unknown) {
     const archetype = { id: `${id}-kind`, version: 1 };
     const movable = (mobility.get(archetype.id) ?? "anchored") !== "anchored";
     archetypes.push(
-      await add(`archetypes/${index}.json`, archetype.id, {
+      add(`archetypes/${index}.json`, archetype.id, {
         ...archetype,
         traits: [],
         components: {
@@ -186,7 +186,7 @@ async function textSource(value: unknown) {
       }),
     );
     actors.push(
-      await add(`actors/${index}.json`, id, {
+      add(`actors/${index}.json`, id, {
         id,
         archetype,
         traits: [],
@@ -198,7 +198,7 @@ async function textSource(value: unknown) {
   }
   for (const [index, { id }] of policy.spaces.entries()) {
     spaces.push(
-      await add(`spaces/${index}.json`, id, {
+      add(`spaces/${index}.json`, id, {
         id,
         version: 1,
         regions: [],
@@ -221,7 +221,7 @@ async function textSource(value: unknown) {
     );
   }
   const policies = [
-    await add("policies/clock.json", "text.clock", {
+    add("policies/clock.json", "text.clock", {
       type: "clockgrove.clock-policy",
       time,
       epoch: 0n,
@@ -230,7 +230,7 @@ async function textSource(value: unknown) {
       decisionIntervalMs: BRIEF_DECISION_INTERVAL_MS,
     }),
     // Match the baseline needs rates and weights of generated worlds.
-    await add("policies/behavior.json", "text.behavior", {
+    add("policies/behavior.json", "text.behavior", {
       type: BEHAVIOR_POLICY_TYPE,
       policy: {
         schemaVersion: 1,
@@ -245,7 +245,7 @@ async function textSource(value: unknown) {
         ...(economy.trading !== undefined && { trading: economy.trading }),
       },
     }),
-    await add("policies/visitors.json", "text.visitors", visitor),
+    add("policies/visitors.json", "text.visitors", visitor),
   ];
   const manifest = {
     id,
@@ -277,7 +277,6 @@ async function textSource(value: unknown) {
         draws: 0,
       },
     ],
-    expectedSeedProjectionHash: "0".repeat(64),
   };
   return {
     source: { manifest, resources, dependencyArtifacts: [] },
@@ -304,10 +303,7 @@ export const fromText = (check: CommandSpec["run"]): CommandSpec => ({
         process.exit(128 + constants.signals[signal]);
       };
       try {
-        const { source, presentation } = await textSource(decodeResource(bytes, "--brief"));
-        const preview = await previewSeedProjection(source, ports);
-        if (!preview.ok) return failed(preview.error);
-        source.manifest.expectedSeedProjectionHash = preview.value.actual;
+        const { source, presentation } = textSource(decodeResource(bytes, "--brief"));
         const built = await buildWorldPack(source, packPorts);
         if (!built.ok) return failed(built.error);
         const { id, version } = source.manifest;
@@ -329,7 +325,10 @@ export const fromText = (check: CommandSpec["run"]): CommandSpec => ({
             },
           ],
         };
-        const run = await runScenario({ source, artifact: built.value.artifact, scenario }, ports);
+        const run = await runScenario(
+          { source: built.value.source, artifact: built.value.artifact, scenario },
+          ports,
+        );
         if (!run.ok) return failed(run.error);
         if (run.value.bundle.assertions.some((assertion) => assertion.passed !== true))
           return failed({
@@ -338,7 +337,7 @@ export const fromText = (check: CommandSpec["run"]): CommandSpec => ({
             message: "the opening clock did not start at the pack epoch",
           });
         const files = {
-          "manifest.json": encodeResource(source.manifest),
+          "manifest.json": authorManifest(source.manifest),
           "presentation.json": encodeResource(presentation),
           "scenarios/opening.json": encodeResource(scenario),
           "goldens/opening.json": referenceBytes(scenarioReference(run.value.bytes)),
