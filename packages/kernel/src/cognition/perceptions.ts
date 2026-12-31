@@ -53,6 +53,7 @@ import {
   agreedTransfers,
   audibleDeed,
   type DoneDeed,
+  deedIdOf,
   deedsOfEvent,
   installedDeedPolicy,
   type ObservedDeed,
@@ -913,19 +914,27 @@ function ordinaryObservations(
       before !== undefined && reason.observerId !== actorId && reason.observerId !== targetId;
     const deeds = done.flatMap((deed) => {
       if (partial && !deedIsIn([before, state], deed, spaceId)) return [];
-      return (
-        observeDeed(
-          deed,
-          state.worldId,
-          spaceId,
-          decodePerceptionRecorded(draft.payload),
-          policy.deeds ?? DEFAULT_DEED_POLICY,
-          recognised
-            ? recognised.get(reason.observerId) === "full"
-            : !partial || idWithin(state.entities, deed.doerId, spaceId) !== null,
-          recognised?.get(reason.observerId) === "reduced",
-        ) ?? []
+      const observed = observeDeed(
+        deed,
+        state.worldId,
+        spaceId,
+        decodePerceptionRecorded(draft.payload),
+        policy.deeds ?? DEFAULT_DEED_POLICY,
+        recognised
+          ? recognised.get(reason.observerId) === "full"
+          : !partial || idWithin(state.entities, deed.doerId, spaceId) !== null,
+        recognised?.get(reason.observerId) === "reduced",
       );
+      if (!observed) return [];
+      if (!deed.housemates || !observed.deed.ownerId) return [observed];
+      return [
+        observed,
+        ...deed.housemates.map((ownerId) => ({
+          ...observed,
+          deedId: deedIdOf(state.worldId, source.eventId, ownerId),
+          deed: { ...observed.deed, ownerId },
+        })),
+      ];
     });
     if (
       "kernelEvent" in source &&

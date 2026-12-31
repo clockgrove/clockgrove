@@ -4,6 +4,7 @@
 import "../src/world-commands.js";
 import type { EventId, ObjectId, SpaceId } from "@clockgrove/contracts";
 import type { VisitorIdentity, WorldEntity, WorldState } from "@clockgrove/domain";
+import { recordLimitUse, shopAllowance } from "@clockgrove/domain";
 import {
   decideVisitorSense,
   holdingView,
@@ -19,8 +20,10 @@ import {
 import { expect, it } from "vitest";
 import { decodeWorldLook } from "../../../packages/client/src/index.js";
 import { mover, spatialFixture } from "../../../packages/kernel/test/spatial.scenario.js";
+import { shopsGuestFamily } from "../src/guest-tools/families/shops.js";
 import { livingLook } from "../src/visitor-look.js";
 import { carryingLookFamily } from "../src/visitor-looks/families/carrying.js";
+import { shopsLookFamily } from "../src/visitor-looks/families/shops.js";
 import type { Look } from "../src/visitor-looks/family.js";
 
 const person = (personaId: string) =>
@@ -200,4 +203,51 @@ it("counts by touch without revealing the colour of a pile", async () => {
   expect((await look({ ...policy, bodySenses: ["hearing"] }, found)).entities[0]?.description).toBe(
     "You cannot see it.",
   );
+});
+
+it("keeps an exhausted quote visible without disclosing the buyer to another visitor", async () => {
+  const shops = {
+    schemaVersion: 1,
+    money: "coin",
+    listings: [
+      {
+        actorId: "cooper",
+        stockId: "stock",
+        unitPrice: 6,
+        limit: { units: 1, durationMs: 60000, group: "barrels" },
+      },
+    ],
+  } as const;
+  const policy = { ...map([thing("cooper"), thing("stock")]), shops };
+  let state = await join(policy, { stock: { resource: { kind: "barrel", quantity: 3 } } });
+  const buyer = { personaId: ada.personaId };
+  const { charge } = shopAllowance(state, shops, buyer, { stockId: "stock" })!;
+  state = recordLimitUse(state, buyer, charge, 1);
+  const people = visitorsOf(state);
+  async function look(visitor: VisitorIdentity) {
+    const observer = {
+      spaceId: zone,
+      personaId: visitor.personaId,
+      senses: sensesOf(people, visitor),
+    };
+    const shown = await shopsLookFamily.looks![0]!.show({
+      state,
+      visitor,
+      resources: {},
+      view: { spaceId: zone },
+      sight: { policy, observer, possessions: people.held() },
+    } as unknown as Look);
+    const quotes = shopsGuestFamily.look!.fields!.quotes!.value({ ...shown });
+    expect(shown).toEqual({ quotes });
+    return quotes;
+  }
+  const quote = {
+    stockId: "stock",
+    money: "coin",
+    unitPrice: 6,
+    renewsAt: "60000",
+    speakers: [{ id: "cooper", reason: "That is my posted price." }],
+  };
+  expect(await look(ada)).toEqual([{ ...quote, remaining: 0 }]);
+  expect(await look(ben)).toEqual([{ ...quote, remaining: 1 }]);
 });

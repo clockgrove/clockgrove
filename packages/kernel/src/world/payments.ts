@@ -5,6 +5,7 @@ import {
   characterHolder,
   ownerOf,
   sameOwner,
+  shopAllowance,
   type WorldBehaviorPolicy,
   type WorldEvent,
   type WorldState,
@@ -151,10 +152,19 @@ function payment(
   }
   const kind = find(p.stockId)?.resource?.kind;
   if (!kind || kind === shops.money) return "payload.stockId";
+  const allowance = shopAllowance(
+    state,
+    shops,
+    { actorId },
+    stall ? { stall } : { stockId: p.stockId },
+  );
+  if (allowance && p.quantity > allowance.remaining)
+    return `payload.quantity.limit.renewsAt.${allowance.renewsAt}`;
   const goods = leg(p.stockId, p.receiveId, kind, p.quantity, payeeId, actorId, p.stockId);
   return goods
     ? {
         ...paid,
+        ...(allowance && { charge: allowance.charge }),
         purpose: "sale",
         goods,
         unitPrice: p.unitPrice,

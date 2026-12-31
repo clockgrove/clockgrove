@@ -2,6 +2,7 @@ import { ContractDecodeError, type SpaceId } from "@clockgrove/contracts";
 import {
   applyWorldCommonsFact,
   type CommonsFact,
+  recipeAllowance,
   spaceOccupied,
   visitorKey,
 } from "@clockgrove/domain";
@@ -86,12 +87,14 @@ const COMMONS_STANDINGS: readonly unknown[] = ["stays", "clears"];
 function commonsFact(record: unknown): CommonsFact | undefined {
   if (!isRecord(record)) return undefined;
   const fields = fieldsOf(COMMONS_FACT_FIELDS, record.action);
+  const timed = record.action === "make" && "renewsAt" in record;
   const tends = record.action === "build" && "tends" in record;
   if (
     fields &&
     typeof record.personaId === "string" &&
     Object.keys(record).length ===
-      fields.length + 2 + ("term" in record ? 1 : 0) + (tends ? 1 : 0) &&
+      fields.length + 2 + ("term" in record ? 1 : 0) + (tends ? 1 : 0) + (timed ? 1 : 0) &&
+    (!timed || typeof record.renewsAt === "string") &&
     termed(record) &&
     (!tends || record.tends === true) &&
     fields.every((field) =>
@@ -135,6 +138,7 @@ export const commonsFamily: VisitorFamily<"commons"> = {
       personaId,
       roles,
       spaceId,
+      world: state,
       now: state.simulationTime,
       visitors: state.visitors ?? [],
       ...(state.games && { games: state.games }),
@@ -274,9 +278,16 @@ export const commonsFamily: VisitorFamily<"commons"> = {
           "the place",
         ),
       ]),
-      ...rules.recipes.flatMap(({ id, name }) =>
-        open({ kind: "make", recipeId: id }, `make ${name} from the world's materials`),
-      ),
+      ...rules.recipes.flatMap((recipe) => {
+        const allowance = recipeAllowance(recipe, state, personaId);
+        const detail = allowance
+          ? ` (${allowance.remaining} left, renews at simulation time ${allowance.renewsAt} ms)`
+          : "";
+        return open(
+          { kind: "make", recipeId: recipe.id },
+          `make ${recipe.name} from the world's materials${detail}`,
+        );
+      }),
       ...(state.commons?.objects ?? []).flatMap(({ objectId, name }) =>
         composed(
           { kind: "name", objectId, ...NAME },
@@ -322,6 +333,7 @@ export const commonsFamily: VisitorFamily<"commons"> = {
         personaId,
         roles,
         spaceId,
+        world: state,
         now: state.simulationTime,
         visitors:
           commons.kind === "propose" && act.locked.visitorRoles

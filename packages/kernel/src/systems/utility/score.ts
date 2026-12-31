@@ -17,11 +17,14 @@ import {
   meetsActivityCondition,
   movementCompletionTime,
   type NamedRandomState,
+  orderCarriedBy,
+  pendingTaskOf,
   positionAt,
   type RoutineCandidate,
   sameCoordinates,
   shelterMatches,
   shelterReflexThreshold,
+  timeOfDayAt,
   type WorldBehaviorPolicy,
   type WorldEntity,
   type WorldState,
@@ -36,6 +39,7 @@ import { beliefActCandidates } from "./belief-acts.js";
 import type { ShopView } from "./buying.js";
 import { reliefDemand } from "./demand.js";
 import { utilityPolicyVersion } from "./registry.js";
+import { workSites } from "./sites.js";
 import { type WorkOption, workOptions, workRest } from "./work.js";
 
 /**
@@ -156,6 +160,7 @@ export interface UtilityScoring {
   readonly target: WorldEntity | undefined;
   /** The selected work, when the actor's choice is work. */
   readonly work?: WorkOption;
+  readonly workSites?: WorldEntity["workSites"];
 }
 
 /**
@@ -564,6 +569,20 @@ function scoreTicket(
     );
   const resident = workResident(policy, actor.objectId);
   const work = resident && utility.work;
+  const sites =
+    resident && shopView?.map
+      ? workSites(
+          state,
+          actor,
+          policy,
+          resident,
+          time,
+          perceivedTarget,
+          cognition,
+          shopView.map,
+          learned?.whereabouts,
+        )
+      : undefined;
   const buys = resident && hasBuyingWork(policy, resident);
   const dry = wetness < shelterReflexThreshold(environment);
   // A comfortable resident has no need to seek; an uncomfortable one looks only at what it knows.
@@ -1047,8 +1066,15 @@ function scoreTicket(
         meter.relief === "food" &&
         meter.value >= Math.min(meter.urgent ?? Infinity, meter.harm ?? Infinity),
     );
-    const scored = (
-      comfort === "comfortable" || !seeks
+    // Keep scoring needs even if a round step must retry indefinitely.
+    const onRound = state.residentRounds?.some(
+      (c) =>
+        c.actorId === actor.objectId &&
+        (c.steppedAt === time || ((c.index !== 0 || c.rejoining) && c.nextAt !== null)),
+    );
+    const committed = pendingTaskOf(state, actor.objectId) || orderCarriedBy(state, actor.objectId);
+    const options =
+      !onRound && !(committed && actor.errand) && (comfort === "comfortable" || !seeks)
         ? workOptions(
             state,
             actor,
@@ -1059,9 +1085,13 @@ function scoreTicket(
             perceivedTarget,
             hungry,
             shopView,
+            sites?.known ?? new Map(),
           )
-        : []
-    ).map((option) => {
+        : [];
+    const available = committed
+      ? options.filter((option) => !option.destination && !option.errand)
+      : options;
+    const scored = available.map((option) => {
       const { action, target } = option;
       const plan = option.inPlace || target === undefined ? undefined : walkTo(action, target);
       const travelMs = plan === undefined ? 0n : movementCompletionTime(plan.segment) - time;
@@ -1083,7 +1113,7 @@ function scoreTicket(
     if (best !== undefined) {
       selected = best.candidate;
       chosenWork = best.option;
-      if (chosenWork.command.type === "shop.pay" && chosenWork.target) {
+      if (chosenWork.command?.type === "shop.pay" && chosenWork.target) {
         const id = chosenWork.target.objectId;
         perceptionRefs.set(id, `perceived:${id}@${time}`);
       }
@@ -1097,7 +1127,9 @@ function scoreTicket(
           ? seeking < 1n
             ? work.turnMs
             : seeking
-          : workRest(policy, work, time);
+          : onRound || committed
+            ? work.turnMs
+            : workRest(policy, work, time);
       if (nextDecisionDelay === undefined || rest < nextDecisionDelay) nextDecisionDelay = rest;
     }
   }
@@ -1168,6 +1200,22 @@ function scoreTicket(
       used.set(evidence.ref, "memory");
     }
   }
+  if (work && resident?.restObjectId && work.hours && policy.environment?.dayLengthMs) {
+    const now = timeOfDayAt(policy, time);
+    const { startMs, endMs } = work.hours;
+    const until =
+      now < startMs
+        ? startMs - now
+        : now < endMs
+          ? endMs - now
+          : policy.environment.dayLengthMs - now + startMs;
+    if (
+      chosenWork?.action.kind === "rest" ||
+      nextDecisionDelay === undefined ||
+      until < nextDecisionDelay
+    )
+      nextDecisionDelay = until;
+  }
   if (selected === undefined) throw new RangeError("routine has no eligible invariant-safe action");
   const refs = (kind: "belief" | "memory") =>
     Object.freeze(
@@ -1202,6 +1250,7 @@ function scoreTicket(
       ? {}
       : { randomState: updatedRandom }),
     ...(nextDecisionDelay === undefined ? {} : { nextDecisionDelay }),
+    ...(sites?.update && { workSites: sites.update }),
     ...(chosenWork === undefined ? {} : { work: chosenWork }),
     target:
       targetId === undefined ? undefined : byTarget.get(`${selected.action.kind}:${targetId}`),

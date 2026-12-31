@@ -266,7 +266,24 @@ function readRecipe(raw: unknown, at: string, ids: Set<string>, materials: Known
   type Recipe = CommonsPolicy["recipes"][number];
   return readTogether<Recipe>((attempt, report) => {
     const needed = ["id", "name", "description", "inputs"];
-    const recipe = exact(raw, needed, [], at, "INVALID_POLICY", report);
+    const recipe = exact(raw, needed, ["limit"], at, "INVALID_POLICY", report);
+    const limit =
+      "limit" in recipe &&
+      attempt(() => {
+        const path = `${at}.limit`;
+        const value = exact(
+          recipe.limit,
+          ["units", "durationMs"],
+          [],
+          path,
+          "INVALID_POLICY",
+          report,
+        );
+        return {
+          units: positive(value.units, `${path}.units`),
+          durationMs: positive(value.durationMs, `${path}.durationMs`),
+        };
+      });
     const used = new Set<string>();
     const readInput = (item: unknown, j: number) =>
       readTogether<Recipe["inputs"][number]>((attempt, report) => {
@@ -282,6 +299,7 @@ function readRecipe(raw: unknown, at: string, ids: Set<string>, materials: Known
         return { material, quantity: attempt(() => positive(input.quantity, `${loc}.quantity`)) };
       });
     return {
+      ...(limit && { limit }),
       id: attempt(() => unique(recipe.id, `${at}.id`, ids)),
       name: attempt(() => words(recipe.name, `${at}.name`)),
       description: attempt(() => words(recipe.description, `${at}.description`)),
