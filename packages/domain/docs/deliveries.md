@@ -2,7 +2,9 @@
 
 A place keeps its open offers and accepted deliveries in `WorldState.deliveries`, sorted by id.
 The list is absent when empty. It shares the order count limit because the clock scans both
-lists and can spend one event per due record. The journal retains the outcomes.
+lists and can spend one event per due record. Each proposer may have up to eight
+unanswered offers in a place across both roles, matching the per-player order limit.
+Accepted deliveries count only toward the shared limit. The journal retains the outcomes.
 
 - Either party may offer. The other may accept or decline, and the proposer may withdraw.
   An offer lapses at the deadline without an obligation. Only the creditor may release an

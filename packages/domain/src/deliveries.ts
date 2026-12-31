@@ -6,7 +6,7 @@ import { DomainValidationError } from "./actor-process.js";
 import { isCharacter } from "./characters.js";
 import { materialQuantitySchema, resourceKindSchema } from "./components/catalog/index.js";
 import { findEntity } from "./entity-list.js";
-import { MAX_ORDERS } from "./orders.js";
+import { MAX_ORDERS, MAX_PLAYER_ORDERS } from "./orders.js";
 import { sameHolder } from "./people.js";
 import { MAX_SIM_TIME } from "./state-checks.js";
 import { applyTradeMoves, type TradeMoves, tradeMovesSchema } from "./trades.js";
@@ -112,12 +112,15 @@ export function offerDelivery(
   by: Holder,
   at: SimTimeMs,
 ): readonly Delivery[] | undefined {
-  if (
-    list.length >= MAX_ORDERS ||
-    !terms.safeParse(proposal).success ||
-    list.some((d) => d.deliveryId === proposal.deliveryId)
-  )
-    return;
+  if (list.length >= MAX_ORDERS || !terms.safeParse(proposal).success) return;
+  let pending = 0;
+  for (const d of list) {
+    if (d.deliveryId === proposal.deliveryId) return;
+    if (d.acceptedAt === undefined && sameHolder(by, d[d.offeredBy])) {
+      pending++;
+      if (pending >= MAX_PLAYER_ORDERS) return;
+    }
+  }
   const offeredBy = sameHolder(by, proposal.debtor) ? "debtor" : "creditor";
   if (!sameHolder(by, proposal[offeredBy])) return;
   const d: Delivery = {
