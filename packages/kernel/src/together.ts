@@ -14,8 +14,6 @@ import {
 /** What one person can ask another to do with them. */
 export type HelpKind = "lift" | "leg-up" | "hold" | "steady";
 
-export const HELP_KINDS: readonly HelpKind[] = ["lift", "leg-up", "hold", "steady"];
-
 type Exit = CarryingMap["spaces"][number]["exits"][number];
 
 /** What others are doing for the person who takes a way. */

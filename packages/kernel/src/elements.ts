@@ -101,18 +101,6 @@ interface ElementPolicy {
   readonly fire?: true | undefined;
 }
 
-/** Private turn games expose only materials their own sort classifies. */
-export function turnElementRules(
-  policy: ElementPolicy,
-  bodies: ReadonlySet<string>,
-  fireproof: Iterable<string> = [],
-) {
-  const classes = new Map(
-    policy.elementClasses?.map(({ material, class: kind }) => [material, kind] as const),
-  );
-  return compileElements(policy, bodies, fireproof, (id) => classes.get(id));
-}
-
 /**
  * The pack's element rules, or undefined when no thing has a known material, a capacity,
  * a water-sensitive light or a state. An unknown material is left alone.
@@ -432,15 +420,6 @@ function breakApart(
     const { holds: _, amount: __, ...state } = draft[whole] ?? {};
     if (draft[piece]) draft[piece] = { ...rules.start.things[piece]!, ...state };
   }
-}
-
-/** The elements after things broke once the turn's own step was taken, as in a fire's collapse. */
-export function breakElements(rules: ElementRules, before: Elements, world: ElementWorld) {
-  const draft: Draft = { ...before.things };
-  const spilled = [...before.spilled];
-  const changes: ElementChange[] = [];
-  breakApart(rules, draft, spilled, changes, world);
-  return { elements: { things: draft, spilled }, changes };
 }
 
 function touching(a: Where, b: Where, aId: string, bId: string) {

@@ -14,7 +14,6 @@ import {
 import type { CarryingFact, CarryingMap } from "./loads.js";
 import type { VisitorMap } from "./map.js";
 import { otherBuild } from "./player-profile.js";
-import type { MobilityState } from "./possessions.js";
 import { spanCapacity } from "./spans.js";
 
 /**
@@ -99,19 +98,6 @@ export function opener(fastening: Fastening, attempt: OpeningTry): Opener | unde
   if (fastening.keyId === undefined && fastening.word === undefined && attempt.inside)
     return "hand";
   return undefined;
-}
-
-/** The fastening a cave's key guard is: a lock sealed to its key, that nothing breaks. */
-export function sealedLock(id: string, keyId: string): Fastening {
-  return {
-    id,
-    kind: "lock",
-    on: { entityId: id },
-    keyId,
-    withstands: Number.MAX_SAFE_INTEGER,
-    fastened: true,
-    sealed: true,
-  };
 }
 
 function factOf(facts: readonly CarryingFact[] | undefined, subject: string, fact: string) {
@@ -268,51 +254,6 @@ export function refusalWords(input: {
   return said.join(" ");
 }
 
-/**
- * The first exit from `listener` toward `source` on a shortest route, and the distance, when the
- * forcing at `source` reaches them; undefined when it is too far away.
- */
-export function forcingHeard(
-  spaces: Spaces,
-  source: string,
-  listener: string,
-): { readonly distance: number; readonly exit?: string } | undefined {
-  if (source === listener) return { distance: 0 };
-  // Breadth first from the listener, remembering the first exit taken.
-  const first = new Map<string, { exit: string; distance: number }>();
-  let frontier = [listener];
-  const seen = new Set([listener]);
-  for (let distance = 1; distance <= FORCING_RANGE; distance++) {
-    const next: string[] = [];
-    for (const at of frontier) {
-      for (const exit of spaces.find((space) => space.id === at)?.exits ?? []) {
-        if (seen.has(exit.to)) continue;
-        seen.add(exit.to);
-        const via = at === listener ? exit.name : first.get(at)!.exit;
-        first.set(exit.to, { exit: via, distance });
-        next.push(exit.to);
-      }
-    }
-    const found = first.get(source);
-    if (found) return found;
-    frontier = next;
-  }
-  return undefined;
-}
-
-/** What a listener hears of a forcing `heard` away: louder close, fainter one room further. */
-export function forcingWords(heard: { readonly distance: number; readonly exit?: string }) {
-  if (heard.distance === 0) return "Something crashes open right here.";
-  const way = heard.exit === undefined ? "" : ` from the way ${heard.exit}`;
-  return heard.distance === 1 ? `A crash comes${way}.` : `A distant crash comes${way}.`;
-}
-
-/** A character's memory of a forcing it heard from elsewhere. */
-export function forcingMemory(heard: { readonly distance: number; readonly exit?: string }) {
-  const way = heard.exit === undefined ? "" : ` from the way ${heard.exit}`;
-  return `I heard a ${heard.distance > 1 ? "distant " : ""}crash${way}.`;
-}
-
 export interface FasteningState {
   readonly latches?: Readonly<Record<string, FasteningCondition>> | undefined;
   readonly braces?: readonly Brace[];
@@ -364,15 +305,6 @@ export function spokenFastenings(
     ids.push(item.id);
   }
   return ids.length ? ({ type: "fastenings.opened", payload: { ids } } as const) : undefined;
-}
-
-/** The braces whose things still lie loose where they were set. */
-export function activeBraces(turn: MobilityState & FasteningState): Brace[] {
-  return (turn.braces ?? []).filter((brace) => {
-    if (turn.possessions.some(({ objectId }) => objectId === brace.objectId)) return false;
-    const entity = turn.state.entities.find(({ objectId }) => objectId === brace.objectId);
-    return entity?.spaceId === brace.spaceId && entity.containment?.containerId === undefined;
-  });
 }
 
 export interface FasteningHold {

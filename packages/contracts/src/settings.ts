@@ -85,13 +85,6 @@ export function decodeSettingsRequest(value: unknown): SettingsReadRequest {
 
 export type MediaPresentation = Pick<SettingsReadRequest, "presents" | "forms">;
 
-export function decodeGameMediaSettingsRequest(value: unknown): MediaPresentation {
-  const v = record(value, "settings");
-  exactKeys(v, ["version"], ["presents", "forms"], "settings");
-  literalVersion(v.version, 1, "settings.version");
-  return presentation(v);
-}
-
 function presentation(v: Record<string, unknown>): MediaPresentation {
   return {
     ...("presents" in v
