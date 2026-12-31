@@ -605,7 +605,7 @@ export async function runLocalWorld(
         keys,
       };
       const { openPrivateGames } = await import("./private-games.js");
-      const { privateGameMedia } = await import("../src/private-game-media.js");
+      const { cappedPlayerMedia } = await import("../src/player-media-intake.js");
       // A standalone private game has no living play tools for the local player.
       const visitors = settings.definition.policy;
       memberPlay =
@@ -646,7 +646,7 @@ export async function runLocalWorld(
         worldId: scope.worldId,
         ...(files &&
           check && {
-            playerMedia: privateGameMedia(
+            playerMedia: cappedPlayerMedia(
               {},
               {
                 asset,

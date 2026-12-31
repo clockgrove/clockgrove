@@ -51,14 +51,12 @@ import {
 import {
   type ActorMuteRequest,
   type AuthoringWorkflowRequest,
-  type BringingCap,
   type BrowserScope,
   type ContextInspectRequest,
   type ConversationSessionParticipant,
   capBringing,
   type DocumentChangeRequest,
   type DocumentReadRequest,
-  decodeBringingCap,
   decodeBrowserScope,
   decodeOpaqueId,
   decodeQueueEnvelope,
@@ -296,6 +294,7 @@ import {
   PostgreSqlMediaUploads,
 } from "./player-media.js";
 import {
+  bringingCap,
   type PlayerMediaEnvironment,
   playerBucket,
   playerMediaAccess,
@@ -2888,16 +2887,6 @@ export interface RuntimeEnvironment extends RequestAdmissionEnvironment {
 function safetyRules(setting: string | undefined): readonly SafetyRuleName[] | "invalid" {
   try {
     return parseSafetyRules(setting);
-  } catch {
-    return "invalid";
-  }
-}
-
-/** The world's `BRING_MEDIA` cap: unset reads as no cap, and an unreadable one as `invalid`. */
-function bringingCap(setting: string | undefined): BringingCap | "invalid" | undefined {
-  if (setting === undefined || setting === "") return undefined;
-  try {
-    return decodeBringingCap(JSON.parse(setting), "BRING_MEDIA");
   } catch {
     return "invalid";
   }

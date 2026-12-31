@@ -140,6 +140,19 @@ export function openGuestPasses(
   access: <T>(run: (time: number) => T) => T,
   canIssue: (time: number, id: string, viewer: string) => boolean,
 ) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS guest_passes (
+      viewer TEXT PRIMARY KEY, digest TEXT NOT NULL UNIQUE, subject TEXT NOT NULL,
+      game_id TEXT REFERENCES games(id) ON DELETE CASCADE,
+      token TEXT NOT NULL, token_expires_at INTEGER NOT NULL, expires_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS guest_passes_game ON guest_passes(game_id);
+    CREATE INDEX IF NOT EXISTS guest_passes_expiry ON guest_passes(expires_at);
+    CREATE TABLE IF NOT EXISTS ended_tokens (
+      digest TEXT PRIMARY KEY, expires_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS ended_tokens_expiry ON ended_tokens(expires_at);
+  `);
   const ended = (digest: string) =>
     db.query("SELECT 1 FROM ended_tokens WHERE digest = ?", digest)[0];
   const passOf = (digest: string) =>

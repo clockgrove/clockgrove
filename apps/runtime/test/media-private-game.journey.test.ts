@@ -30,7 +30,7 @@ import {
 } from "../local/world-pack.js";
 import { installRuntimeClock, offsetClock } from "../src/clock.js";
 import { PrivateGameHost, privateGameDefinitionKey } from "../src/hosted-private-games.js";
-import { privateGameMedia } from "../src/private-game-media.js";
+import { cappedPlayerMedia } from "../src/player-media-intake.js";
 import { eventClient } from "./guest-shared-world.js";
 import { objectStorage } from "./object-storage.js";
 import { standInMedia } from "./player-media-stand-in.js";
@@ -355,7 +355,7 @@ it("brings, plays, gives and deletes a photo over /mcp and HTTP in a deployed wo
 function local(
   name: string,
   now: () => number,
-  settings: Parameters<typeof privateGameMedia>[0] = uploads.settings,
+  settings: Parameters<typeof cappedPlayerMedia>[0] = uploads.settings,
   pack = definition,
 ) {
   const origin = "https://local.example";
@@ -373,7 +373,7 @@ function local(
       keys: {},
       directory: folder,
       now,
-      playerMedia: privateGameMedia(
+      playerMedia: cappedPlayerMedia(
         {
           ...settings,
           ...(cap && { BRING_MEDIA: JSON.stringify(cap) }),

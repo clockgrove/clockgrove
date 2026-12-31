@@ -1,10 +1,8 @@
 import type { RuntimeAuthorizationContext } from "@clockgrove/application";
 import {
-  type BringingCap,
   type BringingPolicy,
   CLIENT_PRESENTS,
   capBringing,
-  decodeBringingCap,
   exactKeys,
   literal,
   literalVersion,
@@ -18,6 +16,7 @@ import { sha256Hex } from "@clockgrove/persistence";
 import { type GameEvent, type GameRows, ownJournal } from "@clockgrove/simulator";
 import {
   answerMedia,
+  type CappedPlayerMedia,
   checkPlayerMedia,
   decodeMediaRequest,
   findersNotice,
@@ -32,7 +31,6 @@ import {
   type Openable,
   ownMedia,
   type PlayerMediaAccess,
-  type PlayerMediaEnvironment,
   refusedUpload,
   type SentFile,
 } from "./player-media-intake.js";
@@ -41,31 +39,6 @@ import { everBrought, gameSender } from "./private-game-media-store.js";
 import type { GameStore } from "./private-game-store.js";
 import type { RuntimeScope } from "./types.js";
 import { worldMediaStore } from "./world-media-store.js";
-
-export interface GameMediaSettings extends PlayerMediaEnvironment {
-  readonly BRING_MEDIA?: string;
-}
-
-/** The world's uploads as its private games use it, with the deployment's cap on what may be brought. */
-export interface PrivateGameMedia extends PlayerMediaAccess {
-  readonly cap: BringingCap | undefined;
-}
-
-export function privateGameMedia(
-  env: GameMediaSettings,
-  access: PlayerMediaAccess | undefined,
-): PrivateGameMedia | undefined {
-  if (!access) return undefined;
-  let cap: BringingCap | undefined;
-  if (env.BRING_MEDIA)
-    try {
-      cap = decodeBringingCap(JSON.parse(env.BRING_MEDIA), "BRING_MEDIA");
-    } catch {
-      // An unreadable cap lets nothing in, as in the shared world.
-      cap = { level: "off" };
-    }
-  return { ...access, cap };
-}
 
 const MEDIA_PATH = /^\/v1\/private-games\/([a-f0-9-]{36})\/media\/([a-z-]+)$/u;
 
@@ -98,7 +71,7 @@ export async function openGameMedia(
     bringing,
     fresh,
   }: {
-    readonly uploads: PrivateGameMedia | undefined;
+    readonly uploads: CappedPlayerMedia | undefined;
     readonly store: GameStore;
     readonly world: MediaWorld;
     readonly allowed: readonly MediaKind[];
@@ -195,7 +168,7 @@ export async function answerGameMedia(
     policy,
     withdraw,
   }: {
-    readonly uploads: PrivateGameMedia;
+    readonly uploads: CappedPlayerMedia;
     readonly store: GameStore;
     readonly scope: RuntimeScope;
     /** The pack's bringing rules; undefined where the game's own rules take nothing. */

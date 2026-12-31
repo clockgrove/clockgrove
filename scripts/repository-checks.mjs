@@ -189,8 +189,9 @@ const tasks = {
     [
       schema,
       "db/retention.json",
-      "apps/runtime/src/private-game-store.ts",
       "apps/runtime/src/guest-actions.ts",
+      "apps/runtime/src/living-guests.ts",
+      "apps/runtime/src/private-game-store.ts",
     ],
   ],
   scene: [
