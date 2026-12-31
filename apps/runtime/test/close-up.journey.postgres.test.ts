@@ -62,7 +62,13 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
       const first = place === "Harbour market";
       const look = {
         ...ink,
-        places: { [place]: ink.places["Lighthouse hall"] },
+        places: {
+          [place]: ink.places["Lighthouse hall"],
+          ...(place === "Village" && {
+            Meadow: { ...ink.places["Chart gallery"], at: [60, 300] },
+            "Oil store": ink.places["Oil store"],
+          }),
+        },
         facts: ["sky", "condition", "light"],
         ...(first && { backdropLettering: { "place.daylight": ["Harbour Stores"] } }),
         spots: Object.fromEntries(
@@ -93,7 +99,13 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
           name: place,
           description: place,
           entities: crew ? [] : subjects,
-          exits: [],
+          exits:
+            place === "Village"
+              ? [
+                  { name: "east", destination: "Oil store", to: "store" },
+                  { name: "west", destination: "Meadow", to: "meadow" },
+                ]
+              : [],
         },
         people: crew ? subjects.map(({ id, name }) => ({ id, name, kind: "inhabitant" })) : [],
         visibleFacts: [
@@ -110,6 +122,7 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
           pieces: [
             { kind: "place", words: place, states: crew ? ["Dim", weather] : [weather] },
             ...(first ? [{ kind: "way", words: "Harbour Stores" }] : []),
+            ...(place === "Village" ? [{ kind: "way", words: "Meadow" }] : []),
             ...selected.map((i) => ({
               kind: crew ? "person" : "thing",
               words: name(i),
@@ -220,6 +233,8 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
         ).toEqual(expected.map(id));
       }
       if (place !== "Village") continue;
+      expect(detail.text).toContain("Meadow");
+      expect(detail.text).not.toContain("Oil store");
       permitted = false;
       expect((await ask("two")).some((b) => b.type === "image")).toBe(false);
       permitted = true;
@@ -236,6 +251,37 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
         expect.stringContaining(name(17)),
         "image",
       ]);
+
+      // Without artwork the plain map still paints the subset that fits.
+      media.settings = { paid };
+      // The focused plot, first 111 handles and Meadow fill the 4096-byte form.
+      const plots = Array.from({ length: 114 }, (_, i) => ({
+        id: "plot" + String(i).padStart(3, "0"),
+        name: name(i),
+        description: noun,
+      }));
+      const included = [...Array.from({ length: 111 }, (_, i) => i), 113];
+      reading = form(included);
+      const plain = await ask("four", ["plot113"], {
+        ...answer,
+        visibleFacts: [
+          fact("here", "sky", weather),
+          fact("plot000", "condition", state),
+          fact("plot009", "condition", "Hidden from the detail"),
+        ],
+        look: {
+          ...answer.look,
+          entities: plots,
+          exits: answer.look.exits.slice(1),
+        },
+      });
+      expect(plain[3]?.type).toBe("image");
+      expect(plain[2]).toEqual(
+        expect.objectContaining({ text: expect.stringContaining("Meadow") }),
+      );
+      expect(inputs.filter((input) => input.making).at(-1)?.answer.look.entities).toEqual(
+        included.map((i) => plots[i]),
+      );
     }
   });
 });
