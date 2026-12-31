@@ -39,7 +39,7 @@ export const environment = Object.fromEntries(
 );
 
 /** Gives the calling test file its repository, of these paths of this checkout. */
-export function useRepository(entries = ["db", "scripts", "package.json"]) {
+export function useRepository(entries = ["db", "scripts", "tests/database", "package.json"]) {
   beforeAll(async () => {
     directory = await mkdtemp(path.join(tmpdir(), "named-upgrades-"));
     const root = path.join(directory, "main");
