@@ -9,6 +9,7 @@ import {
 } from "@clockgrove/contracts/client";
 import { choice, coded, fieldsAt, list, yes } from "./decode.js";
 import {
+  decodeAbilities,
   decodeHeardSound,
   decodePrivateGameLight,
   decodeTurnPerson,
@@ -269,6 +270,7 @@ const readAnswer = fields(
     ...scoreDetails,
     living: yes,
     visibleFacts: decodeVisibleFacts,
+    abilities: decodeAbilities,
     lightWords: string,
     /**
      * In a private game: how many times the visitor has changed place so far. Equal in two answers,

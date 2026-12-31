@@ -558,6 +558,22 @@ it("sends per-call trace parents and reports the response trace even for a primi
   }
 });
 
+it("decodes what a player's body can do in a turn and its look", () => {
+  const abilities = {
+    ...{ body: "porter", needs: ["food", "water"], mendedBy: "oil", hands: 2, strength: "great" },
+    ...{ reach: "long", senses: ["sight"], mends: ["wood"], tiredness: { limit: 9, restMs: 60 } },
+  };
+  const answer = {
+    ...{ gameId: "game", guestId: "guest", score: 0, turn: 1, outcome: "playing", living: true },
+    look: { ok: true, name: "Quay", description: "Wet.", exits: [], entities: [] },
+    ...{ light: "ambient", inventory: [], people: [], abilities },
+  };
+  expect(decodeTurnAnswer(answer).abilities).toEqual(abilities);
+  expect(() => decodeTurnAnswer({ ...answer, abilities: { ...abilities, needs: true } })).toThrow(
+    ContractDecodeError,
+  );
+});
+
 it("decodes a refusal code newer than the client, the light and a carried thing as its look entry", () => {
   const reason = "Whatever hums here keeps quiet in the light. Try the dark.";
   const look = { ok: true, name: "Cave", description: "Dark.", exits: [], entities: [] };

@@ -1,6 +1,11 @@
 // What a visitor's senses give in a private game and in the shared space alike. It imports neither
 // client, so both can build their decoders from it whichever of them loads first.
-import { ContractDecodeError, nonNegativeInteger, string } from "@clockgrove/contracts/client";
+import {
+  ContractDecodeError,
+  integer,
+  nonNegativeInteger,
+  string,
+} from "@clockgrove/contracts/client";
 import { choice, fieldsAt, list, yes } from "./decode.js";
 
 const fields = fieldsAt("privateGame");
@@ -48,3 +53,17 @@ export const decodeHeardSound = fields(
   { exit: string, distanceM: positiveInteger },
 );
 export type HeardSound = ReturnType<typeof decodeHeardSound>;
+
+/** What the player's own body can do, in a world whose players have bodies. */
+export const decodeAbilities = fieldsAt("abilities")(
+  { body: string, needs: list(string) },
+  {
+    mendedBy: string,
+    hands: integer,
+    strength: string,
+    reach: string,
+    senses: list(string),
+    mends: list(string),
+    tiredness: fieldsAt("tiredness")({ limit: integer, restMs: integer }),
+  },
+);

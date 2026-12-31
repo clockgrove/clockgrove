@@ -13,6 +13,7 @@ import {
 } from "@clockgrove/contracts/client";
 import { choice, type Decode, type Fields, fieldsAt, list, yes } from "./decode.js";
 import {
+  decodeAbilities,
   decodeHeardSound,
   decodeMixDistance,
   decodeTurnPerson,
@@ -132,17 +133,7 @@ const look = lenient(
     carried: list(
       lenient({ id: string, name: string, description: string }, { ...reading, lit: flag }),
     ),
-    abilities: lenient(
-      { body: string, needs: flag },
-      {
-        hands: integer,
-        strength: string,
-        reach: string,
-        senses: list(string),
-        mends: list(string),
-        tiredness: lenient({ limit: integer, restMs: integer }),
-      },
-    ),
+    abilities: decodeAbilities,
     loadGrams: integer,
     holding: lenient(
       {
