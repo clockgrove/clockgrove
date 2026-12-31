@@ -176,7 +176,22 @@ the original game lighting and reference labels. Look files and reader forms
 use `illuminated` for artificial light.
 
 A painting or comic panel must read back exactly the requested captions on
-each piece. A mismatch uses the drawing. The factory reports `overflow` and
+each piece. A mismatch uses the drawing.
+
+For an explicit painting that exceeds the limits below, keep the drawing of
+the whole place and paint a close-up. Keep the place and its conditions.
+Start with visible subjects the look identifies as yours or touched by your
+latest act. Then take the rest in order of straight-line distance to the
+nearest of those subjects. Use the player’s slot if none has a position.
+Use the look’s spots, then its row slots in look order. Unknown positions
+come last, with ties broken by handle. Try each addition against every
+limit, skipping any that do not fit. Fill spare room with ways out in look
+order. The same selection uses the ordinary painting key and checks.
+The whole drawing has its own “Picture description” block. A verified
+second image follows a “Close-up of part of the place” description naming
+the selection. On failure the reason accompanies the whole drawing.
+
+The factory reports `overflow` and
 draws the scene before any paid call if it needs over 15 piece references plus
 the layout, a name over 64 characters, over 8192 bytes of painter text or over
 4096 bytes for the compact reading.

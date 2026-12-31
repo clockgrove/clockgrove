@@ -44,6 +44,7 @@ declare module "../visitor-read.js" {
     visitorTurn?(
       scope: RuntimeScope,
       context: TrustedContext,
+      painting?: boolean,
     ): ReturnType<PostgreSqlCommandOwner["visitorTurn"]>;
   }
 }
@@ -129,7 +130,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
             if (clip !== undefined && (typeof clip !== "string" || !/^[0-9a-f]{64}$/u.test(clip)))
               throw new ContractDecodeError("clip", "expected a radio id");
             const grant = () => server.mediaGrant(scope, context);
-            const turn = await read(scope, context);
+            const turn = await read(scope, context, asked === "painting");
             if (!turn.ok) return { answer: turn, ok: false };
             const saved = guestTurns.get(request);
             // A saved act can predate a change in who or what is visible. Keep the
@@ -193,6 +194,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
                   factory,
                   {
                     scope,
+                    ...(turn.focus && { focus: turn.focus }),
                     shelfPrivacy: turn.shelfPrivacy,
                     holder: JSON.stringify([context.principalId, context.personaId]),
                     grant,

@@ -5219,13 +5219,13 @@ async function runtimeFetch(request: Request, env: RuntimeEnvironment): Promise<
             owner.visitorWorld(scope, context),
           );
         },
-        visitorTurn: async (asked, caller) => {
+        visitorTurn: async (asked, caller, painting) => {
           const { scope, context } = await atHome(env, asked, caller);
           if (scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           await livedThrough(scope, context);
           return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-            owner.visitorTurn(scope, context),
+            owner.visitorTurn(scope, context, painting),
           );
         },
         visitorLeft: async (asked, caller, target, before) => {

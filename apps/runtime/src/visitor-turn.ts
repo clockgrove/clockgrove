@@ -1,4 +1,5 @@
-import { rosterFacts } from "@clockgrove/kernel";
+import { ownerOf, sameOwner } from "@clockgrove/domain";
+import { actSubjects } from "./close-up.js";
 // Where a visitor of a living world now is, as one answer the factory makes a picture and a sound
 // clip from (issue 2187). It holds what their own look tells and nothing more.
 
@@ -9,12 +10,14 @@ import {
   lookAsVisitor,
   nameReading,
   playerAbilities,
+  rosterFacts,
   visitorBodySenses,
+  visitorHandle,
   visitorItem,
   visitorItemById,
 } from "@clockgrove/kernel";
 
-import { latestDoorWitness } from "@clockgrove/persistence";
+import { latestDoorWitness, withClientTransaction } from "@clockgrove/persistence";
 import { radioRecord } from "./turn-radio.js";
 import { type LivingScene, livingLook } from "./visitor-look.js";
 import type { SightedRead } from "./visitor-looks/family.js";
@@ -30,7 +33,11 @@ function shelfPrivacy(
   const persona = observer.personaId;
   const personas = people.filter((id) => id !== persona);
   const things = made.map(({ id }) => id);
-  let privateView = lighting.light === "illuminated" && carried.some((item) => item.lit);
+  const privateSubjects: { handle: string; source?: string }[] = made.map(({ id }) => ({
+    handle: id,
+    source: id,
+  }));
+  const privateLight = lighting.light === "illuminated" && carried.some((item) => item.lit);
   const placed = new Set<string>();
   for (const id of shown.keys()) {
     const seen = inView.get(id)!;
@@ -44,26 +51,79 @@ function shelfPrivacy(
     const seen = inView.get(id)!;
     const thing = shown.get(id)!;
     const item = visitorItemById(policy, id)!;
-    if (seen.entity.made || item.media?.mediaId !== undefined) things.push(id);
+    if (seen.entity.made || item.media?.mediaId !== undefined) {
+      things.push(id);
+      privateSubjects.push({ handle: thing.id, source: id });
+    }
     // A find lying openly in the light no longer requires this visitor's knowledge.
     if (item.discoverBy || item.group) {
       const ordinary = visitorItem(policy, undefined, item, lighting.light !== "dark", seen.entity);
-      if (ordinary?.id !== thing.id) privateView = true;
+      if (ordinary?.id !== thing.id) privateSubjects.push({ handle: thing.id });
     }
   }
   return {
     persona,
     personas,
     things,
-    personal: privateView || personas.length > 0 || things.length > 0,
+    privateLight,
+    privateSubjects,
+    personal: privateLight || personas.length > 0 || privateSubjects.length > 0,
   };
 }
 
-export async function readVisitorTurn(read: SightedRead): Promise<
+/** Match the last attributed act at this read's head to identifiable subjects of this look. */
+async function paintingFocus(
+  { client, authorization, visitor, head, state, sight: { policy, observer } }: SightedRead,
+  { shown, made, lighting }: LivingScene,
+) {
+  const { rows } = await withClientTransaction(client, { authorization }, () =>
+    client.query(
+      `SELECT payload FROM clockgrove.events
+     WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4
+       AND partition_sequence<=$5 AND principal_id=$6 AND attribution->>'worldMembershipId'=$7
+       AND attribution->>'personaId'=$8 AND NOT payload ? 'kernelEvent'
+     ORDER BY partition_sequence DESC LIMIT 1`,
+      [
+        visitor.tenantId,
+        visitor.worldId,
+        visitor.timelineId,
+        visitor.partitionId,
+        head.toString(),
+        authorization.principalId,
+        visitor.worldMembershipId,
+        visitor.personaId,
+      ],
+    ),
+  );
+  const payload = (
+    rows[0] as { payload: { action?: object; effect?: { transition?: object } } } | undefined
+  )?.payload;
+  const touched = new Set(
+    [payload, payload?.action, payload?.effect?.transition].flatMap((value) =>
+      value && typeof value === "object" ? actSubjects(value) : [],
+    ),
+  );
+  const mine = { kind: "persona", personaId: observer.personaId } as const;
+  const focus = made.filter(({ id }) => touched.has(id)).map(({ id }) => id);
+  for (const [id, thing] of shown) {
+    const item = visitorItemById(policy, id);
+    if (!item || visitorHandle(policy, item) !== thing.id || lighting.light === "dark") continue;
+    const found = ownerOf(state, policy.ownership, id);
+    if (touched.has(id) || (found?.owner && found.by !== "kept" && sameOwner(found.owner, mine)))
+      focus.push(thing.id);
+  }
+  return focus;
+}
+
+export async function readVisitorTurn(
+  read: SightedRead,
+  painting = false,
+): Promise<
   | {
       readonly ok: true;
       readonly answer: { guestId: string; moves: number } & Record<string, unknown>;
       readonly radio: object;
+      readonly focus?: string[];
       readonly shelfPrivacy: ReturnType<typeof shelfPrivacy>;
       readonly partitionId: string;
       readonly doorSequence: string;
@@ -117,6 +177,7 @@ export async function readVisitorTurn(read: SightedRead): Promise<
   return {
     ok: true,
     partitionId: visitor.partitionId,
+    ...(painting && { focus: await paintingFocus(read, scene) }),
     shelfPrivacy: shelfPrivacy(sight, scene, people),
     doorSequence,
     hearing,

@@ -1,3 +1,4 @@
+import { pictureLightWords as LIGHT } from "@clockgrove/contracts/client";
 // Alt text, made from the record alone: every fact the picture can show, in words.
 import {
   buildView,
@@ -9,13 +10,7 @@ import {
 } from "./picture-view.js";
 import type { PrivateGameAnswer } from "./private-games.js";
 
-export const LIGHT: Record<Light, string> = {
-  ambient: "in ambient light",
-  illuminated: "in the light",
-  daylight: "in daylight",
-  lantern: "by lantern light",
-  dark: "in the dark",
-};
+export { LIGHT };
 
 function list(names: readonly string[], none: string): string {
   return names.length === 0 ? none : names.join(", ");

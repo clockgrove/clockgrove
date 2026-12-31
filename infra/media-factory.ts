@@ -103,7 +103,18 @@ export function pictureSettings(look?: Record<string, unknown>, files?: Record<s
     if (typeof data !== "string") throw new Error(`Missing picture file: ${path}`);
     return [key, sha256(Buffer.from(data, "base64"))];
   });
-  return { pictureLookDigest: pictureDigest(look, pieces), ...picturePieces(keys, look) };
+  // The worker plans the same references and text as the factory even when assets are remote.
+  const point = z.tuple([z.int(), z.int()]);
+  const { style, slots, places } = z.object({
+    style: z.string(),
+    slots: z.object({ you: point, things: z.array(point), people: z.array(point) }),
+    places: z.record(z.string(), z.object({ sign: z.string() })),
+  }).parse(look);
+  return {
+    pictureLookDigest: pictureDigest(look, pieces),
+    ...picturePieces(keys, look),
+    paintingLayout: { style, keys, slots, places },
+  };
 }
 
 /** Raw settings and the factory's resolved look must identify the same painting inputs. */
