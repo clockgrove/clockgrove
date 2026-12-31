@@ -1,4 +1,4 @@
-import { idsShown, type PrivateGameAnswer } from "@clockgrove/client";
+import { idsShown, type TurnAnswer } from "@clockgrove/client";
 import {
   CLIENT_PRESENTS,
   ContractDecodeError,
@@ -156,7 +156,7 @@ export const turnsRoutes: RouteGroup<"turns"> = {
               answer,
               partitionId: turn.partitionId,
               doorSequence: turn.doorSequence,
-              ids: idsShown(answer as unknown as PrivateGameAnswer),
+              ids: idsShown(answer as unknown as TurnAnswer),
             };
             const prior =
               !clip &&

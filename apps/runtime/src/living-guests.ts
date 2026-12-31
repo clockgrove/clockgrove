@@ -1,7 +1,8 @@
 import { decodeCanonicalNode } from "@clockgrove/contracts";
+import { wordlist } from "@scure/bip39/wordlists/english.js";
 import { base64url } from "jose";
 import { now } from "./clock.js";
-import type { GuestActions } from "./guest-actions.js";
+import type { GuestActions, VisitorSql } from "./guest-actions.js";
 import type { RequestAdmissionEnvironment } from "./request-admission.js";
 export type Town = { tenantId: string; worldId: string; timelineId: string; spaceId: string };
 export interface GuestLedger {
@@ -103,4 +104,163 @@ export async function readGuestDefinition<Definition>(
   const definition = decodeCanonicalNode(JSON.parse(new TextDecoder().decode(bytes))) as Definition;
 
   return definition;
+}
+
+/** What the store keeps of an invitation, a pass or an ended token: its SHA-256 digest. */
+export async function secretDigest(secret: string) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret));
+  return base64url.encode(new Uint8Array(digest));
+}
+
+/**
+ * How long a pass stays usable (issue 2087): time to open another app and type a few words, and no
+ * more, since the words alone carry the visitor.
+ */
+const PASS_MS = 10 * 60 * 1000;
+/** Five words of the 2,048 are 55 bits: past guessing in `PASS_MS` at any rate a world serves. */
+const PASS_WORDS = 5;
+
+const passWords = () =>
+  Array.from(
+    crypto.getRandomValues(new Uint16Array(PASS_WORDS)),
+    // The list's length divides 2^16, so every word is as likely.
+    (value) => wordlist[value % wordlist.length],
+  ).join(" ");
+
+/** A pass's words as issued, however a person typed them: any case, spacing or punctuation. */
+const spokenWords = (pass: string) =>
+  pass
+    .toLowerCase()
+    .match(/[a-z]+/gu)
+    ?.join(" ") ?? "";
+
+/** Run each change in the same transaction as the destination's membership check. */
+export function openGuestPasses(
+  db: VisitorSql,
+  access: <T>(run: (time: number) => T) => T,
+  canIssue: (time: number, id: string, viewer: string) => boolean,
+) {
+  const ended = (digest: string) =>
+    db.query("SELECT 1 FROM ended_tokens WHERE digest = ?", digest)[0];
+  const passOf = (digest: string) =>
+    db.query("SELECT * FROM guest_passes WHERE digest = ?", digest)[0];
+  const forgetPass = (digest: string) =>
+    db.query("DELETE FROM guest_passes WHERE digest = ?", digest);
+  /** `access`, with every pass and ended token past its time forgotten first. */
+  const passAccess = <T>(run: (time: number) => T): T =>
+    access((time) => {
+      db.query("DELETE FROM guest_passes WHERE expires_at <= ?", time);
+      db.query("DELETE FROM ended_tokens WHERE expires_at <= ?", time);
+      return run(time);
+    });
+
+  return {
+    /** A living pass already names its destination. */
+    retirePasses(belongs: (subject: string) => boolean) {
+      passAccess(() => {
+        // The only candidates are unused living passes from the last ten minutes.
+        for (const row of db.query(
+          "SELECT subject, digest FROM guest_passes WHERE game_id IS NULL",
+        ))
+          if (belongs(String(row.subject))) forgetPass(String(row.digest));
+      });
+    },
+    /**
+     * Issues the guest `viewer` a pass, valid for `PASS_MS`: words that carry them, `subject` of
+     * the guest issuer, into another app, in game `id` or (null) the shared space. A new pass
+     * replaces their last. Only digests are kept, of the words and of the `token` that asked.
+     * Undefined when they are not in that game, or their token ended meanwhile.
+     */
+    async issuePass(
+      { viewer, subject, id }: { viewer: string; subject: string; id: string | null },
+      token: { credential: string; expiresAt: number },
+    ): Promise<{ pass: string; expiresAt: number } | undefined> {
+      const pass = passWords();
+      const [digest, asking] = await Promise.all([
+        secretDigest(pass),
+        tokenDigest(token.credential),
+      ]);
+      return passAccess((time) => {
+        if (ended(asking)) return undefined;
+
+        if (id !== null && !canIssue(time, id, viewer)) return undefined;
+        const expiresAt = time + PASS_MS;
+        db.query(
+          "INSERT OR REPLACE INTO guest_passes VALUES (?, ?, ?, ?, ?, ?, ?)",
+          viewer,
+          digest,
+          subject,
+          id,
+          asking,
+          token.expiresAt,
+          expiresAt,
+        );
+        return { pass, expiresAt };
+      });
+    },
+    /** The guest an unused, unexpired pass carries, and into which game; using nothing. */
+    async passHolder(
+      pass: string,
+    ): Promise<{ subject: string; viewer: string; id: string | null } | undefined> {
+      const digest = await secretDigest(spokenWords(pass));
+      return passAccess(() => {
+        const row = passOf(digest);
+        if (!row) return undefined;
+        const id = row.game_id === null ? null : String(row.game_id);
+        return { subject: String(row.subject), viewer: String(row.viewer), id };
+      });
+    },
+    /**
+     * Consumes a pass once. For living transfers the caller must finish any requested token
+     * revocation after writing the receipt. Game transfers finish in this transaction.
+     * A game's pass is answered by `run` from its visitor's own view, logged as their call. A used,
+     * expired or unknown pass, or one to a game its visitor is no longer in, is undefined.
+     */
+    async usePass(
+      pass: string,
+      endOld: boolean,
+      run: (time: number, id: string | undefined, viewer: string) => Response | undefined,
+    ): Promise<
+      | {
+          response: Response;
+          revoked?: { digest: string; expires: number };
+          endAfterReceipt?: () => void;
+        }
+      | undefined
+    > {
+      const digest = await secretDigest(spokenWords(pass));
+      return passAccess((time) => {
+        const row = passOf(digest);
+        if (!row) return undefined;
+        const viewer = String(row.viewer);
+        const id = row.game_id === null ? undefined : String(row.game_id);
+
+        const response = run(time, id, viewer);
+        if (!response) return undefined;
+        forgetPass(digest);
+        const revoked = endOld
+          ? { revoked: { digest: String(row.token), expires: Number(row.token_expires_at) } }
+          : {};
+        const end = () =>
+          db.query(
+            "INSERT OR IGNORE INTO ended_tokens VALUES (?, ?)",
+            row.token!,
+            row.token_expires_at!,
+          );
+        if (id === undefined) {
+          return {
+            response,
+            ...revoked,
+            ...(endOld && { endAfterReceipt: () => passAccess(end) }),
+          };
+        }
+        if (endOld) end();
+        return { ...revoked, response };
+      });
+    },
+    /** Whether its visitor ended this guest token as they carried on in another app. */
+    digestEnded(digest: string) {
+      return !!ended(digest);
+    },
+  };
 }

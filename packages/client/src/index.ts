@@ -48,6 +48,22 @@ export {
 export type { ClientTelemetry, ClientTelemetryCategories } from "./telemetry.js";
 export type { Traced, TraceOptions } from "./trace.js";
 export { type SceneSocketFactory, sceneSocket, webSocketTransport } from "./transport.js";
+export {
+  decodeHeardSound,
+  decodeMixDistance,
+  decodePerformed,
+  decodePrivateGameLight,
+  decodeRefereeRuling,
+  decodeTurnAnswer,
+  decodeTurnPerson,
+  decodeTurnSpeech,
+  type HeardSound,
+  type PrivateGameLight,
+  type RefereeRuling,
+  type TurnAnswer,
+  type TurnPerson,
+  type TurnSpeech,
+} from "./turn-answer.js";
 export type {
   MediaSearchResult,
   TurnMediaChoices,

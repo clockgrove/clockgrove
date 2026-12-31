@@ -8,7 +8,7 @@ import {
   type View,
   visibleLines,
 } from "./picture-view.js";
-import type { PrivateGameAnswer } from "./private-games.js";
+import type { TurnAnswer } from "./turn-answer.js";
 
 export { LIGHT };
 
@@ -90,8 +90,8 @@ export function changesIn(
 /** The words beside each token in the band, in reading order. */
 export function describeBand(
   view: View,
-  light: PrivateGameAnswer["lightLeft"],
-  events?: PrivateGameAnswer["changes"],
+  light: TurnAnswer["lightLeft"],
+  events?: TurnAnswer["changes"],
 ) {
   const rows: { words: string; key: string; fallback?: string }[] = view.carried.map((item, i) => ({
     words: `${i === 0 ? "You carry: " : ""}${seen(item)}${i === view.carried.length - 1 ? "." : ","}`,
@@ -122,8 +122,8 @@ export function describeBand(
 
 /** The band's facts remain available even when the drawing job fails. */
 export function bandText(
-  answer: PrivateGameAnswer,
-  before?: PrivateGameAnswer,
+  answer: TurnAnswer,
+  before?: TurnAnswer,
   seen?: readonly string[],
   facts?: readonly string[],
 ): string {

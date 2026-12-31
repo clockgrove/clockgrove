@@ -12,7 +12,7 @@ import path from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { decodeJwt } from "jose";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { decodePrivateGameAnswer } from "../../../packages/client/src/index.js";
+import { decodeTurnAnswer } from "../../../packages/client/src/index.js";
 import { createTestIssuer, TEST_ISSUER } from "../local/test-issuer.js";
 import { bundleLocalWorker } from "../local/world.js";
 import {
@@ -207,7 +207,7 @@ it("serves a published private game to guests across restarts, and only on its o
   // An examination answers from the current view, by one sense, without spending a turn.
   const listen = { kind: "examine", sense: "listen" };
   const listened = await call(`${id}/act`, token, listen, 200, "examine");
-  expect(decodePrivateGameAnswer(listened)).toMatchObject({
+  expect(decodeTurnAnswer(listened)).toMatchObject({
     turn,
     observation: expect.any(String),
   });
@@ -251,7 +251,7 @@ it("serves a published private game to guests across restarts, and only on its o
   const tried = { kind: "try", result: "good", action: { kind: "touch" } };
   const untested = await call(`${id}/act`, token, tried, 200, "touch");
   expect(untested).toMatchObject({ turn: 0, refusal: { code: "no-skill-test" } });
-  expect(decodePrivateGameAnswer(untested).refusal).not.toHaveProperty("unknownCode");
+  expect(decodeTurnAnswer(untested).refusal).not.toHaveProperty("unknownCode");
   await call(`${id}/calls`, token, {}, 200, "parse");
   const sequence = Number(lastSequence);
   expect(sequence).toBeGreaterThan(1);

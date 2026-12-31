@@ -18,7 +18,7 @@ games and `rank` when the player has reached a title's threshold. The highest qu
 threshold wins. Games without points omit both optional fields and start at `score: 0`.
 Hint costs still reduce that score.
 
-Every `PrivateGameAnswer` reports `light`. Use `decodePrivateGameLight` for a lone value.
+Every `TurnAnswer` reports `light`. Use `decodePrivateGameLight` for a lone value.
 Never infer light from names or descriptions. The closed set requires an owner
 decision to extend. A place is `daylight` unless it is currently dark. Expeditions always give
 `daylight`. A dark place gives `lantern` when an active light source reaches
@@ -39,7 +39,7 @@ naming what holds it as look shows that holder, for every player who sees that p
 answer that wins too. A shut container's contents, the dark and another place keep it out of
 the look as they keep out anything else. A group's handle can repeat: one entry for its loose
 members and one, with its `container`, for each holder of others. Taken back, it is in
-`inventory` and gone from `look.entities`. The client SDK's `decodePrivateGameAnswer` and `/mcp` carry `container` as
+`inventory` and gone from `look.entities`. The client SDK's `decodeTurnAnswer` and `/mcp` carry `container` as
 they are. Lighting or putting out a light shows in the same answer,
 in daylight too. Action entries show the submitted action with a normalized
 kind. Hearing entries contain the change, text and cause. The host keeps raw sensory facts,

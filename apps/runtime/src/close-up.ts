@@ -1,4 +1,4 @@
-import { type PrivateGameAnswer } from "@clockgrove/client";
+import { type TurnAnswer } from "@clockgrove/client";
 import {
   CLOSE_UP_SHARE,
   type PaintingScene,
@@ -43,13 +43,13 @@ export function actSubjects(act: object): string[] {
 
 /** Select on public handles, then let paintingScene group, anonymise and order the result as usual. */
 export function paintingSubject(
-  answer: PrivateGameAnswer,
+  answer: TurnAnswer,
   art: PictureArt & { paintingLayout?: PaintingLayout },
   focus: readonly string[] = [],
 ):
   | {
       scene: PaintingScene;
-      part?: PrivateGameAnswer;
+      part?: TurnAnswer;
       closeUp?: Pick<PictureArt, "frame" | "spots">;
     }
   | undefined {

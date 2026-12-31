@@ -1,6 +1,6 @@
 // One turn as its visitor perceived it, from either of the two records a visitor is given: a private
 // game's answer, or the record the client SDK makes of a turn in the world's shared space.
-import type { HeardSound, PrivateGameAnswer, WorldTurnRecord } from "@clockgrove/client";
+import type { HeardSound, TurnAnswer, WorldTurnRecord } from "@clockgrove/client";
 import { decodeWorldTurnRecord } from "@clockgrove/client";
 import { buildView, decodeAnswer } from "../picture/view.js";
 import { type Cast, castOf } from "../visitors.js";
@@ -104,7 +104,7 @@ const DARK = "dark";
 const DARK_PLACE = { name: "Darkness", description: "It is too dark to see." };
 
 type Heard = Pick<
-  NonNullable<PrivateGameAnswer["heardSince"]>[number],
+  NonNullable<TurnAnswer["heardSince"]>[number],
   "text" | "kind" | "sound" | "exit" | "distanceM" | "position"
 >;
 
@@ -123,14 +123,14 @@ const changeLines = (changes: readonly Heard[]): TurnLine[] =>
     }));
 
 /** What others' actions made the visitor hear that neither the answer before nor `changes` told. */
-function heardSince(answer: PrivateGameAnswer, before: PrivateGameAnswer | undefined) {
+function heardSince(answer: TurnAnswer, before: TurnAnswer | undefined) {
   const told = [...(before?.changes ?? []), ...(before?.heardSince ?? [])];
   const last = Math.max(-1, ...told.map(({ position }) => position));
   const own = new Set((answer.changes ?? []).map(({ position }) => position));
   return (answer.heardSince ?? []).filter(({ position }) => position > last && !own.has(position));
 }
 
-function gameCast(answers: readonly PrivateGameAnswer[], visitors: readonly string[]) {
+function gameCast(answers: readonly TurnAnswer[], visitors: readonly string[]) {
   const people = answers.flatMap((answer) => [
     ...answer.people,
     ...(answer.speech ?? []).map(({ speaker }) => speaker),
@@ -164,8 +164,8 @@ function worldCast(turns: readonly WorldTurnRecord[], visitors: readonly string[
  * skill's words.
  */
 function gameTurn(
-  answer: PrivateGameAnswer,
-  before: PrivateGameAnswer | undefined,
+  answer: TurnAnswer,
+  before: TurnAnswer | undefined,
   visitors: readonly string[],
 ): HeardTurn | "nothing" {
   const view = buildView(answer, before);

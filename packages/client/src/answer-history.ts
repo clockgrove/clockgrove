@@ -1,10 +1,10 @@
-import type { PrivateGameAnswer } from "./private-games.js";
+import type { TurnAnswer } from "./turn-answer.js";
 
 /**
  * The ids of the things and people an answer told its visitor of, wherever it names them: in view,
  * carried, present, speaking, found by touch, in an ask or offer, or in a fact about them.
  */
-export function idsShown(answer: PrivateGameAnswer): string[] {
+export function idsShown(answer: TurnAnswer): string[] {
   return [
     ...(answer.look.ok ? answer.look.entities : []),
     ...answer.inventory,
@@ -22,7 +22,7 @@ export function idsShown(answer: PrivateGameAnswer): string[] {
 }
 
 /** Whether two answers were given to one visitor in one game. */
-export function sameVisitor(a: PrivateGameAnswer, b: PrivateGameAnswer): boolean {
+export function sameVisitor(a: TurnAnswer, b: TurnAnswer): boolean {
   return a.gameId === b.gameId && a.guestId === b.guestId;
 }
 
@@ -33,7 +33,7 @@ export function sameVisitor(a: PrivateGameAnswer, b: PrivateGameAnswer): boolean
  * and nothing can be called new.
  */
 export class AnswerHistory {
-  #latest: PrivateGameAnswer | undefined;
+  #latest: TurnAnswer | undefined;
   #ids = new Set<string>();
   /** The visitor's latest turn handed over; -1 before the first. */
   #turn = -1;
@@ -43,7 +43,7 @@ export class AnswerHistory {
    * Adds `answer`, and `before` when it is the same visitor's in the same game. Gives the ids of
    * the things and people shown before `answer`, or undefined when that history has a gap.
    */
-  add(answer: PrivateGameAnswer, before?: PrivateGameAnswer): readonly string[] | undefined {
+  add(answer: TurnAnswer, before?: TurnAnswer): readonly string[] | undefined {
     if (this.#latest !== undefined && !sameVisitor(this.#latest, answer)) {
       this.#ids = new Set();
       this.#turn = -1;
@@ -63,11 +63,11 @@ export class AnswerHistory {
     return seen;
   }
 
-  #follow({ turn }: PrivateGameAnswer): void {
+  #follow({ turn }: TurnAnswer): void {
     if (turn > this.#turn + 1) this.#whole = false;
   }
 
-  #keep(answer: PrivateGameAnswer): void {
+  #keep(answer: TurnAnswer): void {
     for (const id of idsShown(answer)) this.#ids.add(id);
   }
 }

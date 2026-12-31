@@ -6,10 +6,7 @@
 //   and the engine’s shove and hush actions.
 import { createPrivateGameWorld } from "@clockgrove/simulator";
 import { expect, it } from "vitest";
-import {
-  decodePrivateGameAction,
-  decodePrivateGameAnswer,
-} from "../../../packages/client/src/index.js";
+import { decodePrivateGameAction, decodeTurnAnswer } from "../../../packages/client/src/index.js";
 import { lighthouseSource } from "../../../packages/simulator/test/fixtures/winnability.js";
 import { privateGameDefinition } from "../local/world-pack.js";
 import { playerAnswer } from "../src/private-game-view.js";
@@ -70,7 +67,7 @@ function send(session: Session, body: Record<string, string>) {
   const answer = session.act(input);
   expect(answer.refusal).toBeUndefined();
   // As the route sends it: JSON, without the fields left undefined.
-  return decodePrivateGameAnswer(JSON.parse(JSON.stringify(playerAnswer(answer))));
+  return decodeTurnAnswer(JSON.parse(JSON.stringify(playerAnswer(answer))));
 }
 
 const lock = { id: "simple-locks", name: "picking a simple lock" };
@@ -100,9 +97,9 @@ it("reads, works out, teaches, learns and rests over the act route, and the host
   const bo = joined.session;
   send(ana, { kind: "teach", knowHow: "simple-locks", to: "visitor-person-2" });
   const taught = { ...lock, cause: { kind: "taught", by: "visitor-person-1" } };
-  expect(
-    decodePrivateGameAnswer(JSON.parse(JSON.stringify(playerAnswer(bo.read())))).knowHow,
-  ).toEqual([taught]);
+  expect(decodeTurnAnswer(JSON.parse(JSON.stringify(playerAnswer(bo.read())))).knowHow).toEqual([
+    taught,
+  ]);
   // Only the old engine records the teacher by seat and a character by its engine id.
   const resumed = world.resume(issuer, bo.snapshot().journal).visitor("guest-2")!;
   expect(resumed.read()).toEqual(bo.read());

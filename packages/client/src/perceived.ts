@@ -34,11 +34,11 @@ export function decodePrivateGameLight(value: unknown, path = "light") {
 }
 export type PrivateGameLight = ReturnType<typeof decodePrivateGameLight>;
 
-export const decodePrivateGamePerson = fields(
+export const decodeTurnPerson = fields(
   { id: string, name: string, kind: choice("visitor", "inhabitant") },
   reading,
 );
-export type PrivateGamePerson = ReturnType<typeof decodePrivateGamePerson>;
+export type TurnPerson = ReturnType<typeof decodeTurnPerson>;
 
 export const decodeMixDistance = positiveInteger;
 

@@ -2,9 +2,9 @@
 // what changed since their last look, taken only from the answers the game gave this visitor.
 import { pictureLighting } from "@clockgrove/contracts/client";
 import { idsShown, sameVisitor } from "./answer-history.js";
-import { decodePrivateGameAnswer, type PrivateGameAnswer } from "./private-games.js";
+import { decodeTurnAnswer, type TurnAnswer } from "./turn-answer.js";
 
-export type Light = PrivateGameAnswer["light"];
+export type Light = TurnAnswer["light"];
 
 export interface SeenThing {
   readonly id: string;
@@ -30,7 +30,7 @@ export interface Way {
   readonly to?: string;
 }
 
-type VisibleFacts = NonNullable<PrivateGameAnswer["visibleFacts"]>;
+type VisibleFacts = NonNullable<TurnAnswer["visibleFacts"]>;
 
 export interface View {
   readonly spaceId?: string;
@@ -87,8 +87,8 @@ export interface View {
 }
 
 /** Decodes one answer as the client SDK does; anything else is not an answer a guest gets. */
-export function decodeAnswer(value: unknown): PrivateGameAnswer {
-  return decodePrivateGameAnswer(value, "answer");
+export function decodeAnswer(value: unknown): TurnAnswer {
+  return decodeTurnAnswer(value, "answer");
 }
 
 /**
@@ -125,10 +125,10 @@ interface Now {
   moves: number | undefined;
   things: Entry[];
   carried: Entry[];
-  people: PrivateGameAnswer["people"];
+  people: TurnAnswer["people"];
 }
 
-function now(answer: PrivateGameAnswer, facts?: readonly string[]): Now | undefined {
+function now(answer: TurnAnswer, facts?: readonly string[]): Now | undefined {
   const { look } = answer;
   if (!look.ok) return undefined;
   const self = new Set([answer.guestId, ...(look.selfId === undefined ? [] : [look.selfId])]);
@@ -259,8 +259,8 @@ function burning(entries: Now["things"]): Map<string, { name: string; lit: boole
  * new. Undefined when the answer shows no place (the look failed).
  */
 export function buildView(
-  answer: PrivateGameAnswer,
-  before?: PrivateGameAnswer,
+  answer: TurnAnswer,
+  before?: TurnAnswer,
   seen?: readonly string[],
   facts?: readonly string[],
 ): View | undefined {
@@ -274,7 +274,7 @@ export function buildView(
       ? () => true
       : mayBeAmong([...seen, ...idsShown(before)]);
   const isNew = (entry: { id: string }) => !known(entry);
-  const look = answer.look as Extract<PrivateGameAnswer["look"], { ok: true }>;
+  const look = answer.look as Extract<TurnAnswer["look"], { ok: true }>;
   const view: View = {
     ...(look.spaceId && { spaceId: look.spaceId }),
     place: current.place,

@@ -379,6 +379,8 @@ and request to `/v1/runtime/visitors/turn` with the visitor's bearer token.
 Discover forms with `{turnMedia: "available"}`. Choose `pictures`, `sound`, `both`,
 `painting`, `strip` or `radio`. The SDK defaults `presents` to `both`. Turns return
 `answer` and ordered `content` (descriptions, transcripts, inline files or notices).
+The SDK decodes `answer` as a `TurnAnswer`. Use `decodeTurnAnswer` to read the same
+visitor view from a recorded response.
 Collect pending radio with `{turnMedia: "radio", clip}` for content alone.
 `keepTurnMedia` saves the visitor's `pictures` and `sound` switches. Request
 `{turnMedia: "preferred"}` to follow them. `searchMedia` posts words to

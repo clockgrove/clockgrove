@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer";
-import { bandText, decodeAnswer, type PrivateGameAnswer } from "@clockgrove/client";
+import { bandText, decodeAnswer, type TurnAnswer } from "@clockgrove/client";
 import {
   type ClientPresents,
   DEFAULT_READER,
@@ -124,7 +124,7 @@ type Turn = {
 /** A find outside the detail cannot make it personal. Keep original ids for erasure. */
 function paintingPrivacy(
   privacy: Turn["shelfPrivacy"],
-  part: PrivateGameAnswer | undefined,
+  part: TurnAnswer | undefined,
 ): ShelfPrivacy {
   if (!privacy) return { personal: false, personas: [], things: [] };
   const { privateSubjects, privateLight, ...whole } = privacy;
