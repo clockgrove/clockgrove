@@ -26,7 +26,7 @@ import { REPO_ROOT } from "../../../../packages/simulator/cli/repo.js";
 import { abandonSharedRuntime, bundleWorker, createWorldClock, createWorldDatabase, removeWorldStorage, retireWorldStorage, runtimeBundleVariable, withRuntimeWorld, worldStoragePath } from "../../../../packages/testkit/src/runtime.mjs";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
-import { applyMigrations, psql, withDisposableDatabase } from "../../../../scripts/database/lib.mjs";
+import { applyMigrations, copyWorldDatabase, psql, withDisposableDatabase } from "../../../../scripts/database/lib.mjs";
 // @ts-expect-error -- repository-local JavaScript helper has no declarations.
 import { ownedSubprocess, withSubprocessDeadline } from "../../../../scripts/lib/subprocess.mjs";
 import { TEST_ISSUER } from "../../local/test-issuer.js";
@@ -430,10 +430,11 @@ export async function runNativeWorldOwnerProcess(
           // For reset where a world runs on the provisioned database itself: a journey's steps, a
           // child run, a qualification. Every other world is a copy of it, and nothing else opens it.
           if (!runsHere || Object.hasOwn(ONE_JOURNEY, testFile))
-            await truthOf(
-              fixture,
-              "postgres",
-            )(`CREATE DATABASE ${fixture.database}_pristine TEMPLATE ${fixture.database}`);
+            await copyWorldDatabase(
+              truthOf(fixture, "postgres"),
+              `${fixture.database}_pristine`,
+              fixture.database,
+            );
           const { output, entry } = await bundle;
           // The child must not write the parent's Qualification evidence, nor its test timings: the
           // parent's file duration already holds the child's, which the artifact would add again.
@@ -713,7 +714,7 @@ function worldOfTest(test: object, parent: NativeFixture, file: string): WorldOf
     ? [database, `${database}_pristine`]
     : [database];
   const made = (async () => {
-    for (const copy of copies) await cluster(`CREATE DATABASE ${copy} TEMPLATE ${parent.database}`);
+    for (const copy of copies) await copyWorldDatabase(cluster, copy, parent.database);
   })();
   made.catch(() => {});
   const world: WorldOfTest = {
@@ -1372,7 +1373,7 @@ export async function withNativeWorldOwner(
           started,
           (async () => {
             await cluster(`DROP DATABASE ${database} WITH (FORCE)`);
-            await cluster(`CREATE DATABASE ${database} TEMPLATE ${pristine}`);
+            await copyWorldDatabase(cluster, database, pristine);
           })(),
         );
       },

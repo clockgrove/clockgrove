@@ -23,6 +23,7 @@ import {
   applyMigrations,
   databaseCreateOptions,
   needsOwnDatabaseServer,
+  worldDatabaseSettings,
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 } from "../../../scripts/database/lib.mjs";
 import { connect, holdCluster, truthOf } from "./world-fixture.js";
@@ -238,10 +239,9 @@ it("refuses a restore whose transaction IDs are ahead of the cluster, and a reba
   const dump = () => tool(tools.pg_dump, ["--format=plain"], "clockgrove").stdout;
   /** Restores `text` into a new `database` as psql does; returns psql's errors. */
   const restore = async (database: string, text: string) => {
-    await truthOf(
-      cluster.fixture,
-      "postgres",
-    )(`CREATE DATABASE ${database} ${databaseCreateOptions}`);
+    const admin = truthOf(cluster.fixture, "postgres");
+    await admin(`CREATE DATABASE ${database} ${databaseCreateOptions}`);
+    await admin(worldDatabaseSettings(database));
     const psql = ["--no-psqlrc", "--set=ON_ERROR_STOP=1", "--output=/dev/null", "--file=-"];
     return tool(tools.psql, psql, database, text).stderr;
   };

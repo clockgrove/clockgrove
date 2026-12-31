@@ -347,6 +347,7 @@
         "$TURBO_ROOT$/scripts/database/lib.mjs",
         "$TURBO_ROOT$/scripts/database/native-transport.mjs",
         "$TURBO_ROOT$/scripts/database/test-context.mjs",
+        "$TURBO_ROOT$/scripts/database/world-settings.mjs",
         "$TURBO_ROOT$/scripts/dev-world.mjs",
         "$TURBO_ROOT$/scripts/feature-lists.mjs",
         "$TURBO_ROOT$/scripts/lib/subprocess.mjs",

@@ -26,6 +26,7 @@ import {
   startPostgresCluster,
   unclaimedBaseline,
   withDatabaseFailureLog,
+  worldDatabaseSettings,
 } from "../../../scripts/database/lib.mjs";
 import { withoutSubprocessCancellation } from "../../../scripts/lib/subprocess.mjs";
 
@@ -54,17 +55,9 @@ async function clusterParent() {
 export default async function setup() {
   if (process.env[sharedServerVariable]) return;
   // Copies come and go by the hundred and none outlives the run, so nothing is flushed to disk.
-  // A backend compiling a query ignores its termination until it is done. A world that ends then
-  // waits for it, and `DROP DATABASE … WITH (FORCE)` gives up after 5 s: nothing is compiled.
   const cluster = await startPostgresCluster({
     maxConnections: 500,
-    settings: [
-      "fsync=off",
-      "synchronous_commit=off",
-      "full_page_writes=off",
-      "max_wal_size=256MB",
-      "jit=off",
-    ],
+    settings: ["fsync=off", "synchronous_commit=off", "full_page_writes=off", "max_wal_size=256MB"],
     parent: await clusterParent(),
   });
   try {
@@ -138,6 +131,7 @@ export async function borrowDatabase(
   async function create(name, source) {
     await sql(
       `CREATE DATABASE ${name} OWNER clockgrove_migrator TEMPLATE ${source};
+       ${worldDatabaseSettings(name)};
        ${source === baseline ? `COMMENT ON DATABASE ${name} IS '${unclaimedBaseline}';` : ""}`,
     );
   }

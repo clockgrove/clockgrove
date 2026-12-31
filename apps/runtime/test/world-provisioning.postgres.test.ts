@@ -44,6 +44,7 @@ import { runExecutable, temporaryDirectory } from "../../../packages/simulator/t
 import { EXPECTED_SEED_PROJECTION_HASHES } from "../../../packages/simulator/test/fixtures/lamp-hall.js";
 import {
   applyMigrations,
+  copyWorldDatabase,
   needsOwnDatabaseServer,
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 } from "../../../scripts/database/lib.mjs";
@@ -144,7 +145,7 @@ afterAll(() => cluster?.close());
 /** A fresh migrated database with the given tenants admitting the provisioning principal. */
 async function freshDatabase(tenants: readonly string[]) {
   const name = `provisioning_${++databases}`;
-  await truthOf(cluster.fixture, "postgres")(`CREATE DATABASE ${name} TEMPLATE clockgrove`);
+  await copyWorldDatabase(truthOf(cluster.fixture, "postgres"), name, "clockgrove");
   const truth = truthOf(cluster.fixture, name);
   for (const tenant of tenants) {
     await truth(

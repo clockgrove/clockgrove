@@ -18,7 +18,7 @@ import {
 import * as deploy from "../../../scripts/ci/deploy.mjs";
 // biome-ignore format: @ts-expect-error covers only the next line.
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
-import { applyMigrations, databaseCreateOptions, psql, psqlQuery, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
+import { applyMigrations, databaseCreateOptions, psql, psqlQuery, withDisposableDatabase, worldDatabaseSettings } from "../../../scripts/database/lib.mjs";
 import { hostedGuestDefinition, literal, provisionHostedWorld } from "../local/hosted-fixture.js";
 import { bundleLocalWorker, HOSTED_ENTRY, type LocalDatabaseFixture } from "../local/world.js";
 import { guestTool } from "./guest-world-probe.js";
@@ -152,7 +152,7 @@ it.each(["rollback", "failed disposable deploy"])(
             await psql(
               tools,
               environment,
-              `CREATE DATABASE ${destination} ${databaseCreateOptions}`,
+              `CREATE DATABASE ${destination} ${databaseCreateOptions}; ${worldDatabaseSettings(destination)}`,
             );
             try {
               // biome-ignore format: @ts-expect-error covers only the next line.

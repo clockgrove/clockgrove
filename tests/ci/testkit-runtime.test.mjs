@@ -157,8 +157,10 @@ describe("@clockgrove/testkit/runtime", () => {
     await database.made;
     await database.drop();
     expect(statements).toEqual([
-      "CREATE DATABASE world_w1 TEMPLATE world_pristine",
-      "CREATE DATABASE world_w1_pristine TEMPLATE world_pristine",
+      'CREATE DATABASE "world_w1" TEMPLATE "world_pristine"',
+      'ALTER DATABASE "world_w1" SET jit=off',
+      'CREATE DATABASE "world_w1_pristine" TEMPLATE "world_pristine"',
+      'ALTER DATABASE "world_w1_pristine" SET jit=off',
       "DROP DATABASE IF EXISTS world_w1 WITH (FORCE)",
       "DROP DATABASE IF EXISTS world_w1_pristine WITH (FORCE)",
     ]);

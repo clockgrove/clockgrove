@@ -25,7 +25,10 @@ import {
 import { withOwnedPostgresWireBridge } from "./native-transport.mjs";
 import { currentDatabaseTestContext } from "./test-context.mjs";
 
+import { worldDatabaseSettings, worldQuerySetting } from "./world-settings.mjs";
+
 export { currentDatabaseTestContext } from "./test-context.mjs";
+export { copyWorldDatabase, worldDatabaseSettings } from "./world-settings.mjs";
 
 export const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -662,14 +665,17 @@ export async function applyMigrations(tools, environment, options = {}) {
     )
   ).trim();
   assertSupportedPgvectorVersion(availableVersion, "available pgvector extension");
-  const [schema, unclaimed, found, locale] = JSON.parse(
+  const [schema, unclaimed, found, locale, database, configured] = JSON.parse(
     await psqlQuery(
       tools,
       environment,
       `SELECT json_build_array(to_regnamespace('clockgrove') IS NOT NULL,
               shobj_description(oid, 'pg_database') IS NOT DISTINCT FROM ${literal(unclaimedBaseline)},
               obj_description(to_regnamespace('clockgrove'), 'pg_namespace'),
-              format('%s %s %s %s', datlocprovider, datcollate, datctype, coalesce(datlocale, '-')))
+              format('%s %s %s %s', datlocprovider, datcollate, datctype, coalesce(datlocale, '-')), datname,
+              EXISTS (SELECT FROM pg_db_role_setting
+                       WHERE setdatabase = pg_database.oid AND setrole = 0
+                         AND ${literal(worldQuerySetting)} = ANY(setconfig)))
          FROM pg_database WHERE datname = current_database()`,
     ),
   );
@@ -678,12 +684,19 @@ export async function applyMigrations(tools, environment, options = {}) {
     throw new Error(
       `database locale ${locale} is not ${databaseLocale}; recreate: CREATE DATABASE <name> ${databaseCreateOptions}`,
     );
+  // A resumed save can already have the current schema but lack the database default.
+  const settings = worldDatabaseSettings(database);
+  const unchanged = async () => {
+    if (!configured) await psql(tools, environment, settings);
+    return "unchanged";
+  };
   const matches = schema && found === stamp;
   if (matches && unclaimed) {
     await psql(
       tools,
       environment,
-      "DO $$ BEGIN EXECUTE format('COMMENT ON DATABASE %I IS NULL', current_database()); END $$;",
+      `${configured ? "" : `${settings};`}
+       DO $$ BEGIN EXECUTE format('COMMENT ON DATABASE %I IS NULL', current_database()); END $$;`,
     );
     return "claimed";
   }
@@ -698,11 +711,11 @@ export async function applyMigrations(tools, environment, options = {}) {
     const { refusal, numbered, named } = await resolveSchemaRelease(found, recorded);
     if (refusal !== undefined) {
       // Recreatable data under the same db/schema stays, whichever upgrades its records name.
-      if (matches && options.recreateOtherSchema === true) return "unchanged";
+      if (matches && options.recreateOtherSchema === true) return unchanged();
       throw new Error(refusal);
     }
     if (numbered.length + named.length === 0) {
-      if (matches) return "unchanged";
+      if (matches) return unchanged();
       throw new Error("db/schema changed without an upgrade in db/migrations");
     }
     input = upgradeSql({ numbered, named }, stamp);
@@ -732,6 +745,7 @@ export async function applyMigrations(tools, environment, options = {}) {
             "--file=-",
           ]
         : [...files.map((name) => `--file=${path.join(schemaDirectory, name)}`), "--file=-"]),
+      ...(configured ? [] : [`--command=${settings}`]),
       `--command=COMMENT ON SCHEMA clockgrove IS ${literal(stamp)}`,
     ],
     // The whole baseline in one transaction takes longer than the 30 s subprocess default

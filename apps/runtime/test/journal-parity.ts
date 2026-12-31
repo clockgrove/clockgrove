@@ -60,6 +60,7 @@ import {
 import { REPO_ROOT } from "../../../packages/simulator/cli/repo.js";
 import {
   applyMigrations,
+  copyWorldDatabase,
   psql,
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 } from "../../../scripts/database/lib.mjs";
@@ -421,10 +422,7 @@ export class ParityCluster {
     const known = this.worlds.get(pack);
     if (known !== undefined) return known;
     const template = `${this.name}_parity_template_${pack}`;
-    await admin(
-      this.fixture,
-      `CREATE DATABASE "${template.replaceAll('"', '""')}" TEMPLATE ${this.name}`,
-    );
+    await copyWorldDatabase(truthOf(this.fixture, "postgres"), template, this.name);
     const world: ParityWorld = {
       ...(await provisionTestWorld(this.fixture, await testWorld(pack), PRINCIPAL, template)),
       template,
@@ -442,10 +440,7 @@ export class ParityCluster {
   async clone(template: string): Promise<string> {
     this.databases += 1;
     const database = `${this.name}_parity_${this.databases}`;
-    await admin(
-      this.fixture,
-      `CREATE DATABASE ${database} TEMPLATE "${template.replaceAll('"', '""')}"`,
-    );
+    await copyWorldDatabase(truthOf(this.fixture, "postgres"), database, template);
     return database;
   }
 
