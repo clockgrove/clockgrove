@@ -376,7 +376,7 @@ it("shows a guest a brought thing's words over /mcp, and a repeated key only whi
   const [directory] = await readdir(join(open.state, "visitors"));
   using db = new DatabaseSync(join(open.state, "visitors", directory!, "visitors.sqlite"));
   const kept = db.prepare("SELECT answer FROM guest_actions WHERE key = 'show-1'").get();
-  expect(kept!.answer).toContain(shown.value.items[0].eventIds[0]);
+  expect(kept!.answer).toMatch(/"eventIds":\["[^"]+"\]/u);
   expect(kept!.answer).not.toContain("PLANTED-SIGN");
   expect((await call("shared_play", play)).value).toEqual(shown.value);
 

@@ -155,4 +155,4 @@ it("gives the same acts the same outcome in a shared and a private Wickerfold", 
 
 /** Digests, minted IDs, and the name a guest's ID gives them. */
 const MINTED =
-  /membership-(?:guest-)?[0-9a-f]{16}|[a-z]+(?:id)?[_-][0-9a-f]{16,64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{64}|Guest [0-9a-f]{6}/gu;
+  /membership-(?:guest-)?[0-9a-f]{16}|[a-z]+(?:id)?[_-][0-9a-f]{16,64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{64,}|Guest [0-9a-f]{6}/gu;

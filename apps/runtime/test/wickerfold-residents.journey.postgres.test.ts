@@ -67,7 +67,13 @@ it("answers a visitor to Wickerfold: growers who tended their plots unasked help
         (await call("shared_commons", { token, ...args })).value.outcome;
       const read = async (args: Record<string, unknown> = {}) =>
         (await call("shared_plot", { token, ...args })).value;
-      const done = { status: "committed", placeId: "wick.village", text: "Done." };
+      const done = {
+        status: "committed",
+        changeNumber: expect.any(String),
+        revision: expect.any(String),
+        placeId: "wick.village",
+        text: "Done.",
+      };
 
       expect((await read()).growers[0]).toEqual({
         id: "wick.plot-ansel",

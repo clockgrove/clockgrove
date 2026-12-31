@@ -150,6 +150,8 @@ it("answers a guest who asks a grower about the well from what that grower has h
       const hears = await signed.listen("visitor.speech", scope, "poll");
       expect((await talk(WELL)).outcome).toEqual({
         status: "committed",
+        changeNumber: expect.any(String),
+        revision: expect.any(String),
         talkId: expect.any(String),
         text: `You said: ${WELL}`,
         reply: { speaker: bettany, text: heard, sources },

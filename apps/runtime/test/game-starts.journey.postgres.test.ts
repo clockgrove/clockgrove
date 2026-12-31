@@ -19,6 +19,7 @@ import { truthOf } from "./world-fixture.js";
 
 const jo = {
   id: "one",
+  body: "visitor",
   place: "wick.village",
   held: ["wick.basket-green-1"],
   amounts: [{ thing: "wick.can-green-1", quantity: 10 }],
@@ -165,7 +166,10 @@ it("gives four players different starts and Jo alone the ferry knot", async ({
       expect(own.inventory.sort()).toEqual(["wick.basket-green-1", "wick.can-green-1"]);
       for (const [index, guest] of others.entries()) {
         const view = await games(guest);
-        expect(view.playing[0].start).toEqual({ id: ["two", "three", "four"][index] });
+        expect(view.playing[0].start).toEqual({
+          body: "visitor",
+          id: ["two", "three", "four"][index],
+        });
         expect(JSON.stringify(view)).not.toMatch(/Boat keeper|The tide|knot|assignments/);
         const other = await look(guest);
         expect(other.knowHow).toEqual([]);
@@ -193,10 +197,11 @@ it("gives four players different starts and Jo alone the ferry knot", async ({
         code: "start-unavailable",
       });
       await play(second, "game-join", { ...choice, startId: "a" });
-      expect((await games(captain)).playing[1].start).toEqual({ id: "b" });
+      expect((await games(captain)).playing[1].start).toEqual({ body: "visitor", id: "b" });
       await invite(late, choice.gameId);
       await play(late, "game-join", choice);
       expect((await games(late)).playing[0].start).toEqual({
+        body: "visitor",
         id: "reserve",
         place: "wick.wharf",
         held: ["wick.basket-green-3"],
@@ -215,7 +220,7 @@ it("gives four players different starts and Jo alone the ferry knot", async ({
           {
             spaceId: "wick.wharf",
             name: "Wharf",
-            light: "daylight",
+            light: "ambient",
             exits: [{ name: "west", to: "wick.village" }],
           },
         ],

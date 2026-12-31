@@ -99,7 +99,10 @@ export async function readTalkRegard(
     : undefined;
 }
 
-/** Answer only from the same revisions both admitted for this turn and still held by this resident. */
+/**
+ * Answer only from the same revisions both admitted for this turn and still held by this resident.
+ * Undefined when asked how something went that no such plan names: ordinary memory answers that.
+ */
 export async function readPlanAnswer(
   client: PostgreSqlClient,
   context: TrustedExecutionContext,
@@ -107,13 +110,14 @@ export async function readPlanAnswer(
   residentId: string,
   { upcoming, subject }: NonNullable<ReturnType<typeof planQuestion>>,
   prompt: string,
-): Promise<ConversationResponse> {
+): Promise<ConversationResponse | undefined> {
   const usage = { inputTokens: 0, outputTokens: 0, costMicrousd: 0, calls: 0 };
   const unknown = { text: "I don't know.", usage };
+  const unplanned = upcoming || !subject ? unknown : undefined;
   const admitted = promptMemories(prompt).filter(
     ({ record, how }) => record.kind === "belief" && how.way === "told",
   );
-  if (!admitted.length) return unknown;
+  if (!admitted.length) return unplanned;
   const authorization = worldAuthorization(context);
   const held = await readResidentDeeds(client, authorization, scope, residentId);
   if (held === "malformed-row") return unknown;
@@ -126,6 +130,7 @@ export async function readPlanAnswer(
   ).behaviorPorts(authorization, scope);
   const map = await behavior.visitorPolicyFor();
   const now = (await reader.hydrate(authorization, scope)).document.state.simulationTime;
+  let named = false;
   const reports = held.beliefs.flatMap(
     ({ beliefId, revision, plan, simulationTime, provenance }) => {
       if (!plan || provenance.ownerActorId !== residentId || BigInt(simulationTime) > now)
@@ -137,6 +142,7 @@ export async function readPlanAnswer(
       if (!memory || !place) return [];
       if (subject && ![plan.who, plan.what].some((value) => value.toLowerCase() === subject))
         return [];
+      named = true;
       const future = BigInt(plan.at) > now;
       if (upcoming ? !future || plan.status !== "planned" : future && plan.status !== "cancelled")
         return [];
@@ -146,7 +152,7 @@ export async function readPlanAnswer(
   const report = reports.sort((a, b) =>
     upcoming ? a.plan.at - b.plan.at : b.plan.at - a.plan.at,
   )[0];
-  if (!report) return unknown;
+  if (!report) return named ? unknown : unplanned;
   const {
     plan: { who, what, at, status },
     place,

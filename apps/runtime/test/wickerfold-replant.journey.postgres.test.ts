@@ -30,7 +30,13 @@ it("lets Wickerfold guests clear, replant from seed and refill in a live world, 
   const pack = writeQuietWickerfold(path.join(directory, "pack"));
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(fixture, workerScript, await pack, path.join(directory, "games"));
-    const done = { status: "committed", placeId: "wick.village", text: "Done." };
+    const done = {
+      status: "committed",
+      changeNumber: expect.any(String),
+      revision: expect.any(String),
+      placeId: "wick.village",
+      text: "Done.",
+    };
     const commons = async (call: Call, token: string, args: Record<string, unknown>) =>
       (await call("shared_commons", { token, plotId: STILE, ...args })).value.outcome;
     const read = async (call: Call, token: string) =>
@@ -52,7 +58,7 @@ it("lets Wickerfold guests clear, replant from seed and refill in a live world, 
         status: "refused",
         code: "full",
         reason:
-          "The watering can at The Stile bed, an open quickcress plot on the green is already full.",
+          "The Stile bed watering can at The Stile bed, an open quickcress plot on the green is already full.",
       });
       expect(await act(a, "plot-water", { quantity: 4 })).toEqual(done);
       const poured = await read(call, a.token);

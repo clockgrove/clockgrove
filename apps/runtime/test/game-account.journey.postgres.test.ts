@@ -99,9 +99,12 @@ it("checks one supported account for everyone still playing", async ({ onTestFin
     (await call("shared_notebook", { token })).value.entries.map(
       (e: { eventId: string }) => e.eventId,
     );
-  expect(await notes(first.token)).toContain(arrival);
-  expect(await notes(second.token)).toContain(walk);
-  expect(await notes(second.token)).not.toContain(arrival);
+  // A notebook signs its ids. Only the first player saw the first arrival, and both saw the walk.
+  const [seen, late] = [await notes(first.token), await notes(second.token)];
+  expect(seen).toHaveLength(3);
+  expect(late).toHaveLength(2);
+  const [arrivalNote, ...others] = seen.filter((id: string) => !late.includes(id));
+  expect(others).toEqual([]);
   // The exact answers and real event ids, but only the other player saw that arrival.
   await call("shared_commons", { token: second.token, kind: "game-start", game: "solo" });
   expect(await confirm(second, who, where, arrival!, walk!, "game-2")).toEqual({
@@ -120,8 +123,9 @@ it("checks one supported account for everyone still playing", async ({ onTestFin
   }
   expect(await vote(first)).toEqual(pending);
   expect(await vote(second, second.personaId)).toEqual(pending);
-  expect(await vote(second)).toEqual(pending);
-  expect(await vote(first)).toEqual({ ...pending, held: true });
+  // Players cite what their notebooks show, so the winning votes use its signed id.
+  expect(await vote(second, who, where, arrivalNote)).toEqual(pending);
+  expect(await vote(first, who, where, arrivalNote)).toEqual({ ...pending, held: true });
   expect((await gamesOf()).ended).toMatchObject([
     { id: gameId, players: [{ result: "win" }, { result: "win" }] },
   ]);

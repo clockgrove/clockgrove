@@ -20,6 +20,8 @@ const PLAIN = "I must see to my quickcress first. Ask me again by and by.";
 /** What a guest is told whenever she has no other answer: the same whatever the cause. */
 const plainly = {
   status: "committed",
+  changeNumber: expect.any(String),
+  revision: expect.any(String),
   talkId: expect.any(String),
   text: `You said: ${HELLO}`,
   reply: {

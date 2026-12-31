@@ -242,7 +242,10 @@ function guestsOf(world: LocalWorldReady, call: Call, fixture: LocalDatabaseFixt
     for (const result of ["poor", "good"]) {
       const args = { token: who.token, gameId, result, act: "go", exit: "hill" };
       const { outcome, look } = (await call("shared_try", args)).value;
-      answers.push([outcome, look.place.id]);
+      // Each world numbers its own changes.
+      const { changeNumber, ...same } = outcome;
+      expect(changeNumber).toEqual(expect.any(String));
+      answers.push([same, look.place.id]);
     }
     await go(who, "back");
     const { worldId } = await guestScope(world.origin, who.token);
@@ -361,7 +364,7 @@ it.concurrent(
             turn: null,
             score: { name: "Season", until: { games: 2 } },
             endsWhen: [
-              { by: "goal", when: at(HILL), who: "any", result: "win", others: "loss" },
+              { by: "goal", when: { is: "player-in" }, who: "any", result: "win", others: "loss" },
               { by: "giving-up", result: "loss", others: "neither" },
               { by: "agreeing", result: "neither", others: "neither" },
             ],

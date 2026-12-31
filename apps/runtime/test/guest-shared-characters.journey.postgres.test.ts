@@ -29,14 +29,14 @@ it("lets a guest give to, show and ask a character by the ids a look lists", {
   expect(asked.value.outcome).toMatchObject({
     status: "refused",
     code: "declined",
-    reason: "The keeper will not do that when asked.",
+    reason: "Keeper will not do that when asked.",
   });
   const errand = { place: "Chart gallery", task: "find", thing: "Lamp" };
   const sent = await call("shared_order", { token, act: "send", characterId: keeper, ...errand });
   expect(sent.value.outcome).toMatchObject({
     status: "refused",
     code: "declined",
-    reason: "The keeper goes nowhere when asked.",
+    reason: "Keeper goes nowhere when asked.",
   });
   expect((await call("shared_order", { token, act: "hear" })).value.outcome).toMatchObject({
     status: "refused",
