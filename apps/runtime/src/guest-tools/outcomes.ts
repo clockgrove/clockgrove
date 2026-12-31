@@ -1,7 +1,6 @@
-import { refereeWord } from "../private-game-view.js";
 import type { GuestCommand, SentCommand } from "./family.js";
 import { guestCommands, guestFamilies } from "./listed-families.js";
-import { type Fields, list, message } from "./schema.js";
+import { type Fields, list, message, refereeWord } from "./schema.js";
 
 /** A player reads the world's words, never how it rules (a referee, its model or budget). */
 export function plain(code: unknown, reason: unknown) {

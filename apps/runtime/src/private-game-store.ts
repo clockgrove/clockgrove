@@ -8,14 +8,14 @@ import { openGuestActions, tokenDigest } from "./guest-shared.js";
 import { type callRecord, completion } from "./private-game-calls.js";
 
 import { openGameMediaStore } from "./private-game-media-store.js";
+import type { NewsKind } from "./private-game-news.js";
 import {
   changedNews,
   type NewsAgreement,
   type NewsChange,
-  type NewsKind,
   NO_NEWS,
   newsConsent,
-} from "./private-game-news.js";
+} from "./world-news-kinds.js";
 
 type Call = ReturnType<typeof callRecord>;
 
@@ -1088,7 +1088,7 @@ export function openGameStore(db: GameSql, now: () => number) {
         if (!player) return undefined;
         if (change) {
           const { agreement, used } = newsOf(id, viewer);
-          const next = changedNews(agreement, change, offered, used);
+          const next = changedNews(agreement, change, offered, used, "game");
           if (typeof next === "string") return next;
           keepNews(id, viewer, JSON.stringify(next));
         }

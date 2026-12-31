@@ -90,7 +90,7 @@ import {
   openGameMedia,
   type PrivateGameMedia,
 } from "./private-game-media.js";
-import { NEWS_KINDS, offeredNews, parseNewsChange } from "./private-game-news.js";
+import { NEWS_KINDS, offeredNews } from "./private-game-news.js";
 import { changedAnswer, type GameStore, jsonAnswer } from "./private-game-store.js";
 import {
   gameJournal,
@@ -118,6 +118,7 @@ import {
 } from "./trusted-issuers.js";
 import type { RuntimeScope } from "./types.js";
 import { availableMedia, type WorldMedia, worldTurn } from "./world-media.js";
+import { parseNewsChange } from "./world-news-kinds.js";
 
 const rules = new Map(
   Object.entries({
@@ -2152,7 +2153,8 @@ export function openPrivateGames(options: {
     );
     if (sensitive) return json(sensitiveTextRefusal(sensitive), SENSITIVE_TEXT_STATUS);
     if (news && id) {
-      const change = request.method === "POST" ? parseNewsChange(text ?? "[]") : undefined;
+      const change =
+        request.method === "POST" ? parseNewsChange(text ?? "[]", NEWS_KINDS) : undefined;
       if (request.method === "POST" && !change)
         return json(
           { error: text === undefined ? "request-too-large" : "invalid-body" },

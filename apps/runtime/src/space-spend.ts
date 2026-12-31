@@ -3,7 +3,7 @@ import { decodeOpaqueId, type SpaceUsageAdmissionSource } from "@clockgrove/cont
 import { sha256Hex } from "@clockgrove/kernel";
 import type { ModelGateway } from "@clockgrove/model-gateway";
 import { freshTraceId, withClientTransaction } from "@clockgrove/persistence";
-import { NO_CALL, type TalkUsage, talkUsage } from "./character-talk.js";
+import { NO_CALL, type TalkUsage, talkUsage } from "./cost-totals.js";
 import { appendFeatureCall, type FeatureConnection, recordModelCost } from "./model-accounting.js";
 import { type AdmissionAnswer, admitSpaceSpend, spaceAdmission } from "./usage-admission.js";
 import type { UsageSigningSecret } from "./usage-webhooks.js";

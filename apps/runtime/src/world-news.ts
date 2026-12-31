@@ -1,5 +1,5 @@
-// A player's agreement to be told of news in a world (issue 2210), under the rules private games use
-// (private-game-news.ts). It is kept beside the world (db/schema/29_member_news.sql), never in its
+// A player's agreement to be told of news in a world (issue 2210).
+// It is kept beside the world (db/schema/29_member_news.sql), never in its
 // journal, and every call here is for the caller's own agreement. docs/protocols/world-news.md.
 
 import { evaluateDeliveryPolicy, type RuntimeAuthorizationContext } from "@clockgrove/application";
@@ -18,23 +18,21 @@ import {
   withClientTransaction,
 } from "@clockgrove/persistence";
 import { nowDate } from "./clock.js";
-import {
-  changedNews,
-  type NewsAgreement,
-  type NewsChange,
-  NO_NEWS,
-  newsConsent,
-  parseNewsChange,
-} from "./private-game-news.js";
 import type { RuntimeScope } from "./types.js";
 import { type NewsCall, openNewsAddress } from "./visitor-news.js";
 import { listed } from "./visitor-webhooks.js";
 import { behaviorPolicyOf, visitorPolicyOf } from "./visitors.js";
 import { WorldCatchingUpError, worldAuthorization } from "./world-commands.js";
 import {
+  changedNews,
   LONGEST_FRESH_HOURS,
+  type NewsAgreement,
   type NewsByKind,
+  type NewsChange,
+  NO_NEWS,
+  newsConsent,
   offeredWorldNews,
+  parseNewsChange,
   staleAt,
   WORLD_NEWS_KINDS,
   type WorldNewsKind,

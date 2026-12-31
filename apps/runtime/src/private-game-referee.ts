@@ -11,7 +11,7 @@ import {
   visitorRefereeDecision,
 } from "@clockgrove/model-gateway";
 import type { RefereeMenu, RefereeRuling } from "@clockgrove/simulator";
-import { NO_CALL, type TalkUsage } from "./character-talk.js";
+import { NO_CALL, type TalkUsage } from "./cost-totals.js";
 import type { WorldModelGateway } from "./model-gateway-choice.js";
 import type { RefereePort } from "./private-games.js";
 import type { SpendAdmission } from "./usage-admission.js";

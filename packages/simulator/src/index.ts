@@ -2,6 +2,7 @@ export {
   blowSteps,
   CONDITION_STEPS,
   type ConditionStep,
+  examineText,
   fallSteps,
   loadSteps,
   piecesOf,
@@ -50,7 +51,6 @@ export {
 } from "./host.js";
 export {
   answerFacts,
-  examineText,
   type FactSense,
   type FactViewer,
   type KnownFact,

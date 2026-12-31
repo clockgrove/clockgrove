@@ -11,7 +11,7 @@ import {
   type RefereeVisitor,
   withClientTransaction,
 } from "@clockgrove/persistence";
-import { NO_CALL, talkUsage } from "./character-talk.js";
+import { NO_CALL, talkUsage } from "./cost-totals.js";
 import { logModelCall } from "./local-model-log.js";
 import { featureAccounting, recordModelCost } from "./model-accounting.js";
 import { featureCallId, modelTrace } from "./traced-model-gateway.js";

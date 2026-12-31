@@ -166,7 +166,7 @@ import {
   type CanonicalRuntimeStateSource,
   PostgreSqlCanonicalRuntimeStateSource,
 } from "./canonical-state.js";
-import { hostedCharacterTalk, type TalkUsage } from "./character-talk.js";
+import { hostedCharacterTalk } from "./character-talk.js";
 import { now, nowDate, toPlatform } from "./clock.js";
 import type { ActorAgentDO, DurableObjectState, SpaceDO, WorldDO } from "./cloudflare-adapters.js";
 import {
@@ -185,6 +185,7 @@ import { connectionTicketCaller } from "./connection-tickets.js";
 import type { ConsolidationConnection, ConsolidationWorkflowBinding } from "./consolidation.js";
 import type { ConversationStores, TurnOwners } from "./conversations.js";
 import { clientOrigins, withCors } from "./cors.js";
+import type { TalkUsage } from "./cost-totals.js";
 import { databaseRoundTrip } from "./database-distance.js";
 import { PostgreSqlDecisionCognitionInspector } from "./decision-cognition.js";
 import type { UtilityDriver } from "./decision-shadow.js";
