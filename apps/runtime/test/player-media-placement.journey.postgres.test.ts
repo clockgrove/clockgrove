@@ -67,7 +67,7 @@ it("credits only perceived placements through recall, a lift, resident help and 
   await run(a, "carry", { act: "recall", thingId: thing });
   expect(await why(a)).toMatchObject({
     by: { id: a.personaId },
-    text: expect.stringContaining("called the Hammer back"),
+    text: expect.stringContaining("called Hammer back"),
   });
   await go(c, "south");
   expect((await why(c, chest)).by).toBeNull();
@@ -79,7 +79,7 @@ it("credits only perceived placements through recall, a lift, resident help and 
   await go(a, "south");
   expect(await why(a)).toMatchObject({
     by: { id: a.personaId },
-    text: expect.stringContaining("put the Hammer down"),
+    text: expect.stringContaining("put Hammer down"),
   });
   await pickup(a);
   const held = await run(a, "play_act", {

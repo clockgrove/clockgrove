@@ -12,7 +12,7 @@ import {
 import { JOURNAL_EVENT_REGISTRY } from "../event-registry.js";
 import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
 import { verifyJournalRequest } from "../journal-verification.js";
-import { encodePartitionState } from "../partition-state.js";
+import { leftState } from "../partition-state.js";
 import { crossingHands } from "./crossing-hands.js";
 import { holdingEvent } from "./record.js";
 import type { Dealt, LockedPartitionState, WorldCommandAppend } from "./types.js";
@@ -118,7 +118,7 @@ export function withHoldings(
     state: withPrivateHoldings(after.state, held),
     randomState: random,
   };
-  const next = commit?.state ?? encodePartitionState(leftAfter!);
+  const next = commit?.state ?? leftState(locked, leftAfter!);
   return {
     ...act,
     ...(retain && leftAfter && { after: leftAfter }),

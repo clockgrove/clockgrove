@@ -34,7 +34,7 @@ it("keeps earlier rooms through undo and restart until seen again", async () => 
   const gallery = {
     spaceId: "beacon.gallery",
     name: "Chart gallery",
-    light: "daylight",
+    light: "ambient",
     exits: [
       { name: "south", taken: false, to: "beacon.hall" },
       { name: "up", taken: false },
@@ -57,7 +57,7 @@ it("keeps earlier rooms through undo and restart until seen again", async () => 
     {
       spaceId: "beacon.store",
       name: "Oil store",
-      light: "daylight",
+      light: "ambient",
       fromBefore: true,
       exits: [{ name: "west", taken: true, to: "beacon.hall" }],
     },

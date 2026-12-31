@@ -30,7 +30,7 @@ import { decodeCanonicalNode, encodeCanonicalNode } from "../canonical-node.js";
 import { JOURNAL_EVENT_REGISTRY } from "../event-registry.js";
 import type { JournalEventDraft, JournalExecuteRequest } from "../journal.js";
 import { computePayloadHash, verifyJournalRequest } from "../journal-verification.js";
-import { encodePartitionState, plainValue } from "../partition-state.js";
+import { leftState, plainValue } from "../partition-state.js";
 import {
   CLOCK_POLICY_CHANGED,
   playedClockPolicy,
@@ -602,7 +602,7 @@ export function withGames(
   const left = commit
     ? undefined
     : { ...after!, state: { ...(injured ?? after!.state), ...header } };
-  const next = commit?.state ?? encodePartitionState(left!);
+  const next = commit?.state ?? leftState(locked, left!);
   const ended = settled.facts.some(({ action }) => action === "game-ended");
   const {
     agreement: _agreement,
