@@ -35,7 +35,7 @@ it("pays the seller from a visitor quote without a listed till", async ({ onTest
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(fixture, worker, pack, join(directory, "games"));
     await serve("provision", async (_world, call) => {
-      const { token } = (await call("shared_join")).value;
+      const { token } = (await call("play_join")).value;
       await call("shared_go", { token, exit: "yard" });
       const purseId = "tallowmere.purse",
         goodsId = "tallowmere.hamper";

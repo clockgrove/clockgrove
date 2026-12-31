@@ -161,7 +161,7 @@ it.concurrent("signals speech, visitors, acts and outcomes independently", async
   await choose("visitor");
   await say(bo.token, "Someone is coming.");
   expect(await sweep(90 * MINUTE)).toEqual([]);
-  await call("shared_join");
+  await call("play_join");
   await sent(2, "visitor");
   await choose("act");
   await wave();
@@ -207,9 +207,9 @@ it.concurrent("asks an away friend once for each undo or restart that needs thei
   const { feed, register } = await teller(URL_);
   town.answers(feed.createWebhookHandler());
   const { token, invitation, world } = (
-    await call("start_world", { token: bo.token, key: "ours", time: "play" })
+    await call("play_start", { token: bo.token, key: "ours", time: "play" })
   ).value;
-  const friend = (await call("enter_world", { token: ada.token, invitation })).value.token;
+  const friend = (await call("play_join", { token: ada.token, invitation })).value.token;
   const { quietHours } = (await call("news", { token: ada.token })).value;
   await call("news", { token: friend, on: true, kinds: ["skip"], timeZone: "UTC", quietHours });
   await register(friend);

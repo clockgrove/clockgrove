@@ -41,8 +41,8 @@ it("plays local skies in a town and a private world", async ({ onTestFinished })
     });
     const { token } =
       sky === "sun"
-        ? (await call("start_world", { entry: "one", time: "play" })).value
-        : (await call("shared_join")).value;
+        ? (await call("play_start", { entry: "one", time: "play" })).value
+        : (await call("play_join")).value;
     const step = async (weather: string, wetness: string, heat: string) => {
       await call("play_act", { token, action: { kind: "sleep", minutes: 1 } });
       const { look } = (await call("play_look", { token })).value;

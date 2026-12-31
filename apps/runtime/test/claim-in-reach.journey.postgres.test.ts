@@ -15,7 +15,7 @@ it("claims things in reach and shows the claim only to witnesses", async ({ onTe
     behavior: { ownership: { schemaVersion: 1, belongings: [{ objectId: chest, owner: null }] } },
   });
   const { call } = world;
-  const join = async () => (await call("shared_join")).value;
+  const join = async () => (await call("play_join")).value;
   const a = await join(),
     b = await join(),
     away = await join();

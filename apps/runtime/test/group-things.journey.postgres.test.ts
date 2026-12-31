@@ -22,8 +22,8 @@ it("shares a find, returns it from a friend or a distant floor and rewinds both"
       ),
     }),
   });
-  const a = (await call("start_world", { entry: "invited" })).value;
-  const b = (await call("enter_world", { invitation: a.invitation })).value;
+  const a = (await call("play_start", { entry: "invited" })).value;
+  const b = (await call("play_join", { invitation: a.invitation })).value;
   type Friend = { token: string; personaId: string };
   const run = async (p: Friend, tool: string, args = {}) => {
     const { value, error, text } = await call(tool, { token: p.token, ...args });

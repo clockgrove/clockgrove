@@ -19,7 +19,7 @@ const CARD = "my card is 4111 1111 1111 1111";
 it("lets a holder write on, tear up and answer what was left, for every finder to know", async () => {
   await lighthouseWorld(WORDS, async (world) => {
     const { live, uploads, sql, catchUp, stored, tool, post, send, move } = world;
-    const [ada, bo] = [await tool("shared_join", {}), await tool("shared_join", {})];
+    const [ada, bo] = [await tool("play_join", {}), await tool("play_join", {})];
     const { notice } = await tool("shared_media", { token: ada.token });
     expect(notice.seenBy).toContain("write on it, tear it up or answer it");
     expect(notice.deleting).toContain("can't be brought back");
@@ -173,8 +173,8 @@ it("lets a holder write on, tear up and answer what was left, for every finder t
     expect(await marks(ada, sound.thing)).toEqual(["brought", "left"]);
 
     // A world of one's own has the same acts, over the same tools and HTTP.
-    const cy = await tool("start_world", {});
-    const di = await tool("enter_world", { invitation: cy.invitation });
+    const cy = await tool("play_start", {});
+    const di = await tool("play_join", { invitation: cy.invitation });
     const mine = { ...live.scope, ...cy.world };
     const [door, reel] = [await bring(cy, "photo"), await bring(di, "sound")];
     // What an undo takes back is off the photo, and still there for the town's moderators to judge.

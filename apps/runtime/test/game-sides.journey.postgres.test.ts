@@ -69,7 +69,7 @@ it("hands a valley to an invited guest who plays to the ending", async ({ onTest
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(fixture, worker, pack, path.join(directory, "g"));
     await serve("provision", async (_world, call) => {
-      const join = async (): Promise<Guest> => (await call("shared_join")).value;
+      const join = async (): Promise<Guest> => (await call("play_join")).value;
       const [north, east, west, south, next] = [
         await join(),
         await join(),

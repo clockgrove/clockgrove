@@ -41,7 +41,7 @@ it("keeps the night between friends' visits until both sleep", { timeout: 240_00
       );
     const morning = { until: "morning" };
     const { worldId, token, friendToken } = await serve("provision", async (_, call) => {
-      const mine = (await call("start_world", { entry: "invited", time: "play" })).value;
+      const mine = (await call("play_start", { entry: "invited", time: "play" })).value;
       const {
         token,
         invitation,
@@ -52,7 +52,7 @@ it("keeps the night between friends' visits until both sleep", { timeout: 240_00
       await act(call, token, "shared_sleep", { until: "01:00" });
       expect(await clock(worldId)).toBe(HOUR);
 
-      const friend = (await call("enter_world", { invitation, allowSkip: false })).value;
+      const friend = (await call("play_join", { invitation, allowSkip: false })).value;
       expect(friend.as).toBe("play");
       await act(call, token, "shared_commons", { kind: "plot-water", plotId: STILE, quantity: 1 });
       expect(await clock(worldId)).toBe(HOUR + 180_000);

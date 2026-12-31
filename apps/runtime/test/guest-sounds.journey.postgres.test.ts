@@ -49,7 +49,7 @@ it("makes a guest's sound heard as far as it carries, and nothing more", {
     },
   });
   const { call, world } = running;
-  const join = async () => (await call("shared_join")).value;
+  const join = async () => (await call("play_join")).value;
   const [maker, near, next, far] = [await join(), await join(), await join(), await join()];
   const go = (token: string, exit: string) => call("shared_go", { token, exit });
   await go(next.token, "north");
@@ -201,8 +201,8 @@ it("is answered by the resident it is made at, who is told a sound and not the p
     const worker = bundleLocalWorker(directory);
     const serve = serving(fixture, worker, wickerfold, games, model.origin, script);
     await serve("provision", async (_world, call) => {
-      const singer = (await call("shared_join")).value;
-      const other = (await call("shared_join")).value;
+      const singer = (await call("play_join")).value;
+      const other = (await call("play_join")).value;
       const bettany = { id: "wick.bettany", name: "Bettany Crake", proper: true };
       const sung = (await call("shared_attempt", { token: singer.token, text: WORDS })).value;
       expect(sung.outcome).toMatchObject({

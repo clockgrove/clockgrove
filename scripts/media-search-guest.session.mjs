@@ -21,7 +21,7 @@ for (const search of ["room", "world"]) {
       bringing,
       async ({ live, app, withSqlClient }) => {
         const guest = await app();
-        const { token } = (await guest.tool("shared_join", {})).value;
+        const { token } = (await guest.tool("play_join", {})).value;
         const tool = async (name, args = {}) => {
           const result = await guest.tool(name, { token, ...args });
           expect(result.error, name).toBe(false);

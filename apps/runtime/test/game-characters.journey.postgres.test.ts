@@ -50,7 +50,7 @@ it("waits for the player before the pilot agrees by fallback", async ({ onTestFi
       ],
     },
   });
-  const { token, world } = (await call("start_world", { entry: "one" })).value;
+  const { token, world } = (await call("play_start", { entry: "one" })).value;
   const { worldId } = world;
   const sql = truthOf(fixture as never);
   const game = async () => (await call("shared_games", { token })).value.playing[0];

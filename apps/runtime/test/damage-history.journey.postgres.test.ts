@@ -90,7 +90,7 @@ it("traces damage only as far as the player knows it", async ({ onTestFinished }
     const leave = { kind: "go", exit: "north" };
     let saved;
     try {
-      const town = await ask("shared_join");
+      const town = await ask("play_join");
       await play(town.token, pickup);
       await play(town.token, light);
       expect(

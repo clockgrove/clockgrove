@@ -32,8 +32,8 @@ it("lets one visitor claim the Wickerfold plot another left to lapse", {
 
     const before = await serve("provision", async (world, call) => {
       const advance = advanceWickerfold(world);
-      const a = (await call("shared_join")).value;
-      const b = (await call("shared_join")).value;
+      const a = (await call("play_join")).value;
+      const b = (await call("play_join")).value;
       expect(await act(call, a.token, "plot-claim")).toMatchObject({ status: "committed" });
       expect(await act(call, b.token, "plot-claim")).toMatchObject({ code: "held" });
 

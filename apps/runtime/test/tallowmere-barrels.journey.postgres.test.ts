@@ -29,7 +29,7 @@ it("hears the cooper blame oak and the sawyer blame the cooper", { timeout: 300_
       path.join(directory, "games"),
     );
     await serve("provision", async (world, call) => {
-      const { token } = (await call("shared_join")).value;
+      const { token } = (await call("play_join")).value;
       const look = async () => (await call("shared_look", { token })).value;
       const quotes = async () => (await look()).quotes;
       const square = await look();
@@ -156,7 +156,7 @@ it("hears the cooper blame oak and the sawyer blame the cooper", { timeout: 300_
       expect(soldOut.saleStories).toEqual([
         { id: "tallowmere.cooper", words: "I sold one barrel for 9 coins." },
       ]);
-      const other = (await call("shared_join")).value;
+      const other = (await call("play_join")).value;
       await call("shared_go", { token: other.token, exit: "yard" });
       for (const thingId of [purseId, hamper]) {
         expect(

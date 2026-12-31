@@ -85,8 +85,7 @@ export async function nightTown(
   });
   const { runtime, world: memberships, keyring } = fixture!;
   const sql = await worldDatabase(runtime);
-  const join = async () =>
-    (await call("shared_join")).value as { token: string; personaId: string };
+  const join = async () => (await call("play_join")).value as { token: string; personaId: string };
   const [ada, bo] = [await join(), await join()];
 
   // It is night for both: their quiet hours began an hour ago and end in two.

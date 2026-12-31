@@ -187,7 +187,7 @@ it("turns a guest's own words into one act of every family, or none", {
   const witnesses = start("witnesses", true, undefined, { refereeScript, tellDeeds: true });
   const world = await start("hall", true, undefined, { refereeScript, ...lighthouseFor });
   const { call } = world;
-  const { token } = (await call("shared_join")).value;
+  const { token } = (await call("play_join")).value;
   const { events, head, read, replays } = journalOf(world);
   // The guest passed a photo at the world, whose row only they may write.
   await call("shared_say", { token, text: "Hello." });
@@ -260,7 +260,7 @@ it("turns a guest's own words into one act of every family, or none", {
   expect(await read(recorded, ["%kettle%"], guest!.principal_id)).not.toEqual([{ holding: 0 }]);
   for (const part of [NOTE, "Rosebud", "Daffodil", "Marigold", "Hyacinth"])
     expect(await read(recorded, [`%${part}%`], guest!.principal_id)).toEqual([{ holding: 0 }]);
-  const witness = (await call("shared_join")).value.token;
+  const witness = (await call("play_join")).value.token;
   expect((await call("play_recap", { token: witness })).value).not.toHaveProperty("attempts");
   // Words that would tear it up are only warned of: it is torn by naming the thing on the player's yes.
   const warned = (await call("shared_attempt", { token, text: TEAR })).value.outcome;
@@ -299,7 +299,7 @@ it("turns a guest's own words into one act of every family, or none", {
   await replays();
 
   // A world started from the town's pack takes the same words, by the same step.
-  const mine = (await call("start_world", {})).value;
+  const mine = (await call("play_start", {})).value;
   expect(mine.world.worldId).not.toBe(world.world.scope.worldId);
   // Its author's picture is torn up there by whoever holds it, and is no player's to write on.
   const own = { token: mine.token, target: "beacon.axe-01" };
@@ -327,7 +327,7 @@ it("turns a guest's own words into one act of every family, or none", {
   });
 
   const guild = await market;
-  const maker = (await guild.call("shared_join")).value.token;
+  const maker = (await guild.call("play_join")).value.token;
   await sayEach(guild, maker, casesOf("town"));
   for (const exit of ["yard", "east plot"]) await guild.call("shared_go", { token: maker, exit });
   const { claim, ...composed } = building;
@@ -353,23 +353,23 @@ it("turns a guest's own words into one act of every family, or none", {
   expect(named.value.outcome).toMatchObject({ status: "committed" });
   await sayEach(guild, maker, composed);
   // An invitation is given to someone here, and taken back once they have gone.
-  const friend = (await guild.call("shared_join")).value;
+  const friend = (await guild.call("play_join")).value;
   const { invite, revoke } = inviting(friend.personaId);
   for (const exit of ["yard", "east plot"])
     await guild.call("shared_go", { token: friend.token, exit });
   await sayEach(guild, maker, { invite });
-  await guild.call("shared_leave", { token: friend.token });
+  await guild.call("play_leave", { token: friend.token });
   await sayEach(guild, maker, { revoke, leave });
   await journalOf(guild).replays();
 
   const watched = await witnesses;
-  await sayEach(watched, (await watched.call("shared_join")).value.token, casesOf("witnesses"));
+  await sayEach(watched, (await watched.call("play_join")).value.token, casesOf("witnesses"));
 
   const unhurried = await slow;
-  await sayEach(unhurried, (await unhurried.call("shared_join")).value.token, casesOf("paced"));
+  await sayEach(unhurried, (await unhurried.call("play_join")).value.token, casesOf("paced"));
 
   const lane = await green;
-  const farmer = (await lane.call("shared_join")).value;
+  const farmer = (await lane.call("play_join")).value;
   await sayEach(lane, farmer.token, casesOf("farm"));
   const kept = await journalOf(lane).head();
   const over = (await lane.call("shared_attempt", { token: farmer.token, text: OVER })).value;
@@ -379,7 +379,7 @@ it("turns a guest's own words into one act of every family, or none", {
     reason: expect.stringMatching(/ask for too much\. .*how much water they offer.*, 10 at most/u),
   });
   expect(await journalOf(lane).head()).toEqual(kept);
-  await lane.call("shared_join");
+  await lane.call("play_join");
   await sayEach(lane, farmer.token, help);
   const talked = (await lane.call("shared_attempt", { token: farmer.token, text: TALK })).value;
   expect(talked.outcome).toMatchObject({

@@ -18,7 +18,7 @@ async function player(world: World, name: string) {
     look: async () => (await world.call("shared_look", { token })).value,
     act: async (action: object) => (await world.call("shared_commons", { token, ...action })).value,
     go: async (exit: string) => (await world.call("shared_go", { token, exit })).value,
-    leave: async () => world.call("shared_leave", { token }),
+    leave: async () => world.call("play_leave", { token }),
   };
 }
 

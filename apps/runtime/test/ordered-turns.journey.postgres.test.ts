@@ -73,7 +73,7 @@ it("rotates a town table and preserves a private turn across idle expiry and res
     const sql = truthOf(fixture);
     const saved = await serve("provision", async (_world, call) => {
       expect((await controlClock(_world, { ..._world.scope }, "ResumeWorld")).ok).toBe(true);
-      const enter = async () => (await call("shared_join")).value;
+      const enter = async () => (await call("play_join")).value;
       const a = await enter(),
         b = await enter(),
         watch = await enter();
@@ -129,8 +129,8 @@ it("rotates a town table and preserves a private turn across idle expiry and res
         .toBe("last");
       expect((await game(call, a.token)).turn).not.toHaveProperty("deadline");
 
-      const { token, invitation, world } = (await call("start_world", {})).value;
-      const friend = (await call("enter_world", { invitation })).value;
+      const { token, invitation, world } = (await call("play_start", {})).value;
+      const friend = (await call("play_join", { invitation })).value;
       const before = (await game(call, friend.token)).turn;
       expect(BigInt(before.deadline)).toBeGreaterThan(BigInt(Date.now()) + 86400000n);
       expect(before).toMatchObject({ player: { you: true }, id: "choose" });

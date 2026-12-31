@@ -300,6 +300,6 @@ it("uses the living menu for force, bar, brace, leg up, shared lift and gift", a
     const hint = await call("play_hint", { token, level: "answer" });
     expect.soft(hint.value.hint?.text, id).toBe(expected);
     if (id === "brace") await call("shared_carry", { token, act: "drop", thingId: hammer });
-    await call("shared_leave", { token });
+    await call("play_leave", { token });
   }
 });

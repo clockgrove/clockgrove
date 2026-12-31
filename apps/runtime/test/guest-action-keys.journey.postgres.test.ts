@@ -97,8 +97,8 @@ it("answers a shared guest's keyed say and attempt once, heard once, and refuses
 }, async ({ onTestFinished }) => {
   const start = await guestWorlds(onTestFinished);
   const { call } = await start("open", true);
-  const a = (await call("shared_join")).value;
-  const b = (await call("shared_join")).value;
+  const a = (await call("play_join")).value;
+  const b = (await call("play_join")).value;
 
   const say = { token: a.token, text: "Hello there.", key: "hello-1" };
   const said = await call("shared_say", say);
@@ -170,9 +170,9 @@ it("runs one shared keyed call at a time: an overlapping repeat waits for its an
     privateGameNow: () => Date.now() + skew,
   });
   const [a, b, c] = [
-    (await call("shared_join")).value,
-    (await call("shared_join")).value,
-    (await call("shared_join")).value,
+    (await call("play_join")).value,
+    (await call("play_join")).value,
+    (await call("play_join")).value,
   ];
   const heard = async (token: string) => (await call("shared_wait", { token })).value.speech;
 

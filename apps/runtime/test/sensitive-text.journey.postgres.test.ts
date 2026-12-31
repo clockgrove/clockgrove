@@ -222,8 +222,8 @@ it("refuses card numbers, bank accounts, keys and API keys on every visitor door
   expect(await snapshot()).toEqual(before);
 
   // The shared space over the guest MCP and its own HTTP command route.
-  const a = (await tool("shared_join")).value;
-  const b = (await tool("shared_join")).value;
+  const a = (await tool("play_join")).value;
+  const b = (await tool("play_join")).value;
   const scope = await guestScope(world.origin, a.token);
   const guestContext = await contextOf(a.token, scope);
   const memberContext = await contextOf(world.player.credential, world.scope);

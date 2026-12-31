@@ -46,8 +46,8 @@ it("plays, shows and passes private pieces and names carried and distant propert
     },
   });
   const { call } = world;
-  const { token } = (await call("shared_join")).value;
-  const other = (await call("shared_join")).value;
+  const { token } = (await call("play_join")).value;
+  const other = (await call("play_join")).value;
   const say = async (text: string, speaker = token) =>
     (await call("shared_attempt", { token: speaker, text })).value.outcome;
   const hand = async (who: string) =>

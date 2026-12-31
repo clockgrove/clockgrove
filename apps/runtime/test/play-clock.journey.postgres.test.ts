@@ -49,7 +49,7 @@ it("moves time by each act's length and by nothing else", {
   ]);
 
   // A pack that says "play" gives no other clock; one that says "either" leaves it to the starter.
-  expect(await play.call("start_world", { time: "own", entry: "one" })).toMatchObject({
+  expect(await play.call("play_start", { time: "own", entry: "one" })).toMatchObject({
     error: true,
     value: { status: 409, error: "time-not-offered" },
   });
@@ -72,7 +72,7 @@ it("moves time by each act's length and by nothing else", {
   };
   /** How far going north moves the time of the world `started` there. */
   const north = async ({ call, fixture }: typeof play, started: object) => {
-    const { token, world } = (await call("start_world", { entry: "one", ...started })).value;
+    const { token, world } = (await call("play_start", { entry: "one", ...started })).value;
     const before = await clockOf(world.worldId, fixture);
     const gone = await call("shared_go", { token, exit: "north" });
     expect(gone.value.outcome).toMatchObject({ status: "committed" });
@@ -80,7 +80,7 @@ it("moves time by each act's length and by nothing else", {
   };
   expect(await north(play, {})).toBe(MINUTE);
   // A game's time limit is met by the time its player's acts take, and stops the world there.
-  const timed = (await play.call("start_world", { entry: "one" })).value;
+  const timed = (await play.call("play_start", { entry: "one" })).value;
   const stopped = async (minutes: number) => {
     const nap = { token: timed.token, minutes, key: `nap-${minutes}` };
     const { outcome } = (await play.call("shared_sleep", nap)).value;
@@ -95,10 +95,10 @@ it("moves time by each act's length and by nothing else", {
   // The choice is the world's from birth: its key gives the same world, or none with another clock.
   expect(await north(either, { time: "own" })).toBe(0);
 
-  const guest = (await call("start_world", { key: "mine" })).value.token;
-  const mine = (await call("start_world", { token: guest, key: "mine", time: "play" })).value;
+  const guest = (await call("play_start", { key: "mine" })).value.token;
+  const mine = (await call("play_start", { token: guest, key: "mine", time: "play" })).value;
   const { token } = mine;
-  expect(await call("start_world", { token, key: "mine", time: "own" })).toMatchObject({
+  expect(await call("play_start", { token, key: "mine", time: "own" })).toMatchObject({
     error: true,
     value: { status: 409, error: "key-used" },
   });
@@ -149,7 +149,7 @@ it("moves time by each act's length and by nothing else", {
 
   // Talk takes no time, and whoever is there perceives it.
   const { token: friend, personaId: friendId } = (
-    await call("enter_world", { invitation: mine.invitation })
+    await call("play_join", { invitation: mine.invitation })
   ).value;
   const { people } = (await call("shared_look", { token })).value;
   await takes(0, "shared_say", { text: "Good evening." }, done);
@@ -174,7 +174,7 @@ it("moves time by each act's length and by nothing else", {
   ]);
   // One player can't sleep the time of another away.
   await takes(0, "shared_sleep", { minutes: 5 }, { ...done, waitingFor: [friendId] });
-  await call("shared_leave", { token: friend });
+  await call("play_leave", { token: friend });
   await took(5 * MINUTE, "the last blocker leaves");
 
   // Reading takes no time and leaves nothing behind: a look, why something happened, and a recap.
@@ -211,7 +211,7 @@ it("moves time by each act's length and by nothing else", {
   await sleeping;
 
   // Both moves cost one interval. The second still happens at the new present.
-  const other = (await call("enter_world", { invitation: mine.invitation })).value.token;
+  const other = (await call("play_join", { invitation: mine.invitation })).value.token;
   const from = now;
   const goes = async (who: string): Promise<object> => {
     const { outcome } = (await call("shared_go", { token: who, exit: "north" })).value;

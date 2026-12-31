@@ -39,7 +39,7 @@ it("records the shift on the visible side of a forced way", async ({ onTestFinis
       { subject: hammer, fact: "material", value: "iron" },
     ],
   });
-  const join = async () => (await call("shared_join")).value.token;
+  const join = async () => (await call("play_join")).value.token;
   const here = await join(),
     there = await join();
   const act = async (token: string, action: object) => {

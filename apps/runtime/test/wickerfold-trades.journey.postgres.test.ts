@@ -50,8 +50,8 @@ it("lets Wickerfold guests trade their plots' food and water with each other and
     // food: two to B for a water, and two to Bettany, a grower, for three of hers.
     const before = await serve("provision", async (world, call) => {
       const advance = advanceWickerfold(world);
-      const a = (await call("shared_join")).value;
-      const b = (await call("shared_join")).value;
+      const a = (await call("play_join")).value;
+      const b = (await call("play_join")).value;
       for (const [guest, plotId] of [
         [a, STILE],
         [b, HAWTHORN],
@@ -117,7 +117,7 @@ it("lets Wickerfold guests trade their plots' food and water with each other and
         },
       ]);
       expect((await plot(call, b.token)).offers).toEqual([offered[0]]);
-      const c = (await call("shared_join")).value;
+      const c = (await call("play_join")).value;
       expect(
         await commons(call, c.token, { kind: "trade-accept", tradeId: offered[0]!.id }),
       ).toMatchObject({ code: "not-yours" });

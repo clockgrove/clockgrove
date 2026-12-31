@@ -50,7 +50,7 @@ it("keeps a cipher separate from the message a reader tells", async ({ onTestFin
       ],
     }),
   });
-  const join = async () => (await call("shared_join")).value;
+  const join = async () => (await call("play_join")).value;
   const a = await join();
   const b = await join();
   const run = async (token: string, tool: string, args = {}) =>

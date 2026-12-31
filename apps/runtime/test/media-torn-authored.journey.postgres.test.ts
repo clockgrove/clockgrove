@@ -43,7 +43,7 @@ it("tears up a hidden picture of the author's by the pack's own rules, and tells
   });
   const { call } = world;
   const { events, replays } = journalOf(world);
-  const { token } = (await call("shared_join")).value;
+  const { token } = (await call("play_join")).value;
   const scope = await guestScope(world.world.origin, token);
   const post = poster(world.world.origin);
   /** The guest's own command over HTTP, its id and its whole answer. */

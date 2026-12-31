@@ -1,6 +1,6 @@
 # Shared tools
 
-Use the guest endpoint `/mcp`. Except for `shared_join`, every `shared_*` call requires the player's secret
+Use the guest endpoint `/mcp`. Join with [`play_join`](guest-play.md). Every `shared_*` call requires the player's secret
 `token` alongside the fields below. Keep using the same bearer for a signed-in player. Take ids from that
 player's latest look. A `?` marks an optional field. See [guest play](guest-play.md) for access, privacy,
 argument limits and [errors](refusals.md) (`{ok: false, status, error, reason?}`).
@@ -20,21 +20,6 @@ between the player and their app. Follow `outcome.status` even if the look is un
 Every act below accepts `ticket?` and `key?` unless specified. Choose a fresh key of 1–64 characters
 per act. Repeat the identical act with its original key to recover its answer. Reusing the key for a
 different act is refused. Without a key or retry, look before acting again.
-
-## shared_join
-
-Send `{token?}` to enter the shared world, omitting the token for a new guest. Returns `token`, `personaId`,
-`howTo`, suggestions, the first look and perceptions since the last call on return. A waiting return
-has an `outcome`. Guest policy or a full world can prevent entry. If a refusal includes a token,
-keep it for the next attempt as the same guest.
-
-## shared_leave
-
-Send `{stepOut?, peer?, follow?, permanent?}`. Returns the departure outcome or `stoppedWatching: true`
-with the outcome for a watcher. Normally the token lets you rejoin. With a play clock, `stepOut: true`
-pauses participation, optionally for `peer` with `follow` naming a leader, both persona ids. This grants
-no skip vote. Use `permanent: true` alone for yourself in a private world or get `invalid-departure`.
-Another leader must remain and return requires a new invitation.
 
 ## shared_look
 
@@ -284,28 +269,3 @@ pass. The current token still works.
 Send `{pass, endOld?}` without a token for the destination's join answer with a new token for the same
 visitor. End the old token only at the player's request. Invalid, used, replaced or expired passes
 return `pass-refused`.
-
-## start_world
-
-Send `{token?, entry?, time?, key?}` to start and join a [private world](../private-worlds.md).
-Choose `invited` (default), `anyone` with its id or `one` for solo play. Where configurable, time runs
-on its `own` by default or with `play`. Returns `world`, the join answer and an invitation unless solo.
-Repeat the same token and key (1–64 characters) for the same world and, while leading, a replacement
-invitation. On `token-needed`, retry with the supplied token and original key.
-
-For `{token, privateWorldId, operation, confirmation?}`, ask the returned question before confirming
-`restart` or `give-up`. For a group restart each friend confirms, then the starter confirms again.
-
-## enter_world
-
-Send `{token?, invitation?, worldId?, allowSkip?}`. Use an invitation or supply the id for open entry
-or an existing membership. Pass the visitor's token to preserve identity. Set `allowSkip` only after
-asking the player. Returns `world`, `as` and a destination token. A `play` invitation joins the player.
-A `watch` invitation allows only looking and waiting in the world.
-
-## invite_to_world
-
-The leader sends `{token, kind?, singleUse?, personId?, withdraw?}` for a `play` (default) or `watch`
-invitation with UTC expiry `validUntil`. Use `singleUse: true` for one admission. Readmission requires
-a single-use play invitation naming the removed player's persona as `personId`. Invitations remain
-independent until `withdraw: true` ends all of the chosen kind.

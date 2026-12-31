@@ -40,8 +40,8 @@ it("lets Wickerfold guests clear, replant from seed and refill in a live world, 
 
     const before = await serve("provision", async (world, call) => {
       const advance = advanceWickerfold(world);
-      const a = (await call("shared_join")).value;
-      const b = (await call("shared_join")).value;
+      const a = (await call("play_join")).value;
+      const b = (await call("play_join")).value;
       const act = (guest: { token: string }, kind: string, args = {}) =>
         commons(call, guest.token, { kind, ...args });
       expect(await act(a, "plot-claim")).toEqual(done);

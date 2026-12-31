@@ -148,7 +148,7 @@ it("keeps a planted order out of every other guest's answers and seats a late gu
   const why = await call("play_why", { token: ada.token, eventIds: adas[1]!.eventIds });
   expect(why.value.events[0].why.causes).toMatchObject([{ category: "round", text: closing }]);
 
-  const { token } = (await call("shared_join")).value;
+  const { token } = (await call("play_join")).value;
   expect(await turnOf(token)).toMatchObject({ round: 2, asked: false, of: 2 });
   expect(JSON.stringify(await give(token, [], 2))).toContain("not-ordering");
   for (const player of [ada, bo])

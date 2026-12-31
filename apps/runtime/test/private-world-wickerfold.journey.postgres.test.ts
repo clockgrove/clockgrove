@@ -51,7 +51,7 @@ const ACTS: readonly (number | readonly [0 | 1, string, Args] | readonly [0 | 1,
   [0, ...commons("plot-plant", { plotId: STILE })],
   [0, "shared_plot"],
   [1, "shared_wait"],
-  [1, "shared_leave"],
+  [1, "play_leave"],
   [1, "shared_say", { text: "Goodbye." }],
   [0, "shared_look"],
   30,
@@ -86,7 +86,7 @@ it("gives the same acts the same outcome in a shared and a private Wickerfold", 
       const play = async (tokens: readonly [string, string]) => {
         const scope = (await guestScope(world.origin, tokens[0])) as typeof world.scope;
         const people = await Promise.all(
-          tokens.map(async (token) => (await call("shared_join", { token })).value.personaId),
+          tokens.map(async (token) => (await call("play_join", { token })).value.personaId),
         );
         const answers: string[] = [];
         for (const act of ACTS) {
@@ -135,10 +135,10 @@ it("gives the same acts the same outcome in a shared and a private Wickerfold", 
           kept: unnamed(kept.replaceAll(caseId!, "the case")).split("\n"),
         };
       };
-      const guest = async () => (await call("shared_join")).value.token as string;
+      const guest = async () => (await call("play_join")).value.token as string;
       const [a, b] = [await guest(), await guest()];
-      const mine = (await call("start_world", {})).value;
-      const friend = (await call("enter_world", { invitation: mine.invitation })).value;
+      const mine = (await call("play_start", {})).value;
+      const friend = (await call("play_join", { invitation: mine.invitation })).value;
       // Two worlds that share nothing, so their days pass side by side.
       const [shared, apart] = await Promise.all([play([a, b]), play([mine.token, friend.token])]);
       expect(apart.answers).toEqual(shared.answers);

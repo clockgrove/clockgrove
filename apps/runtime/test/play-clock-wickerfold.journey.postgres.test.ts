@@ -190,10 +190,10 @@ it("passes each night as a town passes it", { timeout: 300_000 }, async ({ onTes
       };
       // What is due in the world's first moment comes before anyone, in the town as in a world born to one.
       await townAt(100_000);
-      return { token: (await call("shared_join")).value.token, pass: townAt };
+      return { token: (await call("play_join")).value.token, pass: townAt };
     }),
     nightsOf("own", async (_world, call) => ({
-      token: (await call("start_world", { time: "play", entry: "one" })).value.token,
+      token: (await call("play_start", { time: "play", entry: "one" })).value.token,
     })),
   ]);
   for (const [night, left] of town.entries()) expect(own[night]).toEqual(left);

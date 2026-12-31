@@ -24,7 +24,7 @@ it("reveals a drop to everyone in light but gives no sight with a dark gift", as
       ),
     }),
   });
-  const join = async () => (await call("shared_join")).value;
+  const join = async () => (await call("play_join")).value;
   const a = await join(),
     b = await join(),
     c = await join();

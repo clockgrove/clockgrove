@@ -581,7 +581,7 @@ it("reports entry, play and shared tools, appends once, and isolates watcher and
     await play.appendCalls(friend.value.token, { ...batch, reportId: exit.reportId }),
   ).toMatchObject({ ok: false });
   const stopped = report();
-  await play.callTool("shared_leave", { token: watcher.value.token }, stopped);
+  await play.callTool("play_leave", { token: watcher.value.token }, stopped);
   expect(
     (
       await sql(

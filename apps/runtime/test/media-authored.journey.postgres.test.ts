@@ -87,8 +87,8 @@ it("gives the author's picture or sound with its words to whoever viewed or play
     };
 
     // Before anyone views it: a look and a refused request tell of no picture, asset or words.
-    const ada = await tool("shared_join", {});
-    const bo = await tool("shared_join", {});
+    const ada = await tool("play_join", {});
+    const bo = await tool("play_join", {});
     const seen = JSON.stringify([ada, bo, await tool("shared_look", { token: bo.token })]);
     expect(seen).toContain("Lamp");
     for (const secret of [PAINTED, TAPED, FILMED, "asset."]) expect(seen).not.toContain(secret);

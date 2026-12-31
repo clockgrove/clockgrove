@@ -105,7 +105,7 @@ it("does what a guest asks by a grower's own rules, and answers plainly when it 
       model.origin,
     )("provision", async (world, call) => {
       const { tenantId, worldId } = world.scope;
-      const asker = (await call("shared_join")).value;
+      const asker = (await call("play_join")).value;
       const talk = async (text: string, token = asker.token) =>
         (await call("shared_talk", { token, personId: "wick.bettany", text })).value;
 
@@ -170,7 +170,7 @@ it("does what a guest asks by a grower's own rules, and answers plainly when it 
       });
       expect(await held()).toMatchObject({ plot: { water: 11 }, offers: [] });
 
-      const muted = (await call("shared_join")).value;
+      const muted = (await call("play_join")).value;
       // The world's moderation holds a guest's words in a talk as anywhere, never the resident's.
       await sql(
         `INSERT INTO clockgrove.visitor_moderation_settings VALUES ('${tenantId}','${worldId}','{}')`,
@@ -248,7 +248,7 @@ it("does what a guest asks by a grower's own rules, and answers plainly when it 
       wickerfold,
       games,
     )("provision", async (_world, call) => {
-      const { token } = (await call("shared_join")).value;
+      const { token } = (await call("play_join")).value;
       const talk = { token, personId: "wick.bettany", text: HELLO };
       expect((await call("shared_talk", talk)).value.outcome).toEqual(plainly);
       expect(

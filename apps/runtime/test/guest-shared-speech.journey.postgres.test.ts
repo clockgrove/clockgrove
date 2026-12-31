@@ -25,9 +25,9 @@ it("lets guests in a shared world say, whisper and emote to each other within th
   const open = await start("open", true);
   const { call, world } = open;
   const post = poster(world.origin);
-  const a = (await call("shared_join")).value;
-  const b = (await call("shared_join")).value;
-  const c = (await call("shared_join")).value;
+  const a = (await call("play_join")).value;
+  const b = (await call("play_join")).value;
+  const c = (await call("play_join")).value;
 
   const [{ value: hall }, { value: otherHall }, poll, stream, bystanderSpeech] = await Promise.all([
     call("shared_look", { token: a.token }),

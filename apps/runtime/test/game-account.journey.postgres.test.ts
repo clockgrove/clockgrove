@@ -45,8 +45,7 @@ it("checks one supported account for everyone still playing", async ({ onTestFin
   const { call, world } = running;
   const journal = journalOf(running);
   const post = poster(world.origin);
-  const join = async () =>
-    (await call("shared_join")).value as { token: string; personaId: string };
+  const join = async () => (await call("play_join")).value as { token: string; personaId: string };
   const first = await join();
   const second = await join();
   const gamesOf = async () => (await call("shared_games", { token: first.token })).value;

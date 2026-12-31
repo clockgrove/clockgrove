@@ -120,7 +120,7 @@ it("remembers what spilled in sight and names the presenter", async ({ onTestFin
     ],
   });
   const { call } = world;
-  const join = async () => (await call("shared_join")).value;
+  const join = async () => (await call("play_join")).value;
   const a = await join(),
     b = await join(),
     c = await join(),
@@ -187,7 +187,7 @@ it("names who says whose a thing is, releases a load or leaves", async ({ onTest
       { subject: chest, fact: "size", value: "two-person" },
     ],
   });
-  const join = async () => (await call("shared_join")).value;
+  const join = async () => (await call("play_join")).value;
   const a = await join(),
     b = await join(),
     c = await join();
@@ -241,6 +241,6 @@ it("names who says whose a thing is, releases a load or leaves", async ({ onTest
     `${name(b.personaId)} lets go of Chest, and ${name(a.personaId)} and ${name(b.personaId)} set it down.`,
   );
   await lift();
-  await call("shared_leave", { token: a.token });
+  await call("play_leave", { token: a.token });
   expect(await look()).toContain(`${name(a.personaId)} leaves, and Chest is set down.`);
 });

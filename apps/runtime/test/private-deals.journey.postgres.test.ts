@@ -83,16 +83,16 @@ it("continues the deal across games and births and refuses ranked claims", async
     await act(token, { kind: "game-start", game: "lift" });
     return { gameId: (await ask("play_games", { token })).playing[0].id, cards: await hand(token) };
   };
-  const guest = (await call("start_world", { key: "first" })).value.token;
-  const first = await ask("start_world", { token: guest, key: "first" });
+  const guest = (await call("play_start", { key: "first" })).value.token;
+  const first = await ask("play_start", { token: guest, key: "first" });
   const one = await deal(first.token);
-  const again = await ask("start_world", { token: first.token, key: "first" });
+  const again = await ask("play_start", { token: first.token, key: "first" });
   expect(again.world).toEqual(first.world);
   expect(await hand(again.token)).toEqual(one.cards);
   await act(again.token, { kind: "game-give-up", gameId: one.gameId });
   const two = await deal(again.token);
   expect(two.cards).not.toEqual(one.cards);
-  const second = await ask("start_world", {});
+  const second = await ask("play_start", {});
   const { gameId, cards } = await deal(second.token);
   expect(cards).not.toEqual(one.cards);
   expect(cards).not.toEqual(two.cards);
@@ -120,7 +120,7 @@ it("continues the deal across games and births and refuses ranked claims", async
       ids,
     ).order.slice(0, 12),
   ).toEqual(cards);
-  const other = await ask("enter_world", { invitation: second.invitation });
+  const other = await ask("play_join", { invitation: second.invitation });
   const token = second.token;
   await act(token, { kind: "game-invite", gameId, personaId: other.personaId });
   await act(other.token, { kind: "game-join", gameId });

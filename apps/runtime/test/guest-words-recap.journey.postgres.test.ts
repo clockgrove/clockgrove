@@ -13,8 +13,8 @@ it("recaps the player's own words and interpretations alone", async ({ onTestFin
     time: "play",
     refereeScript: { [go]: act("move", { exit: "north" }) },
   });
-  const { token } = (await call("shared_join")).value;
-  const other = (await call("shared_join")).value.token;
+  const { token } = (await call("play_join")).value;
+  const other = (await call("play_join")).value.token;
   await call("play_act", { token, words: "Try the missing tool.", toolId: "beacon.missing" });
   await call("shared_attempt", { token, text: "Try again." });
   await call("play_act", { token, words: gold, toolId: "beacon.hammer" });

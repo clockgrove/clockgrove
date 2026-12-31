@@ -34,7 +34,7 @@ it("shows a town one lift by both who do it, from either room", { timeout: 120_0
       { subject: "beacon.hammer", fact: "mass", value: 1800, secret: true },
     ],
   });
-  const join = async () => (await world.call("shared_join")).value;
+  const join = async () => (await world.call("play_join")).value;
   const [ada, bo, cy, di] = [await join(), await join(), await join(), await join()];
   const name = ({ personaId }: { personaId: string }) =>
     `Guest ${personaId.slice("persona-guest-".length, "persona-guest-".length + 6)}`;
@@ -148,7 +148,7 @@ it("lets a guest answer an unseen lift request without naming the load", async (
       { subject: chest, fact: "size", value: "two-person" },
     ],
   });
-  const join = async () => (await world.call("shared_join")).value;
+  const join = async () => (await world.call("play_join")).value;
   const ada = await join(),
     bo = await join();
   const look = async () => (await world.call("shared_look", { token: bo.token })).value;

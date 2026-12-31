@@ -123,7 +123,7 @@ it.concurrent("tells the same plain facts in a town and in a private world of it
     const lost = [await examine(one, "beacon.axe-01"), await examine(one, "beacon.no-such")];
     return { lit, marked, inHand, lost };
   };
-  const join = async (args = {}) => (await call("shared_join", args)).value as Guest;
+  const join = async (args = {}) => (await call("play_join", args)).value as Guest;
   const inTown = await play(await join(), await join());
 
   const axe = {
@@ -193,8 +193,8 @@ it.concurrent("tells the same plain facts in a town and in a private world of it
     lost: [UNKNOWN, UNKNOWN],
   });
 
-  const mine = (await call("start_world", { entry: "invited" })).value;
-  const friend = (await call("enter_world", { invitation: mine.invitation })).value;
+  const mine = (await call("play_start", { entry: "invited" })).value;
+  const friend = (await call("play_join", { invitation: mine.invitation })).value;
   expect(await play(mine, friend)).toEqual(inTown);
 });
 
@@ -213,7 +213,7 @@ it.concurrent("is seen by whoever could see the player, characters included, and
     { hammer: ["coin", 12] },
   );
   const { call, world } = running;
-  const join = async () => (await call("shared_join")).value as Guest;
+  const join = async () => (await call("play_join")).value as Guest;
   const [looker, near, next] = [await join(), await join(), await join()];
   await call("shared_go", { token: next.token, exit: "north" });
   const { events, read, replays } = journalOf(running);
@@ -342,8 +342,8 @@ it.concurrent("tells a body that only hears nothing by sight, in the answer or t
   const world = (facts: typeof FACTS) => lighthouse(onTestFinished, facts, {}, STACKS, [CORD]);
   const [{ call }, sighted] = await Promise.all([world(hears), world(FACTS)]);
   const [one, other] = [
-    (await call("shared_join")).value as Guest,
-    (await call("shared_join")).value as Guest,
+    (await call("play_join")).value as Guest,
+    (await call("play_join")).value as Guest,
   ];
   const strike = { toolId: "beacon.hammer", targetId: "beacon.desk", use: "strike" };
   await call("shared_use", { token: other.token, ...strike });
@@ -368,7 +368,7 @@ it.concurrent("tells a body that only hears nothing by sight, in the answer or t
     return { counted: look.counted, makes: look.makes, amount: amount?.value };
   };
   expect(await holding(call, one.token)).toEqual({});
-  const { token } = (await sighted.call("shared_join")).value as Guest;
+  const { token } = (await sighted.call("play_join")).value as Guest;
   expect(await holding(sighted.call, token)).toEqual({
     counted: [{ id: "beacon.axe-01", count: 20, unit: "logs" }],
     makes: [{ id: "cord", name: "A cord" }],
@@ -394,8 +394,8 @@ it.concurrent("names what was divided off alike, one or two, to a body that cann
   /** One log, then two more, put down by another: how each is named, and what `log` finds. */
   const play = async ({ call }: Awaited<ReturnType<typeof world>>) => {
     const [cutter, other] = [
-      (await call("shared_join")).value as Guest,
-      (await call("shared_join")).value as Guest,
+      (await call("play_join")).value as Guest,
+      (await call("play_join")).value as Guest,
     ];
     const logs = "beacon.axe-01";
     await call("shared_carry", { token: cutter.token, act: "pickup", thingId: logs });
@@ -451,7 +451,7 @@ it.concurrent("keeps counting a pile found by touch under its own handle in the 
     };
   };
   const { call } = await lighthouse(onTestFinished, FACTS, pile, STACKS, [CORD]);
-  const { token } = (await call("shared_join")).value as Guest;
+  const { token } = (await call("play_join")).value as Guest;
   const pickup = async (thingId: string) =>
     (await call("shared_carry", { token, act: "pickup", thingId })).value;
   await pickup("beacon.hammer");

@@ -332,8 +332,8 @@ it("shows a guest a brought thing's words over /mcp, and a repeated key only whi
     }),
   });
   const { call } = open;
-  const a = (await call("shared_join")).value;
-  const b = (await call("shared_join")).value;
+  const a = (await call("play_join")).value;
+  const b = (await call("play_join")).value;
   // The guest's own principal, as the runtime resolves it, sends the photo and later erases it.
   const { runtime, management } = open.fixture!;
   const issuer = guestIssuerPort(

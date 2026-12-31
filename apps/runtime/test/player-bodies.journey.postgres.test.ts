@@ -106,7 +106,7 @@ it("gives each investigator their own abilities and explains a possible lift", a
       { subject: "witness", fact: "senses", value: ["touch", "hearing"] },
     ],
   });
-  const join = async () => (await call("shared_join")).value;
+  const join = async () => (await call("play_join")).value;
   const a = await join(),
     b = await join(),
     c = await join();

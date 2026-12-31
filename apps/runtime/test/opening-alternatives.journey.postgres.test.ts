@@ -86,10 +86,10 @@ it("compares arrivals only for players after the reveal", async ({ onTestFinishe
     return { result, content, value: JSON.parse(content[0]!.text) };
   };
 
-  const a = (await call("start_world", {})).value;
-  const c = (await call("enter_world", { invitation: a.invitation })).value;
-  await call("shared_join", { token: a.token });
-  await call("shared_join", { token: c.token });
+  const a = (await call("play_start", {})).value;
+  const c = (await call("play_join", { invitation: a.invitation })).value;
+  await call("play_join", { token: a.token });
+  await call("play_join", { token: c.token });
   const play = async (name: string, args: Record<string, unknown>) =>
     (await call(name, args)).value;
   const gameId = "game-1";

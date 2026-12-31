@@ -75,8 +75,8 @@ it("frees a Tallowmere lot whose room nobody tended, and strands no one in it", 
           at = Number((await post(world.clock.advance, { throughMs })).simulationTime);
         }
       };
-      const a = (await call("shared_join")).value;
-      const b = (await call("shared_join")).value;
+      const a = (await call("play_join")).value;
+      const b = (await call("play_join")).value;
       const go = async (token: string, ...exits: string[]) => {
         let value: any;
         for (const exit of exits) value = (await call("shared_go", { token, exit })).value;

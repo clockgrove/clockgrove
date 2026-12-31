@@ -40,8 +40,8 @@ async function watch({ onTestFinished }: import("vitest").TestContext) {
     },
   });
   const { call } = world;
-  const { token, invitation } = (await call("start_world", {})).value;
-  const friend = (await call("enter_world", { invitation })).value;
+  const { token, invitation } = (await call("play_start", {})).value;
+  const friend = (await call("play_join", { invitation })).value;
   return { world, call, token, friend };
 }
 it("returns the waiting player's points after a friend agrees", async (ctx) => {
@@ -76,7 +76,7 @@ it.for(["agrees", "leaves"])(
     const { call, token, friend } = await watch(ctx);
     const held = (await call("shared_sleep", { token, minutes: 2 })).value.outcome;
     expect(held.waitingFor).toEqual([friend.personaId]);
-    if (release === "leaves") await call("shared_leave", { token: friend.token });
+    if (release === "leaves") await call("play_leave", { token: friend.token });
     else await call("shared_sleep", { token: friend.token, allowSkip: true });
     const look = (await call("shared_look", { token })).value;
     expect(look.acts).toMatchObject([

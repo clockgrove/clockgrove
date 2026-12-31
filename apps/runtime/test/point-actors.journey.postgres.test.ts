@@ -87,8 +87,8 @@ it("credits the follower with their own standing move", async ({ onTestFinished 
     time: "play",
     policy: { carrying: true, games: [race({ is: "player-in", space: gallery })] },
   });
-  const leader = (await call("start_world", {})).value;
-  const follower = (await call("enter_world", { invitation: leader.invitation })).value;
+  const leader = (await call("play_start", {})).value;
+  const follower = (await call("play_join", { invitation: leader.invitation })).value;
   expect(
     (
       await call("shared_stand", {
@@ -158,8 +158,8 @@ it("names the pilot who comes by rule when the player rings", async (ctx) => {
   });
   const { call } = world;
   const run = async (name: string, args: Record<string, unknown>) => (await call(name, args)).value;
-  const { token, invitation } = await run("start_world", {});
-  const witness = await run("enter_world", { invitation });
+  const { token, invitation } = await run("play_start", {});
+  const witness = await run("play_join", { invitation });
   expect(
     (await run("play_act", { token: witness.token, action: { kind: "go", exit: "north" } })).outcome
       .status,
@@ -200,8 +200,8 @@ it("credits the returning player's pickup after stepping out", async ({ onTestFi
       games: [race({ is: "player-holds", thing: hammer })],
     },
   });
-  const { token } = (await call("start_world", {})).value;
-  expect((await call("shared_leave", { token, stepOut: true })).value.outcome.status).toBe(
+  const { token } = (await call("play_start", {})).value;
+  expect((await call("play_leave", { token, stepOut: true })).value.outcome.status).toBe(
     "committed",
   );
   const { outcome } = (await call("shared_carry", { token, act: "pickup", thingId: hammer })).value;

@@ -8,7 +8,7 @@ import { type Body, lighthouseWorld } from "./lighthouse-world.js";
 
 it("separates who saw a photo or recording handled from who can open it", async () => {
   await lighthouseWorld("A bell.", async ({ tool }) => {
-    const join = () => tool("shared_join", {});
+    const join = () => tool("play_join", {});
     const actor = await join(),
       witness = await join(),
       finder = await join();

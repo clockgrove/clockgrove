@@ -360,7 +360,7 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
       };
 
       const friends = async () => {
-        const friend = (await call("enter_world", { invitation: ours.invitation })).value;
+        const friend = (await call("play_join", { invitation: ours.invitation })).value;
         expect(await say(ours, "Shall we?")).toMatchObject({ status: "committed" });
         expect(await say(friend, "Let us.")).toMatchObject({ status: "committed" });
         const asked = await undo(ours);
@@ -393,7 +393,7 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
 
         // One who came in after the act agrees to a world that has not seen them yet, and comes in again.
         await say(ours, "Who is there?");
-        const late = (await call("enter_world", { invitation: ours.invitation })).value;
+        const late = (await call("play_join", { invitation: ours.invitation })).value;
         const { undoId: last, waiting } = await undo(ours);
         expect(waiting).toEqual([late.personaId]);
         expect(await act(late, "undo-agree", { undoId: last })).toMatchObject({
@@ -401,7 +401,7 @@ it("goes back to just before the act", async ({ onTestFinished }) => {
           undone: { acts: 1, players: [ours.personaId] },
         });
         expect(await say(late, "Still here?")).toMatchObject({ code: "not-joined" });
-        const again = await call("enter_world", {
+        const again = await call("play_join", {
           invitation: ours.invitation,
           token: late.token,
         });
@@ -521,7 +521,7 @@ it("brings back a player who died, and all that ended with them", async ({ onTes
       const { act, command, undo, say, look, start, hours } = undoing(world, call, sql);
       const held = await restoredRows(sql);
       const mine = await start();
-      const friend = (await call("enter_world", { invitation: mine.invitation })).value;
+      const friend = (await call("play_join", { invitation: mine.invitation })).value;
       const { scope, token } = mine;
       await act(mine, "plot-claim", { plotId: STILE });
       await hours(mine, 3);
@@ -662,7 +662,7 @@ it("gives back the time a wait passed, where time moves with play", async ({ onT
   const start = await guestWorlds(onTestFinished);
   const { call, fixture } = await start("undo", true, undefined, { time: "play" });
   // Anyone may come in, but time does not go on by itself here.
-  const { token, world } = (await call("start_world", { entry: "anyone" })).value;
+  const { token, world } = (await call("play_start", { entry: "anyone" })).value;
   /** What came of an act, asked again while the world still lives through its time. */
   const outcome = async (tool: string, args: object) => {
     let { outcome } = (await call(tool, { token, ...args })).value;

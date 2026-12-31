@@ -101,7 +101,7 @@ it("prints a finished day's paper from its public feed to private and shared gue
     /short headlines and stories.*items only.*narrator style.*add no fact/,
   );
 
-  await shared.call("shared_join");
+  await shared.call("play_join");
   const begun = await alone.call("play_start");
   expect(begun.error).toBe(false);
   const { world, token } = begun.value as { world: { worldId: string }; token: string };
@@ -181,7 +181,7 @@ it("prints a finished day's paper from its public feed to private and shared gue
   await refused(shared, 2, 2);
 
   // A guest joining on day 2 perceived nothing of day 1; the paper's citations still open with it.
-  const late = (await shared.call("shared_join")).value as { token: string };
+  const late = (await shared.call("play_join")).value as { token: string };
   const lead = edition.items[0]!;
   const open = (args: Record<string, unknown>) =>
     shared.call("shared_open", { token: late.token, eventIds: lead.eventIds, ...args });

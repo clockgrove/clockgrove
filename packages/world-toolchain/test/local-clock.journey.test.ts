@@ -125,8 +125,8 @@ it("delivers an away reminder to the player who still owes orders", async () => 
       if (first?.type !== "text" || result.isError) throw new Error(name + " failed");
       return JSON.parse(first.text);
     };
-    const { token } = await call("shared_join");
-    const other = await call("shared_join");
+    const { token } = await call("play_join");
+    const other = await call("play_join");
     const current = Math.floor(Date.now() / minute) % 1440;
     const agreement = {
       on: true,

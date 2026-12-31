@@ -65,7 +65,7 @@ it("answers a guest who asks a grower about the well from what that grower has h
       (await database.psqlQuery(fixture.tools, fixture.environment, text)).trim();
     const serve = serving(fixture, workerScript, wickerfold, games, model.origin);
     await serve("provision", async (world, call) => {
-      const join = async () => (await call("shared_join")).value;
+      const join = async () => (await call("play_join")).value;
       const [teller, asker] = [await join(), await join()];
       const post = poster(world.origin);
       const scope = await guestScope(world.origin, asker.token);

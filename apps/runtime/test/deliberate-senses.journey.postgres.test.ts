@@ -42,10 +42,10 @@ it.concurrent("chooses one sense in town and private play without advancing time
   });
   const { call } = game;
   for (const town of [true, false]) {
-    const a = (await call(town ? "shared_join" : "start_world", town ? {} : { entry: "invited" }))
+    const a = (await call(town ? "play_join" : "play_start", town ? {} : { entry: "invited" }))
       .value;
     const b = (
-      await call(town ? "shared_join" : "enter_world", town ? {} : { invitation: a.invitation })
+      await call(town ? "play_join" : "play_join", town ? {} : { invitation: a.invitation })
     ).value;
     const { token } = a;
     const offered = (await call("play_look", { token })).value.may.act;
@@ -106,7 +106,7 @@ it.concurrent("hears laden steps from both ends of one-way passages", async ({
     }),
     facts: [{ subject: "beacon.hammer", fact: "mass", value: 15000 }],
   });
-  const join = async () => (await call("shared_join")).value.token;
+  const join = async () => (await call("play_join")).value.token;
   const mover = await join(),
     up = await join(),
     east = await join();
@@ -135,8 +135,8 @@ it.concurrent("finds force marks without learning another visitor's discovery", 
       fastenings: [{ id: "catch", kind: "latch", on: { entityId: axe }, withstands: 1 }],
     }),
   });
-  const token = (await call("shared_join")).value.token;
-  const other = (await call("shared_join")).value.token;
+  const token = (await call("play_join")).value.token;
+  const other = (await call("play_join")).value.token;
   const play = async (action: object) => (await call("play_act", { token, action })).value.outcome;
   const target = (await play({ kind: "touch" })).found[0].id;
   expect((await play({ kind: "force", target })).fastening).toBe("forced");

@@ -56,7 +56,7 @@ it.for(["visible", "covered", "remote visible", "remote covered"])(
     const { start, command, look } = undoing(world, call, sql);
     const mine = await start();
     const { scope, token, personaId } = mine;
-    const friend = (await call("enter_world", { invitation: mine.invitation })).value;
+    const friend = (await call("play_join", { invitation: mine.invitation })).value;
     const play = async (token: string, action: object) => {
       const { outcome } = (await call("play_act", { token, action })).value;
       expect(outcome).toMatchObject({ status: "committed" });

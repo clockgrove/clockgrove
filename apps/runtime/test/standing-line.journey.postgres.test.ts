@@ -15,9 +15,9 @@ it("takes the whole line from the hall to the tower", async ({ onTestFinished })
     },
   });
   const { call } = world;
-  const tail = (await call("shared_join")).value;
-  const middle = (await call("shared_join")).value;
-  const head = (await call("shared_join")).value;
+  const tail = (await call("play_join")).value;
+  const middle = (await call("play_join")).value;
+  const head = (await call("play_join")).value;
   for (const [who, leader] of [
     [tail, middle],
     [middle, head],

@@ -244,7 +244,7 @@ it("takes back fifty acts, keeps what the pack says, frees the busy, and refuses
           FROM clockgrove.undo_points WHERE world_id = '${still.scope.worldId}' AND NOT entry`);
         await tryUndo(still);
         // Its owner starts the town's clock, which a private world then follows.
-        const { token } = (await call("shared_join")).value;
+        const { token } = (await call("play_join")).value;
         const townsman = { token, personaId: "" };
         await say(townsman, "Good day.");
         await tryUndo(townsman, "not-private");

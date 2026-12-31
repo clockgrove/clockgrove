@@ -81,7 +81,7 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
     bringing,
     async ({ live, logs, sql, app, media, send, cleanup }) => {
       const guestApp = await app();
-      const join = async () => String((await guestApp.tool("shared_join", {})).value.token);
+      const join = async () => String((await guestApp.tool("play_join", {})).value.token);
       const token = await join();
       const member = live.player.credential;
       const follow = async () => (await guestApp.tool("shared_media", { token })).value;
@@ -209,8 +209,6 @@ it("takes a file only from a signed-in player who may bring it now, passes it to
             "shared_wait",
             "play_look",
             "play_view_perceptions",
-            "start_world",
-            "enter_world",
             "use_pass",
             "play_start",
             "play_undo",

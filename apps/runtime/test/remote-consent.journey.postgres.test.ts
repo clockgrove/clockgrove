@@ -10,8 +10,8 @@ it("grants permission across rooms after a visible owner's refusal", async ({ on
     time: "play",
   });
   const { call } = world;
-  const owner = (await call("shared_join")).value;
-  const player = (await call("shared_join")).value;
+  const owner = (await call("play_join")).value;
+  const player = (await call("play_join")).value;
   const objectId = "beacon.desk";
   const own = async (kind: string, args = {}) =>
     (await call("shared_commons", { token: owner.token, kind, objectId, ...args })).value.outcome;

@@ -79,10 +79,10 @@ for (const resident of [false, true])
         expect(result.error, result.text).toBe(false);
         return result.value;
       };
-      const { token, invitation } = await ask("start_world", {
+      const { token, invitation } = await ask("play_start", {
         entry: resident ? "one" : "invited",
       });
-      const other = resident ? undefined : await ask("enter_world", { invitation });
+      const other = resident ? undefined : await ask("play_join", { invitation });
       const act = async (by: string, action: object) => {
         const { outcome } = await ask("play_act", { token: by, action });
         expect(outcome).toMatchObject({ status: "committed" });

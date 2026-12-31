@@ -47,7 +47,7 @@ it("keeps what a player finds, hears and brings about, and nothing from another 
       Kindle: act("light", "beacon.hammer"),
     } as never,
   });
-  const join = async () => (await call("shared_join")).value.token as string;
+  const join = async () => (await call("play_join")).value.token as string;
   const [token, other] = [await join(), await join()];
   const attempt = (text: string) => call("shared_attempt", { token, text });
   await attempt("Listen");
@@ -70,8 +70,8 @@ it("keeps what a player finds, hears and brings about, and nothing from another 
 
   // The arrival alone identifies neither a room nor its silent inhabitants.
   const hears = await unsighted;
-  const { token: listener } = (await hears.call("shared_join")).value;
-  const { token: speaker } = (await hears.call("shared_join")).value;
+  const { token: listener } = (await hears.call("play_join")).value;
+  const { token: speaker } = (await hears.call("play_join")).value;
   await hears.call("shared_say", { token: speaker, text: "Still here." });
   const [came, told] = (await hears.call("shared_notebook", { token: listener })).value.entries;
   expect(came.text).toBe("You come into Somewhere. You cannot see.");
@@ -93,10 +93,10 @@ it("lets a watcher see an emote by a player's held lamp", async ({ onTestFinishe
       Kindle: { kind: "act", act: { kind: "light", target: "beacon.hammer" } },
     } as never,
   });
-  const guest = (await call("start_world", { key: "lamp" })).value.token;
-  const { token } = (await call("start_world", { token: guest, key: "lamp" })).value;
-  const { invitation } = (await call("invite_to_world", { token, kind: "watch" })).value;
-  const watcher = (await call("enter_world", { invitation })).value;
+  const guest = (await call("play_start", { key: "lamp" })).value.token;
+  const { token } = (await call("play_start", { token: guest, key: "lamp" })).value;
+  const { invitation } = (await call("play_invite", { token, kind: "watch" })).value;
+  const watcher = (await call("play_join", { invitation })).value;
   expect(watcher.as).toBe("watch");
   await call("shared_carry", { token, act: "pickup", thingId: "beacon.hammer" });
   await call("shared_attempt", { token, text: "Kindle" });

@@ -23,8 +23,8 @@ it("takes a guest through a permitted way in their own words", async ({ onTestFi
     },
   });
   const { call } = world;
-  const { token, personaId } = (await call("shared_join")).value;
-  const friend = (await call("shared_join")).value;
+  const { token, personaId } = (await call("play_join")).value;
+  const friend = (await call("play_join")).value;
   expect(friend.look.people).toContainEqual(expect.objectContaining({ id: personaId }));
   const follow = await call("shared_stand", {
     token: friend.token,

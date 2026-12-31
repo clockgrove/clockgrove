@@ -140,7 +140,7 @@ export function undoing(
     },
     look: async ({ token }: Player) => (await call("shared_look", { token })).value,
     async start(entry = "invited"): Promise<Mine> {
-      const { token, invitation, personaId } = (await call("start_world", { entry })).value;
+      const { token, invitation, personaId } = (await call("play_start", { entry })).value;
       return { token, invitation, personaId, scope: await guestScope(world.origin, token) };
     },
     async hours({ scope }: Mine, hours: number) {

@@ -211,12 +211,12 @@ it("holds against the recorded mass sum and gives to a pry in town and private p
       refusal: { code: "not-yours" },
     });
   };
-  await play((await call("shared_join")).value, (await call("shared_join")).value);
+  await play((await call("play_join")).value, (await call("play_join")).value);
   const { events, replays } = journalOf(running);
   expect(
     (await events()).filter((e) => e.type === "visitor.sound").map((e) => e.payload.carries),
   ).toEqual([2, 2, 2]);
   await replays();
-  const mine = (await call("start_world", { entry: "invited", time: "play" })).value;
-  await play(mine, (await call("enter_world", { invitation: mine.invitation })).value, true);
+  const mine = (await call("play_start", { entry: "invited", time: "play" })).value;
+  await play(mine, (await call("play_join", { invitation: mine.invitation })).value, true);
 });

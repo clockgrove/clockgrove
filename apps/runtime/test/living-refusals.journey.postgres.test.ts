@@ -11,7 +11,7 @@ import { adminSql } from "./admin-sql.js";
 import { guestWorlds, journalOf, scratch, type World } from "./guest-shared-world.js";
 
 async function player(host: World) {
-  const { token } = (await host.call("shared_join")).value;
+  const { token } = (await host.call("play_join")).value;
   const { read } = journalOf(host);
   return {
     attempt: async (text: string) =>

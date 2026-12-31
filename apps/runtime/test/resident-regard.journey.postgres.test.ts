@@ -89,8 +89,8 @@ it("questions and turns away a thief until the things are back", { timeout: 300_
     let thief = { token: "", personaId: "" };
     await serve()("provision", async (_, call) => {
       const { act, talk, believed } = playing(call);
-      thief = (await call("shared_join")).value;
-      const other = (await call("shared_join")).value.token;
+      thief = (await call("play_join")).value;
+      const other = (await call("play_join")).value.token;
       expect(await talk(thief.token)).toBe("Mind the stairs.");
       for (const [at, line] of [
         "Was it you who took something?",

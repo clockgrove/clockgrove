@@ -204,7 +204,7 @@ async function town(
 type Guests = ReturnType<typeof guestsOf>;
 function guestsOf(world: LocalWorldReady, call: Call, fixture: LocalDatabaseFixture) {
   const sql = truthOf(fixture);
-  const join = async () => (await call("shared_join")).value;
+  const join = async () => (await call("play_join")).value;
   const act = async (who: Guest, kind: string, args: object = {}) => {
     const { outcome } = (await call("shared_commons", { token: who.token, kind, ...args })).value;
     const answer = await settled(call, who.token, outcome);
@@ -513,8 +513,8 @@ it.concurrent(
     town(onTestFinished, async ({ world, call, join, games, climbed, played }) => {
       const early = await join();
       const inTown = await climbed(early);
-      const apart = (await call("start_world", {})).value;
-      await call("shared_join", { token: apart.token });
+      const apart = (await call("play_start", {})).value;
+      await call("play_join", { token: apart.token });
       expect(await climbed(apart)).toEqual(inTown);
       const scope = await guestScope(world.origin, early.token);
       // Its owner starts the town's clock, which a private world then follows.
@@ -525,8 +525,8 @@ it.concurrent(
         { game: { id: "week" }, players: [{ you: true }] },
         { game: { id: "dawn" }, players: [{ id: early.personaId, you: true }] },
       ]);
-      const mine = (await call("start_world", {})).value;
-      await call("shared_join", { token: mine.token });
+      const mine = (await call("play_start", {})).value;
+      await call("play_join", { token: mine.token });
       const tried = { action: "game-try", gameId: "game-2", test: "climb", source: "client" };
       expect(inTown).toMatchObject({
         tests: [{ id: "climb", does: "Climb the hill." }],

@@ -14,33 +14,33 @@ it("starts a world by /mcp and HTTP, and lets in only whom its entry says", asyn
   });
   const post = poster(world.origin);
 
-  const guest = (await call("start_world", { key: "first" })).value.token;
+  const guest = (await call("play_start", { key: "first" })).value.token;
   // The pack says nothing of time, so it runs on its own in every world started here.
-  expect(await call("start_world", { token: guest, key: "first", time: "play" })).toMatchObject({
+  expect(await call("play_start", { token: guest, key: "first", time: "play" })).toMatchObject({
     error: true,
     value: { status: 409, error: "time-not-offered" },
   });
-  const mine = await call("start_world", { token: guest, key: "first" });
+  const mine = await call("play_start", { token: guest, key: "first" });
   expect(mine).toMatchObject({ error: false, value: { entry: "invited" } });
   const { token, invitation, world: named } = mine.value;
   expect(named.worldId).not.toBe(world.scope.worldId);
   expect(await guestScope(world.origin, token)).toEqual(named);
 
   // The same key answers with the same world, and a new invitation in place of the last.
-  const again = await call("start_world", { key: "first", token });
+  const again = await call("play_start", { key: "first", token });
   expect(again.value.world).toEqual(named);
   expect(again.value.invitation).not.toBe(invitation);
-  expect(await call("enter_world", { invitation })).toMatchObject({
+  expect(await call("play_join", { invitation })).toMatchObject({
     error: true,
     value: { status: 403, error: "not-invited" },
   });
 
   // Only the invited come in: neither the world's ID nor a token that names it is enough.
-  const stranger = await call("enter_world", { worldId: named.worldId });
+  const stranger = await call("play_join", { worldId: named.worldId });
   expect(stranger).toMatchObject({ error: true, value: { error: "not-invited" } });
   const forged = await post("/v1/private-games/guest", { world: named }, stranger.value.token);
   const { token: bound } = (await forged.json()) as { token: string };
-  expect(await call("shared_join", { token: bound })).toMatchObject({
+  expect(await call("play_join", { token: bound })).toMatchObject({
     error: true,
     value: { status: 403, error: "guests-not-shared" },
   });
@@ -50,7 +50,7 @@ it("starts a world by /mcp and HTTP, and lets in only whom its entry says", asyn
     sql(`SELECT at_ms FROM clockgrove_birth.owner_events
          WHERE world_id='${named.worldId}' AND kind='idle' AND until_ms IS NULL`);
   const beforeJoin = await idleSince();
-  const friend = await call("enter_world", { invitation: again.value.invitation });
+  const friend = await call("play_join", { invitation: again.value.invitation });
   expect(friend).toMatchObject({ error: false, value: { as: "play", world: named } });
   expect(Number(await idleSince())).toBeGreaterThan(Number(beforeJoin));
   // Everyone in one world: the friend, who came once play had begun, is heard by its keeper.
@@ -62,13 +62,13 @@ it("starts a world by /mcp and HTTP, and lets in only whom its entry says", asyn
 
   // One guest, one key and the same words in two worlds are two acts, each said where it was said.
   const words = { text: "The same words.", key: "same" };
-  const inMine = (await call("enter_world", { token, worldId: named.worldId })).value.token;
+  const inMine = (await call("play_join", { token, worldId: named.worldId })).value.token;
   const townToken = (
     (await (await post("/v1/private-games/guest", { world: world.scope }, token)).json()) as {
       token: string;
     }
   ).token;
-  await call("shared_join", { token: townToken });
+  await call("play_join", { token: townToken });
   expect((await call("shared_say", { token: townToken, ...words })).value.outcome).toMatchObject({
     status: "committed",
   });
@@ -77,19 +77,19 @@ it("starts a world by /mcp and HTTP, and lets in only whom its entry says", asyn
   expect((await call("shared_wait", { token: friend.value.token })).value.speech).toMatchObject([
     { text: words.text },
   ]);
-  await call("shared_leave", { token: townToken });
+  await call("play_leave", { token: townToken });
 
   // The pack's two players are in, as in any of its worlds; a watcher takes no player's place.
   const beforeRefusal = await idleSince();
-  const third = await call("enter_world", { invitation: again.value.invitation });
+  const third = await call("play_join", { invitation: again.value.invitation });
   expect(third).toMatchObject({ error: true, value: { error: "world-full" } });
   expect(await idleSince()).toBe(beforeRefusal);
-  const inviting = await call("invite_to_world", { token, kind: "watch" });
-  expect(await call("invite_to_world", { token: friend.value.token })).toMatchObject({
+  const inviting = await call("play_invite", { token, kind: "watch" });
+  expect(await call("play_invite", { token: friend.value.token })).toMatchObject({
     error: true,
     value: { error: "not-yours" },
   });
-  const watcher = await call("enter_world", { invitation: inviting.value.invitation });
+  const watcher = await call("play_join", { invitation: inviting.value.invitation });
   expect(watcher).toMatchObject({ error: false, value: { as: "watch", look: { watching: true } } });
   const watching = watcher.value.token;
   expect(watcher.value.look.people).toHaveLength(2);
@@ -103,7 +103,7 @@ it("starts a world by /mcp and HTTP, and lets in only whom its entry says", asyn
   expect((await opened([seen])).events).toMatchObject([{ eventId: seen }]);
   expect((await opened([heard.value.items[0].eventIds[0]])).events).toEqual([]);
   for (const [tool, args] of [
-    ["shared_join", {}],
+    ["play_join", {}],
     ["shared_say", { text: "May I?" }],
     ["shared_go", { exit: "north" }],
     ["shared_attempt", { text: "Open the door." }],
@@ -115,18 +115,18 @@ it("starts a world by /mcp and HTTP, and lets in only whom its entry says", asyn
     watching,
   );
   expect(said.ok).toBe(false);
-  expect(await call("shared_leave", { token: watching })).toMatchObject({ error: false });
+  expect(await call("play_leave", { token: watching })).toMatchObject({ error: false });
   expect(await call("shared_look", { token: watching })).toMatchObject({ error: true });
 
   // Leaving gives up the place, and a player may come back.
-  const left = await call("shared_leave", { token: friend.value.token });
+  const left = await call("play_leave", { token: friend.value.token });
   expect(left.value.outcome).toMatchObject({ status: "committed" });
   expect((await call("shared_look", { token })).value.people).toEqual([]);
   expect(await guestScope(world.origin, third.value.token)).toEqual(world.scope);
   expect(
-    await call("enter_world", { token: third.value.token, invitation: again.value.invitation }),
+    await call("play_join", { token: third.value.token, invitation: again.value.invitation }),
   ).toMatchObject({ error: false, value: { world: named } });
-  expect(await call("shared_join", { token: friend.value.token })).toMatchObject({
+  expect(await call("play_join", { token: friend.value.token })).toMatchObject({
     error: true,
     value: { error: "world-full" },
   });
@@ -149,11 +149,11 @@ it("starts a world by /mcp and HTTP, and lets in only whom its entry says", asyn
     credential,
   );
   expect(invited.status).toBe(409);
-  expect(await call("enter_world", { worldId: alone.world.worldId })).toMatchObject({
+  expect(await call("play_join", { worldId: alone.world.worldId })).toMatchObject({
     error: true,
   });
   const open = await begin("anyone");
-  expect(await call("enter_world", { worldId: open.world.worldId })).toMatchObject({
+  expect(await call("play_join", { worldId: open.world.worldId })).toMatchObject({
     error: false,
     value: { as: "play", entry: "anyone" },
   });

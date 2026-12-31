@@ -14,7 +14,7 @@ it("starts nothing for a key alone through either tool", async ({ onTestFinished
   const { call, fixture } = await (await guestWorlds(onTestFinished))("starts", true);
   const count = async () =>
     Number(await truthOf(fixture as never)("SELECT count(*) FROM clockgrove_birth.kept_worlds"));
-  for (const tool of ["start_world", "play_start"]) {
+  for (const tool of ["play_start", "play_start"]) {
     const before = await count();
     const key = "ours";
     const refused = await call(tool, { key });

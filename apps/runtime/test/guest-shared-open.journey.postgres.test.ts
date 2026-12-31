@@ -18,9 +18,9 @@ it("gives a rejoining guest every item it missed, opens only those it may see an
   const { call, world } = open;
   const citation = open.fixture!.expectedCitation;
   const post = poster(world.origin);
-  const a = (await call("shared_join")).value;
-  const b = (await call("shared_join")).value;
-  const c = (await call("shared_join")).value;
+  const a = (await call("play_join")).value;
+  const b = (await call("play_join")).value;
+  const c = (await call("play_join")).value;
   // Both guests act before the background traffic, and c reads their words, so its rejoin starts
   // with the traffic.
   await call("shared_say", { token: a.token, text: "Hello there." });
@@ -88,7 +88,7 @@ it("gives a rejoining guest every item it missed, opens only those it may see an
     await joinWorld({ kind: "join" });
     newcomers.add(personaId);
   }
-  const returned = (await call("shared_join", { token: away.token })).value;
+  const returned = (await call("play_join", { token: away.token })).value;
   type JournalEvent = {
     type: string;
     effectiveActorId: string;

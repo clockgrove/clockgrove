@@ -50,9 +50,9 @@ it("warns before a spoken strike and ignition and tells witnesses what the fire 
       { subject, fact: "material", value: material },
     ]),
   });
-  const { token } = (await call("shared_join")).value;
-  const witness = (await call("shared_join")).value.token;
-  const away = (await call("shared_join")).value.token;
+  const { token } = (await call("play_join")).value;
+  const witness = (await call("play_join")).value.token;
+  const away = (await call("play_join")).value.token;
   expect((await call("shared_go", { token: away, exit: "north" })).value.outcome).toMatchObject({
     status: "committed",
   });

@@ -62,7 +62,7 @@ it("answers a visitor to Wickerfold: growers who tended their plots unasked help
         const { complete } = (await response.json()) as { complete: boolean };
         if (!complete) return advance(throughMs);
       };
-      const { token, personaId } = (await call("shared_join")).value;
+      const { token, personaId } = (await call("play_join")).value;
       const commons = async (args: Record<string, unknown>) =>
         (await call("shared_commons", { token, ...args })).value.outcome;
       const read = async (args: Record<string, unknown> = {}) =>

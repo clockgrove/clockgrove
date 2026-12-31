@@ -37,7 +37,7 @@ it("Identifies both bearers and hears the load as the light moves", { timeout: 6
       { subject: "beacon.hall", fact: "sky", value: "covered" },
     ],
   });
-  const join = async () => (await call("shared_join")).value;
+  const join = async () => (await call("play_join")).value;
   const a = await join(),
     b = await join();
   const name = (p: typeof a) => "Guest " + p.personaId.slice(14, 20);

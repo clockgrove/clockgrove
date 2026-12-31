@@ -15,7 +15,7 @@ it("Identifies recipients, divided gifts and things taken from containers", {
 
     stacks: { "axe-01": ["log", 20] },
   });
-  const join = async () => (await call("shared_join")).value;
+  const join = async () => (await call("play_join")).value;
   const a = await join(),
     b = await join();
   const name = (p: typeof a) => "Guest " + p.personaId.slice(14, 20);

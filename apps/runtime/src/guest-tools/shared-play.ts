@@ -1222,7 +1222,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               typeof given.token === "string" &&
               // This tool always authorizes its read and must not spend its wait in a catch-up retry.
               name !== "play_view_perceptions" &&
-              !((name === "play_join" || name === "enter_world") && given.invitation !== undefined)
+              !(name === "play_join" && given.invitation !== undefined)
             ) {
               try {
                 const scope = await context.shared.authorizedScope(given.token);
@@ -1300,8 +1300,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
                 // An optional receipt cannot refuse play or reveal a policy decision.
               }
             };
-            const entering =
-              name === "play_join" || name === "shared_join" || name === "play_start";
+            const entering = name === "play_join" || name === "play_start";
             const namedGuest =
               report !== undefined &&
               !entering &&
@@ -1315,7 +1314,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
               return leaveId;
             };
             const { answered, fresh } = await invoke(
-              report !== undefined && (name === "play_leave" || name === "shared_leave")
+              report !== undefined && name === "play_leave"
                 ? { ...context, beforeLeave }
                 : namedGuest
                   ? { ...context, reportFor: attach }
@@ -1406,7 +1405,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
             let refusal = error.body;
             if (
               typeof token === "string" &&
-              (name === "play_join" || name === "enter_world") &&
+              name === "play_join" &&
               // A valid invitation can reach visitor.join and fail there. Restoring
               // an earlier removal must not mask the reason this join failed.
               refusal.error !== "sensitive-text" &&

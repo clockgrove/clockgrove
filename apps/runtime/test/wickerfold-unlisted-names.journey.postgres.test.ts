@@ -97,8 +97,8 @@ it("never names an id to Wickerfold guests trading things the visitor policy doe
           report: { lines: string[] };
         };
       };
-      const a = (await call("shared_join")).value;
-      const b = (await call("shared_join")).value;
+      const a = (await call("play_join")).value;
+      const b = (await call("play_join")).value;
       const guests = [
         [a, STILE],
         [b, HAWTHORN],

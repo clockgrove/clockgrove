@@ -125,7 +125,7 @@ it("keeps what a player perceived and was told, and by whom", {
         const { value } = await call(tool, args);
         expect(value.outcome).toMatchObject({ status: "committed" });
       };
-      const join = async () => (await call("shared_join")).value;
+      const join = async () => (await call("play_join")).value;
       const friend = await join();
       await act("shared_say", { token: friend.token, text: "The bridge is out." });
       const asker = await join();
@@ -173,9 +173,9 @@ it("keeps what a player perceived and was told, and by whom", {
       await act("shared_talk", { token, personId: bettany.id, text: WELL });
       await remembers(corwin.id, fromBettany.said);
       await act("shared_talk", { token, personId: corwin.id, text: WELL });
-      expect((await call("shared_leave", { token })).error).toBe(false);
+      expect((await call("play_leave", { token })).error).toBe(false);
       await act("shared_say", { token: friend.token, text: "They have gone." });
-      expect((await call("shared_join", { token })).error).toBe(false);
+      expect((await call("play_join", { token })).error).toBe(false);
 
       const read = async (query: object = {}, by = token) =>
         (await call("shared_notebook", { token: by, ...query })).value;

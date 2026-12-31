@@ -96,7 +96,7 @@ for (const name of ["cards", "fight"])
         ],
       },
     });
-    const { token, world } = (await call("start_world", { entry: "one" })).value;
+    const { token, world } = (await call("play_start", { entry: "one" })).value;
     const games = async () => (await call("shared_games", { token })).value;
     const gameId = (await games()).playing[0].id;
     if (fight) {

@@ -17,7 +17,7 @@ it("gives a guest's shared_attempt the referee's refusal, no effect or mark as i
   const { call, fixture, world } = await start("open", true, undefined, {
     refereeScript: { [said]: { kind: "act", act: { kind: "say" } } as never },
   });
-  const a = (await call("shared_join")).value;
+  const a = (await call("play_join")).value;
 
   const budget = await call("shared_attempt", { token: a.token, text: "Try again." });
   expect(budget.structured).toMatchObject({

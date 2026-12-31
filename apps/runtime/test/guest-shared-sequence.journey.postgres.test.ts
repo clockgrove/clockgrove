@@ -8,10 +8,10 @@ import { guestWorlds } from "./guest-shared-world.js";
 
 it("answers every act in order and stops at the first refusal", async ({ onTestFinished }) => {
   const { call } = await (await guestWorlds(onTestFinished))("sequence", true);
-  const { token } = (await call("shared_join")).value;
+  const { token } = (await call("play_join")).value;
   const go = (exit: string) => ({ tool: "shared_go", exit, key: `walk-${exit}` });
   const sequence = (...acts: object[]) => call("shared_sequence", { token, acts });
-  const other = (await call("shared_join")).value;
+  const other = (await call("play_join")).value;
   await call("shared_say", { token: other.token, text: "Safe travels." });
   const there = await sequence(go("north"), go("up"));
   expect(there.value).toEqual(there.structured);

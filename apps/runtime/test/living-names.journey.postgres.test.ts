@@ -25,7 +25,7 @@ it("names one reachable thing and records a choice without spending a turn", asy
     });
     const { call } = world;
     const { read, replays } = journalOf(world);
-    const { token } = (await call("shared_join")).value;
+    const { token } = (await call("play_join")).value;
     const run = async (tool: string, args = {}) => {
       const answer = await call(tool, { token, ...args });
       expect(answer.error, answer.text).toBe(false);
@@ -102,8 +102,8 @@ it("names one reachable thing and records a choice without spending a turn", asy
     }
     await replays();
     if (!hidden) {
-      const mine = (await call("start_world", { entry: "invited" })).value;
-      const friend = (await call("enter_world", { invitation: mine.invitation })).value;
+      const mine = (await call("play_start", { entry: "invited" })).value;
+      const friend = (await call("play_join", { invitation: mine.invitation })).value;
       const play = async (action: object) =>
         (await call("play_act", { token: mine.token, action })).value.outcome;
       expect(await play({ kind: "carry", act: "pickup", thingId: "beacon.hammer" })).toMatchObject({

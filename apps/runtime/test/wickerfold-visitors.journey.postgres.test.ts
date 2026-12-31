@@ -82,8 +82,8 @@ it("lets Wickerfold guests find, claim, water, share and plant again an open plo
       const commons = async (token: string, args: Record<string, unknown>) =>
         (await call("shared_commons", { token, ...args })).value.outcome;
       const done = { status: "committed", placeId: "wick.village", text: "Done." };
-      const a = (await call("shared_join")).value;
-      const b = (await call("shared_join")).value;
+      const a = (await call("play_join")).value;
+      const b = (await call("play_join")).value;
       expect(a.look.place.id).toBe("wick.village");
       // A guest with no plot finds the open plots' ids to claim.
       const open = (await call("shared_plot", { token: a.token })).value;
@@ -127,7 +127,7 @@ it("lets Wickerfold guests find, claim, water, share and plant again an open plo
         done,
       );
       await advance(13 * HOUR);
-      const c = (await call("shared_join")).value;
+      const c = (await call("play_join")).value;
       expect(await commons(c.token, { kind: "plot-harvest", plotId: STILE, quantity: 3 })).toEqual({
         status: "refused",
         code: "not-allowed",
@@ -149,7 +149,7 @@ it("lets Wickerfold guests find, claim, water, share and plant again an open plo
       });
 
       // A returns.
-      const back = (await call("shared_join", { token: a.token })).value;
+      const back = (await call("play_join", { token: a.token })).value;
       expect(back.personaId).toBe(a.personaId);
       const guestB = visitor(b.personaId).name;
       const plot = (await call("shared_plot", { token: a.token })).value;

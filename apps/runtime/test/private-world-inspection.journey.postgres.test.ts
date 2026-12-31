@@ -84,8 +84,8 @@ it("pages private worlds under the town owner's inspection rights", async ({ onT
     { principal_id: null, world_id: town, status: 401, allowed: false },
     { principal_id: world.owner.principalId, world_id: null, status: 400, allowed: false },
   ]);
-  const { token, world: scope } = (await call("start_world", { entry: "one" })).value;
-  const { token: second, world: other } = (await call("start_world", { entry: "one" })).value;
+  const { token, world: scope } = (await call("play_start", { entry: "one" })).value;
+  const { token: second, world: other } = (await call("play_start", { entry: "one" })).value;
   expect(await call("shared_sleep", { token: second, minutes: 5, key: "nap" })).toMatchObject({
     error: false,
   });

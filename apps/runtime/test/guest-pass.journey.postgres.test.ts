@@ -95,7 +95,7 @@ it("carries a guest into another app as the same player", {
   expect((await other("look", second)).answer.gameId).toBe(gameId);
 
   // The shared space: the same persona in the same place, heard as one person.
-  const ada = (await call("shared_join")).value;
+  const ada = (await call("play_join")).value;
   const scope = await guestScope(world.origin, ada.token);
   const post = poster(world.origin);
   // An act on the runtime's own route, which remembers who is asking.

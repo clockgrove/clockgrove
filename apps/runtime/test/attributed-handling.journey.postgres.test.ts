@@ -51,7 +51,7 @@ it("names who acted in sight and in thing history", async ({ onTestFinished }) =
       ],
     },
   );
-  const join = async () => (await call("shared_join")).value;
+  const join = async () => (await call("play_join")).value;
   const actor = await join(),
     witness = await join(),
     away = await join(),

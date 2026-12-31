@@ -35,7 +35,7 @@ it("cites only the hearing across answers, reasons, notebook and recap after sea
     }),
   });
   const { call } = world;
-  const join = async () => (await call("shared_join")).value.token as string;
+  const join = async () => (await call("play_join")).value.token as string;
   const actor = await join();
   const token = await join();
   const give = async (player: string, orders: object[]) => {

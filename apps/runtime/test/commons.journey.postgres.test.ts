@@ -33,8 +33,8 @@ it("lets two guests in Tallowmere build connected rooms, make and name a lamp an
 }, async ({ onTestFinished }) => {
   const start = await guestWorlds(onTestFinished);
   const { call, world, fixture } = await start("tallowmere", true, tallowmere);
-  const a = (await call("shared_join")).value;
-  const b = (await call("shared_join")).value;
+  const a = (await call("play_join")).value;
+  const b = (await call("play_join")).value;
   expect(a.look.place.id).toBe("tallowmere.square");
   const go = async (token: string, exit: string) => {
     const { value } = await call("shared_go", { token, exit });
@@ -114,7 +114,7 @@ it("lets two guests in Tallowmere build connected rooms, make and name a lamp an
   expect(up.look.exits).toEqual([{ id: "down", name: workshop.name, to: "tallowmere.lot-1" }]);
   expect(up.look.people).toEqual([visitor(b.personaId)]);
   // B resumes inside the loft, a lot the pack still declares unbuilt, and perceives A arrive.
-  const resumed = (await call("shared_join", { token: b.token })).value;
+  const resumed = (await call("play_join", { token: b.token })).value;
   expect(resumed.look.place).toEqual({ id: "tallowmere.lot-3", ...loft });
   expect(resumed.perceived).toEqual([`${visitor(a.personaId).name} moved into ${loft.name}.`]);
 

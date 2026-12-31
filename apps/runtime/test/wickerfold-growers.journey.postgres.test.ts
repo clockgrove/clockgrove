@@ -77,7 +77,7 @@ it("lets Wickerfold's AI growers clear, replant and refill through their own Tal
     await serve("provision", async (world, call) => {
       const advance = advanceWickerfold(world);
       // A guest holding a plot reads how much water the barrels hold.
-      const { token } = (await call("shared_join")).value;
+      const { token } = (await call("play_join")).value;
       await call("shared_commons", { token, kind: "plot-claim", plotId: STILE });
       const laneWater = async () =>
         (

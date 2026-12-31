@@ -14,9 +14,9 @@ it("moves a guest between shared places only as itself, telling those it leaves 
   const start = await guestWorlds(onTestFinished);
   const open = await start("open", true);
   const { call, world } = open;
-  const a = (await call("shared_join")).value;
-  const b = (await call("shared_join")).value;
-  const c = (await call("shared_join")).value;
+  const a = (await call("play_join")).value;
+  const b = (await call("play_join")).value;
+  const c = (await call("play_join")).value;
 
   // Neither subscription may observe the intermediate roster until the round trip is over.
   const resume = await Promise.all(

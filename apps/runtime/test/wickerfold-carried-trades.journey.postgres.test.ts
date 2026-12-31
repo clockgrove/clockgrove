@@ -83,7 +83,7 @@ it("lets Wickerfold guests without a plot trade what they carry, and tells both 
         });
         return response.json();
       };
-      const [ada, ben] = [(await call("shared_join")).value, (await call("shared_join")).value];
+      const [ada, ben] = [(await call("play_join")).value, (await call("play_join")).value];
       const [a, b] = [guest(call, ada.token), guest(call, ben.token)];
       const done = { status: "committed" };
       for (const [who, thing] of [

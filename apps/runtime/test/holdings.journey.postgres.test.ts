@@ -173,7 +173,7 @@ it("shows a hand and a role to their holder alone, and to the owner on record", 
         return value;
       };
       const join = async () => {
-        const { value } = await call("shared_join");
+        const { value } = await call("play_join");
         answers.set(value.token, [value]);
         return value as Guest;
       };

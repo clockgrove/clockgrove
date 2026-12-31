@@ -11,7 +11,7 @@ it("lets a guest give to, show and ask a character by the ids a look lists", {
   timeout: 120_000,
 }, async ({ onTestFinished }) => {
   const { call } = await (await guestWorlds(onTestFinished))("open", true);
-  const { token } = (await call("shared_join")).value;
+  const { token } = (await call("play_join")).value;
   const [thingId, keeper] = ["beacon.hammer", "beacon.master"];
 
   const taken = await call("shared_carry", { token, act: "pickup", thingId });

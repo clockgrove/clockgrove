@@ -67,7 +67,7 @@ it.for(["local", "crossing"])(
     let reply = (await call("shared_sleep", { token, minutes: 5, key: "nap" })).value;
     while (reply.outcome.status === "pending")
       reply = (await call("shared_retry", { token, retry: reply.outcome.retry })).value;
-    const friend = (await call("enter_world", { invitation: mine.invitation })).value;
+    const friend = (await call("play_join", { invitation: mine.invitation })).value;
     for (const who of [mine, friend])
       expect(await act(who, "undo-save")).toMatchObject({ saved: true });
     const step = async (action: object) =>

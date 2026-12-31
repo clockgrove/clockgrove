@@ -33,7 +33,7 @@ it("hears and sees a laden arrival across places", { timeout: 60000 }, async ({
   });
   const { call, fixture } = running;
   const owner = new PostgreSqlCommandOwner(fixture!.runtime);
-  const join = async () => (await call("shared_join")).value;
+  const join = async () => (await call("play_join")).value;
   const a = await join(),
     b = await join();
   const go = async (token: string) => {

@@ -94,8 +94,8 @@ it("follows private play once across undo, resumed delivery and a full town", as
     "UPDATE clockgrove.world_memberships SET roles=ARRAY['world-member','owner'] WHERE principal_id='principal-runtime'",
   );
   await expect(subscribe("ended", won)).rejects.toMatchObject({ kind: "invalidParams" });
-  const { token, world: scope } = (await call("start_world", { entry: "one" })).value;
-  const { token: second, world: other } = (await call("start_world", { entry: "one" })).value;
+  const { token, world: scope } = (await call("play_start", { entry: "one" })).value;
+  const { token: second, world: other } = (await call("play_start", { entry: "one" })).value;
   expect((await call("shared_go", { token, exit: "north", key: "step" })).error).toBe(false);
   expect((await call("shared_sleep", { token: second, minutes: 5, key: "nap" })).error).toBe(false);
   const time = async (id: string, column: string, from: string) =>

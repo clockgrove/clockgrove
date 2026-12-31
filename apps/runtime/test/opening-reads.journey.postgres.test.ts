@@ -96,7 +96,7 @@ it("keeps the opening behind the witness and the owner's inspectors", async ({
       model.origin,
     );
     await serve("provision", async (world, call) => {
-      const start = await call("start_world", {});
+      const start = await call("play_start", {});
       expect(start.error).toBe(false);
       const { token, world: scope } = start.value;
       const post = poster(world.origin);

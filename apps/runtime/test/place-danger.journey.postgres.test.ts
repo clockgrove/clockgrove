@@ -120,7 +120,7 @@ it("warns of danger through play and undoes the confirmed fall alone and with fr
   expect(await undo(mine)).toMatchObject({ undone: { acts: 1 } });
   expect(await rows()).toEqual(before);
   expect(await look(mine)).toMatchObject({ moves: 0, place: { id: hall } });
-  const friend = (await call("enter_world", { invitation: mine.invitation })).value;
+  const friend = (await call("play_join", { invitation: mine.invitation })).value;
   expect(friend.items).toContainEqual(
     expect.objectContaining({ category: "danger", private: true, text: "Smoke drifts in." }),
   );

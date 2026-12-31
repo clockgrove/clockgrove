@@ -136,7 +136,7 @@ it("gives four players different starts and Jo alone the ferry knot", async ({
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(fixture, worker, pack, path.join(directory, "g"));
     await serve("provision", async (world, call) => {
-      const join = async (): Promise<Guest> => (await call("shared_join")).value;
+      const join = async (): Promise<Guest> => (await call("play_join")).value;
       const captain = await join();
       const others = [await join(), await join(), await join()];
       const late = await join();

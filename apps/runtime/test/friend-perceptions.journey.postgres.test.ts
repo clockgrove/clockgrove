@@ -30,8 +30,8 @@ it("keeps each friend's view of the hall through darkness and undo", { timeout: 
       { subject: hammer, fact: "mass", value: 15_000 },
     ],
   });
-  const a = (await call("start_world", { entry: "invited" })).value;
-  const join = async () => (await call("enter_world", { invitation: a.invitation })).value;
+  const a = (await call("play_start", { entry: "invited" })).value;
+  const join = async () => (await call("play_join", { invitation: a.invitation })).value;
   const b = await join();
   type Player = { token: string; personaId: string };
   const name = (p: Player) =>

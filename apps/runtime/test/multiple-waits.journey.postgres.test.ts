@@ -11,7 +11,7 @@ it("keeps each game and each outstanding voter through quiet hours", async ({ on
     table("tools", "beacon.hammer"),
     table("lights", "beacon.glass"),
   ]);
-  const third = (await call("shared_join")).value;
+  const third = (await call("play_join")).value;
   await call("news", { token: ada.token, kinds: ["turn", "skip"] });
   await pass(bo.token, "game-1");
   await pass(bo.token, "game-2");

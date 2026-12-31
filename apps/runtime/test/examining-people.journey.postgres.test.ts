@@ -29,8 +29,8 @@ it("tells only what a visitor senses, tries or hears in confidence", async ({ on
       { subject: "visitor", fact: "strength", value: "strong", secret: true },
     ],
   });
-  const a = (await call("start_world", { entry: "invited" })).value;
-  const join = async () => (await call("enter_world", { invitation: a.invitation })).value;
+  const a = (await call("play_start", { entry: "invited" })).value;
+  const join = async () => (await call("play_join", { invitation: a.invitation })).value;
   const b = await join(),
     c = await join();
   const run = async (player: { token: string }, tool: string, args = {}) =>

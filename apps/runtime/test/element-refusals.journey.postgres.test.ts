@@ -37,8 +37,8 @@ it("refuses unchanged lights, ineffective contacts and uncarried sources without
   const sql = truthOf(fixture as never);
   for (const privatePlay of [false, true]) {
     const player = privatePlay
-      ? (await call("start_world", { entry: "one", time: "play" })).value
-      : (await call("shared_join")).value;
+      ? (await call("play_start", { entry: "one", time: "play" })).value
+      : (await call("play_join")).value;
     const worldId = privatePlay ? player.world.worldId : world.scope.worldId;
     const clock = async () =>
       BigInt(

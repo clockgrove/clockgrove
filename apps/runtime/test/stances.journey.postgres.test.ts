@@ -151,7 +151,7 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
   const on = database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(fixture, workerScript, pack, path.join(directory, "g"), model.origin);
     await serve("provision", async (world, call) => {
-      const join = async (): Promise<Guest> => (await call("shared_join")).value;
+      const join = async (): Promise<Guest> => (await call("play_join")).value;
       const ann: Guest = (await call("play_join", { name: "Hazel Pippin" })).value;
       const [bo, cy] = [await join(), await join()];
       const act = async (who: Guest, kind: string, args: object) => {
@@ -242,9 +242,9 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
       expect(prompts[1]).toMatch(/Player_[a-f0-9]{32} saw it/u);
 
       // In a world of their own, everyone is in it together.
-      const mine = (await call("start_world", {})).value;
-      const friend = (await call("enter_world", { invitation: mine.invitation })).value;
-      for (const { token } of [mine, friend]) await call("shared_join", { token });
+      const mine = (await call("play_start", {})).value;
+      const friend = (await call("play_join", { invitation: mine.invitation })).value;
+      for (const { token } of [mine, friend]) await call("play_join", { token });
       expect(await talk(mine, "You found it dug.")).toBe(DONE);
       expect(await talk(friend, "What of the bed?")).toBe(DONE);
       expect(model.turns - readings.length).toBe(2);
@@ -308,7 +308,7 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
   const off = database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(fixture, workerScript, pack, path.join(directory, "off"));
     await serve("provision", async (_world, call) => {
-      const { token } = (await call("shared_join")).value;
+      const { token } = (await call("play_join")).value;
       for (const [text, line] of [
         ["What of the bed?", LIE],
         ["I think you dug it.", TELL],

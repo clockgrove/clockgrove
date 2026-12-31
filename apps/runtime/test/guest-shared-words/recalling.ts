@@ -8,7 +8,7 @@ export const words: FamilyWords = {
   order: 20,
   says: {
     async before({ call }, caller) {
-      const { token } = (await call("shared_join")).value;
+      const { token } = (await call("play_join")).value;
       // Both pickups share one interval, so the caller's next act starts at its end.
       for (const [player, thingId] of [
         [token, objectId],

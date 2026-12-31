@@ -1,6 +1,6 @@
 import { WORLD_ENTRIES, WORLD_TIMES } from "@clockgrove/application";
 import { chosenName, definePlayTool, playerName, programProperties, tokenOf } from "./play.js";
-import { sharedRun } from "./played-acts.js";
+import { startWorld } from "./private-world.js";
 import { FILE_WORDS, key, kind, text, ticket } from "./schema.js";
 
 definePlayTool({
@@ -34,11 +34,8 @@ definePlayTool({
   ],
   programProperties,
   run: async (shared, { guest, token, ...args }, context) => {
-    const player = await tokenOf(token, guest, context);
-    return sharedRun("start_world")(
-      shared,
-      { ...args, ...chosenName(args.name), token: player },
-      context,
-    );
+    const resume = await tokenOf(token, guest, context);
+    const { name } = chosenName(args.name);
+    return startWorld(shared, resume, name, args, context);
   },
 });

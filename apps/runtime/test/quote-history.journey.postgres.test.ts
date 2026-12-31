@@ -34,7 +34,7 @@ it("refuses restored prices and stock before moving either payment leg", async (
   await database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const serve = serving(fixture, worker, pack, path.join(directory, "games"));
     await serve("provision", async (world, call) => {
-      const { token } = (await call("shared_join")).value;
+      const { token } = (await call("play_join")).value;
       await call("shared_go", { token, exit: "yard" });
       const purseId = "tallowmere.purse",
         goodsId = "tallowmere.hamper";

@@ -56,7 +56,7 @@ it("keeps guests out of the shared space of a world without the opt-in or a visi
   // Without the opt-in, or with no visitor policy at all, every shared tool refuses with the
   // world's plain reason (never an authorization challenge).
   for (const [name, args] of [
-    ["shared_join", {}],
+    ["play_join", {}],
     ["shared_look", { token: "t" }],
     ["shared_go", { token: "t", exit: "north" }],
     ["shared_attempt", { token: "t", text: scratch }],

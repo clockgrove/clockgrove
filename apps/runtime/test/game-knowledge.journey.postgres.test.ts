@@ -125,12 +125,12 @@ it("keeps the account shut through play and opens it only to the players on surr
     expect(JSON.stringify(answer)).not.toContain('"knowledge"');
     return answer.value;
   }
-  const a = await play("shared_join");
+  const a = await play("play_join");
   expect(
     (await play("shared_talk", { token: a.token, personId, text: "The seed?" })).outcome.reply.text,
   ).toBe(lie);
-  const b = await play("shared_join");
-  const c = await play("shared_join");
+  const b = await play("play_join");
+  const c = await play("play_join");
   const gameId = "game-1";
   const act = async (token: string, kind: string, extra: object = {}) => {
     const result = await play("shared_commons", { token, kind, ...extra });

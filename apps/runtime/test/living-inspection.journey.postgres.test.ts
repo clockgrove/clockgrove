@@ -54,7 +54,7 @@ it("explains a private world to its owner within one limit and one lasting recor
   );
   const sql = truthOf(fixture as never);
   const { credential, principalId } = world.owner;
-  const { token, world: scope } = (await call("start_world", { entry: "one" })).value;
+  const { token, world: scope } = (await call("play_start", { entry: "one" })).value;
   const post = (route: string, body: object, as = credential) =>
     poster(world.origin)(`/v1/runtime/${route}`, { ...scope, ...body }, as);
   const read = async (route: string, body: object) => {

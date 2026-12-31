@@ -34,8 +34,8 @@ it("keeps name readings in looks, exits and witnessed handling", async ({ onTest
       ),
     }),
   });
-  const a = (await call("shared_join")).value,
-    b = (await call("shared_join")).value;
+  const a = (await call("play_join")).value,
+    b = (await call("play_join")).value;
   const before = (await call("shared_look", { token: b.token })).value;
   expect(before.place).toMatchObject({ proper: true });
   expect(before.exits).toContainEqual(expect.objectContaining({ article: "yon" }));

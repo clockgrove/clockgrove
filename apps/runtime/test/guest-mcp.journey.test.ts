@@ -259,7 +259,6 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
         .sort(),
     ).toEqual([
       "act",
-      "enter_world",
       "game_media",
       "game_media_appeal",
       "game_media_appeal_status",
@@ -268,7 +267,6 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
       "gazette",
       "hint",
       "invite",
-      "invite_to_world",
       "join_game",
       "leave_game",
       "look",
@@ -303,8 +301,6 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
         "examine",
         "games",
         "go",
-        "join",
-        "leave",
         "look",
         "media",
         "media_bring",
@@ -331,7 +327,6 @@ it("plays the cave as a guest over the world's /mcp on both protocol versions", 
         "write",
       ].map((tool) => `shared_${tool}`),
       "start_game",
-      "start_world",
       "turn_media",
       "use_pass",
       "wait_for_perceptions",
@@ -1086,7 +1081,7 @@ it("returns a command's outcome even when the observation after it fails", async
 it("preserves unread speech when a resumed guest's look fails", async () => {
   const { call, reads } = sharedWorld([200], [503], ["visitor said: Still here."]);
   const guest = { token: "guest-token" };
-  expect((await call("shared_join", guest)).refused).toMatchObject({ status: 503, ...guest });
+  expect((await call("play_join", guest)).refused).toMatchObject({ status: 503, ...guest });
   expect(reads).toEqual(["/v1/runtime/visitors/look"]);
   const next = await call("shared_wait", guest);
   expect(next.perceived).toEqual(["visitor said: Still here."]);

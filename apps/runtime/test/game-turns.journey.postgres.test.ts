@@ -52,7 +52,7 @@ it("closes an unattended round at its deadline and earns its length once", async
       ],
     },
   });
-  const { token, world } = (await call("start_world", { entry: "one" })).value;
+  const { token, world } = (await call("play_start", { entry: "one" })).value;
   const { worldId } = world;
   const sql = truthOf(fixture as never);
   const now = () =>
@@ -61,7 +61,7 @@ it("closes an unattended round at its deadline and earns its length once", async
   const turn = async () => (await call("shared_games", { token })).value.playing[0].turn;
   const opened = await turn();
   expect(opened).toMatchObject({ id: "orders", deadline: expect.any(String) });
-  expect((await call("shared_leave", { token, stepOut: true })).value.outcome.status).toBe(
+  expect((await call("play_leave", { token, stepOut: true })).value.outcome.status).toBe(
     "committed",
   );
   const phases = () =>

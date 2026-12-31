@@ -22,8 +22,8 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     };
 
     // In the shared space Ada brings a photo and puts it down; Bo finds it.
-    const ada = await tool("shared_join", {});
-    const bo = await tool("shared_join", {});
+    const ada = await tool("play_join", {});
+    const bo = await tool("play_join", {});
     const { version } = (await tool("shared_media", { token: ada.token })).notice;
     const photo = { kind: "photo", upload: btoa("a photo") };
     const sent = await tool("shared_media_send", { token: ada.token, agree: version, ...photo });
@@ -335,8 +335,8 @@ it("requires the bringer's current notice even when the previous one allowed fin
   await lighthouseWorld(DOOR, async ({ tool, move, post, send, live, sql }) => {
     const act = async (token: string, action: VisitorAction) =>
       decodeVisitorReceipt(JSON.parse((await send(token, action)).text));
-    const ada = await tool("shared_join", {});
-    const bo = await tool("shared_join", {});
+    const ada = await tool("play_join", {});
+    const bo = await tool("play_join", {});
     const { version } = (await tool("shared_media", { token: ada.token })).notice;
     const { upload } = await tool("shared_media_send", {
       token: ada.token,

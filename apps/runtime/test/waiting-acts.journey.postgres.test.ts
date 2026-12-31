@@ -54,7 +54,7 @@ it("answers an act that waits at once, and does it once at its turn", async ({
     };
 
     const asked = await serve("provision", async (world, call) => {
-      token = (await call("shared_join")).value.token;
+      token = (await call("play_join")).value.token;
       const scope = await guestScope(world.origin, token);
       expect((await controlClock(world, scope, "ResumeWorld")).status).toBe(200);
       const claimed = await plot(call, "plot-claim");
@@ -150,7 +150,7 @@ it("answers an act that waits at once, and does it once at its turn", async ({
       ]);
       const gone = await plot(call, "plot-water", { quantity: 1 });
       const unreadable = await plot(call, "plot-water", { quantity: 1 });
-      const back = (await call("shared_join", { token })).value;
+      const back = (await call("play_join", { token })).value;
       expect(back).toMatchObject({
         token,
         outcome: { status: "waiting", act: "join", doing, ahead: 7 },

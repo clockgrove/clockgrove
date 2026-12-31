@@ -39,7 +39,7 @@ it("offers, answers and hands over only a still permitted gift", async ({ onTest
       { subject: hammer, fact: "mass", value: 12000 },
     ],
   });
-  const join = async () => (await world.call("shared_join")).value;
+  const join = async () => (await world.call("play_join")).value;
   const a = await join(),
     b = await join(),
     c = await join();
