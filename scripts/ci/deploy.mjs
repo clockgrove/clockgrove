@@ -1017,7 +1017,7 @@ export async function deployDatabase({
   let outcome;
   try {
     await import("../../packages/simulator/cli/typescript-hooks.mjs");
-    const { provisionHostedWorld, setHostedWorldStarts } = await import(
+    const { provisionHostedWorld, setHostedPlayerWords, setHostedWorldStarts } = await import(
       "../../apps/runtime/local/hosted-fixture.ts"
     );
     outcome = await provisionHostedWorld(
@@ -1031,6 +1031,12 @@ export async function deployDatabase({
         world.directory,
         connections.MIGRATION_DATABASE_URL,
         config.privateWorlds,
+      );
+    if (config.playerWords)
+      await setHostedPlayerWords(
+        world.directory,
+        connections.MIGRATION_DATABASE_URL,
+        config.playerWords,
       );
   } catch (error) {
     throw new assert.AssertionError({

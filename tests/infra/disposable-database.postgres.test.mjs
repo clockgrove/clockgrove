@@ -44,7 +44,13 @@ async function scratchWorld() {
   const unmarked = (await readWorldEnvironment(world, "development")).config;
   const file = path.join(directory, "deploy/environments/development.json");
   const json = JSON.parse(await readFile(file, "utf8"));
-  const settings = { ...json, disposableData: true, privateWorlds: { worldsPerPerson: 5 } };
+  const settings = {
+    ...json,
+    disposableData: true,
+    privateWorlds: { worldsPerPerson: 5 },
+    modelGateway: "vercel",
+    playerWords: { allowanceMicrousd: 2_000_000 },
+  };
   await writeFile(file, `${JSON.stringify(settings, null, 2)}\n`);
   const marked = (await readWorldEnvironment(world, "development")).config;
   return { world, unmarked, marked, commit: head.trim() };
@@ -212,6 +218,17 @@ it("recreates a database holding an older schema for an environment marked dispo
           )
         ).trim(),
       ).toBe("5|14|1024");
+      // And its players' own words are on, with the environment's allowance.
+      expect(
+        (
+          await psqlQuery(
+            tools,
+            environment,
+            `SELECT enabled || '|' || limit_microusd || '|' || spent_microusd
+               FROM clockgrove.worlds JOIN clockgrove.referee_budgets USING (tenant_id, world_id)`,
+          )
+        ).trim(),
+      ).toBe("true|2000000|0");
 
       // The served world: the runtime role, with its new password, reads it under its tenant context.
       const [tenant, worldId] = (

@@ -633,7 +633,8 @@ with a Bearer issuer token and JSON fields `version: 1`, `tenantId`, `worldId`, 
 `spaceId`, `enabled` (boolean) and `limitMicrousd` (nonnegative safe integer).
 The scoped membership needs `runtime:world-inspect`, `runtime:world-operate` and
 the `operator_evidence` ceiling. Success returns `enabled` and `limitMicrousd`.
-The visitor referee defaults to off. Its allowance applies across
+The visitor referee defaults to off. A hosted world whose owner has no sign-in can have its
+[environment](../runbooks/infrastructure.md#players-own-words) switch it on at each deploy. Its allowance applies across
 the world. Each call reserves its maximum cost in micro-USD before dispatch, counting
 at least one unit even for free routes. Changing settings preserves accumulated spend.
 

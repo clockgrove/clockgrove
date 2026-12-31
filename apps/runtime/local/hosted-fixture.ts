@@ -332,6 +332,33 @@ export async function setHostedWorldStarts(
 }
 
 /**
+ * Switches on players' own words in the world `pack` seeds, with the allowance its environment's
+ * `playerWords` names. A hosted world whose owner has no sign-in has nobody to switch them on. Run
+ * at every deploy, so a recreated database has it too. What was already spent stays spent.
+ */
+export async function setHostedPlayerWords(
+  pack: string,
+  connectionString: string,
+  words: { readonly allowanceMicrousd: number },
+): Promise<void> {
+  const { birth } = await packWorld(pack);
+  const client = new Client({ connectionString });
+  client.on("error", () => {});
+  await client.connect();
+  try {
+    await client.query(
+      `INSERT INTO clockgrove.referee_budgets (tenant_id, world_id, enabled, limit_microusd)
+       VALUES ($1, $2, true, $3)
+       ON CONFLICT (tenant_id, world_id) DO UPDATE
+         SET enabled = true, limit_microusd = excluded.limit_microusd`,
+      [birth.world.tenantId, birth.world.worldId, words.allowanceMicrousd],
+    );
+  } finally {
+    await client.end().catch(() => undefined);
+  }
+}
+
+/**
  * The test owner's principal, identity link and memberships in this world, each kept when it is
  * already there (an earlier pack version's world leaves the principal and link). A link of the
  * same issuer and subject to another principal is refused, not taken over.
