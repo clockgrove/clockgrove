@@ -103,7 +103,7 @@ export async function planWorldDeploy({ world: directory, environment }) {
   );
   modelGatewaySecrets(config, secrets, process.env);
   const factory = await planFactory(config, secrets, process.env, root, world.directory);
-  const pack = await assertProvisionableWorld(world.directory);
+  const pack = await assertProvisionableWorld(world.directory, config);
   const player = playerDeployment(config, secrets, process.env, root, pack.world);
   mediaSearchBindings(config, secrets, process.env, pack.world);
   const apps = await readMcpApps(config, world.directory, wrangler);

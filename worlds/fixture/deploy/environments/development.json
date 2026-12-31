@@ -61,6 +61,7 @@
     "databaseMinCu": 0.25,
     "databaseMaxCu": 1
   },
+  "privateWorlds": { "worldsPerPerson": 20 },
   "compatibilityDate": "2026-10-01",
   "personalDetails": "opt-out",
   "modelAliases": {
