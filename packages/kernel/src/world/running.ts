@@ -12,6 +12,7 @@ import {
   createWorldState,
   currentInside,
   type DecisionTrace,
+  deliveryDue,
   deriveComfort,
   deriveEnvironmentState,
   discomfortThreshold,
@@ -477,6 +478,14 @@ export function runWorld(
           current().processes?.find((entry) => entry.processId === process.id)?.nextAt === at,
       )
       .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  function fireDeliveries(at: SimTimeMs): boolean {
+    for (const delivery of current().deliveries ?? []) {
+      if (delivery.nextAt !== at) continue;
+      if (context.eventCount() >= payload.maxEvents) return false;
+      emit(event("delivery.due", at, deliveryDue(delivery)));
+    }
+    return true;
+  }
   function firePromises(at: SimTimeMs): boolean {
     for (const promise of current().promises ?? []) {
       if (promise.deadline > at) continue;
@@ -2440,6 +2449,9 @@ export function runWorld(
       ])
         if (deadline <= target && (deadlineTime === undefined || deadline < deadlineTime))
           deadlineTime = deadline;
+      for (const { nextAt } of current().deliveries ?? [])
+        if (nextAt <= target && (deadlineTime === undefined || nextAt < deadlineTime))
+          deadlineTime = nextAt;
       let orderTime = nextOrder(current(), target)?.nextAt;
       const roundTime =
         idleInputs.get(input)?.named.length === 0 ? undefined : roundDue(target)?.at;
@@ -2630,7 +2642,10 @@ export function runWorld(
           const held = current().claims;
           const fired =
             goingTime === deadlineTime
-              ? firePromises(goingTime) && fireClaims(goingTime) && fireTrades(goingTime)
+              ? fireDeliveries(goingTime) &&
+                firePromises(goingTime) &&
+                fireClaims(goingTime) &&
+                fireTrades(goingTime)
               : fireOrders(goingTime) && fireSearches(goingTime) && fireRounds(goingTime);
           if (current().claims !== held) {
             // A crop may have restarted: its growth, and what others chose of its food, changed.
@@ -3311,6 +3326,7 @@ export function runWorld(
       dangerDue ||
       declared.processes?.length ||
       declared.orders?.length ||
+      declared.deliveries?.length ||
       declared.promises?.length ||
       declared.trades?.length ||
       declared.claims?.length ||

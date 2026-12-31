@@ -286,6 +286,7 @@ export function splitIntoPlaces(
     state.games ||
     state.exchanges ||
     state.orders ||
+    state.deliveries ||
     state.stalls ||
     state.saleStories ||
     state.quoteRevisions ||
