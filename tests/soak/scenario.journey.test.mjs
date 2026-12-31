@@ -17,12 +17,18 @@ const source = sdkSource(
 const sha256 = async (bytes) => createHash("sha256").update(bytes).digest("hex");
 const built = await buildWorldPack(source, createSimulatorPackPorts({ sha256 }));
 
-test("the native world comparison notices a moved building, a changed plant and a shifted timer", async () => {
+test("the native world comparison allows a resident to move but notices a moved building, a changed plant and a shifted timer", async () => {
   expect(built.ok).toBe(true);
   const seeded = await seedGenesis({ artifact: built.value.artifact, source }, { sha256 });
   expect(seeded.ok).toBe(true);
   const state = seeded.value.bundle.state;
   const invariant = (value) => referenceStateInvariant(value, {}, {});
+  const moved = structuredClone(state);
+  const resident = moved.entities.find((entity) => entity.objectId === "fixture.companion");
+  expect(resident.actor).toBeDefined();
+  resident.pose.coordinates[0] += 1n;
+  expect(invariant(moved)).toEqual(invariant(state));
+
   for (const mutate of [
     (copy) => {
       copy.entities.find((entity) => entity.objectId === "fixture.den").pose.coordinates[0] += 1n;
