@@ -89,7 +89,15 @@ export type LivingAction =
   | { kind: "trade-accept"; tradeId: string }
   | { kind: "trade-decline"; tradeId: string }
   | { kind: "trade-withdraw"; tradeId: string }
-  | { kind: "stall-post"; stockId: string; tillId: string; unitPrice: number }
+  | {
+      kind: "stall-post";
+      stockId: string;
+      tillId: string;
+      unitPrice: number;
+      purseId?: string;
+      fee?: number;
+      renewFee?: number;
+    }
   | { kind: "stall-buy"; stockId: string; purseId: string; receiveId: string; unitPrice: number }
   | { kind: "stall-withdraw" }
   | {

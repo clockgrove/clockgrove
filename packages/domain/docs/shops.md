@@ -64,3 +64,33 @@ The first matching resident present after the act pays when the condition
 becomes true. A completed act supplies fresh evidence each time. A standing
 condition pays again only after it ceases to hold. Declare each condition
 once per resident.
+
+## Voted amounts and stall fees
+
+A listing, player offer or stall fee can include a table like this.
+
+```json
+{ "bySetting": { "settingId": "rate", "amounts": { "usual": 2, "raised": 4 } } }
+```
+
+Give one positive whole amount for every option of the named [commons](commons.md)
+setting. The current option replaces the numeric `unitPrice` or `amount` before
+the seller adds any replacement cost and belief premium. This includes wages
+earned by an act. Looks and settlement read the same current option.
+
+Under `shops`, name at most one receiving pile per place in `stallFees`.
+
+```json
+{
+  "stallFees": [
+    { "tillId": "hall.fund", "amount": 2, "durationMs": 3600000, "warnMs": 600000 },
+    { "tillId": "island.fund", "amount": 3 }
+  ]
+}
+```
+
+The pile must have room for the largest fee in the world's money. Its place
+sets where the fee applies, including rooms away from the pile. Other places
+are free. Give both times in positive world milliseconds, with the warning
+shorter than the period. Omit both for a payment made once per person across
+the world's once-only sites. See [posting and renewal](../../kernel/docs/prices.md#player-stalls).
