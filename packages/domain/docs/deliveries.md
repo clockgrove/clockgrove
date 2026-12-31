@@ -64,5 +64,7 @@ reserve. This rule changes no title or possession. It ends with the obligation.
 During world advance, an available resident with an accepted debt gives what they
 carry when the creditor is present in the same room. They do not travel to deliver.
 The earliest feasible delivery goes first. Ordinary carrying, ownership and amount
-rules still apply. Each `delivery.given` records one movement. Replay uses the
+rules still apply. If the next round step gives the same named thing to the same
+resident before the deadline, the ordinary `resident.gave` credits it instead.
+Each automatic `delivery.given` records one movement. Replay uses the
 movement to credit the recipient, including partial amounts.

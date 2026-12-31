@@ -15,6 +15,8 @@ import { visitorsOf } from "../visitor/bodies.js";
 import type { InstalledMap } from "../visitor/possessions.js";
 import { carriedStore, settleReturn } from "./held-trades.js";
 
+import { scheduledRoundAt } from "./resident-rounds.js";
+
 /** Attempt a single local gift. The next decision sees only what remains in hand. */
 export function residentDelivery(
   state: WorldState,
@@ -32,7 +34,7 @@ export function residentDelivery(
     .sort((a, b) => (a.deadline === b.deadline ? 0 : a.deadline < b.deadline ? -1 : 1));
   if (!due?.length) return;
   const map = installed && { ...installed, ...withAmounts(installed, policy.amounts, state) };
-  for (const { debtor, creditor, give, remaining } of due) {
+  for (const { debtor, creditor, give, remaining, deadline } of due) {
     if (debtor.kind !== "character" || busy(debtor.objectId)) continue;
     const actor = findEntity(state.entities, debtor.objectId);
     if (!isCharacter(actor) || actor.movement?.status === "active") continue;
@@ -50,6 +52,22 @@ export function residentDelivery(
         continue;
     }
     const { objectId: actorId } = actor;
+    // Let an already scheduled handover produce its ordinary gift and perceptions.
+    if ("objectId" in give && creditor.kind === "character") {
+      const round = installed?.residentRounds?.find((r) => r.actorId === actorId);
+      if (round) {
+        const cursor = state.residentRounds?.find((r) => r.actorId === actorId);
+        const step = round.steps[cursor?.index ?? 0];
+        if (
+          step?.kind === "give" &&
+          step.objectId === give.objectId &&
+          step.recipientId === creditor.objectId
+        ) {
+          const at = scheduledRoundAt(state, actorId, round, cursor);
+          if (at != null && at < deadline) continue;
+        }
+      }
+    }
     let receiveObjectId: string | undefined;
     let limit = remaining;
     if ("kind" in give && isBuiltInKind(give.kind)) {
