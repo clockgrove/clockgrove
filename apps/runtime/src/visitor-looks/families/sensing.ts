@@ -34,7 +34,7 @@ declare module "../family.js" {
   interface LookReads {
     /** Where a visitor is, as the world draws and sounds it (`turnMedia`). */
     pastLook(stored: HydratedWorldOwner): Promise<PastLook | undefined>;
-    visitorTurn(): ReturnType<typeof readVisitorTurn>;
+    visitorTurn(painting?: boolean): ReturnType<typeof readVisitorTurn>;
   }
   interface LookFields {
     readonly you: PublicVisitor;
@@ -142,7 +142,7 @@ export const sensingLookFamily: LookFamily<"sensing"> = {
   },
   glanced: ({ observer }) => observer.senses.burning,
   reads: {
-    visitorTurn: (read) => readVisitorTurn(read),
+    visitorTurn: readVisitorTurn,
     pastLook: {
       async at(read) {
         const { state, sight } = read;

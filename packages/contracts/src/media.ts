@@ -177,6 +177,14 @@ export interface LightSource {
 
 export type PictureLight = "daylight" | "lantern" | "dark" | "ambient" | "illuminated";
 
+export const pictureLightWords: Record<PictureLight, string> = {
+  ambient: "in ambient light",
+  illuminated: "in the light",
+  daylight: "in daylight",
+  lantern: "by lantern light",
+  dark: "in the dark",
+};
+
 /** A living look may name the light, or leave it to a visible source. */
 export function pictureLighting({
   living,

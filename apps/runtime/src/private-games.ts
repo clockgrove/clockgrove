@@ -931,6 +931,13 @@ export function openPrivateGames(options: {
   ): Session {
     return world.resume(issuer, journal, played.get(id)?.session.gameRows());
   }
+  function lastGameAct(journal: readonly GameEvent[], viewer: string) {
+    const starter = journal[0]?.kind === "started" ? journal[0].guestId : undefined;
+    const last = journal.findLast(
+      (entry) => entry.kind === "action" && (entry.by ?? starter) === viewer,
+    );
+    return last?.kind === "action" ? last.action : undefined;
+  }
   function gamePaintingPrivacy({ look, people, guestId }: ReturnType<typeof decodeAnswer>) {
     const personas = people
       .filter((p) => p.kind === "visitor" && p.id !== guestId)
@@ -940,14 +947,21 @@ export function openPrivateGames(options: {
     );
     const things = [...visible].filter((id) => id.startsWith("brought."));
     const policy = options.definition.policy;
-    const found = policy.entities.some(
-      (item) => (item.discoverBy || item.group) && visible.has(visitorHandle(policy, item)),
-    );
+    const privateSubjects: { handle: string; source?: string }[] = things.map((id) => ({
+      handle: id,
+      source: id,
+    }));
+    for (const item of policy.entities) {
+      if (!item.discoverBy && !item.group) continue;
+      const handle = visitorHandle(policy, item);
+      if (visible.has(handle)) privateSubjects.push({ handle });
+    }
     return {
       persona: guestId,
       personas,
       things,
-      personal: found || !!personas.length || !!things.length,
+      privateSubjects,
+      personal: !!privateSubjects.length || !!personas.length,
     };
   }
   const { narrator } = options.definition.policy;
@@ -1654,6 +1668,7 @@ export function openPrivateGames(options: {
                 automatic: asked === "radio",
                 privateGame: true,
                 ...(asked === "painting" && {
+                  lastAct: lastGameAct(saved?.journal ?? [], viewer),
                   shelfPrivacy: gamePaintingPrivacy(
                     decodeAnswer(JSON.parse(JSON.stringify(answer))),
                   ),

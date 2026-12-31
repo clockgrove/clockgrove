@@ -1,0 +1,233 @@
+// test-tier: 1
+// test-reason: Starts a database and the recorded media command
+// test-seconds: 20
+// test-claim: Crowded looks keep the full drawing and share only a verified, affordable painting of the selected neighbours.
+import { randomUUID } from "node:crypto";
+import { expect, it } from "vitest";
+import { pictureSettings } from "../../../infra/media-factory.js";
+import type { RuntimeScope } from "../src/types.js";
+import { type WorldMedia, worldTurn } from "../src/world-media.js";
+import { worldMediaStore } from "../src/world-media-store.js";
+import { art, recordedFactory } from "./recorded-factory.js";
+import { withClient } from "./world-fixture.js";
+import { runNativeWorldOwnerJourney } from "./world-owner/native-harness.js";
+
+it("draws the whole and shares a checked close-up in three crowded packs", async () => {
+  const readings: string[] = [];
+  const { factory, inputs } = recordedFactory({ readings });
+  const { look: ink, files, paid } = factory.mediaFactory;
+  await runNativeWorldOwnerJourney("fixture/reference", async (owner) => {
+    let allowance = 2000000;
+    let permitted = true;
+    let paints = 0;
+    const retained: Promise<unknown>[] = [];
+    let reading = "";
+    const media: WorldMedia = {
+      settings: { paid },
+      store: (scope) =>
+        worldMediaStore((run) => withClient(owner.fixture.environment, run), scope, allowance),
+      retain: (work) => retained.push(work),
+      service: {
+        async fetch(url, init) {
+          const draw = String(url).endsWith("/draw");
+          if (!draw) {
+            paints++;
+            if (!JSON.parse(String(init?.body)).qualifiedReader) readings.push(art.readings.board);
+            readings.push(reading);
+          }
+          const frame = await factory.mediaCommand(
+            draw ? "draw" : "paint",
+            Buffer.from(String(init?.body)),
+            { gatewayKey: randomUUID(), signal: new AbortController().signal },
+          );
+          return new Response(new Uint8Array(frame));
+        },
+      },
+    };
+    const bill = () =>
+      owner.sql("SELECT charged_microusd FROM clockgrove.rerun_budgets WHERE purpose='media'");
+    for (const [place, noun, weather, state] of [
+      ["Harbour market", "Stall", "Fog", "Open"],
+      ["Bridge", "Officer", "Storm", "On watch"],
+      ["Village", "Plot", "Sunshine", "Sown"],
+    ] as const) {
+      const crew = place === "Bridge";
+      const id = (n: number) => "s" + String(n).padStart(2, "0");
+      const name = (n: number) => noun + " " + n;
+      const subjects = Array.from({ length: 18 }, (_, i) => ({
+        id: id(i),
+        name: name(i),
+        description: noun,
+      }));
+      const look = {
+        ...ink,
+        places: { [place]: ink.places["Lighthouse hall"] },
+        facts: ["sky", "condition"],
+        spots: Object.fromEntries(subjects.map(({ id }, i) => [id, [-16 + i * 5, 24]])),
+        pieces: {
+          ...ink.pieces,
+          ...Object.fromEntries(
+            subjects.map(({ id }) => [(crew ? "person:" : "thing:") + id, ink.pieces.thing]),
+          ),
+        },
+      };
+      media.settings = { paid, files, look, ...pictureSettings(look, files) };
+      const fact = (subject: string, fact: string, words: string) => ({
+        subject,
+        fact,
+        words,
+        value: words,
+        senses: ["sight"],
+      });
+      const answer = {
+        ...art.cave[0],
+        living: true,
+        light: "ambient",
+        inventory: [],
+        look: {
+          ok: true,
+          name: place,
+          description: place,
+          entities: crew ? [] : subjects,
+          exits: [],
+        },
+        people: crew ? subjects.map(({ id, name }) => ({ id, name, kind: "inhabitant" })) : [],
+        visibleFacts: [
+          fact("here", "sky", weather),
+          fact(id(0), "condition", state),
+          fact(id(9), "condition", "Hidden from the detail"),
+        ],
+      };
+      const first = place === "Harbour market";
+      const selected = first
+        ? [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        : [0, 1, 2, 3, 4, 5, 6, 12, 13, 14, 15, 16, 17];
+      const form = (selected: number[], heldBy: Record<number, string> = {}) =>
+        JSON.stringify({
+          light: "daylight",
+          pieces: [
+            { kind: "place", words: place, states: [weather] },
+            ...selected.map((i) => ({
+              kind: crew ? "person" : "thing",
+              words: name(i),
+              holder: heldBy[i],
+              ...(i === 0
+                ? { states: [state] }
+                : i === 9
+                  ? { states: ["Hidden from the detail"] }
+                  : {}),
+            })),
+          ],
+        });
+      reading = form(selected);
+      const ask = async (holder: string, focus = first ? [] : [id(0), id(17)], view = answer) => {
+        const send = () =>
+          worldTurn(
+            media,
+            {
+              scope: owner.scope as RuntimeScope,
+              holder,
+              answer: { ...view, guestId: holder },
+              focus: focus.slice(0, 1),
+              ...(focus[1] && { lastAct: { targetId: focus[1] } }),
+              ...(!first && {
+                shelfPrivacy: {
+                  personal: true,
+                  personas: [],
+                  things: [],
+                  privateSubjects: [{ handle: id(9) }],
+                },
+              }),
+              grant: async () => ({ allowed: ["picture"], granted: permitted ? ["picture"] : [] }),
+              presents: "pictures",
+              automatic: false,
+              story: async () => [],
+            },
+            "painting",
+          );
+        let { content } = await send();
+        await Promise.all(retained);
+        if (content.some((b) => b.type === "text" && b.text.includes("still painting")))
+          ({ content } = await send());
+        return content;
+      };
+      const start = paints;
+      const result = await ask("one");
+      expect(result.map((b) => (b.type === "text" ? b.text : b.type))).toEqual([
+        expect.stringContaining("Picture description:"),
+        "image",
+        expect.stringContaining("Close-up of part of the place"),
+        "image",
+      ]);
+      const [whole, , detail] = result;
+      if (whole?.type !== "text" || detail?.type !== "text")
+        throw new Error("Missing descriptions");
+      expect(whole.text).toContain(name(9));
+      expect(whole.text).toContain(name(17));
+      for (const n of selected) expect(detail.text).toContain(name(n));
+      expect(detail.text).not.toContain(name(first ? 17 : 9));
+      for (const words of [state, weather]) expect(detail.text).toContain(words);
+      const sent = inputs.find((input) => input.making && input.answer.look.name === place)!.answer;
+      expect((crew ? sent.people : sent.look.entities).map((s: { id: string }) => s.id)).toEqual(
+        selected.map(id),
+      );
+      const charged = await bill();
+      expect(Number(charged)).toBeGreaterThan(0);
+      expect((await ask("two"))[3]).toEqual(result[3]);
+      if (first) {
+        // The same visible scene as a whole look hits the very same row, without the detail label.
+        const wholeLook = await ask("three", [], {
+          ...answer,
+          look: { ...answer.look, entities: subjects.slice(0, 13) },
+        });
+        expect(wholeLook[1]).toEqual(result[3]);
+        expect(wholeLook[0]).not.toEqual(
+          expect.objectContaining({ text: expect.stringContaining("Close-up") }),
+        );
+      }
+      expect(await bill()).toEqual(charged);
+      expect(paints).toBe(start + 1);
+      if (first) {
+        // The focused item needs two distant holders. With one slot left, skip 10 and its holder.
+        const holders = new Map([
+          [0, 16],
+          [16, 17],
+          [10, 15],
+        ]);
+        const entities = subjects.map((subject, i) => {
+          const parent = holders.get(i);
+          return parent === undefined
+            ? subject
+            : { ...subject, container: { id: id(parent), name: name(parent) } };
+        });
+        const expected = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 16, 17];
+        reading = form(expected, { 0: "Stall 16", 16: "Stall 17" });
+        const nested = await ask("one", [id(0)], { ...answer, look: { ...answer.look, entities } });
+        expect(nested[3]?.type).toBe("image");
+        expect(
+          inputs
+            .filter((input) => input.making)
+            .at(-1)
+            ?.answer.look.entities.map((item: { id: string }) => item.id),
+        ).toEqual(expected.map(id));
+      }
+      if (place !== "Village") continue;
+      permitted = false;
+      expect((await ask("two")).some((b) => b.type === "image")).toBe(false);
+      permitted = true;
+      allowance = 0;
+      expect(await ask("three", [])).toContainEqual(
+        expect.objectContaining({ text: expect.stringContaining("budget") }),
+      );
+      expect(paints).toBe(start + 1);
+      allowance = 2000000;
+      reading = form([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]).replace(state, "Wrong");
+      const failed = await ask("three", [id(0)]);
+      expect(failed.map((b) => (b.type === "text" ? b.text : b.type))).toEqual([
+        expect.stringContaining("verify"),
+        expect.stringContaining(name(17)),
+        "image",
+      ]);
+    }
+  });
+});

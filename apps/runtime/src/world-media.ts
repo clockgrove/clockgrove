@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer";
-import { bandText, decodeAnswer } from "@clockgrove/client";
+import { bandText, decodeAnswer, type PrivateGameAnswer } from "@clockgrove/client";
 import {
   type ClientPresents,
   DEFAULT_READER,
@@ -15,6 +15,7 @@ import {
 } from "@clockgrove/contracts";
 import { turnNarrator } from "@clockgrove/contracts/client";
 import { broughtObjectId } from "@clockgrove/kernel";
+import { actSubjects, type PaintingLayout, paintingSubject } from "./close-up.js";
 import { readCapped } from "./player-media.js";
 import { type Recordings, sendWithSounds, splitSounds } from "./sound-shelf.js";
 import { BOARD_CALLS, type JobCalls } from "./space-spend.js";
@@ -27,6 +28,7 @@ export interface WorldMediaSettings extends PictureArt {
   shipped?: { digest: string; painter: string };
   shippedOnly?: boolean;
   pictureLookDigest?: string;
+  paintingLayout?: PaintingLayout;
   look?: object;
   set?: Record<string, string>;
   files?: Record<string, string>;
@@ -110,9 +112,36 @@ type Turn = {
   /** Players' names, which the factory keeps from its models. */
   players?(): Promise<readonly string[]>;
   privateGame?: boolean;
-  shelfPrivacy?: ShelfPrivacy;
+  shelfPrivacy?: ShelfPrivacy & {
+    privateLight?: boolean;
+    privateSubjects?: readonly { handle: string; source?: string }[];
+  };
+  focus?: readonly string[];
+  lastAct?: object | undefined;
   automatic: boolean;
 };
+
+/** A find outside the detail cannot make it personal. Keep original ids for erasure. */
+function paintingPrivacy(
+  privacy: Turn["shelfPrivacy"],
+  part: PrivateGameAnswer | undefined,
+): ShelfPrivacy {
+  if (!privacy) return { personal: false, personas: [], things: [] };
+  const { privateSubjects, privateLight, ...whole } = privacy;
+  if (!part?.look.ok || !privateSubjects) return whole;
+  const handles = new Set([
+    ...part.people.map((p) => p.id),
+    ...part.look.entities.flatMap((e) => (e.container ? [e.id, e.container.id] : [e.id])),
+  ]);
+  const included = privateSubjects.filter((s) => handles.has(s.handle));
+  const personas = part.people.some((p) => p.kind === "visitor") ? whole.personas : [];
+  return {
+    ...whole,
+    personas,
+    things: included.flatMap((s) => (s.source ? [s.source] : [])),
+    personal: !!privateLight || !!included.length || !!personas.length,
+  };
+}
 
 function gate(form: Form, { allowed, granted }: Grant) {
   return mediaEntitlements(allowed, granted, { presents: "both", budgetSpent: false })[kinds[form]];
@@ -408,6 +437,7 @@ async function render(
   controller: AbortController,
   painted?: () => void,
   collectedFailure?: () => void,
+  onCloseUp?: () => void,
 ) {
   const { signal } = controller;
   const missing = (why = "It isn't available just now.") => [
@@ -451,7 +481,17 @@ async function render(
   const named = spoken ? namedIn(spoken, (await turn.players?.()) ?? []) : [];
   const visitors = moments && !turn.privateGame ? ((await turn.players?.()) ?? []) : [];
   const verb = audio ? "sound" : free ? "draw" : "paint";
-  const sources = new Set(turn.shelfPrivacy?.things);
+  const view = form === "painting" ? pictureAnswer(answer) : undefined;
+  const subject =
+    view &&
+    paintingSubject(view, factory.settings, [
+      ...(turn.focus ?? []),
+      ...(turn.lastAct ? actSubjects(turn.lastAct) : []),
+    ]);
+  const part = subject?.part;
+  if (part) onCloseUp?.();
+  const privacy = paintingPrivacy(turn.shelfPrivacy, part);
+  const sources = new Set(privacy.things);
   const input =
     JSON.stringify(
       {
@@ -477,8 +517,8 @@ async function render(
               : form === "radio" && turn.radio
                 ? turn.radio
                 : {
-                    answer,
-                    ...(!audio && { before: turn.before }),
+                    answer: part ?? answer,
+                    ...(!audio && !part && { before: turn.before }),
                     // Others share a painting, so what is new to this player stays out of it.
                     ...(form === "pictures" && { seen: turn.seen }),
                   })),
@@ -548,10 +588,8 @@ async function render(
     if (frame && !(await allowed())) return missing();
   } else {
     if (!paid) return missing("This world has paid media off.");
-    const view = form === "painting" ? pictureAnswer(answer) : undefined;
-    const scene = view && paintingScene(view, factory.settings);
+    const scene = subject?.scene;
     if (form === "painting" && (!scene || automatic)) return missing();
-    const privacy = turn.shelfPrivacy ?? { personal: false, personas: [], things: [] };
     const things = [...sources];
     const personal =
       things.length > 0 ||
@@ -634,7 +672,7 @@ async function render(
       const notice = missing(
         failure ?? (result.lost ? "The job failed." : "The world couldn't verify the result."),
       );
-      if (result.drawing && (await allowed()))
+      if (!part && result.drawing && (await allowed()))
         return [...notice, ...(unpack(result.drawing, false, false).content ?? [])];
       if (!result.attempt && !result.lost && !turn.privateGame) collectedFailure?.();
       return notice;
@@ -766,6 +804,7 @@ export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "
       timer = setTimeout(() => controller.abort(), free ? freeCommandMs : foregroundMs);
       let painted = false;
       let drawFallback = false;
+      let partial = false;
       const running = render(
         factory,
         {
@@ -781,6 +820,9 @@ export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "
         },
         () => {
           drawFallback = true;
+        },
+        () => {
+          partial = true;
         },
       ).catch(() => [text(labels[form] + " unavailable. The job failed.")]);
       // Keep the bill and verified frame even when the response has already gone out.
@@ -800,7 +842,7 @@ export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "
         );
         return { content, clip };
       }
-      if (drawFallback && !controller.signal.aborted) {
+      if (partial || (drawFallback && !controller.signal.aborted)) {
         // Never store a failed command's turn-specific drawing on a shared row.
         const freeDraw = new AbortController();
         timer = setTimeout(() => freeDraw.abort(), freeCommandMs);
@@ -810,10 +852,21 @@ export async function worldTurn(factory: WorldMedia, turn: Turn, asked: Form | "
             freeDraw.signal.addEventListener("abort", () => resolve([])),
           ),
         ]);
-        content.push(...result);
+        if (!gate("painting", await turn.grant()).allowed)
+          return { content: [text("Painting unavailable.")] };
+        const verified = partial && painted && result.some((block) => block.type === "image");
+        if (!verified) content.push(...result);
         if (fallback.some((block) => block.type === "image")) {
-          turn.pictured?.();
+          if (!verified) turn.pictured?.();
           content.push(...fallback);
+        }
+        if (verified) {
+          turn.pictured?.();
+          content.push(
+            ...result.map((block) =>
+              block.type === "text" ? text("Close-up of part of the place. " + block.text) : block,
+            ),
+          );
         }
       } else if (painted && !controller.signal.aborted) {
         const band = await turnBand(factory, turn);
