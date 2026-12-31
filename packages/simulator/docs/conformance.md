@@ -132,7 +132,7 @@ run with, needing no kernel run:
 `packages/simulator/test/fixtures/neutral/fixture` freezes test-world 1.2.0 and fixture-hall 1.7.0
 inputs byte-for-byte. Regeneration rewrites its goldens; review changes against the baseline.
 PRs check neutral-conformance.
-`node scripts/verify-neutral-fixtures.mjs` replays all 25 outputs in Node. The frozen packs
+`node scripts/verify-neutral-fixtures.mjs` replays all 26 outputs in Node. The frozen packs
 include 30-day scenarios and references and omit years entirely.
 
 ## Discovery
