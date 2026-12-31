@@ -148,9 +148,10 @@ it("paints only missing living scenes and repaints one by place or key", async (
   const changed = await run(0);
   expect(changed.stdout).toContain("beacon.upper dark for a newcomer");
   expect(changed.stdout).toContain(gallery + " no longer in the pack's list");
-  await writeFile(
-    join(cwd, "picture/style.json"),
-    JSON.stringify({ look: { pieces: {}, style: "ink" } }),
+  await cp(
+    resolve(import.meta.dirname, "../../../apps/media-factory/test/fixtures/pictures/ink/picture"),
+    join(cwd, "picture"),
+    { recursive: true },
   );
   expect((await run(0)).stdout).toContain(gallery + " out of date");
   await writeFile(file, "damaged");

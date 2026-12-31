@@ -110,10 +110,16 @@ it.each([
     events: "character.called,character.arrived,social.told,social.told",
     account: "told|beacon.master|reader-persona",
   },
-  { helper: 1000, teller: 8000, events: "", account: "" },
-  { helper: 8000, teller: 1000, events: "character.called,character.arrived", account: "" },
+  // The keeper calls the friend they trust, however little that friend trusts them.
+  {
+    helper: 1000,
+    teller: 8000,
+    events: "character.called,character.arrived,social.told,social.told",
+    account: "told|beacon.master|reader-persona",
+  },
+  { helper: 8000, teller: 1000, events: "", account: "" },
 ])(
-  "responds to a forced home with helper trust $helper and teller trust $teller",
+  "responds to a forced home when the friend trusts the keeper $helper and the keeper trusts them $teller",
   async ({ helper, teller, events, account }) => {
     await withDisposableDatabase(async (fixture: DatabaseFixture) => {
       const keeper = "beacon.master",
