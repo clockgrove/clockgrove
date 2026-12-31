@@ -783,10 +783,10 @@ test("the layout and signed backdrop enlarge the same corner and preserve only i
       .toBuffer({ resolveWithObject: true });
     expect([info.width, info.height]).toEqual([400, 200]);
     const pixel = (x, y) => [...data.subarray((400 * y + x) * 3, (400 * y + x) * 3 + 3)];
-    expect(pixel(190, 100)).toEqual([0, 0, 255]);
-    expect(pixel(210, 100)).toEqual([255, 0, 0]);
-    expect(pixel(117, 117)).toEqual(ref.role === "layout" ? [0, 255, 0] : [0, 0, 255]);
-    expect(pixel(123, 123)).toEqual([0, 0, 255]);
+    expect(pixel(268, 100)).toEqual([0, 0, 255]);
+    expect(pixel(278, 100)).toEqual([255, 0, 0]);
+    expect(pixel(160, 160)).toEqual(ref.role === "layout" ? [0, 255, 0] : [0, 0, 255]);
+    expect(pixel(167, 167)).toEqual([0, 0, 255]);
   }
   const pieces = [
     { kind: "place", words: "Harbour" },

@@ -49,8 +49,9 @@ interface SceneThing extends States {
   readonly count?: number;
 }
 
-// The 45% trial in #3371 kept neighbouring plots legible on both axes.
-export const CLOSE_UP_SHARE = 0.45;
+// Of 25%, 33% and 45%, painted for real, a third passed its check and kept each name with its own
+// piece. At 45% a crowded frame held 23 pieces and the painter put names on the wrong ones.
+export const CLOSE_UP_SHARE = 0.33;
 type Point = readonly [number, number];
 export interface PaintingScene extends States {
   readonly frame?: Point;

@@ -187,7 +187,7 @@ All other lettering must belong to the requested scene.
 
 For an explicit painting that exceeds the limits below, keep the drawing of
 the whole place and paint a close-up. Keep the place and its conditions.
-Use 45% of the picture's width and height, centred on the first positioned
+Use 33% of the picture's width and height, centred on the first positioned
 subject the player owns or their last act touched, otherwise the player’s
 slot. Shift the frame inside the canvas at its edges. Enlarge the same
 rectangle of the layout and backdrop. Keep only centres in that rectangle,
