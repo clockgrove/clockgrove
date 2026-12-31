@@ -725,11 +725,22 @@ const look = fields({
     ),
   ),
   saleStories: maybe(list(fields({ id: string, words: string }))),
+  shopRefusals: maybe(
+    list(
+      fields({
+        residentId: string,
+        reason: string,
+        stockId: maybe(string),
+        offerId: maybe(string),
+      }),
+    ),
+  ),
   shopOffers: maybe(
     list(
       fields({
         ...price,
         offerId: string,
+        reason: maybe(string),
         residentId: string,
         purpose: string,
         name: string,

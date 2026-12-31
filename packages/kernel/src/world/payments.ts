@@ -18,7 +18,7 @@ import { handlingAudience } from "../visitor/witnesses.js";
 import type { WorldActs } from "./acts.js";
 import { passAmountPath } from "./amount-rules.js";
 import { carries } from "./held-trades.js";
-import { shopPrice } from "./prices.js";
+import { dealRefused, personalAmount, shopPrice } from "./prices.js";
 import { standingStall } from "./stalls.js";
 import { active, availableForExchange, heldBy, samePose } from "./things.js";
 import { transferAvailablePath, transferBatchPath } from "./transfers.js";
@@ -144,9 +144,29 @@ function payment(
   const money = leg(p.purseId, p.tillId, shops.money, total, actorId, payeeId, placedTill);
   if (!money) return "payload.purseId";
   const paid = { actorId, payeeId, money };
-  if (p.purpose !== "sale") return { ...paid, purpose: p.purpose };
+  if (p.purpose !== "sale") {
+    if (shops.trustTerms?.length) {
+      const wages = p.purpose === "wages";
+      const holder = wages ? actorId : payeeId;
+      const other = wages ? payeeId : actorId;
+      const terms = shops.playerOffers?.filter(
+        (row) => row.purpose === p.purpose && row.actorId === holder,
+      );
+      if (
+        terms?.length
+          ? !terms.some(
+              (row) =>
+                row.tillId === (wages ? p.purseId : p.tillId) &&
+                personalAmount(policy, state, row, other).amount === p.quantity,
+            )
+          : dealRefused(policy, state, holder, other)
+      )
+        return "payload.quantity";
+    }
+    return { ...paid, purpose: p.purpose };
+  }
   if (!stall) {
-    const quote = shopPrice(policy, state, p.stockId);
+    const quote = shopPrice(policy, state, p.stockId, actorId);
     if (!quote || quote.actorId !== payeeId || quote.unitPrice !== p.unitPrice)
       return "payload.unitPrice";
   }

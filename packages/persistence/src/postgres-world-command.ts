@@ -838,6 +838,16 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           };
           if (!physicalBranch && cognition === undefined && embedded !== undefined)
             await insertPartitionCognition(this.client, key, writer, embedded);
+          const deals =
+            learning?.deals &&
+            (await readDeedEvidence(
+              this.client,
+              { ...key, worldId: request.command.target.worldId },
+              learning.deals.actors,
+              physicalBranch,
+              learning.deals.personaId,
+            ));
+          if (deals === "malformed-row") throw new TypeError("invalid resident deal evidence");
           const discretion =
             learning?.discretion &&
             (await readDeedEvidence(
@@ -1297,6 +1307,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
                 ...(learning?.guardsProperty && { guardEvidenceFor }),
                 ...DecisionRead.check(learning, learners),
                 learnedActors: learners,
+                ...(deals && { deals }),
                 ...(discretion &&
                   discretion !== "malformed-row" &&
                   learning?.discretion && {
@@ -1995,14 +2006,14 @@ async function readDeedEvidence(
 }
 
 /**
- * The deeds and ties one resident holds now, for its own answer to who speaks to it. Read as the
+ * Deeds and ties for a resident’s answer, or for several residents dealing with one persona. Read as the
  * world owner: the caller tells the visitor only what the resident says.
  */
 export async function readResidentDeeds(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
   key: Pick<WorldPartitionScope, "tenantId" | "worldId" | "timelineId">,
-  actorId: string,
+  actor: string | { readonly actors: readonly string[]; readonly personaId: string },
 ) {
   return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
     const branch = await client.query(
@@ -2010,7 +2021,13 @@ export async function readResidentDeeds(
       [key.tenantId, key.worldId, key.timelineId],
     );
     return asWorldOwner(client, authorization, key, () =>
-      readDeedEvidence(client, key, [actorId], branch.rows.length > 0),
+      readDeedEvidence(
+        client,
+        key,
+        typeof actor === "string" ? [actor] : actor.actors,
+        branch.rows.length > 0,
+        typeof actor === "string" ? undefined : actor.personaId,
+      ),
     );
   });
 }

@@ -14,7 +14,7 @@ it("matches the committed reference for a porch claim learned through Tell", asy
     golden: { status: "match" },
     bundle: {
       assertions: expect.arrayContaining([
-        expect.objectContaining({ id: "confidence", observed: 75, passed: true }),
+        expect.objectContaining({ id: "confidence", observed: 3825, passed: true }),
       ]),
     },
   });
@@ -31,10 +31,10 @@ it("pins the recipient’s directed trust, rainy choice, firsthand citation and 
     golden: { status: "match" },
     bundle: {
       assertions: expect.arrayContaining([
-        expect.objectContaining({ id: "trust-before-tell", observed: 100, passed: true }),
-        expect.objectContaining({ id: "confidence", observed: 75, passed: true }),
+        expect.objectContaining({ id: "trust-before-tell", observed: 5100, passed: true }),
+        expect.objectContaining({ id: "confidence", observed: 3825, passed: true }),
         expect.objectContaining({ id: "testimony", observed: "testimony", passed: true }),
-        expect.objectContaining({ id: "revised-confidence", observed: 1075, passed: true }),
+        expect.objectContaining({ id: "revised-confidence", observed: 4825, passed: true }),
         expect.objectContaining({
           id: "main-choice",
           expected: { kind: "seek-shelter", targetObjectId: "fixture.porch" },

@@ -31,6 +31,7 @@ import { ordinaryRefusal } from "../../world/containment.js";
 import { worldContinuousAt } from "../../world/continuous.js";
 import { carriedStore, tradeGoods } from "../../world/held-trades.js";
 import { paymentRefusal } from "../../world/payments.js";
+import { dealRefused } from "../../world/prices.js";
 import { vesselCapacity } from "../../world/resources.js";
 import { offersHere, type ShopView } from "./buying.js";
 import { supply } from "./cargo.js";
@@ -239,6 +240,7 @@ export function workOptions(
       (sum, { give }) => (isTradeAmount(give) && give.kind === kind ? sum + give.quantity : sum),
       0,
     );
+  const atDecision = time === state.simulationTime ? state : { ...state, simulationTime: time };
   const interests: WorkInterests = resident.goods ?? work.goods ?? { worth: {}, keeps: {} };
   const keptBack = (good: string) =>
     Object.hasOwn(interests.keeps, good) ? interests.keeps[good]! : 0;
@@ -273,15 +275,7 @@ export function workOptions(
     if (!purseId) return false;
     const cash = valuation({ kind: money, objectId: purseId, quantity: 1 });
     if (!cash || cash.stock <= cash.keeps + cash.committed) return false;
-    offers ??= offersHere(
-      { ...state, simulationTime: time },
-      policy,
-      actor,
-      byId,
-      perceived,
-      position,
-      shopView,
-    );
+    offers ??= offersHere(atDecision, policy, actor, byId, perceived, position, shopView);
     for (const { stock, unitPrice, payeeId, tills } of offers) {
       const kind = stock.resource?.kind;
       if (!kind || (foodOnly && kind !== "food")) continue;
@@ -594,6 +588,11 @@ export function workOptions(
       return;
     }
     for (const offer of offered) {
+      const recipient = "toActorId" in offer ? offer.toActorId : offer.toPersonaId;
+      if (dealRefused(policy, atDecision, actor.objectId, recipient)) {
+        say(BigInt(job.urgency), "trade.withdraw", { tradeId: offer.tradeId });
+        return;
+      }
       const sides = weighed(offer);
       // Its interests say nothing of any other thing: it stands by such an offer, made when asked to.
       if (sides === undefined) continue;
@@ -713,7 +712,10 @@ export function workOptions(
     inventory.set(id, info);
     return { id, quantity, ...info };
   }
-  function answerTo({ give, want }: TradeOffer): "accept" | "decline" | "wait" {
+  function answerTo(offer: TradeOffer): "accept" | "decline" | "wait" {
+    const sender = isVisitorTradeOffer(offer) ? offer.personaId : offer.actorId;
+    if (dealRefused(policy, atDecision, actor.objectId, sender)) return "decline";
+    const { give, want } = offer;
     const gets = valuation(give);
     const pays = valuation(want);
     if (!gets || !pays || gets.id === pays.id) return "decline";

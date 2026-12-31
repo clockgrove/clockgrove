@@ -1,4 +1,4 @@
-import { decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
+import { DEFAULT_DEED_POLICY, decodeOpaqueId, type ObjectId } from "@clockgrove/contracts";
 import {
   createWorldState,
   findEntity,
@@ -10,6 +10,7 @@ import {
 import {
   answerRecall,
   type BeliefPolicy,
+  DEFAULT_RELATIONSHIP_POLICY,
   declaredActors,
   executeWorldKernel,
   gamesMayStop,
@@ -21,6 +22,7 @@ import {
   pursuersOf,
   visitorsOf,
   withAmounts,
+  withDealEvidence,
   withOwners,
   withSharedWorld,
   worldLearnedCognition,
@@ -252,8 +254,9 @@ export async function runWorldCommand(
     (gamesMayStop(games?.games) || advances === true) && (await ports.mayStop?.()) === true;
   const beliefs =
     perception !== undefined ? await ports.perception?.beliefPolicyFor?.(worldScope) : undefined;
+  const personal = behavior?.policy.shops?.trustTerms?.length;
   const relationships =
-    perception !== undefined
+    perception !== undefined || personal
       ? await ports.perception?.relationshipPolicyFor?.(worldScope)
       : undefined;
   const perceived =
@@ -419,8 +422,16 @@ export async function runWorldCommand(
     perception?.deeds?.encounters?.some((choice) => choice === "tell" || choice === "warn")
       ? { actors: [fields.characterId], personaId }
       : undefined;
+  const deals =
+    personal && perception?.actors.length
+      ? {
+          actors: perception.actors,
+          ...(visit && personaId && { personaId }),
+        }
+      : undefined;
   const learning =
-    request.clockCommand === undefined && (meeting || decides || guards || discretion || lead)
+    request.clockCommand === undefined &&
+    (meeting || decides || guards || discretion || lead || deals)
       ? {
           actorIds: [],
           ...(decides && { decides }),
@@ -428,6 +439,7 @@ export async function runWorldCommand(
             isRecord(fields) &&
             typeof fields.targetTime === "bigint" && { through: fields.targetTime }),
           ...(meeting && { meeting }),
+          ...(deals && { deals }),
           ...(discretion && { discretion }),
           ...(guards && { guardsProperty: guards }),
           ...(behavior?.policy?.utility?.wants && visit === undefined
@@ -454,10 +466,23 @@ export async function runWorldCommand(
   };
   let decided: unknown;
   let told: Readonly<{ holdings: HoldingsRead; sequence: bigint }> | undefined;
+  const installedBehavior = behavior;
   const execute = () =>
     ports.journal.executeWorldCommand(
       journalRequest,
       inItsWorld((locked) => {
+        const behavior =
+          personal && installedBehavior
+            ? {
+                ...installedBehavior,
+                policy: withDealEvidence(installedBehavior.policy, {
+                  policy: relationships ?? DEFAULT_RELATIONSHIP_POLICY,
+                  deeds: perception?.deeds ?? DEFAULT_DEED_POLICY,
+                  beliefs: locked.deals?.beliefs ?? [],
+                  relationships: locked.deals?.relationships ?? [],
+                }),
+              }
+            : installedBehavior;
         const residents = behavior && installed?.games?.some((game) => game.turns?.characters);
         if (
           (placeMessage?.kind === "recall" ||

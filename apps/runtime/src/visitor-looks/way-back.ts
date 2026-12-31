@@ -8,7 +8,7 @@ import {
 import type { SpaceId } from "@clockgrove/contracts";
 import { type CommandEnvelope, decodeOpaqueId } from "@clockgrove/contracts";
 import type { WorldState } from "@clockgrove/domain";
-import { visitorsOf } from "@clockgrove/kernel";
+import { visitorsOf, withDealEvidence } from "@clockgrove/kernel";
 import {
   PostgreSqlWorldCommandJournal,
   PostgreSqlWorldOwnerReader,
@@ -19,6 +19,7 @@ import { nowDate } from "../clock.js";
 import { installedSpaces, visitorPlaces } from "../visitors.js";
 import { worldCommandBytes } from "../world-command-bytes.js";
 import type { SightedRead } from "./family.js";
+import { shopTrust } from "./shop-trust.js";
 
 interface Step {
   from: SpaceId;
@@ -167,6 +168,7 @@ async function visitorCommands({
     inspect: (...args: [...Parameters<typeof visitorMoveJudge>, WorldCommandStep?]) => T,
     previewReplies?: "own" | "everyone",
   ) {
+    const trust = previewReplies && shopTrust(map.policy, resources, personaId);
     const commandId = decodeOpaqueId(crypto.randomUUID(), "CommandId");
     const command: CommandEnvelope<string, unknown> = {
       schemaVersion: 1,
@@ -229,15 +231,26 @@ async function visitorCommands({
             if (
               locked.coveredHeadSequence === head &&
               locked.packContentHash === installed.contentHash
-            )
-              judge = inspect(request, locked, installed, pack, run);
+            ) {
+              const behavior =
+                trust && locked.deals
+                  ? {
+                      ...pack,
+                      policy: withDealEvidence(pack.policy, {
+                        ...locked.deals,
+                        ...trust.rules,
+                      }),
+                    }
+                  : pack;
+              judge = inspect(request, locked, installed, behavior, run);
+            }
             throw rollback;
           };
         if (previewReplies) {
           await journal.executeWorldCommand(
             request,
             observe(),
-            undefined,
+            trust ? { actorIds: [], deals: trust.request } : undefined,
             undefined,
             undefined,
             installed.policy,

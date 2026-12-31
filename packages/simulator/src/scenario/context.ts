@@ -86,6 +86,8 @@ export function scenarioContext(
     behaviorPack,
     sha256,
     cognition,
+    ...(behaviorPack?.policy.shops?.trustTerms?.length &&
+      !cognition && { dealPolicy: relationship }),
     ...(visitorPolicy === undefined
       ? {}
       : {
