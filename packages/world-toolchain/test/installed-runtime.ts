@@ -1,6 +1,15 @@
 import { execFile } from "node:child_process";
 import { cpSync, existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -95,11 +104,13 @@ async function install(name: string, directory: string) {
 export async function installToolchain(scratch: string) {
   const { inject } = await import("vitest");
   const directory = join(inject("runtimeInstall"), "toolchain");
-  // Files run sequentially. Only publish the clean install after npm succeeds.
-  const ready = join(directory, "ready");
-  if (!existsSync(ready)) {
-    await install("world-toolchain", directory);
-    await writeFile(ready, "");
+  // Files run two at a time. Each may install, and the first whole install is the one they share.
+  if (!existsSync(directory)) {
+    const own = `${directory}-${process.pid}`;
+    await install("world-toolchain", own);
+    await rename(own, directory).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOTEMPTY" && error.code !== "EEXIST") throw error;
+    });
   }
   await writeFile(join(scratch, "package.json"), standaloneManifest);
   cpSync(join(directory, "node_modules"), join(scratch, "node_modules"), {
