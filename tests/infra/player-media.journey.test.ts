@@ -184,7 +184,11 @@ it("publishes only the world with separate containers, checks, and authored medi
         const published = await readFile(args[2]!, "utf8");
         expect(published).not.toMatch(/MEDIA_DESK|media-desk/u);
         for (const value of Object.values(env)) expect(published).not.toContain(value);
-        const { containers, durable_objects, vars } = JSON.parse(published);
+        const { containers, durable_objects, name, vars } = JSON.parse(published);
+        // Cloudflare refuses a container name with the Worker's double dash.
+        expect(name).toContain("--");
+        for (const container of containers)
+          expect(container.name).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/u);
         expect(containers).toMatchObject([
           { class_name: "MediaFactoryDO", max_instances: 2 },
           {
