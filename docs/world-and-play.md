@@ -61,18 +61,9 @@ time. Copy, seat, beat and table are not defined terms either. Use them as anyon
 give them a meaning of their own: `pnpm check` refuses a document under `docs/` or a package's
 `docs/` that does.
 
-## What is not built yet
-
-This page says what the words mean, for new work to be built to. The contracts below say what runs
-today. [Games](../packages/domain/docs/games.md) have players, endings and scores. A clock that
-[moves with play](protocols/time-with-play.md) is built for private worlds. Skipping ahead when several
-players share one is not built yet in the living world.
-
-The private-game engine in `packages/simulator` is being retired. Add nothing to it.
-
 ## Documents that use these words
 
-Each document here explains how time, turns, private games or guests work in one part of Clockgrove.
+Each document here explains how time, turns, private worlds or guests work in one part of Clockgrove.
 It links to this page and repeats none of its definitions. One that only mentions them in passing, a
 decision record or a wave plan is not listed, nor is one whose only times are real-world limits, such
 as when a credential expires. Keep the list sorted; `pnpm check` refuses a listed document that
@@ -80,7 +71,6 @@ doesn't link here.
 
 - [README.md](../README.md): the fixture world's clock, moved from the command line
 - [apps/runtime/README.md](../apps/runtime/README.md): clock controls
-- [docs/policy/ai-content-disclosure.md](policy/ai-content-disclosure.md): how a private game labels an AI's ruling
 - [docs/protocols/answer-grounding.md](protocols/answer-grounding.md): the revision a Talk turn's answer rests on
 - [docs/protocols/capabilities.md](protocols/capabilities.md): what an actor may call in a turn
 - [docs/protocols/captured-observations.md](protocols/captured-observations.md): a report's wall time as world time
@@ -108,37 +98,9 @@ doesn't link here.
 - [docs/protocols/mcp/writes.md](protocols/mcp/writes.md): who approves a Talk turn's write
 - [docs/protocols/notebook.md](protocols/notebook.md): what a player perceived and was told
 - [docs/protocols/perception-feed.md](protocols/perception-feed.md): who is here, and when a visitor counts as away
-- [docs/protocols/personal-details.md](protocols/personal-details.md): the check on players' words, private games included
+- [docs/protocols/personal-details.md](protocols/personal-details.md): the check on players' words, private worlds included
 - [docs/protocols/player-media.md](protocols/player-media.md): pictures, sound and radio plays from the world's turn route
 - [docs/protocols/preview.md](protocols/preview.md): a stopped preview's clock
-- [docs/protocols/private-games.md](protocols/private-games.md): private games over HTTP
-- [docs/protocols/private-games/actions.md](protocols/private-games/actions.md): what a player may do, and what each act names
-- [docs/protocols/private-games/answers.md](protocols/private-games/answers.md): what an answer to a turn says
-- [docs/protocols/private-games/assists.md](protocols/private-games/assists.md): help that takes no turn
-- [docs/protocols/private-games/carry-on.md](protocols/private-games/carry-on.md): a pass to go on in another app
-- [docs/protocols/private-games/caves.md](protocols/private-games/caves.md): caves for one or several
-- [docs/protocols/private-games/characters.md](protocols/private-games/characters.md): talking to characters, and the turn it takes
-- [docs/protocols/private-games/client-calls.md](protocols/private-games/client-calls.md): playing a turn from a program, and the owner's record of calls
-- [docs/protocols/private-games/copy.md](protocols/private-games/copy.md): copying a game up to a turn
-- [docs/protocols/private-games/deploy-files.md](protocols/private-games/deploy-files.md): serving private games from a deployed world
-- [docs/protocols/private-games/expeditions.md](protocols/private-games/expeditions.md): what uses up the light, and what takes no turn
-- [docs/protocols/private-games/hosted.md](protocols/private-games/hosted.md): a deployed world's games and guest tokens
-- [docs/protocols/private-games/list.md](protocols/private-games/list.md): the owner's list of games
-- [docs/protocols/private-games/media.md](protocols/private-games/media.md): bringing in a photo or recording, and which acts take a turn
-- [docs/protocols/private-games/model-costs.md](protocols/private-games/model-costs.md): what a private game cost
-- [docs/protocols/private-games/model-requests.md](protocols/private-games/model-requests.md): reading what a private game asked a model
-- [docs/protocols/private-games/narrator.md](protocols/private-games/narrator.md): the voice a private game is told in
-- [docs/protocols/private-games/news.md](protocols/private-games/news.md): news while a player is away
-- [docs/protocols/private-games/older-tools.md](protocols/private-games/older-tools.md): the tools before them, and what does their work now
-- [docs/protocols/private-games/perceptions.md](protocols/private-games/perceptions.md): following what a player notices
-- [docs/protocols/private-games/play-together.md](protocols/private-games/play-together.md): inviting, joining and leaving
-- [docs/protocols/private-games/programs.md](protocols/private-games/programs.md): programs that play for guests
-- [docs/protocols/private-games/referee.md](protocols/private-games/referee.md): acts in a player's own words, and which take a turn
-- [docs/protocols/private-games/refusals.md](protocols/private-games/refusals.md): refused acts, which take no turn
-- [docs/protocols/private-games/requests.md](protocols/private-games/requests.md): reading, acting, undoing and starting over
-- [docs/protocols/private-games/start-and-resume.md](protocols/private-games/start-and-resume.md): how a guest starts a game, and how long it lasts
-- [docs/protocols/private-games/storage-and-limits.md](protocols/private-games/storage-and-limits.md): how many turns and games are kept
-- [docs/protocols/private-games/together.md](protocols/private-games/together.md): acts that take two in a private game
 - [docs/protocols/private-worlds.md](protocols/private-worlds.md): starting, entering and leaving a world of one's own
 - [docs/protocols/realtime-projection.md](protocols/realtime-projection.md): world time sent as decimal strings
 - [docs/protocols/rules.md](protocols/rules.md): rules that fire as time advances
@@ -146,7 +108,7 @@ doesn't link here.
 - [docs/protocols/runtime-world-commands.md](protocols/runtime-world-commands.md): clock commands and overdue work
 - [docs/protocols/scene-protocol.md](protocols/scene-protocol.md): world time on the wire
 - [docs/protocols/scene-semantic-validation.md](protocols/scene-semantic-validation.md): the day and hour worked out from world time
-- [docs/protocols/sensitive-text.md](protocols/sensitive-text.md): the screen on players' words, private games included
+- [docs/protocols/sensitive-text.md](protocols/sensitive-text.md): the screen on players' words, private worlds included
 - [docs/protocols/settings.md](protocols/settings.md): which media a guest may be shown
 - [docs/protocols/shared-contracts.md](protocols/shared-contracts.md): the order of scheduled work
 - [docs/protocols/time-with-play.md](protocols/time-with-play.md): the clock that moves with play, act lengths and waits
@@ -159,13 +121,12 @@ doesn't link here.
 - [docs/protocols/world-presentation.md](protocols/world-presentation.md): rain and marks shown as they are at the scene's time
 - [docs/runbooks/database.md](runbooks/database.md): the stored clock policy
 - [docs/runbooks/development.md](runbooks/development.md): a local world's clock and recorded rulings
-- [docs/runbooks/infrastructure.md](runbooks/infrastructure.md): deploying private games
 - [docs/runbooks/journal-replay.md](runbooks/journal-replay.md): clock changes in the journal
 - [docs/runbooks/runtime.md](runbooks/runtime.md): running a world's clock
 - [docs/runbooks/testing.md](runbooks/testing.md): the clock each test's world starts with
 - [examples/world-packs/bellwater/README.md](../examples/world-packs/bellwater/README.md): a cave for one or two
 - [examples/world-packs/shared-lighthouse/README.md](../examples/world-packs/shared-lighthouse/README.md): a world open to guests
-- [packages/client/README.md](../packages/client/README.md): the client's clock and private-game calls
+- [packages/client/README.md](../packages/client/README.md): the client's clock and private world calls
 - [packages/create-clockgrove/plugin/skills/make-a-world/references/storytellers.md](../packages/create-clockgrove/plugin/skills/make-a-world/references/storytellers.md): programs that play for guests
 - [packages/create-clockgrove/plugin/skills/make-a-world/references/text.md](../packages/create-clockgrove/plugin/skills/make-a-world/references/text.md): writing and checking a private living world with points and a winning ending
 - [packages/domain/docs/commons.md](../packages/domain/docs/commons.md): the record of guests' plots, rooms and votes
@@ -183,7 +144,7 @@ doesn't link here.
 - [packages/domain/docs/trades.md](../packages/domain/docs/trades.md): offers a visitor makes and answers
 - [packages/domain/docs/utility.md](../packages/domain/docs/utility.md): evidence that counts only from its time on
 - [packages/kernel/docs/beliefs.md](../packages/kernel/docs/beliefs.md): how long an adopted policy lasts
-- [packages/kernel/docs/carrying.md](../packages/kernel/docs/carrying.md): what a visitor can carry, private games included
+- [packages/kernel/docs/carrying.md](../packages/kernel/docs/carrying.md): what a visitor can carry, private worlds included
 - [packages/kernel/docs/characters.md](../packages/kernel/docs/characters.md): how long a talk holds a character
 - [packages/kernel/docs/commons.md](../packages/kernel/docs/commons.md): guests' plots, rooms and votes
 - [packages/kernel/docs/containment.md](../packages/kernel/docs/containment.md): needs and growth settled up to a change of shelter
@@ -202,29 +163,25 @@ doesn't link here.
 - [packages/kernel/docs/tell.md](../packages/kernel/docs/tell.md): promises with a deadline
 - [packages/kernel/docs/together.md](../packages/kernel/docs/together.md): acts that take two
 - [packages/kernel/docs/utility-decisions.md](../packages/kernel/docs/utility-decisions.md): decisions that move the clock or leave it
-- [packages/kernel/docs/visitor-senses.md](../packages/kernel/docs/visitor-senses.md): what a visitor senses, private games included
+- [packages/kernel/docs/visitor-senses.md](../packages/kernel/docs/visitor-senses.md): what a visitor senses, private worlds included
 - [packages/kernel/docs/wellbeing.md](../packages/kernel/docs/wellbeing.md): needs that bring a decision forward
 - [packages/model-gateway/docs/model-gateway.md](../packages/model-gateway/docs/model-gateway.md): how long a Talk turn may wait for a model
 - [packages/simulator/docs/away-report.md](../packages/simulator/docs/away-report.md): what happened while a player was away
-- [packages/simulator/docs/breakage.md](../packages/simulator/docs/breakage.md): breaking and mending in private games
-- [packages/simulator/docs/cli.md](../packages/simulator/docs/cli.md): checking that a private game can be won
+- [packages/simulator/docs/cli.md](../packages/simulator/docs/cli.md): checking that a private world can be won
 - [packages/simulator/docs/genesis.md](../packages/simulator/docs/genesis.md): a world's first moment
 - [packages/simulator/docs/in-page-host.md](../packages/simulator/docs/in-page-host.md): advancing a world inside a page
 - [packages/simulator/docs/made-worlds.md](../packages/simulator/docs/made-worlds.md): checking that a made world can be won
-- [packages/simulator/docs/private-game.md](../packages/simulator/docs/private-game.md): private games
-- [packages/simulator/docs/rounds.md](../packages/simulator/docs/rounds.md): orders settled together
 - [packages/simulator/docs/scenarios.md](../packages/simulator/docs/scenarios.md): advancing time in a scenario
-- [packages/simulator/docs/structures.md](../packages/simulator/docs/structures.md): buildings in private games
 - [packages/simulator/docs/world-brief.md](../packages/simulator/docs/world-brief.md): authoring encounters played by turns
 - [packages/testkit/docs/soak.md](../packages/testkit/docs/soak.md): a year run day by day and in larger steps
 - [packages/world-pack-sdk/docs/collections.md](../packages/world-pack-sdk/docs/collections.md): an actor's one command a turn
 - [packages/world-pack-sdk/docs/ecology-envelopes.md](../packages/world-pack-sdk/docs/ecology-envelopes.md): a window measured in world time
-- [packages/world-pack-sdk/docs/facts.md](../packages/world-pack-sdk/docs/facts.md): plain facts, and their use in private games
+- [packages/world-pack-sdk/docs/facts.md](../packages/world-pack-sdk/docs/facts.md): plain facts, and their use in private worlds
 - [packages/world-pack-sdk/docs/source-and-compatibility.md](../packages/world-pack-sdk/docs/source-and-compatibility.md): a pack's clock policy
-- [packages/world-pack-sdk/docs/visitors.md](../packages/world-pack-sdk/docs/visitors.md): a pack's guests and private game
+- [packages/world-pack-sdk/docs/visitors.md](../packages/world-pack-sdk/docs/visitors.md): a pack's guests and private world
 - [packages/world-pack-sdk/docs/world-generators.md](../packages/world-pack-sdk/docs/world-generators.md): how many turns the shortest win may take
-- [packages/world-toolchain/README.md](../packages/world-toolchain/README.md): winning and playtesting a private game
-- [packages/world-toolchain/docs/distribution.md](../packages/world-toolchain/docs/distribution.md): playing private games locally and in evaluations
+- [packages/world-toolchain/README.md](../packages/world-toolchain/README.md): winning and playtesting a private world
+- [packages/world-toolchain/docs/distribution.md](../packages/world-toolchain/docs/distribution.md): playing private worlds locally and in evaluations
 - [templates/game-target/README.md](../templates/game-target/README.md): when to wait in a standoff, and how it is won or lost
 - [templates/play-view/README.md](../templates/play-view/README.md): a web page for guests
 - [tests/e2e/north-star/README.md](../tests/e2e/north-star/README.md): a Talk turn that fails partway, and its resends

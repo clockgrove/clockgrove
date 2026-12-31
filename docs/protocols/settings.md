@@ -30,7 +30,7 @@ The SDK exports decodeSettingsView, decodeDeliveryConsentView and decodeActorMut
 
 ## Turn media
 
-Players use the world's address and their play credential. Ask for `turnMedia: "available"` on the [turn route](player-media.md#pictures) or in a look over `/mcp`. The result accounts for the world's settings and the player's grants. Private games have the same choices.
+Players use the world's address and their play credential. Ask for `turnMedia: "available"` on the [turn route](player-media.md#pictures) or in a look over `/mcp`. The result accounts for the world's settings and the player's grants. Private worlds have the same choices.
 
 For drawings, run `WORLD_MEDIA='{}' pnpm dev:world` or set `"mediaFactory": {"maxInstances": 1}` in the world's `deploy/environments/<environment>.json`. Omit the setting to turn generation off. Local play runs one `clockgrove-media` process per job. The packaged CLI fetches its matching factory when you enable media.
 

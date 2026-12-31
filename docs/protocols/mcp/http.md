@@ -43,7 +43,7 @@ closed admission and lost membership give 403.
 ## POST /v1/private-games/carry-on
 
 Send `{pass,endOld?}` without credentials. A bearer here gives 400. A valid
-[transfer](../../../apps/runtime/src/private-games.ts) returns `{token,scope,narrator}`
+[transfer](../../../apps/runtime/src/guest-shared.ts) returns `{token,scope,narrator}`
 for the same visitor, preserving watcher status. Scope contains only the IDs.
 Set `endOld: true` only to revoke the issuing token. A used, expired or replaced
 pass or a changed stay gives 403 `pass-refused`.

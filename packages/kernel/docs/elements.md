@@ -3,8 +3,7 @@
 The kernel's `elementRules` compiles material classes, sealed facts, capacities and the initial
 state. Both common and pack materials take their element class from the shared table.
 Only explicit fire opt-in lets dry fuel catch. An unknown material has no absorption or
-burn rate. The [turn game](../../simulator/docs/private-game.md#fire-water-heat-and-cold)
-passes its placement, protection and damage checks to `stepElements` and keeps its turn timing.
+burn rate.
 
 ## World time
 
@@ -31,7 +30,7 @@ water still acts in a covered place. Only classified materials respond to weathe
 
 Rain and immersion quench unsealed fires before heat spreads. A surviving fire heats its neighbours and can ignite a dry fuel in contact. A newly spread fire
 waits until the next interval to spread again. Tinder, cloth and wood burn through in one, two
-and three intervals, following the turn game's relative fuel lifetimes. The result lists ash,
+and three intervals. The result lists ash,
 mass lost and any spilled contents. The caller owns placement, authorization and journal writes.
 
 ## Living worlds

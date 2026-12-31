@@ -1,8 +1,7 @@
 # Together
 
 Some [acts](../../../docs/world-and-play.md#act) take two. The rules are in `src/together.ts`. Their [carrying](carrying.md) part is
-in `src/visitor/loads.ts`. The [shared private game](../../simulator/docs/private-game.md#together)
-plays them. In a living world, [people](../../domain/docs/people.md#lifts) lift together, as many as
+in `src/visitor/loads.ts`. In a living world, [people](../../domain/docs/people.md#lifts) lift together, as many as
 the thing takes.
 
 ## Kinds of help

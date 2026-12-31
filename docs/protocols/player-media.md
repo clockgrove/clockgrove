@@ -16,13 +16,13 @@ Follow [Enable player files](../runbooks/player-media.md). The pack’s [bringin
 
 Only a signed-in player can agree to the notice, send a file or erase one, using their member credential or guest token. The world streams it to `clockgrove-media check` in a private container. It never decodes, stores or logs the original. The command checks the file and returns either a refusal or the approved words and, where allowed, clean bytes.
 
-**Over HTTP**, a client posts the file's bytes as the whole body to `/v1/runtime/media/send`, with `version=1`, the four scope ids and `kind` (`photo` or `sound`) in the address: `POST /v1/runtime/media/send?version=1&tenantId=…&worldId=…&timelineId=…&spaceId=…&kind=photo`. In a private game the address is `/v1/private-games/{gameId}/media/send?version=1&kind=photo`.
+**Over HTTP**, a client posts the file's bytes as the whole body to `/v1/runtime/media/send`, with `version=1`, the four scope ids and `kind` (`photo` or `sound`) in the address: `POST /v1/runtime/media/send?version=1&tenantId=…&worldId=…&timelineId=…&spaceId=…&kind=photo`. Use the private world’s scope when playing there.
 
 **Over `/mcp`**, a player's app calls `play_media_send {token, kind, agree?, upload}` or, as a signed-in member, `media_send {scope, kind, agree?, upload}`; `upload` is the file in base64. These two are for apps alone (`_meta.ui.visibility` is `["app"]`), so a chat app hides them from its model; such an app calls them through the chat app's own signed-in connection. `agree`, the notice's `version`, says yes to it first. An exchange over 128 KiB is read only up to the file, the sender is checked, and the file then goes on as it arrives, so such a call names its `method` and the tool's `name` before its `arguments`, and `upload` is the last of them; `jsonrpc` and `id` may follow, as the MCP SDK writes them ([why the reader is hand-written](../adr/2026-12-24-mcp-file-argument-reader.md)). The arguments before the file must fit the tool's own schema before anything is asked of the world, a yes included; a file that is not last answers `file_not_last`, and a call without a method or tool before its file is refused as too large, with nothing asked of the world. The file ends for the world only once the rest of the message has proved to be that same, well-formed call: any other, by the MCP SDK's own schemas (an `id` that is no string or whole number, say) or in an exchange the SDK would not run, is `400 invalid_request_body`, its file broken off and nothing of it kept. A sender the world doesn't know (401) or a file over its limit (413) ends the exchange with a JSON-RPC error whose `data` is the refusal; any other answer is the tool's. After any other refusal the world drops the rest of the file so that the app gets that answer, but reads no more than a file of its kind may hold; past that the exchange ends with the refusal too.
 
 Before a byte of the file goes to the command, the world checks, in this order:
 
-1. The credential and the place: `401` for one missing, expired, made up or revoked; `403` for a member who left or a scope that isn't theirs, `404` for a private game they aren't in.
+1. The credential and the place: `401` for one missing, expired, made up or revoked; `403` for a member who left or a scope that isn't theirs.
 2. A yes to the current notice (`media_consent_needed`), a rule for the kind (`media_not_allowed`), a player no world moderator muted (`media_player_muted`), room under the player's `perVisitor` (`media_player_limit`) and the world's `worldTotal` (`media_world_limit`), each `403 { error, reason }`. A world with uploads disabled answers `503 media_uploads_off` with its reason, before anything else.
 3. The size: at most 25 MiB for a photo and 10 MiB for a sound, the world's own limits. A longer `Content-Length` is `413 { error: "media_too_large", reason }` with nothing read. A file that turns out longer is cut off at the limit, and the world's request with it.
 
@@ -237,4 +237,4 @@ The committed bring supplies the id. GroveIndex reports removal progress for the
 ## Expired worlds
 
 
-Expiry and surrender queue any remaining files for the same cleanup. Private games keep their own pending deletion records after a game ends.
+Expiry and surrender queue any remaining files for the same cleanup.

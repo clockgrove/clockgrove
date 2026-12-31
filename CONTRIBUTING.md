@@ -29,7 +29,7 @@ Search existing issues, then file one with the matching form. The [delivery reco
 - Reference the issue the pull request resolves (`Fixes #123`) and keep to that one outcome.
 - Answer the six questions of [the design checklist](docs/runbooks/design-checklist.md) in the description, with `file:line` evidence.
 - Run `pnpm format`, then `pnpm check`, `pnpm test` and `pnpm run verify:docs`, plus any command the runbooks require for the area. Report the commands and their results.
-- A new rule for games goes in the living path, the world kernel in `packages/kernel`, in the family of acts it belongs to, never in the old private-game engine, which only shrinks.
+- A new rule for games goes in the living path, the world kernel in `packages/kernel`, in the family of acts it belongs to.
 - Never include credentials, secrets, personal data or private source in an issue, pull request or commit.
 
 ## Security

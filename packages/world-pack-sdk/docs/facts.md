@@ -48,8 +48,7 @@ A phrase is trimmed, nonempty, at most 120 characters and on one line. `factValu
 and `factKind` names a fact's subject kind; the lists are exported as `THING_FACTS`, `BODY_FACTS`,
 `PLACE_FACTS` and `FACT_*`. What [tending a character](../../kernel/docs/characters.md) reads
 (`THING_TENDING_FACTS`, `BODY_TENDING_FACTS`) is the author's too, as are `THING_WRITING_FACTS` and `BODY_READING_FACTS`, and never proposed. The states (`THING_STATE_FACTS`, `PLACE_STATE_FACTS`) are the
-author's: a build never proposes them. A [private game](../../simulator/docs/private-game.md#fire-water-heat-and-cold)
-moves them.
+author's: a build never proposes them. [Material transitions](../../kernel/docs/elements.md) change them.
 
 ## Element classes
 

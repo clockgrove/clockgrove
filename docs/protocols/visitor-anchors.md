@@ -565,7 +565,7 @@ world command route. Include `expected.partitionRevision` and a payload such as
 
 Under lock, each [family of act](../../packages/kernel/docs/visitor-families.md) lists the
 acts open to the player where they stand. The model picks one of that list, or none, by
-the closed choice a private game uses. No word is matched in code. The pick becomes
+a closed choice. No word is matched in code. The pick becomes
 the player's own named command, with the ID `<attempt>:act`, authorized, screened and
 refused as if they had named it. The answer is that command's, with the act in
 `value.ruling`. Words said to a resident take their Talk turn. The attempt records the
@@ -605,7 +605,7 @@ effect and IDs against the original menu and current world before applying it.
 The selected canonical pair stays in private evidence. Irreversible effects
 still require confirmation of the same action and hints.
 
-For local private games, `world dev --referee-script <file>`
+For local play, `world dev --referee-script <file>`
 or `runLocalWorld({ refereeScript })` can supply a JSON object keyed by the exact
 action text. A recorded mark includes `kind`, `grade` and, for an unfixed pair,
 the selected public `toolId` and `targetId`. A recorded act is

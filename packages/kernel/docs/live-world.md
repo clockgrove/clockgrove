@@ -262,13 +262,12 @@ as a `WorldState` of its own, so building it costs the place's size, not the wor
   takes `holders`, a lookup from thing to holder (`HolderLookup`) that whoever owns the possessions
   keeps, changing only the entries an act changed; the look reads only the holders of the things in
   view. It finds the pack's items for the things in view through the pack's own indexes, built once
-  per pack (`indexVisitorMap`, called where the runtime and a private game load the pack, with the
+  per pack (`indexVisitorMap`, called where the runtime loads the pack, with the
   indexes of its bindings and facts). A visitor's act finds what the pack says
   of a thing, the conditions on its state, the players its media name, and whether senses matter at
   all, through the same indexes. They are kept by the
   pack's own lists, so a map made around those lists for one act finds them again. A photo or
-  recording a visitor brings extends the index and never makes the pack be walked again: a private
-  game adds it to its own list (`addVisitorItem`), and the runtime keeps what was
+  recording a visitor brings extends the index and never makes the pack be walked again: the runtime keeps what was
   brought in a list of its own beside the pack's (`VisitorMap.brought`), whose index lies over the
   pack's, so the pack's list is not copied either. The ordinary
   `lookAsVisitor` keeps taking the possessions list and indexes it once per list.

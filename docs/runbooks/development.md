@@ -241,7 +241,7 @@ pnpm dev:world [--ephemeral] [--pack <pack-directory>] [--seed <text>] [--port <
 | `--seed <text>` | Reseeds every random stream the pack declares ([random streams](../../packages/kernel/docs/random-streams.md)). Reproducible per pack and seed. Defaults to pack seeds. |
 | `--port <port>` | Loopback port, default 8787. `0` picks a free one. |
 | `--spend-cap <dollars>` | Required with `VERCEL_AI_GATEWAY_API_KEY`. See [session spend](../../packages/world-toolchain/docs/distribution.md#session-spend). |
-| `--referee-script <file>` | Uses [recorded private-game rulings](../../packages/world-toolchain/docs/distribution.md#local-play) without a key. Client tests pass the same JSON object as `runLocalWorld`’s `refereeScript` option. |
+| `--referee-script <file>` | Uses [recorded rulings](../../packages/world-toolchain/docs/distribution.md#local-play) without a key. Client tests pass the same JSON object as `runLocalWorld`’s `refereeScript` option. |
 | `--hours <hours>` | Run and credential lifetime, default 4, at most 596. |
 | `--scenario <name>` | Starts in `<pack>/local-scenarios/<name>.json`, reached through ordinary requests before the ready line. An unknown name exits 2 and lists the scenarios ([runtime runbook](runtime.md#local-world-scenarios)). |
 | `--requests-per-minute <count>` | Requests each caller may make a minute: 60 by default, as a new hosted world, at most 10000. Raise it for a program that relays many players. |
