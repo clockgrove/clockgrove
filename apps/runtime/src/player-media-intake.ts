@@ -293,7 +293,7 @@ export interface PlayerMediaEnvironment {
 }
 
 /** The world's `BRING_MEDIA` cap: unset reads as no cap, and an unreadable one as `invalid`. */
-function bringingCap(setting: string | undefined): BringingCap | "invalid" | undefined {
+export function bringingCap(setting: string | undefined): BringingCap | "invalid" | undefined {
   if (setting === undefined || setting === "") return undefined;
   try {
     return decodeBringingCap(JSON.parse(setting), "BRING_MEDIA");
