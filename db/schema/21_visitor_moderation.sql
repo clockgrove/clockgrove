@@ -240,6 +240,18 @@ BEGIN
       WHERE (m.tenant_id,m.world_id,m.principal_id)=(t,w,caller) AND clockgrove.membership_in_force(m)
         AND NOT ('actor'=ANY(m.roles)) AND m.privacy_ceiling->'allowedCategories' ? 'public_scene')
   THEN RAISE EXCEPTION 'visitor report refused' USING ERRCODE='42501'; END IF;
+
+  INSERT INTO clockgrove.visitor_moderation_settings(tenant_id,world_id,last_id) VALUES(t,w,1)
+    ON CONFLICT (tenant_id,world_id) DO UPDATE SET last_id=clockgrove.visitor_moderation_settings.last_id+1
+    RETURNING last_id INTO next_id;
+  SELECT * INTO previous FROM clockgrove.visitor_reviews
+    WHERE (tenant_id,world_id,reporter,request_id)=(t,w,caller,request_key) AND reopens IS NULL;
+  IF FOUND THEN
+    IF (previous.evidence->>'personId',previous.event_id,previous.note) IS DISTINCT FROM (persona,chosen,words)
+    THEN RAISE EXCEPTION 'visitor report refused' USING ERRCODE='42501'; END IF;
+    RETURN previous.review_id::text;
+  END IF;
+
   subject := (SELECT DISTINCT m.principal_id FROM clockgrove.world_memberships m
     WHERE m.tenant_id=t AND m.world_id=w AND m.persona_id=persona
       AND clockgrove.membership_in_force(m) AND NOT ('actor'=ANY(m.roles))
@@ -248,16 +260,6 @@ BEGIN
     SELECT FROM clockgrove.journal_events e WHERE (e.tenant_id,e.world_id,e.event_id,e.principal_id)=(t,w,chosen,subject)))
   THEN RAISE EXCEPTION 'visitor report refused' USING ERRCODE='42501'; END IF;
 
-  INSERT INTO clockgrove.visitor_moderation_settings(tenant_id,world_id,last_id) VALUES(t,w,1)
-    ON CONFLICT (tenant_id,world_id) DO UPDATE SET last_id=clockgrove.visitor_moderation_settings.last_id+1
-    RETURNING last_id INTO next_id;
-  SELECT * INTO previous FROM clockgrove.visitor_reviews
-    WHERE (tenant_id,world_id,reporter,request_id)=(t,w,caller,request_key) AND reopens IS NULL;
-  IF FOUND THEN
-    IF (previous.speaker,previous.event_id,previous.note) IS DISTINCT FROM (subject,chosen,words)
-    THEN RAISE EXCEPTION 'visitor report refused' USING ERRCODE='42501'; END IF;
-    RETURN previous.review_id::text;
-  END IF;
   -- Never copy erasable playback into permanent evidence. A visible writing
   -- can be read with the report only while its own words still exist.
   IF observed ? 'readLater' THEN
