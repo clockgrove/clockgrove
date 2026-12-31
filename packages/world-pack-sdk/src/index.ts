@@ -7,7 +7,7 @@ export type {
   CapabilityGrant,
 } from "./capabilities.js";
 export { checkCapabilityCommand } from "./capabilities.js";
-export { type CommonsPolicy, parseCommonsPolicy } from "./commons-policy.js";
+export { type CommonsPolicy, type CommonsTerms, parseCommonsPolicy } from "./commons-policy.js";
 export { ASKED_ACTS, type VisitorManner } from "./declarations/manner.js";
 export { WITHHELD_WORDS } from "./declarations/media.js";
 export type {

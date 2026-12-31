@@ -81,6 +81,7 @@ import {
   sealedFactOf,
   standsIn,
   toldText,
+  visitorActivityFact,
   visitorKey,
   type WorldBehaviorPolicy,
   type WorldState,
@@ -534,7 +535,12 @@ function describeHolding(
   spaceId: SpaceId,
   policy: VisitorMap | undefined,
 ) {
-  if (assignedStartOf(payload) || sealedFactOf(payload) || quoteChangesOf(payload))
+  if (
+    visitorActivityFact.safeParse(payload).success ||
+    assignedStartOf(payload) ||
+    sealedFactOf(payload) ||
+    quoteChangesOf(payload)
+  )
     return undefined;
   const fact = decodeHoldingFact(payload);
   const pieceName = (piece: string) => sentenceName(holdingPiece(policy?.holdings, fact, piece));

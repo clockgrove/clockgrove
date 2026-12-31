@@ -580,7 +580,10 @@ export function actionScope(
     if (["steady", "leg-up", "hold-open"].includes(String(act.help ?? kind))) return true;
     if (kind === "put") return removable;
     // Too few players to carry a vote leave the shared settings as they are.
-    if (kind === "propose" || kind === "vote") return players < (policy.commons?.quorum ?? 1);
+    if (kind === "propose" || kind === "vote") {
+      const quorum = policy.commons?.quorum;
+      return typeof quorum === "number" && players < quorum;
+    }
     if (kind === "hit" || kind === "mend" || kind === "use") return true;
     // Quantities matter only where they are counted, spent or eaten.
     if (kind.startsWith("amount-"))

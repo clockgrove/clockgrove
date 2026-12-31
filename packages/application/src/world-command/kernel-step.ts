@@ -459,8 +459,10 @@ export function runKernel(
   const playerClock = playerPolicy?.playerNeeds;
   let moved = false;
   if (open === undefined && runAt !== undefined && runAt > state.simulationTime) {
-    // A header-only jump would lose exposure before the act and give replay no cause.
-    if (playerClock) throw new WorldTimeWorkPendingError(runAt);
+    // Even a plain time.advanced can settle exposure or a ballot. A header-only jump
+    // would lose that change and leave replay without its cause.
+    if (playerClock || state.commons?.proposals.some(({ closesAt }) => BigInt(closesAt) <= runAt))
+      throw new WorldTimeWorkPendingError(runAt);
     // A pure lazy advance probes the span: with only `time.advanced` in it, no boundary lies there
     // and the command's own events carry canonical time to `runAt`.
     const probe = run(

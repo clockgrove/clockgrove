@@ -60,6 +60,13 @@ export interface VisitorBody extends VisitorIdentity {
   readonly stallTerm?: { readonly until: bigint; readonly posted: boolean };
   /** Chosen on first join, local to this world. */
   readonly playerName?: string;
+  readonly activity?: {
+    readonly roles: readonly string[];
+    readonly days: number;
+    readonly lastAt?: bigint;
+    readonly lastDay?: bigint;
+    readonly counts: readonly { readonly act: string; readonly count: number }[];
+  };
   readonly needs?: PlayerNeeds;
   /** Private to this membership and placement, never shared through the persona. */
   readonly harmAgreement?: {
@@ -333,6 +340,26 @@ export function rememberedPlaces(body: VisitorBody | undefined, views?: readonly
   return places.size ? { places: [...places.values()] } : {};
 }
 
+export const visitorActivityFact = z.strictObject({
+  action: z.literal("activity"),
+  principalId: id,
+  worldMembershipId: id,
+  personaId: id,
+  roles: z.array(id),
+  completed: z
+    .strictObject({
+      at: z.string().regex(/^[0-9]+$/),
+      day: z
+        .string()
+        .regex(/^[0-9]+$/)
+        .optional(),
+      acts: z.array(id),
+    })
+    .optional(),
+});
+
+export type VisitorActivityFact = z.infer<typeof visitorActivityFact>;
+
 const visitorBodySchema = z.strictObject({
   principalId: id,
   worldMembershipId: id,
@@ -340,6 +367,15 @@ const visitorBodySchema = z.strictObject({
   spaceId: id.nullable(),
   placedBy: id,
   playerName: playerNameSchema.optional(),
+  activity: z
+    .strictObject({
+      roles: z.array(id),
+      days: z.int().nonnegative(),
+      lastAt: z.bigint().nonnegative().optional(),
+      lastDay: z.bigint().nonnegative().optional(),
+      counts: z.array(z.strictObject({ act: id, count: z.int().positive() })),
+    })
+    .optional(),
   stallPaidOnce: z.literal(true).optional(),
   stallTerm: z.strictObject({ until: z.bigint().positive(), posted: z.boolean() }).optional(),
   coverId: id.optional(),

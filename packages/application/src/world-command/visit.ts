@@ -8,6 +8,7 @@ import {
   borneBy,
   type CommandWorld,
   personaHolder,
+  personOf,
   placeOfSpace,
   relocated,
   sameHolder,
@@ -33,6 +34,7 @@ import {
 import type { JournalExecuteRequest } from "../journal.js";
 import { decodePartitionState } from "../partition-state.js";
 import { type ActPerception, actMap, refused, type VisitorAct } from "../visitor/act.js";
+import { activityOf } from "../visitor/activity.js";
 import { leadsOut, outOfPlace, withRoomFrame } from "../visitor/crossing.js";
 import { VISITOR_MOBILITY, VISITOR_TRANSITION } from "../visitor/events.js";
 import { plainTry, VISITOR_BRING, withdrawal } from "../visitor/families.list.js";
@@ -475,6 +477,26 @@ export function runVisit(
               policy.knowHow?.some(
                 (skill) => skill.workedOutBy && "soundId" in skill.workedOutBy,
               ) && { onHearing: soundPractice(act) }),
+            ...(performed &&
+              !departing &&
+              policy.commons?.terms?.some((t) => t.days || t.acts || t.withinMs) &&
+              timed.type !== "visitor.leave" && {
+                activity: (after, events) =>
+                  activityOf(
+                    act,
+                    after,
+                    timed.type === "visitor.join"
+                      ? []
+                      : [
+                          ...performedActs(act, timed, events),
+                          ...jointEvidence(
+                            events,
+                            (after.visitors ?? []).map(personOf),
+                            () => undefined,
+                          ),
+                        ],
+                  ),
+              }),
             ...(performed &&
               behavior.policy.shops?.playerOffers?.some((offer) => "when" in offer) && {
                 wages: (after, events) =>
