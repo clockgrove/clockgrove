@@ -59,11 +59,15 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
         name: name(i),
         description: noun,
       }));
+      const first = place === "Harbour market";
       const look = {
         ...ink,
         places: { [place]: ink.places["Lighthouse hall"] },
-        facts: ["sky", "condition"],
-        spots: Object.fromEntries(subjects.map(({ id }, i) => [id, [-16 + i * 5, 24]])),
+        facts: ["sky", "condition", "light"],
+        ...(first && { backdropLettering: { "place.daylight": ["Harbour Stores"] } }),
+        spots: Object.fromEntries(
+          subjects.map(({ id }, i) => [id, [first ? -16 + i * 5 : -180 + i * 30, 24]]),
+        ),
         pieces: {
           ...ink.pieces,
           ...Object.fromEntries(
@@ -94,19 +98,18 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
         people: crew ? subjects.map(({ id, name }) => ({ id, name, kind: "inhabitant" })) : [],
         visibleFacts: [
           fact("here", "sky", weather),
+          ...(crew ? [fact("here", "light", "Dim")] : []),
           fact(id(0), "condition", state),
           fact(id(9), "condition", "Hidden from the detail"),
         ],
       };
-      const first = place === "Harbour market";
-      const selected = first
-        ? [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
-        : [0, 1, 2, 3, 4, 5, 6, 12, 13, 14, 15, 16, 17];
+      const selected = first ? [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [0, 1, 2, 3, 4];
       const form = (selected: number[], heldBy: Record<number, string> = {}) =>
         JSON.stringify({
-          light: "daylight",
+          light: crew ? "dark" : "daylight",
           pieces: [
-            { kind: "place", words: place, states: [weather] },
+            { kind: "place", words: place, states: crew ? ["Dim", weather] : [weather] },
+            ...(first ? [{ kind: "way", words: "Harbour Stores" }] : []),
             ...selected.map((i) => ({
               kind: crew ? "person" : "thing",
               words: name(i),
@@ -120,7 +123,7 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
           ],
         });
       reading = form(selected);
-      const ask = async (holder: string, focus = first ? [] : [id(0), id(17)], view = answer) => {
+      const ask = async (holder: string, focus = first ? [] : [id(0)], view = answer) => {
         const send = () =>
           worldTurn(
             media,
@@ -128,8 +131,8 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
               scope: owner.scope as RuntimeScope,
               holder,
               answer: { ...view, guestId: holder },
-              focus: focus.slice(0, 1),
-              ...(focus[1] && { lastAct: { targetId: focus[1] } }),
+              focus: crew ? [] : focus,
+              ...(crew && { lastAct: { targetId: id(0) } }),
               ...(!first && {
                 shelfPrivacy: {
                   personal: true,
@@ -167,27 +170,32 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
       for (const n of selected) expect(detail.text).toContain(name(n));
       expect(detail.text).not.toContain(name(first ? 17 : 9));
       for (const words of [state, weather]) expect(detail.text).toContain(words);
-      const sent = inputs.find((input) => input.making && input.answer.look.name === place)!.answer;
+      const job = inputs.find((input) => input.making && input.answer.look.name === place)!;
+      expect(job.closeUp.frame).toEqual([first ? 160 : 0, 200]);
+      if (!first) expect(detail.text).not.toContain("Hidden from the detail");
+      const sent = job.answer;
       expect((crew ? sent.people : sent.look.entities).map((s: { id: string }) => s.id)).toEqual(
         selected.map(id),
       );
       const charged = await bill();
       expect(Number(charged)).toBeGreaterThan(0);
       expect((await ask("two"))[3]).toEqual(result[3]);
+      expect(await bill()).toEqual(charged);
+      expect(paints).toBe(start + 1);
       if (first) {
-        // The same visible scene as a whole look hits the very same row, without the detail label.
+        // The same names in a whole painting require the uncropped references.
         const wholeLook = await ask("three", [], {
           ...answer,
           look: { ...answer.look, entities: subjects.slice(0, 13) },
         });
-        expect(wholeLook[1]).toEqual(result[3]);
+        expect(wholeLook[1]?.type).toBe("image");
+        expect(inputs.filter((input) => input.making).at(-1)).not.toHaveProperty("closeUp");
         expect(wholeLook[0]).not.toEqual(
           expect.objectContaining({ text: expect.stringContaining("Close-up") }),
         );
       }
-      expect(await bill()).toEqual(charged);
-      expect(paints).toBe(start + 1);
       if (first) {
+        expect(paints).toBe(start + 2);
         // The focused item needs two distant holders. With one slot left, skip 10 and its holder.
         const holders = new Map([
           [0, 16],
@@ -221,8 +229,8 @@ it("draws the whole and shares a checked close-up in three crowded packs", async
       );
       expect(paints).toBe(start + 1);
       allowance = 2000000;
-      reading = form([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]).replace(state, "Wrong");
-      const failed = await ask("three", [id(0)]);
+      reading = form([2, 3, 4, 5, 6, 7, 8, 9, 10]).replace(weather, "Wrong");
+      const failed = await ask("three", [id(6)]);
       expect(failed.map((b) => (b.type === "text" ? b.text : b.type))).toEqual([
         expect.stringContaining("verify"),
         expect.stringContaining(name(17)),

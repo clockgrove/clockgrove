@@ -328,6 +328,13 @@ replaces the kind token for the person with ID `keeper`. Keep the common pieces
 for other scenes. Changing a file changes the picture look. Run `clockgrove media scenes`
 with a zero limit to list outdated paintings.
 
+For lettering already painted on a backdrop, add for example
+`"backdropLettering": {"place:beacon.hall": ["Harbour Stores"]}`.
+Use exact spelling and case. Each key must name a backdrop in `pieces`.
+Give each a nonempty list of signs of 1 to 64 characters each. The look
+check validates the list. The painter leaves visible signs alone and the
+reader ignores them only for that backdrop.
+
 With authored activities, `clockgrove pack visible --pack pack` lists each resident's
 `kind` and `words` under `activities`. A look reports the activity by sight. While the
 resident walks it reports walking, keeping the intended task private.

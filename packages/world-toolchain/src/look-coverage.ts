@@ -21,6 +21,9 @@ export async function lookCoverage(file: string, visible: Visible, state: WorldS
   let look: z.infer<typeof selection>;
   try {
     look = selection.parse(JSON.parse(await readFile(file, "utf8")));
+    for (const key of Object.keys(look.backdropLettering ?? {}))
+      if (!Object.hasOwn(look.pieces, key))
+        throw new Error("backdropLettering names no backdrop " + key);
   } catch (error) {
     return unreadable("INPUT_UNREADABLE", "--look", String(error));
   }

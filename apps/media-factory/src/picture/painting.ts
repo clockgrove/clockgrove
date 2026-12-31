@@ -5,7 +5,7 @@
 
 import { AnswerHistory, describeBand, LIGHT, type PrivateGameAnswer } from "@clockgrove/client";
 import { type PaintingScene, paintingKey, paintingScene } from "@clockgrove/contracts";
-import { picturePieces } from "../../../../infra/media-factory.js";
+import { closeUp, picturePieces } from "../../../../infra/media-factory.js";
 import type { MakingJobs, PassHolder } from "../making.js";
 import type { MadeMedia, PaintingShelf } from "../ports.js";
 import { altText, changesIn } from "./alt.js";
@@ -79,6 +79,7 @@ export interface Paintings {
       readonly before?: unknown;
       readonly seen?: unknown;
       readonly asked: unknown;
+      readonly closeUp?: unknown;
     },
     signal: AbortSignal,
   ): Promise<PaintingResult>;
@@ -143,9 +144,10 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
     answer: PrivateGameAnswer,
     view: View,
     signal: AbortSignal,
+    crop?: ReturnType<typeof closeUp.parse>,
   ): Promise<Shown> {
     if (view.light === "dark") return dark;
-    const scene = paintingScene(answer, art);
+    const scene = paintingScene(answer, { ...art, ...crop });
     if (!scene) return dark;
     let facts: Facts;
     try {
@@ -196,6 +198,8 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
 
   return {
     async paint(holder, body, signal) {
+      const crop = closeUp.optional().safeParse(body.closeUp);
+      if (!crop.success) return "invalid";
       let answer: PrivateGameAnswer;
       let view: View | undefined;
       try {
@@ -215,7 +219,7 @@ export function createPaintings(deps: PaintingsDeps): Paintings {
       return alone(JSON.stringify([holder.world, holder.holder]), signal, (mine) =>
         body.asked === "return" && shown.light !== "dark" && !changed(shown, answer)
           ? Promise.resolve(drawn(shown, "unchanged"))
-          : moment(holder, answer, shown, mine),
+          : moment(holder, answer, shown, mine, crop.data),
       );
     },
 

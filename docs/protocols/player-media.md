@@ -176,18 +176,25 @@ the original game lighting and reference labels. Look files and reader forms
 use `illuminated` for artificial light.
 
 A painting or comic panel must read back exactly the requested captions on
-each piece. A mismatch uses the drawing.
+each piece. A selected place fact named `light` supplies the light through
+its required caption, even if the reader reports dark or cannot tell the
+category. Otherwise the category must match. A mismatch uses the drawing.
+
+Optional `backdropLettering` maps a backdrop key in `pieces` to a nonempty
+list of signs already painted there. Preserve those signs where visible.
+Only the selected backdrop's strings are exempt from piece counting.
+All other lettering must belong to the requested scene.
 
 For an explicit painting that exceeds the limits below, keep the drawing of
 the whole place and paint a close-up. Keep the place and its conditions.
-Start with visible subjects the look identifies as yours or touched by your
-latest act. Then take the rest in order of straight-line distance to the
-nearest of those subjects. Use the player’s slot if none has a position.
-Use the look’s spots, then its row slots in look order. Unknown positions
-come last, with ties broken by handle. Take each item with the full chain
-of containers that hold it. Skip an incomplete chain. Try the group against
-every limit and keep it only if it fits. Fill spare room with ways out in look
-order. The same selection uses the ordinary painting key and checks.
+Use 45% of the picture's width and height, centred on the first positioned
+subject the player owns or their last act touched, otherwise the player’s
+slot. Shift the frame inside the canvas at its edges. Enlarge the same
+rectangle of the layout and backdrop. Keep only centres in that rectangle,
+nearest to the focus first with ties by handle. Use authored spots then
+available row slots in look order. Omit unknown positions and exits. Keep
+complete holder chains together only when inside and within the limits.
+The anonymous scene includes its frame and positions for sharing.
 The whole drawing has its own “Picture description” block. A verified
 second image follows a “Close-up of part of the place” description naming
 the selection. On failure the reason accompanies the whole drawing.
