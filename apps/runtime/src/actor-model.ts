@@ -546,6 +546,15 @@ function listScene(
   let listed = 0;
   // Decision (issue 354): the omission note is at most 64 bytes, kept inside the digest bound.
   const room = SCENE_DIGEST_OCTETS - 64;
+  for (const d of state.deliveries ?? []) {
+    const mine = (holder: typeof d.debtor) =>
+      holder.kind === "character" && holder.objectId === focus.actorId;
+    if (!mine(d.debtor) && !mine(d.creditor)) continue;
+    const other = mine(d.debtor) ? d.creditor : d.debtor;
+    const line = `\nDelivery ${d.deliveryId} (${d.acceptedAt === undefined ? "pending" : "agreed"}): ${mine(d.debtor) ? "you owe" : "owed to you by"} ${other.kind === "character" ? other.objectId : other.personaId}, ${"objectId" in d.give ? d.give.objectId : d.remaining + " " + d.give.kind} by ${d.deadline}.`;
+    if (octets(digest) + octets(line) > room) break;
+    digest += line;
+  }
   // The open offers made to this actor, which only its own trade.accept or trade.decline answers.
   const side = (goods: TradeSide) =>
     isTradeAmount(goods) ? `${goods.quantity} ${goods.kind}` : `the whole of ${goods.objectId}`;
@@ -647,6 +656,8 @@ function commandFieldHint(type: string): string {
   if (type === "social.wait") return "";
   if (type === "shop.pay")
     return '"actorId":<your own id>,"payeeId":<recipient>,"purseId":<your money>,"tillId":<their money>,"purpose":<wages, rent or sale; for sale also supply "stockId", "receiveId" and the posted integer "unitPrice">';
+  if (type === "delivery.act")
+    return '"actorId":<your own id>,"action":{"kind":"delivery-offer","role":<"debtor" or "creditor">,"other":<{"kind":"character","objectId":id} or {"kind":"persona","personaId":id}>,"promised":<{"objectId":id} or {"kind":kind,"quantity":positive integer}>,"deadline":<future simulation milliseconds as a decimal string>,"storeId":<optional receiving store>,"inReturn":<optional goods paid by creditor now, same shape as promised>}. Or use action {"kind":<"delivery-withdraw" or "delivery-release">,"deliveryId":<your offer or debt owed to you>}';
   if (type === "trade.offer") {
     const goods =
       '<{"objectId","kind","quantity"} for some of what it holds, or {"objectId"} for a whole thing>';
@@ -1368,6 +1379,7 @@ export function actorWorldCommand(
             call.type === "social.wait" ||
             call.type === "social.refuse" ||
             call.type === "social.demonstrate" ||
+            call.type === "delivery.act" ||
             call.type === "trade.offer" ||
             call.type === "trade.accept" ||
             call.type === "trade.decline" ||

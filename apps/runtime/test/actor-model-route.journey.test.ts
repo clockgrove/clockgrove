@@ -3,7 +3,7 @@
 // test-claim: The live gateway route answers the hosted actor's request with a parsed command
 //   proposal and accepts every runtime structured-output schema; a player's own words are asked as
 //   one closed choice whichever gateway serves, for no more than is reserved; an actor's proposed
-//   trade offer, to a resident or a visitor, becomes the very command the world checks
+//   trade or delivery offer, to a resident or a visitor, becomes the very command the world checks
 
 import { CAPABILITY_REGISTRY } from "@clockgrove/application";
 import type { ConversationSession } from "@clockgrove/contracts";
@@ -419,4 +419,38 @@ describe.skipIf(!live)("actor model route (live)", () => {
       ),
     );
   });
+});
+
+it("carries only declared delivery terms from an actor proposal", () => {
+  const granted = CAPABILITY_REGISTRY.grantsFor(["runtime:world-command"], {
+    commands: ["delivery.act"],
+    callsPerTurn: 1,
+  });
+  const type = "delivery.act";
+  const action = {
+    kind: "delivery-offer",
+    role: "debtor",
+    other: { kind: "character", objectId: "peer" },
+    promised: { kind: "water", quantity: 2 },
+    deadline: "5000",
+  };
+  const fields = { actorId: "ann", action };
+  const propose = (input: object) =>
+    granted.authorize({ capability: "world.command", input } as never);
+  expect(propose({ type, ...fields })).toMatchObject({
+    accepted: true,
+    input: { type, ...fields },
+  });
+  expect(propose({ type, ...fields, action: { ...action, acceptedBy: "peer" } })).toMatchObject({
+    accepted: false,
+  });
+  const { command } = actorWorldCommand(
+    { tenantId: "t", worldId: "w", timelineId: "l" } as never,
+    "ann",
+    "deal",
+    { type, fields },
+    "1",
+    { epochs: {}, context: {}, issuedAt: 0 } as never,
+  );
+  expect(command.payload).toEqual({ schemaVersion: 1, ...fields });
 });

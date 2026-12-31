@@ -11,6 +11,7 @@ import {
   spatialTransformSchema,
   weatherExposureSchema,
 } from "../components/catalog/index.js";
+import { deliveryActionSchema } from "../deliveries.js";
 import { PLOT_USES } from "../plots.js";
 import { TRADE_PAYLOAD_SCHEMAS } from "../trades.js";
 import { holderSchema } from "../visitor-body.js";
@@ -255,6 +256,9 @@ export const CONTAINMENT_PAYLOAD_SCHEMAS = Object.freeze({
       sourceObjectId: objectId,
       vesselObjectId: objectId,
     })
+    .readonly(),
+  "delivery.act": z
+    .strictObject({ schemaVersion: version, actorId: objectId, action: deliveryActionSchema })
     .readonly(),
   ...TRADE_PAYLOAD_SCHEMAS,
   "purchase.grant": purchasePayload,

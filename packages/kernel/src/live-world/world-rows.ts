@@ -1019,6 +1019,7 @@ const REPLAYED_ON_A_PLACE: ReadonlySet<string> = new Set([
   "shop.paid",
   "trade.offered",
   "trade.settled",
+  "delivery.acted",
   "delivery.due",
   "delivery.given",
   "trade.lapsed",
@@ -1188,7 +1189,9 @@ function replaySeeds(event: WorldEvent): PlaceSeeds {
   }
   // What a settlement moves by hand it names itself; everything else of an offer is in the header.
   if (
-    (event.type === "delivery.given" || event.type === "trade.settled") &&
+    (event.type === "delivery.acted" ||
+      event.type === "delivery.given" ||
+      event.type === "trade.settled") &&
     event.payload.moves !== undefined
   ) {
     const { changes, hands } = event.payload.moves;

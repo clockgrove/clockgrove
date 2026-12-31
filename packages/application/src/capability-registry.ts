@@ -550,6 +550,13 @@ export const INTERNAL_CAPABILITIES: readonly CapabilityDefinition[] = [
         if (!payment.success) throw new CapabilityInputError("payment refused");
         return { type, ...fields } as CapabilityValue;
       }
+      if (type === "delivery.act") {
+        record(input, ["type", "actorId", "action"]);
+        identifier(fields.actorId);
+        if (!CONTAINMENT_PAYLOAD_SCHEMAS[type].safeParse({ schemaVersion: 1, ...fields }).success)
+          throw new CapabilityInputError("delivery refused");
+        return { type, ...fields } as CapabilityValue;
+      }
       if (type === "trade.offer") {
         const to = Object.hasOwn(fields, "toPersonaId") ? "toPersonaId" : "toActorId";
         const stored = Object.hasOwn(fields, "receiveObjectId") ? ["receiveObjectId"] : [];

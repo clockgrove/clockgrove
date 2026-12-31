@@ -1,0 +1,2 @@
+event delivery.acted 1
+reducer delivery.acted 1

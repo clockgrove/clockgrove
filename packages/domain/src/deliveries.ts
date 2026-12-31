@@ -288,10 +288,10 @@ const proposal = z.strictObject({
   inReturn: goods.optional(),
   storeId: id.optional(),
 });
-const actionSchema = z.union([proposal, answer]);
-export type DeliveryAction = z.infer<typeof actionSchema>;
+export const deliveryActionSchema = z.union([proposal, answer]);
+export type DeliveryAction = z.infer<typeof deliveryActionSchema>;
 export function parseDeliveryAction(value: unknown) {
-  return actionSchema.safeParse(value).data;
+  return deliveryActionSchema.safeParse(value).data;
 }
 
 const factSchema = z.union([

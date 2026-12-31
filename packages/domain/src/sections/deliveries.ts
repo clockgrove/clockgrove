@@ -1,8 +1,10 @@
 import type { ObjectId } from "@clockgrove/contracts";
 import { DomainValidationError } from "../actor-process.js";
 import {
+  applyDeliveryFact,
   type Delivery,
   type DeliveryEventData,
+  type DeliveryFact,
   deliverObject,
   deliveryDue,
   settleDelivery,
@@ -23,6 +25,10 @@ declare module "../section.js" {
       command: "deliveries";
       events:
         | DeliveryEventData
+        | {
+            readonly type: "delivery.acted";
+            readonly payload: DeliveryFact & { readonly actorId: ObjectId };
+          }
         | {
             readonly type: "delivery.given";
             readonly payload: {
@@ -61,10 +67,17 @@ export const deliveriesSection: WorldSection<"deliveries"> = {
     },
   },
   events: {
+    "delivery.acted": declare(1, ["payload", "actorId"], null, null),
     "delivery.due": declare(1, null, null, null),
     "delivery.given": declare(1, ["payload", "actorId"], null, null),
   },
   reduce(state, event, advanced) {
+    if (event.type === "delivery.acted") {
+      const { actorId, ...fact } = event.payload;
+      if (fact.by.kind !== "character" || fact.by.objectId !== actorId)
+        throw new DomainValidationError("event.actorId", "wrong delivery actor");
+      return applyDeliveryFact(advanced, fact);
+    }
     if (event.type === "delivery.given") {
       const { actorId, creditor, moves } = event.payload;
       const from = { kind: "character", objectId: actorId } as const;
