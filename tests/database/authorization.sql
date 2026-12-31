@@ -312,6 +312,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'visitor_moderator_actions', 'none'),
   ('clockgrove', 'actor_processes', 'process'),
   ('clockgrove', 'actor_process_segments', 'process'),
+  ('clockgrove_management', 'guest_claims', 'none'),
   ('clockgrove_management', 'guest_places', 'none'),
   ('clockgrove_management', 'principals', 'none'),
   ('clockgrove_management', 'identity_links', 'none'),
