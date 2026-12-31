@@ -91,7 +91,7 @@ export function withPlayer(
     const policy = actMap(
       { ...installed.policy, ...(installed.facts && { facts: installed.facts }) },
       state,
-      visitor.personaId,
+      visitor,
       back || departed ? from : to,
     );
     const laden =

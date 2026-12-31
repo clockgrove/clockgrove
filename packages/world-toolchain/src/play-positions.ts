@@ -14,7 +14,7 @@ function positionParts(
   { document, clock, words, accounts, seating }: Position,
   world: Position["document"]["state"],
 ) {
-  const { simulationTime, revision, visitors, gifts, lifts, entities, ...state } = world;
+  const { simulationTime, revision, visitors, gifts, lifts, entities, elements, ...state } = world;
   // A solo player always starts the next act at now. With another player,
   // the same move can overlap an earlier act and leave a decision pending.
   const shared = visitors && visitors.length > 1 && clock.shared;
@@ -37,6 +37,9 @@ function positionParts(
           .map(({ personaId, until }) => ({ personaId, until: until - simulationTime }))
           .sort((a, b) => (a.personaId < b.personaId ? -1 : a.personaId > b.personaId ? 1 : 0)),
       },
+    }),
+    ...(elements && {
+      elements: { ...elements, integratedAt: elements.integratedAt - simulationTime },
     }),
     entities: entities.map(({ actor: needs, ownership, ...entity }) => ({
       ...entity,
