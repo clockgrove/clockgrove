@@ -1,5 +1,6 @@
 // package-export: *
 
+import { decodeOpaqueId } from "@clockgrove/contracts";
 import { z } from "zod";
 import { DomainValidationError } from "./actor-process.js";
 import {
@@ -134,6 +135,7 @@ export interface CommonsMaterialQuantity {
 export interface CommonsOwner {
   readonly spaceId: string;
   readonly personaIds: readonly string[];
+  readonly excluded?: readonly string[];
 }
 
 export interface CommonsRoom {
@@ -142,6 +144,7 @@ export interface CommonsRoom {
   readonly exit: string;
   readonly returnExit: string;
   readonly name: string;
+  readonly descriptionBy?: string;
   readonly description: string;
   readonly entry: "open" | "invited";
   readonly admitted: readonly string[];
@@ -153,6 +156,7 @@ export interface CommonsObject {
   readonly makerId: string;
   readonly spaceId: string;
   readonly name: string;
+  readonly descriptionBy?: string;
   readonly description: string;
   readonly consumed: readonly CommonsMaterialQuantity[];
 }
@@ -226,6 +230,7 @@ type CommonsAct =
       exit: string;
       returnExit: string;
       name: string;
+      descriptionBy?: string;
       description: string;
       /** Whether building also tends `fromSpaceId`. */
       tends?: true;
@@ -235,6 +240,7 @@ type CommonsAct =
       personaId: string;
       spaceId: string;
       name: string;
+      descriptionBy?: string;
       description: string;
     }>
   | Readonly<{
@@ -242,6 +248,19 @@ type CommonsAct =
       personaId: string;
       spaceId: string;
       sharedWith: string;
+    }>
+  | Readonly<{
+      action: "exclude";
+      entrySpaceId: string;
+      personaId: string;
+      spaceId: string;
+      targetId: string;
+    }>
+  | Readonly<{
+      action: "unexclude";
+      personaId: string;
+      spaceId: string;
+      targetId: string;
     }>
   | Readonly<{
       action: "access";
@@ -266,6 +285,7 @@ type CommonsAct =
       personaId: string;
       objectId: string;
       name: string;
+      descriptionBy?: string;
       description: string;
     }>
   | Readonly<
@@ -345,6 +365,7 @@ const commonsSchema = z
       z.strictObject({
         spaceId: id,
         personaIds: idList(1, COMMONS_MAX_OWNERS),
+        excluded: idList(1).optional(),
       }),
       (value) => value.spaceId,
     ),
@@ -356,6 +377,7 @@ const commonsSchema = z
         returnExit: id,
         name: text,
         description: text,
+        descriptionBy: id.optional(),
         entry: z.enum(["open", "invited"]),
         admitted: idList(0, COMMONS_MAX_ADMITTED),
       }),
@@ -370,6 +392,7 @@ const commonsSchema = z
         spaceId: id,
         name: text,
         description: text,
+        descriptionBy: id.optional(),
         consumed: inputs,
       }),
       (value) => value.objectId,
@@ -530,6 +553,37 @@ export function commonsStanding(
 }
 
 /**
+ * Each built room has just one entrance. A boundary between different holders
+ * therefore needs passage through every ancestor. Mark each ancestor at most
+ * once, including when the last holder leaves a room standing.
+ */
+function keepPassage(commons: CommonsState): CommonsState {
+  if (!commons.owners.some((owner) => owner.excluded)) return commons;
+  const holders = new Map(commons.owners.map((owner) => [owner.spaceId, owner.personaIds]));
+  const parent = new Map(commons.rooms.map((room) => [room.spaceId, room.fromSpaceId]));
+  const needed = new Set<string>();
+  for (const [id, from] of parent) {
+    const above = holders.get(from);
+    const below = holders.get(id);
+    if (above && below?.length === above.length && above.every((who, i) => who === below[i]))
+      continue;
+    let through: string | undefined = from;
+    while (through !== undefined && !needed.has(through)) {
+      needed.add(through);
+      through = parent.get(through);
+    }
+  }
+  return {
+    ...commons,
+    owners: commons.owners.map((owner) =>
+      owner.excluded && needed.has(owner.spaceId)
+        ? { spaceId: owner.spaceId, personaIds: owner.personaIds }
+        : owner,
+    ),
+  };
+}
+
+/**
  * The commons after a space's claim ends: nobody owns it. A room that clears leaves its lot unbuilt
  * and the things made in it where it was entered from; one that stays is open to whoever comes.
  */
@@ -545,7 +599,7 @@ export function endCommonsClaim(
     refuse("standing", "this space cannot clear");
   if (built === undefined) return { ...commons, owners };
   if (standing === "stays")
-    return {
+    return keepPassage({
       ...commons,
       owners,
       rooms: upsert(
@@ -553,7 +607,7 @@ export function endCommonsClaim(
         { ...built, entry: "open", admitted: [] },
         (entry) => entry.spaceId,
       ),
-    };
+    });
   return {
     ...commons,
     owners,
@@ -577,14 +631,14 @@ function next(commons: CommonsState, fact: CommonsFact): CommonsState {
       if (owner.personaIds.length === 1)
         return endCommonsClaim(commons, fact.spaceId, fact.standing);
       if (fact.standing !== "stays") refuse("standing", "others still own this space");
-      return {
+      return keepPassage({
         ...commons,
         owners: upsert(
           commons.owners,
           { ...owner, personaIds: owner.personaIds.filter((entry) => entry !== fact.personaId) },
           (entry) => entry.spaceId,
         ),
-      };
+      });
     }
     case "claim":
       if (commons.owners.some((entry) => entry.spaceId === fact.spaceId))
@@ -609,6 +663,7 @@ function next(commons: CommonsState, fact: CommonsFact): CommonsState {
         returnExit: fact.returnExit,
         name: fact.name,
         description: fact.description,
+        ...(fact.descriptionBy && { descriptionBy: fact.descriptionBy }),
         entry: "open",
         admitted: [],
       };
@@ -628,23 +683,37 @@ function next(commons: CommonsState, fact: CommonsFact): CommonsState {
         ...commons,
         rooms: upsert(
           commons.rooms,
-          { ...current, name: fact.name, description: fact.description },
+          {
+            ...current,
+            name: fact.name,
+            description: fact.description,
+            ...(fact.descriptionBy && { descriptionBy: fact.descriptionBy }),
+          },
           (entry) => entry.spaceId,
         ),
       };
     }
+    case "exclude":
+    case "unexclude":
     case "share": {
       const owner =
         commons.owners.find((entry) => entry.spaceId === fact.spaceId) ??
         refuse("spaceId", "unowned space");
-      if (owner.personaIds.includes(fact.sharedWith)) refuse("sharedWith", "already an owner");
+      const target = fact.action === "share" ? fact.sharedWith : fact.targetId;
+      if (owner.personaIds.includes(target)) refuse("target", "already an owner");
+      const excluded =
+        fact.action === "exclude"
+          ? sortedUnion(owner.excluded ?? [], target)
+          : owner.excluded?.filter((id) => id !== target);
       return {
         ...commons,
         owners: upsert(
           commons.owners,
           {
             spaceId: owner.spaceId,
-            personaIds: sortedUnion(owner.personaIds, fact.sharedWith),
+            personaIds:
+              fact.action === "share" ? sortedUnion(owner.personaIds, target) : owner.personaIds,
+            ...(excluded?.length && { excluded }),
           },
           (entry) => entry.spaceId,
         ),
@@ -688,7 +757,12 @@ function next(commons: CommonsState, fact: CommonsFact): CommonsState {
         ...commons,
         objects: upsert(
           commons.objects,
-          { ...current, name: fact.name, description: fact.description },
+          {
+            ...current,
+            name: fact.name,
+            description: fact.description,
+            ...(fact.descriptionBy && { descriptionBy: fact.descriptionBy }),
+          },
           (entry) => entry.objectId,
         ),
       };
@@ -847,7 +921,14 @@ export function applyCommonsFact(
   commons: CommonsState | undefined,
   fact: CommonsFact,
 ): CommonsState {
-  const result = next(commons ?? createEmptyCommons(), fact);
+  const changed = next(commons ?? createEmptyCommons(), fact);
+  const result =
+    fact.action === "build" ||
+    fact.action === "claim" ||
+    fact.action === "share" ||
+    fact.action === "unexclude"
+      ? keepPassage(changed)
+      : changed;
   // A well-formed fact keeps the state valid; a malformed one (empty id, unsorted list) is refused here.
   validateCommonsState(result, "commons");
   return deepFreeze(structuredClone(result));
@@ -872,6 +953,24 @@ export function applyWorldCommonsFact<S extends WorldState>(state: S, fact: Comm
     );
   const commons = applyCommonsFact(state.commons, fact);
   const next = { ...state, commons };
+  // Someone who stepped fully out has no body inside to move. Their next visit
+  // starts at the public entrance instead of restoring them behind the closed door.
+  if (
+    fact.action === "exclude" &&
+    state.visitors?.some(
+      (body) => body.personaId === fact.targetId && body.steppedOut?.returnTo === fact.spaceId,
+    )
+  ) {
+    const returnTo = decodeOpaqueId(fact.entrySpaceId, "SpaceId");
+    return {
+      ...next,
+      visitors: state.visitors.map((body) =>
+        body.personaId === fact.targetId && body.steppedOut?.returnTo === fact.spaceId
+          ? { ...body, steppedOut: { ...body.steppedOut, returnTo } }
+          : body,
+      ),
+    };
+  }
   if (fact.action === "release")
     return commons.owners.some((entry) => entry.spaceId === fact.spaceId)
       ? next

@@ -29,6 +29,7 @@ import { withAmounts } from "../../visitor/amounts.js";
 import { mannerOf } from "../../visitor/characters.js";
 import { ordinaryRefusal } from "../../world/containment.js";
 import { worldContinuousAt } from "../../world/continuous.js";
+import { spendsDelivery } from "../../world/delivery-reserve.js";
 import { carriedStore, tradeGoods } from "../../world/held-trades.js";
 import { paymentRefusal } from "../../world/payments.js";
 import { dealRefused } from "../../world/prices.js";
@@ -589,7 +590,15 @@ export function workOptions(
     }
     for (const offer of offered) {
       const recipient = "toActorId" in offer ? offer.toActorId : offer.toPersonaId;
-      if (dealRefused(policy, atDecision, actor.objectId, recipient)) {
+      if (
+        dealRefused(policy, atDecision, actor.objectId, recipient) ||
+        spendsDelivery(
+          policy,
+          atDecision,
+          { kind: "character", objectId: actor.objectId },
+          offer.give,
+        )
+      ) {
         say(BigInt(job.urgency), "trade.withdraw", { tradeId: offer.tradeId });
         return;
       }

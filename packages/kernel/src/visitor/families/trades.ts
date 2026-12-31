@@ -9,6 +9,7 @@ import {
   isBuiltInKind,
   isTradeAmount,
   isVisitorTradeOffer,
+  offererStore,
   reduceWorldEvent,
   type TradeAcceptPayload,
   type TradeAmount,
@@ -34,6 +35,7 @@ import { reduceOnce } from "../../reducers/world.js";
 import { acceptScope, offerScope } from "../../scopes.js";
 import type { WorldActs } from "../../world/acts.js";
 import { passAmountPath } from "../../world/amount-rules.js";
+import { spendsDelivery } from "../../world/delivery-reserve.js";
 import { withoutVersion } from "../../world/events.js";
 import { executing } from "../../world/executing.js";
 import {
@@ -177,6 +179,8 @@ function tradeRefusal(
       );
     const { from, to } = tradeParties(p);
     if (!has(from, p.give)) return refuse("payload.give.objectId", "holder");
+    if (spendsDelivery(policy, state, from, p.give))
+      return refuse("payload.give.objectId", "quantity");
     if (!takes(from, p.want, p.receiveObjectId)) return refuse("payload.receiveObjectId", "holder");
     if (!has(to, p.want)) return refuse("payload.want.objectId", "holder");
     return isTradeAmount(p.give) &&
@@ -201,6 +205,11 @@ function tradeRefusal(
     (!isVisitorTradeOffer(open) && dealRefused(policy, state, sender, p.actorId))
   )
     return refuse("payload.tradeId", "offer");
+  const parties = tradeParties(open);
+  if (spendsDelivery(policy, state, parties.from, open.give, p.receiveObjectId))
+    return refuse(`${at}.give.objectId`, "quantity");
+  if (spendsDelivery(policy, state, parties.to, open.want, offererStore(open)))
+    return refuse(`${at}.want.objectId`, "quantity");
   if (movesHands(state, open, p.receiveObjectId)) {
     if ("actorId" in open && trader(open.actorId) === undefined)
       return refuse(`${at}.actorId`, "actor");
@@ -692,6 +701,8 @@ function accept(
   const self = tradeParties(open).to;
   const intoStore = isTradeAmount(gives) && isBuiltInKind(gives.kind);
   const into = intoStore ? storeOf(policy, state, self, gives.kind) : undefined;
+  if (spendsDelivery(policy, state, tradeParties(open).from, gives, into))
+    return refuse("short", "Those goods are unavailable.");
   if (!isVisitorTradeOffer(open) && grower(state, open.actorId)?.movement?.status === "active")
     return refuse("out-of-reach", "They are out walking; accept when they stop.");
   if (

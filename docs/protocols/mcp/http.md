@@ -176,6 +176,12 @@ Use Observe and scope, optionally adding the last `earlier` as `before` (decimal
 string). Returns [up to 50](../../../packages/persistence/src/postgres-hints.ts)
 `history` entries and `earlier` when more remain. Requires membership and persona.
 
+## POST /v1/runtime/visitors/mutes
+
+Send `{scope}` for the caller’s [private list](play/play_muted.md). Add `personId` and
+`muted` together to mute a player (`true`) or undo it (`false`). Returns the updated
+`{private: true, muted: [{id, name}]}`. Muting yourself or an unknown player returns 422.
+
 ## POST /v1/runtime/visitors/notebook
 
 Send `{scope,about?,before?}` or replace `about` with `thing`. Names or IDs must be

@@ -21,6 +21,13 @@ const ALSO: {
   "claim.lapsed": ["holders", "tendedBy"],
   "shop.paid": ["money.fromObjectId", "money.toObjectId", "goods.fromObjectId", "goods.toObjectId"],
   "trade.offered": ["give.objectId", "want.objectId", "receiveObjectId"],
+  "delivery.given": [
+    "creditor.objectId",
+    "moves.hands.objectId",
+    "moves.changes.payload.objectId",
+    "moves.changes.payload.fromObjectId",
+    "moves.changes.payload.toObjectId",
+  ],
   "trade.settled": [
     "receiveObjectId",
     "moves.hands.objectId",

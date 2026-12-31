@@ -26,6 +26,7 @@ BEGIN
       VALUES (hostile, 'principal-a');
     INSERT INTO clockgrove.worlds (tenant_id, world_id, lifecycle_status)
       VALUES (hostile, hostile, 'ready');
+    INSERT INTO clockgrove.player_mutes VALUES (hostile, hostile, 'principal-a', 'other', 'persona', 'Peer');
     INSERT INTO clockgrove.media_search_items (destination,thing)
       VALUES (sha256(convert_to(hostile,'UTF8') || '\x00'::bytea || convert_to(hostile,'UTF8')), 'search-fixture');
     INSERT INTO clockgrove.earlier_places

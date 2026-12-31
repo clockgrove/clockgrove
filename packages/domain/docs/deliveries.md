@@ -52,3 +52,19 @@ locked. Acceptance checks immediate payment against current holdings and the usu
 hand trade rules. A quantity comes from a single pile, with food or water poured
 into a matching store. Payment and acceptance share one fact. If payment fails,
 the offer stands and nothing moves. Each act takes the same default time as a trade.
+
+## Selling while in debt
+
+A resident sets aside named things and their contents first, then outstanding amounts
+across carried and listed stock in object id order. An unanswered proposal sets aside
+nothing. Shop quotes show only the surplus. Barter checks the outgoing goods at offer
+and again for both sides at acceptance, so even an older offer cannot spend a new
+reserve. This rule changes no title or possession. It ends with the obligation.
+
+During world advance, an available resident with an accepted debt gives what they
+carry when the creditor is present in the same room. They do not travel to deliver.
+The earliest feasible delivery goes first. Ordinary carrying, ownership and amount
+rules still apply. If the next round step gives the same named thing to the same
+resident before the deadline, the ordinary `resident.gave` credits it instead.
+Each automatic `delivery.given` records one movement. Replay uses the
+movement to credit the recipient, including partial amounts.

@@ -1,5 +1,6 @@
 import type { CommonsPolicy, CommonsState } from "@clockgrove/domain";
 import type { VisitorMap } from "./map.js";
+import { type Rooms, roomsWithBuilt, routes } from "./routes.js";
 
 // Reprojecting for a companion or another anchor must start with the authored
 // exits and entry rules, never another person's permissions.
@@ -33,6 +34,51 @@ export function currentOption(commons: CommonsState, setting: Setting): string {
   return (
     commons.settings.find((entry) => entry.settingId === setting.id)?.optionId ?? setting.initial
   );
+}
+
+function reverseRooms(rooms: Rooms) {
+  const reverse = new Map(
+    [...rooms.keys()].map((id) => [id, { exits: [] as { name: string; to: string }[] }]),
+  );
+  for (const [from, room] of rooms) {
+    for (const exit of room.exits) reverse.get(exit.to)?.exits.push({ name: exit.name, to: from });
+  }
+  return reverse;
+}
+
+/** Compare both directions of passage on the permanent map, independent of invitations and hours. */
+export function cutsPassage(
+  policy: VisitorMap,
+  commons: CommonsState,
+  spaceId: string,
+  target: string,
+  positions: readonly string[],
+) {
+  const entry = policy.entrySpaceId;
+  if (entry === spaceId) return true;
+  const rooms = new Map(
+    roomsWithBuilt({ spaces: sources.get(policy.spaces) ?? policy.spaces }, commons),
+  );
+  const owners = new Map(commons.owners.map((owner) => [owner.spaceId, owner.personaIds]));
+  for (const owner of commons.owners)
+    if (owner.excluded?.includes(target)) rooms.delete(owner.spaceId);
+  const reverse = reverseRooms(rooms);
+  const holders = owners.get(spaceId)!;
+  const before = routes(rooms, entry, rooms.size);
+  const back = routes(reverse, entry, reverse.size);
+  rooms.delete(spaceId);
+  reverse.delete(spaceId);
+  const after = routes(rooms, entry, rooms.size);
+  const returns = routes(reverse, entry, reverse.size);
+  for (const id of rooms.keys()) {
+    const other = owners.get(id);
+    const shared =
+      other?.length === holders.length && holders.every((owner, i) => owner === other[i]);
+    if (!shared && before.has(id) && !after.has(id)) return true;
+    if ((!shared || positions.includes(id) || after.has(id)) && back.has(id) && !returns.has(id))
+      return true;
+  }
+  return false;
 }
 
 /**
@@ -74,7 +120,18 @@ export function commonsVisitorMap<P extends VisitorMap>(
       closed.set(setting.spaceId, setting.closedReason);
   }
   const source = sources.get(policy.spaces) ?? policy.spaces;
-  if (!closed.size && !state.rooms.length && !rules.lots.length && source === policy.spaces)
+  const excluded = new Set(
+    state.owners
+      .filter((owner) => owner.excluded?.includes(personaId))
+      .map((owner) => owner.spaceId),
+  );
+  if (
+    !excluded.size &&
+    !closed.size &&
+    !state.rooms.length &&
+    !rules.lots.length &&
+    source === policy.spaces
+  )
     return policy;
   const spaces = source.map((space) => {
     const room = state.rooms.find((entry) => entry.spaceId === space.id);
@@ -107,6 +164,8 @@ export function commonsVisitorMap<P extends VisitorMap>(
       const { denyEntry: _denied, ...bare } = next;
       next = { ...bare, exits: [{ name: "out", to: policy.entrySpaceId }] };
     }
+    if (excluded.has(space.id) && space.id !== anchor)
+      return { ...next, denyEntry: "You have been excluded from this place." };
     const reason = closed.get(space.id);
     return reason === undefined || way.has(space.id) ? next : { ...next, denyEntry: reason };
   });
@@ -126,6 +185,19 @@ export function commonsVisitorMap<P extends VisitorMap>(
             : space,
         )
       : spaces;
+  // An ejection through a child door cannot leave the player behind the new barrier.
+  if (anchor && excluded.has(anchor)) {
+    const rooms = new Map(roomsWithBuilt({ spaces: source }, state));
+    for (const id of excluded) rooms.delete(id);
+    const returns = routes(reverseRooms(rooms), policy.entrySpaceId, rooms.size);
+    const index = projected.findIndex((room) => room.id === anchor);
+    const current = projected[index];
+    if (current)
+      projected[index] = {
+        ...current,
+        exits: current.exits.filter((exit) => returns.has(exit.to)),
+      };
+  }
   sources.set(projected, source);
   return { ...policy, spaces: projected } as P;
 }

@@ -58,6 +58,8 @@ export type LivingAction =
   | { kind: "build"; exit: string; returnExit: string; name: string; description: string }
   | { kind: "describe"; spaceId: string; name: string; description: string }
   | { kind: "share"; spaceId: string; personaId: string }
+  | { kind: "exclude"; spaceId: string; personaId: string }
+  | { kind: "unexclude"; spaceId: string; personaId: string }
   | { kind: "access"; spaceId: string; entry: "open" | "invited"; admit?: ReadonlyArray<string> }
   | { kind: "make"; recipeId: string }
   | { kind: "name"; objectId: string; name: string; description: string }

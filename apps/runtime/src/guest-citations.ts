@@ -32,6 +32,19 @@ export function citationOf(id: string) {
 // Keep journal keys through internal turn rendering so media withdrawal can find its sources.
 export const turnReads = new WeakSet<Request>();
 
+// Like turnReads, only an in-process request can collect attribution. Principal
+// ids stay off the HTTP and tool surfaces, even when a guest retries a key.
+export interface WritingSources {
+  place?: string;
+  made?: Record<string, string>;
+}
+export interface PrivateRead {
+  writers?: WritingSources;
+  muted?: ReadonlySet<string>;
+}
+export const writingSources = new WeakMap<object, WritingSources>();
+export const privateReads = new WeakMap<Request, PrivateRead>();
+
 export function citeItems(items: Record<string, unknown>[]) {
   return items.map((item) =>
     Array.isArray(item.eventIds) ? { ...item, eventIds: item.eventIds.map(guestCitation) } : item,
