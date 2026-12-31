@@ -103,7 +103,7 @@ export interface LocalDatabaseFixture {
 }
 
 // A restarted Worker must be able to read the same conversation artifacts and resolve the same guest citations.
-const fixtureKeys = new WeakMap<LocalDatabaseFixture, { artifact: string; signing: string }>();
+const fixtureKeys = new WeakMap<LocalDatabaseFixture, { artifact: string; signing: string; storage?:string|undefined }>();
 
 export interface LocalWorldOptions {
   /** Only the launcher selects a save. Injected test databases stay caller-owned. */
@@ -700,7 +700,12 @@ export async function runLocalWorld(
             save?.artifact ?? resumed?.artifact ?? randomBytes(32).toString("base64url");
           const usageSecret = save?.webhook ?? randomBytes(32).toString("hex");
           const signing = save?.signing ?? resumed?.signing ?? randomBytes(32).toString("hex");
-          if (provided) fixtureKeys.set(provided.fixture, { artifact: artifactKey, signing });
+          // A resumed fixture needs its snapshot bytes as well as the SQL rows and key.
+          // Keep them in the caller's temporary tree for exactly that database lifetime.
+          const storage = resumed?.storage ?? (provided && options.guestDirectory
+            ? path.join(options.guestDirectory,"storage",randomBytes(16).toString("hex"))
+            : undefined);
+          if (provided) fixtureKeys.set(provided.fixture, { artifact: artifactKey, signing,storage });
           const keyring = JSON.stringify({
             version: 1,
             current: "local-kek-1",
@@ -725,7 +730,7 @@ export async function runLocalWorld(
               scriptPath: entry,
               compatibilityDate: COMPATIBILITY_DATE,
               compatibilityFlags: COMPATIBILITY_FLAGS,
-              resourcePersistencePath: path.join(save?.root ?? owner, "storage"),
+              resourcePersistencePath: storage ?? path.join(save?.root ?? owner, "storage"),
               cf: false,
               ...(options.outbound && { outboundService: options.outbound }),
               ...(options.onRuntimeLog === undefined

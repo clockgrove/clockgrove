@@ -182,12 +182,20 @@ it("lets whoever finds a photo or recording open it, in words always and as the 
     expect(away.perceived).toEqual(shown.perceived);
     expect(away.media.reason).toContain("can't be opened just now");
     await tool("go", { token: bo.token, exit: "north" });
-    for (const name of ["play", "provenance"]) {
-      const far = await tool(name, { token: bo.token, target: thingId });
-      if (name === "play") expect(far.outcome.code).toBe("unknown-target");
-      else expect(far).toMatchObject({ unknown: true });
-      expect(JSON.stringify(far)).not.toContain(DOOR);
-    }
+    const far = await tool("play", { token: bo.token, target: thingId });
+    expect(far.outcome.code).toBe("unknown-target");
+    expect(JSON.stringify(far)).not.toContain(DOOR);
+    // Outside reach, play_why returns the player's own notebook, never the live file.
+    const remembered = await tool("play_why", { token: bo.token, thing: thingId });
+    expect(remembered.entries).toContainEqual(
+      expect.objectContaining({ kind: "perceived", text: shown.perceived[0] }),
+    );
+    expect(remembered).not.toHaveProperty("media");
+    expect(last.carried).toBeUndefined();
+    const stranger = await tool("play_join", {});
+    await tool("go", { token: stranger.token, exit: "north" });
+    const unknown = await tool("play_why", { token: stranger.token, thing: thingId });
+    expect(JSON.stringify(unknown)).not.toContain(DOOR);
 
     // Deleted, the play opens nothing more, for anyone.
     await tool("play_media_delete", { token: ada.token, thingId });
