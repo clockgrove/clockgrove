@@ -287,13 +287,14 @@ export function applyVisitorAmountFact(state: WorldState, fact: VisitorAmountFac
   const changed = fact.changes.reduce((at, change) => changeAmounts(at, change), state);
   const next = passes.reduce(applyOwnershipPass, changed);
   const [first] = fact.changes;
-  if (next.deliveries && !tradeId && first?.type === "amount.joined") {
+  if (next.deliveries && fact.giverKind && !tradeId && first?.type === "amount.joined") {
     const { toObjectId, kind, quantity } = first.payload;
     return createWorldState(
       settleDelivery(next, {
-        from: fact.resident
-          ? characterHolder(fact.personaId as ObjectId)
-          : personaHolder(fact.personaId as WorldPersonaId),
+        from:
+          fact.giverKind === "character"
+            ? characterHolder(fact.personaId as ObjectId)
+            : personaHolder(fact.personaId as WorldPersonaId),
         to: { storeId: toObjectId },
         amount: { kind, quantity },
       }),

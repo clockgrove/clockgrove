@@ -1,8 +1,12 @@
 import type { ObjectId, SpaceId, WorldPersonaId } from "@clockgrove/contracts";
 import {
   type AmountRecipe,
+  characterHolder,
   isBuiltInKind,
+  ownerOf,
+  owns,
   passTo,
+  personaHolder,
   type WorldBehaviorPolicy,
   type WorldEntity,
 } from "@clockgrove/domain";
@@ -179,10 +183,16 @@ export function decideVisitorAmount(
         toObjectId: action.withObjectId,
       });
       if (!joined.ok) return ruled(joined);
+      const actor = visitor.resident
+        ? characterHolder(personaId as string as ObjectId)
+        : personaHolder(personaId);
+      const owner = ownerOf(state, world.ownership, action.objectId)?.owner;
+      const gives =
+        holding.has(action.objectId) || (owner && owns(state, world.ownership, owner, actor));
       return carried(
         amountDecision(current, {
           personaId,
-          ...(visitor.resident && { resident: true as const }),
+          ...(gives && { giverKind: actor.kind }),
           changes: [joined.change],
         }),
       );

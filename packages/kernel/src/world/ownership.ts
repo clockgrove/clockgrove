@@ -118,10 +118,7 @@ type Sender = Partial<Pick<WorldKernelInput, "attribution" | "asMember">>;
  * null when they have none: someone nothing here belongs to. Any other acts for the character it names,
  * else for its persona; the world's own authority and its processes act for neither, and are not asked.
  */
-export function actorOf(
-  state: WorldState,
-  { attribution, asMember }: Sender,
-): Holder | null | undefined {
+function actorOf(state: WorldState, { attribution, asMember }: Sender): Holder | null | undefined {
   const { effectiveActorId, personaId } = attribution ?? {};
   if (asMember === true && personaId === undefined) return null;
   if (
@@ -131,6 +128,27 @@ export function actorOf(
   )
     return theCharacter(effectiveActorId);
   return personaId === undefined ? undefined : { kind: "persona", personaId };
+}
+
+/** Permission to move goods back to their owner does not make the mover their giver. */
+export function handoverSource(
+  state: WorldState,
+  input: WorldKernelInput,
+  type: string,
+  payload: ContainmentPayload,
+): Holder | undefined {
+  if (!state.deliveries || !INTO[type]) return;
+  const who = actorOf(state, input);
+  const field = HARMS[type]?.[0];
+  if (!who || !field) return;
+  const id = (payload as Record<string, unknown>)[field];
+  if (typeof id !== "string") return;
+  const { ownership } = input.pack.pack.policy;
+  const owner = ownerOf(state, ownership, id)?.owner;
+  if (owner && owns(state, ownership, owner, who, input.attribution)) return who;
+  if (who.kind === "character") return hasOnIt(state, who.objectId, id) ? who : undefined;
+  const held = state.entities.find((e) => e.objectId === id)?.heldBy;
+  return held?.kind === "persona" && held.personaId === who.personaId ? who : undefined;
 }
 
 /** One thing a command takes, uses up or does away with: whose act that is, and what it goes into. */

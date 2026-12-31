@@ -362,7 +362,7 @@ export function clashOf(payload: unknown) {
  */
 export interface VisitorAmountFact {
   readonly action: "amounts";
-  readonly resident?: true;
+  readonly giverKind?: "character" | "persona";
   readonly personaId: string;
   readonly changes: readonly AmountChange[];
   readonly clash?: z.infer<typeof result>;
@@ -374,7 +374,7 @@ export interface VisitorAmountFact {
 const factSchema = z
   .strictObject({
     action: z.literal("amounts"),
-    resident: z.literal(true).optional(),
+    giverKind: z.enum(["character", "persona"]).optional(),
     personaId: name,
     changes: z.array(amountChangeSchema).max(2),
     clash: result.optional(),

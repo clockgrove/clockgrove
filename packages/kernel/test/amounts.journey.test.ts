@@ -155,12 +155,26 @@ const story = (events: readonly WorldSemanticEvent[]) =>
     .map(({ type, payload }) => [type, payload]);
 
 it("credits only the acting debtor for units placed in the agreed store and replays the balance", async () => {
-  let world = await amountsWorld([
-    ["woodpile", "log", 20],
-    ["stack", "log", 4],
-  ]);
   const debtor = { kind: "character", objectId: "maker" } as Holder;
   const creditor = { kind: "persona", personaId: "buyer" } as Holder;
+  let world = await amountsWorld(
+    [
+      ["woodpile", "log", 20],
+      ["reserve", "log", 5],
+      ["loose", "log", 5],
+      ["stack", "log", 4],
+    ],
+    ({ pack }) => {
+      pack.policy.ownership = {
+        schemaVersion: 1,
+        belongings: [
+          { objectId: "woodpile", owner: debtor },
+          { objectId: "reserve", owner: creditor },
+          { objectId: "stack", owner: creditor },
+        ],
+      };
+    },
+  );
   const at = world.state.simulationTime;
   const offered = offerDelivery(
     [],
@@ -179,6 +193,17 @@ it("credits only the acting debtor for units placed in the agreed store and repl
   const start = createWorldState({ ...world.state, deliveries });
   world = { ...world, state: start };
   const transfer = { fromObjectId: "woodpile", toObjectId: "stack", kind: "log", quantity: 2 };
+  for (const fromObjectId of ["reserve", "loose"]) {
+    const moved = applyCommand(
+      world,
+      command(world, "resource.transfer", { ...transfer, fromObjectId, quantity: 5 }, "maker"),
+    );
+    expect(moved.world.state.entities.find((e) => e.objectId === "stack")?.resource?.quantity).toBe(
+      9,
+    );
+    expect(moved.world.state.deliveries).toEqual(deliveries);
+    expect(moved.events.reduce(reduceWorldEvent, start)).toEqual(moved.world.state);
+  }
   const other = applyCommand(world, command(world, "resource.transfer", transfer));
   expect(other.world.state.deliveries).toEqual(deliveries);
   const partial = applyCommand(world, command(world, "resource.transfer", transfer, "maker"));

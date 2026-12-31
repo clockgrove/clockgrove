@@ -1334,6 +1334,14 @@ it("feeds, gives and asks for what comes in amounts by whole units, and a no div
   const owing = createWorldState({ ...stocked, deliveries });
   expect((await some("stone-kind", owing)).state.deliveries).toEqual(deliveries);
   expect((await some("glass-kind", owing)).state.deliveries).toMatchObject([{ remaining: 2 }]);
+  const looseStock = await act(
+    "visitor.commons",
+    { action: { kind: "amount-join", objectId: "glass", withObjectId: "ham" } },
+    createWorldState({ ...fed.state, deliveries }),
+    ["ham"],
+  );
+  expect(looseStock.refusal).toBeUndefined();
+  expect(looseStock.state.deliveries).toEqual(deliveries);
   const topped = await act(
     "visitor.commons",
     { action: { kind: "amount-join", objectId: "glass", withObjectId: "ham" } },

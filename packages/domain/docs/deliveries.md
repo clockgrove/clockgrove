@@ -30,6 +30,7 @@ someone, selling or trading a thing gives no credit. A whole object counts by id
 or by the units it carries. Giving a split part leaves the original object where it was.
 
 Putting a thing in the agreed container counts, as does pouring units into the agreed
-store by joining amounts. Only the units that fit count. Direct containment and resource
+store by joining amounts. Only the units that fit count. The giver must hold or own the
+source before the move. Rearranging loose or creditor-owned stock earns no credit. Direct containment and resource
 commands record the acting holder as `handedBy` on the event so replay can distinguish
 the giver from an operator or a scheduled flow. These facts contain no agreement ids.
