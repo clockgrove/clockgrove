@@ -1,6 +1,6 @@
 {
   "order": 35,
-  "description": "; or post your own loose stock and money till at a unit price (when stallFee is unpaid include its amount as fee and a held purseId. When paid, repost freely or pass renewFee and purseId to extend a timed payment), withdraw your stall, or buy one unit from a stall listed in the look at its posted price with a held purse and matching receiving pile; or use a held purse and the unitPrice shown here. To buy one from quotes, pass stockId, stockTag and a held matching pile as goodsId. For a service in shopOffers, hold a purse and perform the named act to earn the wage. For other shopOffers pass offerId and, except for rent, a held goodsId to sell one unit or deliver one piece of work",
+  "description": "; or post your own loose stock and money till at a unit price (for goods with a purchase limit, pass limit to set a lower cap per buyer at your stall. When stallFee is unpaid include its amount as fee and a held purseId. When paid, repost freely or pass renewFee and purseId to extend a timed payment), withdraw your stall, or buy one unit from a stall listed in the look at its posted price with a held purse and matching receiving pile; or use a held purse and the unitPrice shown here. To buy one from quotes, pass stockId, stockTag and a held matching pile as goodsId. For a service in shopOffers, hold a purse and perform the named act to earn the wage. For other shopOffers pass offerId and, except for rent, a held goodsId to sell one unit or deliver one piece of work",
   "acts": [
     {
       "type": "object",
@@ -30,6 +30,10 @@
           "minimum": 1
         },
         "renewFee": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "limit": {
           "type": "integer",
           "minimum": 1
         }

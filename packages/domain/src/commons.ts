@@ -10,6 +10,7 @@ import {
   tendedClaims,
   withClaims,
 } from "./claims.js";
+import { allowanceFor, recordLimitUse } from "./limits.js";
 import type { WorldState } from "./world.js";
 
 /** The acts a pack may count as tending a claimed space or a built room, by any of its owners. */
@@ -56,6 +57,7 @@ export interface CommonsPolicy {
     readonly id: string;
     readonly name: string;
     readonly description: string;
+    readonly limit?: { readonly units: number; readonly durationMs: number };
     readonly inputs: readonly {
       readonly material: string;
       readonly quantity: number;
@@ -94,6 +96,20 @@ export interface CommonsPolicy {
   readonly cooldownMs?: number;
   /** What becomes of a built room when its claim ends, and when an untended claim lapses. */
   readonly claims?: ClaimRule<CommonsStanding, CommonsTending>;
+}
+
+export function recipeAllowance(
+  recipe: CommonsPolicy["recipes"][number],
+  state: WorldState,
+  personaId: string,
+) {
+  if (!recipe.limit) return;
+  const { remaining, renewsAt } = allowanceFor(
+    state,
+    { personaId },
+    { rule: recipe.limit, scope: `recipe:${recipe.id}` },
+  );
+  return { remaining, renewsAt };
 }
 
 /** Public readings in pack order, including choices that have never been put to a vote. */
@@ -239,6 +255,7 @@ type CommonsAct =
       personaId: string;
       objectId: string;
       recipeId: string;
+      renewsAt?: string;
       spaceId: string;
       name: string;
       description: string;
@@ -846,6 +863,13 @@ export function spaceOccupied(state: WorldState, spaceId: string): boolean {
  * opens, tends or ends. A new room is a claim of its own, and building tends the space built from.
  */
 export function applyWorldCommonsFact<S extends WorldState>(state: S, fact: CommonsFact): S {
+  if (fact.action === "make" && fact.renewsAt !== undefined)
+    state = recordLimitUse(
+      state,
+      { personaId: fact.personaId },
+      { scope: `recipe:${fact.recipeId}`, renewsAt: fact.renewsAt },
+      1,
+    );
   const commons = applyCommonsFact(state.commons, fact);
   const next = { ...state, commons };
   if (fact.action === "release")

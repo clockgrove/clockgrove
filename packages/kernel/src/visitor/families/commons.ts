@@ -14,6 +14,7 @@ import {
   type GamesState,
   isCharacter,
   onGameSide,
+  recipeAllowance,
   residentPersona,
   sideHolding,
   type VisitorBody,
@@ -61,6 +62,7 @@ export type CommonsAction =
 export interface CommonsActor {
   readonly entities?: WorldState["entities"];
   readonly residentId?: string;
+  readonly world?: WorldState;
   readonly now?: bigint;
   readonly visitors?: readonly Participant[];
   readonly games?: GamesState;
@@ -89,6 +91,7 @@ export type CommonsRefusalCode =
   | "admit-full"
   | "same-exit"
   | "unknown-recipe"
+  | "recipe-limit"
   | "short-materials"
   | "unknown-object"
   | "not-maker"
@@ -397,6 +400,14 @@ function decide(
     case "make": {
       const recipe = rules.recipes.find((entry) => entry.id === action.recipeId);
       if (!recipe) return refuse("unknown-recipe", "There is no such recipe.");
+      if (recipe.limit && !actor.world)
+        return refuse("recipe-limit", "The recipe needs the world clock.");
+      const allowance = actor.world && recipeAllowance(recipe, actor.world, personaId);
+      if (allowance?.remaining === 0)
+        return refuse(
+          "recipe-limit",
+          `You have made your share of ${recipe.name}. It renews at simulation time ${allowance.renewsAt} ms.`,
+        );
       for (const input of recipe.inputs) {
         const material = rules.materials.find((entry) => entry.id === input.material);
         const used = commons.consumed.find((entry) => entry.material === input.material);
@@ -411,6 +422,7 @@ function decide(
         personaId,
         objectId: `made-${commons.made + 1}`,
         recipeId: recipe.id,
+        ...(allowance && { renewsAt: allowance.renewsAt }),
         spaceId: actor.spaceId,
         name: recipe.name,
         description: recipe.description,

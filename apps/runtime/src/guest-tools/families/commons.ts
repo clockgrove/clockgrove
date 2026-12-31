@@ -6,6 +6,12 @@ declare module "../family.js" {
     commons: true;
   }
   interface GuestLook {
+    readonly recipeLimits?: readonly {
+      recipeId: unknown;
+      name: unknown;
+      remaining: unknown;
+      renewsAt: unknown;
+    }[];
     readonly made?: readonly {
       readonly id: unknown;
       readonly name: unknown;
@@ -43,6 +49,18 @@ export const commonsGuestFamily: GuestFamily<"commons"> = {
         value: ({ made }) =>
           Array.isArray(made)
             ? list(made).map(({ id, name, description }) => ({ id, name, description }))
+            : undefined,
+      },
+      recipeLimits: {
+        order: 41,
+        value: ({ recipeLimits }) =>
+          Array.isArray(recipeLimits)
+            ? list(recipeLimits).map(({ recipeId, name, remaining, renewsAt }) => ({
+                recipeId,
+                name,
+                remaining,
+                renewsAt,
+              }))
             : undefined,
       },
       claims: {

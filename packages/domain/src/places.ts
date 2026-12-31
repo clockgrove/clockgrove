@@ -1,6 +1,13 @@
 // package-export: *
 
-import type { EventId, ObjectId, SimTimeMs, SpaceId, SpatialFrameId } from "@clockgrove/contracts";
+import type {
+  EventId,
+  ObjectId,
+  SimTimeMs,
+  SpaceId,
+  SpatialFrameId,
+  WorldPersonaId,
+} from "@clockgrove/contracts";
 import { DomainValidationError } from "./actor-process.js";
 import type { AuthoredAssetBinding } from "./changesets/entity.js";
 import { isCharacterText, withoutExchangesOf } from "./characters.js";
@@ -287,6 +294,7 @@ export function splitIntoPlaces(
     state.exchanges ||
     state.orders ||
     state.deliveries ||
+    state.limitUsage ||
     state.stalls ||
     state.saleStories ||
     state.quoteRevisions ||
@@ -438,6 +446,7 @@ const byMass = ([left]: Mass, [right]: Mass): number => compare(left, right);
 
 /** Things on the way, with every record of theirs that their place kept, as they left it. */
 export interface PlaceCargo {
+  readonly limitUsage?: WorldState["limitUsage"];
   readonly saleStories?: WorldState["saleStories"];
   readonly residentRounds?: WorldState["residentRounds"];
   /** A refused round crossing resumes at the exit it tried. */
@@ -642,7 +651,15 @@ export function cargoOf(
   const { ecology, elements, wellbeing, lifecycle, surfaces, assetBindings } = state;
   const theirs = <T extends { readonly objectId: string }>(items: readonly T[] | undefined) =>
     items?.filter(({ objectId }) => moving.has(objectId)) ?? [];
+  const visitors = new Set([
+    player?.personaId,
+    ...(companions ?? []).map((row) => row.body.personaId),
+  ] as (string | undefined)[]);
   const records = {
+    limitUsage:
+      state.limitUsage?.filter(({ person }) =>
+        "actorId" in person ? moving.has(person.actorId) : visitors.has(person.personaId),
+      ) ?? [],
     keptPromises: state.keptPromises?.filter((id) => moving.has(id)) ?? [],
     lifts: theirs(openLifts(state).filter(({ up }) => up)),
     wellbeing: theirs(wellbeing?.entries),
@@ -763,6 +780,13 @@ function broughtBy(cargo: PlaceCargo, as: VisitorIdentity): PlaceCargo {
       : one;
   return {
     ...cargo,
+    ...(cargo.limitUsage && {
+      limitUsage: cargo.limitUsage.map((row) => {
+        if ("actorId" in row.person) return row;
+        const personaId = names.get(row.person.personaId as WorldPersonaId);
+        return personaId ? { ...row, person: { personaId } } : row;
+      }),
+    }),
     visitor: { ...visitor, ...as },
     ...(cargo.companions && {
       companions: cargo.companions.map((one) => ({ ...one, body: { ...one.body, ...one.as } })),
@@ -869,6 +893,7 @@ function withCargo(
   };
   return {
     ...state,
+    ...(cargo.limitUsage && { limitUsage: [...(state.limitUsage ?? []), ...cargo.limitUsage] }),
     ...(cargo.saleStories && { saleStories: [...(state.saleStories ?? []), ...cargo.saleStories] }),
     ...(cargo.residentRounds && {
       residentRounds: joined(
@@ -993,10 +1018,18 @@ function withoutCargo(state: WorldState, cargo: PlaceCargo): WorldState {
     }
   }
   const { ecology, elements, wellbeing, lifecycle, surfaces, assetBindings } = state;
-  const { saleStories, ...remaining } = withPromisesOf(state, (id) => !gone.has(id));
+  const { limitUsage, saleStories, ...remaining } = withPromisesOf(state, (id) => !gone.has(id));
+  const leaving = new Set<string | undefined>([
+    cargo.visitor?.personaId,
+    ...(cargo.companions ?? []).map((row) => row.body.personaId),
+  ]);
+  const usage = limitUsage?.filter(({ person }) =>
+    "actorId" in person ? !gone.has(person.actorId) : !leaving.has(person.personaId),
+  );
   const stories = saleStories?.filter((row) => !gone.has(row.actorId));
   let next: WorldState = {
     ...remaining,
+    ...(usage?.length && { limitUsage: usage }),
     ...(stories?.length && { saleStories: stories }),
     entities: withEntities(state.entities, changed),
     ...(ecology && {

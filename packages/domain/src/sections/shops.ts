@@ -8,6 +8,7 @@ import type { ContainmentEventData } from "../events/containment-events.js";
 import { declare } from "../events/declaration.js";
 import { note, refusedBy, together } from "../faults.js";
 import { livesKept } from "../lifecycle/lifecycle.js";
+import { chargeSchema, recordLimitUse, usageSchema } from "../limits.js";
 import { isOwnershipPass, type OwnershipPass } from "../ownership.js";
 import type { WorldSection } from "../section.js";
 
@@ -50,12 +51,17 @@ const pricing = z
     dissent: z.strictObject({ actorId: id, reason: id }).readonly().optional(),
   })
   .readonly();
+const limit = { units: positive, durationMs: positive };
 const listing = z
   .strictObject({
     actorId: id,
     stockId: id,
     unitPrice: positive,
     bySetting,
+    limit: z
+      .strictObject({ ...limit, group: id.optional() })
+      .readonly()
+      .optional(),
     pricing: pricing.optional(),
     tillId: id.optional(),
   })
@@ -100,6 +106,7 @@ const stall = z
       .string()
       .regex(/^[1-9][0-9]*$/)
       .optional(),
+    limit: positive.optional(),
     personaId: id,
     spaceId: id,
     stockId: id,
@@ -130,6 +137,7 @@ const payment = {
 };
 const receipt = z.custom<OwnershipPass>(isOwnershipPass).optional();
 const exchange = {
+  charge: chargeSchema.optional(),
   receipt,
   ...payment,
   goodsId: id,
@@ -166,6 +174,7 @@ const stallFact = z.discriminatedUnion("action", [
     action: z.literal("stall-buy"),
     receipt,
     stall,
+    charge: chargeSchema.optional(),
     buyerId: id,
     purseId: id,
     receiveId: id,
@@ -256,7 +265,13 @@ const playerOffer = z
       when: boundedWork,
     }),
     z.strictObject({ ...paymentTerms, purpose: z.literal("rent") }),
-    z.strictObject({ ...paymentTerms, purpose: z.enum(["purchase", "wages"]), receiveId: id }),
+    z.strictObject({
+      ...paymentTerms,
+      purpose: z.literal("purchase"),
+      receiveId: id,
+      limit: z.strictObject(limit).readonly().optional(),
+    }),
+    z.strictObject({ ...paymentTerms, purpose: z.literal("wages"), receiveId: id }),
   ])
   .readonly();
 
@@ -265,6 +280,12 @@ const shops = z
     schemaVersion: z.literal(1),
     money: resourceKindSchema,
     listings: z.array(listing).max(MAX_STALLS).readonly(),
+    stallLimits: z
+      .array(z.strictObject({ kind: resourceKindSchema, ...limit }).readonly())
+      .max(MAX_STALLS)
+      .refine((rows) => new Set(rows.map((r) => r.kind)).size === rows.length)
+      .readonly()
+      .optional(),
     stallFees: z.array(stallFee).max(MAX_STALLS).readonly().optional(),
     playerOffers: z.array(playerOffer).max(MAX_STALLS).readonly().optional(),
   })
@@ -282,6 +303,7 @@ type Payment = Readonly<{
       | {
           purpose: "sale";
           goods: Transfer;
+          charge?: z.infer<typeof chargeSchema>;
           unitPrice: number;
           stallOwnerId?: string;
           witnesses?: readonly ObjectId[];
@@ -293,11 +315,16 @@ type Payment = Readonly<{
 
 declare module "../section.js" {
   interface WorldSections {
-    shops: { state: "stalls" | "saleStories" | "quoteRevisions"; policy: "shops"; events: Payment };
+    shops: {
+      state: "limitUsage" | "stalls" | "saleStories" | "quoteRevisions";
+      policy: "shops";
+      events: Payment;
+    };
   }
 }
 declare module "../world.js" {
   interface WorldState {
+    readonly limitUsage?: z.infer<typeof usageSchema>;
     readonly quoteRevisions?: z.infer<typeof revisions>;
     readonly saleStories?: readonly z.infer<typeof sale>[];
     readonly stalls?: readonly z.infer<typeof stall>[];
@@ -311,6 +338,14 @@ declare module "../world.js" {
 export const shopsSection: WorldSection<"shops"> = {
   id: "shops",
   state: {
+    limitUsage: {
+      order: 93,
+      ends: true,
+      check({ limitUsage }) {
+        if (limitUsage !== undefined && !usageSchema.safeParse(limitUsage).success)
+          throw new DomainValidationError("state.limitUsage", "invalid usage");
+      },
+    },
     quoteRevisions: {
       order: 92,
       check({ quoteRevisions, revision }) {
@@ -363,6 +398,8 @@ export const shopsSection: WorldSection<"shops"> = {
     const paid = changeAmounts(advanced, { type: "resource.transferred", payload: p.money });
     if (p.purpose !== "sale") return paid;
     let settled = changeAmounts(paid, { type: "resource.transferred", payload: p.goods });
+    if (p.charge)
+      settled = recordLimitUse(settled, { actorId: p.actorId }, p.charge, p.goods.quantity);
     if (p.stallOwnerId !== undefined) {
       const stall = paid.stalls?.find((row) => row.stockId === p.goods.fromObjectId);
       if (
@@ -448,10 +485,18 @@ export const shopsSection: WorldSection<"shops"> = {
               bad(`.playerOffers.${index}.when`, "expected one wage per resident and condition");
             services.add(job);
           }
+          const groups = new Map<string, { units: number; durationMs: number }>();
           const stock = new Set<string>();
           const sellers = new Set(listings.map((entry) => entry.actorId));
           for (const [index, entry] of listings.entries()) {
             if (refused("listings", index)) continue;
+            if (entry.limit?.group) {
+              const { group, units, durationMs } = entry.limit;
+              const prior = groups.get(group);
+              if (prior && (prior.units !== units || prior.durationMs !== durationMs))
+                bad(`.listings.${index}.limit`, "shared limits must agree");
+              groups.set(group, entry.limit);
+            }
             if (stock.has(entry.stockId) || sellers.has(entry.stockId))
               bad(`.listings.${index}.stockId`, "expected distinct stock separate from sellers");
             if (
