@@ -54,9 +54,17 @@ async function clusterParent() {
 export default async function setup() {
   if (process.env[sharedServerVariable]) return;
   // Copies come and go by the hundred and none outlives the run, so nothing is flushed to disk.
+  // A backend compiling a query ignores its termination until it is done. A world that ends then
+  // waits for it, and `DROP DATABASE … WITH (FORCE)` gives up after 5 s: nothing is compiled.
   const cluster = await startPostgresCluster({
     maxConnections: 500,
-    settings: ["fsync=off", "synchronous_commit=off", "full_page_writes=off", "max_wal_size=256MB"],
+    settings: [
+      "fsync=off",
+      "synchronous_commit=off",
+      "full_page_writes=off",
+      "max_wal_size=256MB",
+      "jit=off",
+    ],
     parent: await clusterParent(),
   });
   try {
