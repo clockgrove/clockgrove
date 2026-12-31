@@ -247,7 +247,13 @@ type Payment = Readonly<{
       payeeId: ObjectId;
       money: Transfer;
     } & (
-      | { purpose: "sale"; goods: Transfer; unitPrice: number; witnesses?: readonly ObjectId[] }
+      | {
+          purpose: "sale";
+          goods: Transfer;
+          unitPrice: number;
+          stallOwnerId?: string;
+          witnesses?: readonly ObjectId[];
+        }
       | { purpose: "wages" | "rent" }
     )
   >;
@@ -324,7 +330,31 @@ export const shopsSection: WorldSection<"shops"> = {
       throw new DomainValidationError("event.payload", "invalid payment");
     const paid = changeAmounts(advanced, { type: "resource.transferred", payload: p.money });
     if (p.purpose !== "sale") return paid;
-    const participants = [p.actorId, p.payeeId, ...(p.witnesses ?? [])];
+    let settled = changeAmounts(paid, { type: "resource.transferred", payload: p.goods });
+    if (p.stallOwnerId !== undefined) {
+      const stall = paid.stalls?.find((row) => row.stockId === p.goods.fromObjectId);
+      if (
+        !stall ||
+        stall.personaId !== p.stallOwnerId ||
+        p.payeeId !== stall.personaId ||
+        stall.tillId !== p.money.toObjectId ||
+        stall.unitPrice !== p.unitPrice ||
+        stall.money !== p.money.kind ||
+        stall.kind !== p.goods.kind ||
+        p.goods.quantity !== 1
+      )
+        throw new DomainValidationError("event.payload", "no matching stall");
+      if (!settled.entities.find((row) => row.objectId === stall.stockId)?.resource?.quantity) {
+        const { stalls, ...rest } = settled;
+        const remaining = stalls?.filter((row) => row.stockId !== stall.stockId);
+        settled = remaining?.length ? { ...rest, stalls: remaining } : rest;
+      }
+    }
+    const participants = [
+      p.actorId,
+      ...(p.stallOwnerId ? [] : [p.payeeId]),
+      ...(p.witnesses ?? []),
+    ];
     const audience = new Set<string>(participants);
     if (audience.size !== participants.length)
       throw new DomainValidationError("event.payload.witnesses", "duplicate sale observer");
@@ -339,7 +369,7 @@ export const shopsSection: WorldSection<"shops"> = {
       }),
     );
     return {
-      ...changeAmounts(paid, { type: "resource.transferred", payload: p.goods }),
+      ...settled,
       saleStories: [
         ...(paid.saleStories ?? []).filter((row) => !audience.has(row.actorId)),
         ...stories,

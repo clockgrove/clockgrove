@@ -13,6 +13,7 @@ import {
   createWorldState,
   describeOwnershipRefusal,
   describeTendingRefusal,
+  hasBuyingWork,
   type LearnedCognition,
   observerCandidates,
   packOfPlace,
@@ -442,7 +443,8 @@ export function runKernel(
         ground: placementPolicy,
       }),
       ...orderFacts(state, locked, placementPolicy),
-      ...(command.type === "shop.pay" && perception && { salePerception: perception.policy }),
+      ...((command.type === "shop.pay" || hasBuyingWork(behavior.policy)) &&
+        perception && { salePerception: perception.policy }),
       ...(searchMap && {
         search: {
           map: searchMap,

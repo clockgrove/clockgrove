@@ -19,6 +19,7 @@ import {
   exchangesBrokenOff,
   expectedCrossings,
   findEntity,
+  hasBuyingWork,
   helpingResidents,
   isBeliefAct,
   isCharacter,
@@ -195,6 +196,14 @@ export function runWorld(
   const startRevision = startState.revision;
   const pack = input.pack.pack;
   const policy = pack.policy;
+  const salePerception = input.salePerception ?? input.search?.perception;
+  const shopView =
+    (input.search || salePerception) && hasBuyingWork(policy)
+      ? {
+          ...(input.search && { map: input.search.map }),
+          ...(salePerception && { perception: salePerception }),
+        }
+      : undefined;
   const attribution = decodeAttributionEnvelope(input.attribution);
   const payload = spec.payload;
   /**
@@ -1487,7 +1496,7 @@ export function runWorld(
     };
     const map = input.search?.map;
     const people =
-      command.type === "trade.accept" && map
+      (command.type === "trade.accept" || command.type === "shop.pay") && map
         ? {
             policy: { ...map, ...withAmounts(map, policy.amounts, state) },
             possessions: visitorsOf(state).held(),
@@ -2797,7 +2806,8 @@ export function runWorld(
         }
         continue;
       }
-      const resident = workResident(policy, dueActor.objectId) !== undefined;
+      const worker = workResident(policy, dueActor.objectId);
+      const resident = worker !== undefined;
       needRoom(dueActor.spaceId, !resident);
       const view = waterViewAt(viewAt(dueActor.objectId, item.dueAt), item.dueAt);
       const viewActor = objectsOf(view, dueActor.objectId) as WorldEntity;
@@ -2836,6 +2846,7 @@ export function runWorld(
           answer,
           input.exploreOutcome,
           input.keepsSpot?.(viewActor),
+          shopView,
         );
         selection = trial;
         routineRandom = trial.randomState;
@@ -2955,6 +2966,7 @@ export function runWorld(
           answer,
           input.exploreOutcome,
           input.keepsSpot?.(currentActor),
+          shopView,
         );
         selection = scoring;
         routineRandom = scoring.randomState;
@@ -3024,6 +3036,7 @@ export function runWorld(
             ? { utilityAnswer: selection.live.record.choice }
             : {}),
           ...(input.learnedCognition ? { learnedCognition: input.learnedCognition } : {}),
+          ...(shopView && worker && hasBuyingWork(policy, worker) && { shopView }),
           ...(input.keepsSpot?.(actor) && { keepsSpot: true as const }),
         });
       }

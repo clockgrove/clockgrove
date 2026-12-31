@@ -3,6 +3,8 @@ import {
   type ContainmentPayload,
   changeAmounts,
   characterHolder,
+  ownerOf,
+  sameOwner,
   type WorldBehaviorPolicy,
   type WorldEvent,
   type WorldState,
@@ -10,11 +12,13 @@ import {
 } from "@clockgrove/domain";
 import { thingsScope } from "../scopes.js";
 import { sensesOf, visitorsOf } from "../visitor/bodies.js";
+import type { InstalledMap } from "../visitor/possessions.js";
 import { handlingAudience } from "../visitor/witnesses.js";
 import type { WorldActs } from "./acts.js";
 import { passAmountPath } from "./amount-rules.js";
 import { carries } from "./held-trades.js";
 import { shopPrice } from "./prices.js";
+import { standingStall } from "./stalls.js";
 import { active, availableForExchange, heldBy, samePose } from "./things.js";
 import { transferAvailablePath, transferBatchPath } from "./transfers.js";
 
@@ -33,7 +37,22 @@ function payment(
   const payer = find(p.actorId);
   const payee = find(p.payeeId);
   if (!payer || !active(payer) || payer.movement?.status === "active") return "payload.actorId";
-  if (
+  const stall =
+    p.purpose === "sale" ? state.stalls?.find((row) => row.stockId === p.stockId) : undefined;
+  if (stall) {
+    if (
+      p.purpose !== "sale" ||
+      p.quantity !== 1 ||
+      stall.personaId !== p.payeeId ||
+      p.actorId === p.payeeId ||
+      stall.tillId !== p.tillId ||
+      stall.unitPrice !== p.unitPrice ||
+      stall.money !== shops.money ||
+      stall.spaceId !== payer.spaceId ||
+      !standingStall(state, policy.ownership, stall)
+    )
+      return "payload.stockId";
+  } else if (
     !payee ||
     payee === payer ||
     !active(payee) ||
@@ -51,7 +70,7 @@ function payment(
     quantity: number,
     from: ObjectId,
     to: ObjectId,
-    placed = false,
+    placedId?: string,
   ): Paid["money"] | undefined {
     const move = { schemaVersion: 1 as const, fromObjectId, toObjectId, kind, quantity };
     if (!Number.isSafeInteger(quantity)) return undefined;
@@ -68,6 +87,7 @@ function payment(
         state.ecology?.plants.some((row) => row.objectId === id)
       )
         return undefined;
+      if (stall && owner === stall.personaId) continue;
       const who = { kind: "character" as const, objectId: owner };
       if (withheldFrom(state, policy.ownership, id, who)) return undefined;
       if (pile.heldBy) {
@@ -75,8 +95,7 @@ function payment(
       } else if (
         !heldBy(state, id, owner) &&
         !(
-          placed &&
-          id === fromObjectId &&
+          id === placedId &&
           !pile.containment?.containerId &&
           pile.spaceId === payee?.spaceId &&
           pile.locationId === payee?.locationId &&
@@ -104,19 +123,72 @@ function payment(
     };
   }
   const actorId = payer.objectId,
-    payeeId = payee.objectId;
+    payeeId = p.payeeId as ObjectId;
+  const listing =
+    p.purpose === "sale" && !stall
+      ? shops.listings.find((row) => row.stockId === p.stockId)
+      : undefined;
+  const placedTill =
+    listing &&
+    (listing.tillId === p.tillId ||
+      sameOwner(
+        ownerOf(state, policy.ownership, p.tillId)?.owner ?? null,
+        characterHolder(payeeId),
+      ))
+      ? p.tillId
+      : undefined;
   const total = p.purpose === "sale" ? p.quantity * p.unitPrice : p.quantity;
-  const money = leg(p.purseId, p.tillId, shops.money, total, actorId, payeeId);
+  const money = leg(p.purseId, p.tillId, shops.money, total, actorId, payeeId, placedTill);
   if (!money) return "payload.purseId";
   const paid = { actorId, payeeId, money };
   if (p.purpose !== "sale") return { ...paid, purpose: p.purpose };
-  const quote = shopPrice(policy, state, p.stockId);
-  if (!quote || quote.actorId !== payeeId || quote.unitPrice !== p.unitPrice)
-    return "payload.unitPrice";
+  if (!stall) {
+    const quote = shopPrice(policy, state, p.stockId);
+    if (!quote || quote.actorId !== payeeId || quote.unitPrice !== p.unitPrice)
+      return "payload.unitPrice";
+  }
   const kind = find(p.stockId)?.resource?.kind;
   if (!kind || kind === shops.money) return "payload.stockId";
-  const goods = leg(p.stockId, p.receiveId, kind, p.quantity, payeeId, actorId, true);
-  return goods ? { ...paid, purpose: "sale", goods, unitPrice: p.unitPrice } : "payload.stockId";
+  const goods = leg(p.stockId, p.receiveId, kind, p.quantity, payeeId, actorId, p.stockId);
+  return goods
+    ? {
+        ...paid,
+        purpose: "sale",
+        goods,
+        unitPrice: p.unitPrice,
+        ...(stall && { stallOwnerId: stall.personaId }),
+      }
+    : "payload.stockId";
+}
+
+/** Check the same settlement and final loads when choosing work and authorizing payment. */
+export function paymentRefusal(
+  policy: WorldBehaviorPolicy,
+  state: WorldState,
+  payload: unknown,
+  actorId: string,
+  map?: InstalledMap,
+): string | undefined {
+  const paid = payment(policy, state, payload as Pay, actorId);
+  if (typeof paid === "string") return paid;
+
+  if (!map?.carrying) return;
+  const sent = changeAmounts(state, {
+    type: "resource.transferred",
+    payload: paid.money,
+  });
+  const next =
+    paid.purpose === "sale"
+      ? changeAmounts(sent, { type: "resource.transferred", payload: paid.goods })
+      : sent;
+  if (
+    !(paid.purpose === "sale" && paid.stallOwnerId) &&
+    !carries(map, next, characterHolder(paid.payeeId))
+  )
+    return "payload.tillId";
+  if (paid.purpose === "sale" && !carries(map, next, characterHolder(paid.actorId)))
+    return "payload.receiveId";
+  return undefined;
 }
 
 export const paymentActs: WorldActs = {
@@ -168,7 +240,7 @@ export const paymentActs: WorldActs = {
           map,
           sensesOf(visitorsOf(state), undefined),
           input.salePerception ?? input.search?.perception,
-          paid.payeeId,
+          paid.stallOwnerId ? paid.goods.fromObjectId : paid.payeeId,
           undefined,
           paid.actorId,
         );
@@ -183,29 +255,14 @@ export const paymentActs: WorldActs = {
       register: ({ registerPre }) =>
         registerPre(
           "shop.payment",
-          ({ state, input, payload }) => {
-            const paid = payment(
+          ({ state, input, payload }) =>
+            paymentRefusal(
               input.pack.pack.policy,
               state,
-              payload as Pay,
+              payload,
               input.attribution.effectiveActorId,
-            );
-            if (typeof paid === "string") return paid;
-            const map = input.people?.policy;
-            if (!map?.carrying) return;
-            const sent = changeAmounts(state, {
-              type: "resource.transferred",
-              payload: paid.money,
-            });
-            const next =
-              paid.purpose === "sale"
-                ? changeAmounts(sent, { type: "resource.transferred", payload: paid.goods })
-                : sent;
-            if (!carries(map, next, characterHolder(paid.payeeId))) return "payload.tillId";
-            if (paid.purpose === "sale" && !carries(map, next, characterHolder(paid.actorId)))
-              return "payload.receiveId";
-            return undefined;
-          },
+              input.people?.policy,
+            ),
           ["shop.pay"],
         ),
     },

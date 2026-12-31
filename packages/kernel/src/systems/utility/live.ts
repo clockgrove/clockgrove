@@ -19,6 +19,7 @@ import {
 } from "../../live-decision.js";
 import type { WorldKernelInput } from "../../world/input.js";
 import { type PlanningRequest, planningRequestFor } from "./ambiguity.js";
+import type { ShopView } from "./buying.js";
 import { actionKey, routineJitter, scoreUtility, type UtilityScoring } from "./score.js";
 
 /** A host answer for a new dispatch or the complete recorded menu and resolution for replay. */
@@ -72,6 +73,7 @@ export function selectUtility(
   answer: UtilityAnswer,
   explore?: WorldKernelInput["exploreOutcome"],
   keepsSpot = false,
+  shopView?: ShopView,
 ): RoutineSelection {
   const scored = scoreUtility(
     state,
@@ -83,6 +85,7 @@ export function selectUtility(
     randomState,
     explore,
     keepsSpot,
+    shopView,
   );
   const utility = policy.utility;
   // Work follows the resident's own rules, so no model is asked about it.

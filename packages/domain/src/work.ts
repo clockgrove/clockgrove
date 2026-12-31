@@ -99,6 +99,7 @@ const definition = z.discriminatedUnion("act", [
     intoObjectId: name.optional(),
     times: positive,
   }),
+  z.strictObject({ ...common, act: z.literal("shop.pay") }),
   z.strictObject({
     ...common,
     act: z.literal("trade.accept"),
@@ -206,6 +207,7 @@ export function validateWorkPolicy(
           fail(at, "drawing needs declared water sources");
         if (job.urgency + job.emptyBonus > 10000) fail(at, "invalid drawing urgency");
       }
+      if (job.act === "shop.pay" && !policy.shops) fail(at, "buying needs shops");
       if (job.act === "trade.accept" && !policy.trading) fail(at, "trade needs trading");
       if (
         job.act === "amount.make" &&
@@ -221,6 +223,13 @@ export function validateWorkPolicy(
       for (const task of resident.tasks) {
         const job = work.kinds.find((entry) => entry.kind === task);
         if (!job) fail(`${at}.tasks`, "unknown work");
+        if (
+          job?.act === "shop.pay" &&
+          policy.shops &&
+          !unread.has("shops") &&
+          !Object.hasOwn((resident.goods ?? work.goods)?.worth ?? {}, policy.shops.money)
+        )
+          fail(`${at}.goods`, "a buyer needs interests in the shop currency");
         if (job?.act === "trade.accept" && !resident.goods && !work.goods)
           fail(`${at}.goods`, "a trader needs interests");
         if (job?.act === "resource.transfer" && !job.targetObjectId && !resident.storeObjectId)
@@ -228,6 +237,15 @@ export function validateWorkPolicy(
       }
     }
   });
+}
+
+/** Whether routine decisions need installed shop sight and carrying rules. */
+export function hasBuyingWork(policy: WorldBehaviorPolicy, resident?: WorkResident): boolean {
+  return (
+    policy.utility?.work?.kinds.some(
+      (job) => job.act === "shop.pay" && (!resident || resident.tasks.includes(job.kind)),
+    ) ?? false
+  );
 }
 
 /** The resident's declaration, or undefined when it has no working day. */

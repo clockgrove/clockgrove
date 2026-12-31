@@ -21,12 +21,17 @@ The reference is for tracing the choice. Only the author's explanation is meant 
 
 `shop.pay` takes schemaVersion 1, actorId (effective payer), payeeId, purseId, tillId,
 purpose and quantity. Wages (`wages`) and rent (`rent`) count money. A `sale` counts goods
-and adds stockId, receiveId and the agreed unitPrice. Both parties must be at the same location
-and hold their respective accounts. Listed stock may also stand loose at the seller's location.
+and adds stockId, receiveId and the agreed unitPrice. Resident parties must be at the same location
+and hold their respective accounts. Listed stock and the designated or owned till may also stand
+loose at the seller's location. For a player stall, the posting authorizes one unit at its price
+in its space while the two piles remain the owner's. The absent owner is the payee.
 
 The kernel checks the current quote and both transfers at the command revision. One
 `shop.paid` records the money and, for sales, the goods. Replay applies those exact quantities
-without re-evaluating beliefs. No scheduled work or outside payment is involved.
+without re-evaluating beliefs. For [buying work](utility-decisions.md#work), the decision
+runs this command directly. A stall sale records the posting owner and full witnesses,
+and clears the posting when the last unit sells. The owner's away account can name a
+known buyer when someone witnessed the sale.
 
 An actor can propose `shop.pay` only when its world declares that command and the member
 holds the existing world command grant. As for resource transfers, the runtime supplies
