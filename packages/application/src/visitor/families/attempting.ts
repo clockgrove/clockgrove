@@ -422,7 +422,7 @@ function chosenOf(
   if (!offer.asks) return offer;
   const operands = "operands" in proposal ? (proposal.operands as VisitorOperands) : undefined;
   if (!operands) return undefined;
-  return "given" in operands ? withOperands(offer, operands, action) : { offer, operands };
+  return "given" in operands ? withOperands(offer, operands, action, "typed") : { offer, operands };
 }
 
 const inWords = (parts: readonly string[], joint: string) =>
