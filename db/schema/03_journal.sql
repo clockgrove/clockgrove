@@ -935,7 +935,10 @@ BEGIN
      OR v_state.revision::text IS DISTINCT FROM p_place->>'revision'
      OR v_head::text IS DISTINCT FROM p_place->>'headSequence'
      OR v_content IS DISTINCT FROM p_place->>'packContentHash'
-     -- What can change without a new revision or head: an eventless chunk's continuation, the policy.
+     -- What can change without a new revision or head: the state and its schedules, when due work
+     -- writes no event; an eventless chunk's continuation; the policy.
+     OR v_state.document_hash IS DISTINCT FROM p_place->>'documentHash'
+     OR v_state.state_hash IS DISTINCT FROM p_place->>'stateHash'
      OR v_state.continuation_hash IS DISTINCT FROM p_place->>'continuationHash'
      OR v_state.continuation_command_id IS DISTINCT FROM p_place->>'continuationCommandId'
      -- By value: the owner names a policy it wrote itself as its own canonical JSON.

@@ -4,7 +4,8 @@
 // test-claim: A place's owner keeps the place in memory and saves the acts that arrive during a
 //   write as one batch call, answering nobody before commit, reloading after a failed write, losing
 //   to a newer owner, leaving preconditions, retries, reused IDs and whatever stepping on memory
-//   throws to committed rows, and stepping a running clock's due work on its memory
+//   throws to committed rows, stepping a running clock's due work on its memory, and never saving
+//   over a due step that wrote no event
 import type {
   DueWorkPorts,
   JournalExecuteResult,
@@ -803,6 +804,7 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
             'partitionId', s.partition_id, 'spaceId', s.space_id,
             'streamId', t.stream_id, 'generation', s.clock_owner_generation::text,
             'revision', s.revision::text, 'headSequence', h.head_sequence::text,
+            'documentHash', s.document_hash, 'stateHash', s.state_hash,
             'packContentHash', i.content_hash, 'continuationHash', s.continuation_hash,
             'continuationCommandId', s.continuation_command_id, 'clockPolicy', s.clock_policy::text
           ) || '${override}'::jsonb, '${acts}'::jsonb, '{"callers":[{}],"dispatches":[],"records":[]}'::jsonb, '[]'::json)
@@ -817,6 +819,8 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
         "generation",
         "routingEpoch",
         "packContentHash",
+        "documentHash",
+        "stateHash",
         "continuationCommandId",
       ]) {
         await expect(call(JSON.stringify({ [field]: "-1" }), elsewhere), field).rejects.toThrow(
@@ -988,6 +992,123 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
         expect(journal.clockFacts(scope)?.revision).toBe(
           BigInt(await truth("SELECT revision FROM clockgrove.partition_states")),
         );
+      });
+    });
+  });
+
+  it("drops a place that due work changed without an event, and refuses a batch stepped before it", async () => {
+    // On a running world each act leaves its characters' reactions due at its own time. The due step
+    // for a character who is busy writes no event: the same revision, head, continuation and policy
+    // over another state and queue. Catch-up and the alarm run it on committed rows beside the memory.
+    const world = await testWorld();
+    const WALL = 1_700_000_000_000n;
+    await withDisposableDatabase(async (fixture: DatabaseFixture) => {
+      await applyMigrations(fixture.tools, fixture.environment);
+      const provisioned = await provisionTestWorld(fixture, world, "principal-place");
+      const truth = truthOf(fixture);
+      const generation = await claim(fixture, provisioned, "owner-a");
+      const { target, route } = provisioned.partition;
+      const scope = { ...target, spaceId: route.spaceId };
+      const stored = async () =>
+        JSON.parse(
+          await truth(
+            `SELECT jsonb_build_object(
+               'fenced', jsonb_build_array(state.revision::text, head.head_sequence::text,
+                 state.continuation_hash, state.clock_policy),
+               'document', state.document_hash,
+               'queue', (SELECT jsonb_agg(idempotency_key ORDER BY idempotency_key)
+                           FROM clockgrove.partition_schedules WHERE status = 'pending'))::text
+               FROM clockgrove.partition_states AS state
+               JOIN clockgrove.timeline_partitions AS head USING (tenant_id, timeline_id, partition_id)`,
+          ),
+        ) as { fenced: unknown[]; document: string; queue: string[] };
+      await withClient(fixture.environment, async (ownerClient) => {
+        const lone = new PostgreSqlWorldCommandJournal(ownerClient);
+        const policy = { simulationMillisecondsPerWallMillisecond: 1, catchUpCapMs: 1_000_000n };
+        await submit(
+          provisioned,
+          lone,
+          act(world, "quiet-policy", "SetClockPolicy", { schemaVersion: 1, ...policy }),
+        );
+        await submit(
+          provisioned,
+          lone,
+          act(world, "quiet-resume", "ResumeWorld", { schemaVersion: 1 }),
+        );
+        await withClient(fixture.environment, async (client) => {
+          const owner = new PostgreSqlCommandOwner(ownerClient) as unknown as PlaceClock;
+          const clientAct = async (journal: PostgreSqlPlaceJournal, command: Act, wall: bigint) => {
+            const request = commandRequest(provisioned, command);
+            const answer = await owner.withEarnedClock(
+              scope,
+              () => wall,
+              generation,
+              undefined,
+              { journal },
+              (clock) =>
+                executeWorldCommand(
+                  clock?.earned === undefined ? request : { ...request, runAt: clock.earned },
+                  {
+                    journal: journal.forAct({}, clock?.policyVersion),
+                    behavior: provisioned.behavior,
+                  },
+                ),
+            );
+            expect(answer.value).toMatchObject({ status: "committed" });
+          };
+          /** The alarm's due step on committed rows; `quiet` when its character is busy. */
+          const dueStep = async (wall: bigint, id: string, quiet: boolean) => {
+            const before = await stored();
+            const plan = await owner.clockAlarmPlan(scope, wall, generation);
+            const step = await owner.advanceClock(scope, wall, {
+              activationId: id,
+              policyVersion: plan.policyVersion,
+              admit: true,
+              ownerGeneration: generation,
+            });
+            const after = await stored();
+            expect(step.commands.map(({ events }) => events.length)).toEqual(quiet ? [0] : [2]);
+            expect(after.fenced[3]).toEqual(before.fenced[3]);
+            expect(after.queue).not.toEqual(before.queue);
+            expect(after.document).not.toBe(before.document);
+            // Without an event nothing the batch's fence named before has changed.
+            if (quiet) expect(after.fenced).toEqual(before.fenced);
+            return after;
+          };
+          const [first, second, third, fourth, fifth] = weather(world, "quiet", 5);
+          // The character starts to move, so the reactions due while it does write no event.
+          const warm = new PostgreSqlPlaceJournal(client, { ownerGeneration: generation });
+          await clientAct(warm, first!, WALL + 1_000n);
+          await dueStep(WALL + 1_005n, "quiet-start", false);
+
+          const journal = new PostgreSqlPlaceJournal(client, { ownerGeneration: generation });
+          await clientAct(journal, second!, WALL + 1_010n);
+          expect(journal.clockFacts(scope)).toBeDefined();
+          // Inside exclusive work: the memory is behind what the step saved, so it goes.
+          await journal.exclusive(() => dueStep(WALL + 1_015n, "quiet-alarm", true));
+          expect(journal.clockFacts(scope)).toBeUndefined();
+          await clientAct(journal, third!, WALL + 1_020n);
+          expect(journal.loads).toBe(2);
+
+          // Beside the memory, by another writer: a batch stepped before it is refused as stale and
+          // its act stepped again on the place as saved. Nothing of the step is written over.
+          const stepped = await dueStep(WALL + 1_025n, "quiet-alarm-again", true);
+          const pause = act(world, "quiet-pause", "PauseWorld", { schemaVersion: 1 });
+          expect((await submit(provisioned, journal, pause)).value).toMatchObject({
+            status: "committed",
+          });
+          expect(journal.staleBatches).toBe(1);
+          expect(journal.loads).toBe(3);
+          expect((await stored()).queue).toEqual(stepped.queue);
+          // What is saved verifies: a new memory loads it, and a lone act reads it under its locks.
+          const fresh = new PostgreSqlPlaceJournal(ownerClient, { ownerGeneration: generation });
+          expect((await submit(provisioned, fresh, fourth!)).value).toMatchObject({
+            status: "committed",
+          });
+          expect(
+            (await submit(provisioned, fresh.forAct({ alone: true }), fifth!)).value,
+          ).toMatchObject({ status: "committed" });
+        });
       });
     });
   });

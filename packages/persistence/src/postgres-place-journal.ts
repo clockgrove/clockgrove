@@ -118,6 +118,7 @@ import {
   readWitnessedLead,
   record,
   restoring,
+  text,
   WORLD_COMMAND_TIMEOUTS,
 } from "./postgres-world-command.js";
 import { currentTrace, type TraceContext, withTrace } from "./trace-context.js";
@@ -138,6 +139,8 @@ interface PlaceMemory {
   streamSequence: bigint;
   /** The stored continuation once every stepped act is written. */
   continuation: WrittenPlace["continuation"];
+  /** `partition_states.document_hash` and `state_hash` once every stepped act is written. */
+  stored: WrittenPlace["stored"];
   readonly routingEpoch: bigint;
   /** The clock policy once every stepped act is written: a clock control changes it. */
   clockPolicy: TimelineClockPolicy;
@@ -163,7 +166,7 @@ interface PlaceMemory {
   readonly remembered: Map<string, Promise<unknown>>;
   /** Whether players may take their acts back here, so each act is a transaction of its own. */
   readonly takesBack: boolean;
-  /** Where the next batch to be written starts from: revision, head and stored continuation. */
+  /** Where the next batch to be written starts from: revision, head, stored state and continuation. */
   written: WrittenPlace;
 }
 
@@ -179,6 +182,11 @@ interface PlaceScope {
 interface WrittenPlace {
   readonly revision: bigint;
   readonly headSequence: bigint;
+  /**
+   * The stored state's hashes. An eventless step (due work that writes no event) changes the state
+   * and its schedule rows without a new revision or head, so the state is fenced by what it holds.
+   */
+  readonly stored: { readonly documentHash: string; readonly stateHash: string };
   /** An eventless chunk changes the continuation without a new revision or head, so it is fenced too. */
   readonly continuation: { readonly hash: string; readonly commandId: string } | null;
   /** The clock facts the place has once written here, which an alarm must cover whatever follows. */
@@ -900,6 +908,7 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
       const after: WrittenPlace = {
         revision: memory.locked.revision,
         headSequence: memory.headSequence,
+        stored: memory.stored,
         continuation: memory.continuation,
         clock: clockStateOf(memory.locked, memory.live, memory.simulationTime),
         clockPolicyText: memory.clockPolicyText,
@@ -1469,6 +1478,11 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
           const simulationTime = BigInt(
             (row.aggregate as { simulationTime: string }).simulationTime,
           );
+          const aggregate = record(row.aggregate, "partition state");
+          const stored = {
+            documentHash: text(aggregate, "documentHash"),
+            stateHash: text(aggregate, "stateHash"),
+          };
           // The reads remembered while this loaded are this memory's from the start.
           const remembered = this.#seeds;
           this.#seeds = new Map();
@@ -1503,9 +1517,11 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
             takesBack: row.takes_back === true,
             remembered,
             continuation: continuationOf(continuation),
+            stored,
             written: {
               revision: locked.revision,
               headSequence,
+              stored,
               continuation: continuationOf(continuation),
               clock: clockStateOf(locked, live, simulationTime),
               clockPolicyText: (row.clock_policy_text as string | null) ?? null,
@@ -1677,6 +1693,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
               generation: this.options.ownerGeneration.toString(),
               revision: memory.written.revision.toString(),
               headSequence: memory.written.headSequence.toString(),
+              documentHash: memory.written.stored.documentHash,
+              stateHash: memory.written.stored.stateHash,
               continuationHash: memory.written.continuation?.hash ?? null,
               continuationCommandId: memory.written.continuation?.commandId ?? null,
               clockPolicy: memory.written.clockPolicyText,
@@ -1813,8 +1831,10 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
     );
   }
 
-  /** Check the same facts commit_place_batch locks, without reading any partition documents.
-   * The check protects looks and clock reads. The save fence still rejects a change that races this check. */
+  /** Check the same facts commit_place_batch locks, without reading any partition documents: the
+   * stored state by its hashes, since a step that writes no event changes it under the same revision
+   * and head. The check protects looks and clock reads. The save fence still rejects a change that
+   * races this check. */
   async #current({ scope, written, routingEpoch, locked }: PlaceMemory): Promise<boolean> {
     const { tenantId, worldId, timelineId, partitionId, spaceId } = scope;
     const authorization: RuntimeAuthorizationContext = {
@@ -1838,7 +1858,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
             AND head.routing_epoch=$9 AND installation.content_hash IS NOT DISTINCT FROM $10
             AND state.continuation_hash IS NOT DISTINCT FROM $11
             AND state.continuation_command_id IS NOT DISTINCT FROM $12
-            AND state.clock_policy IS NOT DISTINCT FROM $13::jsonb`,
+            AND state.clock_policy IS NOT DISTINCT FROM $13::jsonb
+            AND state.document_hash=$14 AND state.state_hash=$15`,
           [
             tenantId,
             worldId,
@@ -1853,6 +1874,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
             written.continuation?.hash ?? null,
             written.continuation?.commandId ?? null,
             written.clockPolicyText,
+            written.stored.documentHash,
+            written.stored.stateHash,
           ],
         );
         return rows.length === 1;
@@ -2311,6 +2334,7 @@ function applyAppend(memory: PlaceMemory, append: WorldCommandAppend): void {
   memory.continuation = continuationOf(continuation);
   memory.rows = () => state.rows;
   memory.simulationTime = state.simulationTime;
+  memory.stored = { documentHash: state.documentHash, stateHash: state.stateHash };
   if (append.rowChanges !== undefined) {
     memory.live.settle(true);
     const { continuation: _before, ...held } = memory.locked;
