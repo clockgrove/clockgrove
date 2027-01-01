@@ -8,7 +8,13 @@ import { expect, it } from "vitest";
 import { applyMigrations, withDisposableDatabase } from "../../../scripts/database/lib.mjs";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 import { withRestoredHistory } from "../../../scripts/database/restore.mjs";
-import { type DatabaseFixture, provisionTestWorld, testWorld, truthOf } from "./world-fixture.js";
+import {
+  type DatabaseFixture,
+  provisionTestWorld,
+  testWorld,
+  truthOf,
+  withClient,
+} from "./world-fixture.js";
 
 it("checks the same suffix at ten and three hundred days", async () => {
   await withDisposableDatabase(async (fixture: DatabaseFixture) => {
@@ -24,7 +30,7 @@ it("checks the same suffix at ten and three hundred days", async () => {
           SELECT clockgrove.fork_journal_intact(${args});`;
     // Ten events per simulated day. Keep the stored envelope and receipt in agreement.
     const append = async (first: number, last: number) => {
-      await sql(`CREATE TEMP TABLE batch AS
+      await sql(`SET lock_timeout='3s'; CREATE TEMP TABLE batch AS
           SELECT e::clockgrove.journal_events AS sample, n, head_sequence+n-${first}+1 AS seq,
           convert_from(event_bytes,'UTF8')::jsonb || jsonb_build_object('eventId','day-'||n,
           'partitionSequence',(head_sequence+n-${first}+1)::text,'streamSequence',(head_sequence+n-${first}+1)::text,
@@ -66,21 +72,55 @@ it("checks the same suffix at ten and three hundred days", async () => {
       );
       return (
         await sql(
-          "SET ROLE clockgrove_runtime; SELECT damaged_world,damaged_timeline FROM clockgrove.audit_next_journal()",
+          "SET ROLE clockgrove_runtime; SELECT damaged_world,damaged_timeline FROM clockgrove.audit_next_journal(clockgrove.claim_journal_audit())",
         )
       )
         .split("\n")
         .at(-1);
     };
-    expect(await audit()).toBe("|");
-    await append(101, 101);
+    // Pause inside the full comparison. A writer must commit before the
+    // audit resumes, and its event must remain outside the certified point.
+    const receipts = "clockgrove.journal_receipts_match(text,text,text)";
+    await sql(`ALTER FUNCTION ${receipts} RENAME TO original_receipts;
+      CREATE FUNCTION clockgrove.journal_receipts_match(t text,w text,tl text)
+      RETURNS boolean LANGUAGE plpgsql STABLE AS $$
+      BEGIN
+        PERFORM pg_advisory_xact_lock(3576);
+        RETURN clockgrove.original_receipts(t,w,tl);
+      END $$;
+      UPDATE clockgrove.journal_chains SET attempted_on=NULL`);
+    const token = await sql("SELECT clockgrove.claim_journal_audit()");
+    await withClient(fixture.environment, async (gate) => {
+      await gate.query("SELECT pg_advisory_lock(3576)");
+      const scan = sql(`SELECT * FROM clockgrove.audit_next_journal('${token}')`);
+      scan.catch(() => undefined);
+      try {
+        await expect
+          .poll(() =>
+            sql(
+              "SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND objid=3576 AND NOT granted",
+            ),
+          )
+          .toBe("1");
+        await append(101, 101);
+      } finally {
+        await gate.query("SELECT pg_advisory_unlock(3576)");
+      }
+      expect(await scan).toBe("|");
+    });
+    await sql(`DROP FUNCTION ${receipts};
+      ALTER FUNCTION clockgrove.original_receipts(text,text,text) RENAME TO journal_receipts_match`);
+    expect(
+      await sql("SELECT sum(head_sequence-checked_sequence) FROM clockgrove.journal_chains"),
+    ).toBe("1");
     const young = await measure();
     await append(102, 3000);
     expect(await audit()).toBe("|");
     await append(3001, 3001);
     const old = await measure();
     expect({ young, old }).toEqual({ young: [1, 1, 1], old: [1, 1, 1] });
-    const verify = "SELECT damaged_world,damaged_timeline FROM clockgrove.audit_next_journal();";
+    const verify =
+      "SELECT damaged_world,damaged_timeline FROM clockgrove.audit_next_journal(clockgrove.claim_journal_audit());";
     const due = "UPDATE clockgrove.journal_chains SET attempted_on=NULL;";
     const point = "SELECT sum(checked_sequence) FROM clockgrove.journal_chains;";
     const before = await sql(point);
@@ -110,6 +150,21 @@ it("checks the same suffix at ten and three hundred days", async () => {
           ).toHaveLength(2);
       }
     }
+    // Inject the database errors at the read boundary without damaging disk.
+    for (const [code, signature] of [
+      ["XX001", "journal_receipts_match(t text,w text,tl text)"],
+      ["XX002", "journal_matches(t text,w text,tl text,from_birth boolean)"],
+    ]) {
+      const lines = (
+        await sql(`BEGIN;
+        CREATE OR REPLACE FUNCTION clockgrove.${signature} RETURNS boolean LANGUAGE plpgsql STABLE
+          AS $$ BEGIN RAISE EXCEPTION USING ERRCODE='${code}'; END $$;
+        ${due} ${verify} ${point} ${verify}
+        SELECT bool_and(damaged AND attempted_on=(now() AT TIME ZONE 'UTC')::date) FROM clockgrove.journal_chains;
+        ROLLBACK`)
+      ).split("\n");
+      expect(lines.slice(-4)).toEqual([`${worldId}|${timelineId}`, before, "t", "ROLLBACK"]);
+    }
     // A receipt-only change cannot affect the event hash.
     expect(
       await sql(`BEGIN; SET LOCAL session_replication_role=replica;
@@ -133,7 +188,7 @@ it("checks the same suffix at ten and three hundred days", async () => {
         "utf8",
       );
       await read(`SET ROLE clockgrove_migrator; DROP TABLE clockgrove.journal_chains;
-         DROP FUNCTION clockgrove.audit_next_journal(),clockgrove.open_journal_chain(),clockgrove.extend_journal_chain(),
+         DROP FUNCTION clockgrove.audit_next_journal(uuid),clockgrove.claim_journal_audit(),clockgrove.open_journal_chain(),clockgrove.extend_journal_chain(),
          clockgrove.journal_leaf(clockgrove.journal_events),clockgrove.journal_fold(bytea,bytea[]),clockgrove.journal_matches(text,text,text,boolean),
          clockgrove.journal_receipts_match(text,text,text) CASCADE;
          ${upgrade}`);

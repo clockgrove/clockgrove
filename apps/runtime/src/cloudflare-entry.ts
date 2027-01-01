@@ -5735,11 +5735,13 @@ export default {
 async function scheduledWork(controller: { readonly cron: string }, env: RuntimeEnvironment) {
   // Snapshot maintenance has its own trigger, so its own invocation and limits.
   if (controller.cron === runtimeBindingManifest.crons.snapshots) {
-    const [snapshots, journals] = await Promise.all([
+    const [snapshots, journals] = await Promise.allSettled([
       sweepPartitionSnapshots(env),
       auditJournals(env),
     ]);
-    return { snapshots, journals };
+    if (snapshots.status === "rejected") throw snapshots.reason;
+    if (journals.status === "rejected") throw journals.reason;
+    return { snapshots: snapshots.value, journals: journals.value };
   }
   // Independent recoveries: one failing does not stop the others.
   const [
@@ -6038,7 +6040,13 @@ async function auditJournals(env: RuntimeEnvironment) {
   return withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", async (client) => {
     let checked = 0;
     while (now() < deadline) {
-      const { rows } = await client.query("SELECT * FROM clockgrove.audit_next_journal()");
+      // Autocommit the claim before starting the fallible full scan.
+      const claim = await client.query("SELECT clockgrove.claim_journal_audit() AS token");
+      const { token } = claim.rows[0] as { token: string | null };
+      if (!token) break;
+      const { rows } = await client.query("SELECT * FROM clockgrove.audit_next_journal($1)", [
+        token,
+      ]);
       const result = rows[0] as
         | { damaged_world: string | null; damaged_timeline: string | null }
         | undefined;

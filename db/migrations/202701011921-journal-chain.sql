@@ -4,6 +4,7 @@ CREATE TABLE clockgrove.journal_chains (
   tenant_id text NOT NULL, world_id text NOT NULL, timeline_id text NOT NULL, partition_id text NOT NULL,
   head_sequence bigint NOT NULL DEFAULT 0, head_hash bytea NOT NULL DEFAULT '',
   checked_sequence bigint NOT NULL DEFAULT 0, checked_hash bytea NOT NULL DEFAULT '',
+  audit_token uuid, retry_at timestamptz,
   attempted_on date DEFAULT (statement_timestamp() AT TIME ZONE 'UTC')::date, damaged boolean NOT NULL DEFAULT false,
   PRIMARY KEY (tenant_id,timeline_id,partition_id),
   FOREIGN KEY (tenant_id,world_id,timeline_id,partition_id)
@@ -11,7 +12,8 @@ CREATE TABLE clockgrove.journal_chains (
 );
 ALTER TABLE clockgrove.journal_chains ENABLE ROW LEVEL SECURITY;
 ALTER TABLE clockgrove.journal_chains FORCE ROW LEVEL SECURITY;
-CREATE INDEX journal_due ON clockgrove.journal_chains (coalesce(attempted_on,'-infinity'::date),tenant_id,timeline_id,partition_id);
+CREATE INDEX journal_due ON clockgrove.journal_chains (coalesce(retry_at,(attempted_on+interval '1 day') AT TIME ZONE 'UTC','-infinity'::timestamptz),tenant_id,timeline_id,partition_id);
+CREATE INDEX journal_claim ON clockgrove.journal_chains (audit_token) WHERE audit_token IS NOT NULL;
 CREATE INDEX journal_damage ON clockgrove.journal_chains (tenant_id,world_id) WHERE damaged;
 
 -- Frame the fields with PostgreSQL JSONB, pin time to UTC and hash the
@@ -171,43 +173,68 @@ EXCEPTION WHEN data_exception THEN
 END $$;
 REVOKE ALL ON FUNCTION clockgrove.journal_receipts_match(text,text,text) FROM PUBLIC;
 
--- Each cron query commits one timeline. A failed comparison is durable even
--- if the next query fails or the worker loses its connection.
-CREATE FUNCTION clockgrove.audit_next_journal()
+-- Commit the claim separately so a cancelled query or lost connection cannot
+-- leave the failing timeline at the front of the queue. Retry after one cron
+-- interval, skipping even an expired claim while its scan is still running.
+CREATE FUNCTION clockgrove.claim_journal_audit() RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
+DECLARE
+  due record;
+  token uuid := gen_random_uuid();
+  started timestamptz := statement_timestamp();
+BEGIN
+  SELECT tenant_id,timeline_id,audit_token INTO due FROM clockgrove.journal_chains
+    WHERE coalesce(retry_at,(attempted_on+interval '1 day') AT TIME ZONE 'UTC','-infinity'::timestamptz) <= started
+      AND (audit_token IS NULL OR pg_try_advisory_xact_lock(hashtextextended(audit_token::text,3576)))
+    ORDER BY coalesce(retry_at,(attempted_on+interval '1 day') AT TIME ZONE 'UTC','-infinity'::timestamptz),tenant_id,timeline_id,partition_id
+    LIMIT 1;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  UPDATE clockgrove.journal_chains SET audit_token=token,retry_at=started+interval '5 minutes'
+    WHERE (tenant_id,timeline_id)=(due.tenant_id,due.timeline_id)
+      AND audit_token IS NOT DISTINCT FROM due.audit_token;
+  IF FOUND THEN RETURN token; END IF;
+  RETURN NULL;
+END $$;
+REVOKE ALL ON FUNCTION clockgrove.claim_journal_audit() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.claim_journal_audit() TO clockgrove_runtime;
+
+CREATE FUNCTION clockgrove.audit_next_journal(token uuid)
 RETURNS TABLE(damaged_world text, damaged_timeline text)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, pg_temp AS $$
 DECLARE
   due record;
-  today date := (statement_timestamp() AT TIME ZONE 'UTC')::date;
   good boolean;
-  locked text[];
+  heads clockgrove.journal_chains[];
 BEGIN
-  SELECT tenant_id,world_id,timeline_id INTO due FROM clockgrove.journal_chains
-    WHERE coalesce(attempted_on,'-infinity'::date) < today
-    ORDER BY coalesce(attempted_on,'-infinity'::date),tenant_id,timeline_id,partition_id LIMIT 1;
+  IF token IS NULL OR NOT pg_try_advisory_xact_lock(hashtextextended(token::text,3576)) THEN RETURN; END IF;
+  SELECT tenant_id,world_id,timeline_id INTO due FROM clockgrove.journal_chains WHERE audit_token=token LIMIT 1;
   IF NOT FOUND THEN RETURN; END IF;
-  -- Only publish points for the partitions locked before the scan. A newly
-  -- created partition can appear between statements at READ COMMITTED.
-  SELECT array_agg(partition_id) INTO locked FROM (
-    SELECT partition_id FROM clockgrove.journal_chains
-      WHERE (tenant_id,timeline_id)=(due.tenant_id,due.timeline_id)
-      ORDER BY partition_id FOR UPDATE
-  ) held;
-  good := clockgrove.journal_receipts_match(due.tenant_id,due.world_id,due.timeline_id)
-      AND clockgrove.journal_matches(due.tenant_id,due.world_id,due.timeline_id,true);
-  UPDATE clockgrove.journal_chains
-    SET attempted_on=today, damaged=NOT good,
-        checked_hash=CASE WHEN good THEN head_hash ELSE checked_hash END,
-        checked_sequence=CASE WHEN good THEN head_sequence ELSE checked_sequence END
-    WHERE (tenant_id,timeline_id)=(due.tenant_id,due.timeline_id) AND partition_id=ANY(locked);
-  IF NOT good THEN
+  BEGIN
+    -- Both STABLE checks and the heads they certify share one statement
+    -- snapshot. Concurrent appends stay in the unchecked suffix.
+    SELECT array_agg(c), clockgrove.journal_receipts_match(due.tenant_id,due.world_id,due.timeline_id)
+      AND clockgrove.journal_matches(due.tenant_id,due.world_id,due.timeline_id,true)
+      INTO heads,good FROM clockgrove.journal_chains c WHERE c.audit_token=token;
+  EXCEPTION WHEN data_exception OR SQLSTATE 'XX001' OR SQLSTATE 'XX002' THEN
+    good := false;
+  END;
+  IF good THEN
+    UPDATE clockgrove.journal_chains c
+      SET attempted_on=(statement_timestamp() AT TIME ZONE 'UTC')::date, damaged=false,
+          audit_token=NULL,retry_at=NULL,checked_hash=h.head_hash,checked_sequence=h.head_sequence
+      FROM unnest(heads) h
+      WHERE c.audit_token=token AND c.partition_id=h.partition_id;
+  ELSE
+    UPDATE clockgrove.journal_chains
+      SET attempted_on=(statement_timestamp() AT TIME ZONE 'UTC')::date, damaged=true,
+          audit_token=NULL,retry_at=NULL WHERE audit_token=token;
     damaged_world := due.world_id;
     damaged_timeline := due.timeline_id;
   END IF;
   RETURN QUERY SELECT damaged_world,damaged_timeline;
 END $$;
-REVOKE ALL ON FUNCTION clockgrove.audit_next_journal() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION clockgrove.audit_next_journal() TO clockgrove_runtime;
+REVOKE ALL ON FUNCTION clockgrove.audit_next_journal(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION clockgrove.audit_next_journal(uuid) TO clockgrove_runtime;
 
 -- Keep private envelopes inside the database. Only the refusal crosses the boundary.
 CREATE OR REPLACE FUNCTION clockgrove.fork_journal_intact(t text,w text,tl text) RETURNS boolean
@@ -241,7 +268,7 @@ GROUP BY p.tenant_id,p.world_id,p.timeline_id,p.partition_id;
 DO $$
 BEGIN
   LOOP
-    PERFORM FROM clockgrove.audit_next_journal();
+    PERFORM FROM clockgrove.audit_next_journal(clockgrove.claim_journal_audit());
     EXIT WHEN NOT FOUND;
   END LOOP;
 END $$;

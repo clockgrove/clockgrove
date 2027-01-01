@@ -173,9 +173,12 @@ Lock order: heads before `partition_states`; fence state only through `clockgrov
 ### Copy integrity
 
 At midnight UTC the snapshot cron starts draining the previous day's journal checks.
-Each call to `clockgrove.audit_next_journal()` checks one due timeline from birth,
+The worker commits `clockgrove.claim_journal_audit()` before calling
+`clockgrove.audit_next_journal(token)`. Interrupted scans become eligible again
+after five minutes. An active scan keeps its claim. Each scan checks one
+timeline from birth in a single snapshot without blocking appends,
 including acts taken back, against its ordered SHA-256 chains, envelopes and receipt
-copies. Unfinished work stays due. Check Worker logs for `journal-integrity-failed`
+copies. Unreadable data or indexes also trigger quarantine. Check Worker logs for `journal-integrity-failed`
 and inspect the durable state as the database owner.
 
 ```sql
@@ -185,7 +188,7 @@ FROM clockgrove.journal_chains WHERE damaged;
 
 A failed comparison leaves the last good point unchanged and blocks copies across
 that world. Investigate and restore from a verified backup. To recheck after repair,
-set `attempted_on` to NULL for the affected timeline. Only a passing scan clears
+set `attempted_on`, `audit_token` and `retry_at` to NULL for the affected timeline. Only a passing scan clears
 the block. Never reseed hashes to clear an alarm. Normal dumps include the points
 and hashes. Rebasing transaction cursors leaves event order and hashes intact.
 
