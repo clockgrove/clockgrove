@@ -78,6 +78,7 @@ import {
   visitorCommandGrant,
   visitorKey,
   visitorStanding,
+  visitorView,
   type WorldBehaviorPack,
   type WorldCommandJournal,
   type WorldCommandResult,
@@ -140,6 +141,7 @@ import {
   askForWorldAct,
   type BranchMember,
   type ClockOwnerState,
+  clarificationWords,
   databaseFailureClass,
   guestScenePosition,
   type HydratedWorldOwner,
@@ -185,6 +187,7 @@ import type { UtilityDriver } from "./decision-shadow.js";
 import { runEcologyInterventionPass } from "./ecology-interventions.js";
 import type { EcologyMeasurementWindow } from "./ecology-measurements.js";
 import { readAccountEvidence } from "./game-account.js";
+import { readGuestPerceptions } from "./guest-perceptions.js";
 import { offeredAct } from "./guest-tools/offered-words.js";
 import { KeptLooks } from "./kept-looks.js";
 import { OwnerMailboxError, type OwnerMailboxRefusal } from "./mailbox.js";
@@ -202,6 +205,7 @@ import { placeWords } from "./place-words.js";
 import { includeOwnerMetrics, type OwnerMetrics, placeLoaded, playWait } from "./play-metrics.js";
 import { playerAssists } from "./player-assists.js";
 import { type HistoryRequest, playerHistory } from "./player-history.js";
+import { OPEN_WITHIN_S } from "./player-media.js";
 import {
   isPurchaseCommandId,
   mayHoldPurchaseGrant,
@@ -244,6 +248,7 @@ export type { VisitorLook } from "./visitor-looks/family.js";
 
 export interface WorldCommandInput {
   readonly freshWords?: true;
+  readonly wordHistory?: import("@clockgrove/persistence").WordHistory;
   readonly introductions?: readonly string[];
   readonly passed?: VisitorSurroundings["passed"];
   readonly resumeWords?: import("@clockgrove/persistence").PendingWords;
@@ -276,6 +281,9 @@ export interface WorldCommandInput {
    * They are no part of the command: the owner keeps a writing's as it commits, and reads an attempt's.
    */
   readonly held?: HeldWords;
+  /** Earlier referee commands in this same worker-driven attempt. */
+  readonly earlierAsks?: readonly CommandId[];
+  readonly pendingClarification?: { commandId: string; words: string };
   readonly clockCommand?: ClockCommand;
   /**
    * The room the request named and its caller was checked for, set only by the worker when `scope`
@@ -505,6 +513,7 @@ export function authorizeVisitorReceipt(
 }
 
 export interface PreparedBuiltCommand {
+  readonly wordHistory?: import("@clockgrove/persistence").WordHistory;
   readonly introductions?: readonly string[];
   readonly passed?: VisitorSurroundings["passed"];
   readonly resumeWords?: import("@clockgrove/persistence").PendingWords;
@@ -970,6 +979,15 @@ class VisitorPreview extends Error {
   }
 }
 
+interface LookDelivery {
+  through: bigint;
+  ready: "all" | "town" | "none";
+  news?: import("./guest-citations.js").NewsRequest & {
+    worldMedia?: string;
+    receive(value: Awaited<ReturnType<typeof readGuestPerceptions>>): void;
+  };
+}
+
 /** The families' own reads, such as a plot's state, which `ownerReads` answers. */
 export interface PostgreSqlCommandOwner extends OwnerReads {}
 
@@ -1085,6 +1103,7 @@ export class PostgreSqlCommandOwner {
       forWords
         ? wordIntroductions(scope, { worldMembershipId, personaId }, authorization.principalId)
         : undefined,
+      { worldMembershipId, personaId },
     );
     const partitionId = route.partitionId;
     const sequence =
@@ -1362,8 +1381,18 @@ export class PostgreSqlCommandOwner {
     onUploads?: (items: readonly { item: string; kind: "photo" | "sound" }[]) => void,
     onWorld?: (world: Awaited<ReturnType<PostgreSqlCommandOwner["visitorWorld"]>>) => void,
     onLeader?: (leader: import("./private-worlds.js").Leader | null) => void,
+    delivery?: LookDelivery,
   ): Promise<VisitorLook | T> {
     if (kept) {
+      if (
+        delivery?.news &&
+        (!context.grants.some((g) => g === "runtime:world-observe") ||
+          !context.privacyCeiling.allowedCategories.includes("public_scene") ||
+          context.callerKind !== "person")
+      )
+        throw new AuthorizationRefusedError(VISITOR_DENIED);
+      const starts = delivery?.news && kept.newsStarts(scope);
+      const send = delivery && (delivery.news || onSeen) ? delivery : undefined;
       const forWords = !!onUploads;
       // Skip the probe on a cold owner. Only a failed fence warrants a second snapshot.
       const first = await this.glancedLook(
@@ -1373,10 +1402,12 @@ export class PostgreSqlCommandOwner {
         !kept.holds(scope),
         forWords,
         !!onWorld,
+        send,
+        starts,
       );
       const glanced =
         first === "stale"
-          ? await this.glancedLook(scope, context, kept, true, forWords, !!onWorld)
+          ? await this.glancedLook(scope, context, kept, true, forWords, !!onWorld, send, starts)
           : first;
       if (glanced === "stale") throw new Error("Missing loaded place");
       KeptLooks.used(!!glanced && !glanced.loaded);
@@ -1397,7 +1428,42 @@ export class PostgreSqlCommandOwner {
             ),
           );
         }
-        return this.projectLook(read, context, sight, play, onSeen);
+        const look = await this.projectLook(
+          read,
+          context,
+          sight,
+          play,
+          glanced.saved ? undefined : onSeen,
+        );
+        if (look.ok && whole && glanced.news && delivery?.news && starts) {
+          const { entering, worldMedia, receive } = delivery.news;
+          receive(
+            await readGuestPerceptions(
+              this.client,
+              this.reader,
+              this.reader.historyArtifacts,
+              scope,
+              context,
+              entering ? { entering: true } : undefined,
+              undefined,
+              worldMedia,
+              undefined,
+              {
+                stored: whole,
+                resources: read.resources,
+                requests: read.requests,
+                news: glanced.news,
+                starts,
+              },
+            ),
+          );
+          kept.delivered(scope, whole);
+        }
+        if (look.ok && glanced.saved) {
+          const { premise: _, ...answer } = look;
+          return { ...answer, ...(glanced.opening && { opening: glanced.opening }) };
+        }
+        return look;
       }
     }
     // A branch or an unmaterialized route still needs the lineage-aware reader.
@@ -1414,12 +1480,30 @@ export class PostgreSqlCommandOwner {
     load: boolean,
     forWords: boolean,
     withWorld: boolean,
+    delivery?: LookDelivery,
+    starts?: ReturnType<KeptLooks["newsStarts"]>,
   ) {
     const watching = isWorldWatcher(context);
     assertWorldCommandContext(context, scope, watching ? "runtime:world-observe" : undefined);
     const { worldMembershipId, personaId } = context;
     if (!worldMembershipId || !personaId) throw new AuthorizationRefusedError(VISITOR_DENIED);
     const authorization = worldAuthorization(context);
+    // Capture before the statement can acknowledge anything. A pending
+    // write must settle before PostgreSQL can use this head as its fence.
+    const captured =
+      delivery && !load
+        ? kept.glance(
+            scope,
+            { principalId: authorization.principalId, worldMembershipId, personaId },
+            () => ({ personas: [personaId] }),
+          )
+        : undefined;
+    if (
+      delivery &&
+      !load &&
+      (!captured?.fence || !captured.document || !(await kept.committed(captured)))
+    )
+      return "stale" as const;
     const snapshot = () =>
       this.reader.lookSnapshot(
         authorization,
@@ -1434,6 +1518,23 @@ export class PostgreSqlCommandOwner {
         watching
           ? undefined
           : recognitionHint(scope, { worldMembershipId, personaId }, authorization.principalId),
+        delivery && {
+          ready: delivery.ready,
+          through: delivery.through,
+          ...(captured && { memory: captured }),
+          ...(delivery.news && {
+            news: {
+              entering: delivery.news.entering,
+              ...(delivery.news.placeId !== undefined && { placeId: delivery.news.placeId }),
+              within: OPEN_WITHIN_S,
+              starts: Array.from(starts ?? [], ([sequence, { partitionId, packContentHash }]) => ({
+                sequence: String(sequence),
+                partition: partitionId,
+                pack: packContentHash,
+              })),
+            },
+          }),
+        },
       );
     const head = await snapshot();
     if (!head) return undefined;
@@ -1448,11 +1549,28 @@ export class PostgreSqlCommandOwner {
       ...watchingFrom(watching, installed.policy),
     };
     const self = { ...visitor, principalId: authorization.principalId };
-    if (head.stored) {
-      const state = head.stored;
-      const view = kept.loaded(scope, state, head.brought, self);
+    if (
+      captured?.document &&
+      (captured.headSequence !== head.headSequence ||
+        captured.revision !== head.revision ||
+        captured.packContentHash !== resources.contentHash ||
+        captured.fence?.partitionId !== head.partitionId ||
+        captured.fence.streamId !== head.streamId ||
+        captured.fence.routingEpoch !== head.routingEpoch ||
+        captured.fence.ownerGeneration !== head.ownerGeneration)
+    )
+      return "stale" as const;
+    const full = head.stored ?? (captured && kept.whole(head, captured));
+    if (full) {
+      const state = full;
+      const view = head.stored
+        ? kept.loaded(scope, state, head.brought, self)
+        : visitorView(state.document.state, self, head.brought);
       return {
-        loaded: true,
+        loaded: !!head.stored,
+        news: head.news,
+        saved: head.saved,
+        opening: head.opening,
         whole: state,
         passed: head.passed,
         readiness: head.readiness,
@@ -1525,6 +1643,9 @@ export class PostgreSqlCommandOwner {
     const whole = withWorld ? kept.whole(current, glance) : undefined;
     return {
       loaded: false,
+      news: undefined,
+      saved: false,
+      opening: undefined,
       whole,
       passed: current.passed,
       readiness: current.readiness,
@@ -1916,6 +2037,18 @@ export class PostgreSqlCommandOwner {
       const preview = () => this.submitAt(input, context, trustedWallTime, ownerGeneration);
       return place ? place.journal.exclusive(preview) : preview();
     }
+    if (
+      place &&
+      isVisitorCommand(input.command.type) &&
+      place.journal.saved(input.command.commandId)
+    ) {
+      assertWorldCommandContext(context, input.scope, worldCommandGrant(input));
+      const { stored: replay } = await this.prepare(input, context.principalId);
+      if (replay) {
+        authorizeVisitorReceipt(replay, context);
+        return replay;
+      }
+    }
     // A clock or rule control, or a read of the hands, needs no catch-up before it, and goes into the
     // next batch.
     if (
@@ -2006,7 +2139,7 @@ export class PostgreSqlCommandOwner {
       throw new WorldCatchingUpError();
     };
     const apart = <R>(work: () => Promise<R>) => (place ? place.journal.exclusive(work) : work());
-    const budget = { ...newCatchUpBudget(place?.journal.staleBatches), between };
+    const budget: CatchUpBudget = { ...newCatchUpBudget(place?.journal.staleBatches), between };
     const group: PlaceActGroup = { speculative: false, dropped: false };
     let alone = false;
     let lost = 0;
@@ -2030,6 +2163,8 @@ export class PostgreSqlCommandOwner {
             if (place) this.movedOn(place, budget, group, alone);
             return this.catchUpToEarned(scope, wallTime(), ownerGeneration, budget, correlationId);
           });
+          const clock = budget.authorization;
+          if (place && clock) place.journal.remember("clock-authorization", async () => clock);
           attempted = performance.now();
           const basis = run?.basis;
           return await act(
@@ -2664,23 +2799,35 @@ export class PostgreSqlCommandOwner {
     assertWorldCommandContext(context, input.scope, worldCommandGrant(input));
     if (input.command.type === READ_HOLDINGS) assertReadsHoldings(context);
     const authorization = worldAuthorization(context);
-    // Read under the caller's row security, so remembered per caller, beside the place's memory.
-    const route = () => this.reader.route(authorization, input.scope);
-    // An act that waited is done on the place as it is at its turn, wherever that now is: what its
-    // sender expected of the place holds no longer, and only its receipt's bytes still say it.
+    // A waiting turn follows any move since it was queued. For a new act the batch
+    // checks both the placement held by this memory and the visitor's membership.
     const turn = inLine !== undefined && "turn" in inLine;
-    const canonical = await ((turn
-      ? undefined
-      : place?.journal.remember(
-          `route:${input.scope.spaceId}:${authorization.principalId}`,
-          route,
-        )) ?? route());
+    const held =
+      !turn && isVisitorCommand(input.command.type) && place?.journal.clockFacts(input.scope);
+    const route = () => this.reader.route(authorization, input.scope);
+    const canonical = held
+      ? {
+          partitionId: decodeOpaqueId(held.partitionId, "PartitionId"),
+          streamId: decodeOpaqueId(held.streamId, "StreamId"),
+          routingEpoch: held.routingEpoch,
+        }
+      : await ((turn
+          ? undefined
+          : place?.journal.remember(
+              `route:${input.scope.spaceId}:${authorization.principalId}`,
+              route,
+            )) ?? route());
     const fence = turn
       ? { routingEpoch: canonical.routingEpoch, authorityEpoch: canonical.routingEpoch }
       : input.epochs;
     let content: ReturnType<PostgreSqlWorldOwnerReader["actContent"]> | undefined;
     const readContent = () =>
-      (content ??= this.reader.actContent(authorization, input.scope, input.installation));
+      (content ??= this.placeContent(
+        authorization,
+        input.scope,
+        place?.journal,
+        input.installation,
+      ));
     const previewHead = previewPrefix
       ? await this.reader.clockOwner(input.scope, ownerGeneration, undefined, context.correlationId)
       : undefined;
@@ -2741,6 +2888,24 @@ export class PostgreSqlCommandOwner {
                     input.passed ?? (await passedMedia(this.client, authorization, input.scope)),
                 } as VisitorSurroundings)
               : await this.surroundings(input.scope, context, place?.looks),
+            ...(input.held &&
+              context.worldMembershipId &&
+              context.personaId && {
+                original: await clarificationWords(
+                  this.client,
+                  authorization,
+                  {
+                    ...input.scope,
+                    partitionId: canonical.partitionId,
+                    worldMembershipId: context.worldMembershipId,
+                    personaId: context.personaId,
+                  },
+                  input.held.words,
+                  input.pendingClarification,
+                  input.earlierAsks,
+                  input.wordHistory,
+                ),
+              }),
             ...(input.held && { held: input.held.words }),
           }
         : undefined;
@@ -2766,6 +2931,7 @@ export class PostgreSqlCommandOwner {
               choice = ask;
             },
             input.resumeWords,
+            input.wordHistory,
           )
         : undefined;
     const history =
@@ -2866,7 +3032,9 @@ export class PostgreSqlCommandOwner {
                       worldMembershipId: context.worldMembershipId!,
                       personaId: context.personaId!,
                     },
-                    prepared,
+                    words?.original
+                      ? { ...prepared, request: { ...prepared.request, original: words.original } }
+                      : prepared,
                     this.model,
                     undefined,
                     receipt,
@@ -2966,8 +3134,8 @@ export class PostgreSqlCommandOwner {
 
   /**
    * As `catchUpToEarned`, on the place's memory (issue 1968, decision of 2026-12-23): each due step
-   * is stepped into the memory and queued for the next batch, and the act that found it due steps
-   * on top of it, without waiting for its write. If that write fails, the act's write fails with it,
+   * is stepped into the memory and queued for the next batch. A visitor starts that batch once
+   * all steps are queued and steps on top of it. If that write fails, the act's write fails with it,
    * and `withEarnedClock` steps both again.
    * A refusal does wait: it is an answer, so the steps it stands on are written first, and if the
    * place had moved on without this memory the act decides again (`movedOn`).
@@ -2993,7 +3161,12 @@ export class PostgreSqlCommandOwner {
         return undefined;
       }
       const run = this.earnedInMemory(place.journal, scope, wallTime(), budget.between);
-      if (run !== undefined) return run;
+      if (run !== undefined) {
+        // All deadlines are stepped. Start their single write before stepping the visitor.
+        // A speculative boundary must still go with the act that checks its receipt.
+        if (budget.stepped && !group.speculative && !budget.between) place.journal.release(group);
+        return run;
+      }
       if (spent(budget)) {
         // A boundary nobody has checked the act's receipt for is never written for a refusal.
         if (group.speculative) throw new WorldCatchingUpError();
@@ -3082,7 +3255,7 @@ export class PostgreSqlCommandOwner {
     scope: RuntimeScope,
     facts: PlaceClockFacts,
     through: bigint,
-    /** The client act that found this step due steps after it, so one batch carries both. */
+    /** Hold the steps together until this client act has earned its time. */
     group: PlaceActGroup | undefined,
     /** A lazy advance to `through` when nothing is due before it: the boundary step. */
     settle: boolean,
@@ -3183,6 +3356,10 @@ export class PostgreSqlCommandOwner {
     correlationId?: RuntimeAuthorizationContext["correlationId"],
   ) {
     let owner = await this.reader.clockOwner(scope, ownerGeneration, undefined, correlationId);
+    if (owner) {
+      const { correlationId: _, ...authorization } = owner.authorization;
+      budget.authorization = authorization;
+    }
     for (;;) {
       if (owner === undefined || owner.previewStopped || !owner.policy.running) return undefined;
       if (budget.between && owner.policy.time === "play") return undefined;
@@ -3765,8 +3942,16 @@ export class PostgreSqlCommandOwner {
   }
 
   /** The acts waiting in this place, kept as the world's own system principal. */
-  async waitingActs(scope: RuntimeScope): Promise<PostgreSqlWaitingActs> {
-    return new PostgreSqlWaitingActs(this.client, await this.clockAuthorization(scope), scope);
+  async waitingActs(
+    scope: RuntimeScope,
+    journal?: PostgreSqlPlaceJournal,
+  ): Promise<PostgreSqlWaitingActs> {
+    const read = () => this.clockAuthorization(scope);
+    return new PostgreSqlWaitingActs(
+      this.client,
+      await (journal?.remember("clock-authorization", read) ?? read()),
+      scope,
+    );
   }
 
   /** A native incarnation claims one fenced generation before it can run autonomous work. */
@@ -4289,12 +4474,24 @@ export class PostgreSqlCommandOwner {
       },
     };
   }
+  private placeContent(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeScope,
+    place?: Pick<PostgreSqlPlaceJournal, "remember">,
+    installation?: ActInstallation,
+  ) {
+    // The batch fences the installation hash. Discard the selection with that memory.
+    const read = () => this.reader.actContent(authorization, scope, installation);
+    const key = `act-content:${scope.tenantId}:${scope.worldId}`;
+    return place?.remember(key, read) ?? read();
+  }
+
   /** One authorized snapshot for this pass, shared with the act's visitor policy. */
   behaviorPorts(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeScope,
     place?: Pick<PostgreSqlPlaceJournal, "remember">,
-    readContent = () => this.reader.actContent(authorization, scope),
+    readContent = () => this.placeContent(authorization, scope, place),
   ) {
     let installed: ReturnType<PostgreSqlCommandOwner["readInstalled"]> | undefined;
     const read = () => (installed ??= this.readInstalled(authorization, scope, readContent));
@@ -4674,6 +4871,8 @@ export const HINT_PASS_DEADLINE_MS = 30_000;
 export const CATCH_UP_BUDGET_MS = 1_000;
 
 interface CatchUpBudget {
+  /** The cold admission already resolved the system principal. */
+  authorization?: RuntimeAuthorizationContext;
   used: number;
   startedAt: number;
   slowestMs: number;

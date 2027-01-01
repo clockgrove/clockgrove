@@ -34,11 +34,12 @@ export function placeWords(
   policyVersion: bigint | undefined,
   visitor: Look["visitor"],
   model: ReturnType<typeof refereeModel>,
-  words: { around: VisitorSurroundings },
+  words: { around: VisitorSurroundings; original?: string | null | undefined },
   resources: Look["resources"],
   introductions: readonly string[] | undefined,
   saveWithAct: (ask: PendingAsk) => void,
   resume?: import("@clockgrove/persistence").PendingWords,
+  history?: import("@clockgrove/persistence").WordHistory,
 ): WorldCommandJournal {
   const journal = place.forAct(act, policyVersion);
   return {
@@ -122,7 +123,9 @@ export function placeWords(
             client,
             request.authorization,
             { ...visitor, anchor },
-            prepared,
+            words.original
+              ? { ...prepared, request: { ...prepared.request, original: words.original } }
+              : prepared,
             model,
             undefined,
             {
@@ -143,6 +146,7 @@ export function placeWords(
               },
             },
             players,
+            history,
           );
           decision = { prepared: error.recorded, answer };
         } catch (error) {

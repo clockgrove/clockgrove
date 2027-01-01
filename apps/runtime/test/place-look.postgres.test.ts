@@ -1,7 +1,7 @@
 // test-tier: 1 (30s)
 // test-reason: Starts a database
 // test-seconds: 7
-// test-claim: Warm joined looks replay only new dark-room remarks. Joined looks, assisted choices and typed surroundings send one statement plus one for a cold pack or stale head in one place, several places and sealed rounds. Pauses, assists, dark introductions, mutes, suspensions, watcher inscriptions, passed media, confirmations, wait reports, waiting acts and undo and restart requests refresh without moving the head.
+// test-claim: Concurrent looks claim speech once even on stale probes and deliver a neighbouring game result once. Warm joined looks replay only new dark-room remarks. Joined looks, assisted choices and typed surroundings send one statement plus one for a cold pack or stale head in one place, several places and sealed rounds. Pauses, assists, dark introductions, mutes, suspensions, watcher inscriptions, passed media, confirmations, wait reports, waiting acts and undo and restart requests refresh without moving the head.
 import { visitorKey } from "@clockgrove/application";
 import { decodeCanonicalNode, decodeOpaqueId, encodeCanonicalNode } from "@clockgrove/contracts";
 import { constructTrustedExecutionContext } from "@clockgrove/contracts/trusted";
@@ -105,6 +105,53 @@ it.each(["two-players", "places", "places-rounds", "falling-light", "dark"] as c
               PGPASSWORD: fixture.environment.PGPASSWORD ?? ["local", "fixture"].join("-"),
             },
             async (raw) => {
+              const news: import("../src/guest-citations.js").LookNews[] = [];
+              const delivery = {
+                through: -1n,
+                ready: "all" as const,
+                news: {
+                  entering: true,
+                  receive(value: (typeof news)[number]) {
+                    news.push(value);
+                  },
+                },
+              };
+              const collect = (
+                source: typeof owner,
+                memory: InstanceType<typeof KeptLooks>,
+                who = context,
+              ) =>
+                source.look(
+                  scope,
+                  who,
+                  memory,
+                  true,
+                  undefined,
+                  undefined,
+                  undefined,
+                  undefined,
+                  undefined,
+                  delivery,
+                );
+              // A fresh process has no cut for the unread arrival. Verify the
+              // snapshot fallback separately from a cold load with no news due.
+              if (variant !== "dark") {
+                const previous = await import("../src/world-commands.js");
+                const memory = await import("../src/kept-looks.js");
+                await collect(
+                  new previous.PostgreSqlCommandOwner(raw),
+                  new memory.KeptLooks(() => undefined),
+                );
+                await raw.releaseRead();
+                expect(
+                  executions.some(({ statement }) =>
+                    statement.includes("FROM clockgrove.snapshots"),
+                  ),
+                ).toBe(true);
+                expect(news).toHaveLength(1);
+                news.length = 0;
+                executions.length = 0;
+              }
               // Provisioning uses the same process and loads the pack. Start a fresh owner module graph.
               vi.resetModules();
               const { PostgreSqlCommandOwner, worldAuthorization } = await import(
@@ -112,18 +159,24 @@ it.each(["two-players", "places", "places-rounds", "falling-light", "dark"] as c
               );
               const { KeptLooks } = await import("../src/kept-looks.js");
               const replaySizes: number[] = [];
+              const unreadSizes: number[] = [];
               if (variant === "dark") {
                 const query = raw.query.bind(raw);
                 vi.spyOn(raw, "query").mockImplementation(async (text, values) => {
                   const result = await query(text, values);
-                  for (const row of result.rows as { replay?: { events: unknown[] } }[]) {
+                  for (const row of result.rows as {
+                    replay?: { events: unknown[] };
+                    unread?: { events: unknown[] | null };
+                  }[]) {
                     if (row.replay) replaySizes.push(row.replay.events.length);
+                    if (row.unread?.events) unreadSizes.push(row.unread.events.length);
                   }
                   return result;
                 });
               }
               const owner = new PostgreSqlCommandOwner(raw);
-              const first = await owner.look(scope, context, new KeptLooks(() => undefined));
+              const first = await collect(owner, new KeptLooks(() => undefined));
+              expect(news).toHaveLength(1);
               // Finish the cold reconstruction's deferred read transaction inside its wire count.
               await raw.releaseRead();
               if (variant === "dark") {
@@ -190,14 +243,28 @@ it.each(["two-players", "places", "places-rounds", "falling-light", "dark"] as c
                   );
                 };
                 for (let i = 0; i < 50; i++) await remark(`remark-${i}`);
-                expect(await owner.look(scope, context, kept)).toMatchObject({
+                expect(await collect(owner, kept)).toMatchObject({
                   people: [{ id: other.personaId }],
                 });
+                expect(unreadSizes).toEqual([]);
+                expect(news.at(-1)?.speech.at(-1)?.text).toBe("remark-49");
+                await raw.releaseRead();
                 replaySizes.length = 0;
-                await look(false);
+                unreadSizes.length = 0;
+                executions.length = 0;
+                await collect(owner, kept);
+                expect(executions).toHaveLength(1);
+                expect(unreadSizes).toEqual([]);
                 expect(replaySizes).toEqual([0]);
                 await remark("another");
-                await look(false, true);
+                executions.length = 0;
+                await collect(owner, kept);
+                expect(executions.map((e) => e.statement.includes("read_partition_rows"))).toEqual([
+                  false,
+                  true,
+                ]);
+                expect(unreadSizes).toEqual([1]);
+                expect(news.at(-1)?.speech.map((s) => s.text)).toEqual(["another"]);
                 // Both the stale check and the fresh load start at the same folded head.
                 expect(replaySizes).toEqual([0, 1, 1]);
                 return;
@@ -237,6 +304,8 @@ it.each(["two-players", "places", "places-rounds", "falling-light", "dark"] as c
                   (seen) => {
                     world = seen;
                   },
+                  undefined,
+                  delivery,
                 );
                 expect(executions).toHaveLength(1);
                 expect(executions[0]?.statement).not.toContain("read_partition_rows");
@@ -331,7 +400,52 @@ it.each(["two-players", "places", "places-rounds", "falling-light", "dark"] as c
               expect(
                 (await submit("speak", { text: "Hello" }, null, other, "visitor.say")).outcome,
               ).toBe("committed");
-              expect(await look(false, true)).toMatchObject({ people: [{ id: other.personaId }] });
+              // An app checkpoint records the look without consuming the speech.
+              if (variant === "two-players") {
+                // Asking about the wrong room cannot acknowledge the speech.
+                const refused = new KeptLooks(() => undefined);
+                await owner.look(
+                  scope,
+                  context,
+                  refused,
+                  true,
+                  undefined,
+                  undefined,
+                  undefined,
+                  undefined,
+                  undefined,
+                  { ...delivery, news: { ...delivery.news, placeId: "elsewhere" } },
+                );
+                expect(news.at(-1)?.speech).toEqual([]);
+                const app = new KeptLooks(() => undefined);
+                executions.length = 0;
+                await owner.look(
+                  scope,
+                  context,
+                  app,
+                  true,
+                  owner.lookCheckpoint(scope, context),
+                  undefined,
+                  undefined,
+                  undefined,
+                  undefined,
+                  { ready: "all", through: -1n },
+                );
+                expect(executions).toHaveLength(1);
+              }
+              executions.length = 0;
+              news.length = 0;
+              await withClient(fixture.environment, async (second) => {
+                const otherOwner = new PostgreSqlCommandOwner(second);
+                await Promise.all([collect(owner, kept), collect(otherOwner, kept)]);
+              });
+              expect(executions.map((e) => e.statement.includes("read_partition_rows"))).toEqual([
+                false,
+                true,
+              ]);
+              expect(news).toHaveLength(2);
+              expect(news.flatMap((n) => n.speech.map((s) => s.text))).toEqual(["Hello"]);
+              expect(await look(false)).toMatchObject({ people: [{ id: other.personaId }] });
               if (variant === "places-rounds") {
                 const keys = `'${tenantId}','${worldId}','${timelineId}'`;
                 await sql(`INSERT INTO clockgrove.waiting_acts
@@ -391,6 +505,12 @@ it.each(["two-players", "places", "places-rounds", "falling-light", "dark"] as c
                   worldMembershipId: decodeOpaqueId("watcher-member", "WorldMembershipId"),
                   personaId: decodeOpaqueId("watcher-persona", "WorldPersonaId"),
                 });
+                const snapshots = vi.spyOn(owner.reader, "lookSnapshot");
+                expect(await collect(owner, kept, watcher)).toMatchObject({ watching: true });
+                expect(await snapshots.mock.results.at(-1)?.value).toMatchObject({
+                  news: { atJoin: false },
+                });
+                snapshots.mockRestore();
                 expect(await lookAs(watcher, false)).toMatchObject({
                   watching: true,
                   description: expect.stringContaining("Written here: “Lamp”"),
@@ -401,6 +521,39 @@ it.each(["two-players", "places", "places-rounds", "falling-light", "dark"] as c
               expect(alone).toMatchObject({ ok: true });
               expect(alone).not.toHaveProperty("people");
               if (variant === "places") {
+                // A seat at the other table learns its own ending without
+                // advancing this room. No local event or look cache invalidation.
+                const away = {
+                  ...identity,
+                  worldMembershipId: "upstairs",
+                  personaId: "upstairs-persona",
+                };
+                const ending = {
+                  action: "game-ended",
+                  gameId: "game-1",
+                  game: "race",
+                  ending: "over",
+                  name: "Over",
+                  says: "The race ended.",
+                  players: [{ ...away, score: 1, result: "win" }],
+                  spaces: ["beacon.store"],
+                };
+                await sql(`SET session_replication_role=replica;
+                  INSERT INTO clockgrove.world_memberships (tenant_id,world_id,timeline_id,space_id,principal_id,membership_id,persona_id,roles,grants,privacy_ceiling,committed_at)
+                  SELECT tenant_id,world_id,timeline_id,'beacon.store','reader','upstairs','upstairs-persona',roles,grants,privacy_ceiling,now()
+                  FROM clockgrove.world_memberships WHERE principal_id='reader';
+                  INSERT INTO clockgrove.events(event_id,tenant_id,world_id,timeline_id,partition_id,space_id,stream_id,stream_sequence,partition_sequence,event_type,schema_version,simulation_time,command_id,correlation_id,principal_id,privacy_class,payload_hash,attribution,policy_versions,payload,event_bytes)
+                  SELECT 'result',tenant_id,world_id,timeline_id,partition_id,space_id,'away',1,1,'visitor.commons',2,0,'game','game','reader','public_scene','hash','{}','{}','{"fact":${JSON.stringify(ending)}}','{}'
+                  FROM clockgrove.partition_states WHERE space_id='beacon.store';
+                  UPDATE clockgrove.partition_states SET covered_head_sequence=1 WHERE space_id='beacon.store';`);
+                news.length = 0;
+                executions.length = 0;
+                await collect(owner, kept);
+                await collect(owner, kept);
+                expect(executions).toHaveLength(2);
+                expect(
+                  news.map((n) => n.items.map((i) => ("text" in i ? i.text : i.speech))),
+                ).toEqual([["The race ended. You won."], []]);
                 // The last three events stand for a skip vote, its release and a clock award.
                 // Rebuild from the journal alone and leave the physical head unchanged.
                 const commandId = "skip-vote";

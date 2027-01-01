@@ -33,6 +33,12 @@ import {
 } from "@clockgrove/contracts";
 import type { GamesState } from "@clockgrove/domain";
 import { decodeScenePosition, scenePositionSql } from "./postgres-feed-cursors.js";
+import {
+  decodeLookNews,
+  deliverLook,
+  deliveryHint,
+  type LookDelivery,
+} from "./postgres-look-news.js";
 import { decodeRecognitionVisit } from "./postgres-notebook.js";
 import {
   contentFor,
@@ -51,6 +57,7 @@ import {
 } from "./postgres-place-elsewhere.js";
 import { rememberRows } from "./postgres-place-glance.js";
 import { lookRoster } from "./postgres-place-visitors.js";
+import { type WordHistory, wordHistorySql } from "./postgres-referee.js";
 import {
   decodeSceneReplay,
   type RecognitionHint,
@@ -112,6 +119,7 @@ export interface HydratedWorldOwner extends LockedPartitionState {
 
 /** A space's canonical placement: what routing a command needs, without its state document. */
 export interface WordContext {
+  readonly wordHistory: WordHistory;
   readonly introductions?: readonly string[];
   readonly revision: string;
   readonly installation: ActInstallation;
@@ -470,6 +478,7 @@ export class PostgreSqlWorldOwnerReader {
     known?: Pick<RecognitionHint, "partition" | "pack" | "sequence"> & {
       names: ReadonlySet<string>;
     },
+    visitor?: { worldMembershipId: string; personaId: string },
   ): Promise<WorldOwnerRoute> {
     const stored = await withClientTransaction(
       this.client,
@@ -494,6 +503,7 @@ export class PostgreSqlWorldOwnerReader {
                         AND principal_id=clockgrove.runtime_principal_id()
                         AND (payload->>'kind'='joined' OR payload->>'crossing'='arrives'))
                   ) END AS same_visit,
+                CASE WHEN $5 THEN (${wordHistorySql}) END AS word_history,
                 CASE WHEN $5 THEN state.revision::text END AS words_revision,
                 CASE WHEN $5 AND NOT EXISTS (SELECT FROM clockgrove.world_mode($1,$2,$3,$4) WHERE mode IN ('read_only','paused')) THEN jsonb_build_object(
                   'packId',installation.pack_id,'packVersion',installation.pack_version,
@@ -517,6 +527,8 @@ export class PostgreSqlWorldOwnerReader {
                   known?.partition ?? null,
                   known?.pack ?? null,
                   known?.sequence ?? null,
+                  visitor?.worldMembershipId ?? null,
+                  visitor?.personaId ?? null,
                 ]),
           ],
         );
@@ -525,6 +537,11 @@ export class PostgreSqlWorldOwnerReader {
         const row = record(result.rows[0], "owner route");
         if (forWords && row.installation)
           forWords({
+            wordHistory: Object.fromEntries(
+              Object.entries(record(row.word_history, "word history")).filter(
+                ([, value]) => value !== null,
+              ),
+            ),
             revision: text(row, "words_revision"),
             ...(known && row.same_visit === true && { introductions: [...known.names] }),
             installation: {
@@ -559,6 +576,7 @@ export class PostgreSqlWorldOwnerReader {
     withWorld = false,
     known?: { pack: string; dark?: readonly string[]; shops: boolean },
     recognition?: RecognitionHint,
+    delivery?: LookDelivery,
   ) {
     assertReader(authorization, scope);
     const player = visitorKey({ ...member, principalId: authorization.principalId });
@@ -718,8 +736,9 @@ export class PostgreSqlWorldOwnerReader {
         player,
         CLOCK_POLICY_CHANGED,
         fatalSceneFormat,
-        JSON.stringify({ ...known, recognition }),
+        JSON.stringify({ ...known, recognition, delivery: deliveryHint(delivery) }),
       ],
+      delivery && deliverLook(delivery, load, watching),
     );
     if (!rows.length) return undefined;
     if (rows.length !== 1) throw new JournalRouteNotFoundError(scope.spaceId);
@@ -791,6 +810,9 @@ export class PostgreSqlWorldOwnerReader {
     const passed = forWords ? decodeUploads(row.uploads) : undefined;
     return {
       passed,
+      saved: row.saved === true,
+      opening: typeof row.saved_opening === "string" ? row.saved_opening : undefined,
+      news: delivery?.news ? decodeLookNews(row, content, brought) : undefined,
       readiness: {
         unattended: row.unattended,
         sealedDeadline:

@@ -92,6 +92,9 @@ export const waitingFamily: VisitorFamily<"waiting"> = {
           {
             minutes: {
               kind: "amount",
+              omitted: "one",
+              label: "minutes",
+              singular: "minute",
               says: "how long they wait, in minutes",
               most: MAXIMUM_WAIT_MS / 60_000,
             },

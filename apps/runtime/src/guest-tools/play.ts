@@ -30,12 +30,23 @@ export async function lookForPlay(
   token: string,
   scope: Fields,
   placeId?: string,
+  includeNews = false,
   includeEffect?: (id: unknown) => boolean,
+  held?: Parameters<SharedPlay["lookAt"]>[7],
 ) {
   let world: Fields | undefined;
-  const look = await shared.lookAt(token, scope, placeId, includeEffect, undefined, (value) => {
-    world = value;
-  });
+  const look = await shared.lookAt(
+    token,
+    scope,
+    placeId,
+    includeEffect,
+    undefined,
+    (value) => {
+      world = value;
+    },
+    includeNews ? true : undefined,
+    held,
+  );
   if (world)
     lookWorlds.set(look, { caller: shared.lookAt, token, scope: sharedScope(scope), world });
   return look;

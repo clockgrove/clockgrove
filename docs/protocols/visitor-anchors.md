@@ -563,8 +563,18 @@ world command route. Include `expected.partitionRevision` and a payload such as
 `{ kind: "referee", action }`.
 
 Under lock, each [family of act](../../packages/kernel/docs/visitor-families.md) lists the
-acts open to the player where they stand. The model picks one of that list, or none, by
-a closed choice. No word is matched in code. The pick becomes
+acts open to the player where they stand. To resolve references, the model also sees the
+player's last act and available words from their own journal in this visit, excluding
+taken-back events and resident replies. Speech includes the addressee when known. If any match will do, the model picks one. If the player means a
+particular act but leaves the choice unclear, the model asks which and nominates
+matching acts by closed choices. The `no-effect` refusal quotes up to four distinct
+visible menu names, including strikes. A single distinct name can be confirmed.
+With no safe name, the ordinary no-match refusal applies. The question takes no time
+and changes no scene. The model picks from the current menu as usual. When its pick
+matches an exact label from the last question, speech and operands use the original
+sentence. A possible writing stays out of history. The worker holds it only for the
+next attempt in this visit. All asks for that attempt share the same held words,
+and a question from a later ask counts as the question for the next attempt. If that copy is lost the player must repeat the words. The pick becomes
 the player's own named command, with the ID `<attempt>:act`, authorized, screened and
 refused as if they had named it. The answer is that command's, with the act in
 `value.ruling`. Words said to a resident take their Talk turn. The attempt records the
@@ -576,7 +586,11 @@ An act that needs a name, a description, an amount or a set, such as building or
 second closed question about the same words. A text is a run of the player's own words, picked by
 its first and last word. An amount is picked digit by digit, each member of a set by yes or
 no, and one thing out of several, such as what a sound is aimed at, by its place in a list that ends in
-none. The act's ordinary rules then judge the result. Words that leave a part out are refused with
+none. For an unnamed amount the answer is none at every digit. If mixed with digits, none fills a zero place in a positive number.
+Only zeros alongside none still mean omission. Watering uses as much as the
+vessel holds. Giving, pricing and either side of a trade ask how many. Other amounts default to
+one. An explicit number or all of a known supply takes precedence. The act's ordinary rules then
+judge the result, and the answer names the quantities used. Words that leave a required part out are refused with
 `no-effect` and a reason asking for it, as is an amount with more digits than the act could take.
 
 An attempt in words alone is kept as an id: its sentence goes to the place's owner beside the

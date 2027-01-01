@@ -582,6 +582,7 @@ export interface WorldCommandPorts {
         >,
         confirm?: string,
       ) => VisitorOffer | undefined;
+      readonly original?: string | null | undefined;
       /** The words, when the command names them by an id: nothing recorded of it may hold them. */
       readonly held?: string;
     };

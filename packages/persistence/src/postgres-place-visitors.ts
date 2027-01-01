@@ -128,11 +128,16 @@ export class PlaceVisitors {
   }
 
   /** Whether the memory holds every right `asked` needs. */
-  holds(asked: Asked): boolean {
+  holds(asked: Asked, checkCaller = false): boolean {
     return (
-      (asked.caller === undefined || this.#admitted.has(admission(asked.caller))) &&
+      (!checkCaller || asked.caller === undefined || this.#admitted.has(admission(asked.caller))) &&
       this.#unread(asked).length === 0
     );
+  }
+
+  /** commit_place_batch checked this identity and its roles under the membership lock. */
+  admitted(caller: PlaceCaller): void {
+    this.#admitted.add(admission(caller));
   }
 
   /** Reads the rights `asked` needs and the memory lacks, in the caller's open transaction. */
