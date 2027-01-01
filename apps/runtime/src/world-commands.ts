@@ -135,6 +135,7 @@ import {
   worldContinuousAt,
 } from "@clockgrove/kernel";
 import {
+  type ActInstallation,
   askForWorldAct,
   type BranchMember,
   type ClockOwnerState,
@@ -184,7 +185,7 @@ import type { UtilityDriver } from "./decision-shadow.js";
 import { runEcologyInterventionPass } from "./ecology-interventions.js";
 import type { EcologyMeasurementWindow } from "./ecology-measurements.js";
 import { readAccountEvidence } from "./game-account.js";
-import type { KeptLooks } from "./kept-looks.js";
+import { KeptLooks } from "./kept-looks.js";
 import { OwnerMailboxError, type OwnerMailboxRefusal } from "./mailbox.js";
 import { OwnerMovedError } from "./owner-object.js";
 import { StoredRejectionError } from "./owners.js";
@@ -239,6 +240,8 @@ import { NEWS_BY_TIME, NEWS_BY_TIME_IN_ROUNDS, roundsWait } from "./world-news-k
 export type { VisitorLook } from "./visitor-looks/family.js";
 
 export interface WorldCommandInput {
+  /** Only the worker supplies this act’s fresh installation. */
+  readonly installation?: ActInstallation;
   /** Only a server-built leave can end another player's membership. */
   readonly removePlayer?: PlayerRemoval;
   /** Set only by the paired preview runner, never accepted by the public command decoder. */
@@ -494,6 +497,7 @@ export function authorizeVisitorReceipt(
 }
 
 export interface PreparedBuiltCommand {
+  readonly installation?: ActInstallation;
   readonly tenantMember: boolean;
   readonly ready: boolean;
   readonly input?: WorldCommandInput;
@@ -587,6 +591,7 @@ function undecidedAct(
   const branch = scope.timelineId.startsWith("branch:");
   return {
     tenantMember: true,
+    ...(asked.installation && { installation: asked.installation }),
     ready,
     mode,
     ...(place === undefined || branch ? {} : { placed: true as const }),
@@ -976,12 +981,10 @@ export class PostgreSqlCommandOwner {
    * The visitors of a world with the pack's plain facts: what looking closely tells, what their loads
    * are weighed by when it is `carrying`, and what a thing does used on a character.
    */
-  private async factualVisitors(
-    authorization: Parameters<PostgreSqlWorldOwnerReader["installedFacts"]>[0],
-    scope: Parameters<PostgreSqlWorldOwnerReader["installedFacts"]>[1],
-    resources: Parameters<typeof installedVisitors>[0],
-  ) {
-    const facts = await this.reader.installedFacts(authorization, scope, resources);
+  private factualVisitors({
+    installed: resources,
+    facts,
+  }: Awaited<ReturnType<PostgreSqlWorldOwnerReader["actContent"]>>) {
     const installed = installedVisitors(resources, facts);
     if (!facts.length) return installed;
     indexVisitorMap({ ...installed.policy, facts });
@@ -1000,12 +1003,11 @@ export class PostgreSqlCommandOwner {
     const authorization = worldAuthorization(context);
     if (!stored) placeLoaded();
     const state = stored ?? (await this.reader.hydrate(authorization, scope));
-    const resources = await this.reader.visitorResources(
+    const { installed: resources, facts } = await this.reader.visitorContent(
       authorization,
       scope,
       purpose === "hint" || (purpose === "look" && !watching) ? ["policies", "spaces"] : "policies",
     );
-    const facts = await this.reader.installedFacts(authorization, scope, resources);
     const installed = installedVisitors(resources, facts);
     if (installed.contentHash !== state.packContentHash)
       throw new AuthorizationRefusedError(VISITOR_DENIED);
@@ -1306,14 +1308,12 @@ export class PostgreSqlCommandOwner {
     const authorization = worldAuthorization(context);
     const head = await this.reader.head(authorization, scope);
     if (head === undefined) return undefined;
-    const { installed, resources, named } = await kept.pack(head.packContentHash, async () => {
-      const resources = await this.reader.visitorResources(authorization, scope, [
-        "policies",
-        "spaces",
-      ]);
-      const facts = await this.reader.installedFacts(authorization, scope, resources);
-      return { resources, facts };
-    });
+    const { installed: resources, facts } = await this.reader.visitorContent(authorization, scope, [
+      "policies",
+      "spaces",
+    ]);
+    if (resources.contentHash !== head.packContentHash) return undefined;
+    const { installed, named } = KeptLooks.forGlance(resources, facts);
     const { partitionId } = head;
     const visitor = {
       ...scope,
@@ -2489,12 +2489,9 @@ export class PostgreSqlCommandOwner {
     const fence = turn
       ? { routingEpoch: canonical.routingEpoch, authorityEpoch: canonical.routingEpoch }
       : input.epochs;
-    const visitors = async () =>
-      this.factualVisitors(
-        authorization,
-        input.scope,
-        await this.reader.visitorResources(authorization, input.scope, ["policies", "spaces"]),
-      );
+    let content: ReturnType<PostgreSqlWorldOwnerReader["actContent"]> | undefined;
+    const readContent = () =>
+      (content ??= this.reader.actContent(authorization, input.scope, input.installation));
     const previewHead = previewPrefix
       ? await this.reader.clockOwner(input.scope, ownerGeneration, undefined, context.correlationId)
       : undefined;
@@ -2620,7 +2617,7 @@ export class PostgreSqlCommandOwner {
                 input.removePlayer,
               )),
         ...(accountEvidence && { accountEvidence }),
-        ...this.behaviorPorts(authorization, input.scope, place?.journal),
+        ...this.behaviorPorts(authorization, input.scope, place?.journal, readContent),
         ...(command.type === "visitor.referee" &&
         this.model &&
         context.worldMembershipId &&
@@ -2658,10 +2655,7 @@ export class PostgreSqlCommandOwner {
           : {}),
         ...(isVisitorCommand(command.type)
           ? {
-              visitors: await (place?.journal.remember(
-                `visitors:${input.scope.worldId}:${authorization.principalId}`,
-                visitors,
-              ) ?? visitors()),
+              visitors: this.factualVisitors(await readContent()),
             }
           : {}),
         ...(kernel ? { kernel } : {}),
@@ -4033,34 +4027,15 @@ export class PostgreSqlCommandOwner {
       },
     };
   }
-  /**
-   * The behavior pack and perception declaration, both from one installed-resources read. A place's
-   * owner remembers that read with the place, per caller (it is read under the caller's row
-   * security): the place's every write is fenced on its pack, so an act stepped on a pack replaced
-   * meanwhile never commits, and the memory and this read are thrown away and read afresh.
-   */
+  /** One authorized snapshot for this pass, shared with the act's visitor policy. */
   behaviorPorts(
     authorization: RuntimeAuthorizationContext,
     scope: RuntimeScope,
     place?: Pick<PostgreSqlPlaceJournal, "remember">,
+    readContent = () => this.reader.actContent(authorization, scope),
   ) {
-    let installed:
-      | Promise<{
-          pack: WorldBehaviorPack;
-          visitorPolicy: ReturnType<typeof visitorPolicyOf>;
-          spaces: ReturnType<typeof installedSpaces> | undefined;
-          perception: WorldPerceptionPolicy | undefined;
-          beliefs: BeliefPolicy | undefined;
-          relationships: RelationshipPolicy | undefined;
-        }>
-      | undefined;
-    const read = () => {
-      const fresh = () => this.readInstalled(authorization, scope);
-      installed ??=
-        place?.remember(`installed:${scope.worldId}:${authorization.principalId}`, fresh) ??
-        fresh();
-      return installed;
-    };
+    let installed: ReturnType<PostgreSqlCommandOwner["readInstalled"]> | undefined;
+    const read = () => (installed ??= this.readInstalled(authorization, scope, readContent));
     const { utility } = this;
     // Utility decisions have no conversation fiber. Hold each against the space after releasing the
     // command locks, immediately before its billable call.
@@ -4075,8 +4050,7 @@ export class PostgreSqlCommandOwner {
         behaviorFor: async () => (await read()).pack,
         visitorPolicyFor: async () => (await read()).visitorPolicy,
         spacesFor: async () => (await read()).spaces,
-        visitorFactsFor: async () =>
-          this.reader.installedFacts(authorization, scope, (await read()).pack),
+        visitorFactsFor: async () => (await read()).facts,
       },
       perception: {
         policyFor: async () => (await read()).perception,
@@ -4173,12 +4147,12 @@ export class PostgreSqlCommandOwner {
       ]),
     );
   }
-  private async readInstalled(authorization: RuntimeAuthorizationContext, scope: RuntimeScope) {
-    const installed = await this.reader.installedResources(authorization, scope, [
-      "policies",
-      "archetypes",
-      "spaces",
-    ]);
+  private async readInstalled(
+    authorization: RuntimeAuthorizationContext,
+    scope: RuntimeScope,
+    readContent = () => this.reader.actContent(authorization, scope),
+  ) {
+    const { installed, facts } = await readContent();
     const policyResources = installed.resources.filter((resource) => resource.kind === "policies");
     const policies = policyResources.map((resource) =>
       decodeResource(resource.content, resource.path),
@@ -4194,6 +4168,7 @@ export class PostgreSqlCommandOwner {
     let spaces: ReturnType<typeof installedSpaces> | undefined;
     return {
       pack,
+      facts,
       visitorPolicy,
       // Most clock steps never ask for room definitions. Decode them only on
       // demand, from the same authorized pack snapshot as the policies.

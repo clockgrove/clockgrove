@@ -67,6 +67,7 @@ import {
   forgetCapture,
 } from "./postgres-capture-chain.js";
 import { mapDatabaseError } from "./postgres-journal.js";
+import { declaresGames } from "./postgres-pack-content.js";
 import { asWorldOwner, readPartitionCognition } from "./postgres-partition-cognition.js";
 import { readSharedWorld } from "./postgres-place-elsewhere.js";
 import {
@@ -94,7 +95,6 @@ import {
 import { talkTakenBack } from "./postgres-undo.js";
 import { namedMediaItem, placeBrought, readBringingItem } from "./postgres-visitors.js";
 import {
-  DECLARES_GAMES_SQL,
   DecisionRead,
   decodeLockedPartitionState,
   dueLearners,
@@ -109,6 +109,7 @@ import {
   readHeldLearnedCognition,
   readTimelineClockPolicy,
   readWitnessedLead,
+  record,
   restoring,
   WORLD_COMMAND_TIMEOUTS,
 } from "./postgres-world-command.js";
@@ -1331,8 +1332,8 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
                       state.partition_id),
                     'documentHash', state.document_hash,
                     'stateHash', state.state_hash,
-                    'packContentHash', installation.content_hash,
-                    'declaresGames', ${DECLARES_GAMES_SQL}) AS aggregate,
+                    'packContentHash', installation.content_hash) AS aggregate,
+                  installation.pack_id, installation.pack_version, installation.content_hash,
                   state.clock_owner_generation::text AS generation,
                   state.clock_policy::text AS clock_policy,
                   greatest(state.clock_admitted_horizon, state.simulation_time)::text AS horizon,
@@ -1398,7 +1399,10 @@ export class PostgreSqlPlaceJournal implements WorldCommandJournal, GlancedPlace
               ] as const,
           );
           const locked = decodeLockedPartitionState(
-            row.aggregate,
+            {
+              ...record(row.aggregate, "partition state"),
+              declaresGames: await declaresGames(client, key.tenantId, row),
+            },
             schedules,
             continuation,
             cognition,

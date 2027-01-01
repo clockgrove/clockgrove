@@ -44,7 +44,7 @@ export const ONCE = {
   connections: 2,
   statements: [
     "SELECT clockgrove.check_caller($1,$2,$3,$4,$5,$6,$7,$8,$9) AS facts",
-    "SELECT * FROM clockgrove.prepare_world_act($1, $2, $3, $4, $5, $6, $7, $8::bytea, $9, $10, $11, $12::text[])",
+    "SELECT act.*, (SELECT jsonb_build_object( 'pack_id', pack_id, 'pack_version', pack_version, 'content_hash', content_hash, 'shop_quote_salt', shop_quote_salt) FROM clockgrove_birth.pack_installations WHERE act.tenant_member AND act.status IS NULL AND tenant_id=$1 AND world_id=$2) AS installation FROM clockgrove.prepare_world_act($1, $2, $3, $4, $5, $6, $7, $8::bytea, $9, $10, $11, NULL::text[]) AS act",
   ],
 };
 
