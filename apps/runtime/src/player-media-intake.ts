@@ -240,12 +240,15 @@ export async function takePlayerMedia(
   const state = retain ? "kept" : "words";
   // begin committed the pending job before checking. A failed put or settlement
   // leaves that job for the sweep, including when storage lost its reply.
-  const key = playerMediaKey(job);
-  if (retain)
-    await intake.bucket.put(key, result.bytes, {
-      sha256: await sha256Hex(result.bytes),
-      httpMetadata: { contentType: result.contentType },
-    });
+  if (retain) {
+    const written = await store.write(job, sender, async (key) =>
+      intake.bucket.put(key, result.bytes, {
+        sha256: await sha256Hex(result.bytes),
+        httpMetadata: { contentType: result.contentType },
+      }),
+    );
+    if (!written) return {};
+  }
   const attached = await store.finish(job, sender, result.cost, {
     result: retain ? "file" : "words",
     async record(client) {
@@ -279,7 +282,7 @@ export async function takePlayerMedia(
   });
   // A sweep or world retirement can overtake a slow put. Only a definitive
   // refusal permits deletion here: a lost commit reply may mean it is live.
-  if (!attached && retain) await intake.bucket.delete(key);
+  if (!attached && retain) await intake.bucket.delete(playerMediaKey(job));
   return {};
 }
 

@@ -32,7 +32,7 @@ it("drains expired checks on the recovery cron while leaving an active upload al
       const { body } = await owner.request("/artifacts", { op: "keys" });
       return (body as string[]).filter((key) => key.startsWith("player-media/")).sort();
     };
-    await put(orphan);
+    expect(await store.write(orphan, "principal-outsider", () => put(orphan))).toBe(true);
     await expect(
       store.finish(orphan, "principal-outsider", 5, {
         result: "file",

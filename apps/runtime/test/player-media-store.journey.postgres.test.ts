@@ -9,7 +9,7 @@ import { decodeOpaqueId } from "@clockgrove/contracts";
 import { installAuthorization, type PostgreSqlClient } from "@clockgrove/persistence";
 import { expect, it } from "vitest";
 import { sweepPlayerMedia } from "../src/expired-media.js";
-import { playerMediaKey, playerMediaStore } from "../src/player-media-store.js";
+import { playerMediaStore } from "../src/player-media-store.js";
 import { worldMediaStore } from "../src/world-media-store.js";
 import { startPrivateWorld } from "./private-world-fixture.js";
 import { withClient } from "./world-fixture.js";
@@ -77,7 +77,10 @@ it("keeps clean files only with their records and retries unconfirmed removals",
     try {
       await mkdir(directory);
       const accept = async (job: string) => {
-        await writeFile(join(root, playerMediaKey(job)), "clean");
+        const written = await store.write(job, "principal-outsider", (key) =>
+          writeFile(join(root, key), "clean"),
+        );
+        if (!written) return false;
         return store.finish(job, "principal-outsider", 5, {
           result: "file",
           async record(client) {

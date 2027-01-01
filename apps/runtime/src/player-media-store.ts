@@ -97,6 +97,23 @@ export function playerMediaStore(
         return (rows[0] as { value: string | null }).value;
       });
     },
+    /** Refuse an expired or already settled job before touching its object. The
+     * implicit transaction releases the lock before storage. Settlement checks
+     * again because expiry and world retirement can race the write. */
+    async write(job: string, sender: string, put: (key: string) => Promise<unknown>) {
+      const pending = await connect(async (client) => {
+        const { rows } = await authorizedRead(
+          client,
+          authorization,
+          "SELECT clockgrove.lock_player_media(caller.tenant,$1,$2,$3) AS pending",
+          [worldId, job, sender],
+        );
+        return (rows[0] as { pending: boolean }).pending;
+      });
+      if (!pending) return false;
+      await put(playerMediaKey(job));
+      return true;
+    },
     finish(job: string, sender: string, spentMicrousd: number | "unknown", answer: Answer) {
       return transaction(async (client) => {
         const scope = [tenantId, worldId, job, sender];
