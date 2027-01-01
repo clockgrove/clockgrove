@@ -192,9 +192,15 @@ it.each(["rollback", "failed disposable deploy"])(
                   markRetired(): Promise<void>;
                   resumeSource(source?: string): Promise<void>;
                 };
+                // A hosted database ends sessions left idle in a transaction; a slow step must not.
+                const idle = "ALTER ROLE CURRENT_USER";
+                await stale.query(`${idle} SET idle_in_transaction_session_timeout = '50ms'`);
                 // End the publishing session after the fence commits, before the switch.
                 await withReleaseLock(primary.toString(), async (lock: ReleaseLock) => {
                   await lock.freeze(source);
+                  await stale.query(`${idle} RESET idle_in_transaction_session_timeout`);
+                  await stale.query("SELECT pg_sleep(0.2)");
+                  await lock.verify();
                   await lock.retireSource();
                   await expect(stale.query(write)).rejects.toMatchObject({ code: "25006" });
                 });

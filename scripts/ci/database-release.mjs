@@ -95,8 +95,17 @@ async function endFence(client) {
 
 export class ActivationUnknownError extends Error {}
 
-async function installFence(client) {
+/**
+ * Begins a transaction that holds its locks while other steps work, however long they take. Hosted
+ * PostgreSQL ends a session left idle in a transaction, Neon after 5 minutes.
+ */
+async function beginHolding(client) {
   await client.query("BEGIN");
+  await client.query("SET LOCAL idle_in_transaction_session_timeout = 0");
+}
+
+async function installFence(client) {
+  await beginHolding(client);
   await client.query("SELECT pg_advisory_lock(hashtext('clockgrove.retire'))");
   await client.query(`CREATE FUNCTION clockgrove.reject_retired_write() RETURNS trigger
   LANGUAGE plpgsql AS $body$
@@ -143,7 +152,7 @@ export async function withReleaseLock(connectionString, operation, report = cons
   });
   try {
     await client.connect();
-    await client.query("BEGIN");
+    await beginHolding(client);
     const result = await client.query(
       "SELECT pg_try_advisory_xact_lock(hashtext('clockgrove.deploy')) AS acquired",
     );
