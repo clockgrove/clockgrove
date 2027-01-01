@@ -116,7 +116,7 @@ await withDisposableDatabase(
            FROM pg_authid a WHERE rolname IN (${restricted.map((name) => `'${name}'`).join(", ")})`,
         )
       ).trim(),
-      "5|6",
+      "4|5",
     );
     // Each login role's stored SCRAM verifier is the one for its generated password.
     const verifiers = await psqlQuery(

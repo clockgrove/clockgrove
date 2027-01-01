@@ -48,8 +48,9 @@ const isolationQuery = (providerLogin) => `
           AS identity_link_grant,
         NOT EXISTS (SELECT 1 FROM effective JOIN pg_roles role ON role.oid = effective.role_oid
           CROSS JOIN unnest(ARRAY['clockgrove_management.identity_links','clockgrove_management.workspace_memberships','clockgrove.world_memberships']) AS relation
-          WHERE role.rolname = 'clockgrove_runtime' AND has_any_column_privilege(effective.inherited, relation, 'SELECT')) AS runtime_no_authority_tables,
+          WHERE role.rolname = 'clockgrove_runtime' AND has_any_column_privilege(effective.inherited, relation, 'SELECT,INSERT,UPDATE,REFERENCES')) AS runtime_no_authority_tables,
         has_schema_privilege('clockgrove_runtime', 'clockgrove_management', 'USAGE')
+          AND NOT has_schema_privilege('clockgrove_runtime', 'clockgrove_management', 'CREATE')
           AND has_function_privilege('clockgrove_runtime', 'clockgrove_management.admit_world_guest(text,text,text,text,text)', 'EXECUTE')
           AND NOT EXISTS (SELECT 1 FROM effective JOIN pg_roles role ON role.oid = effective.role_oid
             WHERE role.rolname <> 'clockgrove_runtime'
@@ -67,10 +68,13 @@ const isolationQuery = (providerLogin) => `
                 OR has_any_column_privilege(effective.inherited, c.oid, 'SELECT,INSERT,UPDATE,REFERENCES') END))
           AS identity_writers_no_tables,
         NOT EXISTS (SELECT 1 FROM effective JOIN pg_roles role ON role.oid = effective.role_oid CROSS JOIN pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-          WHERE role.rolname = 'clockgrove_management_reader' AND n.nspname LIKE 'clockgrove%'
+          WHERE (role.rolname = 'clockgrove_management_reader' AND n.nspname LIKE 'clockgrove%'
+              OR role.rolname = 'clockgrove_runtime' AND n.nspname = 'clockgrove_management')
             AND has_schema_privilege(effective.inherited, n.oid, 'USAGE')
             AND has_function_privilege(effective.inherited, p.oid, 'EXECUTE')
-            AND p.oid <> 'clockgrove_management.link_identity(text,text,text,text,text,text)'::regprocedure)
+            AND p.oid <> CASE role.rolname
+              WHEN 'clockgrove_runtime' THEN 'clockgrove_management.admit_world_guest(text,text,text,text,text)'::regprocedure
+              ELSE 'clockgrove_management.link_identity(text,text,text,text,text,text)'::regprocedure END)
           AS identity_writers_one_function,
         (SELECT rolcanlogin = ${providerLogin} AND NOT rolsuper AND NOT rolbypassrls AND NOT rolcreatedb AND NOT rolcreaterole
            FROM pg_roles WHERE rolname = 'clockgrove_mcp_secrets') AS secret_provider_isolated_role,

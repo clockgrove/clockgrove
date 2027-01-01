@@ -2,7 +2,7 @@
 // test-reason: Starts a database
 // test-seconds: 17
 // test-claim: A signed-in player reads the same journal and personal
-//   cursor after a deploy upgrades a populated database.
+//   cursor after a deploy upgrades a populated database and preserves guest places.
 import { randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -203,7 +203,7 @@ it("preserves journal entries and the player's read cursor across a deploy upgra
       tools,
       environment,
       `
-      ALTER ROLE clockgrove_guest_admission LOGIN;
+      ALTER ROLE clockgrove_guest_admission LOGIN PASSWORD '${database.scramVerifier(randomBytes(32).toString("hex"))}';
       INSERT INTO clockgrove_management.guest_places
       SELECT tenant_id, world_id, timeline_id, 'guest:upgrade', 123
       FROM clockgrove.timelines WHERE kind='live' LIMIT 1`,

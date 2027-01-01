@@ -630,6 +630,16 @@ export function upgradeSql({ numbered, named }, stamp) {
       `INSERT INTO clockgrove_release.schema_upgrades(version, digest) VALUES (${version}, '${sha256(sql)}');\n`,
   );
   return Buffer.concat([
+    // Numbered upgrade 2 grants to the retired role, even on projects predating that login.
+    ...(numbered.some(([version]) => version === 2)
+      ? [
+          Buffer.from(`DO $$ BEGIN
+          IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'clockgrove_guest_admission') THEN
+            CREATE ROLE clockgrove_guest_admission NOLOGIN;
+          END IF;
+        END $$;\n`),
+        ]
+      : []),
     ...[...numbered, ...named].flatMap(([, sql]) => [sql, Buffer.from("\n;\n")]),
     Buffer.from(records.join("") + recordUpgrades(named, stamp)),
   ]);
