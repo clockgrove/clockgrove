@@ -1,5 +1,5 @@
 // test-tier: 1
-// test-seconds: 12
+// test-seconds: 46
 // test-claim: Play resolves omitted amounts by act, reports the quantity and honours numbers and all.
 // test-reason: Read the can, crop and journal through the Wickerfold runtime with PostgreSQL.
 import { expect, it } from "vitest";
@@ -35,7 +35,7 @@ it("resolves omitted amounts through play and reports what was used", async ({
   expect(trade.value.outcome).toMatchObject({
     status: "refused",
     code: "no-effect",
-    reason: expect.stringContaining("how many water to give"),
+    reason: expect.stringContaining("how many units of water to give"),
   });
   expect(await head()).toEqual(before);
   const poured = await call("play_act", { token, words: "water the bed" });

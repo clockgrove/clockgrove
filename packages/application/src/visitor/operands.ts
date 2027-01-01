@@ -15,8 +15,8 @@ export type VisitorAsk =
       readonly apart?: true;
     }
   /**
-   * A whole number. The act decides what to do when no amount is named. `most` is the most the act's rules could allow,
-   * or the largest safe integer where they set no bound.
+   * A whole number. The act decides what to do when no amount is named.
+   * `most` is the act’s limit, or the largest safe integer when no bound is known.
    */
   | {
       readonly kind: "amount";
@@ -25,6 +25,7 @@ export type VisitorAsk =
       readonly omitted: "one" | "most" | "ask";
       /** Names the quantity in the answer, including which side of a trade it belongs to. */
       readonly label: string;
+      readonly singular?: string;
     }
   /** Which of these they mean: `keep` stays in the answer whatever they say. */
   | {
@@ -235,7 +236,8 @@ export function withOperands(
   let writes: WordsRange | undefined;
   for (const [field, value] of Object.entries(given)) {
     const ask = asks[field];
-    if (ask?.kind === "amount") amounts.push(`${value} ${ask.label}`);
+    if (ask?.kind === "amount")
+      amounts.push(`${value} ${value === 1 ? (ask.singular ?? ask.label) : ask.label}`);
     if (typeof value !== "object" || !("from" in value)) taken[field] = value;
     else if (ask?.kind === "words" && ask.apart) writes = value;
     else {

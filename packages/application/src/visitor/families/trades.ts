@@ -143,7 +143,8 @@ export const tradesFamily: VisitorFamily<"trades"> = {
       ({
         kind: "amount",
         omitted: "ask",
-        label: `${unitsOf(kind)} to give`,
+        label: `units of ${unitsOf(kind)} to give`,
+        singular: `unit of ${unitsOf(kind)} to give`,
         says: `how much ${unitsOf(kind)} they offer to give`,
         most,
       }) as const;
@@ -152,7 +153,8 @@ export const tradesFamily: VisitorFamily<"trades"> = {
       ({
         kind: "amount",
         omitted: "ask",
-        label: `${unitsOf(kind)} to receive`,
+        label: `units of ${unitsOf(kind)} to receive`,
+        singular: `unit of ${unitsOf(kind)} to receive`,
         says: `how much ${unitsOf(kind)} they ask for`,
         most: Number.MAX_SAFE_INTEGER,
       }) as const;
