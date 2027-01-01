@@ -42,7 +42,10 @@ echo "$1" >> "$LOG"
 case "$1" in
   build)
     test "$2" = --platform=linux/amd64
-    test -x "$5/runtime/clockgrove-media"
+    test "$3" = --provenance=false
+    test "$4" = --load
+    test "$5" = -t
+    test -x "$7/runtime/clockgrove-media"
     test "$MODE" != broken;;
   login) test "$(cat)" = "$MODE";;
   push)

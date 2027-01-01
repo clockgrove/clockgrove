@@ -4,14 +4,14 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { stageMediaImage } from "../../../scripts/ci/media-image-context.mjs";
+import { mediaImageBuildArgs, stageMediaImage } from "../../../scripts/ci/media-image-context.mjs";
 import { ambience, answer, command } from "./fixture.mjs";
 
 const image = "clockgrove-media-test";
 const context = await mkdtemp(path.join(tmpdir(), "media-image-"));
 try {
   await stageMediaImage(context);
-  execFileSync("docker", ["build", "--platform=linux/amd64", "-t", image, context], {
+  execFileSync("docker", mediaImageBuildArgs(image, context), {
     stdio: "inherit",
   });
 } finally {

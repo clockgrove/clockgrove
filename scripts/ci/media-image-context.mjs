@@ -36,3 +36,8 @@ export async function imageDigest(context) {
   }
   return hash.digest("hex");
 }
+
+// Match Wrangler's local build without adding an attestation manifest to the registry tag.
+export function mediaImageBuildArgs(image, context) {
+  return ["build", "--platform=linux/amd64", "--provenance=false", "--load", "-t", image, context];
+}

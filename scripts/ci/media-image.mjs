@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import path from "node:path";
-import { imageDigest, stageMediaImage } from "./media-image-context.mjs";
+import { imageDigest, mediaImageBuildArgs, stageMediaImage } from "./media-image-context.mjs";
 
 // Run as one owned deploy phase. Wrangler's containers push detaches Docker, which would
 // escape the phase's process group. Start Docker directly and keep all children in the group.
@@ -29,7 +29,7 @@ async function publishMediaImage(context, worker, wrangler, account) {
       input,
       stdio: ["pipe", "ignore", "ignore"],
     });
-  docker(["build", "--platform=linux/amd64", "-t", image, context]);
+  docker(mediaImageBuildArgs(image, context));
   // Request Wrangler's short-lived credentials only once the image is ready.
   const { username, password } = containers("registries", "credentials", "--push", "--pull");
   assert(username && password, "Media image login unavailable");
