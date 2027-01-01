@@ -1,9 +1,9 @@
 // test-tier: 1
 // test-seconds: 12
-// test-claim: Undo takes the same wire trips across place counts, commits everywhere together and serializes with another player.
+// test-claim: Undo takes the same wire trips across place counts, commits together, notifies each place and serializes with another player.
 // test-reason: Counts actual PostgreSQL messages and checks independent sessions and durable rows.
 import { decodeOpaqueId } from "@clockgrove/contracts";
-import { PostgreSqlWorldCommandJournal } from "@clockgrove/persistence";
+import { PostgreSqlWorldCommandJournal, withAtomicWorldCommands } from "@clockgrove/persistence";
 import { decodeResource } from "@clockgrove/world-pack-sdk";
 import { expect, it, vi } from "vitest";
 // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
@@ -152,5 +152,40 @@ it("keeps another player's act queued behind an undo", async () => {
         "SELECT count(DISTINCT command_id) FROM clockgrove.events WHERE command_id='friend-join' AND principal_id='friend'",
       ),
     ).toBe("1");
+  });
+});
+
+it("notifies each place only after the undo commits", async () => {
+  await withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
+    const { authorization, undo, sql } = await ready(fixture, 3);
+    const notified: string[] = [];
+    await withClient(fixture.environment, async (client) => {
+      const run = (rollback: boolean) =>
+        withAtomicWorldCommands(client, authorization, async (scoped) => {
+          const journal = new PostgreSqlWorldCommandJournal(scoped, {
+            async notify(result, _unshown, kind, fresh) {
+              notified.push(
+                `${kind}:${fresh}:${result.events.find((event) => event.type === "ClockPolicyChanged")?.eventId}`,
+              );
+              throw new Error("one failed hint must not suppress another");
+            },
+          });
+          expect((await undo(journal)).outcome).toBe("committed");
+          expect(notified).toEqual([]);
+          if (rollback) throw new Error("abort group");
+        });
+      await expect(run(true)).rejects.toThrow("abort group");
+      expect(notified).toEqual([]);
+      await run(false);
+    });
+    const events = await sql(`SELECT string_agg(event_id, ',' ORDER BY event_id)
+      FROM clockgrove.events WHERE event_type='ClockPolicyChanged' AND payload->>'reason'='Undo'`);
+    expect(notified).toHaveLength(3);
+    expect(notified.sort()).toEqual(
+      events
+        .split(",")
+        .map((id) => `live:true:${id}`)
+        .sort(),
+    );
   });
 });

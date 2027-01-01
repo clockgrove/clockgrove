@@ -399,7 +399,8 @@ async function recordUndo(
        FROM jsonb_to_recordset($1::jsonb) AS commands(bytes text, opening text, writing text)`,
     [JSON.stringify(records)],
   );
-  if (rows.length !== records.length || rows.some((row) => !decodeResult(row).events.length))
+  const results = rows.map((row) => decodeResult(row));
+  if (results.length !== records.length || results.some((result) => !result.events.length))
     throw new Error("a place recorded nothing of an undo");
   const updated = await queryInParts(
     client,
@@ -411,6 +412,7 @@ async function recordUndo(
   );
   if (updated.rows.length !== clocks.length || updated.rows.length !== restored.size)
     throw new Error("missing undo clock");
+  return results;
 }
 
 /** Whom a leave takes out of the world for good. */
@@ -515,6 +517,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     // session, and the client may see only the broken socket, not the server's FATAL 25P03.
     let idleExceeded = false;
     let result: JournalExecuteResult;
+    let otherPlaces: JournalExecuteResult[] | undefined;
     let physicalBranch = false;
     // Workers clocks advance only across I/O; every interval here spans database round trips.
     const started = Date.now();
@@ -1538,7 +1541,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
         if (append.elsewhere?.length) {
           if (!restored || !placeCognition || !append.clockPolicy)
             throw new Error("missing restored places");
-          await recordUndo(
+          otherPlaces = await recordUndo(
             this.client,
             place,
             append.clockPolicy,
@@ -1653,19 +1656,20 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     if (this.testHooks.afterCommit || this.notifier)
       await afterWorldCommandCommit(this.client, async () => {
         await this.testHooks.afterCommit?.();
-        if (this.notifier !== undefined) {
+        const notifier = this.notifier;
+        if (!notifier) return;
+        const notify = async (...args: Parameters<JournalPostCommitNotifier["notify"]>) => {
           try {
-            await this.notifier.notify(
-              result,
-              unshown,
-              physicalBranch ? "branch" : "live",
-              written !== undefined,
-              written?.startingThings,
-            );
+            await notifier.notify(...args);
           } catch {
             // Dispatch intent is already canonical; reconciliation owns recovery.
           }
-        }
+        };
+        const kind = physicalBranch ? "branch" : "live";
+        await notify(result, unshown, kind, written !== undefined, written?.startingThings);
+        // Each other place appended a fresh, visible clock control event.
+        if (otherPlaces)
+          await Promise.all(otherPlaces.map((other) => notify(other, undefined, kind, true)));
       });
     return result;
   }

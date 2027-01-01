@@ -9,7 +9,7 @@
 //  caller's as the schema's owner, drops what anyone sent after the act, and counts what went outside the world since.
 //  A turn it takes back does nothing more in a conversation its player had archived, which is not opened again, also when both
 //  are asked for at once, and which nobody else learns of. Its thread is freed whatever other threads are called.
-//  An act, a turn, a conversation's title and state and an undo each wait for the world's lock before they lock a place, so that
+//  An act, a turn, an activation write, a conversation's title and state and an undo each wait for the world's lock before they lock a place, so that
 //  none waits in a circle with another.
 //  A hundred acts are kept to go back through, however many rounds were settled or players came between them.
 //  Sealed edits appended after their decisions replace one target without trimming public acts.
@@ -562,9 +562,22 @@ it("locks the world before anything of it, for an undo as for what it waits for"
     const keyring = await WebCryptoKeyring.fromJson(NATIVE_ARTIFACT_KEYRING);
     const conversations = (client: PostgreSqlClient) =>
       new PostgreSqlConversationStore(client, new PostgreSqlArtifactStore(client, { keyring }));
+    const actor = { scope, participant, actorId: "keeper" };
+    await sql(`UPDATE clockgrove.world_memberships SET privacy_ceiling =
+      jsonb_insert(privacy_ceiling, '{allowedCategories,0}', '"conversation"')
+      WHERE principal_id='reader'`);
+    await by((client) =>
+      new PostgreSqlActivations(client).configure(actor, undefined, {
+        allowModel: false,
+        modelBudget: 0,
+      }),
+    )();
     // Each while another holds the lock: whole, or for the undo as one who acts does.
     for (const [held, act] of [
       ["", () => submit("north", "north")],
+      ["", by((client) => new PostgreSqlActivations(client).acknowledgePerception(actor, "1"))],
+      ["", by((client) => new PostgreSqlActivations(client).acknowledgeEvent(actor, "north"))],
+      ["", by((client) => new PostgreSqlActivations(client).settle(actor, "absent", "noop"))],
       // A saved batch, which this one is too bare to end as.
       [
         "",
