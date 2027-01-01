@@ -299,6 +299,7 @@ INSERT INTO attack_surface (schema_name, table_name, runtime_privilege) VALUES
   ('clockgrove', 'earlier_places', 'none'),
   ('clockgrove', 'player_attempt_words', 'participant_read'),
   ('clockgrove', 'player_history', 'journal_append'),
+  ('clockgrove', 'player_journal_keys', 'journal_append'),
   ('clockgrove', 'hint_requests', 'none'),
   ('clockgrove', 'hint_rulings', 'none'),
   ('clockgrove', 'referee_budgets', 'none'),
@@ -503,7 +504,7 @@ BEGIN
         'clockgrove.authoring_workflows', 'clockgrove.authoring_workflow_transitions', 'clockgrove.authoring_workflow_events',
         'clockgrove.ingestion_deletions', 'clockgrove.artifact_tombstones',
         'clockgrove.ingestion_chunks', 'clockgrove.rule_firings', 'clockgrove.rule_pass_cursors',
-        'clockgrove.player_attempt_words', 'clockgrove.player_history', 'clockgrove.member_feed_cursors', 'clockgrove.owner_placements', 'clockgrove.waiting_acts', 'clockgrove.media_items',
+        'clockgrove.player_attempt_words', 'clockgrove.player_history', 'clockgrove.player_journal_keys', 'clockgrove.member_feed_cursors', 'clockgrove.owner_placements', 'clockgrove.waiting_acts', 'clockgrove.media_items',
         'clockgrove.media_consents', 'clockgrove.media_uploads', 'clockgrove.turn_choices'
       ) THEN 0 ELSE 1 END;
       IF own_rows <> expected_rows THEN

@@ -6,7 +6,13 @@ import {
   // @ts-expect-error -- repository-local JavaScript helper has no declaration file.
 } from "../../../scripts/database/lib.mjs";
 import type { HyperdrivePostgreSqlClient } from "../src/hyperdrive-postgres.js";
-import { connect, type DatabaseFixture, holdCluster, truthOf } from "./world-fixture.js";
+import {
+  connect,
+  type DatabaseFixture,
+  holdCluster,
+  truthOf,
+  withClient,
+} from "./world-fixture.js";
 
 // Journal requests over the two tenants of tests/database/journal-fixture.sql. Each request commits
 // one event and one `world-reactions` dispatch, `dispatch-<name>-j-<side>`, of the given privacy class.
@@ -131,6 +137,7 @@ export function run(journal: PostgreSqlJournal, request: TestRequest) {
 
 /** `truth` runs SQL as the admin; `clients` are runtime-role connections; `close` removes it all. */
 export interface JournalDatabase {
+  withMigrator<T>(operation: (client: HyperdrivePostgreSqlClient) => Promise<T>): Promise<T>;
   readonly truth: (sql: string) => Promise<string>;
   readonly clients: readonly HyperdrivePostgreSqlClient[];
   readonly close: () => Promise<void>;
@@ -145,6 +152,18 @@ export async function openJournalDatabase(connections: number): Promise<JournalD
   const clients = Array.from({ length: connections }, () => connect(cluster.fixture.environment));
   return {
     truth: truthOf(cluster.fixture),
+    withMigrator: (operation) => {
+      const env = cluster.fixture.environment;
+      return withClient(
+        env,
+        async (client) => {
+          await client.query("SET ROLE clockgrove_migrator");
+          return operation(client);
+        },
+        env.PGDATABASE,
+        env.PGUSER,
+      );
+    },
     clients,
     close: async () => {
       await Promise.all(clients.map((client) => client.close()));
