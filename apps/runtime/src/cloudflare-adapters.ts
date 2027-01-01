@@ -3311,6 +3311,7 @@ export class SpaceDO extends OwnerAdapter {
               const stepped = visiting && this.movesWithPlay ? () => undefined : release;
               const place: OwnedPlace = {
                 journal,
+                looks: this.looks,
                 stepped,
                 meter: (client) => activation.counted(client),
               };
