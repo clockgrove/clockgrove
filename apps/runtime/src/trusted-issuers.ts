@@ -18,7 +18,11 @@ import {
   MEDIA_KINDS,
   type MediaKind,
 } from "@clockgrove/contracts";
-import type { CallerTarget, CheckedCaller } from "@clockgrove/persistence";
+import {
+  type CallerTarget,
+  type CheckedCaller,
+  databaseFailureClass,
+} from "@clockgrove/persistence";
 import {
   base64url,
   createLocalJWKSet,
@@ -578,7 +582,9 @@ export class TrustedIssuers implements AuthProviderPort, TokenVerifierPort {
     let result: ExternalIdentityId | CheckedCaller | undefined;
     try {
       result = await this.resolveIdentity(token.issuer, token.subject, scope, token);
-    } catch {
+    } catch (error) {
+      // A database that is away refuses nobody: the caller is told to try again.
+      if (scope && databaseFailureClass(error) === "database_unavailable") throw error;
       if (scope) throw new AuthenticationRefusedError("authentication refused");
       throw new TokenRefusedError("issuer-unavailable");
     }

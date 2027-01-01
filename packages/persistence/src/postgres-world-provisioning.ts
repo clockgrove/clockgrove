@@ -28,8 +28,8 @@ import {
   ProvisioningStageError,
   renameBirth,
 } from "@clockgrove/application";
-
 import { executeJournalStatement, mapDatabaseError } from "./postgres-journal.js";
+import { contentFor } from "./postgres-pack-content.js";
 import { asWorldOwner, insertPartitionCognition } from "./postgres-partition-cognition.js";
 import { insertInitialSchedules, insertStateRows } from "./postgres-schedules.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
@@ -91,13 +91,6 @@ function node(source: Row, column: string): CanonicalNode {
   return value;
 }
 
-function bytes(source: Row, column: string): Uint8Array {
-  const value = source[column];
-  if (!(value instanceof Uint8Array))
-    throw new TypeError(`PostgreSQL column ${column} is not bytes`);
-  return value;
-}
-
 function textArray(source: Row, column: string): string[] {
   const value = source[column];
   if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
@@ -153,17 +146,6 @@ function elementKind(value: string): BirthElementKind {
 
 const declaresPlaces = (value: { type?: unknown; policy?: { places?: unknown } } | null): boolean =>
   value?.type === "clockgrove.world-behavior-policy" && value.policy?.places !== undefined;
-
-function seedResource(value: unknown): BirthSeedResource {
-  const stored = row(value);
-  return {
-    seedId: text(stored, "resource_id"),
-    seedVersion: integer(stored, "resource_version"),
-    sha256: text(stored, "sha256"),
-    path: text(stored, "path"),
-    bytes: bytes(stored, "content"),
-  };
-}
 
 function json(value: unknown): string {
   return JSON.stringify(value);
@@ -541,7 +523,7 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
       async () => {
         const header = await this.client.query(
           `SELECT state_schema_version, state_partition_id, scalars, clock_policy, pack_id,
-                pack_version, simulation_epoch::text AS simulation_epoch, seed_projection_hash,
+                pack_version, content_hash, simulation_epoch::text AS simulation_epoch, seed_projection_hash,
                 -- Read by name, so a schema not yet upgraded, which has no such column, says NULL.
                 to_jsonb(world_birth_states)->>'birth_key' AS birth_key,
                 to_jsonb(world_birth_states)->'deal_streams' AS deal_streams
@@ -573,22 +555,6 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
         const refs = await this.client.query(
           `SELECT seed_id, seed_version, sha256 FROM clockgrove_birth.birth_cognitive_seed_refs
           WHERE ${where} ORDER BY ordinal`,
-          scope,
-        );
-        const resources = await this.client.query(
-          `SELECT resource.resource_id, resource.resource_version, resource.sha256, resource.path, resource.content
-           FROM clockgrove_birth.birth_cognitive_seed_refs AS ref
-           JOIN clockgrove_birth.pack_artifact_resources AS resource
-             ON resource.tenant_id = ref.tenant_id
-            AND resource.pack_id = ref.pack_id
-            AND resource.pack_version = ref.pack_version
-            AND resource.resource_kind = ref.seed_kind
-            AND resource.resource_id = ref.seed_id
-            AND resource.resource_version = ref.seed_version
-            AND resource.sha256 = ref.sha256
-          WHERE ref.tenant_id = $1 AND ref.world_id = $2 AND ref.timeline_id = $3
-            AND ref.birth_version = $4
-          ORDER BY ref.ordinal`,
           scope,
         );
         const birth: BirthState = {
@@ -643,33 +609,48 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
         };
         return {
           birth,
-          seedResources: resources.rows.map(seedResource),
-          ...(await this.placesPolicy(authorization.tenantId, state)),
+          ...(await this.birthResources(authorization.tenantId, state, birth)),
         };
       },
     );
   }
 
-  /**
-   * The pack's behavior policy, when it declares places. Only a policy that may, by its bytes, is
-   * sent: one that names them, or writes a letter as an escape.
-   */
-  private async placesPolicy(
-    tenantId: string,
-    header: Row,
-  ): Promise<Pick<StoredBirth, "placesPolicy">> {
-    const found = await this.client.query(
-      `SELECT resource_id, resource_version, sha256, path, content
-         FROM clockgrove_birth.pack_artifact_resources
-        WHERE tenant_id = $1 AND pack_id = $2 AND pack_version = $3 AND resource_kind = 'policies'
-          AND (position('places'::bytea IN content) > 0 OR position('\\x5c75'::bytea IN content) > 0)
-        ORDER BY path`,
-      [tenantId, text(header, "pack_id"), text(header, "pack_version")],
+  /** Resolve only the seeds named by this birth, in its recorded order. */
+  private async birthResources(tenantId: string, header: Row, birth: BirthState) {
+    const { resources } = await contentFor(this.client, tenantId, {
+      packId: text(header, "pack_id"),
+      packVersion: text(header, "pack_version"),
+      contentHash: text(header, "content_hash"),
+    });
+    const seedResource = ({
+      id,
+      version,
+      sha256,
+      path,
+      content,
+    }: (typeof resources)[number]): BirthSeedResource => ({
+      seedId: id,
+      seedVersion: version,
+      sha256,
+      path,
+      bytes: content.slice(),
+    });
+    const key = (id: string, version: number, sha256: string) =>
+      JSON.stringify([id, version, sha256]);
+    const seeds = new Map(
+      resources
+        .filter((r) => r.kind === "cognitiveSeeds")
+        .map((r) => [key(r.id, r.version, r.sha256), r]),
     );
-    const placesPolicy = found.rows
-      .map(seedResource)
-      .find(({ bytes }) => declaresPlaces(JSON.parse(new TextDecoder().decode(bytes))));
-    return placesPolicy === undefined ? {} : { placesPolicy };
+    const seedResources = birth.seedRefs.flatMap(({ seedId, seedVersion, sha256 }) => {
+      const seed = seeds.get(key(seedId, seedVersion, sha256));
+      return seed ? [seedResource(seed)] : [];
+    });
+    const places = resources.find(
+      ({ kind, content }) =>
+        kind === "policies" && declaresPlaces(JSON.parse(new TextDecoder().decode(content))),
+    );
+    return { seedResources, ...(places && { placesPolicy: seedResource(places) }) };
   }
 
   /**
@@ -694,15 +675,6 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
     const shared = row(found.rows[0]).birth as SharedBirth;
     const rename = renameBirth(shared, tenantId, text(header, "birth_key"));
     const birth = JSON.parse(rename(json(shared.birth))) as BirthState;
-    const resources = await this.client.query(
-      `SELECT resource_id, resource_version, sha256, path, content
-         FROM clockgrove_birth.pack_artifact_resources
-         JOIN jsonb_array_elements($4::jsonb) WITH ORDINALITY AS ref(seed, ordinal)
-           ON resource_id = seed->>'seedId' AND resource_version = (seed->>'seedVersion')::integer
-          AND sha256 = seed->>'sha256'
-        WHERE ${where} AND resource_kind = 'cognitiveSeeds' ORDER BY ordinal`,
-      [...pack, json(birth.seedRefs)],
-    );
     return {
       birth: {
         ...birth,
@@ -713,8 +685,7 @@ export class PostgreSqlWorldProvisioningStore implements WorldProvisioningStore 
         clockPolicy: node(header, "clock_policy"),
         seedProjectionHash: text(header, "seed_projection_hash"),
       },
-      seedResources: resources.rows.map(seedResource),
-      ...(await this.placesPolicy(tenantId, header)),
+      ...(await this.birthResources(tenantId, header, birth)),
     };
   }
 

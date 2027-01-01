@@ -432,7 +432,7 @@ export interface RuntimeOwnerBindings extends RouteBindings {
         readonly mode?: WorldModeState;
         /** Its live place was found with the rest, so `submit` need not ask for it (issue 2051). */
         readonly placed?: true;
-      } & Pick<PreparedBuiltCommand, "authored" | "branchMember" | "judgement">
+      } & Pick<PreparedBuiltCommand, "installation" | "authored" | "branchMember" | "judgement">
     >;
     submit(
       input: WorldCommandInput,
@@ -1243,6 +1243,7 @@ export class RuntimeWorker {
           identified.principalId,
           await this.screening(request, input.scope, identified.principalId, decoded),
         ));
+      if (prepared.installation) input = { ...input, installation: prepared.installation };
       // A preview must never enter the receipt replay path, which can finish a turn.
       if (options.preview && prepared.stored) throw new WorldOwnerUnavailableError();
       const { personalDetails } = this.bindings;
