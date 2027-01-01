@@ -1,7 +1,7 @@
 import type {
   EnteredWorld,
   EntryRefusal,
-  JournalExecuteRequest,
+  HeldPerception,
   KeptWorldStore,
   OverseenWorld,
   PackBirth,
@@ -19,26 +19,29 @@ import type {
 import {
   AuthorizationRefusedError,
   BIRTH_VERSION,
+  EpisodeRefusedError,
   encodeCanonicalNode,
+  episodeRefusal,
+  JOURNAL_EVENT_REGISTRY,
   PackVersionConflictError,
   ProvisioningCaseConflictError,
   recordMetric,
+  verifyCognitiveEvents,
   WORLD_GENESIS_CREATED,
   WORLD_SEED_COMMAND_APPLIED,
   WorldStartRefusedError,
 } from "@clockgrove/application";
 import { decodeCanonicalNode, decodeOpaqueId } from "@clockgrove/contracts";
-import { executeJournalStatement, mapDatabaseError } from "./postgres-journal.js";
-import { PostgreSqlPerceptionStore } from "./postgres-perceptions.js";
+import { encodeRequest, mapDatabaseError } from "./postgres-journal.js";
 import type { PostgreSqlClient } from "./postgres-transaction.js";
-import { installAuthorization, withClientTransaction } from "./postgres-transaction.js";
+import { withClientStatement, withClientTransaction } from "./postgres-transaction.js";
 import {
-  insertLivePartition,
   PostgreSqlWorldProvisioningStore,
   readProvisionedWorld,
 } from "./postgres-world-provisioning.js";
 import type { R2ObjectEraser } from "./r2-bucket.js";
 import { sha256Hex } from "./r2-bucket.js";
+import { currentTrace } from "./trace-context.js";
 
 /**
  * The worlds people keep (issue 2164). Each birth uses one transaction. Ordinary births take a
@@ -70,11 +73,16 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
     let town: string | undefined;
     const result = await withClientTransaction(this.client, { authorization }, () =>
       operation((input) =>
-        this.startInTransaction(input, (id) => {
+        this.birth(input, true, (id) => {
           town = id;
         }),
       ),
     );
+    this.reportBirth(authorization, town);
+    return result;
+  }
+
+  private reportBirth(authorization: RuntimeAuthorizationContext, town: string | undefined) {
     if (town)
       recordMetric(this.metrics, {
         name: "private_worlds_started",
@@ -83,11 +91,10 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
         label: "started",
         value: 1,
       });
-    return result;
   }
 
-  start(input: WorldStart): Promise<ProvisionedWorld> {
-    return this.birthTransaction(input.authorization, (start) => start(input));
+  async start(input: WorldStart): Promise<ProvisionedWorld> {
+    return this.birth(input, false, (town) => this.reportBirth(input.authorization, town));
   }
 
   /** The old world stays playable if any part of the new birth fails. */
@@ -133,96 +140,80 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
     });
   }
 
-  private async startInTransaction(
+  private async birth(
     request: WorldStart,
+    inTransaction: boolean,
     openedTown: (town: string) => void,
   ): Promise<ProvisionedWorld> {
-    const { authorization, caseId, keeper, world } = request;
+    const { authorization, caseId } = request;
     const { tenantId } = authorization;
-    const admitted = await this.client.query(
-      "SELECT clockgrove.admit_world($1, $2, $3, $4, $5, $6, $7) AS answer",
-      [
-        tenantId,
-        world.worldId,
-        world.timelineId,
-        caseId,
-        request.requestHash,
-        keeper.personId,
-        keeper.guest,
-      ],
-    );
-    const { answer } = admitted.rows[0] as { answer: string };
-    if (answer === "started") return readProvisionedWorld(this.client, tenantId, caseId);
-    if (answer === "conflict") throw new ProvisioningCaseConflictError(tenantId, caseId);
-    if (answer === "limit") {
-      const { rows } = await this.client.query("SELECT clockgrove.my_kept_worlds($1) AS worlds", [
-        tenantId,
-      ]);
-      throw new WorldStartRefusedError(
-        "WORLD_LIMIT_REACHED",
-        (rows[0] as { worlds: string[] }).worlds,
-      );
-    }
-    if (answer !== "admitted") throw new WorldStartRefusedError("WORLD_START_RULE_UNSET");
-    const input = await this.reserveDeal(request);
-    const { journal } = input;
-    await this.storePack(tenantId, input.pack);
-    await this.insertWorld(input);
-    await this.journal(journal);
-    for (const place of input.live) await insertLivePartition(this.client, journal, place);
-    if (input.opening) {
-      const system = {
-        tenantId,
-        principalId: decodeOpaqueId(`system:world:${world.worldId}`, "PrincipalId"),
-        privacyCeiling: authorization.privacyCeiling,
-      };
-      const [first, ...others] = input.live.map(({ partition }) => partition.partitionId);
-      if (first === undefined) throw new TypeError("a world runs on a partition");
-      const scope = { tenantId, ...world, partitionId: first };
-      await installAuthorization(this.client, system);
-      // Every place goes on under the opening's rule state; the minds are the world's, written once.
-      const cursors = await this.client.query(
-        `INSERT INTO clockgrove.rule_pass_cursors
-           (tenant_id,world_id,timeline_id,partition_id,covered_sequence,carry)
-           SELECT tenant_id,world_id,timeline_id,partition_id,head_sequence,$5::jsonb
-             FROM clockgrove.timeline_partitions
-            WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id = ANY ($4::text[])
-           RETURNING partition_id, covered_sequence::text`,
-        [
-          tenantId,
-          world.worldId,
-          world.timelineId,
-          [first, ...others],
-          JSON.stringify(input.opening.carry),
-        ],
-      );
-      const covered = (cursors.rows as { partition_id: string; covered_sequence: string }[]).find(
-        ({ partition_id }) => partition_id === first,
-      );
-      if (covered === undefined || cursors.rows.length !== input.live.length)
-        throw new Error("a place of the opening has no partition");
-      const written = await new PostgreSqlPerceptionStore(this.client).recordInTransaction(
-        system,
-        scope,
-        0n,
-        BigInt(covered.covered_sequence),
-        input.opening.drafts.map((draft) => ({ draft, commandId: journal.command.commandId })),
-      );
-      if (written !== "recorded") throw new Error("unexpected perception cursor at birth");
-      await installAuthorization(this.client, authorization);
-    }
-    if (input.from) {
-      const { townWorldId, entry } = input.from;
-      openedTown(townWorldId);
-      const opened = await this.client.query(
-        "SELECT clockgrove.open_world($1, $2, $3, $4) AS opened",
-        [tenantId, world.worldId, townWorldId, entry],
-      );
-      if (!(opened.rows[0] as { opened: boolean }).opened)
+    const traceId = currentTrace()?.traceId;
+    const sql =
+      "SELECT clockgrove.start_private_world($1,$2,$3,$4,$5) AS answer" +
+      (traceId === undefined ? "" : " FROM set_config('app.trace_id',$6,true)");
+    const auth = birthAuthority(authorization);
+    let input = request;
+    const deal = request.from && request.deal;
+    const values = (options: { takeDeal?: true; nextDeal?: string }, store = false) => [
+      auth,
+      birthSeed(input, options),
+      options.takeDeal ? null : input.journal.commandBytes,
+      options.takeDeal ? null : encodeRequest(input.journal),
+      store ? sharedPack(input.pack) : null,
+      ...(traceId === undefined ? [] : [traceId]),
+    ];
+    const read = (row: unknown) => (row as { answer: BirthAnswer }).answer;
+    const next = deal
+      ? (row: unknown) => {
+          const held = read(row);
+          if (held.status !== "deal") return undefined;
+          const dealt = deal(held.cursor);
+          input = dealt.start;
+          return values({ nextDeal: dealt.next }, held.needsPack);
+        }
+      : undefined;
+    const send = async (args: readonly unknown[]) => {
+      if (!inTransaction) return withClientStatement(this.client, sql, args, next);
+      const first = await this.client.query(sql, args);
+      const more = next?.(first.rows[0]);
+      return more ? this.client.query(sql, more) : first;
+    };
+    let answer: BirthAnswer;
+    try {
+      const args = values(deal ? { takeDeal: true } : {});
+      answer = read((await send(args)).rows[0]);
+      if (answer.status === "pack") {
+        args[4] = sharedPack(input.pack);
+        answer = read((await send(args)).rows[0]);
+      }
+    } catch (error) {
+      if ((error as { code?: string })?.code === "CG349")
         throw new AuthorizationRefusedError(
           "Only someone who may act in the shared world may start a world from it.",
         );
+      throw mapDatabaseError(error, input.journal);
     }
+    if (answer.status === "pack-conflict") {
+      const artifact = input.pack.genesis.artifact;
+      throw new PackVersionConflictError(
+        artifact.packId,
+        artifact.version,
+        answer.installed ?? "",
+        artifact.contentHash,
+      );
+    }
+    if (answer.status === "conflict") throw new ProvisioningCaseConflictError(tenantId, caseId);
+    if (answer.status === "limit")
+      throw new WorldStartRefusedError("WORLD_LIMIT_REACHED", answer.worlds);
+    if (answer.status === "unknown") throw new AuthorizationRefusedError("Unknown world.");
+    if (answer.status === "no-rule") throw new WorldStartRefusedError("WORLD_START_RULE_UNSET");
+    if (answer.status === "started") {
+      if (answer.world.lifecycleStatus !== "ready")
+        throw new TypeError(`provisioning case ${caseId} is ready but its world is not`);
+      return answer.world;
+    }
+    if (answer.status !== "created") throw new Error("unexpected birth result");
+    if (input.from) openedTown(input.from.townWorldId);
     const { packId, version, contentHash } = input.pack.genesis.artifact;
     return {
       tenantId,
@@ -444,150 +435,110 @@ export class PostgreSqlKeptWorldStore implements KeptWorldStore {
     );
     return (rows[0] as { marked: boolean }).marked;
   }
+}
 
-  private async reserveDeal(input: WorldStart): Promise<WorldStart> {
-    if (!input.deal || !input.from) return input;
-    const key = [input.authorization.tenantId, input.from.townWorldId];
-    const { rows } = await this.client.query(
-      "SELECT private_deal_cursor FROM clockgrove.worlds WHERE tenant_id=$1 AND world_id=$2 FOR NO KEY UPDATE",
-      key,
-    );
-    if (!rows.length) throw new AuthorizationRefusedError("Unknown world.");
-    const { start, next } = input.deal(
-      (rows[0] as { private_deal_cursor: string | null }).private_deal_cursor,
-    );
-    await this.client.query(
-      "UPDATE clockgrove.worlds SET private_deal_cursor=$3 WHERE tenant_id=$1 AND world_id=$2",
-      [...key, next],
-    );
-    return start;
-  }
+type BirthAnswer =
+  | { status: "started"; world: ProvisionedWorld }
+  | { status: "created" | "conflict" | "no-rule" | "unknown" | "pack" }
+  | { status: "limit"; worlds: string[] }
+  | { status: "pack-conflict"; installed: string | null }
+  | { status: "deal"; cursor: string | null; needsPack: boolean };
 
-  /** Stores the pack and its birth unless the tenant has them: one read, and one write the first time. */
-  private async storePack(tenantId: string, pack: PackBirth): Promise<void> {
-    const { artifact, resources, authoringDeclarations } = pack.genesis;
-    const key = [tenantId, artifact.packId, artifact.version];
-    const stored = () =>
-      this.client.query(
-        `SELECT artifact.content_hash, birth.pack_id IS NOT NULL AS born
-           FROM clockgrove_birth.pack_artifacts AS artifact
-           LEFT JOIN clockgrove_birth.pack_births AS birth USING (tenant_id, pack_id, pack_version)
-          WHERE artifact.tenant_id = $1 AND artifact.pack_id = $2 AND artifact.pack_version = $3`,
-        key,
-      );
-    let [found] = (await stored()).rows as { content_hash: string; born: boolean }[];
-    if (!found?.born) {
-      await this.client.query(
-        `WITH artifact AS (
-           INSERT INTO clockgrove_birth.pack_artifacts
-             (tenant_id, pack_id, pack_version, content_hash, engine_compatibility,
-              resource_manifest_hash, asset_manifest_hash, migration_set_hash, build_tool_version,
-              authoring_declarations)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)
-           ON CONFLICT DO NOTHING RETURNING 1
-         ), resources AS (
-           INSERT INTO clockgrove_birth.pack_artifact_resources
-             (tenant_id, pack_id, pack_version, resource_kind, resource_id, resource_version, path,
-              sha256, content)
-           SELECT $1, $2, $3, kind, id, version, path, sha256, decode(content, 'base64')
-             FROM artifact, jsonb_to_recordset($11::jsonb)
-               AS resource(kind text, id text, version integer, path text, sha256 text, content text)
-         )
-         INSERT INTO clockgrove_birth.pack_births
-           (tenant_id, pack_id, pack_version, birth, graph, genesis_event_id)
-         VALUES ($1, $2, $3, $12::jsonb, $13::jsonb, $14) ON CONFLICT DO NOTHING`,
-        [
-          ...key,
-          artifact.contentHash,
-          artifact.engineCompatibility,
-          artifact.resourceManifestHash,
-          artifact.assetManifestHash,
-          artifact.migrationSetHash,
-          artifact.buildToolVersion,
-          authoringDeclarations ? JSON.stringify(authoringDeclarations) : null,
-          JSON.stringify(
-            resources.map(({ bytes, ...resource }) => ({ ...resource, content: base64(bytes) })),
-          ),
-          JSON.stringify(pack.shared),
-          JSON.stringify(pack.graph),
-          pack.genesisEventId,
-        ],
-      );
-      [found] = (await stored()).rows as { content_hash: string; born: boolean }[];
-    }
-    if (found?.content_hash !== artifact.contentHash)
-      throw new PackVersionConflictError(
-        artifact.packId,
-        artifact.version,
-        found?.content_hash ?? "",
-        artifact.contentHash,
-      );
-  }
+function birthAuthority(auth: RuntimeAuthorizationContext) {
+  const { tenantId, principalId, privacyCeiling, callerKind, correlationId } = auth;
+  const ownerCeiling = {
+    ...privacyCeiling,
+    allowedCategories: [...new Set([...privacyCeiling.allowedCategories, "private_cognition"])],
+  };
+  return JSON.stringify({
+    tenantId,
+    principalId,
+    privacyCeiling,
+    ownerCeiling,
+    callerKind,
+    correlationId,
+    authenticationMethod: auth.authentication?.method,
+  });
+}
 
-  /** The world's routes, its case, installation and birth header, in one statement. */
-  private async insertWorld(input: WorldStart): Promise<void> {
-    const { world, header, pack } = input;
-    const { artifact, seedCommands } = pack.genesis;
-    const { birth } = pack.shared;
-    await this.client.query(
-      `WITH place AS (
-         SELECT * FROM jsonb_to_recordset($4::jsonb)
-           AS place("partitionId" text, "spaceId" text, "streamId" text)
-       ), partitions AS (
-         INSERT INTO clockgrove.timeline_partitions
-           (tenant_id, world_id, timeline_id, partition_id, space_id)
-         SELECT $1, $2, $3, "partitionId", "spaceId" FROM place
-       ), streams AS (
-         INSERT INTO clockgrove.streams
-           (tenant_id, world_id, timeline_id, partition_id, space_id, stream_id)
-         SELECT $1, $2, $3, "partitionId", "spaceId", "streamId" FROM place
-       ), started AS (
-         INSERT INTO clockgrove_birth.provisioning_cases
-           (tenant_id, case_id, request_hash, pack_id, pack_version, content_hash, status,
-            seeded_commands, world_id)
-         VALUES ($1, $5, $6, $7, $8, $9, 'ready', $10, $2)
-       ), installation AS (
-         INSERT INTO clockgrove_birth.pack_installations
-           (tenant_id, installation_id, case_id, world_id, pack_id, pack_version, content_hash, status)
-         VALUES ($1, $11, $5, $2, $7, $8, $9, 'installed')
-       )
-       INSERT INTO clockgrove_birth.world_birth_states
-         (tenant_id, world_id, timeline_id, birth_version, pack_id, pack_version, content_hash,
-          state_schema_version, state_partition_id, scalars, clock_policy, simulation_epoch,
-          seed_projection_hash, birth_key, deal_streams)
-       VALUES ($1, $2, $3, $12, $7, $8, $9, $13, $14, $15::jsonb, $16::jsonb, $17::bigint, $18, $19, $20::jsonb)`,
-      [
-        input.authorization.tenantId,
-        world.worldId,
-        world.timelineId,
-        JSON.stringify(input.partitions),
-        input.caseId,
-        input.requestHash,
-        artifact.packId,
-        artifact.version,
-        artifact.contentHash,
-        seedCommands.length,
-        input.installationId,
-        BIRTH_VERSION,
-        birth.stateSchemaVersion,
-        header.statePartitionId,
-        JSON.stringify(header.scalars),
-        JSON.stringify(encodeCanonicalNode(input.clock)),
-        birth.simulationEpoch,
-        header.seedProjectionHash,
-        input.birthKey,
-        JSON.stringify(input.dealStreams) ?? null,
-      ],
-    );
-  }
-
-  private async journal(request: JournalExecuteRequest): Promise<void> {
-    try {
-      await executeJournalStatement(this.client, request);
-    } catch (error) {
-      throw mapDatabaseError(error, request);
+function birthSeed(input: WorldStart, deal: { takeDeal?: true; nextDeal?: string }) {
+  const {
+    pack,
+    opening,
+    world,
+    caseId,
+    keeper,
+    requestHash,
+    from,
+    partitions,
+    live,
+    installationId,
+    header,
+    birthKey,
+    dealStreams,
+  } = input;
+  const { artifact, seedCommands } = pack.genesis;
+  const { stateSchemaVersion, simulationEpoch } = pack.shared.birth;
+  if (deal.takeDeal)
+    return JSON.stringify({
+      ...world,
+      caseId,
+      keeper,
+      requestHash,
+      from,
+      artifact,
+      birthVersion: BIRTH_VERSION,
+      ...deal,
+    });
+  if (opening) {
+    decodeOpaqueId(`system:world:${world.worldId}`, "PrincipalId");
+    verifyCognitiveEvents(opening.drafts, JOURNAL_EVENT_REGISTRY);
+    // At birth an episode can cite only earlier perceptions in this opening.
+    const held = new Map<string, HeldPerception>();
+    for (const draft of opening.drafts) {
+      if (draft.type === "PerceptionRecorded" && draft.schemaVersion === 2)
+        held.set(draft.eventId, draft);
+      if (draft.type === "EpisodeRecorded") {
+        const refusal = episodeRefusal(draft.actorId, draft.payload, held);
+        if (refusal !== undefined) throw new EpisodeRefusedError(refusal);
+      }
     }
   }
+  return JSON.stringify(
+    {
+      ...world,
+      caseId,
+      keeper,
+      requestHash,
+      from,
+      partitions,
+      places: live,
+      installationId,
+      header,
+      birthKey,
+      dealStreams,
+      opening,
+      artifact,
+      commands: seedCommands.length,
+      birthVersion: BIRTH_VERSION,
+      stateSchemaVersion,
+      simulationEpoch,
+      clock: encodeCanonicalNode(input.clock),
+      ...deal,
+    },
+    (_key, value: unknown) => (typeof value === "bigint" ? value.toString() : value),
+  );
+}
+
+function sharedPack(pack: PackBirth) {
+  const { resources, authoringDeclarations } = pack.genesis;
+  return JSON.stringify({
+    authoringDeclarations,
+    birth: pack.shared,
+    graph: pack.graph,
+    genesisEventId: pack.genesisEventId,
+    resources: resources.map(({ bytes, ...resource }) => ({ ...resource, content: base64(bytes) })),
+  });
 }
 
 /**
