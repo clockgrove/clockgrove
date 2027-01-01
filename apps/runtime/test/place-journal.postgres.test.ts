@@ -280,7 +280,7 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
           expect(statements.filter((text) => text.includes(LOAD))).toHaveLength(1);
           const writes = statements.filter((text) => text.includes(BATCH));
           expect(writes).toHaveLength(journal.batches.length);
-          expect(statements.filter((text) => /^\s*(BEGIN|COMMIT)/iu.test(text))).toHaveLength(2);
+          expect(statements.filter((text) => /^\s*(BEGIN|COMMIT)/iu.test(text))).toHaveLength(0);
           // The first act is written alone; every act of a wave arrives while the previous write is
           // held open, so each wave is exactly the next batch.
           expect(journal.batches).toEqual([1, 5, 6, 6, 6, 6]);
@@ -724,7 +724,11 @@ describe("a place keeps itself in memory and saves acts in batches", () => {
         const [one, lone, two, three, four, five, filler] = weather(world, "fenced", 7);
         await submit(provisioned, journal, one!);
         // The place and every fact read with it come from one snapshot.
-        expect(statements).toContain("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+        expect(statements).toHaveLength(2);
+        expect(statements[0]).toContain(LOAD);
+        expect(statements[0]).toContain("AS schedules");
+        expect(statements[0]).toContain("AS cognition");
+        expect(statements[1]).toContain(BATCH);
         await withClient(fixture.environment, (other) =>
           executeWorldCommand(commandRequest(provisioned, lone!), {
             journal: new PostgreSqlWorldCommandJournal(other),

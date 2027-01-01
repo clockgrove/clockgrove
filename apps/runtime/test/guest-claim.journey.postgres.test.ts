@@ -8,6 +8,7 @@ import { decodeBrowserScope, WorldClient } from "../../../packages/client/src/in
 import { member } from "./account-tools.js";
 import { adminSql } from "./admin-sql.js";
 import { guestWorlds } from "./guest-shared-world.js";
+import { waitForShove } from "./wait-for-shove.js";
 
 it("keeps the refuge keeper's stall, trade, vote and history", async () => {
   const opening = "A mountain refuge needs supplies before winter.";
@@ -104,6 +105,7 @@ it("keeps the refuge keeper's stall, trade, vote and history", async () => {
       { version: 1, ...decodeBrowserScope(world.scope), actorId },
       new AbortController().signal,
     );
+  await waitForShove(fixture!.environment, personaId);
   const remembered = await inspect();
   expect(remembered.beliefs).toContainEqual(
     expect.objectContaining({ words: expect.stringContaining("Fern") }),

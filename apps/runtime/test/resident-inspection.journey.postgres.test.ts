@@ -11,6 +11,7 @@ import {
 } from "../../../packages/client/src/index.js";
 import { adminSql } from "./admin-sql.js";
 import { guestWorlds, poster } from "./guest-shared-world.js";
+import { waitForShove } from "./wait-for-shove.js";
 
 it("audits the owner's read of a witness's beliefs and regard", async ({ onTestFinished }) => {
   const town = await (await guestWorlds(onTestFinished))("inspection", true, undefined, {
@@ -52,6 +53,7 @@ it("audits the owner's read of a witness's beliefs and regard", async ({ onTestF
       },
       new AbortController().signal,
     );
+  await waitForShove(town.fixture!.environment, player.personaId);
   const view = await read(world.scope);
   const name = "Guest " + player.personaId.slice(14, 20);
   const shoved = view.beliefs.filter((b) => b.revision.proposition.relation === "shoved");
@@ -80,6 +82,7 @@ it("audits the owner's read of a witness's beliefs and regard", async ({ onTestF
     action: { kind: "shove", characterId: actorId },
   });
   expect(acted.value.outcome).toMatchObject({ status: "committed" });
+  await waitForShove(town.fixture!.environment, solo.personaId);
   const privateView = await read(solo.world);
   expect(privateView.regard).toContainEqual(
     expect.objectContaining({ personId: solo.personaId, response: "avoid" }),

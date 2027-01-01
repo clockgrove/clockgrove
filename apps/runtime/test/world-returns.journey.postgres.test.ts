@@ -18,6 +18,7 @@ for (const town of [true, false])
   }) => {
     const start = await guestWorlds(onTestFinished);
     await withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
+      const waiting = Promise.withResolvers<void>();
       const tower = "beacon.tower";
       const {
         world,
@@ -27,6 +28,9 @@ for (const town of [true, false])
       } = await start("returns", true, undefined, {
         database: { fixture, mode: "provision", manualReactions: true },
         time: "play",
+        onRuntimeLog(message) {
+          if (message.includes("world_catching_up")) waiting.resolve();
+        },
         steadyWeather: true,
         modelsOff: true,
         policy: { steppedOutBody: "follow", privateGuests: !town },
@@ -60,6 +64,9 @@ for (const town of [true, false])
         expect(await list(leader.token)).toMatchObject([{ worldId }]);
         const travelling = await list(token);
         expect(travelling).toMatchObject([{ worldId }]);
+        // A plot look defers news. Hold arrival until the first read asks to retry.
+        const pending = play("play_look", { token: moved.token, plot: {} });
+        await Promise.race([waiting.promise, pending]);
         const dispatch = await truthOf(fixture)(
           "SELECT command_id FROM clockgrove.events WHERE event_type='place.departed' ORDER BY journal_position DESC LIMIT 1",
         );
@@ -74,6 +81,8 @@ for (const town of [true, false])
             ),
           (scope, message) => owner.answerPlace(scope, message, () => BigInt(Date.now())),
         );
+        const upstairs = await pending;
+        expect(upstairs.look?.place.id, upstairs.error).toBe(tower);
         const back = await play("use_pass", { pass });
         expect(back.look?.place.id).toBe(tower);
         expect(await guestScope(world.origin, back.token)).toMatchObject({

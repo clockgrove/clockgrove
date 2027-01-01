@@ -102,6 +102,10 @@ BEGIN
         state.clock_owner_generation::text AS generation,
         state.continuation_command_id IS NOT NULL AS continuation,
         state.clock_policy, state.fork_clock_policy, birth.clock_policy AS genesis_clock_policy,
+        (SELECT event.payload FROM clockgrove.events AS event
+          WHERE event.tenant_id = state.tenant_id AND event.timeline_id = state.timeline_id
+            AND event.partition_id = state.partition_id AND event.event_type = 'ClockPolicyChanged'
+          ORDER BY event.partition_sequence DESC LIMIT 1) AS journal_clock_event,
         least(state.next_process_due_at, (SELECT min((due->1->>1)::bigint)
           FROM clockgrove.partition_state_rows AS body
           CROSS JOIN LATERAL jsonb_array_elements(body.value->1) AS field

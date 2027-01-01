@@ -184,6 +184,9 @@ it.concurrent("separates a visitor's knock from the keeper's spoken reply", asyn
   await call("news", { token: ada.token, kinds: ["act", "speech"], quietHours: null });
   const knock = await call("attempt", { token: bo.token, text: "Knock." });
   expect(knock.value.outcome.status, knock.text).toBe("committed");
+  await expect
+    .poll(() => sql("SELECT count(*) FROM clockgrove.events WHERE event_type='character.called'"))
+    .toBe("1");
   expect(await sweep(HOUR)).toHaveLength(1);
   expect(
     await sql(

@@ -110,7 +110,10 @@ it("claim 3 finds and reopens a player's world after a pack version change", asy
           expect((await go("north")).outcome.status).toBe("committed");
           const up = await go("up");
           expect(up.outcome.crossing.spaceId).toBe("beacon.tower");
-          const upstairs = await play("play_look", { token: up.token });
+          const upstairs = await play("play_look", {
+            token: up.token,
+            ...(play === player && { plot: {} }),
+          });
           expect(upstairs.look?.place.id, upstairs.error).toBe("beacon.tower");
           const undo = await play("play_undo", { token: up.token });
           expect(undo.outcome?.undone?.spaceId, undo.error).toBe("beacon.gallery");
