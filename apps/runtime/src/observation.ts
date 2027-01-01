@@ -290,6 +290,7 @@ export class PostgreSqlLivingSceneReader {
   ): Promise<{
     scene: LivingScene;
     sensory?: SensoryProjection;
+    visitors?: NonNullable<ReturnType<typeof visitorPolicyOf>>;
     stored: HydratedWorldOwner;
     authorization: RuntimeAuthorizationContext;
   }> {
@@ -309,7 +310,12 @@ export class PostgreSqlLivingSceneReader {
         .map((r) => decodeResource(r.content, r.path)),
     );
     if (!policy || !usesVisitorSenses(policy))
-      return { scene: livingSceneOf(scope, state), stored, authorization };
+      return {
+        scene: livingSceneOf(scope, state),
+        stored,
+        authorization,
+        ...(policy && { visitors: policy }),
+      };
 
     const { worldMembershipId, personaId, callerKind, authentication } = context;
     const seen =
@@ -375,7 +381,7 @@ export class PostgreSqlLivingSceneReader {
         presentation: { ...entity.presentation, label: labels.get(entity.objectId)! },
       })),
     };
-    return { scene, stored, authorization, sensory: { entities, publicIds } };
+    return { scene, stored, authorization, visitors: policy, sensory: { entities, publicIds } };
   }
 
   /** The scene's authority: the observe grant for `scope` and a public-scene privacy ceiling. */

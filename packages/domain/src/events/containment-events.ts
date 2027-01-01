@@ -56,6 +56,8 @@ export type ContainmentEventData =
   | Readonly<{
       type: "resource.transferred";
       payload: Readonly<{
+        /** The source crop's plot, for policy-free replay of a harvest. */
+        plotId?: string;
         fromObjectId: ObjectId;
         toObjectId: ObjectId;
         kind: ResourceState["kind"];

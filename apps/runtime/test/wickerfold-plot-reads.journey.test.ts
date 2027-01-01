@@ -21,7 +21,7 @@ import { buildWorldPack, decodeResource, parseVisitorPolicy } from "@clockgrove/
 import { expect, it } from "vitest";
 import { readPackDirectory, sdkSource } from "../../../packages/simulator/cli/pack-source.js";
 import { writeQuietWickerfold } from "../../../packages/simulator/test/fixtures/quiet-wickerfold.js";
-import { describeScene } from "../src/actor-model.js";
+import { describeReferredScene, describeScene } from "../src/actor-model.js";
 import { livingSceneOf } from "../src/observation.js";
 import {
   discoverableOpenPlots,
@@ -50,8 +50,11 @@ const built = await buildWorldPack(source, createSimulatorPackPorts(ports));
 if (!built.ok) throw new Error(built.error.code);
 const artifact = built.value.artifact;
 
-async function stateAt(to: bigint): Promise<WorldState> {
-  const steps = [{ key: "at", kind: "advance", mode: "fast-forward", to }];
+function stateAt(to: bigint) {
+  return afterSteps([{ key: "at", kind: "advance", mode: "fast-forward", to }]);
+}
+
+async function afterSteps(steps: unknown[]): Promise<WorldState> {
   const scenario = { ...day, assertions: [], name: "wickerfold-plot-reads", steps };
   const result = await runScenario({ artifact, source, scenario }, ports);
   if (!result.ok) throw new Error(JSON.stringify(result.error));
@@ -139,15 +142,51 @@ it("replays a harvest at the time it was decided, after the live clock moved on"
   expect({ ...replayed, revision: live.state.revision }).toEqual(live.state);
 });
 
-it("tells a grower the ids and state its own tending commands need, and a stranger none", async () => {
-  const state = await stateAt(12n * 86_400_000n);
+function village(state: WorldState) {
   const scope = {
     tenantId: state.tenantId,
     worldId: state.worldId,
     timelineId: state.timelineId,
     spaceId: "wick.village",
   } as Parameters<typeof livingSceneOf>[0];
-  const scene = livingSceneOf(scope, state);
+  return livingSceneOf(scope, state);
+}
+
+it("remembers a harvest after granting leave", async () => {
+  const steps = day.steps as Rec[];
+  const grant = steps.find((step) => step.key === "grant")!;
+  const state = await afterSteps([
+    ...steps.slice(0, steps.findIndex((step) => step.key === "owner-harvests") + 1),
+    { ...grant, key: "renew-leave" },
+  ]);
+  expect(state.claims?.find((claim) => claim.id === "wick.plot-bettany")?.act).toBe("allow");
+  const scene = village(state);
+  const told = (actorId: string) => describeScene(scene, state, { actorId, policy }).digest;
+  expect(told("wick.bettany")).toContain("You last picked the crop.");
+  expect(told("wick.corwin")).not.toContain("You last picked the crop.");
+});
+
+it("resolves an indirect reference when addressed by name", async () => {
+  const state = await stateAt(200_000n);
+  const scene = village(state);
+  const focus = {
+    actorId: "wick.bettany",
+    policy,
+    visitors: parseVisitorPolicy(visitors),
+    message: "Bettany Crake, what is that thing that shows the wind?",
+  };
+  const base = describeScene(scene, state, focus);
+  const target = "wick.weathervane";
+  expect(base.things.map((item) => item.objectId)).not.toContain(target);
+  const referred = await describeReferredScene(scene, state, focus, undefined, async () => ({
+    picks: [target],
+  }));
+  expect(referred.things.map((item) => item.objectId)).toContain(target);
+});
+
+it("tells a grower the ids and state its own tending commands need, and a stranger none", async () => {
+  const state = await stateAt(12n * 86_400_000n);
+  const scene = village(state);
   const digest = (actorId: string, told?: WorldBehaviorPolicy, view = scene) =>
     describeScene(view, state, {
       actorId,
@@ -156,13 +195,75 @@ it("tells a grower the ids and state its own tending commands need, and a strang
   const bettany = digest("wick.bettany", policy);
   expect(bettany).toEqual(
     expect.arrayContaining([
-      "Plot wick.plot-bettany (yours): spent, ready to clear; 1 seed in its store.",
+      "Plot wick.plot-bettany (Bettany's quickcress plot on Lantern Lane). You hold it. You may clear spent plants, pick the crop, plant seeds and water it. Crop wick.crop-bettany: spent, ready to clear; 1 seed in its store.",
       "You carry wick.basket-bettany, holding 0 food.",
       "You carry wick.can-bettany, holding 10 water.",
       "Water is drawn, standing beside it, from wick.barrel-lane, wick.barrel-row, wick.well.",
     ]),
   );
   expect(bettany.filter((line) => line.startsWith("Plot "))).toHaveLength(1);
+  const publicNames = parseVisitorPolicy({
+    ...visitors,
+    entities: (visitors.entities as Rec[]).map((item) =>
+      item.id === "wick.well"
+        ? { ...item, group: "stonework" }
+        : item.id === "wick.whistle"
+          ? { ...item, discoverBy: "touch" }
+          : item,
+    ),
+  });
+  const character = (id: string) => ({
+    kind: "character" as const,
+    objectId: state.entities.find((e) => e.objectId === id)!.objectId,
+  });
+  const helper = describeScene(
+    scene,
+    {
+      ...state,
+      deliveries: [
+        {
+          deliveryId: "delivery-1",
+          debtor: character("wick.bettany"),
+          creditor: character("wick.ansel"),
+          give: { objectId: "wick.whistle" },
+          offeredBy: "debtor",
+          offeredAt: state.simulationTime,
+          deadline: state.simulationTime,
+          nextAt: state.simulationTime,
+          remaining: 1,
+        },
+      ],
+      trades: [
+        {
+          tradeId: "trade-1",
+          actorId: "wick.bettany",
+          toActorId: "wick.ansel",
+          deadline: state.simulationTime,
+          give: { objectId: "wick.well" },
+          want: { objectId: "wick.barrel-row" },
+        },
+      ],
+      plots: state.plots!.map((plot) =>
+        plot.plotId === "wick.plot-bettany"
+          ? { ...plot, grants: [{ actorId: "wick.ansel", uses: ["harvest", "water"] }] }
+          : plot,
+      ),
+    },
+    { actorId: "wick.ansel", policy, visitors: publicNames, message: "stonework" },
+  );
+  expect(helper.digest).toContain(
+    "Bettany Crake (wick.bettany) holds it and lets you pick the crop and water it.",
+  );
+  expect(helper.digest).toContain(
+    "Delivery delivery-1 (pending): owed to you by Bettany Crake (wick.bettany), something (wick.whistle)",
+  );
+  expect(helper.digest).toContain(
+    "Offer trade-1 to you from Bettany Crake (wick.bettany): the whole of stonework (wick.well) for the whole of Millbrook Row rain barrel (wick.barrel-row).",
+  );
+  expect(helper.things[0]).toEqual({ objectId: "wick.well", label: "stonework" });
+  expect(helper.digest).not.toMatch(/village well|willow whistle/u);
+  expect(Buffer.byteLength(helper.digest)).toBeLessThanOrEqual(8192);
+  expect(digest("wick.bettany").join("\n")).not.toContain("asking for or giving permission");
   // Neither someone with no plot nor a world whose policy is not given hears of any.
   for (const lines of [digest("wick.weathervane", policy), digest("wick.bettany")])
     expect(lines.filter((line) => /^(Plot|You carry|Water is) /u.test(line))).toEqual([]);
@@ -194,9 +295,11 @@ it("warns a grower that its own claim is about to lapse, and once it has, what i
   expect(await told(28n)).toEqual([]);
   // It knows its own claim even when it cannot see its plot.
   expect(await told(30n, ["wick.crop-bettany"])).toEqual([
-    "The claim on your plot wick.plot-bettany lapses at Day 36 00:01 unless it is tended.",
+    "The claim on your plot wick.plot-bettany (Bettany's quickcress plot on Lantern Lane) lapses at Day 36 00:01 unless it is tended.",
   ]);
-  expect(await told(36n)).toContain("Plot wick.plot-bettany has no holder; you may claim it.");
+  expect(await told(36n)).toContain(
+    "Plot wick.plot-bettany (Bettany's quickcress plot on Lantern Lane) has no holder; you may claim it.",
+  );
 
   // A pack may give one grower several plots: the second is warned of though the first was tended.
   const [first, second] = policy.plots!.entries.filter((plot) => plot.ownerActorId !== undefined);
@@ -225,7 +328,7 @@ it("warns a grower that its own claim is about to lapse, and once it has, what i
     },
   );
   expect(digest.split("\n").filter((line) => line.startsWith("The claim on"))).toEqual([
-    `The claim on your plot ${second!.id} lapses at Day 36 00:01 unless it is tended.`,
+    `The claim on your plot ${second!.id} (${second!.name}) lapses at Day 36 00:01 unless it is tended.`,
   ]);
 });
 

@@ -176,22 +176,26 @@ interface StatePart {
   readonly id: (record: never) => unknown;
   readonly limit: number;
   readonly householdLimit: number;
+  readonly neighbours: boolean;
 }
 export const byObjectId = (record: { readonly objectId: string } | string) =>
   typeof record === "string" ? record : record.objectId;
 
 /**
  * The check of what a change made of a field whose records are checked apart: `validate` is given
- * those that changed, each beside its neighbours.
+ * those that changed, with neighbours unless the validator checks records independently.
  */
 export function listPart<Item>(
   key: keyof WorldState,
   validate: (value: unknown) => unknown,
   id: (record: Item) => unknown,
   limit: number,
-  householdLimit = limit,
+  {
+    householdLimit = limit,
+    neighbours = true,
+  }: { householdLimit?: number; neighbours?: boolean } = {},
 ): (before: WorldState, next: WorldState) => void {
-  const part: StatePart = { validate, id, limit, householdLimit };
+  const part: StatePart = { validate, id, limit, householdLimit, neighbours };
   return (before, next) => {
     if (next[key] !== before[key] && Object.hasOwn(next, key))
       validateChangedPart(before[key], next[key], part);
@@ -210,7 +214,7 @@ export function livesPart(
     const checked = (value: unknown) => validate(value, undefined, limit, householdLimit);
     return {
       check: (state) => validateOwnedPart<unknown>(state[key], checked),
-      change: listPart(key, checked, byObjectId, limit, householdLimit),
+      change: listPart(key, checked, byObjectId, limit, { householdLimit }),
     };
   };
   const normal = checks(LIFECYCLE_MAX_ENTRIES);
@@ -233,7 +237,7 @@ interface LivesPart {
 }
 
 /**
- * The records of `after` that `before` did not hold, each with its neighbours, so a check of the
+ * The records of `after` that `before` did not hold, with neighbours when needed, so a check of the
  * order they stand in still sees every pair the change made. Throws when a new record's id is
  * already taken or the list outgrew its limit.
  */
@@ -254,7 +258,9 @@ function changedRecords(
   for (const record of after) if (ids.has(id(record))) named += 1;
   if (named !== changed.filter(Boolean).length)
     throw new DomainValidationError("state", "record ids must be unique");
-  return after.filter((_, at) => changed[at] || changed[at - 1] || changed[at + 1]);
+  return after.filter(
+    (_, at) => changed[at] || (part.neighbours && (changed[at - 1] || changed[at + 1])),
+  );
 }
 
 /** Checks the records of one part of the state that changed. */

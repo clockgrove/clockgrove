@@ -93,7 +93,11 @@ it("does what a guest asks by a grower's own rules, and answers plainly when it 
 }, async ({ onTestFinished }) => {
   const directory = await mkdtemp(path.join(tmpdir(), "wickerfold-asks-"));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
-  const model = await growersModel(answer, onTestFinished);
+  let prompt = "";
+  const model = await growersModel((asked, turn) => {
+    prompt = turn;
+    return answer(asked, turn);
+  }, onTestFinished);
   const workerScript = bundleLocalWorker(directory);
   const on = database.withDisposableDatabase(async (fixture: LocalDatabaseFixture) => {
     const games = path.join(directory, "games");
@@ -118,6 +122,14 @@ it("does what a guest asks by a grower's own rules, and answers plainly when it 
       // She knows that what a guest and she say is said aloud.
       expect((await talk("Who can hear us?")).outcome.reply.text).toBe("Anyone near us.");
       expect(await recorded("Model answered")).toBe("1");
+      expect(prompt).toContain("- wick.bettany: Bettany Crake (");
+      expect(prompt).toContain(
+        "Plot wick.plot-bettany (Bettany's quickcress plot on Lantern Lane). You hold it.",
+      );
+      expect(prompt).toContain("Crop Bettany's quickcress plot (wick.crop-bettany)");
+      expect(prompt).toContain(
+        "When asking for or giving permission, say what you want to do or will allow, without naming commands or fields.",
+      );
 
       // She does what she may, and declines by the world's rules what is not hers to do.
       const watered = await talk("Please water your plot.");
@@ -126,6 +138,7 @@ it("does what a guest asks by a grower's own rules, and answers plainly when it 
         act: { status: "done" },
       });
       const declined = await talk("Please water Dellis's plot.");
+      expect(prompt).toContain("You last watered the crop.");
       expect(declined.outcome).toMatchObject({
         reply: { text: "I can't do that." },
         act: { status: "declined" },

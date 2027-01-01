@@ -155,6 +155,11 @@ const reduce: SectionReducer<"plots"> = (state, event, advanced) => {
         throw new DomainValidationError("event.quantity", "expected held water units");
       return {
         ...advanced,
+        plots: state.plots!.map((plot) =>
+          plot.plotId === payload.plotId
+            ? { ...plot, lastCropAct: { actorId: payload.actorId, act: "water" as const } }
+            : plot,
+        ),
         entities: withEntities(state.entities, [
           [
             holder.objectId,
@@ -210,7 +215,11 @@ const reduce: SectionReducer<"plots"> = (state, event, advanced) => {
       if (event.type === "plot.cleared") {
         if (fallow === true || (requireEntity(state, payload.plantId).resource?.quantity ?? 0) > 0)
           throw new DomainValidationError("event.plotId", "only a planted, spent plot clears");
-        return withPlot({ ...cursor, fallow: true });
+        return withPlot({
+          ...cursor,
+          fallow: true,
+          lastCropAct: { actorId: payload.actorId, act: "clear" },
+        });
       }
       if (fallow !== true || seeds < 1 || plant.integratedAt !== event.simulationTime)
         throw new DomainValidationError(
@@ -218,7 +227,11 @@ const reduce: SectionReducer<"plots"> = (state, event, advanced) => {
           "only a settled, fallow plot with seed plants",
         );
       return withPlot(
-        seeds > 1 ? { ...rest, seeds: seeds - 1 } : rest,
+        {
+          ...rest,
+          ...(seeds > 1 && { seeds: seeds - 1 }),
+          lastCropAct: { actorId: payload.actorId, act: "plant" },
+        },
         ecology.plants.map((entry) =>
           entry === plant ? { ...entry, stage: 0, growingMs: 0n } : entry,
         ),
@@ -241,7 +254,9 @@ export const plotsSection: WorldSection<"plots"> = {
     plots: {
       order: 60,
       check: (state) => validateOwnedPart(state.plots, validatePlotState),
-      change: listPart("plots", validatePlotState, (r: PlotState) => r.plotId, 64),
+      change: listPart("plots", validatePlotState, (r: PlotState) => r.plotId, 64, {
+        neighbours: false,
+      }),
       decode: (value) => value as readonly PlotState[],
     },
   },

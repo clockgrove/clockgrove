@@ -1460,8 +1460,23 @@ function reduceCoreEvent(
         fromId === undefined
           ? undefined
           : state.ecology?.perishables.find((entry) => entry.objectId === fromId)?.arrivedAt;
+      const harvested = event.type === "resource.transferred" ? event.payload.plotId : undefined;
       const next = {
         ...advanced,
+        ...(harvested !== undefined &&
+          state.plots && {
+            plots: state.plots.map((plot) =>
+              plot.plotId === harvested
+                ? {
+                    ...plot,
+                    lastCropAct: {
+                      actorId: event.attribution.effectiveActorId,
+                      act: "harvest" as const,
+                    },
+                  }
+                : plot,
+            ),
+          }),
         entities,
         ...withEcology(
           settleArrivals(

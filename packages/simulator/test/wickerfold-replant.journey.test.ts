@@ -159,7 +159,11 @@ it("clears a spent plot and plants it from its seed, refusing an occupied plot, 
     "plants-again plot.occupied@1",
   ]);
   // The one seed of the starting stock is used up and the crop starts again as a seed.
-  expect(plotOf(run)).toEqual({ plotId: "wick.plot-bettany", grants: [] });
+  expect(plotOf(run)).toEqual({
+    plotId: "wick.plot-bettany",
+    grants: [],
+    lastCropAct: { actorId: "wick.bettany", act: "plant" },
+  });
   expect(crop(run)).toMatchObject({ stage: 0, growingMs: 0n });
   expect(
     policy.ecology!.plants.find((p) => p.objectId === "wick.crop-bettany")!.stages[0]!.name,
@@ -431,6 +435,7 @@ it("lets a helper plant and clear only once the owner allows it", async () => {
   expect(plotOf(run)).toEqual({
     plotId: "wick.plot-bettany",
     grants: [{ actorId: "wick.corwin", uses: ["clear", "plant"] }],
+    lastCropAct: { actorId: "wick.corwin", act: "plant" },
   });
   expect(crop(run)).toMatchObject({ stage: 0, growingMs: 0n });
 });
@@ -481,6 +486,6 @@ it("replays a month of replanting and refilling", async () => {
   // The run replays its own journal; the committed hash, from an earlier run, pins the state.
   expect(run.replay.matches).toBe(true);
   expect(run.finalStateHash).toBe(
-    "3a1434416356652ddbb545745c721feb324b34974b1b90a24649ccdedc3bc9e1",
+    "8422c8afff64af7e6331939b63757435f50ae7cc4b6a4cbcba922723fa60d26c",
   );
 });
