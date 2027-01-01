@@ -223,6 +223,12 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
       expect(readings[0]).not.toContain("Hazel Pippin");
       expect(readings[0]).not.toContain(ann.personaId);
       expect(readings[0]).toMatch(/(Player_[a-f0-9]{32}) \1 What of the bed/u);
+      expect(
+        await sql(`SELECT count(*) FROM clockgrove.feature_model_calls
+          WHERE world_id='${scope.worldId}' AND evidence->>'feature'='stance-hearing'
+          AND evidence->>'decision'='completed' AND evidence->>'costMicrousd'='14'
+          AND (evidence->>'reservedMicrousd')::integer >= 14`),
+      ).toBe("1");
       expect(await talk(ann, "I say you found it dug.")).toBe(DONE);
       expect(await talk(bo, "What of the bed?")).toBe(DONE);
       expect(await talk(cy, "What of the bed?")).toBe(LIE);
@@ -246,6 +252,8 @@ it("answers by its stance, and closes a subject to everyone in a shared game", {
           expect(prompt).not.toContain(hidden);
         for (const choice of ["She dug it.", "She found it so."]) expect(prompt).toContain(choice);
       }
+      // A missing second fact invalidates even the first answer ("none").
+      expect(await talk(await join(), "No matter: you found it dug.")).toBe(DONE);
       expect(await talk(cy, dug + "?")).toBe(LIE);
       expect(await talk(cy, "It is not true that " + dug + ".")).toBe(LIE);
       expect(await talk(cy, negative + "?")).toBe(LIE);
