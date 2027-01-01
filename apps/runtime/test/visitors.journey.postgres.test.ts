@@ -181,13 +181,6 @@ it("visits the lighthouse through authenticated commands and looks after reconne
           words: "It is day. The light is bright.",
           senses: ["sight"],
         },
-        {
-          subject: "here",
-          fact: "sky",
-          value: "clear",
-          words: "The sky is open overhead.",
-          senses: ["sight"],
-        },
       ],
       moves: 1,
       name: "Chart gallery",

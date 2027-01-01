@@ -24,11 +24,11 @@ const hall: PaintingScene = {
   captionedLight: true,
   place: "Lighthouse hall",
   light: "ambient",
-  states: ["It is day. The light is bright.", "The sky is open overhead."],
+  states: ["It is day. The light is bright."],
   ways: ["east", "north"],
   things: [
     { name: "Lamp", piece: "thing" },
-    { name: "Larder", states: ["Its store is not empty."], piece: "thing" },
+    { name: "Larder", states: ["There is some left."], piece: "thing" },
   ],
   people: [
     { name: "Keeper", kind: "inhabitant" },
@@ -37,10 +37,7 @@ const hall: PaintingScene = {
 };
 const found: PaintingScene = {
   ...hall,
-  things: [
-    { name: "Cistern", states: ["Its store is not empty."], piece: "thing" },
-    ...hall.things,
-  ],
+  things: [{ name: "Cistern", states: ["There is some left."], piece: "thing" }, ...hall.things],
 };
 const original = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
@@ -267,14 +264,14 @@ it("paints a manifest match missing from storage and counts the miss", async () 
           {
             kind: "place",
             words: "Lighthouse hall",
-            states: ["It is day. The light is bright.", "The sky is open overhead."],
+            states: ["It is day. The light is bright."],
           },
           { kind: "way", words: "north" },
           { kind: "way", words: "east" },
           { kind: "person", words: "Keeper" },
           { kind: "person", words: "Pilot" },
           { kind: "thing", words: "Lamp" },
-          { kind: "thing", words: "Larder", states: ["Its store is not empty."] },
+          { kind: "thing", words: "Larder", states: ["There is some left."] },
         ],
       }),
     ],

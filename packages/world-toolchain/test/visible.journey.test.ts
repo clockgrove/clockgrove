@@ -34,6 +34,23 @@ it("lists the sky and reports a change through a night of rain", async () => {
   const world = await visitorPack(directory);
   const place = "beacon.upper";
   const before = look(world, place);
+  expect(before.visibleFacts?.filter((f) => f.fact === "sky")).toEqual([]);
+  expect(altText(buildView(before)!)).toMatch(/^You are in Chart gallery\. Ways out:/);
+  const hall = "beacon.hall";
+  const clear = look(
+    {
+      state: world.state,
+      policy: { ...world.policy, facts: [{ subject: hall, fact: "sky", value: "clear" }] },
+    },
+    hall,
+  );
+  expect(clear.visibleFacts).toContainEqual({
+    subject: "here",
+    fact: "sky",
+    value: "clear",
+    words: "The sky is open overhead.",
+    senses: ["sight"],
+  });
   const objectId = decodeOpaqueId("beacon.larder", "ObjectId");
   const growing = look(
     {
@@ -125,8 +142,23 @@ it("lists the sky and reports a change through a night of rain", async () => {
   });
   const result = await runCommand(["pack", "visible", "--pack", directory], commands);
   expect(result.result).toMatchObject({
-    places: { [place]: { light: ["bright", "dark"], sky: ["clear", "rain"] } },
+    places: { [place]: { light: ["bright", "dark"], sky: ["rain"] } },
   });
+
+  // Bellwater has no weather cycle, but a weather command can still bring rain.
+  const bellwater = pack("bellwater");
+  const mouth = "bellwater.mouth";
+  const dry = await visitorPack(bellwater);
+  const wet = look({ ...dry, state: { ...dry.state, weather: { rainIntensity: 5000 } } }, mouth);
+  expect(wet.visibleFacts).toContainEqual({
+    subject: "here",
+    fact: "sky",
+    value: "rain",
+    words: "Rain falls here.",
+    senses: ["sight"],
+  });
+  const listed = await runCommand(["pack", "visible", "--pack", bellwater], commands);
+  expect(listed.result).toHaveProperty(["places", mouth, "sky"], ["rain"]);
 });
 
 it("shows the lamp but keeps a stranger's supplies, hidden things and secrets private", async () => {
@@ -174,21 +206,49 @@ it("shows the lamp but keeps a stranger's supplies, hidden things and secrets pr
       },
       place,
     ).visibleFacts,
-  ).toEqual([
-    { subject: "cave.shelf", fact: "lid", value: "open", words: "It is open.", senses: ["sight"] },
-  ]);
-  expect(
-    look(
-      { state, policy: { ...policy, spaces: policy.spaces.map((s) => ({ ...s, dark: true })) } },
-      place,
-    ).visibleFacts,
   ).toBeUndefined();
+  const shelf = decodeOpaqueId("cave.shelf", "ObjectId");
+  const latch = { id: "catch", kind: "latch" as const, on: { entityId: shelf }, withstands: 1 };
+  const latched = (fastened: boolean) =>
+    look({ state, policy: { ...policy, fastenings: [{ ...latch, fastened }] } }, place);
+  const lid = (value: string) => ({
+    subject: shelf,
+    fact: "lid",
+    value,
+    words: `It is ${value}.`,
+    senses: ["sight"],
+  });
+  expect(latched(false).visibleFacts).toContainEqual(lid("open"));
+  expect(latched(true).visibleFacts).toContainEqual(lid("closed"));
+  const barred = look(
+    {
+      policy,
+      state: {
+        ...state,
+        fastenings: {
+          latches: {},
+          braces: [],
+          bars: [{ targetId: shelf, objectId: id, spaceId: decodeOpaqueId(place, "SpaceId") }],
+        },
+      },
+    },
+    place,
+  );
+  expect(barred.visibleFacts).toContainEqual(lid("closed"));
+  const dark = look(
+    { state, policy: { ...policy, spaces: policy.spaces.map((s) => ({ ...s, dark: true })) } },
+    place,
+  );
+  expect(dark.visibleFacts).toBeUndefined();
+  expect(altText(buildView(seen, dark)!)).toContain("you are no longer in the dark");
+  expect(altText(buildView(dark)!)).toContain(", in the dark.");
   const commands = livingCommands(new Map(), async () => {
     throw Error("unexpected walkthrough");
   });
-  expect(
-    (await runCommand(["pack", "visible", "--pack", pack("humming-cave")], commands)).result,
-  ).toMatchObject({ things: { [id]: { lit: ["lit", "unlit"] } } });
+  const cave = (await runCommand(["pack", "visible", "--pack", pack("humming-cave")], commands))
+    .result;
+  expect(cave).toHaveProperty(["things", shelf, "lid"], ["closed"]);
+  expect(cave).toMatchObject({ things: { [id]: { lit: ["lit", "unlit"] } } });
 });
 
 it("leaves a bare place without a cycle unchanged apart from light", async () => {
@@ -217,6 +277,7 @@ it("keeps daylight out of a dark hall lit by a flame", async () => {
     },
     hall,
   );
+  expect(altText(buildView(lit)!)).toContain("You are in Lighthouse hall, by the light of Larder.");
   expect(lit.light).toBe("illuminated");
   expect(lit.lightWords).toBeUndefined();
   expect(lit.visibleFacts?.filter((f) => f.fact === "light") ?? []).toEqual([]);
@@ -280,6 +341,7 @@ it("lists a grower's activities and shows only the work in sight", async () => {
   const visible = (await runCommand(["pack", "visible", "--pack", directory], commands)).result;
   const activity = { kind: "clear-plot", words: "clearing a plot" };
   expect(visible).toMatchObject({
+    places: { "wick.village": { sky: ["clear", "rain"] } },
     things: { "wick.ansel": { activity: expect.arrayContaining(["clear-plot"]) } },
     activities: { "wick.ansel": expect.arrayContaining([activity]) },
   });

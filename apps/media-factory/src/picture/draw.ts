@@ -464,9 +464,10 @@ export function plainMap(view: View, sceneOnly = false, scene?: PaintingScene): 
   const below = here.slice(shown.length).filter((entry) => entry.holder || entry.lit !== undefined);
   const more = here.length - shown.length - below.length;
   const inner = PLACE_WIDTH - 12;
+  const lighting = view.lightWords ?? LIGHT[view.light];
   const place: Line[] = [
     ...lined(view.place, inner, 16),
-    ...lined(view.lightWords ?? LIGHT[view.light], inner, 12),
+    ...(lighting ? lined(lighting, inner, 12) : []),
     ...shown.flatMap((entry) => lined(seen(entry), inner, 12)),
     ...(more > 0 ? lined(`+${more} more`, inner, 12) : []),
   ];

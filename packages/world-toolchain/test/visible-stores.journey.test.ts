@@ -145,14 +145,14 @@ it("shows soil, bare plants and stores only in sight and reports their changes",
   );
   const young = look({ state: snapshot(0, 4199, 0, 0), policy });
   expect(young.visibleFacts).toContainEqual(reading(crop, "soil", "dry", "The soil is dry."));
-  expect(young.visibleFacts).toContainEqual(reading(tank, "store", "empty", "Its store is empty."));
+  expect(young.visibleFacts).toContainEqual(reading(tank, "store", "empty", "It is empty."));
   expect(young.visibleFacts?.some((f) => f.fact === "harvest")).toBe(false);
   const ripe = look({ state: snapshot(1, 4199, 1, 2), policy });
   expect(ripe.visibleFacts).toContainEqual(
-    reading(tank, "store", "partly full", "Its store is partly full."),
+    reading(tank, "store", "partly full", "It is half full."),
   );
   expect(ripe.visibleFacts).toContainEqual(
-    reading(crop, "store", "not empty", "Its store is not empty."),
+    reading(crop, "store", "not empty", "There is some left."),
   );
   const picked = snapshot(1, 4200, 0, 4);
   const after = look({ state: picked, policy });
@@ -161,15 +161,15 @@ it("shows soil, bare plants and stores only in sight and reports their changes",
       reading(crop, "soil", "wet", "The soil is wet."),
       reading(crop, "harvest", "bare", "It is picked bare."),
       reading(crop, "growth", "ripe", "It is at the ripe stage."),
-      reading(crop, "store", "empty", "Its store is empty."),
-      reading(tank, "store", "full", "Its store is full."),
+      reading(crop, "store", "empty", "It is empty."),
+      reading(tank, "store", "full", "It is full."),
     ]),
   );
   expect(buildView(after, ripe)?.since?.states).toEqual(
     expect.arrayContaining([
       "Bean vine: The soil is wet.",
       "Bean vine: It is picked bare.",
-      "Oxygen tank: Its store is full.",
+      "Oxygen tank: It is full.",
     ]),
   );
   expect(buildView(ripe, after)?.since?.states).toContain(
@@ -216,12 +216,8 @@ it("shows soil, bare plants and stores only in sight and reports their changes",
       .visibleFacts?.filter((f) => f.subject === tank)
       .map((f) => f.fact),
   ).toEqual(["lid"]);
-  expect(lid(true).visibleFacts).toContainEqual(
-    reading(tank, "store", "empty", "Its store is empty."),
-  );
-  expect(buildView(lid(true, 4), lid(true))?.since?.states).toContain(
-    "Ale barrel: Its store is full.",
-  );
+  expect(lid(true).visibleFacts).toContainEqual(reading(tank, "store", "empty", "It is empty."));
+  expect(buildView(lid(true, 4), lid(true))?.since?.states).toContain("Ale barrel: It is full.");
   expect(await vocabulary(resolve(root, "worlds/wickerfold"))).toMatchObject({
     things: {
       "wick.crop-bettany": { soil: ["dry", "wet"], harvest: ["bare"] },

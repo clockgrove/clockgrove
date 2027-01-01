@@ -3,7 +3,7 @@
 
 import type { MixedClip, Mixer, MixPart } from "../ports.js";
 import { ConfigError } from "../settings.js";
-import { LIGHT, person, seen } from "./alt.js";
+import { person, placeSentence, seen } from "./alt.js";
 import { BED_SOUNDS, type Look, type LookSound, soundField } from "./look.js";
 import {
   buildView,
@@ -67,7 +67,7 @@ export function chooseSounds(view: View, sounds: ReadonlyMap<string, LookSound>)
         file: "bed",
         role: "bed",
         start: 0,
-        name: `You are in ${view.place}, ${view.lightWords ?? LIGHT[view.light]}.`,
+        name: placeSentence(view.place, view),
       },
     },
   ];
