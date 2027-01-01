@@ -5,7 +5,11 @@ import {
   type WorldMembershipId,
   type WorldPersonaId,
 } from "@clockgrove/contracts";
-import { type PostgreSqlClient, withClientTransaction } from "./postgres-transaction.js";
+import {
+  authorizedRead,
+  type PostgreSqlClient,
+  withClientTransaction,
+} from "./postgres-transaction.js";
 import { authorizeReader, lineage, withVisitorEvidence } from "./postgres-visitors.js";
 
 type VisitorScope = Parameters<typeof authorizeReader>[2];
@@ -327,7 +331,7 @@ export interface ResidentLines {
  * What `actorId` said aloud answering the caller, before the caller's own line `said`, and which lines it
  * already named as having said each of `claims`.
  */
-export function residentLinesBefore(
+export async function residentLinesBefore(
   client: PostgreSqlClient,
   authorization: RuntimeAuthorizationContext,
   said: Pick<
@@ -337,41 +341,55 @@ export function residentLinesBefore(
   actorId: string,
   claims: readonly string[],
 ): Promise<ResidentLines> {
-  return withClientTransaction(client, { authorization, begin: "BEGIN READ ONLY" }, async () => {
-    const before = BigInt(said.partitionSequence);
-    const from = [said.tenantId, said.worldId, said.timelineId, said.partitionId, actorId];
-    const { rows } = await client.query(
-      `SELECT event_id AS "eventId", payload->>'text' AS text FROM clockgrove.events
-        WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4
-          AND event_type='VisitorSpeech' AND principal_id=clockgrove.runtime_principal_id()
-          AND payload->>'speakerActorId'=$5 AND partition_sequence<$6 AND partition_sequence>=$7
-        ORDER BY partition_sequence DESC LIMIT ${LINES}`,
-      [...from, before.toString(), (before - LINES_WITHIN).toString()],
-    );
-    // The line that gave a source said some of its claim too when it names no other line, or says so.
-    const sourced = await client.query(
-      `SELECT DISTINCT ON (source->>'claim') source->>'claim' AS claim,
-              coalesce(source->'saidIn', '[]') || CASE WHEN source ? 'saidIn' AND NOT source ? 'endsClaim'
-                THEN '[]' ELSE jsonb_build_array(event_id) END AS "saidIn"
-         FROM clockgrove.events CROSS JOIN LATERAL jsonb_array_elements(payload->'sources') source
-        WHERE tenant_id=$1 AND world_id=$2 AND timeline_id=$3 AND partition_id=$4
-          AND event_type='VisitorSpeech' AND payload ? 'sources'
-          AND principal_id=clockgrove.runtime_principal_id()
-          AND payload->>'speakerActorId'=$5 AND partition_sequence<$6
-          AND source->>'claim'=ANY($7::text[])
-        ORDER BY source->>'claim', partition_sequence DESC`,
-      [...from, before.toString(), claims],
-    );
-    return {
-      lines: rows as { eventId: string; text: string }[],
-      sourced: new Map(
-        (sourced.rows as { claim: string; saidIn: string[] }[]).map(({ claim, saidIn }) => [
-          claim,
-          saidIn,
-        ]),
-      ),
-    };
-  });
+  const before = BigInt(said.partitionSequence);
+  // Both scans depend on the installed caller. A source can be older than the recent lines.
+  const { rows } = await authorizedRead(
+    client,
+    authorization,
+    `
+    SELECT recent.*, NULL::text AS claim, NULL::jsonb AS "saidIn" FROM (
+      SELECT event_id AS "eventId", payload->>'text' AS text, partition_sequence
+      FROM clockgrove.events
+      WHERE tenant_id=caller.tenant AND world_id=$1 AND timeline_id=$2 AND partition_id=$3
+        AND event_type='VisitorSpeech' AND principal_id=clockgrove.runtime_principal_id()
+        AND payload->>'speakerActorId'=$4 AND partition_sequence<$5 AND partition_sequence>=$6
+      ORDER BY partition_sequence DESC LIMIT ${LINES}
+    ) recent
+    UNION ALL
+    SELECT NULL,NULL,NULL,sourced.* FROM (
+      SELECT DISTINCT ON (source->>'claim') source->>'claim' AS claim,
+        coalesce(source->'saidIn', '[]') || CASE WHEN source ? 'saidIn' AND NOT source ? 'endsClaim'
+          THEN '[]' ELSE jsonb_build_array(event_id) END AS "saidIn"
+      FROM clockgrove.events CROSS JOIN LATERAL jsonb_array_elements(payload->'sources') source
+      WHERE tenant_id=caller.tenant AND world_id=$1 AND timeline_id=$2 AND partition_id=$3
+        AND event_type='VisitorSpeech' AND payload ? 'sources'
+        AND principal_id=clockgrove.runtime_principal_id()
+        AND payload->>'speakerActorId'=$4 AND partition_sequence<$5
+        AND source->>'claim'=ANY($7::text[])
+      ORDER BY source->>'claim', partition_sequence DESC
+    ) sourced ORDER BY partition_sequence DESC`,
+    [
+      said.worldId,
+      said.timelineId,
+      said.partitionId,
+      actorId,
+      before.toString(),
+      (before - LINES_WITHIN).toString(),
+      claims,
+    ],
+  );
+  const lines: { eventId: string; text: string }[] = [];
+  const sourced = new Map<string, readonly string[]>();
+  for (const { claim, saidIn, eventId, text } of rows as {
+    claim: string | null;
+    saidIn: string[];
+    eventId: string;
+    text: string;
+  }[]) {
+    if (claim === null) lines.push({ eventId, text });
+    else sourced.set(claim, saidIn);
+  }
+  return { lines, sourced };
 }
 
 /**

@@ -205,6 +205,13 @@ it("ends an answer with the turn's picture and clip, or why there is none", asyn
       expect(turn()).toEqual([words, audio]);
       expect(inputs).toHaveLength(count);
 
+      const listen = { token, action: { kind: "listen" }, key: "listen" };
+      const heard = await tool("play_act", listen);
+      expect(heard.outcome.text).toBe("You listen. A low hum from the north.");
+      await tool("play_act", { ...listen, turnMedia: "pictures", presents: "pictures" });
+      expect(turn()[0]).toEqual({ type: "text", text: heard.outcome.text });
+      expect(turn()).toContainEqual(IMAGE);
+
       stall = true;
       const stalled = await tool("play_look", { token, turnMedia: "sound", presents: "sound" });
       expect(stalledSignal?.aborted).toBe(true);

@@ -115,6 +115,7 @@ export interface LocalWorldOptions {
     mode: "provision" | "resume";
     /** The journey delivers pending dispatches through the place owner itself. */
     manualReactions?: boolean;
+    disableWakeTriage?: boolean;
     /** Isolate calls measured on a shared wire from independent work of earlier answers. */
     manualPlayHints?: boolean;
     /** Let an independent snapshot writer use the same bucket as this fixture's Worker. */
@@ -883,7 +884,9 @@ export async function runLocalWorld(
                     VERCEL_AI_GATEWAY_API_KEY: randomBytes(32).toString("hex"),
                   }),
                 ...telemetry,
-                WAKE_TRIAGE_CONFIG: JSON.stringify({ model: "scripted/wake-triage" }),
+                ...(!provided?.disableWakeTriage && {
+                  WAKE_TRIAGE_CONFIG: JSON.stringify({ model: "scripted/wake-triage" }),
+                }),
                 ...(spend ? { VERCEL_AI_GATEWAY_API_KEY: randomBytes(32).toString("hex") } : {}),
                 MANAGEMENT_DATABASE_URL: managementUrl,
                 MCP_SECRET_DATABASE_URL: mcpSecretConnection(fixture.environment, port),

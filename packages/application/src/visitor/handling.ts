@@ -1,4 +1,4 @@
-import type { PerceivedEvent } from "@clockgrove/contracts";
+import { type PerceivedEvent, sentenceName } from "@clockgrove/contracts";
 import { guestLabel, type VisitorIdentity } from "@clockgrove/domain";
 import {
   bodyLimits,
@@ -17,10 +17,11 @@ import type { PerceiveRecorded, RecordedVisitorEvent } from "./family.js";
 type Handling = NonNullable<PerceivedEvent["handling"]>;
 
 // The actor can recognise their own finds even when witnesses cannot.
-export function actThing(act: VisitorAct, id: string) {
+export function actThing(act: VisitorAct, id: string, initial = false) {
   const item = visitorItemById(act.policy, id);
   const entity = act.state.entities.find((one) => one.objectId === id);
-  return (item && visitorItem(act.policy, act, item, true, entity)?.name) ?? "something";
+  const view = item && visitorItem(act.policy, act, item, true, entity);
+  return view ? sentenceName(view, initial) : initial ? "Something" : "something";
 }
 
 // Discovery belongs to a visitor body. A watching character has only the public lit view,

@@ -54,6 +54,7 @@ import { lookActs } from "./look-acts.js";
 import { MADE } from "./made.js";
 import type { ShownFile } from "./opened-file.js";
 import {
+  actCaption,
   actSummary,
   committedOutcome,
   enrichOutcome,
@@ -848,7 +849,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
         const { action } = checks.act;
         checks.history = {
           id: current,
-          summary: actSummary(action, current, { ...outcome, performed }),
+          summary: actSummary(action, current, enrichOutcome(outcome, { performed })),
         };
       }
       const look = await lookForPlay(
@@ -934,6 +935,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       refresh,
       commandId,
       actSentence,
+      caption,
     } = JSON.parse(answer) as {
       writers?: WritingSources;
       result?: Fields;
@@ -941,6 +943,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
       refresh?: string;
       commandId?: string;
       actSentence?: boolean;
+      caption?: boolean;
     };
     let result = original;
     if (refusal !== undefined) throw new SharedRefusal(refusal);
@@ -972,7 +975,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
     }
     // The command link travels beside the saved answer, never in the guest projection.
     const linked = message(result.outcome);
-    if (linked && commandId) withReceipt(linked, {}, commandId, actSentence);
+    if (linked && commandId) withReceipt(linked, {}, commandId, actSentence, caption);
     // A private mute can change between an act and a retry with its key. Recheck
     // speech against the same evidence as play_why without consuming new events.
     const spoken = list(result.items).filter((item) => "speech" in item);
@@ -1063,6 +1066,7 @@ export function sharedPlay(guest: SharedGuest, origin: string, bodyBytes: number
               writers: writingSources.get(message(result.look) ?? {}),
               commandId: receiptId(outcome ?? {}),
               ...(outcome && isActSentence(outcome) && { actSentence: true }),
+              ...(outcome && actCaption(outcome) && { caption: true }),
               result: broughtWords(result, (item) => String(withheldWords(item))),
               ...(refresh?.needed(message(result.outcome) ?? {}) && { refresh: refresh.bytes }),
             },

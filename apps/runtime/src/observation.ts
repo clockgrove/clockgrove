@@ -99,7 +99,9 @@ import {
 import { awayNames, awayVisitors } from "./away-visitors.js";
 import { OBSERVE_GRANT, publicAmount } from "./inspector.js";
 import { interactionsOf } from "./interactions.js";
+import type { KeptLooks } from "./kept-looks.js";
 import { installedMaterialityPolicy, rankMaterialFeed } from "./material-feed.js";
+import { playDestination } from "./play-caller.js";
 import {
   decideSceneAudience,
   privateCognitionOf,
@@ -1696,6 +1698,79 @@ export class PostgreSqlViewedSpaceReader {
 /** A selection may disappear or a continuation may cease to identify the current revision. */
 export class EntitySelectionUnavailableError extends Error {}
 
+function assertSelection(input: EntitySelectionRequest, context: TrustedExecutionContext) {
+  assertWorldCommandContext(context, input, OBSERVE_GRANT);
+  if (!context.privacyCeiling.allowedCategories.includes("public_scene"))
+    throw new AuthorizationRefusedError("public scene refused");
+}
+
+function selectedEntity(
+  input: EntitySelectionRequest,
+  context: TrustedExecutionContext,
+  guestRoom: boolean,
+  state: WorldState,
+) {
+  // Membership authorizes the place. Only the guest's body locates the conversation.
+  const { principalId, worldMembershipId, personaId } = context;
+  const room = !guestRoom
+    ? input.spaceId
+    : personaId && worldMembershipId
+      ? visitorStanding(visitorsOf(state), { principalId, worldMembershipId, personaId }).anchor
+      : null;
+  const entity = state.entities.find(
+    (candidate) => candidate.objectId === input.objectId && candidate.spaceId === room,
+  );
+  if (
+    entity === undefined ||
+    (input.cursor !== undefined && input.cursor.observedRevision !== state.revision.toString())
+  )
+    throw new EntitySelectionUnavailableError();
+  return entity;
+}
+
+/** A conversation needs the resident's voice and life, without the inspector's action history. */
+export async function addressedResident(
+  input: EntitySelectionRequest,
+  context: TrustedExecutionContext,
+  guestRoom: boolean,
+  kept: KeptLooks,
+) {
+  assertSelection(input, context);
+  const { principalId, personaId, worldMembershipId } = context;
+  const door = playDestination(input, principalId);
+  const prepared = door?.preparation;
+  if (
+    !personaId ||
+    !worldMembershipId ||
+    door?.player !== principalId ||
+    !prepared?.tenantMember ||
+    !prepared.place ||
+    !prepared.installation
+  )
+    return;
+  const { place, installation } = prepared;
+  const glance = kept.glance(input, { principalId, personaId, worldMembershipId }, () => ({
+    personas: [personaId],
+  }));
+  if (
+    !glance?.document ||
+    glance.heldForAct ||
+    glance.revision !== place.revision ||
+    glance.packContentHash !== installation.contentHash ||
+    glance.fence?.partitionId !== place.partitionId ||
+    glance.fence.streamId !== place.streamId ||
+    glance.fence.routingEpoch !== place.routingEpoch ||
+    (door.clock && glance.fence.ownerGeneration !== door.clock.generation) ||
+    !(await kept.committed(glance))
+  )
+    return;
+  const entity = selectedEntity(input, context, guestRoom, glance.document.state);
+  return {
+    lifecycle: entity.lifecycle?.status ?? null,
+    ...(entity.conversationMode !== undefined && { conversationMode: entity.conversationMode }),
+  };
+}
+
 /** Request-owned selected state, earned view and bounded authorized action windows. */
 export class PostgreSqlEntitySelectionReader {
   constructor(
@@ -1710,9 +1785,7 @@ export class PostgreSqlEntitySelectionReader {
     wallTime: bigint,
     guestRoom = false,
   ): Promise<EntitySelection> {
-    assertWorldCommandContext(context, input, OBSERVE_GRANT);
-    if (!context.privacyCeiling.allowedCategories.includes("public_scene"))
-      throw new AuthorizationRefusedError("public scene refused");
+    assertSelection(input, context);
     const authorization = {
       tenantId: context.tenantId,
       principalId: context.principalId,
@@ -1723,21 +1796,7 @@ export class PostgreSqlEntitySelectionReader {
       throw new EntitySelectionUnavailableError();
     const stored = await owner.inspect(authorization, input, wallTime);
     const state = stored.document.state;
-    // Membership authorizes the place. Only the guest's body locates the conversation.
-    const { principalId, worldMembershipId, personaId } = context;
-    const room = !guestRoom
-      ? input.spaceId
-      : personaId && worldMembershipId
-        ? visitorStanding(visitorsOf(state), { principalId, worldMembershipId, personaId }).anchor
-        : null;
-    const entity = state.entities.find(
-      (candidate) => candidate.objectId === input.objectId && candidate.spaceId === room,
-    );
-    if (
-      entity === undefined ||
-      (input.cursor !== undefined && input.cursor.observedRevision !== state.revision.toString())
-    )
-      throw new EntitySelectionUnavailableError();
+    const entity = selectedEntity(input, context, guestRoom, state);
     const canonicalWellbeing = state.wellbeing?.entries.find(
       (entry) => entry.objectId === input.objectId,
     );

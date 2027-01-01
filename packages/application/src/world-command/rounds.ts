@@ -1,4 +1,4 @@
-import { decodeOpaqueId, type EventId } from "@clockgrove/contracts";
+import { decodeOpaqueId, type EventId, sentenceName } from "@clockgrove/contracts";
 import {
   applyGameFact,
   applySealedFact,
@@ -183,10 +183,10 @@ const excerpt = (text: string) => text.slice(0, 500);
 // A deadline has no visitor receipt. Return only what the sensing player would have received.
 function sensed(append: WorldCommandAppend) {
   const { found = [], sounds = [] } = append.stableResult as {
-    found?: readonly { name: string }[];
+    found?: readonly { name: string; article?: string }[];
     sounds?: readonly string[];
   };
-  return excerpt([...found.map(({ name }) => `You found ${name}.`), ...sounds].join(" "));
+  return excerpt([...found.map((item) => `You found ${sentenceName(item)}.`), ...sounds].join(" "));
 }
 
 const clippedReason = (append: WorldCommandAppend) => {

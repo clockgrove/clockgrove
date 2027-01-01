@@ -28,7 +28,7 @@ export function releasedText(
   lift: readonly PersonEventData[] = [],
 ) {
   const sentences = roots.map(({ objectId, returned }) => {
-    const name = knownThing(act, objectId);
+    const name = knownThing(act, objectId, !returned);
     return returned ? `You got ${name} back.` : `${name} was set down.`;
   });
   for (const event of lift) {
