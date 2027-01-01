@@ -69,18 +69,12 @@ DECLARE
   opening jsonb := seed->'opening';
   installed text;
   answer text;
-  cursor_value text;
   previous jsonb;
 BEGIN
   PERFORM set_config('app.tenant_id',t,true);
   PERFORM clockgrove.install_place_caller(auth);
   IF auth ? 'correlationId' THEN PERFORM set_config('application_name',auth->>'correlationId',true); END IF;
 
-  -- A cursor callback needs the admission decision before it can build the
-  -- journal. Hold admission across the callback, including on a cold pack.
-  IF seed ? 'takeDeal' THEN
-    PERFORM pg_advisory_xact_lock(hashtextextended('kept-worlds/' || t || '/' || person, 2164));
-  END IF;
   BEGIN
     answer := clockgrove.admit_world(t,w,tl,seed->>'caseId',seed->>'requestHash',
                                     person,(seed#>>'{keeper,guest}')::boolean);
@@ -101,7 +95,6 @@ BEGIN
       RETURN jsonb_build_object('status',answer);
     END IF;
     -- Roll back provisional admission before asking for missing inputs.
-    IF seed ? 'takeDeal' THEN RAISE EXCEPTION 'take deal' USING ERRCODE='CG346'; END IF;
     IF shared IS NULL AND NOT EXISTS (
       SELECT FROM clockgrove_birth.pack_births b
        WHERE (b.tenant_id,b.pack_id,b.pack_version)=(t,pack,ver)
@@ -132,13 +125,6 @@ BEGIN
       RAISE EXCEPTION 'pack conflict' USING ERRCODE='CG348';
     END IF;
   EXCEPTION
-    WHEN SQLSTATE 'CG346' THEN
-      SELECT private_deal_cursor INTO cursor_value FROM clockgrove.worlds
-       WHERE (tenant_id,world_id)=(t,town) FOR NO KEY UPDATE;
-      IF NOT FOUND THEN RETURN '{"status":"unknown"}'; END IF;
-      RETURN jsonb_build_object('status','deal','cursor',cursor_value,'needsPack',NOT EXISTS (
-        SELECT FROM clockgrove_birth.pack_births b
-         WHERE (b.tenant_id,b.pack_id,b.pack_version)=(t,pack,ver)));
     WHEN SQLSTATE 'CG348' THEN RETURN jsonb_build_object('status','pack-conflict','installed',installed);
     WHEN SQLSTATE 'CG347' THEN RETURN '{"status":"pack"}';
   END;
@@ -218,10 +204,6 @@ BEGIN
   IF town IS NOT NULL THEN
     IF NOT clockgrove.open_world(t,w,town,seed#>>'{from,entry}') THEN
       RAISE EXCEPTION 'world entry refused' USING ERRCODE='CG349';
-    END IF;
-    IF seed ? 'nextDeal' THEN
-      UPDATE clockgrove.worlds SET private_deal_cursor=seed->>'nextDeal'
-       WHERE (tenant_id,world_id)=(t,town);
     END IF;
   END IF;
   RETURN '{"status":"created"}';
