@@ -10,6 +10,12 @@ The player erasure upgrade must leave existing worlds running with their origina
 
 For erasure support, encrypt player contributions with a key specific to the player and world before hashing the event. Receipts must refer to that event or reuse its ciphertext. Verify the original chain and replay the anonymous physical effects without opening the contribution. Never rewrite old events or start a replacement chain.
 
+### Player key storage
+
+Deploy the key table before enabling encrypted writers. Installing the table alone leaves worlds ineligible for erasure. The journal transaction must check membership and revocation before sealing, and serialize with revocation through commit. Use the player's conversation-authorized context. The key store alone cannot prevent a new write after deletion.
+
+Keep the wrapped key in `clockgrove.player_journal_keys` only. Timeline forks, undo and receipts must never copy it. Keep its wrapping key available while any row names it. After cutting off access and draining outstanding uses, privileged cleanup deletes the player's key row in each affected world. Opening old ciphertext must never create a replacement key.
+
 ## Canonical transaction
 
 `Journal.execute()` runs one short transaction with tenant, principal and privacy installed by transaction-local `set_config`. Each request carries an allow or deny `authorityDecision` without the database-assigned `decidedAt`.
