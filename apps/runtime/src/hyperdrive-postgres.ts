@@ -410,13 +410,50 @@ export function withPlaceSession<T>(connectionString: string, work: () => Promis
 /**
  * Scope sockets to an invocation; no client or request authority survives in isolate state.
  */
+const playing = new AsyncLocalStorage<{
+  connectionString: string;
+  active: () => boolean;
+  client?: PostgreSqlClient;
+}>();
+
+export function withPlayConnection<T>(
+  connectionString: string,
+  work: () => Promise<T>,
+  active = () => true,
+): Promise<T> {
+  return openClient(connectionString, async (client) => {
+    const call: NonNullable<ReturnType<typeof playing.getStore>> = {
+      connectionString,
+      active,
+      client,
+    };
+    try {
+      return await playing.run(call, work);
+    } finally {
+      delete call.client;
+    }
+  });
+}
+
 export async function withHyperdrivePostgreSqlClient<T>(
   connectionString: string,
   operation: (client: PostgreSqlClient) => Promise<T>,
+  lifetime?: "dedicated",
 ): Promise<T> {
-  const session = turn.getStore();
+  const session = lifetime === "dedicated" ? undefined : turn.getStore();
   if (session?.client && session.connectionString === connectionString)
     return operation(session.client);
+  const call = lifetime === "dedicated" ? undefined : playing.getStore();
+  if (call?.client && call.active() && call.connectionString === connectionString) {
+    return operation(call.client);
+  }
+  return openClient(connectionString, operation);
+}
+
+async function openClient<T>(
+  connectionString: string,
+  operation: (client: PostgreSqlClient) => Promise<T>,
+): Promise<T> {
   const client = new HyperdrivePostgreSqlClient(connectionString);
   let result: T;
   try {

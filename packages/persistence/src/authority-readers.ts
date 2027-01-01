@@ -19,6 +19,7 @@ import { withClientTransaction } from "./postgres-transaction.js";
 import { passedMediaSql } from "./postgres-visitors.js";
 import { decodeWorldAct } from "./postgres-world-act.js";
 import { decodeUploads } from "./postgres-world-owner.js";
+import { townBirthSql } from "./postgres-world-provisioning.js";
 
 /** Management lookup seam: raw SDK subject never enters application/domain contracts. */
 export class PostgreSqlManagementReaders implements PrincipalMappingPort, IdentityLinkPort {
@@ -168,7 +169,7 @@ function stands({ refusal, membership, physical, recorded, conversation }: Row):
 
 // Materialize each effect once, in order, in the runtime role. The caller function installs
 // the mapped principal locally. A refused body still consumes the exchange reservation.
-const preparation = `WITH checked AS MATERIALIZED (
+const budgetStatement = `WITH checked AS MATERIALIZED (
   SELECT clockgrove.check_caller($1,$2,$3,$4,$5,$6,$7,$8,$9) AS facts
 ), charged AS MATERIALIZED (
   SELECT facts, CASE WHEN facts ? 'principal_id' THEN
@@ -176,7 +177,8 @@ const preparation = `WITH checked AS MATERIALIZED (
 ), budget AS MATERIALIZED (
   SELECT *, CASE WHEN exchange THEN clockgrove.reserve_world_mcp_request('body',$10) END AS admitted
   FROM charged
-), destination AS MATERIALIZED (
+)`;
+const preparation = `${budgetStatement}, destination AS MATERIALIZED (
   SELECT *, CASE WHEN admitted AND facts->>'refusal' IS NULL
     AND facts#>>'{membership,player_membership}' IS NOT NULL
     AND facts#>>'{membership,signed_in}' IS DISTINCT FROM 'true'
@@ -253,7 +255,29 @@ const playStatement = `WITH admitted AS MATERIALIZED (${preparation}),
         AND state.partition_id=head.partition_id
   ) words ON true`;
 
+// Entry has already decided which destination this verified subject may visit.
+// The volatile caller and preparation functions see membership created in this statement.
+export function entryPlaySql(first: number) {
+  const issuer = "$" + first,
+    subject = "$" + (first + 1),
+    tenant = "$" + (first + 2),
+    command = "$" + (first + 3);
+  return `, destination AS MATERIALIZED (
+    SELECT e.*, CASE WHEN e."as"='play' THEN clockgrove.check_caller(
+      ${issuer},${subject},${tenant},e."worldId",e."timelineId",e."spaceId",NULL,NULL,'play') END AS facts
+    FROM entered e
+  )
+  SELECT d.*, a.* FROM destination d LEFT JOIN LATERAL (
+    SELECT act.*, clockgrove.mark_world_played(${tenant},d."worldId",NULL) AS played
+    FROM clockgrove.prepare_world_act(${tenant},d."worldId",d."timelineId",d.home,
+      d.facts->>'principal_id',d.facts->>'external_identity_id',${command},NULL,NULL,NULL,NULL,NULL) act
+    WHERE d.facts#>>'{membership,player_membership}' IS NOT NULL AND d.facts->>'refusal' IS NULL
+  ) a ON true`;
+}
+
 export interface CallerTarget {
+  readonly previous?: RuntimeAuthorizationScope;
+  readonly entry?: "cold" | "warm";
   /** The signed destination subject is retrySubject(principal). Guests carry their own scope. */
   readonly play?: {
     readonly work: number;
@@ -280,9 +304,11 @@ export async function checkCaller(
   const scope = target?.scope;
   const row = await one(
     client,
-    target?.play
-      ? playStatement
-      : "SELECT clockgrove.check_caller($1,$2,$3,$4,$5,$6,$7,$8,$9) AS facts",
+    target?.entry
+      ? `${budgetStatement} SELECT budget.*${target.previous ? `,(SELECT (prior#>>'{membership,banned_at}' IS NOT NULL OR prior#>>'{membership,player_banned}'='true') FROM (SELECT clockgrove.check_caller($1,$2,$3,$11,$12,$13,NULL,NULL,'list') AS prior) p) AS removed` : ""}${target.entry === "cold" ? `, CASE WHEN admitted THEN ${townBirthSql("$3", "$4", "$5", "$6")} END AS town_birth` : ""} FROM budget`
+      : target?.play
+        ? playStatement
+        : "SELECT clockgrove.check_caller($1,$2,$3,$4,$5,$6,$7,$8,$9) AS facts",
     [
       issuer,
       subject,
@@ -293,11 +319,33 @@ export async function checkCaller(
       target?.requestId ?? null,
       target?.correlationId ?? null,
       target?.activity ?? null,
-      ...(target?.play
-        ? [target.play.work, target.play.subject ?? null, target.play.commandId, !!target.play.act]
-        : []),
+      ...(target?.entry
+        ? [
+            target.play!.work,
+            ...(target.previous
+              ? [target.previous.worldId, target.previous.timelineId, target.previous.spaceId]
+              : []),
+          ]
+        : target?.play
+          ? [
+              target.play.work,
+              target.play.subject ?? null,
+              target.play.commandId,
+              !!target.play.act,
+            ]
+          : []),
     ],
   );
+  return decodeEntryPlay(client, row, target);
+}
+
+export async function decodeEntryPlay(
+  client: PostgreSqlClient,
+  value: unknown,
+  target?: CallerTarget,
+) {
+  const row = value as Row | undefined;
+  const scope = target?.scope;
   const facts = row?.facts as Row | undefined;
   if (!facts?.external_identity_id) return undefined;
   const principalId = decodeOpaqueId(facts.principal_id, "PrincipalId");
@@ -307,10 +355,12 @@ export async function checkCaller(
       row && {
         play: {
           work: target.play.work,
+          ...(row.town_birth != null && { townBirth: row.town_birth }),
+          ...(row.removed === true && { removed: true }),
           admitted: row.admitted === true,
           played: row.played === true,
           commandId: target.play.commandId,
-          ...(row.home && row.status === null
+          ...(row.home && row.status === null && row.tenant_member === true
             ? {
                 player: decodeOpaqueId((facts.membership as Row).player_id, "PrincipalId"),
                 home: decodeOpaqueId(row.home, "SpaceId"),
@@ -558,22 +608,24 @@ export class PostgreSqlGuestAdmission {
     | "guest-signed-in"
   > {
     try {
-      const row = await withClientTransaction(
+      const row = await one(
         this.client,
-        {
-          settings: {
-            ...(scope.privateEntry && { "app.private_guest_entry": "on" }),
-            ...(scope.activityOnly && { "app.guest_activity": "on" }),
-          },
-        },
-        async () => {
-          return one(
-            this.client,
-            `SELECT admitted_principal_id, admitted_persona_id
-          FROM clockgrove_management.admit_world_guest($1, $2, $3, $4, $5)`,
-            [issuer, subject, scope.tenantId, scope.worldId, scope.timelineId],
-          );
-        },
+        `WITH settings AS MATERIALIZED (
+           SELECT set_config('app.private_guest_entry',$6,true) AS private_entry,
+             set_config('app.guest_activity',$7,true) AS activity
+         )
+         SELECT admitted_principal_id, admitted_persona_id FROM settings,
+           LATERAL clockgrove_management.admit_world_guest(
+             $1,$2,$3,$4,CASE WHEN settings.activity IS NOT NULL THEN $5::text END)`,
+        [
+          issuer,
+          subject,
+          scope.tenantId,
+          scope.worldId,
+          scope.timelineId,
+          scope.privateEntry ? "on" : "off",
+          scope.activityOnly ? "on" : "off",
+        ],
       );
       if (row === undefined) throw new Error("malformed guest admission");
       return {

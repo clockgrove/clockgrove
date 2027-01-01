@@ -211,13 +211,16 @@ import {
 } from "./guest-shared.js";
 import { readPlainLine } from "./guest-talk.js";
 import { accepted } from "./guest-tools/accepted.js";
+import { tell } from "./guest-tools/play.js";
 import {
   answerPlay,
   atPlace,
   type GuestToolContext,
   type PlayVisit,
 } from "./guest-tools/registry.js";
+import { join as joinGuest } from "./guest-tools/shared-join.js";
 import { type SharedGuest, SharedRefusal, sharedPlay } from "./guest-tools/shared-play.js";
+import { visitorTurn } from "./guest-tools/turn-content.js";
 import { heldWordsId } from "./held-words.js";
 import { hostedGuests, isVisitorRoute, serveVisitors } from "./hosted-guests.js";
 import { createHostedMcpNetwork, isHostedMcpNetwork } from "./hosted-mcp.js";
@@ -227,6 +230,7 @@ import {
   PostgreSqlStatementRefused,
   withHyperdrivePostgreSqlClient,
   withPlaceSession,
+  withPlayConnection,
 } from "./hyperdrive-postgres.js";
 import { ingestionDeletionPort, ingestionPort } from "./ingestion.js";
 import { scriptedVoiceMemo, validateIngestionAudio } from "./ingestion-audio.js";
@@ -293,11 +297,11 @@ import { personalDetailsDecider } from "./personal-details-decider.js";
 import { deliverPlaceMessages, readPlaceMessages } from "./place-messages.js";
 import {
   admissionChecks,
+  withPlayCalls as bindPlayCalls,
   playAdmission,
   playDestination,
   playRoute,
   withPlayAdmission,
-  withPlayCalls,
 } from "./play-caller.js";
 import {
   capturePlayMetrics,
@@ -331,7 +335,7 @@ import {
 import { PostgreSqlPreviewComparison } from "./preview-comparison.js";
 import { preparePreviewExperiment } from "./preview-experiment.js";
 import { fastForwardPreviewPair } from "./preview-fast-forward.js";
-import { privateWorldsPort } from "./private-worlds.js";
+import { hasTownPack, privateWorldsPort } from "./private-worlds.js";
 import {
   type ProbeBinding,
   qualificationFailure,
@@ -1049,9 +1053,10 @@ const sharedPersonalDetailsPort = (env: RuntimeEnvironment) =>
 /** Open an independent Hyperdrive connection for each database operation. */
 export function runtimeConnection(
   env: Pick<RuntimeEnvironment, "HYPERDRIVE">,
+  lifetime?: "dedicated",
 ): ConsolidationConnection {
   return (operation) =>
-    withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", operation);
+    withHyperdrivePostgreSqlClient(env.HYPERDRIVE?.connectionString ?? "", operation, lifetime);
 }
 
 export {
@@ -2977,7 +2982,17 @@ async function doorRequest(
     const bytes = checks.prefix.byteLength;
     const call = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(checks.prefix));
     const { token = "world" } = call?.params?.arguments ?? {};
-    if (call?.method !== "tools/call" || !atPlace(call.params?.name) || typeof token !== "string")
+    if (
+      call?.method === "tools/call" &&
+      ((call.params?.name === "play_start" && call.params.arguments?.operation === undefined) ||
+        (call.params?.name === "play_join" && call.params.arguments?.invitation))
+    )
+      checks.entering = call.params.name === "play_start" ? "start" : "join";
+    if (
+      call?.method !== "tools/call" ||
+      (!checks.entering && !atPlace(call.params?.name)) ||
+      typeof token !== "string"
+    )
       return;
     const act = call.params.name === "play_act";
     if (token === "world") return { bytes, act };
@@ -3677,7 +3692,12 @@ function defaultRuntimeComposition(
         env.HYPERDRIVE?.connectionString ?? "",
         (client) => checkCaller(client, issuer, subject, target),
       );
-      if (caller?.play) admissionChecks()?.install(caller);
+      const checks = admissionChecks();
+      if (checks && caller?.play) {
+        if (target?.entry)
+          checks.entry = { issuer, subject, target, townBirth: caller.play.townBirth };
+        checks.install(caller);
+      }
       return caller;
     };
     const scope = target?.scope;
@@ -3750,8 +3770,19 @@ function defaultRuntimeComposition(
       if (!target && checks) {
         const play = await doorRequest(checks, env);
         const guest = token && verifiedGuestScope(token);
-        if (guest) target = { scope: decodeBrowserScope(guest), activity: "list" };
-        else if (play?.scope) target = { scope: play.scope, activity: null };
+        if (guest) {
+          const scope = decodeBrowserScope(guest);
+          const town = checks.town;
+          target =
+            town && checks.entering
+              ? {
+                  scope: town,
+                  activity: "private",
+                  ...(checks.entering === "start" &&
+                    scope.worldId !== town.worldId && { previous: scope }),
+                }
+              : { scope, activity: "list" };
+        } else if (play?.scope) target = { scope: play.scope, activity: null };
         else {
           const games = internalGuests(env, true);
           if (games) {
@@ -3770,6 +3801,12 @@ function defaultRuntimeComposition(
         if (target && play)
           target = {
             ...target,
+            ...(checks.entering && {
+              entry:
+                checks.entering === "start" && !hasTownPack(target.scope as RuntimeScope)
+                  ? "cold"
+                  : "warm",
+            }),
             play: {
               work: worldMcpBodyWork(play.bytes),
               act: play.act,
@@ -3934,6 +3971,7 @@ export interface PlaceTurn extends Omit<PlayVisit, "args" | "meta"> {
   input: string;
   home: RuntimeScope;
   admission: Awaited<ReturnType<typeof playAdmission>>;
+  answered?: () => Promise<void>;
   context: TrustedContext;
   traceId: string;
   spanId: string | undefined;
@@ -3963,7 +4001,17 @@ export function visitPlace(
         });
         const { scope, context } = await atHome(env, identified.scope, caller);
         route = await runtimeRouteName("space", scope);
+        const checks = admissionChecks();
+        const answered =
+          call.name === "private_join" && checks
+            ? (checks.answered = Promise.withResolvers<void>())
+            : undefined;
+        if (answered)
+          waitUntil(
+            answered.promise.then(() => new Promise<void>((resolve) => setTimeout(resolve, 0))),
+          );
         turn = {
+          ...(answered && { answered: () => answered.promise }),
           name: call.name,
           scope: call.scope,
           origin: call.origin,
@@ -4037,7 +4085,7 @@ export function answerPlaceTurn(
   currentRevision: (scope: RuntimeScope) => bigint | undefined,
 ) {
   // The serving address builds play URLs. Only the configured origin identifies the guest issuer.
-  return withPlaceSession(env.HYPERDRIVE?.connectionString ?? "", () =>
+  const run = () =>
     withPlayAdmission(turn.admission, () =>
       runWithGuestCitations(env, async () => {
         const { args, meta }: Pick<PlayVisit, "args" | "meta"> = JSON.parse(turn.input);
@@ -4063,6 +4111,40 @@ export function answerPlaceTurn(
               subject: turn.member.subject,
             })
           : { shared: sharedPlay(port, turn.origin, 0) };
+        if (turn.name === "private_join") {
+          const token = String(args.token);
+          const personaId = turn.context.personaId;
+          if (!personaId) throw new WorldOwnerUnavailableError();
+          const checks = admissionChecks()!;
+          checks.joined = true;
+          try {
+            const result = await joinGuest(
+              player.shared,
+              token,
+              args.allowSkip as boolean | undefined,
+              args.name as string | undefined,
+              "member" in player ? player.member : undefined,
+              { personaId, fresh: args.fresh === true },
+            );
+            const structuredContent = await tell(player.shared, token, result, true);
+            if (args.remember && env.WORLD_MEDIA) {
+              // Join records a sighting for future pictures. Its result is not in this reply.
+              const record = () =>
+                visitorTurn(player.shared, token, structuredContent, {
+                  fresh: true,
+                  turnMedia: "available",
+                  clip: undefined,
+                });
+              waitUntil((turn.answered?.() ?? Promise.resolve()).then(record, record));
+            }
+            return { answer: JSON.stringify({ content: [], structuredContent }) };
+          } catch (error) {
+            if (!(error instanceof SharedRefusal)) throw error;
+            return {
+              answer: JSON.stringify({ content: [], isError: true, structuredContent: error.body }),
+            };
+          }
+        }
         const answer = await answerPlay(
           turn.name,
           {
@@ -4082,8 +4164,14 @@ export function answerPlaceTurn(
         );
         return { answer: JSON.stringify(answer) };
       }),
-    ),
-  );
+    );
+  return turn.name === "private_join"
+    ? withPlayConnection(
+        env.HYPERDRIVE?.connectionString ?? "",
+        run,
+        () => !!admissionChecks()?.joined,
+      )
+    : withPlaceSession(env.HYPERDRIVE?.connectionString ?? "", run);
 }
 
 function runtimeWorker(
@@ -4831,7 +4919,7 @@ function runtimeWorker(
           if (revision !== "stored" && scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           const current = revision === true && (await livedThrough(scope, context)) === "current";
-          const first = preflight && !history && revision === false;
+          const first = preflight && !admissionChecks()?.joined && !history && revision === false;
           if (first) preflight = false;
           const forWords = first && visit?.words && !scope.timelineId.startsWith("branch:");
           return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", async (owner) => ({
@@ -5405,6 +5493,8 @@ const verifyTicketCaller =
   (env: RuntimeEnvironment): CallerVerifier =>
   (ticket) =>
     connectionTicketCaller(env.RUNTIME_SIGNING_SECRET ?? "", ticket);
+
+export const withPlayCalls = bindPlayCalls(withPlayConnection);
 
 export default {
   fetch: withPlayCalls(async (request: Request, env: RuntimeEnvironment) => {

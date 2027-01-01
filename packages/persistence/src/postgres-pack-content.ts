@@ -33,10 +33,15 @@ export async function contentFor(
   const held = packs.get(hash);
   if (held) return held;
   const content = await loadContent(client, tenantId, pack, authorization);
-  return rememberContent(hash, content);
+  return holdContent(hash, content);
 }
 
-function rememberContent(hash: string, content: PackContent) {
+/** Keep each pack omitted from a place load available through the round trip, even on eviction. */
+export function heldPacks(): ReadonlyMap<string, PackContent> {
+  return new Map(packs);
+}
+
+export function holdContent(hash: string, content: PackContent) {
   // Another request may have filled the slot while this one read from its own connection.
   const existing = packs.get(hash);
   if (existing) return existing;
@@ -74,32 +79,21 @@ async function loadContent(
     ? result
     : await client.query(factsSql, [...key, pack.contentHash]);
   const facts = (declarations.rows[0] as { facts?: unknown } | undefined)?.facts;
-  return decodeContent(result.rows, facts);
+  return decodePackContent(result.rows, facts);
 }
 
 export function alarmContent(hash: string, rows: unknown, facts: unknown) {
   const held = heldContent(hash);
   if (held) return held;
   if (!Array.isArray(rows) || !rows.length) throw new Error("Missing alarm pack resources");
-  return rememberContent(
-    hash,
-    decodeContent(
-      rows.map((value) => {
-        const row = record(value, "alarm resource");
-        return {
-          ...row,
-          content: Uint8Array.from(atob(text(row, "content")), (c) => c.charCodeAt(0)),
-        };
-      }),
-      facts,
-    ),
-  );
+  return holdContent(hash, decodePackContent(rows, facts));
 }
 
-function decodeContent(rows: readonly unknown[], facts: unknown) {
+export function decodePackContent(rows: readonly unknown[], facts: unknown): PackContent {
   const resources = rows.map((value) => {
     const stored = record(value, "installed resource");
-    const content = stored.content;
+    const content =
+      typeof stored.content === "string" ? Buffer.from(stored.content, "base64") : stored.content;
     const version = stored.resource_version;
     if (!(content instanceof Uint8Array) || typeof version !== "number")
       throw new TypeError("PostgreSQL returned a malformed installed resource");

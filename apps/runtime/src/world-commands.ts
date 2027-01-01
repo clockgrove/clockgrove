@@ -759,6 +759,7 @@ export function refuseOnlooker(context: Pick<TrustedExecutionContext, "roles">):
  * batches, and the signal that an act is stepped into that memory, so its owner may take the next.
  */
 export interface OwnedPlace {
+  readonly joining?: boolean;
   readonly freshAlarm?: boolean;
   readonly admission?: NonNullable<PlaceActOptions["admission"]>;
   readonly looks?: KeptLooks;
@@ -2275,6 +2276,13 @@ export class PostgreSqlCommandOwner {
         undefined,
         place,
       );
+    if (place?.joining && input.installation)
+      await this.placeContent(
+        worldAuthorization(context),
+        input.scope,
+        place.journal,
+        input.installation,
+      );
     return this.withEarnedClock(
       input.scope,
       trustedWallTime,
@@ -2363,11 +2371,17 @@ export class PostgreSqlCommandOwner {
         let run: ClockRun | undefined;
         let attempted: number | undefined;
         try {
+          // A running town starts the new clock using the same two system commands
+          // as HTTP entry. Hold those steps with the first act under its owner fence.
+          const townClock = place?.joining && playChecks()?.townClock;
+          if (townClock && place && ownerGeneration !== undefined && !alone)
+            await this.startClock(scope, townClock, { place, ownerGeneration, group });
           if (place && !alone)
             run = await this.earnedInPlace(place, scope, wallTime, budget, group);
-          run ??= await apart(() => {
+          run ??= await apart(async () => {
             // The writes before this are done, and steps still held were dropped.
             if (place) this.movedOn(place, budget, group, alone);
+            if (alone && townClock) await this.startClock(scope, townClock);
             return this.catchUpToEarned(scope, wallTime(), ownerGeneration, budget, correlationId);
           });
           const clock = budget.authorization;
@@ -3372,7 +3386,8 @@ export class PostgreSqlCommandOwner {
       if (run !== undefined) {
         // All deadlines are stepped. Start their single write before stepping the visitor.
         // A speculative boundary must still go with the act that checks its receipt.
-        if (budget.stepped && !group.speculative && !budget.between) place.journal.release(group);
+        if (budget.stepped && !group.speculative && !budget.between && !place.joining)
+          place.journal.release(group);
         return run;
       }
       if (spent(budget)) {
@@ -4254,8 +4269,15 @@ export class PostgreSqlCommandOwner {
   async followClock(scope: RuntimeScope, town: RuntimeScope): Promise<void> {
     const theirs = await this.reader.clockOwner(town);
     if (theirs === undefined || !clockRunsOnItsOwn(theirs.policy)) return;
-    const { simulationMillisecondsPerWallMillisecond, catchUpCapMs, slowestSpeedPercent } =
-      theirs.policy;
+    await this.startClock(scope, theirs.policy);
+  }
+
+  private async startClock(
+    scope: RuntimeScope,
+    policy: TimelineClockPolicy,
+    joining?: { place: OwnedPlace; ownerGeneration: bigint; group: PlaceActGroup },
+  ) {
+    const { simulationMillisecondsPerWallMillisecond, catchUpCapMs, slowestSpeedPercent } = policy;
     for (const [step, clockCommand] of (
       [
         {
@@ -4268,16 +4290,20 @@ export class PostgreSqlCommandOwner {
         { type: "ResumeWorld", schemaVersion: 1 },
       ] satisfies ClockCommand[]
     ).entries()) {
-      const own = await this.reader.clockOwner(scope);
+      const own = joining?.place.journal.clockFacts(scope) ?? (await this.reader.clockOwner(scope));
       if (own === undefined) throw new AuthorizationRefusedError("ready clock scope required");
       if (own.policy.running || own.policy.version !== BigInt(step)) continue;
-      await this.setSystemClock(
+      const stepped = Promise.withResolvers<void>();
+      const answer = this.setSystemClock(
         scope,
         own,
         decodeOpaqueId(`world-start:${scope.worldId}:${clockCommand.type}`, "CommandId"),
         clockCommand,
-        new Date(Number(theirs.policy.wallAnchor)).toISOString(),
+        new Date(Number(policy.wallAnchor)).toISOString(),
+        joining && { ...joining, stepped: stepped.resolve },
       );
+      if (joining) await Promise.race([stepped.promise, answer]);
+      else await answer;
     }
   }
 
@@ -4310,7 +4336,12 @@ export class PostgreSqlCommandOwner {
     clockCommand: ClockCommand,
     issuedAt: string,
     /** The place's owner acting: fenced by its generation and by the policy in `own`. */
-    owned?: { readonly ownerGeneration: bigint; readonly place?: OwnedPlace },
+    owned?: {
+      readonly ownerGeneration: bigint;
+      readonly place?: OwnedPlace;
+      group?: PlaceActGroup;
+      stepped?: () => void;
+    },
   ): Promise<WorldCommandResult> {
     const place = owned?.place;
     const authorization =
@@ -4376,6 +4407,11 @@ export class PostgreSqlCommandOwner {
           ? place.journal.forAct(
               {
                 fence: epochs,
+                ...(owned?.group && {
+                  group: owned.group,
+                  followed: true,
+                  stepped: owned.stepped!,
+                }),
                 ...(this.notifier === undefined ? {} : { notifier: this.notifier }),
                 onLoad: placeLoaded,
                 ...(place.meter === undefined ? {} : { meter: place.meter }),

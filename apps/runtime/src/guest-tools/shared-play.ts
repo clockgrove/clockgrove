@@ -25,7 +25,7 @@ import {
 import { GUEST_JOIN_ROUTE, GUEST_PATH, GUEST_PERCEPTIONS_ROUTE } from "../guest-shared.js";
 import { REPORT_ROUTE } from "../living-reports.js";
 import { PERSONAL_DETAILS_HEADER } from "../personal-details.js";
-import { guestLookup, playChecks, playRoute } from "../play-caller.js";
+import { admissionChecks, guestLookup, playChecks, playRoute } from "../play-caller.js";
 import {
   deletionReads,
   deletionReceipt,
@@ -1407,6 +1407,15 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
       if (context.program && given.guest === undefined)
         await accepted(await context.program.guest());
       if (context.member && given.token === undefined) given.token = "world";
+      const checks = admissionChecks();
+      if (
+        checks &&
+        ((name === "play_start" && given.operation === undefined) ||
+          (name === "play_join" && given.invitation !== undefined))
+      ) {
+        checks.entering = name === "play_start" ? "start" : "join";
+        checks.visiting = "read";
+      }
       if (context.visit && atPlace(name) && typeof given.token === "string") {
         const result = await context.visit(name, { ...given, presents, turnMedia }, meta);
         if (result.isError)
@@ -1419,6 +1428,7 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
         typeof given.token === "string" &&
         // This tool always authorizes its read and must not spend its wait in a catch-up retry.
         name !== "play_view_perceptions" &&
+        !(name === "play_start" && checks && !context.member && !given.operation) &&
         !(name === "play_join" && given.invitation !== undefined)
       ) {
         try {
@@ -1551,11 +1561,16 @@ export function defineSharedTool<Args = Record<string, string>>(spec: {
           ? await withOpened(context.shared, String(given.token), answered, presents)
           : { result: passed, shown: undefined };
       const result =
-        !clip && spec.tell
+        !clip && spec.tell && !checks?.joined
           ? await spec.tell(context.shared, String(opened.token ?? given.token), opened, fresh)
           : opened;
       // Joining already gives a first look, without asking for media.
-      if (name === "play_join" && result.look && typeof result.token === "string")
+      if (
+        !checks?.joined &&
+        name === "play_join" &&
+        result.look &&
+        typeof result.token === "string"
+      )
         await visitorTurn(context.shared, result.token, result, {
           fresh,
           turnMedia: "available",

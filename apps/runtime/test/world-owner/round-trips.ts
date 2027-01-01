@@ -14,7 +14,12 @@ export interface RoundTrip {
  * Reads each connection's frontend messages (PostgreSQL protocol 3.0) as its chunks arrive.
  * See docs/adr/clockgrove-adr-test-session-reuse.md, "Counting statements".
  */
-export function wire(trips: RoundTrip[], onSync?: () => void, executions?: RoundTrip[]) {
+export function wire(
+  trips: RoundTrip[],
+  onSync?: () => void,
+  executions?: RoundTrip[],
+  onLogin?: (connection: number, user: string) => void,
+) {
   const unread = new Map<number, Buffer>();
   const started = new Set<number>();
   const statement = new Map<number, string>();
@@ -29,6 +34,11 @@ export function wire(trips: RoundTrip[], onSync?: () => void, executions?: Round
       if (bytes.length < end) break;
       const type = typed === 0 ? "startup" : String.fromCharCode(bytes[0] ?? 0);
       const [first = "", second = ""] = bytes.toString("utf8", typed + 4, end).split("\0");
+      if (type === "startup" && onLogin) {
+        const fields = bytes.toString("utf8", 8, end).split("\0");
+        const user = fields.findIndex((key, index) => index % 2 === 0 && key === "user");
+        onLogin(connection, user < 0 ? "" : (fields[user + 1] ?? ""));
+      }
       if (type === "P") statement.set(connection, second);
       if (type === "Q") statement.set(connection, first);
       // A portal can execute twice before Sync. Count statements independently of trips.
