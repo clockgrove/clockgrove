@@ -123,6 +123,7 @@ clockgrove.partition_cognition
 clockgrove.partition_schedules
 clockgrove.partition_state_rows
 clockgrove.partition_states
+clockgrove.pending_player_erasures
 clockgrove.perception_cursors
 clockgrove.pilot_turn_budgets
 clockgrove.pilot_world_budgets
