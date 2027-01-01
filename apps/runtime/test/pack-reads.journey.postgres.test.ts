@@ -1,7 +1,7 @@
 // test-tier: 1
 // test-seconds: 15
 // test-reason: Observe PostgreSQL frontend statements from the running Worker.
-// test-claim: Looks, acts and typed words share pack reads across places and worlds until a hash changes or leaves the FIFO. Fresh looks supply assisted choices in the place statement. Typed menus read eligible media only inside the place look.
+// test-claim: Looks, acts and typed words share pack reads across places and worlds until a hash changes or leaves the FIFO. Fresh looks supply assisted choices in the place statement. Typed menus read eligible media once at admission.
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -95,8 +95,7 @@ it.each([false, true])(
               const before = trips.length;
               const { value } = await call("play_act", { token, ...input });
               if ("words" in input) {
-                // The head can move while the model answers. Both reads and any reload
-                // must include the uploads in the fenced statement.
+                // Only the admission reads uploads. Rechecking a pick uses the live place.
                 const menus = trips
                   .slice(before)
                   .filter(({ statement }) =>
@@ -104,8 +103,8 @@ it.each([false, true])(
                       statement,
                     ),
                   );
-                expect(menus.length).toBeGreaterThanOrEqual(2);
-                for (const { statement } of menus) expect(statement).toContain("look_hearing");
+                expect(menus).toHaveLength(1);
+                expect(menus[0]!.statement).toContain("words_revision");
               }
               expect(value.outcome).toMatchObject({
                 status: "committed",

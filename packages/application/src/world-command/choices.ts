@@ -48,7 +48,8 @@ export function visitorChoices(
   [request, locked, installed, behavior]: Parameters<typeof visitorMoveJudge>,
   view: {
     readonly people: readonly Named[];
-    readonly shown: ReadonlyMap<string, { id: string }>;
+    /** Omit to judge only the supplied candidates from an existing menu. */
+    readonly shown?: ReadonlyMap<string, { id: string }>;
     readonly extra: readonly Candidate[];
     readonly refusedSense?: (act: Candidate["act"]) => void;
     readonly available: (candidate: Candidate) => boolean;
@@ -104,15 +105,17 @@ export function visitorChoices(
       throw error;
     }
   };
-  judge("visitor.examine", { schemaVersion: 1, target: "here" }, (act) => {
-    const scene = visitorScene(act, "", { people: view.people, residents: [], passed: [] });
-    if (scene) {
-      const things = scene.things.filter((t) => view.shown.get(t.objectId)?.id === t.id);
-      for (const offer of act.offers({ ...scene, things })) {
-        for (const candidate of bound(offer)) candidates.push(candidate);
+  const { shown } = view;
+  if (shown)
+    judge("visitor.examine", { schemaVersion: 1, target: "here" }, (act) => {
+      const scene = visitorScene(act, "", { people: view.people, residents: [], passed: [] });
+      if (scene) {
+        const things = scene.things.filter((t) => shown.get(t.objectId)?.id === t.id);
+        for (const offer of act.offers({ ...scene, things })) {
+          for (const candidate of bound(offer)) candidates.push(candidate);
+        }
       }
-    }
-  });
+    });
   const needs: { candidate: Candidate; reason: string }[] = [];
   const accepted = (candidate: Candidate) => {
     const { type, payload } = candidate;

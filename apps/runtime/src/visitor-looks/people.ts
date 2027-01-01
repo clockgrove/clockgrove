@@ -95,6 +95,14 @@ export function recognitionHint(...player: Parameters<typeof playerKey>) {
   return { partition, pack, entry, undone, sequence: start.sequence.toString() };
 }
 
+/** Only names already learned by this player can be reused between looks. */
+export function wordIntroductions(...player: Parameters<typeof playerKey>) {
+  const previous = remembered.get(playerKey(...player));
+  if (!previous) return undefined;
+  const { partition, pack, start, names } = previous;
+  return { partition, pack, sequence: start.sequence.toString(), names };
+}
+
 /** Reuse the scene's actual recipients and detail at each event, without consuming their feed. */
 export async function recognisedLook<T extends Look>(
   look: T,

@@ -4066,7 +4066,16 @@ export function answerPlaceTurn(
         const games = internalGuests(env, !!turn.member);
         const retrySecret = env.RUNTIME_SIGNING_SECRET;
         if (!games || !retrySecret) throw new WorldOwnerUnavailableError();
-        const worker = runtimeWorker(env, composeRuntime(env), { place, home: turn.home, consume });
+        const action = args.action as { kind?: unknown; confirm?: unknown } | undefined;
+        const attempt = action?.kind === "attempt";
+        const confirm = attempt ? action.confirm : args.confirm;
+        const worker = runtimeWorker(env, composeRuntime(env), {
+          place,
+          home: turn.home,
+          consume,
+          words: typeof args.words === "string" || attempt,
+          ...(typeof confirm === "string" && { confirm }),
+        });
         const port = { games, retrySecret, operation: worker.playOperation.bind(worker) };
         const player = turn.member
           ? memberPlay(port, turn.context.principalId, turn.member.credential, turn.origin, {
@@ -4143,11 +4152,15 @@ function runtimeWorker(
   dependencies = composeRuntime(env),
   visit?: {
     place: SpaceDO;
+    words: boolean;
+    confirm?: string;
     home: RuntimeScope;
     consume: <T>(read: () => Promise<T>) => Promise<T>;
   },
 ) {
   const { place, consume } = visit ?? {};
+  let preflight = !!visit;
+  let words: import("@clockgrove/persistence").WordContext | undefined;
   const connection = env.HYPERDRIVE?.connectionString ?? "";
   const rules = safetyRules(env.SAFETY_RULES);
   const bringCap = bringingCap(env.BRING_MEDIA);
@@ -4874,8 +4887,25 @@ function runtimeWorker(
           if (revision !== "stored" && scope.timelineId.startsWith("branch:"))
             await physicalCommandRoute(env, context, scope, "runtime:world-command", true);
           if (revision === true) await livedThrough(scope, context);
+          const first = preflight && !admissionChecks()?.joined && !history && revision === false;
+          if (first) preflight = false;
+          const forWords = first && visit?.words && !scope.timelineId.startsWith("branch:");
           return withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", async (owner) => ({
-            ...(await owner.visitorContext(scope, context, revision !== false, history)),
+            ...(await owner.visitorContext(
+              scope,
+              context,
+              revision !== false,
+              history,
+              forWords
+                ? (facts) => {
+                    words = facts;
+                  }
+                : first
+                  ? false
+                  : undefined,
+              visit?.confirm,
+            )),
+            ...(words && revision === false && { partitionRevision: words.revision }),
             // Acts are asked, and their caller checked, for the room this was asked of.
             spaceId: asked.spaceId,
           }));
@@ -5063,9 +5093,17 @@ function runtimeWorker(
           return consume && (!again || "entering" in again) ? consume(read) : read();
         },
         prepare: (input, principalId, screening) =>
-          withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
-            owner.prepare(input, principalId, screening),
-          ),
+          input.freshWords &&
+          words &&
+          !screening?.sensitive &&
+          !screening?.judgeCall &&
+          words.installation.principalId === principalId &&
+          words.installation.worldId === input.scope.worldId &&
+          words.installation.tenantId === input.scope.tenantId
+            ? Promise.resolve({ tenantMember: true, ready: true, ...words })
+            : withCommandOwner(env.HYPERDRIVE?.connectionString ?? "", (owner) =>
+                owner.prepare(input, principalId, screening),
+              ),
         deny: (input, principalId, denial) =>
           withCommandOwner(
             env.HYPERDRIVE?.connectionString ?? "",

@@ -50,6 +50,7 @@ class PlayChecks {
   guestBytes?: number;
   door?: CheckedCaller;
   commandId?: string;
+  picked?: { commandId: string; revision?: bigint };
   used = false;
   install(caller: CheckedCaller) {
     this.door = caller;

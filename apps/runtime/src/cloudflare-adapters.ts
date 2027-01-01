@@ -857,6 +857,8 @@ export class SpaceDO extends OwnerAdapter {
           ),
         ),
       );
+    // A deferred join rule can move the revision a warning will bind to.
+    if (this.movesWithPlay && turn.name === "play_act") await this.settledRules();
     if (turn.name !== "private_join") return answer();
     // If the door disappears after the commit, its lost answer must not strand work.
     const answered = turn.answered?.().catch(() => undefined) ?? Promise.resolve();
@@ -3479,7 +3481,8 @@ export class SpaceDO extends OwnerAdapter {
                 this.playedKnown = true;
               }
               // Where time moves with play, the next act waits until this one's time is known.
-              const stepped = visiting && this.movesWithPlay ? () => undefined : release;
+              const stepped =
+                visiting && this.movesWithPlay && !input.freshWords ? () => undefined : release;
               const place: OwnedPlace = {
                 journal,
                 looks: this.looks,
@@ -3491,6 +3494,8 @@ export class SpaceDO extends OwnerAdapter {
                 (owner) => this.submitPaced(owner, input, context, generation, place, inLine),
                 input,
               );
+              if (input.freshWords && ("ask" in result || result.outcome === "rejected"))
+                return result;
               try {
                 const plan = await this.withOwner((owner) =>
                   this.pacedPlan(owner, input.scope, generation, place),

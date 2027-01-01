@@ -85,6 +85,7 @@ import {
 } from "@clockgrove/contracts";
 import { nextStepAt, passesOrder } from "./place-deadline.js";
 import { playerMentions } from "./postgres-actor-documents.js";
+import type { PendingAsk } from "./postgres-ask.js";
 import { PostgreSqlChangesetApplications } from "./postgres-changeset-applications.js";
 import { COGNITIVE_OVERLAY_CTE } from "./postgres-cognitive-overlay.js";
 import type { JournalFailureStage } from "./postgres-journal.js";
@@ -379,6 +380,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
     private readonly ownerGeneration?: bigint,
     private readonly metrics: RuntimeMetrics = NO_METRICS,
     private readonly removePlayer?: PlayerRemoval,
+    private readonly ask?: PendingAsk,
   ) {}
 
   async recordUtilityAnswer(request: JournalExecuteRequest, answer: unknown) {
@@ -597,6 +599,7 @@ export class PostgreSqlWorldCommandJournal implements WorldCommandJournal {
           [
             request.commandBytes,
             encodeRequest(request, {
+              ask: this.ask,
               aggregate: true,
               visitor: isVisitorCommand(request.command.type),
             }),

@@ -21,6 +21,7 @@ export * from "./postgres-actor-mutes.js";
 export * from "./postgres-actor-processes.js";
 export * from "./postgres-approved-effects.js";
 export * from "./postgres-artifacts.js";
+export * from "./postgres-ask.js";
 export * from "./postgres-authoring-workflows.js";
 export * from "./postgres-branch-inspection-schedule.js";
 export { readUtilityInput } from "./postgres-capture-chain.js";

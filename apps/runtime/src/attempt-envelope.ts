@@ -33,3 +33,15 @@ export function attemptEnvelope(bytes: string, retry?: string) {
     }),
   });
 }
+
+// Only a newly built MCP envelope can reuse this exchange's authorized visitor context.
+export const freshAttempts = new WeakMap<
+  Request,
+  (type: string, payload: Record<string, unknown>) => Promise<void>
+>();
+
+export const visitorContexts = new WeakMap<
+  object,
+  { token: string; context: Record<string, unknown> }
+>();
+export const isWordsCommand = (type: unknown) => type === "visitor.referee";

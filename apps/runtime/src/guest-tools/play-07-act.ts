@@ -1,5 +1,5 @@
 import type { JsonSchemaType } from "@modelcontextprotocol/server";
-import { definePlayTool, offeredAct, refuse } from "./play.js";
+import { definePlayTool, refuse } from "./play.js";
 import { careWords, defineCare, unavailableCare } from "./play-care.js";
 import { definePlayedAct, playedActs } from "./played-acts.js";
 import { registerPlayerActs } from "./player-acts.js";
@@ -204,8 +204,9 @@ definePlayTool({
     if (unavailable) return unavailable;
     const choice = action ??
       (words
-        ? ((await offeredAct(shared, token, words, confirm)) ??
-          (confirm === undefined ? await careWords(shared, token, words) : undefined))
+        ? confirm === undefined
+          ? await careWords(shared, token, words)
+          : undefined
         : undefined) ?? {
         kind: "attempt",
         text: words,

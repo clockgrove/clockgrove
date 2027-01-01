@@ -201,7 +201,11 @@ export interface LockedPartitionState {
   readonly visitorListeners?: Settlement["listeners"];
   readonly utilityAnswer?: unknown;
   readonly characterAnswers?: import("./game-character.js").CharacterAnswers;
-  readonly refereeDecision?: { prepared: PreparedReferee; answer: RefereeAnswer };
+  readonly refereeDecision?: {
+    unchanged?: boolean;
+    prepared: PreparedReferee;
+    answer: RefereeAnswer;
+  };
   readonly holdings?: VisitorHoldings;
   /** What the journal answered an undo; the rest is then the world as it went back to. */
   readonly takenBack?: TakenBack;
@@ -569,6 +573,15 @@ export interface WorldCommandPorts {
     readonly words?: {
       readonly alias: string;
       readonly around: VisitorSurroundings;
+      readonly direct?: (
+        words: string,
+        offers: readonly VisitorOffer[],
+        visitor: Pick<
+          import("../visitor/act.js").VisitorAct,
+          "request" | "locked" | "installed" | "behavior" | "policy"
+        >,
+        confirm?: string,
+      ) => VisitorOffer | undefined;
       readonly original?: string | null | undefined;
       /** The words, when the command names them by an id: nothing recorded of it may hold them. */
       readonly held?: string;
@@ -688,6 +701,8 @@ export type WorldCommandValue =
       refereeToolId?: ObjectId;
       /** The act a player's own words became, which the owner's caller submits next. */
       chosen?: VisitorOffer;
+      /** An exact phrase needs no model disclosure. Confirmed model choices still do. */
+      directPhrase?: true;
       /** A digest of all they could do when it was chosen. */
       refereeOptions?: string;
       inventory?: readonly string[];

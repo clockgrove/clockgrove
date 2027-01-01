@@ -12,7 +12,16 @@ it("offers a use in the author's words and accepts those words with confirmation
     modelsOff: true,
     time: "play",
     policy: {
+      carrying: true,
       uses: [
+        {
+          name: "tap",
+          before: "Tap the desk",
+          after: "The room echoes.",
+          targetId: "beacon.desk",
+          tools: ["beacon.axe-01", "beacon.hammer"],
+          held: true,
+        },
         {
           name: "unroll",
           before: "Unroll the chart",
@@ -47,4 +56,13 @@ it("offers a use in the author's words and accepts those words with confirmation
     status: "refused",
     code: "nothing-to-undo",
   });
+  const toolId = "beacon.hammer";
+  const taken = (
+    await call("play_act", { token, action: { kind: "carry", act: "pickup", thingId: toolId } })
+  ).value;
+  expect(taken.look.useChoices).toMatchObject([
+    { act: { use: "tap", toolId }, says: "Tap the desk" },
+  ]);
+  const tapped = (await call("play_act", { token, words: "Tap the desk" })).value;
+  expect(tapped.outcome).toMatchObject({ status: "committed", after: "The room echoes." });
 });
