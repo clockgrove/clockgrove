@@ -51,6 +51,11 @@ checkpoint.
 | `committing` | In one transaction: the message, the reply, the conversation turn, any document change set, the run's commit step, and the move to `finalizing` |
 | `finalizing` | Releases the turn |
 
+The activation gate and spending admission precede answer dispatch. Once the owner starts the
+answer request, it runs wake triage and, for human messages, moderation alongside it. A refused
+model step still records shadow evidence. The owner waits for both shadows before advancing the
+fiber. A failed shadow does not change the answer.
+
 A command proposal whose perceived revision went stale records nothing in the world. The turn
 completes with the command refused `revision_conflict` and a null `commandId`. A recovered owner
 without the member's trusted context abandons the attempt; the client's retry carries one.

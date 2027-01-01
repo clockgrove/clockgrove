@@ -194,6 +194,12 @@ export interface TurnFiberHost {
     fiber: TurnFiber,
     input: TurnInput,
   ): Promise<{ readonly evaluationId: string; readonly text: string } | undefined>;
+  shadowModel?(
+    participant: ConversationParticipant,
+    fiber: TurnFiber,
+    input: TurnInput,
+    autonomous: boolean,
+  ): Promise<void>;
   beforeModel?(
     participant: ConversationParticipant,
     fiber: TurnFiber,
@@ -711,13 +717,16 @@ export class TurnFibers {
               next = await this.store((store) => store.answerTurn(participant, current, reply));
               break;
             }
-            const autonomous = await this.host.beforeModel?.(participant, current, {
+            const modelInput = {
               session,
               caretakerMessages,
               input,
               prompt,
               said,
-            });
+            };
+            const autonomous = await this.host.beforeModel?.(participant, current, modelInput);
+            const shadow = () =>
+              this.host.shadowModel?.(participant, current, modelInput, autonomous === true);
             await this.store(
               (store) => store.beginModelTurn?.(participant, current) ?? Promise.resolve(),
             );
@@ -847,8 +856,9 @@ export class TurnFibers {
                   refusalCause: admission.cause,
                 };
             }
-            if (response === undefined) {
-              try {
+            let shadows: Promise<void> | undefined;
+            try {
+              if (response === undefined) {
                 if (
                   (reservePreviewRoute || this.host.reservePilotCall) &&
                   prepared === undefined &&
@@ -877,10 +887,10 @@ export class TurnFibers {
                     text: "Model cost budget exhausted. No model was called.",
                     outcomeCode: "cost_budget_exhausted",
                   };
-                } else
-                  response =
+                } else {
+                  const answer =
                     prepared === undefined
-                      ? await this.host.respond(
+                      ? this.host.respond(
                           session,
                           caretakerMessages,
                           input,
@@ -889,7 +899,11 @@ export class TurnFibers {
                           steering,
                           said,
                         )
-                      : await prepared.send(reserveFallback);
+                      : prepared.send(reserveFallback);
+                  // Dispatch first. Join both before advancing the fiber that owns the evidence.
+                  shadows = shadow();
+                  response = await answer;
+                }
                 if (fallbackRefusal !== undefined) {
                   response = {
                     ...response,
@@ -904,19 +918,22 @@ export class TurnFibers {
                     refusalCause: fallbackRefusal,
                   };
                 }
-              } catch (error) {
-                if (
-                  this.host.research === undefined &&
-                  autonomous !== true &&
-                  (await this.host.plainLine?.(participant, current)) === undefined
-                )
-                  throw error;
-                // Provider exception text can contain prompts or credentials; only a fixed state leaves.
-                response = {
-                  text: "Model unavailable. I could not finish this turn.",
-                  outcomeCode: "model_unavailable",
-                };
               }
+            } catch (error) {
+              if (
+                this.host.research === undefined &&
+                autonomous !== true &&
+                (await this.host.plainLine?.(participant, current)) === undefined
+              )
+                throw error;
+              // Provider exception text can contain prompts or credentials; only a fixed state leaves.
+              response = {
+                text: "Model unavailable. I could not finish this turn.",
+                outcomeCode: "model_unavailable",
+              };
+            } finally {
+              // A refused step still owes shadow evidence even without a provider call.
+              await (shadows ?? shadow());
             }
             if (response.providerBlocked) {
               const { providerBlocked: _, ...rest } = response;
